@@ -26,7 +26,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => null,
         setJSON: async () => {},
-        getMany: async (keys) => new Map(keys.map((key) => [key, null])),
+        tryGetMany: async (keys) => new Map(keys.map((key) => [key, { found: false, value: null }])),
     },
 }));
 vi.mock('../../utils/timer-registry.js', () => ({
@@ -68,6 +68,8 @@ vi.mock('../../utils/opanel-config.js', () => ({ fromOPanelConfig: () => null, t
 vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }));
 
 const overlayPanel = (await import('./overlay-panel.js')).default;
+// These tests hand the panel its settings instead of having them read
+overlayPanel.settingsUnread = false;
 
 /** @returns {HTMLElement} The one tile the mocked row list produces */
 function findTile() {

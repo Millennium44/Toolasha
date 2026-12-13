@@ -23,7 +23,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => null,
         setJSON: async () => {},
-        getMany: async (keys) => new Map(keys.map((key) => [key, null])),
+        tryGetMany: async (keys) => new Map(keys.map((key) => [key, { found: false, value: null }])),
     },
 }));
 vi.mock('../../utils/timer-registry.js', () => ({

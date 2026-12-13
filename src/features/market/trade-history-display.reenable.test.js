@@ -10,7 +10,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const bus = vi.hoisted(() => ({ handlers: {}, last: null }));
-const historyState = vi.hoisted(() => ({ ready: true, initialize: null }));
+const historyState = vi.hoisted(() => ({ ready: true, initialize: null, prices: { buy: 584, sell: 600 } }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -29,6 +29,8 @@ vi.mock('../../core/config.js', () => ({
         getSetting: () => true,
         getSettingValue: () => 'instant',
         onSettingChange: () => () => {},
+        COLOR_PROFIT: 'green',
+        COLOR_LOSS: 'red',
     },
 }));
 
@@ -38,7 +40,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 
 vi.mock('./trade-history.js', () => ({
     default: {
-        getHistory: () => ({ buy: 584, sell: 600 }),
+        getHistory: () => historyState.prices,
         isReady: () => historyState.ready,
         initialize: () => historyState.initialize(),
     },
@@ -165,5 +167,48 @@ describe('the trade history box after the setting is switched off and on', () =>
         expect(chip()).toBeNull();
         expect(tradeHistoryDisplay.currentItemHrid).toBeNull();
         expect(bus.handlers.market_item_order_books_updated).toHaveLength(0);
+    });
+});
+
+describe('a new push for the item already on screen', () => {
+    const bookAt = (ask, bid) => ({
+        marketItemOrderBooks: {
+            itemHrid: '/items/cheese',
+            orderBooks: [{ asks: [{ price: ask }], bids: [{ price: bid }] }],
+        },
+    });
+    const buySpan = () => [...chip().querySelectorAll('span')].find((el) => el.textContent.startsWith('Buy'));
+
+    beforeEach(() => {
+        bus.handlers = {};
+        bus.last = null;
+        drawOpenOrderBook();
+        historyState.prices = { buy: 584, sell: 600 };
+        tradeHistoryDisplay.initialize();
+        pushBook(bookAt(590, 580));
+    });
+
+    afterEach(() => {
+        tradeHistoryDisplay.disable();
+        historyState.prices = { buy: 584, sell: 600 };
+        document.body.innerHTML = '';
+    });
+
+    test('redraws the colors when the top prices moved', () => {
+        expect(buySpan().style.color).toBe('red');
+        pushBook(bookAt(570, 560));
+        expect(buySpan().style.color).toBe('green');
+    });
+
+    test('shows the price of a trade made since the box was drawn', () => {
+        historyState.prices.buy = 590;
+        pushBook(bookAt(590, 580));
+        expect(buySpan().textContent).toBe('Buy 590');
+    });
+
+    test('leaves the box alone when nothing it shows moved', () => {
+        const drawn = chip();
+        pushBook(bookAt(590, 580));
+        expect(chip()).toBe(drawn);
     });
 });

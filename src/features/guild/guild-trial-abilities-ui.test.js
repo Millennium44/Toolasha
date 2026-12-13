@@ -1392,6 +1392,58 @@ describe('trial abilities panel', () => {
                 expect(fetchNextButton().textContent).toBe('Fetch next: Bob');
             });
 
+            /** A two-player trial: Alice captured, Bob answered that he has no trial loadout */
+            async function trialWithOneNoLoadoutPlayer() {
+                viewLoadoutState.core = {
+                    handleViewProfile: () => {},
+                    handleViewLoadout: vi.fn((characterId) => {
+                        const reply = loadoutReply(characterId, characterId === 1 ? 'Alice' : 'Bob', [
+                            { hrid: '/abilities/fierce_aura', level: 120 },
+                        ]);
+                        if (characterId === 2) {
+                            reply.loadout.hasLoadout = false;
+                            reply.loadout.equippedAbilities = [];
+                        }
+                        setTimeout(() => handleLoadoutShared(reply), 20);
+                    }),
+                };
+                await feature.initialize('Cats');
+                guildTrialAbilities.setRoster([
+                    { characterId: 1, name: 'Alice' },
+                    { characterId: 2, name: 'Bob' },
+                ]);
+                openTrialAbilitiesPanel();
+                fetchNextButton().click();
+                await vi.advanceTimersByTimeAsync(3000);
+                fetchNextButton().click();
+                await vi.advanceTimersByTimeAsync(3000);
+                expect(text()).toContain('1/2 captured');
+                guildTrialAbilitiesPanel.hide();
+            }
+
+            test('reopening the panel hours later keeps a finished trial one player has no loadout for', async () => {
+                await trialWithOneNoLoadoutPlayer();
+                const startedAt = guildTrialAbilities.session.startedAt;
+
+                vi.setSystemTime(NOW + 3 * SESSION_MAX_AGE_MS);
+                openTrialAbilitiesPanel();
+
+                expect(text()).toContain('1/2 captured');
+                expect(text()).toContain('From the last trial');
+                expect(guildTrialAbilities.session.startedAt).toBe(startedAt);
+            });
+
+            test('looking at a finished trial does not keep it current when the next one starts', async () => {
+                await trialWithOneNoLoadoutPlayer();
+
+                // Looked at an hour on, and the next trial starts half an hour after that
+                vi.setSystemTime(NOW + 60 * 60 * 1000);
+                openTrialAbilitiesPanel();
+                guildTrialAbilities.noteTrialActivity(NOW + 90 * 60 * 1000);
+
+                expect(guildTrialAbilities.state().capturedCount).toBe(0);
+            });
+
             test('a no-loadout answer that itself rolls the session over is not wiped by that same rollover', async () => {
                 // Regression: onViewLoadoutCaptured added the answering player to
                 // the skip set BEFORE calling recordCapture, but recordCapture can

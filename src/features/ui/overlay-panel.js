@@ -87,7 +87,7 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeDraggable, makeResizable, panelHeightCap } from '../../utils/floating-panel.js';
 import { restoreGeometry, saveGeometry, clearGeometry, allGeometry } from '../../utils/panel-geometry.js';
-import { characterKey, readScopedFrom, writeScoped } from '../../utils/character-key.js';
+import { characterKey, readScopedCheckedFrom, writeScoped } from '../../utils/character-key.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import {
     registeredRows,
@@ -185,6 +185,9 @@ function reorderRenderedSlots(order, keys, nextKeys) {
     let nextIndex = 0;
     return normalizedOrder.map((key) => (movable.has(key) ? nextKeys[nextIndex++] : key));
 }
+
+/** How long auto-switching waits before asking again for saved layouts it could not read */
+const LAYOUTS_RETRY_MS = 10_000;
 
 /**
  * Which named layout is in force, kept per character.
@@ -582,6 +585,8 @@ class OverlayPanel {
         this.undoState = null;
         /** Saved layout names as last read; null until storage has been asked */
         this.savedLayouts = null;
+        /** When auto-switching may ask for those names again after a read that failed */
+        this.layoutsReadAgainAt = 0;
         /**
          * The name of the layout last applied, for the popover to say so.
          *
@@ -592,6 +597,24 @@ class OverlayPanel {
         this.appliedLayout = null;
         /** What auto-switching has seen and done — see `decideAutoSwitch` */
         this.switchState = freshSwitchState();
+        /**
+         * True while this character's stored layout has not been read: not started, loading, or the read failed.
+         * What is in hand then is not theirs, so nothing is saved over the record until a read succeeds.
+         */
+        this.settingsUnread = true;
+        /** The storage key the settings in hand were read for; null before any read */
+        this.settingsKey = null;
+        /** An open pressed while the layout was being read, kept when a start-up takes the read over */
+        this.openPressed = false;
+        /**
+         * What has been handed to storage and has not landed, by full storage key: a batched read answers from
+         * the disk, so the next read of a key takes it from here.
+         */
+        this.unlanded = new Map();
+        /** Counts reads, so one that finishes after a newer began is dropped */
+        this.loadRun = 0;
+        /** The read in flight, for an open pressed while it runs; null when there is none */
+        this.loading = null;
         /**
          * Rows switched on by hand this session, and not yet seen to draw.
          *
@@ -625,6 +648,58 @@ class OverlayPanel {
         if (!config.getSetting('overlayPanel')) return;
         this.isInitialized = true;
 
+        // This runs again after a character switch. Undo would put the other character's tiles on this
+        // one, and what auto-switching last applied was applied to theirs
+        this.undoState = null;
+        this.switchState = freshSwitchState();
+        this.justEnabled.clear();
+
+        // Opened by a press before this start-up: rebuilt below from what is read now, never left standing,
+        // since it may be the departing character's
+        if (this.panel) {
+            this.openPressed = this.settingsKey === characterKey(STORAGE_KEY);
+            this._removePanel();
+            this._announce();
+        }
+
+        // Superseded: switched off, or a character switch began reading another layout, meanwhile
+        if (!(await this._loadStored())) return;
+
+        // Reopens itself where you left it — an overlay you have to summon after
+        // every refresh is an overlay you stop using.
+        // Not on a phone: the panel opens over most of a 412 px screen, so a refresh would
+        // greet the player with the game covered. The saved flag is left as it is (a desktop
+        // on the same synced settings still reopens), and the sidebar entry opens it.
+        if (this.openPressed || (this.settings.open && !isMobileMode())) this.show();
+
+        registerCommand({
+            name: 'Overlay',
+            hint: 'The tile overlay',
+            run: () => this.toggle(),
+        });
+    }
+
+    /**
+     * Read this character's layout and the name of the one in force.
+     *
+     * A read that failed leaves `settingsUnread` set and the starting layout in hand: something to
+     * draw, and nothing that may be written over the record that could not be read.
+     * @returns {Promise<boolean>} False when a later read took over, which owns the settings from then on
+     */
+    async _loadStored() {
+        const read = this._readStored();
+        this.loading = read;
+        try {
+            return await read;
+        } finally {
+            if (this.loading === read) this.loading = null;
+        }
+    }
+
+    /** The body of `_loadStored`: it alone puts what was read into `settings` */
+    async _readStored() {
+        const run = ++this.loadRun;
+        this.settingsKey = characterKey(STORAGE_KEY);
         // Rebuilt from defaults rather than merged onto what is in memory: this
         // runs again after a character switch, and the character switched away
         // from must not leave its tiles behind
@@ -633,11 +708,23 @@ class OverlayPanel {
         // the name of the applied layout. Three scoped reads of up to two keys
         // apiece used to go out one after another, and at start-up each waits
         // behind every other feature's transactions as well as its own.
-        const state = await storage.getMany(
+        this.settingsUnread = true;
+        // Not the last character's: Update would save this one's tiles over that layout
+        this.appliedLayout = null;
+        // Taken before the read: one that lands during it is in neither the answer nor the map afterwards
+        const waiting = new Map(this.unlanded);
+        const state = await storage.tryGetMany(
             [STORAGE_KEY, LEGACY_STORAGE_KEY, APPLIED_LAYOUT_KEY].flatMap((base) => [characterKey(base), base]),
             'settings'
         );
-        const saved = await this._readSettings(state);
+        for (const key of state?.keys() || []) {
+            const write = waiting.get(key);
+            if (write) state.set(key, { found: write.value !== null, value: structuredClone(write.value) });
+        }
+        const { ok, value: saved } = await this._readSettings(state);
+        // Overtaken, or read for a character who has left since
+        if (run !== this.loadRun || this.settingsKey !== characterKey(STORAGE_KEY)) return false;
+        this.settingsUnread = !ok;
         const freshDashboard = !saved || typeof saved !== 'object';
         this.settings = !freshDashboard
             ? // Never spread in from the defaults: a saved layout that predates
@@ -674,19 +761,35 @@ class OverlayPanel {
         // Before the panel is drawn, so the first render of the popover already
         // has the Update button and the "Showing:" line on it
         await this._restoreAppliedLayout(state);
+        return run === this.loadRun;
+    }
 
-        // Reopens itself where you left it — an overlay you have to summon after
-        // every refresh is an overlay you stop using.
-        // Not on a phone: the panel opens over most of a 412 px screen, so a refresh would
-        // greet the player with the game covered. The saved flag is left as it is (a desktop
-        // on the same synced settings still reopens), and the sidebar entry opens it.
-        if (this.settings.open && !isMobileMode()) this.show();
+    /** Try the failed read once more, then open: with the player's layout, or unsaved if it fails again */
+    async _showAfterReading() {
+        this.openPressed = true;
+        try {
+            if (!(await this._ensureRead())) return;
+        } catch (error) {
+            console.error('[OverlayPanel] Reading the layout again failed:', error);
+        }
+        if (this.isOpen) return;
+        this._open();
+    }
 
-        registerCommand({
-            name: 'Overlay',
-            hint: 'The tile overlay',
-            run: () => this.toggle(),
-        });
+    /**
+     * Whether the settings in hand are not this character's stored ones, so must not be saved as theirs.
+     * @returns {boolean}
+     */
+    _unread() {
+        return this.settingsUnread || (this.settingsKey !== null && this.settingsKey !== characterKey(STORAGE_KEY));
+    }
+
+    /**
+     * Wait for the read under way, or start one: a second would replace the settings the first brings back.
+     * @returns {Promise<boolean>} False when another start-up or a stop took over
+     */
+    _ensureRead() {
+        return this.loading || this._loadStored();
     }
 
     disable() {
@@ -694,6 +797,12 @@ class OverlayPanel {
             unregisterCommand('Overlay');
             this._removePanel();
             this.isInitialized = false;
+            // From here the settings are nobody's: the next character's are not read yet, and an open pressed
+            // now reads them first. A read still under way is for a panel that is no longer wanted
+            this.settingsUnread = true;
+            this.openPressed = false;
+            this.loadRun++;
+            this.loading = null;
         } catch (error) {
             console.error('[Overlay Panel] Disable failed part-way:', error);
         } finally {
@@ -716,12 +825,27 @@ class OverlayPanel {
         return this.settings.docked === true && !isMobileMode();
     }
 
+    /** Whether the panel on screen sits in the character column rather than floating. @returns {boolean} */
+    _isDocked() {
+        return this.panel?.dataset.docked === 'true';
+    }
+
     /** Open the panel, or raise it if it is already up */
     show() {
         if (this.isOpen) {
             bringPanelToFront(this.panel);
             return;
         }
+        if (this._unread()) {
+            this._showAfterReading();
+            return;
+        }
+        this._open();
+    }
+
+    /** Build the panel from the settings in hand */
+    _open() {
+        this.openPressed = false;
         // Held but no longer in the document: a docked panel whose column the
         // game took away, which on a phone is every screen that is not the
         // inventory. Torn down rather than abandoned — its refresh timer and its
@@ -789,15 +913,19 @@ class OverlayPanel {
      * `span` and the settings it could name would switch all four off without
      * ever mentioning them.
      *
-     * @param {Map<string, *>} values - Both forms of both keys, read in one transaction
-     * @returns {Promise<Object|null>} The settings, or null for a fresh character
+     * @param {Map<string, {found: boolean, value: *}>|null} reads - Both forms of both keys, read in one transaction
+     * @returns {Promise<{ok: boolean, value: Object|null}>} The settings, null for a fresh character;
+     *   `ok: false` when they could not be read
      */
-    async _readSettings(values) {
-        const current = await readScopedFrom(STORAGE_KEY, values, 'settings', null, { migrate: 'adopt' });
-        if (current && typeof current === 'object') return current;
+    async _readSettings(reads) {
+        const current = await readScopedCheckedFrom(STORAGE_KEY, reads, 'settings', { migrate: 'adopt' });
+        if (!current.ok) return current;
+        if (current.value && typeof current.value === 'object') return current;
 
-        const legacy = await readScopedFrom(LEGACY_STORAGE_KEY, values, 'settings', null, { migrate: 'adopt' });
-        if (!legacy || typeof legacy !== 'object') return null;
+        const old = await readScopedCheckedFrom(LEGACY_STORAGE_KEY, reads, 'settings', { migrate: 'adopt' });
+        if (!old.ok) return old;
+        const legacy = old.value;
+        if (!legacy || typeof legacy !== 'object') return { ok: true, value: null };
 
         // Everything that was never geometry comes across untouched; the pixels
         // become an order and a set of spans, and the pixels themselves are
@@ -806,13 +934,36 @@ class OverlayPanel {
         delete carried.positions;
         delete carried.sizes;
         delete carried.snapToGrid;
-        return { ...carried, ...migrate(legacy) };
+        return { ok: true, value: { ...carried, ...migrate(legacy) } };
     }
 
     _save() {
-        writeScoped(STORAGE_KEY, this.settings, 'settings').catch((error) => {
-            console.error('[OverlayPanel] Saving the layout failed:', error);
-        });
+        if (this._unread()) {
+            console.warn('[OverlayPanel] The stored layout has not been read, so this change is not saved over it.');
+            return;
+        }
+        this._writeOverlayRecord(STORAGE_KEY, this.settings);
+    }
+
+    /**
+     * Hand this character's record to storage, remembering it until it lands.
+     * @param {string} base - The key, unscoped
+     * @param {*} value - What to store
+     * @returns {Promise<void>}
+     */
+    async _writeOverlayRecord(base, value) {
+        const key = characterKey(base);
+        const write = { value };
+        this.unlanded.set(key, write);
+        const onLanded = () => {
+            if (this.unlanded.get(key) === write) this.unlanded.delete(key);
+        };
+        try {
+            // One that failed is queued again by storage, and stays here until that lands
+            if ((await writeScoped(base, value, 'settings', false, { onLanded })) !== false) onLanded();
+        } catch (error) {
+            console.error(`[OverlayPanel] Saving ${base} failed:`, error);
+        }
     }
 
     /**
@@ -830,14 +981,17 @@ class OverlayPanel {
      * to compare it against, and the Update button saves it back under that
      * name — which is what somebody who deleted it by accident wants.
      *
-     * @param {Map<string, *>} values - Both forms of the key, read in one transaction
+     * @param {Map<string, {found: boolean, value: *}>|null} reads - Both forms of the key, read in one transaction
      * @returns {Promise<void>}
      */
-    async _restoreAppliedLayout(values) {
+    async _restoreAppliedLayout(reads) {
         try {
             // Discard rather than adopt: which layout one character is showing
             // is not a fact about another character's screen
-            const name = await readScopedFrom(APPLIED_LAYOUT_KEY, values, 'settings', null, { migrate: 'discard' });
+            const { ok, value: name } = await readScopedCheckedFrom(APPLIED_LAYOUT_KEY, reads, 'settings', {
+                migrate: 'discard',
+            });
+            if (!ok) return;
             this.appliedLayout = typeof name === 'string' && name ? name : null;
         } catch (error) {
             console.error('[OverlayPanel] Reading the applied layout failed:', error);
@@ -850,9 +1004,8 @@ class OverlayPanel {
      */
     _setAppliedLayout(name) {
         this.appliedLayout = name || null;
-        writeScoped(APPLIED_LAYOUT_KEY, this.appliedLayout, 'settings').catch((error) => {
-            console.error('[OverlayPanel] Saving the applied layout failed:', error);
-        });
+        if (this._unread()) return;
+        this._writeOverlayRecord(APPLIED_LAYOUT_KEY, this.appliedLayout);
     }
 
     _createPanel() {
@@ -878,6 +1031,7 @@ class OverlayPanel {
         });
 
         this.panel.appendChild(this._createHeader(Boolean(host), this._wantsDock() && !host));
+        if (this._unread()) this.panel.appendChild(this._unreadNotice());
 
         // The scroll container, so the canvas below can be as large as the tiles
         // need without the panel growing to match
@@ -933,6 +1087,16 @@ class OverlayPanel {
         this._watchViewport();
         this._startRefreshing();
         this._checkPresetFit();
+    }
+
+    /** The line a panel opened on a failed read carries; a reopen reads again and draws none. @returns {HTMLElement} */
+    _unreadNotice() {
+        const notice = document.createElement('div');
+        notice.dataset.overlayUnread = '';
+        notice.textContent =
+            'Your saved layout could not be read. Changes are not kept; close and reopen to try again.';
+        Object.assign(notice.style, { flex: '0 0 auto', padding: '4px 8px', fontSize: '11px', color: '#ff9d9d' });
+        return notice;
     }
 
     /**
@@ -1910,7 +2074,7 @@ class OverlayPanel {
      * @returns {Promise<void>}
      */
     async _refreshLayoutNames() {
-        this.savedLayouts = layoutNames(await loadLayouts());
+        await this._readLayoutNames();
         if (this.isPickerOpen) {
             this._renderPicker();
             this._placePicker();
@@ -2268,8 +2432,14 @@ class OverlayPanel {
      * @returns {Promise<string[]>} Names
      */
     async listLayouts() {
-        this.savedLayouts = layoutNames(await loadLayouts());
-        return [...this.savedLayouts];
+        await this._readLayoutNames();
+        return [...(this.savedLayouts || [])];
+    }
+
+    /** Read the saved names again; a read that failed leaves what was known, null included */
+    async _readLayoutNames() {
+        const map = await loadLayouts({ checked: true });
+        if (map) this.savedLayouts = layoutNames(map);
     }
 
     /**
@@ -2289,12 +2459,15 @@ class OverlayPanel {
 
         try {
             const geometry = (await allGeometry())[GEOMETRY_KEY] || null;
-            this.savedLayouts = layoutNames(await saveLayout(key, toOPanelConfig(this.settings, geometry)));
+            const file = toOPanelConfig(this.settings, geometry);
+            const map = await saveLayout(key, file);
+            this.savedLayouts = layoutNames(map);
             if (this.isPickerOpen) {
                 this._renderPicker();
                 this._placePicker();
             }
-            return true;
+            // A write that did not land hands back the map as it was, so ask what is under the name now
+            return JSON.stringify(map[key]?.file) === JSON.stringify(file);
         } catch (error) {
             console.error('[OverlayPanel] Saving the named layout failed:', error);
             return false;
@@ -2349,7 +2522,17 @@ class OverlayPanel {
      */
     async applyNamedLayout(name, { byHand = true } = {}) {
         try {
+            // The palette offers layouts whether or not the overlay is up: applied before this character's
+            // settings are read, one would be saved over them or lost to the read. With the panel up on a
+            // failed read it goes on screen only, as the panel says
+            if (this.loading || (this._unread() && !this.isOpen)) {
+                if (!(await this._ensureRead()) || this._unread()) return false;
+            }
+            const run = this.loadRun;
+            const character = characterKey(STORAGE_KEY);
             const map = await loadLayouts();
+            // Stopped, or another character's by now: the pick was for neither
+            if (run !== this.loadRun || character !== characterKey(STORAGE_KEY)) return false;
             const key = normalizeName(name);
             // Nothing to build it against: a preset is an order and a set of
             // spans, and is correct at whatever width it lands on
@@ -2919,8 +3102,10 @@ class OverlayPanel {
         this.settings.textScale = 100;
 
         clearGeometry(GEOMETRY_KEY);
-        this.panel.style.width = `${DEFAULT_PANEL.width}px`;
-        this.panel.style.height = `${DEFAULT_PANEL.height}px`;
+        if (!this._isDocked()) {
+            this.panel.style.width = `${DEFAULT_PANEL.width}px`;
+            this.panel.style.height = `${DEFAULT_PANEL.height}px`;
+        }
         this.panel.style.fontSize = `${this._baseFontPx()}px`;
         // The design size is a desktop's; on a phone it is wider than the screen
         this._clampToViewport();
@@ -3050,7 +3235,8 @@ class OverlayPanel {
         // on, so an imported one cannot arrive half below the fold.
         const geometry = read.geometry || {};
         if (Object.keys(geometry).length) await saveGeometry(GEOMETRY_KEY, geometry);
-        await restoreGeometry(this.panel, GEOMETRY_KEY, { width: 220, height: 120 });
+        // Kept for when it floats, but not worn while docked: the column decides that panel's box
+        if (!this._isDocked()) await restoreGeometry(this.panel, GEOMETRY_KEY, { width: 220, height: 120 });
 
         // The arriving layout brings its own column count and its own text
         // scale, and neither is picked up by drawing alone: the grid reads the
@@ -4180,6 +4366,12 @@ class OverlayPanel {
             // A background tab draws nothing anyone sees, and a docked panel
             // whose column is gone has nothing to draw into until it is back
             if (document.hidden) return;
+            // Opened by hand with the setting off, nothing tears it down for the arriving character
+            if (this.settingsKey !== null && this.settingsKey !== characterKey(STORAGE_KEY)) {
+                this._removePanel();
+                this._announce();
+                return;
+            }
             this._ensureDocked();
             if (!this.panel?.isConnected) return;
             this._renderBody();
@@ -4210,9 +4402,15 @@ class OverlayPanel {
      * @returns {Promise<void>}
      */
     async _followActivity() {
-        // The names as last read. Storage is asynchronous and this is not; a
-        // tick before the first read simply falls through to the presets, which
-        // is the right answer for a player who has saved nothing.
+        // After a reload nobody has read the names yet, and deciding without them picks the preset over a
+        // layout the player saved for this activity
+        if (this.savedLayouts === null && this.settings.autoSwitchLayout) {
+            // Not every tick while storage is refusing, nor again while the first read is still out
+            if (Date.now() < this.layoutsReadAgainAt) return;
+            this.layoutsReadAgainAt = Date.now() + LAYOUTS_RETRY_MS;
+            await this._readLayoutNames();
+            if (this.savedLayouts === null) return;
+        }
         const saved = this.savedLayouts || [];
 
         const { state, apply } = decideAutoSwitch({

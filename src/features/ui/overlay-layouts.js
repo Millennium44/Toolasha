@@ -263,27 +263,31 @@ const record = createCuratedRecord({
  * popover with it. An unreadable one reads as the map last held, which before
  * any read is also empty. The deleted layouts' tombstones are left out.
  *
- * @returns {Promise<Object>} `{ [name]: {savedAt, file} }`
+ * @param {{checked?: boolean}} [options] - `checked` answers null for a map that could not be read
+ * @returns {Promise<Object|null>} `{ [name]: {savedAt, file} }`
  */
-export async function loadLayouts() {
-    return liveLayouts(await loadStoredLayouts());
+export async function loadLayouts({ checked = false } = {}) {
+    const map = await loadStoredLayouts({ checked });
+    return map && liveLayouts(map);
 }
 
 /**
  * The map as stored, tombstones and all: what a write starts from, so it keeps them.
- * @returns {Promise<Object>} The stored map
+ * @param {{checked?: boolean}} [options] - `checked` answers null for a map that could not be read
+ * @returns {Promise<Object|null>} The stored map
  */
-async function loadStoredLayouts() {
+async function loadStoredLayouts({ checked = false } = {}) {
     try {
         const previous = record.get();
         record.set({});
         const readable = await record.load();
         if (!readable) record.set(previous);
+        if (!readable && checked) return null;
         const map = record.get();
         return map && typeof map === 'object' ? map : {};
     } catch (error) {
         console.error('[OverlayLayouts] Reading the saved layouts failed:', error);
-        return {};
+        return checked ? null : {};
     }
 }
 

@@ -368,8 +368,8 @@ class MarketFilter {
 
         // Slot filter
         if (this.equipmentSlot !== 'all') {
-            const itemType = equipmentDetail.type || '';
-            if (!itemType.includes(this.equipmentSlot)) {
+            // The whole slot name: "earrings" contains "ring"
+            if (equipmentDetail.type !== `/equipment_types/${this.equipmentSlot}`) {
                 return false;
             }
         }

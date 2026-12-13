@@ -352,6 +352,17 @@ describe('quiet hours', () => {
         expect(result.urgency).toBe('critical');
     });
 
+    test('an emptied never-silence list lets quiet hours silence everything, as its help says', () => {
+        settings.values[DELIVERY_SETTING_KEYS.criticalCategories] = '';
+        const sent = stubNotificationAPI();
+        setLocalTime(3, 0);
+
+        const result = notificationService.notify('combat-death', 'You died in combat.');
+
+        expect(sent).toHaveLength(0);
+        expect(result.channels).toEqual(['title']);
+    });
+
     test('a visible tab still gets its toast at three in the morning', () => {
         setHidden(false);
         setLocalTime(3, 0);

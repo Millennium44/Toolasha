@@ -2775,6 +2775,7 @@ class ReplayCheck {
             return this.comparison;
         } catch (error) {
             console.error('[ReplayCheck] The check failed:', error);
+            if (generation !== this.generation) return null;
             this.error = `The simulation failed: ${error.message}`;
             return null;
         } finally {
@@ -2868,6 +2869,7 @@ class ReplayCheck {
         this.comparison = null;
         this.lastSimResult = null;
         this.uptime = null;
+        this.error = null;
         this.loaded = false;
         resetRecordTargetCache();
         // And the unit the empty box counts in, which is the cleared target's

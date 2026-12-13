@@ -90,6 +90,13 @@ vi.mock('../../core/config.js', () => ({
 }));
 
 const { default: tradeHistory, mergeHistory, pruneHistory } = await import('./trade-history.js');
+const {
+    buildListingsUpdated,
+    buildPartlyFilledBuy,
+    buildCancelledPartlyFilledBuy,
+    buildFilledBuyUncollected,
+    buildCollectedBuy,
+} = await import('../../__fixtures__/wire/market.js');
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 
 const KEY = 'tradeHistory_market123';
@@ -247,6 +254,36 @@ describe('a sync fold of a capped history with an earlier copy of it', () => {
 
         expect(Object.keys(forwards)).toHaveLength(4000);
         expect(forwards).toEqual(backwards);
+    });
+});
+
+describe('only a new fill is a trade', () => {
+    const send = (row) => tradeHistory.handleMarketUpdate(buildListingsUpdated([row]));
+
+    beforeEach(() => tradeHistory._seenFills?.clear());
+
+    test('collecting an older filled order does not replace the price of a later trade', () => {
+        send(buildFilledBuyUncollected());
+        send(buildFilledBuyUncollected({ id: 900299, price: 40000 }));
+        send(buildCollectedBuy());
+
+        expect(tradeHistory.getHistory('/items/sugar')).toMatchObject({ buy: 40000 });
+    });
+
+    test('canceling a partly filled order does not either, and a further fill of it does', () => {
+        send(buildPartlyFilledBuy());
+        send(buildPartlyFilledBuy({ id: 900299, price: 500 }));
+        send(buildCancelledPartlyFilledBuy());
+        expect(tradeHistory.getHistory('/items/cheese')).toMatchObject({ buy: 500 });
+
+        send(buildPartlyFilledBuy({ id: 900299, price: 500, filledQuantity: 5 }));
+        send(buildPartlyFilledBuy({ filledQuantity: 6 }));
+        expect(tradeHistory.getHistory('/items/cheese')).toMatchObject({ buy: 584 });
+    });
+
+    test('an order filled while away is recorded when it is collected', () => {
+        send(buildCollectedBuy());
+        expect(tradeHistory.getHistory('/items/sugar')).toMatchObject({ buy: 45280 });
     });
 });
 

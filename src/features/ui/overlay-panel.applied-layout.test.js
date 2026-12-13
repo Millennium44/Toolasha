@@ -26,12 +26,17 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async (key) => (store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null),
-        getMany: async (keys) => {
+        tryGetMany: async (keys) => {
             // One transaction however many keys it carries, which is what the
             // panel's start-up read is counted on
             store.transactions.push([...keys]);
             return new Map(
-                keys.map((key) => [key, store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null])
+                keys.map((key) => [
+                    key,
+                    store.data.has(key)
+                        ? { found: true, value: JSON.parse(JSON.stringify(store.data.get(key))) }
+                        : { found: false, value: null },
+                ])
             );
         },
         setJSON: async (key, value) => {
@@ -76,8 +81,7 @@ vi.mock('../../utils/character-key.js', () => ({
     characterKey: (base) => `${base}_scoped`,
     // The panel reads its three records in one batch now; the batch is keyed,
     // but what the scoped read means is still "whatever is filed under base"
-    readScopedFrom: async (base, _values, storeName, defaultValue = null) =>
-        scoped.data.has(base) ? scoped.data.get(base) : defaultValue,
+    readScopedCheckedFrom: async (base) => ({ ok: true, value: scoped.data.get(base) ?? null }),
     readScoped: async (base, storeName, defaultValue = null) => {
         // Un-batched: one transaction of its own, and up to two. Counted so a
         // test can say the start-up path no longer takes any.

@@ -137,6 +137,16 @@ describe('market filter', () => {
         expect(shown(grid)).toEqual(['large_talisman_belt']);
     });
 
+    test('the Ring slot does not show earrings, and Earrings does not show rings', () => {
+        game.items['/items/ring_of_armor'] = gear(70, 'ring', 'defense');
+        game.items['/items/earrings_of_armor'] = gear(70, 'earrings', 'defense');
+        const grid = openMarketplace(['ring_of_armor', 'earrings_of_armor', 'holy_sword']);
+        choose('toolasha-slot-filter', 'ring');
+        expect(shown(grid)).toEqual(['ring_of_armor']);
+        choose('toolasha-slot-filter', 'earrings');
+        expect(shown(grid)).toEqual(['earrings_of_armor']);
+    });
+
     test('an item whose icon carries only xlink:href is filtered like the rest', () => {
         const grid = openMarketplace(['wooden_sword', 'holy_sword', 'holy_bow'], { xlink: ['wooden_sword'] });
         choose('toolasha-level-min', 50);

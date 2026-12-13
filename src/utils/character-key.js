@@ -341,8 +341,8 @@ async function migrateLegacy(base, scopedKey, legacy, storeName, defaultValue, o
  * @param {boolean} [immediate] - Skip write debouncing
  * @returns {Promise<boolean>} Success status
  */
-export async function writeScoped(base, value, storeName = 'settings', immediate = false) {
-    return storage.set(characterKey(base), value, storeName, immediate);
+export async function writeScoped(base, value, storeName = 'settings', immediate = false, ...options) {
+    return storage.set(characterKey(base), value, storeName, immediate, ...options);
 }
 
 /**

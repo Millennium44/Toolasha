@@ -23,7 +23,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => null,
         setJSON: async () => {},
-        getMany: async (keys) => new Map(keys.map((key) => [key, null])),
+        tryGetMany: async (keys) => new Map(keys.map((key) => [key, { found: false, value: null }])),
     },
 }));
 vi.mock('../../utils/timer-registry.js', () => ({
@@ -55,7 +55,7 @@ vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }))
 const saved = vi.hoisted(() => ({ read: null, written: null }));
 vi.mock('../../utils/character-key.js', () => ({
     characterKey: (base) => `${base}_scoped`,
-    readScopedFrom: async (key) => (key === 'overlayPanelV2' ? saved.read : null),
+    readScopedCheckedFrom: async (key) => ({ ok: true, value: key === 'overlayPanelV2' ? saved.read : null }),
     readScoped: async (key) => (key === 'overlayPanelV2' ? saved.read : null),
     writeScoped: async (key, value) => {
         saved.written = value;

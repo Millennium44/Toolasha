@@ -43,12 +43,17 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async (key) => (store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null),
-        getMany: async (keys) => {
+        tryGetMany: async (keys) => {
             // One transaction however many keys it carries, which is what the
             // panel's start-up read is counted on
             store.transactions.push([...keys]);
             return new Map(
-                keys.map((key) => [key, store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null])
+                keys.map((key) => [
+                    key,
+                    store.data.has(key)
+                        ? { found: true, value: JSON.parse(JSON.stringify(store.data.get(key))) }
+                        : { found: false, value: null },
+                ])
             );
         },
         setJSON: async (key, value) => {
@@ -337,6 +342,24 @@ describe('following what you are doing', () => {
         at(SWITCH_STABILITY_MS);
         await overlayPanel._followActivity();
         expect(shown()).toEqual(PRESET_LAYOUTS.Combat.order);
+    });
+
+    test('after a reload a layout saved for the activity still wins, with the gear never opened', async () => {
+        overlayPanel.settings.visible = { dps: true, luck: true };
+        overlayPanel.settings.order = ['luck', 'dps'];
+        await overlayPanel.saveNamedLayout('Mine');
+        overlayPanel.settings.layoutActivity = { Mine: ACTIVITY.COMBAT };
+        overlayPanel.settings.visible = { dps: true };
+        // What a reload leaves: the names not asked for yet
+        overlayPanel.savedLayouts = null;
+        doing('combat');
+
+        await overlayPanel._followActivity();
+        at(SWITCH_STABILITY_MS);
+        await overlayPanel._followActivity();
+
+        expect(overlayPanel.appliedLayout).toBe('Mine');
+        expect(shown()).toEqual(['luck', 'dps']);
     });
 
     test('a change of activity brings up the other one', async () => {

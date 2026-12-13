@@ -42,6 +42,7 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => store.characterId,
+        getActionDetails: () => null,
         on: () => {},
         off: () => {},
     },
@@ -306,6 +307,26 @@ describe('Craftable sort mode', () => {
             '/actions/c',
             '/actions/gather',
         ]);
+    });
+
+    test('unpinning the last pinned action puts its tile back, with the default sort', async () => {
+        vi.useFakeTimers();
+        try {
+            const { container } = makePanels({ '/actions/a': 1, '/actions/b': 2, '/actions/c': 3 });
+            const shown = () => [...container.children].map((el) => el.dataset.hrid);
+
+            await actionPanelSort.togglePin('/actions/c');
+            actionPanelSort.triggerSort();
+            vi.advanceTimersByTime(300);
+            expect(shown()).toEqual(['/actions/c', '/actions/a', '/actions/b']);
+
+            await actionPanelSort.togglePin('/actions/c');
+            actionPanelSort.triggerSort();
+            vi.advanceTimersByTime(300);
+            expect(shown()).toEqual(['/actions/a', '/actions/b', '/actions/c']);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     test('does not re-attach panels that are already in sorted order', () => {

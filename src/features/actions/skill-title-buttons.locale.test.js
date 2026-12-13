@@ -40,6 +40,7 @@ vi.mock('./production-arbitrage.js', async () => {
         arrangeRows: actual.arrangeRows,
         rankProductionArbitrage: async () => [],
         clearProductionArbitrageCache: () => {},
+        stateFingerprint: () => 'state',
     };
 });
 

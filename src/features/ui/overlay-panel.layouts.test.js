@@ -30,12 +30,17 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async (key) => (store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null),
-        getMany: async (keys) => {
+        tryGetMany: async (keys) => {
             // One transaction however many keys it carries, which is what the
             // panel's start-up read is counted on
             store.transactions.push([...keys]);
             return new Map(
-                keys.map((key) => [key, store.data.has(key) ? JSON.parse(JSON.stringify(store.data.get(key))) : null])
+                keys.map((key) => [
+                    key,
+                    store.data.has(key)
+                        ? { found: true, value: JSON.parse(JSON.stringify(store.data.get(key))) }
+                        : { found: false, value: null },
+                ])
             );
         },
         setJSON: async (key, value) => {
@@ -47,6 +52,7 @@ vi.mock('../../core/storage.js', () => ({
                 ? { found: true, value: JSON.parse(JSON.stringify(store.data.get(key))) }
                 : { found: false, value: null },
         set: async (key, value) => {
+            if (store.refuseWrites) return false;
             store.data.set(key, JSON.parse(JSON.stringify(value)));
             return true;
         },
@@ -189,6 +195,27 @@ describe('saving and switching named layouts', () => {
 
         await overlayPanel.applyNamedLayout('Dungeon');
         expect(worn().order).toEqual(['dps', 'luck']);
+    });
+
+    test('a save that did not land says so, and Update does not read Saved', async () => {
+        wear(dungeonLayout());
+        await overlayPanel.saveNamedLayout('Dungeon');
+        overlayPanel.appliedLayout = 'Dungeon';
+        wear(marketLayout());
+        store.refuseWrites = true;
+        try {
+            expect(await overlayPanel.saveNamedLayout('New one')).toBe(false);
+
+            overlayPanel.openPicker();
+            const update = [...overlayPanel.pickerEl.querySelectorAll('button')].find((b) =>
+                b.textContent.startsWith('Update')
+            );
+            update.click();
+            await vi.waitFor(() => expect(update.textContent).not.toMatch(/^Update/));
+            expect(update.textContent).toBe('Could not save');
+        } finally {
+            store.refuseWrites = false;
+        }
     });
 
     test('saving over a name replaces it rather than adding a second', async () => {

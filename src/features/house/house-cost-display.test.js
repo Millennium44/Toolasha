@@ -791,21 +791,27 @@ describe('the list has no scroll position of its own to carry across a redraw', 
 describe('pricing setting listeners', () => {
     const KEYS = ['profitCalc_pricingMode', 'profitCalc_patientTickBuy', 'profitCalc_patientTickSell'];
 
-    test.each(KEYS)('a change of %s redraws an open modal, and not once the feature is disabled', async (key) => {
+    test.each(KEYS)('a change of %s reprices an open modal, and not once the feature is disabled', async (key) => {
         const { default: config } = await import('../../core/config.js');
-        const refresh = vi.spyOn(houseCostDisplay, 'refresh').mockImplementation(() => {});
         try {
             houseCostDisplay.initialize();
-            expect(houseCostDisplay.isInitialized).toBe(true);
+            const modalContent = document.createElement('div');
+            const costsSection = document.createElement('div');
+            costsSection.className = 'HousePanel_costs__test';
+            modalContent.appendChild(costsSection);
+            document.body.appendChild(modalContent);
+            await houseCostDisplay.addCostColumn(costsSection, '/house_rooms/mystical_study', modalContent);
+            expect(modalContent.textContent).toContain('@ 10 = 10K');
+
+            inventoryState.unitPrice = 20;
             config._notifySettingChange(key, 'hybrid');
-            expect(refresh).toHaveBeenCalledTimes(1);
+            await vi.waitFor(() => expect(modalContent.textContent).toContain('@ 20 = 20K'));
 
             houseCostDisplay.disable();
-            expect(houseCostDisplay.isInitialized).toBe(false);
             config._notifySettingChange(key, 'optimistic');
-            expect(refresh).toHaveBeenCalledTimes(1);
+            await Promise.resolve();
+            expect(modalContent.querySelector('.mwi-house-to-level')).toBeNull();
         } finally {
-            refresh.mockRestore();
             houseCostDisplay.disable();
         }
     });

@@ -36,7 +36,7 @@
  * yields to the event loop between slices (`utils/background-work.js`), and the
  * whole result is memoised on a fingerprint of everything that could move a
  * figure — the price snapshot, the five skill levels, the drinks in every
- * production slot, the gear, the pricing mode — so reopening the board with
+ * production slot, the gear, the house, the community buffs, the pricing mode — so reopening the board with
  * nothing changed costs nothing.
  */
 
@@ -109,6 +109,8 @@ export function stateFingerprint(priceStamp = marketAPI.lastFetchTimestamp || 0)
     const settings = [
         config.getSettingValue('profitCalc_pricingMode', 'hybrid'),
         config.getSetting('profitCalc_craftUpgradeItems') ? 'craft' : 'buy',
+        // "Direct recipe only" overrides the crafted upgrade item in the calculator
+        config.getSetting('itemTooltip_detailedProfitFlat') ? 'flat' : '',
         liquidityCapEnabled() ? 'cap' : 'nocap',
         testerShopEnabled() ? 'tester' : 'market',
         // The patient tick moves every profit-context price a row is built from
@@ -119,7 +121,20 @@ export function stateFingerprint(priceStamp = marketAPI.lastFetchTimestamp || 0)
     // Talismans ride on getEquipment()'s Map, not on its entries; the buff state version moves when they do
     const talismanVersion = dataManager.getBuffStateVersion?.() ?? 0;
 
-    return `${priceStamp}|${levels}|${drinks}|${gear}|${settings}|${talismanVersion}`;
+    // House rooms and community buffs move efficiency and speed without moving the buff state version
+    const house = Array.from(dataManager.getHouseRooms?.()?.values() || [])
+        .map((room) => `${room?.houseRoomHrid || ''}:${room?.level || 0}`)
+        .sort()
+        .join(',');
+    const community = (dataManager.characterData?.communityBuffs || [])
+        .map((buff) => `${buff?.hrid || ''}:${buff?.level || 0}`)
+        .sort()
+        .join(',');
+
+    // A snapshot moves the fetch stamp; an order book opened or a custom price edited moves only `priceVersion`
+    const priceVersion = marketAPI.priceVersion || 0;
+
+    return `${priceStamp}:${priceVersion}|${levels}|${drinks}|${gear}|${settings}|${house}|${community}|${talismanVersion}`;
 }
 
 /** Throw away the memoised ranking, for anything the fingerprint cannot see */

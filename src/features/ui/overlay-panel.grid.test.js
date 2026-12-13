@@ -38,7 +38,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => null,
         setJSON: async () => {},
-        getMany: async (keys) => new Map(keys.map((key) => [key, null])),
+        tryGetMany: async (keys) => new Map(keys.map((key) => [key, { found: false, value: null }])),
     },
 }));
 vi.mock('../../utils/timer-registry.js', () => ({
@@ -86,6 +86,8 @@ vi.mock('../../utils/opanel-config.js', async (importActual) => {
 vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }));
 
 const overlayPanel = (await import('./overlay-panel.js')).default;
+// These tests hand the panel its settings instead of having them read
+overlayPanel.settingsUnread = false;
 const { COLUMN_MIN, GAP, MAX_SPAN } = await import('../../utils/overlay-flow.js');
 const { fromOPanelConfig: realFromOPanelConfig } = await import('../../utils/opanel-config.js');
 

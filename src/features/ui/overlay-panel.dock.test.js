@@ -15,6 +15,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const geometry = vi.hoisted(() => ({ deferNextRestore: false, pending: [] }));
 
+const dialog = vi.hoisted(() => ({ answer: null }));
 const mobile = vi.hoisted(() => ({ mode: 'off' }));
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -30,7 +31,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => null,
         setJSON: async () => {},
-        getMany: async (keys) => new Map(keys.map((key) => [key, null])),
+        tryGetMany: async (keys) => new Map(keys.map((key) => [key, { found: false, value: null }])),
     },
 }));
 vi.mock('../../utils/timer-registry.js', () => ({
@@ -72,9 +73,11 @@ vi.mock('../../utils/overlay-rows.js', async (importActual) => ({
     moveRow: (order) => order,
 }));
 vi.mock('../../utils/opanel-config.js', () => ({ fromOPanelConfig: () => null, toOPanelConfig: () => ({}) }));
-vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }));
+vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => dialog.answer }));
 
 const overlayPanel = (await import('./overlay-panel.js')).default;
+// These tests hand the panel its settings instead of having them read
+overlayPanel.settingsUnread = false;
 
 const DOCK_HOST_CLASS = 'toolasha-overlay-dock-host';
 
@@ -473,6 +476,50 @@ describe('docked into the character column', () => {
 
         expect(dockedPanel.style.position).toBe('relative');
         expect(dockedPanel.style.top).toBe('');
+    });
+});
+
+describe('a layout change while docked', () => {
+    afterEach(() => {
+        dialog.answer = null;
+    });
+
+    test('Reset leaves the panel as wide as the column, not the floating size', async () => {
+        buildColumn();
+        overlayPanel.settings.docked = true;
+        overlayPanel.settings.dockHeightPx = 400;
+        overlayPanel.show();
+        overlayPanel.openPicker();
+        overlayPanel.settings.textScale = 150;
+        dialog.answer = 'reset';
+
+        [...overlayPanel.pickerEl.querySelectorAll('button')].find((b) => b.textContent === 'Reset layout').click();
+        await vi.waitFor(() => expect(overlayPanel.settings.textScale).toBe(100));
+
+        expect(overlayPanel.panel.style.width).toBe('100%');
+        expect(overlayPanel.panel.style.height).toBe('400px');
+    });
+
+    test('a layout carrying a floating position does not move the panel out of the column', async () => {
+        buildColumn();
+        overlayPanel.settings.docked = true;
+        overlayPanel.show();
+
+        geometry.deferNextRestore = true;
+        const applied = overlayPanel._applyLayout(
+            {
+                settings: { version: 2, order: ['luck'], visible: { luck: true }, span: {}, zoom: {} },
+                geometry: { left: 900, top: 500, width: 480, height: 320 },
+                unknown: [],
+            },
+            'switch to Mine'
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        geometry.pending[0]?.();
+        await applied;
+
+        expect(overlayPanel.panel.style.position).toBe('relative');
+        expect(overlayPanel.panel.style.top).toBe('');
     });
 });
 

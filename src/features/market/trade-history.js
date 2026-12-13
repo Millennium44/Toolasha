@@ -145,6 +145,9 @@ class TradeHistory {
         this._saveChain = null;
         this._saveTimer = null;
         this.initPromise = null;
+        // Listing id -> the filled quantity last seen this session. Collecting or canceling an order sends it
+        // again with its fills unchanged, and that is not a new trade
+        this._seenFills = new Map();
     }
 
     /**
@@ -400,6 +403,10 @@ class TradeHistory {
         data.endMarketListings.forEach((order) => {
             // Only track orders that actually filled
             if (order.filledQuantity === 0) return;
+            if (order.id !== undefined) {
+                if (this._seenFills.get(order.id) === order.filledQuantity) return;
+                this._seenFills.set(order.id, order.filledQuantity);
+            }
 
             const key = `${order.itemHrid}:${order.enhancementLevel || 0}`;
 

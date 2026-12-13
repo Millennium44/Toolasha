@@ -43,6 +43,8 @@ class ActionPanelSort {
         this.cachedStats = {}; // actionHrid → { profitPerHour, expPerHour }
         this.sortMode = 'default'; // 'default' | 'profit' | 'xp' | 'coinsPerXp' | 'craftable'
         this.sortTimeout = null; // Debounce timer
+        // The last pin was just removed: the tile it had moved to the front still has to go back
+        this._unpinSortOwed = false;
         this.initialized = false;
         /** In-flight load, so concurrent callers share one read @type {Promise<void>|null} */
         this._loading = null;
@@ -351,6 +353,7 @@ class ActionPanelSort {
     async togglePin(actionHrid) {
         if (this.pinnedActions.has(actionHrid)) {
             this.pinnedActions.delete(actionHrid);
+            if (this.pinnedActions.size === 0) this._unpinSortOwed = true;
         } else {
             this.pinnedActions.add(actionHrid);
         }
@@ -453,7 +456,7 @@ class ActionPanelSort {
         const hasPinnedActions = this.pinnedActions.size > 0;
 
         // Only sort if a sort mode is active OR there are pinned actions
-        if (this.sortMode === 'default' && !hasPinnedActions) {
+        if (this.sortMode === 'default' && !hasPinnedActions && !this._unpinSortOwed) {
             return;
         }
 
@@ -474,6 +477,7 @@ class ActionPanelSort {
      */
     sortPanelsByProfit() {
         const sortMode = this.sortMode;
+        this._unpinSortOwed = false;
 
         // Group panels by their parent container
         const containerMap = new Map();

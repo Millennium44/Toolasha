@@ -16,6 +16,8 @@ const game = vi.hoisted(() => ({
     skills: [],
     drinks: {},
     equipment: new Map(),
+    houseRooms: new Map(),
+    communityBuffs: [],
 }));
 
 const calculator = vi.hoisted(() => ({
@@ -26,6 +28,7 @@ const calculator = vi.hoisted(() => ({
 
 const market = vi.hoisted(() => ({
     lastFetchTimestamp: Date.now(),
+    priceVersion: 0,
     /** itemHrid → price timestamp (ms) */
     stamps: {},
 }));
@@ -33,6 +36,7 @@ const market = vi.hoisted(() => ({
 const settings = vi.hoisted(() => ({
     pricingMode: 'hybrid',
     craftUpgradeItems: false,
+    directRecipeOnly: false,
 }));
 
 const liquidity = vi.hoisted(() => ({
@@ -43,7 +47,11 @@ const liquidity = vi.hoisted(() => ({
 
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: (key) => (key === 'profitCalc_craftUpgradeItems' ? settings.craftUpgradeItems : true),
+        getSetting: (key) => {
+            if (key === 'profitCalc_craftUpgradeItems') return settings.craftUpgradeItems;
+            if (key === 'itemTooltip_detailedProfitFlat') return settings.directRecipeOnly;
+            return true;
+        },
         getSettingValue: (key, fallback) => {
             if (key === 'profitCalc_pricingMode') return settings.pricingMode;
             return key in settings ? settings[key] : fallback;
@@ -59,6 +67,10 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDrinkSlots: (type) => game.drinks[type] || [],
         getEquipment: () => game.equipment,
         getBuffStateVersion: () => game.buffVersion,
+        getHouseRooms: () => game.houseRooms,
+        get characterData() {
+            return { communityBuffs: game.communityBuffs };
+        },
     },
 }));
 
@@ -66,6 +78,9 @@ vi.mock('../../api/marketplace.js', () => ({
     default: {
         get lastFetchTimestamp() {
             return market.lastFetchTimestamp;
+        },
+        get priceVersion() {
+            return market.priceVersion;
         },
         getPriceTimestamp: (hrid) => market.stamps[hrid] ?? market.lastFetchTimestamp,
     },
@@ -404,6 +419,43 @@ describe('stateFingerprint', () => {
         delete settings.profitCalc_patientTickSell;
         delete settings.profitCalc_patientTickBuy;
         expect(stateFingerprint(5)).toBe(off);
+    });
+
+    test('moves with one house room upgraded, whichever room it was', () => {
+        const brewery = { houseRoomHrid: '/house_rooms/brewery', level: 4 };
+        const kitchen = { houseRoomHrid: '/house_rooms/kitchen', level: 4 };
+        game.houseRooms = new Map([
+            ['/house_rooms/brewery', brewery],
+            ['/house_rooms/kitchen', kitchen],
+        ]);
+        const before = stateFingerprint(5);
+        game.houseRooms = new Map([
+            ['/house_rooms/brewery', { ...brewery, level: 5 }],
+            ['/house_rooms/kitchen', kitchen],
+        ]);
+        expect(stateFingerprint(5)).not.toBe(before);
+        game.houseRooms = new Map();
+    });
+
+    test('moves with a community buff level', () => {
+        game.communityBuffs = [{ hrid: '/community_buff_types/production_efficiency', level: 12 }];
+        const before = stateFingerprint(5);
+        game.communityBuffs = [{ hrid: '/community_buff_types/production_efficiency', level: 13 }];
+        expect(stateFingerprint(5)).not.toBe(before);
+        game.communityBuffs = [];
+    });
+
+    test('moves when an order book or a custom price moves a price between snapshots', () => {
+        const before = stateFingerprint(5);
+        market.priceVersion += 1;
+        expect(stateFingerprint(5)).not.toBe(before);
+    });
+
+    test('moves with "direct recipe only", which stops upgrade items being crafted', () => {
+        const before = stateFingerprint(5);
+        settings.directRecipeOnly = true;
+        expect(stateFingerprint(5)).not.toBe(before);
+        settings.directRecipeOnly = false;
     });
 
     test('moves with the volume-cap switch', () => {

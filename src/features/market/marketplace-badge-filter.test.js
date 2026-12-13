@@ -12,11 +12,28 @@
  * and the number landing somewhere that threw the badge's styling away.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ listings: null, styles: new Map(), handlers: [], notified: [] }));
+const game = vi.hoisted(() => ({
+    listings: null,
+    styles: new Map(),
+    handlers: [],
+    notified: [],
+    settings: {},
+    settingCallbacks: {},
+}));
 
-vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (key) => game.settings[key] !== false,
+        onSettingChange: (key, callback) => {
+            (game.settingCallbacks[key] ||= []).push(callback);
+            return () => {
+                game.settingCallbacks[key] = game.settingCallbacks[key].filter((held) => held !== callback);
+            };
+        },
+    },
+}));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
         register: () => () => {},
@@ -236,6 +253,59 @@ describe('starting up with listings already on the books', () => {
         badgeFilter.refresh();
 
         expect(hiding()).toBe(true);
+    });
+});
+
+describe('switching the badge setting while listing notifications keep the module running', () => {
+    const SETTING = 'market_badgeOnlyWhenFinished';
+    const css = () => game.styles.get('mwi-marketplace-badge-filter') || '';
+    const hiding = () => css().includes(') { display: none');
+    /** Change the setting the way config does: the value first, then its callbacks */
+    const setBadgeSetting = (on) => {
+        game.settings[SETTING] = on;
+        for (const callback of game.settingCallbacks[SETTING] || []) callback(on);
+    };
+
+    beforeEach(() => {
+        game.styles.clear();
+        game.listings = [listing({ filledQuantity: 30, unclaimedItemCount: 30 })];
+        badgeFilter.disable();
+        buildSidebar();
+    });
+
+    afterEach(() => {
+        badgeFilter.disable();
+        game.settings = {};
+    });
+
+    test('off gives the hidden badge back at once', () => {
+        badgeFilter.initialize();
+        expect(hiding()).toBe(true);
+
+        setBadgeSetting(false);
+        expect(hiding()).toBe(false);
+
+        // Nor does the next listing change write into it
+        game.listings = [listing({ id: 1 })];
+        badgeFilter.refresh();
+        marketBadge().textContent = '4';
+        badgeFilter._paint();
+        expect(marketBadge().textContent).toBe('4');
+    });
+
+    test('on takes effect at once, not at the next listing change', () => {
+        game.settings[SETTING] = false;
+        badgeFilter.initialize();
+        expect(hiding()).toBe(false);
+
+        setBadgeSetting(true);
+        expect(hiding()).toBe(true);
+    });
+
+    test('stopping the module stops listening to the setting', () => {
+        badgeFilter.initialize();
+        badgeFilter.disable();
+        expect(game.settingCallbacks[SETTING]).toEqual([]);
     });
 });
 

@@ -250,19 +250,81 @@ export async function allGeometry() {
     return loading;
 }
 
+/** Changes not stored yet, by storage key: a newer queued write takes an older one's place, so it carries them all */
+const waitingChanges = new Map();
+
+/**
+ * Apply one change to a map several tabs write, in the stored copy rather than this tab's.
+ * @param {string} key - Storage key
+ * @param {(map: Object) => void} change - Edits the map it is handed; run again if the write has to wait
+ * @param {Object} whole - This tab's copy, the change already in it
+ * @param {Object} [whenAbsent] - What to change when nothing is stored
+ * @returns {Promise<void>}
+ */
+async function changeStored(key, change, whole, whenAbsent = {}) {
+    const changes = [...(waitingChanges.get(key) || []), change];
+    waitingChanges.set(key, changes);
+    // Each change leaves once it is on disk: an update that answered null for taking too long can still commit,
+    // and the queued write below must not put it back over a newer move from another tab
+    const onLanded = () => {
+        waitingChanges.set(
+            key,
+            (waitingChanges.get(key) || []).filter((waiting) => !changes.includes(waiting))
+        );
+    };
+    const onStored = (stored) => {
+        const map = { ...(stored && typeof stored === 'object' ? stored : whenAbsent) };
+        const waiting = waitingChanges.get(key) || [];
+        for (const apply of changes) if (waiting.includes(apply)) apply(map);
+        return map;
+    };
+    if (await storage.update(key, onStored, 'settings', { onLanded })) {
+        onLanded();
+        return;
+    }
+    // Could not be written just now: queue it, still as a change to whatever is stored when it lands
+    await storage.set(key, whole, 'settings', false, { fold: onStored, onLanded });
+}
+
+/**
+ * Change one panel's record, in hand and in storage.
+ *
+ * Every tab writes this one map and each holds its own copy from when it loaded, so the copy is never written
+ * whole: the change is applied to what is stored now, inside one transaction. Writing the copy put every other
+ * panel back where it stood when this tab opened, and a copy left empty by a failed read erased them all.
+ *
+ * @param {string} panelKey - Which panel
+ * @param {(record: Object|undefined) => Object|undefined} change - The panel's next record from its current one;
+ *   undefined forgets the panel
+ * @param {string} failure - What to log when the write fails
+ * @returns {Promise<void>}
+ */
+async function changeRecord(panelKey, change, failure) {
+    const all = await allGeometry();
+    const applyTo = (map) => {
+        const next = change(map[panelKey]);
+        if (next === undefined) delete map[panelKey];
+        else map[panelKey] = next;
+    };
+    applyTo(all);
+    try {
+        if (typeof storage.update !== 'function') {
+            await storage.setJSON(STORAGE_KEY, all, 'settings');
+            return;
+        }
+        await changeStored(STORAGE_KEY, applyTo, all);
+    } catch (error) {
+        console.error(`[PanelGeometry] ${failure}:`, error);
+    }
+}
+
 /**
  * Remember a panel's geometry.
  * @param {string} panelKey - Which panel
  * @param {Object} geometry - `{left, top, width, height}`
  */
 export async function saveGeometry(panelKey, geometry) {
-    const all = await allGeometry();
-    all[panelKey] = { ...all[panelKey], ...geometry };
-    try {
-        await storage.setJSON(STORAGE_KEY, all, 'settings');
-    } catch (error) {
-        console.error('[PanelGeometry] Saving geometry failed:', error);
-    }
+    await changeRecord(panelKey, (record) => ({ ...record, ...geometry }), 'Saving geometry failed');
 }
 
 /**
@@ -270,13 +332,7 @@ export async function saveGeometry(panelKey, geometry) {
  * @param {string} panelKey - Which panel
  */
 export async function clearGeometry(panelKey) {
-    const all = await allGeometry();
-    delete all[panelKey];
-    try {
-        await storage.setJSON(STORAGE_KEY, all, 'settings');
-    } catch (error) {
-        console.error('[PanelGeometry] Clearing geometry failed:', error);
-    }
+    await changeRecord(panelKey, () => undefined, 'Clearing geometry failed');
 }
 
 /**
@@ -288,16 +344,15 @@ export async function clearGeometry(panelKey) {
  * @param {string} panelKey - Which panel
  */
 export async function clearSize(panelKey) {
-    const all = await allGeometry();
-    if (!all[panelKey]) return;
-
-    const { width: _width, height: _height, ...rest } = all[panelKey];
-    all[panelKey] = rest;
-    try {
-        await storage.setJSON(STORAGE_KEY, all, 'settings');
-    } catch (error) {
-        console.error('[PanelGeometry] Clearing a panel size failed:', error);
-    }
+    await changeRecord(
+        panelKey,
+        (record) => {
+            if (!record) return undefined;
+            const { width: _width, height: _height, ...rest } = record;
+            return rest;
+        },
+        'Clearing a panel size failed'
+    );
 }
 
 /**
@@ -310,16 +365,15 @@ export async function clearSize(panelKey) {
  * @param {string} panelKey - Which panel
  */
 export async function clearPosition(panelKey) {
-    const all = await allGeometry();
-    if (!all[panelKey]) return;
-
-    const { left: _left, top: _top, ...rest } = all[panelKey];
-    all[panelKey] = rest;
-    try {
-        await storage.setJSON(STORAGE_KEY, all, 'settings');
-    } catch (error) {
-        console.error('[PanelGeometry] Clearing a panel position failed:', error);
-    }
+    await changeRecord(
+        panelKey,
+        (record) => {
+            if (!record) return undefined;
+            const { left: _left, top: _top, ...rest } = record;
+            return rest;
+        },
+        'Clearing a panel position failed'
+    );
 }
 
 /**
@@ -522,7 +576,13 @@ export async function saveOpenState(panelKey, open) {
             return;
         }
         flags[panelKey] = Boolean(open);
-        await storage.set(key, flags, 'settings');
+        if (typeof storage.update !== 'function') {
+            await storage.set(key, flags, 'settings');
+            return;
+        }
+        // Only this panel's flag, onto what is stored now, for the reason `changeRecord` gives. With nothing stored
+        // the flags in hand are the ones an older build kept, and go down whole
+        await changeStored(key, (map) => (map[panelKey] = Boolean(open)), flags, flags);
     } catch (error) {
         console.error('[PanelGeometry] Remembering whether a panel was open failed:', error);
     }

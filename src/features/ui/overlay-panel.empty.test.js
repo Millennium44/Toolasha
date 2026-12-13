@@ -30,7 +30,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => null,
         setJSON: async () => {},
-        getMany: async (keys) => new Map(keys.map((key) => [key, null])),
+        tryGetMany: async (keys) => new Map(keys.map((key) => [key, { found: false, value: null }])),
     },
 }));
 vi.mock('../../utils/timer-registry.js', () => ({
@@ -65,7 +65,7 @@ vi.mock('../../utils/character-key.js', () => ({
     characterKey: (base) => `${base}_scoped`,
     // Key-aware, because the panel reads two: the current record and, when
     // there is none, the one the pixel-era build left behind
-    readScopedFrom: async (key) => (key === 'overlayPanelV2' ? saved.read : saved.legacy),
+    readScopedCheckedFrom: async (key) => ({ ok: true, value: key === 'overlayPanelV2' ? saved.read : saved.legacy }),
     readScoped: async (key) => (key === 'overlayPanelV2' ? saved.read : saved.legacy),
     writeScoped: async (key, value) => {
         saved.written = value;

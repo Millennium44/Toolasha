@@ -35,6 +35,8 @@ class TradeHistoryDisplay {
         // Last history the chip drew, kept so the container watcher can redraw it without
         // waiting on a fresh order-book push. See setupObserver().
         this.currentHistory = null;
+        // The prices and history the chip on screen was drawn from
+        this.drawnFrom = null;
         this.isInitialized = false;
         this.needsPriceDataRetry = false; // Track if we need to retry due to missing price data
         this.unregisterSettingChange = null;
@@ -103,8 +105,13 @@ class TradeHistoryDisplay {
 
         // Check if this is the same item
         if (itemHrid === this.currentItemHrid && enhancementLevel === this.currentEnhancementLevel) {
-            // Re-render if display was removed by React, otherwise skip
-            if (!this.needsPriceDataRetry && document.querySelector('.mwi-trade-history')) {
+            // Re-render if display was removed by React, or if the top prices or the player's own last
+            // price moved since it was drawn; otherwise skip
+            if (
+                !this.needsPriceDataRetry &&
+                document.querySelector('.mwi-trade-history') &&
+                this.drawnFrom === this.drawInputs(tradeHistory.getHistory(itemHrid, enhancementLevel))
+            ) {
                 return;
             }
         }
@@ -193,6 +200,15 @@ class TradeHistoryDisplay {
     }
 
     /**
+     * What the chip is drawn from, as one comparable value.
+     * @param {Object|null} history - The player's own last prices for the item on screen
+     * @returns {string}
+     */
+    drawInputs(history) {
+        return JSON.stringify([this.extractCurrentPrices(null), history]);
+    }
+
+    /**
      * Update trade history display
      * @param {HTMLElement} panel - Current item panel (unused, kept for signature compatibility)
      * @param {Object|null} history - Trade history { buy, buyAt, sell, sellAt } or null
@@ -276,6 +292,7 @@ class TradeHistoryDisplay {
         // Append to button container
         buttonContainer.appendChild(historyDiv);
 
+        this.drawnFrom = this.drawInputs(history);
         // Clear retry flag since we successfully displayed
         this.needsPriceDataRetry = false;
     }

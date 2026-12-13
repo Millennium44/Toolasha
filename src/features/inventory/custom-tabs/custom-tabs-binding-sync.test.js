@@ -251,3 +251,125 @@ describe('removing a loadout-bound item by hand', () => {
         expect(ui._config.tabs[0].items).toEqual([`${SWORD}+5`, SHIELD]);
     });
 });
+
+describe('two loadouts with one name', () => {
+    const BRUSH = '/items/brush';
+    const SHEARS = '/items/shears';
+    const HAT = '/items/hat';
+    const worn = (...hrids) => hrids.map((itemHrid) => ({ itemHrid, enhancementLevel: 0 }));
+
+    /** The tab as it stands after pressing the second loadout's button */
+    async function bindTo(items) {
+        ui.cleanup();
+        storageMock.reset();
+        const config = boundConfig();
+        config.tabs[0].items = [...items];
+        config.tabs[0].loadoutBindings = { Main: [...items] };
+        storageMock.storeFor('settings').set('char1_inventoryTabs_config', config);
+        ui = new CustomTabsUI();
+        await ui.initialize();
+    }
+
+    test('a tab bound to the second keeps its items, and follows its changes', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, HAT) },
+            12: { name: 'Main', equipment: worn(SHEARS, HAT) },
+        };
+        await bindTo([SHEARS, HAT]);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([SHEARS, HAT]);
+
+        loadoutSnapshotMock.snapshots[12].equipment = worn(SHEARS, HAT, SWORD);
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([SHEARS, HAT, SWORD]);
+    });
+
+    test('a tab both were added to keeps the items of both', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, HAT) },
+            12: { name: 'Main', equipment: worn(SHEARS, HAT, SWORD) },
+        };
+        await bindTo([BRUSH, HAT, SHEARS, SWORD]);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT, SHEARS, SWORD]);
+    });
+
+    const at = (itemHrid, enhancementLevel) => ({ itemHrid, enhancementLevel });
+
+    test('two copies of one item, added from both, both stay and follow their level', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: [at(SWORD, 5), ...worn(HAT)] },
+            12: { name: 'Main', equipment: [at(SWORD, 7), ...worn(BRUSH)] },
+        };
+        // Added from 12 first, so the binding is not in loadout order
+        const added = [`${SWORD}+7`, BRUSH, `${SWORD}+5`, HAT];
+        await bindTo(added);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual(added);
+
+        loadoutSnapshotMock.snapshots[11].equipment[0] = at(SWORD, 6);
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([`${SWORD}+7`, BRUSH, `${SWORD}+6`, HAT]);
+    });
+
+    test('loadouts holding the same items in another order do not stop the tab following', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, HAT) },
+            12: { name: 'Main', equipment: worn(BRUSH, SHEARS, HAT) },
+        };
+        await bindTo([BRUSH, HAT, SWORD, SHEARS]);
+
+        // Both 12 and the two together hold the same three; the sword left the loadout
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT, SHEARS]);
+    });
+
+    test('the same items at other levels: the tab follows its own copy up', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: [at(SWORD, 10), at(HAT, 3)] },
+            12: { name: 'Main', equipment: [at(SWORD, 6), at(HAT, 3)] },
+        };
+        await bindTo([`${SWORD}+5`, `${HAT}+3`]);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([`${SWORD}+6`, `${HAT}+3`]);
+    });
+
+    test('a loadout changed past recognition does not hand its tab to the other one', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, '/items/e', '/items/f', '/items/g', '/items/h') },
+            12: { name: 'Main', equipment: worn(HAT, SWORD) },
+        };
+        await bindTo([BRUSH, HAT]);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([BRUSH, HAT]);
+    });
+
+    test('an item another loadout of the name still holds is not dropped on the guess', async () => {
+        // The tab was filled from the first, which has since lost the hat and the sword to the second
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, '/items/e') },
+            12: { name: 'Main', equipment: worn(HAT, SWORD, SHEARS) },
+        };
+        await bindTo([HAT, SWORD, BRUSH]);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toContain(BRUSH);
+    });
+
+    test('when there is no telling which, nothing is taken out of the tab', async () => {
+        loadoutSnapshotMock.snapshots = {
+            11: { name: 'Main', equipment: worn(BRUSH, HAT) },
+            12: { name: 'Main', equipment: worn(SWORD, HAT) },
+        };
+        await bindTo([SHEARS, HAT]);
+
+        ui._onLoadoutSnapshotUpdate();
+        expect(ui._config.tabs[0].items).toEqual([SHEARS, HAT]);
+        expect(ui._config.tabs[0].loadoutBindings.Main).toEqual([SHEARS, HAT]);
+    });
+});

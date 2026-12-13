@@ -356,7 +356,8 @@ class NotificationService {
      */
     isCritical(category) {
         const list = config.getSetting(DELIVERY_SETTING_KEYS.criticalCategories, DEFAULT_CRITICAL_CATEGORIES);
-        return isCriticalCategory(category, list || DEFAULT_CRITICAL_CATEGORIES);
+        // `??`, not `||`: an emptied box means nothing outranks quiet hours or the digest, as its help says
+        return isCriticalCategory(category, list ?? DEFAULT_CRITICAL_CATEGORIES);
     }
 
     /**

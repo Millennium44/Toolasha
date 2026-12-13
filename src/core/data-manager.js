@@ -2514,17 +2514,14 @@ class DataManager {
             return;
         }
 
+        // Merged, since an upgrade's message may name only the room that changed. The init snapshot is
+        // what the simulators' player DTO reads, and the room map below what the profit figures read
+        const rooms = { ...(this.characterData?.characterHouseRoomMap || {}), ...houseRoomMap };
+        if (this.characterData) this.characterData.characterHouseRoomMap = rooms;
+
         this.characterHouseRooms.clear();
-        for (const [_hrid, room] of Object.entries(houseRoomMap)) {
+        for (const room of Object.values(rooms)) {
             this.characterHouseRooms.set(room.houseRoomHrid, room);
-        }
-        // The init snapshot too, so anything still reading the character's
-        // own map (the simulators' player DTO) sees the room it just built
-        if (this.characterData) {
-            this.characterData.characterHouseRoomMap = { ...(this.characterData.characterHouseRoomMap || {}) };
-            for (const [hrid, room] of Object.entries(houseRoomMap)) {
-                this.characterData.characterHouseRoomMap[hrid] = room;
-            }
         }
     }
 
