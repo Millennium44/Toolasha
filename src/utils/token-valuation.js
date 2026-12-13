@@ -18,6 +18,7 @@ const TOKEN_ESSENCE_MAP = {
     '/items/sinister_token': '/items/sinister_essence',
     '/items/enchanted_token': '/items/enchanted_essence',
     '/items/pirate_token': '/items/pirate_essence',
+    '/items/constellation_token': '/items/constellation_essence',
 };
 
 /**
@@ -27,7 +28,7 @@ const TOKEN_ESSENCE_MAP = {
  */
 export const MODE_BOOK_SELL = 'modeBookSell';
 
-/** The four dungeon currency tokens; each can be valued through its own token shop. */
+/** The dungeon currency tokens; each can be valued through its own token shop. */
 export const DUNGEON_TOKEN_HRIDS = new Set(Object.keys(TOKEN_ESSENCE_MAP));
 
 /**

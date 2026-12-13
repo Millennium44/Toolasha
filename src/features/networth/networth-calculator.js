@@ -278,6 +278,7 @@ const DUNGEON_TOKEN_HRIDS = new Set([
     '/items/sinister_token',
     '/items/enchanted_token',
     '/items/pirate_token',
+    '/items/constellation_token',
 ]);
 
 /** The labyrinth shop's currency */

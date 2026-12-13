@@ -18,6 +18,22 @@ Missing materials and the drink timer now cost each queued action with the loado
 
 Protect From below 2 or above the target now predicts as no protection, as in game, instead of too few attempts or a blank action bar line, and Conservation now thins protections in the enhancer achievement and route costs at the target.
 
+### Constellation Token valued like the other dungeon tokens
+
+The Temple's token now counts in net worth, token tooltips, inventory totals and the shop shortcut, and the Temple joins the collection filters.
+
+### Labyrinth step tools keep their place
+
+Next no longer offers exit beacons twice on one floor, switching characters no longer wipes the new character's drawn route, and the best-level record no longer counts a room as won from another floor's grid after a reconnect.
+
+### Guild trial ledger keeps both trials
+
+Two alts in one guild finishing trials at the same moment in two tabs no longer drop each other's trial.
+
+### Gourmet and collection rates
+
+The action bar's items per hour counts a Seal of Gourmet, and the collection "time to next tier" sort now counts the community efficiency buff, the 3 s minimum action time and Gourmet copies.
+
 ### Bulk Sell kept stacks counted right
 
 A craft queued while a sell form is open is no longer read as a sale, a press that finds the whole stack kept says "held" instead of "no longer in inventory", and Retry no longer counts the same kept units again.

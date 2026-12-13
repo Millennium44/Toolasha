@@ -74,3 +74,39 @@ describe('dungeonShopOffers pricing', () => {
         expect(offer.goldPerToken).toBe(0);
     });
 });
+
+describe('dungeonShopOffers for the Constellation Temple', () => {
+    test('lists the Temple shop lines from the game data, priced per token', async () => {
+        vi.resetModules();
+        vi.doMock('../../core/data-manager.js', () => ({
+            default: {
+                getInitClientData: () => ({
+                    itemDetailMap: {
+                        '/items/constellation_essence': { name: 'Constellation Essence' },
+                        '/items/taurus_horn': { name: 'Taurus Horn' },
+                    },
+                    shopItemDetailMap: {
+                        e: {
+                            itemHrid: '/items/constellation_essence',
+                            costs: [{ itemHrid: '/items/constellation_token', count: 1 }],
+                        },
+                        t: {
+                            itemHrid: '/items/taurus_horn',
+                            costs: [{ itemHrid: '/items/constellation_token', count: 3000 }],
+                        },
+                    },
+                }),
+            },
+        }));
+        const mod = await import('./dungeon-shop-offers.js');
+        expect(mod.DUNGEON_TOKEN_HRIDS).toContain('/items/constellation_token');
+        const offers = mod.dungeonShopOffers('/items/constellation_token', (hrid) =>
+            hrid === '/items/taurus_horn' ? 9000 : null
+        );
+        expect(offers.map((o) => [o.name, o.cost, o.goldPerToken])).toEqual([
+            ['Constellation Essence', 1, 0],
+            ['Taurus Horn', 3000, 3],
+        ]);
+        vi.doUnmock('../../core/data-manager.js');
+    });
+});

@@ -41,6 +41,7 @@ const CURRENCY_ICON_IDS = new Set([
     'sinister_token',
     'enchanted_token',
     'pirate_token',
+    'constellation_token',
     'labyrinth_token',
     'guild_token',
 ]);
