@@ -81,16 +81,20 @@ export function gridSize(floor) {
     return Math.min(3 + f, 8);
 }
 
-/** Rooms a full clear of a floor enters — the whole grid. */
+/**
+ * Rooms a full clear of a floor enters — the whole grid but the entrance, which the game hands over
+ * already cleared and which costs no torch (measured 2026-12-13: a 4x4 floor 1 starts with [0][0] cleared,
+ * and the first room entered spends the first torch).
+ */
 export function roomsFullClear(floor) {
     const g = gridSize(floor);
-    return g * g;
+    return g * g - 1;
 }
 
-/** Rooms a rush across a floor enters — the shortest corner-to-corner path. */
+/** Rooms a rush across a floor enters — the shortest corner-to-corner path, less the cleared entrance. */
 export function roomsRush(floor) {
     const g = gridSize(floor);
-    return 2 * g - 1;
+    return 2 * g - 2;
 }
 
 /**

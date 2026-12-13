@@ -87,26 +87,27 @@ describe('the grid arithmetic, straight from the game guide', () => {
         expect(gridSize(17)).toBe(8);
     });
 
-    test('a full clear enters the whole grid; a rush the corner-to-corner path', () => {
-        expect(roomsFullClear(1)).toBe(16);
-        expect(roomsFullClear(5)).toBe(64);
-        expect(roomsRush(1)).toBe(7); // 4+4−1 rooms along the shortest path
-        expect(roomsRush(5)).toBe(15);
+    test('a full clear enters the whole grid but the cleared entrance; a rush the corner-to-corner path less it', () => {
+        // Measured live 2026-12-13: floor 1 is 4x4 with the entrance already cleared, and entering costs no torch
+        expect(roomsFullClear(1)).toBe(15);
+        expect(roomsFullClear(5)).toBe(63);
+        expect(roomsRush(1)).toBe(6); // 4+4−1 rooms along the shortest path, the entrance already cleared
+        expect(roomsRush(5)).toBe(14);
     });
 
     test('the plan sums rushed floors as paths and the rest as full grids', () => {
-        // Rush ≤2, deepest 3: 7 + 9 + 36
-        expect(torchesForPlan(2, 3)).toBe(52);
+        // Rush ≤2, deepest 3: 6 + 8 + 35
+        expect(torchesForPlan(2, 3)).toBe(49);
         // Rush nothing: full clears only
-        expect(torchesForPlan(0, 2)).toBe(16 + 25);
+        expect(torchesForPlan(0, 2)).toBe(15 + 24);
     });
 
     test('the advisor table marks which rush floors fit the capacity', () => {
         const rows = rushFloorTable(3, 60);
         expect(rows).toHaveLength(4); // rush 0..3
-        expect(rows[0]).toEqual({ rushFloor: 0, torches: 77, fits: false });
+        expect(rows[0]).toEqual({ rushFloor: 0, torches: 74, fits: false });
         // A preserving tier hands a share back: the same rooms, fewer torches
-        expect(rushFloorTable(3, 50, 0.2)[0].torches).toBe(Math.ceil(77 * 0.8));
+        expect(rushFloorTable(3, 50, 0.2)[0].torches).toBe(Math.ceil(74 * 0.8));
         expect(
             preserveChance('/items/expert_torch', {
                 '/items/expert_torch': {
@@ -117,7 +118,7 @@ describe('the grid arithmetic, straight from the game guide', () => {
         expect(
             preserveChance('/items/basic_torch', { '/items/basic_torch': { description: 'Used in the Labyrinth.' } })
         ).toBe(0);
-        expect(rows[2].torches).toBe(52);
+        expect(rows[2].torches).toBe(49);
         expect(rows[2].fits).toBe(true);
     });
 });
