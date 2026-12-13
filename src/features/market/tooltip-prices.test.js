@@ -62,6 +62,7 @@ vi.mock('../../core/config.js', () => ({
             if (id === 'itemTooltip_alchemyInsteadOfSelling') return settings.insteadOfSelling;
             if (id === 'actionPanel_craftingPlanGoldPerHour') return settings.goldRate;
             if (id === 'itemTooltip_expectedValue') return settings.expectedValueRow;
+            if (id === 'itemTooltip_gathering') return settings.gathering ?? true;
             if (id === 'itemTooltip_craftCostSubMaterials') return settings.subMaterials;
             if (id === 'itemTooltip_detailedProfitFlat') return settings.flat;
             if (id === 'actionPanel_craftingPlanBuyIntermediates') return false;
@@ -419,6 +420,7 @@ beforeEach(async () => {
     settings.pricingMode = undefined;
     settings.patientTickBuy = false;
     settings.expectedValueRow = true;
+    settings.gathering = undefined;
     alchemyState.profits = {};
     alchemyState.candidates = {};
     alchemyState.decompose = {};
@@ -3028,6 +3030,24 @@ describe('a reused popper that moved to another item during an await', () => {
         await pending;
 
         expect(el.querySelector('.market-profit-injected')).toBeNull();
+    });
+
+    test('sections after a keep-list read that resolves once the tooltip moved on are not drawn', async () => {
+        settings.insteadOfBuying = true;
+        // Off, so no later await re-checks the item before the sections below it draw
+        settings.gathering = false;
+        characterState.data = { characterLoadoutMap: {} };
+        let resolveSet;
+        vi.spyOn(selfUseWanted, 'getSet').mockImplementation(() => new Promise((resolve) => (resolveSet = resolve)));
+        const el = itemTooltip('Griffin Bulwark');
+        const pending = tooltipPrices.handleTooltip(el);
+        await settle();
+        // The popper is reused for Apple while the keep list loads
+        el.dataset.pricesProcessedItem = 'Apple';
+        resolveSet(new Set());
+        await pending;
+
+        expect(el.querySelector('.mwi-loadout-marks')).toBeNull();
     });
 });
 
