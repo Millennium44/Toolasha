@@ -295,6 +295,23 @@ describe('calculateItemXPH', () => {
         expect(result.costPerHour).toBeGreaterThan(0);
     });
 
+    test.each([
+        [1, 0],
+        [2, 2],
+    ])('protect from %i runs the solver with protection from %i', async (asked, used) => {
+        const { calculateEnhancement } = await import('../../utils/enhancement-calculator.js');
+        const { getCheapestProtectionPrice } = await import('./tooltip-enhancement.js');
+        engineResult.protectionCount = 2;
+        getCheapestProtectionPrice.mockReturnValueOnce({ itemHrid: '/items/mirror', price: 50 });
+
+        const result = calculateItemXPH(ITEM, itemDetails, 5, asked, params);
+        getCheapestProtectionPrice.mockReset().mockReturnValue({ itemHrid: null, price: 0 });
+
+        expect(calculateEnhancement.mock.lastCall[0].protectFrom).toBe(used);
+        // The game never spends a protection below +2, so none may be billed there
+        expect(result.costPerHour).toBeCloseTo(used === 0 ? 100 : 100 + 2 * 50);
+    });
+
     test('a partially-priced cost still produces a profit figure, flagged partial', () => {
         prices[`${ITEM}::5`] = { ask: 500, bid: 400 };
         materialCostResult.costPartial = true;

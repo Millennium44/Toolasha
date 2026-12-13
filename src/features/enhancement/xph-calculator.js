@@ -7,6 +7,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
+import { MIN_PROTECT_FROM } from '../../utils/enhancement-protect-sweep.js';
 import { calculateSuccessXP, calculateFailureXP } from './enhancement-xp.js';
 import { benchNote, enhancementParamsFor } from './enhancement-params-source.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
@@ -39,13 +40,14 @@ const BTN_CLASS = 'mwi-xph-calc-btn';
  * @param {string} itemHrid
  * @param {Object} itemDetails
  * @param {number} maxLevel
- * @param {number} protectFrom
+ * @param {number} requestedProtectFrom - Below 2 the game never uses a protection, so it counts as none
  * @param {Object} params - from enhancementParamsFor()
  * @returns {{itemHrid, name, xph, goldPerXP, costPerHour, costPartial, itemsPerHour, profitPerHour,
  *   profitUnavailableReason, profitEstimated, liquidityLimit}|null}
  */
-export function calculateItemXPH(itemHrid, itemDetails, maxLevel, protectFrom, params) {
+export function calculateItemXPH(itemHrid, itemDetails, maxLevel, requestedProtectFrom, params) {
     const itemLevel = itemDetails.itemLevel || 0;
+    const protectFrom = requestedProtectFrom >= MIN_PROTECT_FROM ? requestedProtectFrom : 0;
 
     let calc;
     try {
