@@ -72,15 +72,17 @@ export function importSummary({ imported, skipped, placed, total }) {
 /**
  * Stop an import whose character changed while the existing listings were being read.
  *
- * The file was picked for the character on screen when the import began. After a switch the read comes back
- * empty (it will not mix two characters' logs), and the import would then write every row of the file into
- * the arriving character's log and take back that character's tombstones for them.
+ * The file was picked for the character on screen when the import began. After a switch, or inside its
+ * teardown, the read comes back empty (it will not mix two characters' logs), and the import would then write
+ * every row of the file into a torn-down or another character's log and take back tombstones for them.
  * @param {string|null} importer - The character id captured when the import began
  * @returns {void}
  * @throws {Error} When the current character is no longer that one
  */
 function assertSameImporter(importer) {
-    if (dataManager.getCurrentCharacterId() !== importer) {
+    // The switch flag too: the teardown empties the log (the read's [] answer) while the id still names the
+    // departing character, and only moves it once the teardown has finished
+    if (dataManager.getIsCharacterSwitching?.() === true || dataManager.getCurrentCharacterId() !== importer) {
         throw new Error('the character changed during the import, so nothing was imported. Import the file again');
     }
 }

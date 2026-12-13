@@ -67,6 +67,8 @@ const storageMock = vi.hoisted(() => {
 const dataManagerMock = vi.hoisted(() => ({
     characterId: 'market123',
     getCurrentCharacterId: () => dataManagerMock.characterId,
+    switching: false,
+    getIsCharacterSwitching: () => dataManagerMock.switching,
     getCurrentCharacterGameMode: () => 'standard',
     getMarketListings: () => [],
     getItemDetails: () => ({ name: 'Item A' }),
@@ -559,6 +561,24 @@ describe('the archive behind the 90-day log', () => {
 
         expect(estimatedListingAgeMock.importListingsDetailed).not.toHaveBeenCalled();
         expect(estimatedListingAgeMock.addAnchors).not.toHaveBeenCalled();
+    });
+
+    test('a read that returns inside the switch teardown, before the id moves, imports nothing either', async () => {
+        withWidget();
+        // The order data-manager runs a switch in: the flag goes up, the awaited teardown empties the log
+        // (the read's [] answer), and only then does the current id change
+        estimatedListingAgeMock.allPersonalListings.mockImplementationOnce(async () => {
+            dataManagerMock.switching = true;
+            return [];
+        });
+
+        try {
+            await expect(marketHistoryViewer.importCSV(csvOf(556))).rejects.toThrow(/character changed/);
+        } finally {
+            dataManagerMock.switching = false;
+        }
+
+        expect(estimatedListingAgeMock.importListingsDetailed).not.toHaveBeenCalled();
     });
 
     test('the same switch stops an Edible Tools import too', async () => {
