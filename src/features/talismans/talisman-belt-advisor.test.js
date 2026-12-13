@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../../__fixtures__/talisman-bonuses.js';
+import { BELT_ITEMS, RENAMED_BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../../__fixtures__/talisman-bonuses.js';
 import { FULL_MODIFIER_DETAILS } from '../../__fixtures__/talisman-full-modifiers.js';
 
 const mocks = vi.hoisted(() => ({
@@ -280,6 +280,39 @@ describe('beltCosts', () => {
         });
         expect(costs.enhance.price).toBeNull();
         expect(costs.market.price).toBeNull();
+    });
+});
+
+describe('beltCosts with a belt saved under its old hrid', () => {
+    // A sim build saved before the 2026-12-13 rename holds /items/medium_talisman_belt; the game now lists only
+    // /items/dragon_belt, and only the new hrid has a market
+    const current = { hrid: '/items/medium_talisman_belt', enhancementLevel: 4 };
+    const gameData = { itemDetailMap: RENAMED_BELT_ITEMS };
+    const prices = { '/items/dragon_belt@4': 100, '/items/dragon_belt@10': 1000, '/items/orions_belt@4': 3000 };
+    const priceInfo = (hrid, options) => {
+        const price = prices[`${hrid}@${options.enhancementLevel}`];
+        return price ? book(price) : none;
+    };
+    const deps = { priceInfo, afterTax: (price) => price * 0.96, testerOn: () => false, enhanceCost: () => 250 };
+    const candidates = beltCandidates(current, RENAMED_BELT_ITEMS, TABLE);
+
+    test('the net basis sells the worn belt under the name the game lists now', () => {
+        const same = candidates.find((c) => c.kind === 'enhance' && c.level === 10);
+        const larger = candidates.find((c) => c.hrid === '/items/orions_belt' && c.level === 4);
+        expect(same.hrid).toBe('/items/dragon_belt');
+        expect(beltCosts(same, current, gameData, deps).net).toEqual({ price: 1000 - 96, resale: 96 });
+        expect(beltCosts(larger, current, gameData, deps).net).toEqual({ price: 3000 - 96, resale: 96 });
+    });
+
+    test('a belt with no market under either name still reads as unknown, never as free', () => {
+        const same = candidates.find((c) => c.kind === 'enhance' && c.level === 10);
+        const costs = beltCosts(same, current, gameData, {
+            ...deps,
+            priceInfo: (hrid, options) =>
+                hrid === '/items/dragon_belt' && options.enhancementLevel === 10 ? book(1000) : none,
+        });
+        expect(costs.net.price).toBeNull();
+        expect(costs.net.reason).toMatch(/resale is unknown/);
     });
 });
 
