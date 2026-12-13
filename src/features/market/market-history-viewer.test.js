@@ -547,6 +547,32 @@ describe('the archive behind the 90-day log', () => {
         expect(estimatedListingAgeMock.importListingsDetailed.mock.calls[0][0].map((r) => r.id)).toEqual([1, 2]);
     });
 
+    test('a character switch while the existing listings are read imports nothing into the arriving character', async () => {
+        withWidget();
+        // The real read answers [] when a switch lands inside it, rather than a mix of two characters
+        estimatedListingAgeMock.allPersonalListings.mockImplementationOnce(async () => {
+            dataManagerMock.characterId = 'other456';
+            return [];
+        });
+
+        await expect(marketHistoryViewer.importCSV(csvOf(556))).rejects.toThrow(/character changed/);
+
+        expect(estimatedListingAgeMock.importListingsDetailed).not.toHaveBeenCalled();
+        expect(estimatedListingAgeMock.addAnchors).not.toHaveBeenCalled();
+    });
+
+    test('the same switch stops an Edible Tools import too', async () => {
+        estimatedListingAgeMock.allPersonalListings.mockImplementationOnce(async () => {
+            dataManagerMock.characterId = 'other456';
+            return [];
+        });
+        const payload = JSON.stringify([{ id: 1, createdTimestamp: '2026-02-01T00:00:00.000Z', itemHrid: '/items/a' }]);
+
+        await expect(marketHistoryViewer.importEdibleToolsData(payload)).rejects.toThrow(/character changed/);
+
+        expect(estimatedListingAgeMock.importListingsDetailed).not.toHaveBeenCalled();
+    });
+
     test('an Edible Tools row keeps its status; one the log does not record reads as unknown', async () => {
         const payload = JSON.stringify([
             { id: 1, createdTimestamp: '2026-02-01T00:00:00.000Z', itemHrid: '/items/a', status: 'filled' },

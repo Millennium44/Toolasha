@@ -69,6 +69,22 @@ export function importSummary({ imported, skipped, placed, total }) {
     );
 }
 
+/**
+ * Stop an import whose character changed while the existing listings were being read.
+ *
+ * The file was picked for the character on screen when the import began. After a switch the read comes back
+ * empty (it will not mix two characters' logs), and the import would then write every row of the file into
+ * the arriving character's log and take back that character's tombstones for them.
+ * @param {string|null} importer - The character id captured when the import began
+ * @returns {void}
+ * @throws {Error} When the current character is no longer that one
+ */
+function assertSameImporter(importer) {
+    if (dataManager.getCurrentCharacterId() !== importer) {
+        throw new Error('the character changed during the import, so nothing was imported. Import the file again');
+    }
+}
+
 class MarketHistoryViewer {
     constructor() {
         this.isInitialized = false;
@@ -1852,6 +1868,7 @@ class MarketHistoryViewer {
      */
     async importCSV(csvText) {
         let progressMsg = null;
+        const importer = dataManager.getCurrentCharacterId();
         try {
             // Parse CSV
             const lines = csvText.trim().split('\n');
@@ -1888,6 +1905,7 @@ class MarketHistoryViewer {
 
             // Load existing listings: the log and the archive both, so a row is a duplicate wherever it lives
             const existingListings = await estimatedListingAge.allPersonalListings();
+            assertSameImporter(importer);
             const existingIds = new Set(existingListings.map((l) => l.id));
 
             let imported = 0;
@@ -2095,6 +2113,7 @@ class MarketHistoryViewer {
      */
     async importEdibleToolsData(jsonText) {
         let progressMsg = null;
+        const importer = dataManager.getCurrentCharacterId();
         try {
             // Check for truncated file (only if it looks like an object)
             const trimmed = jsonText.trim();
@@ -2166,6 +2185,7 @@ class MarketHistoryViewer {
             // Convert imported format to Toolasha format. Existing rows are the log and the archive both,
             // so a row is a duplicate wherever it lives
             const existingListings = await estimatedListingAge.allPersonalListings();
+            assertSameImporter(importer);
             const existingIds = new Set(existingListings.map((l) => l.id));
 
             let imported = 0;
