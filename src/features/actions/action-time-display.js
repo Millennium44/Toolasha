@@ -3182,7 +3182,10 @@ class ActionTimeDisplay {
                         runningDrinks,
                         itemDetailMap,
                         drinkEffectConcentration(equipment, actionDetails.type, drinkConcentration)
-                    ) + parseEquipmentTalismanBuff(equipment, '/buff_types/gourmet');
+                    ) +
+                    // A Seal of Gourmet adds to the tea's chance, as in efficiency.js and the profit figures
+                    dataManager.getPersonalBuffFlatBoost(actionDetails.type, '/buff_types/gourmet') +
+                    parseEquipmentTalismanBuff(equipment, '/buff_types/gourmet');
 
                 // Gourmet gives a chance for extra items (e.g., 0.1344 = 13.44% more items)
                 const gourmetBonusItems = itemsPerHour * gourmetBonus;

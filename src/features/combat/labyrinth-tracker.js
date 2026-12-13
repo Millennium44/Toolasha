@@ -144,7 +144,10 @@ class LabyrinthTracker {
         }
 
         const supplies = supplySighting(data.labyrinth);
-        if (this.prevRoomData) {
+        // Only a grid of the same floor of the same run is compared square by square: coordinates repeat on every
+        // floor, so after a gap in the messages (a reconnect while the run went on) a room fought and lost on the old
+        // floor would read as won wherever the new floor has a cleared room at that spot
+        if (this.prevRoomData && this.prevSupplies?.scope === supplies.scope) {
             this.diffRooms(this.prevRoomData, roomData, onlyShroudSpent(this.prevSupplies, supplies));
         }
         this.prevSupplies = supplies;

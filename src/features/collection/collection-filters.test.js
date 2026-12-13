@@ -37,7 +37,11 @@ const mockConfig = vi.hoisted(() => ({
 
 const mockMarket = vi.hoisted(() => ({ prices: {} }));
 const mockObserver = vi.hoisted(() => ({ handlers: new Map() }));
-const mockEfficiency = vi.hoisted(() => ({ context: { actionTime: 10, efficiencyMultiplier: 1, totalGathering: 0 } }));
+const mockEfficiency = vi.hoisted(() => ({
+    context: { actionTime: 10, efficiencyMultiplier: 1, totalGathering: 0 },
+    calls: [],
+    community: {},
+}));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -60,7 +64,15 @@ vi.mock('../../api/marketplace.js', () => ({
         getPrice: (hrid) => mockMarket.prices[hrid] ?? null,
     },
 }));
-vi.mock('../../utils/efficiency.js', () => ({ getActionEfficiencyContext: () => mockEfficiency.context }));
+vi.mock('../../utils/efficiency.js', () => ({
+    getActionEfficiencyContext: (_details, options) => {
+        mockEfficiency.calls.push(options);
+        return mockEfficiency.context;
+    },
+}));
+vi.mock('../../utils/community-buffs.js', () => ({
+    getCommunityProductionEfficiency: (type) => mockEfficiency.community[type] || 0,
+}));
 vi.mock('../../utils/adoption-consent.js', () => ({
     getAdoptionTargetId: async () => 'market123',
     requestAdoptionConsent: () => Promise.resolve(null),
@@ -459,6 +471,16 @@ describe('what each checkbox matches', () => {
         expect(flag('cf-d2').fn('chaotic_flail')).toBe(true);
         expect(flag('cf-d3').fn('bishops_codex')).toBe(true);
         expect(flag('cf-d4').fn('kraken_fang')).toBe(true);
+    });
+
+    test('the Constellation Temple has its own group, refined finisher gear included', () => {
+        expect(flag('cf-d5').label).toBe('D5');
+        expect(flag('cf-d5').fn('taurus_horn')).toBe(true);
+        expect(flag('cf-d5').fn('taurus_slasher_refined')).toBe(true);
+        expect(flag('cf-d5').fn('constellation_token')).toBe(true);
+        expect(flag('cf-d4').fn('taurus_horn')).toBe(false);
+        expect(flag('nod').fn('gemini_sigil')).toBe(false);
+        expect(flag('nod').fn('milk')).toBe(true);
     });
 
     test('a refined version counts as the same dungeon drop', () => {
@@ -1858,5 +1880,58 @@ describe('items per hour with the talisman Abundance line', () => {
 
     test('multiplies the gathered amount by (1 + 2 x chance), beside the gathering quantity', () => {
         expect(gather({ abundance: 0.04 })).toBeCloseTo((3600 / 10) * 1.5 * 1.2 * 1.08 * 1.5, 9);
+    });
+});
+
+describe('items per hour for a produced item', () => {
+    const COOK = {
+        type: '/action_types/cooking',
+        inputItems: [{ itemHrid: '/items/egg', count: 2 }],
+        outputItems: [{ itemHrid: '/items/donut', count: 1 }],
+    };
+    const produce = (context, actionDetails = COOK) => {
+        mockEfficiency.calls = [];
+        mockEfficiency.context = { actionTime: 10, efficiencyMultiplier: 1.5, totalGathering: 0, ...context };
+        collectionFilters.itemActionCache = {
+            donut: { actionDetails, outputIndex: 0, source: 'outputItems' },
+        };
+        return collectionFilters._getEffectiveItemsPerHour('donut');
+    };
+
+    afterEach(() => {
+        mockEfficiency.community = {};
+    });
+
+    test('the community Production Efficiency buff reaches the efficiency it is computed with', () => {
+        mockEfficiency.community = { '/action_types/cooking': 14.5 };
+        produce({});
+        expect(mockEfficiency.calls.at(-1)).toMatchObject({ isProduction: true, communityEfficiency: 14.5 });
+    });
+
+    test('a gathered item asks for no community production efficiency', () => {
+        mockEfficiency.community = { '/action_types/milking': 14.5 };
+        mockEfficiency.calls = [];
+        collectionFilters.itemActionCache = {
+            milk: {
+                actionDetails: {
+                    type: '/action_types/milking',
+                    dropTable: [{ itemHrid: '/items/milk', dropRate: 1, minCount: 1, maxCount: 1 }],
+                },
+                outputIndex: 0,
+                source: 'dropTable',
+            },
+        };
+        collectionFilters._getEffectiveItemsPerHour('milk');
+        expect(mockEfficiency.calls.at(-1)).toMatchObject({ isProduction: false, communityEfficiency: 0 });
+    });
+
+    test("Gourmet's extra copies count as items made", () => {
+        expect(produce({ gourmetBonus: 0.12 })).toBeCloseTo(360 * 1.5 * 1.12, 9);
+        expect(produce({})).toBeCloseTo(360 * 1.5, 9);
+    });
+
+    test('an action is never faster than the game minimum of 3 seconds', () => {
+        // 2 s from the speed bonuses still completes 1,200 times an hour, not 1,800
+        expect(produce({ actionTime: 2, efficiencyMultiplier: 1 })).toBeCloseTo(1200, 9);
     });
 });
