@@ -6,6 +6,38 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Your overlay layout is no longer overwritten
+
+- Opening the overlay with its setting off, or right after switching characters, no longer saves an empty or another character's layout over yours.
+- If the saved layout cannot be read, the overlay says so and leaves it alone.
+- Auto-switch uses the layout you saved for an activity after a reload, and a docked overlay stays in its column when you change layouts.
+
+### Moving one panel no longer moves the others
+
+With the game open in two tabs, moving or closing a panel in one put every other panel back where it was when that tab opened. Only the panel you moved is saved now.
+
+### Enhancing calculator follows the item
+
+The calculator on the enhancing panel no longer keeps the last item's figures after you pick another item or take it out.
+
+### Last price ignores old orders
+
+Collecting or canceling an old market order no longer sets its price as your latest trade, and the "Last:" box updates as soon as you trade.
+
+### Custom tabs and loadouts with the same name
+
+A tab filled from the second of two loadouts with the same name keeps its own items instead of taking the first one's.
+
+### More panel fixes
+
+- Emptying "Never delay or silence these categories" now lets quiet hours hold every notice.
+- An open house room reprices when you change the pricing mode.
+- Slot: Ring in the market filter no longer lists earrings.
+- Unpinning your last pinned action puts its tile back in place.
+- Required materials and the Artisan Tea warning go away when you turn the setting off.
+- Sim Accuracy no longer shows the last character's message after a switch.
+- The Milkonomy export picks the gear that helps each skill most, not the highest level.
+
 ### Hour presets count the levels you gain
 
 Pressing 24h on a skill now fills the whole 24 hours when you level up on the way. It used to count at your starting speed, so the run ended early.
