@@ -70,6 +70,8 @@ const CHEST_HRIDS = [
     '/items/enchanted_refinement_chest',
     '/items/pirate_chest',
     '/items/pirate_refinement_chest',
+    '/items/constellation_chest',
+    '/items/constellation_refinement_chest',
 ];
 
 function getCoinBalance() {

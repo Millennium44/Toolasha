@@ -185,6 +185,15 @@ describe('getDungeonInfo', () => {
         expect(dungeonTrackerStorage.getDungeonInfo('/actions/combat/pirate_cove').maxWaves).toBe(65);
     });
 
+    test('falls back to 50 waves for the Constellation Temple when game data has none', () => {
+        game.actionDetails['/actions/combat/constellation_temple'] = {
+            name: 'Constellation Temple',
+            combatZoneInfo: {},
+        };
+
+        expect(dungeonTrackerStorage.getDungeonInfo('/actions/combat/constellation_temple').maxWaves).toBe(50);
+    });
+
     test('derives a title-cased name from the hrid when the game gives none', () => {
         game.actionDetails['/actions/combat/enchanted_fortress'] = { combatZoneInfo: {} };
 

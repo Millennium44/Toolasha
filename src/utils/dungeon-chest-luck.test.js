@@ -325,6 +325,14 @@ describe('finding the chests in a loot map', () => {
         expect(countDungeonChests(loot)).toBe(3);
     });
 
+    test('the Constellation Temple chest counts', () => {
+        const loot = {
+            a: { itemHrid: '/items/constellation_chest', count: 2 },
+            b: { itemHrid: '/items/pirate_chest', count: 1 },
+        };
+        expect(countDungeonChests(loot)).toBe(3);
+    });
+
     test('and nothing else does', () => {
         // Plenty of things are openable; a treasure chest from a gathering node
         // is not a dungeon completion, and counting it would put a run's worth

@@ -37,6 +37,7 @@ export const ENTRY_KEYS = {
     '/actions/combat/sinister_circus': '/items/sinister_entry_key',
     '/actions/combat/enchanted_fortress': '/items/enchanted_entry_key',
     '/actions/combat/pirate_cove': '/items/pirate_entry_key',
+    '/actions/combat/constellation_temple': '/items/constellation_entry_key',
 };
 
 /** Everything this tracks, entry keys and the keys that open the chests */
@@ -46,6 +47,7 @@ export const TRACKED_KEYS = new Set([
     '/items/sinister_chest_key',
     '/items/enchanted_chest_key',
     '/items/pirate_chest_key',
+    '/items/constellation_chest_key',
 ]);
 
 /** Where a key has to be for this to be counting the right pile */

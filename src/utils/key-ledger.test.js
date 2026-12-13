@@ -75,6 +75,12 @@ describe('watching a key count change', () => {
         expect(entryKeyFor('/actions/combat/pirate_cove')).toBe('/items/pirate_entry_key');
         expect(entryKeyFor('/actions/combat/aqua_planet')).toBeNull();
     });
+
+    test('the Constellation Temple keys are tracked', () => {
+        expect(entryKeyFor('/actions/combat/constellation_temple')).toBe('/items/constellation_entry_key');
+        expect(TRACKED_KEYS.has('/items/constellation_entry_key')).toBe(true);
+        expect(TRACKED_KEYS.has('/items/constellation_chest_key')).toBe(true);
+    });
 });
 
 describe('somebody else, seen only twice a run', () => {

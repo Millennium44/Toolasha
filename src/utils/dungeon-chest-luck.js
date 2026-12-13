@@ -54,6 +54,7 @@ const DUNGEON_CHESTS = new Set([
     '/items/sinister_chest',
     '/items/enchanted_chest',
     '/items/pirate_chest',
+    '/items/constellation_chest',
 ]);
 
 /**
