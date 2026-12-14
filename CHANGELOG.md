@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Welcome Back after a takeover
+
+A tab taken over by another device no longer keeps marking the character as present, so reloading it later shows the Welcome Back briefing, and the browser's notification permission is asked only when you switch a notification setting on, not on every load.
+
+### Presets leave the split sync upload alone
+
+Defaults, presets, All Off and Restore no longer switch "Upload only what changed", a setting edited while switching characters stays on its own character, and Ctrl+K no longer lists settings the panel never shows.
+
+### Iron Cow valuation switch reprices at once
+
+Switching an Iron Cow between Market and Vendor valuation now reprices recipe and key craft costs right away, and labyrinth shop prices follow the valuation.
+
 ### Constellation Token valued like the other dungeon tokens
 
 The Temple's token now counts in net worth, token tooltips, inventory totals and the shop shortcut, and the Temple joins the collection filters.

@@ -74,7 +74,10 @@ vi.mock('../../utils/action-context.js', () => {
     return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
 });
 vi.mock('../../utils/tea-parser.js', () => ({ parseArtisanBonus: () => 0, getDrinkConcentration: () => 0 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => false }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => false,
+    getIronCowValuationMode: () => 'market',
+}));
 vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPrice: () => null,
     getCustomPriceVersion: () => 0,

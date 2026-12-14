@@ -7,6 +7,7 @@ import domObserver from '../../core/dom-observer.js';
 import config from '../../core/config.js';
 import marketAPI from '../../api/marketplace.js';
 import { formatKMB } from '../../utils/formatters.js';
+import { ironCowBook } from '../../utils/ironcow-valuation.js';
 
 class LabyrinthShopPrices {
     constructor() {
@@ -50,6 +51,10 @@ class LabyrinthShopPrices {
                 this.catchupTimer = setTimeout(() => this.refreshAll(), 500);
             })
         );
+
+        // An Iron Cow's valuation mode decides which figure ironCowBook returns, so a switch made while
+        // the shop is open must reprice the tiles already drawn
+        this.unregisterHandlers.push(config.onSettingChange('profitCalc_ironCowValuation', () => this.refreshAll()));
 
         this.isInitialized = true;
     }
@@ -188,7 +193,9 @@ class LabyrinthShopPrices {
                 return;
             }
 
-            const price = marketAPI.getPrice(itemHrid);
+            // An Iron Cow character's own valuation first, as the item tooltip's ask/bid line and the shop token
+            // values do: under Vendor or Best the book says nothing about what the item is worth to it
+            const price = ironCowBook(itemHrid) ?? marketAPI.getPrice(itemHrid);
             if (!price) {
                 return; // Not tradeable or no price data yet
             }

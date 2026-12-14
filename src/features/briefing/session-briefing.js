@@ -59,6 +59,7 @@
  */
 
 import config from '../../core/config.js';
+import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -160,6 +161,11 @@ function presenceKey(characterId) {
  */
 function recordPresence(characterId = currentCharacterId()) {
     if (!characterId || !config.getSetting(MASTER_SETTING, true)) return;
+    // A page whose socket is gone is not playing the character: one taken over by another device
+    // (close 1005) sits on the game's Disconnected overlay and never reconnects by itself. Stamping
+    // it, by the heartbeat while it stays visible or by the pagehide its Refresh press fires, made
+    // the reload hours later read as a quick refresh and drop the briefing for a real return
+    if (!connectionState.isConnected()) return;
     storage.set(presenceKey(characterId), Date.now(), 'settings', true).catch((error) => {
         console.error('[SessionBriefing] Could not record this character as alive:', error);
     });

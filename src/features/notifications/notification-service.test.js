@@ -13,7 +13,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const settings = vi.hoisted(() => ({ values: {}, changeHandlers: {} }));
+const settings = vi.hoisted(() => ({ values: {}, changeHandlers: {}, anyHandlers: [] }));
 const toast = vi.hoisted(() => ({ shown: [] }));
 
 vi.mock('../../core/config.js', () => ({
@@ -21,6 +21,10 @@ vi.mock('../../core/config.js', () => ({
         getSetting: (key) => settings.values[key] ?? false,
         onSettingChange: (key, cb) => {
             settings.changeHandlers[key] = [...(settings.changeHandlers[key] || []), cb];
+        },
+        onAnySettingChange: (cb) => {
+            settings.anyHandlers.push(cb);
+            return () => {};
         },
     },
 }));
@@ -52,7 +56,7 @@ const { settingsGroups: schemaGroups } = await import('../../core/settings-schem
  * at import — that being the whole point of them — and `beforeEach` clears the
  * recording that catches them.
  */
-const settingHooksAtImport = { ...settings.changeHandlers };
+const anyHooksAtImport = [...settings.anyHandlers];
 
 /** Say whether the player is looking at the page */
 function setHidden(hidden) {
@@ -296,18 +300,24 @@ describe('the tab title', () => {
 describe('asking for permission', () => {
     test('happens when a notification setting is switched on, not at load', () => {
         stubNotificationAPI('default');
-        // watchSettings ran at import; every notification setting is hooked
-        expect(Object.keys(settingHooksAtImport).sort()).toEqual([...NOTIFICATION_SETTING_KEYS].sort());
+        // watchSettings ran at import, once, on the any-change hook
+        expect(anyHooksAtImport).toHaveLength(1);
         expect(Notification.requestPermission).not.toHaveBeenCalled();
 
-        settingHooksAtImport.notifications_browserEnabled.forEach((cb) => cb(true));
+        anyHooksAtImport.forEach((cb) => cb('notifications_browserEnabled', true));
 
         expect(Notification.requestPermission).toHaveBeenCalledTimes(1);
     });
 
     test('switching a setting off asks for nothing', () => {
         stubNotificationAPI('default');
-        settingHooksAtImport.notifiEmptyAction.forEach((cb) => cb(false));
+        anyHooksAtImport.forEach((cb) => cb('notifiEmptyAction', false));
+        expect(Notification.requestPermission).not.toHaveBeenCalled();
+    });
+
+    test('switching on a setting that is not a notification asks for nothing', () => {
+        stubNotificationAPI('default');
+        anyHooksAtImport.forEach((cb) => cb('notifications_digestEnabled', true));
         expect(Notification.requestPermission).not.toHaveBeenCalled();
     });
 

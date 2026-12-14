@@ -37,6 +37,7 @@ import { baseCapeIsPlainZero, getCapeBaseValue, getCapeBaseValueStamp, isUntrada
 import { getMarketValuesEpoch } from './market-values.js';
 import { taskShopTokenPrice } from './task-shop-value.js';
 import { getCustomPriceVersion } from '../features/settings/custom-price-overrides.js';
+import { getIronCowValuationMode } from './ironcow-valuation.js';
 
 /**
  * What the game's vendor charges for a trainee charm.
@@ -297,7 +298,9 @@ export function getProductionCostDetailed(itemHrid, mode = 'ask', context = 'pro
     if (!dataManager.getInitClientData()) return { cost: 0, partial: true };
     // The cape setting is part of the key: a refined cape's upgrade item is priced by it
     // The pricing context is part of the key: a decompose cape base is read on that context's Sell side
-    const cacheKey = `${itemHrid}|${mode}|${context}|${getCapeBaseValueStamp()}|${roundPerCraft ? 'whole' : 'avg'}`;
+    // The Iron Cow valuation is part of the key: getItemPrice answers an Iron Cow character's inputs with
+    // vendor or coinify figures under it, and switching it moves no price feed, buff or custom version
+    const cacheKey = `${itemHrid}|${mode}|${context}|${getCapeBaseValueStamp()}|${roundPerCraft ? 'whole' : 'avg'}|${getIronCowValuationMode()}`;
     const feedVersion = _feedVersion();
     const buffVersion = _buffVersion();
     const customVersion = _customVersion();

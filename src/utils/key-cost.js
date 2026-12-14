@@ -62,7 +62,7 @@ import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
 import { describeDirectCraft } from '../features/crafting-plan/craft-arbitrage-adapter.js';
 import { getItemPriceInfo, getPricingMode } from './market-data.js';
-import { ironCowBook } from './ironcow-valuation.js';
+import { getIronCowValuationMode, ironCowBook } from './ironcow-valuation.js';
 import { isPatientTickOn, patientTickPrice } from './patient-tick.js';
 import { coinFormatter, timeReadable } from './formatters.js';
 
@@ -380,7 +380,8 @@ export function getKeyCostInfo(keyHrid) {
 
     // The tick is in the key for the same reason the side is: toggling it must miss
     const tick = isPatientTickOn('buy') ? 'tick' : '';
-    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}`;
+    // And the Iron Cow valuation, which reprices the recipe's materials without moving anything else here
+    const cacheKey = `${keyHrid}|${priceSide}|${tick}|${dataManager.getCurrentCharacterId?.() ?? '?'}|${getIronCowValuationMode()}`;
     const cached = craftCostCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CRAFT_COST_TTL_MS) {
         return { unitCost: cached.unitCost, estimated: Boolean(cached.estimated) };

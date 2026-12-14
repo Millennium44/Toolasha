@@ -41,8 +41,13 @@ const BULK_ID_FIELD = '__id';
  * Iron Cow mode is a mode, not a feature: it owns its own snapshot of every
  * market setting, and a preset flipping it would either strand that snapshot or
  * force-disable half of what the preset just enabled.
+ *
+ * `sync_splitGist` is chosen only by hand (settings-storage `CHOSEN_BY_HAND_ONLY`): a value written through
+ * `config.setSetting` is stamped as the player's choice, and chosen on it writes the split layout over any gist,
+ * locking out every device on a build older than 3.97.0. Defaults (which writes every schema default), All Off and
+ * Restore all went through that path, so Defaults turned it on as a choice for an existing player kept off.
  */
-export const PRESET_EXCLUDED_IDS = new Set(['ironCow_enabled']);
+export const PRESET_EXCLUDED_IDS = new Set(['ironCow_enabled', 'sync_splitGist']);
 
 /** @param {string[]} ids
  * @returns {string[]} */
@@ -429,8 +434,6 @@ export const LEFT_OUT = {
     talismanWindowValues: 'hidden test-server feature; a preset must not decide it',
     talismanRerollAdvisor: 'hidden test-server feature; a preset must not decide it',
     loadoutTalismanCheck: 'hidden test-server feature; a preset must not decide it',
-    sync_splitGist:
-        'how sync lays out the gist, which other devices on older builds must still read; a preset must not decide it',
 };
 
 /** Presets that can be ticked together. Essentials is always the base of a combined apply. */

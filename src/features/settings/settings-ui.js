@@ -1912,6 +1912,7 @@ class SettingsUI {
         // screen) is updated instead, so the panel shows the defaults then.
         const autoDetectOn = this.config.settingsMap['enhanceSim_autoDetect']?.isTrue ?? false;
         const savedValues = autoDetectOn ? this._enhanceSimSavedValues : null;
+        const owner = this._settingsOwner();
 
         for (const group of Object.values(settingsGroups)) {
             for (const [settingId, def] of Object.entries(group.settings)) {
@@ -1919,6 +1920,7 @@ class SettingsUI {
                 const value = structuredClone(def.default);
 
                 await settingsStorage.setSetting(settingId, value);
+                if (!this._isSettingsOwner(owner)) return;
                 if (!this.currentSettings[settingId]) this.currentSettings[settingId] = {};
                 if (def.type === 'checkbox') {
                     this.currentSettings[settingId].isTrue = value;
@@ -2886,6 +2888,26 @@ class SettingsUI {
     }
 
     /**
+     * Whose settings a change belongs to, captured before its first await.
+     * @returns {string|null} The character id in session
+     * @private
+     */
+    _settingsOwner() {
+        return dataManager.getCurrentCharacterId?.() ?? null;
+    }
+
+    /**
+     * Whether the character a change was made for is still the one in session. Checked after every await
+     * before the change reaches config, whose map by then may be the next character's.
+     * @param {string|null} owner - From `_settingsOwner`
+     * @returns {boolean} True when it is
+     * @private
+     */
+    _isSettingsOwner(owner) {
+        return this._settingsOwner() === owner;
+    }
+
+    /**
      * Handle setting change
      * @param {Event} event - Change event
      */
@@ -2949,7 +2971,9 @@ class SettingsUI {
                 levelEl.style.cssText =
                     levelEl.style.cssText.replace(/opacity:[^;]*;?\s*pointer-events:[^;]*;?/g, '') + style;
 
+            const gearOwner = this._settingsOwner();
             await settingsStorage.setSetting(settingId, value);
+            if (!this._isSettingsOwner(gearOwner)) return;
             if (!this.currentSettings[settingId]) this.currentSettings[settingId] = {};
             this.currentSettings[settingId].value = value;
             this.config.setSettingValue(settingId, value);
@@ -3014,7 +3038,12 @@ class SettingsUI {
         }
 
         // Save to storage
+        const owner = this._settingsOwner();
         await settingsStorage.setSetting(settingId, value);
+        // The character changed while that saved: storage refused the write for that reason, and config now holds
+        // (or is about to load) the arriving character's map, so writing the edit there would change a setting
+        // that character never touched. The panel is redrawn for the arriving character.
+        if (!this._isSettingsOwner(owner)) return;
 
         // Update local cache immediately
         if (!this.currentSettings[settingId]) {
