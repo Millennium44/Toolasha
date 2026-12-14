@@ -617,6 +617,28 @@ export function versionSplit(records, options = {}) {
 }
 
 /**
+ * Whether a group mixes pairs read at the ask with pairs read on the player's own Buy and Sell sides.
+ *
+ * Pairs recorded before `actualOnSides` existed measured the run at the ask on both sides; later pairs
+ * measure it on the forecast's sides. Side by side in the per-version fold, that change shows as a step at
+ * the release that made it, which is the pricing changing and not the forecast. A group with no sided pair
+ * at all (combat, or nothing recorded since) has nothing to compare it with.
+ *
+ * @param {Array<Object>} records - Records for ONE group
+ * @returns {boolean} True when some pairs carry `actualOnSides` and some rated pairs do not
+ */
+export function mixesAskEraPairs(records) {
+    let sided = false;
+    let askEra = false;
+    for (const record of records || []) {
+        if (!record) continue;
+        if (Number.isFinite(record.actualOnSides)) sided = true;
+        else if (Number.isFinite(record.actual)) askEra = true;
+    }
+    return sided && askEra;
+}
+
+/**
  * What moved between the oldest and newest cohorts that can speak — and whether
  * the goods' worth or the ask-bid spread is the thing that moved.
  *
