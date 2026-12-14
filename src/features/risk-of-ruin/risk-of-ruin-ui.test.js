@@ -327,6 +327,17 @@ describe('RiskOfRuinUI close and reopen', () => {
         expect(document.getElementById(LAUNCHER_ID)).not.toBeNull();
     });
 
+    test('the tab switch finds the character strip in a game with Chinese tab labels', () => {
+        const wrap = document.createElement('div');
+        wrap.className = 'GamePage_characterManagementPanel__x';
+        document.body.appendChild(wrap);
+        const list = buildTabStrip();
+        wrap.appendChild(list);
+        [...list.children].forEach((tab, i) => (tab.textContent = ['库存', '装备'][i]));
+        riskOfRuinUI.initialize();
+        expect(document.getElementById(TAB_ID)).not.toBeNull();
+    });
+
     test('the tab switch is put back when the game rebuilds the tab strip', () => {
         buildTabStrip();
         riskOfRuinUI.initialize();

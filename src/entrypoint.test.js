@@ -758,6 +758,22 @@ describe('overlay tab button health check', () => {
         expect(check()).toBeNull();
     });
 
+    test('finds a strip with Chinese labels by the character panel, and by Toolasha own tab', () => {
+        document.body.innerHTML =
+            '<div class="GamePage_characterManagementPanel__x"><div role="tablist">' +
+            '<button role="tab">库存</button><button role="tab">装备</button></div></div>';
+        expect(check()).toBe(false);
+        document.body.innerHTML =
+            '<div role="tablist"><button role="tab">能力</button>' +
+            '<button role="tab" class="toolasha-skilling-opt-tab">x</button></div>' +
+            '<div role="tablist"><button role="tab">Something else</button></div>';
+        expect(check()).toBe(false);
+        document.body.innerHTML =
+            '<div class="GamePage_characterManagementPanel__x"><div role="tablist">' +
+            '<button role="tab">库存</button><button id="toolasha-overlay-tab">⧉</button></div></div>';
+        expect(check()).toBe(true);
+    });
+
     test('fails when the strip is drawn and the button is missing', () => {
         document.body.innerHTML = tabStrip();
         expect(check()).toBe(false);

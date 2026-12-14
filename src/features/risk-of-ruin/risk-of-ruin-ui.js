@@ -270,7 +270,14 @@ class RiskOfRuinUI {
                 if (tab.textContent.trim() === 'Inventory') return list;
             }
         }
-        return null;
+        // A game in another language has no tab labelled "Inventory": the strip holding Toolasha's own
+        // Optimizer tab, else the first strip in the character panel (as utils/character-panel.js finds it)
+        const own = document.querySelector('.toolasha-skilling-opt-tab')?.closest('[role="tablist"]');
+        if (own) return own;
+        return (
+            document.querySelector('[class*="GamePage_characterManagementPanel"]')?.querySelector('[role="tablist"]') ??
+            null
+        );
     }
 
     /** Put the switch in the strip, or put it back if the strip was rebuilt */
