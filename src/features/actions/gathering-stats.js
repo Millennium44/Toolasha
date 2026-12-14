@@ -33,6 +33,7 @@ class GatheringStats {
         this.itemsUpdatedHandler = null;
         this.actionCompletedHandler = null;
         this.consumablesUpdatedHandler = null; // Handler for tea/drink changes
+        this.buffsUpdatedHandler = null; // Handler for house/seal/guild/achievement buff changes
         this.characterSwitchingHandler = null; // Handler for character switch cleanup
         this.pricingModeHandler = null; // Handler for pricing mode changes
         this.profitPerHourSettingHandler = null; // Handler for the profit/hr display toggle
@@ -100,6 +101,14 @@ class GatheringStats {
             }, this.DEBOUNCE_DELAY);
         };
 
+        // House upgrades, seals, guild and achievement buffs change the figures; share the consumables timer
+        this.buffsUpdatedHandler = () => {
+            clearTimeout(this.consumablesUpdatedDebounceTimer);
+            this.consumablesUpdatedDebounceTimer = setTimeout(() => {
+                this.updateAllStats();
+            }, this.DEBOUNCE_DELAY);
+        };
+
         this.characterSwitchingHandler = () => {
             this.clearAllReferences();
         };
@@ -107,6 +116,7 @@ class GatheringStats {
         // Event-driven updates (no polling needed)
         dataManager.on('items_updated', this.itemsUpdatedHandler);
         dataManager.on('consumables_updated', this.consumablesUpdatedHandler);
+        dataManager.on('buffs_updated', this.buffsUpdatedHandler);
         dataManager.on('character_switching', this.characterSwitchingHandler);
 
         this.pricingModeHandler = () => {
@@ -782,6 +792,10 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             if (this.consumablesUpdatedHandler) {
                 dataManager.off('consumables_updated', this.consumablesUpdatedHandler);
                 this.consumablesUpdatedHandler = null;
+            }
+            if (this.buffsUpdatedHandler) {
+                dataManager.off('buffs_updated', this.buffsUpdatedHandler);
+                this.buffsUpdatedHandler = null;
             }
             if (this.characterSwitchingHandler) {
                 dataManager.off('character_switching', this.characterSwitchingHandler);

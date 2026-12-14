@@ -5,6 +5,8 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 // The geometry store is IndexedDB and never what these tests are about.
 const geo = vi.hoisted(() => ({ collapsed: {}, sizes: {}, saved: [] }));
 vi.mock('./panel-geometry.js', () => ({
+    // Happy-dom lays nothing out, so there is nothing to hold inside the window
+    clampPanelToViewport: () => null,
     saveCollapsed: vi.fn(async (key, value) => {
         geo.saved.push({ key, value });
         geo.collapsed[key] = value;

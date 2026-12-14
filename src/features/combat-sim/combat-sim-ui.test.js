@@ -476,6 +476,8 @@ vi.mock('../../utils/panel-z-index.js', () => ({
 // Geometry lives in IndexedDB and is never what these tests are about — the
 // open flag beside it is, so that one records what it is told
 vi.mock('../../utils/panel-geometry.js', () => ({
+    // Happy-dom lays nothing out, so there is nothing to hold inside the window
+    clampPanelToViewport: () => null,
     restoreGeometry: async () => {},
     saveGeometry: async () => {},
     saveOpenState: async (panelKey, open) => {

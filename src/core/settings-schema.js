@@ -2734,7 +2734,7 @@ export const settingsGroups = {
                 label: 'Custom price overrides',
                 type: 'customPriceOverrides',
                 default: {},
-                help: 'Set custom buy/sell prices for specific items. Overrides marketplace prices in profit calculations.',
+                help: 'Set custom buy/sell prices for specific items. Overrides marketplace prices in profit calculations. A price of 0 counts as free, including a drink in enhancing cost.',
             },
             profitCalc_craftUpgradeItems: {
                 id: 'profitCalc_craftUpgradeItems',

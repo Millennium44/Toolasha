@@ -90,6 +90,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     restoreGeometry: async () => {},
     saveGeometry: async () => {},
     clearGeometry: async () => {},
+    clearSize: async () => {},
     allGeometry: async () => ({ overlayPanel: { left: 10, top: 20, width: 500, height: 300 } }),
 }));
 vi.mock('../../utils/floating-panel.js', () => ({

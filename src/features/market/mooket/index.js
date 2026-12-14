@@ -77,6 +77,7 @@ import {
 } from './market-watchlist.js';
 import { createCuratedRecord, mergeById } from '../../../utils/persisted-record.js';
 import { attachMinimize } from '../../../utils/panel-minimize.js';
+import { clampPanelToViewport } from '../../../utils/panel-geometry.js';
 import { addStyles, removeStyles } from '../../../utils/dom.js';
 import { registerCommand, unregisterCommand } from '../../../utils/command-registry.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../../utils/init-ownership.js';
@@ -894,6 +895,11 @@ class MarketHistoryPanel {
                 const left = Math.max(8, viewport - this.panel.offsetWidth - 8);
                 this.panel.style.left = `${left}px`;
             }
+            // The same for the other three edges and for the height. The place and size are remembered from
+            // the window they were left in: saved low on a tall monitor and opened on a shorter window, the
+            // panel was drawn wholly below it, and the History tab appeared to open nothing. Display only;
+            // the prefs change when the panel is next dragged or resized.
+            clampPanelToViewport(this.panel, { width: 260, height: 60 });
         }
         this.syncTabButton();
         if (open && this.current) this.showItem(this.current.itemHrid, this.current.enhancementLevel);

@@ -55,6 +55,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     },
     saveGeometry: async () => {},
     clearGeometry: async () => {},
+    clearSize: async () => {},
     allGeometry: async () => ({}),
     saveOpenState: async () => {},
     wasOpen: async () => false,

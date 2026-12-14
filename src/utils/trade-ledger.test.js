@@ -13,6 +13,7 @@ import {
     LEDGER_RECORD_CAP,
 } from './trade-ledger.js';
 import { MARKET_TAX, COWBELL_BAG_TAX } from './profit-constants.js';
+import { buildPartlyFilledBuy, buildFilledBuyUncollected, buildCollectedBuy } from '../__fixtures__/wire/market.js';
 
 const ACTIVE = '/market_listing_status/active';
 const CANCELLED = '/market_listing_status/cancelled';
@@ -143,6 +144,49 @@ describe('detectFills', () => {
         // The rest fills later against that baseline, not from zero again
         const later = detectFills(states, [{ ...placed, filledQuantity: 1000, status: FILLED }], { now: 2 });
         expect(later.fills[0].quantity).toBe(700);
+    });
+
+    test('a buy that filled under its price at placement costs what was paid, not the limit', () => {
+        // Wire capture 2026-11-28: 10 cheese at 584, 4 taken at 574, the 40 difference waiting on the listing
+        const placed = buildPartlyFilledBuy();
+        const { fills, states } = detectFills({}, [placed], { now: 1, changedIds: new Set([placed.id]) });
+
+        expect(fills).toHaveLength(1);
+        expect(fills[0]).toMatchObject({ side: 'buy', quantity: 4, price: 584, coins: 4 * 574 });
+        // The rest fills while resting, at the order's own price: the same 40 is still unclaimed and not taken twice
+        const later = detectFills(states, [{ ...placed, filledQuantity: 10, status: FILLED }], { now: 2 });
+        expect(later.fills[0]).toMatchObject({ quantity: 6, coins: 6 * 584 });
+    });
+
+    test('a buy filled in full at placement, and the realized profit of selling it on', () => {
+        const bought = buildFilledBuyUncollected();
+        const first = detectFills({}, [bought], { now: 1 });
+        expect(first.fills[0]).toMatchObject({ side: 'buy', quantity: 1, coins: 45280 - 1440 });
+        // Collecting sends the listing again with nothing left to claim
+        expect(detectFills(first.states, [buildCollectedBuy()], { now: 2 }).fills).toEqual([]);
+
+        const sold = { t: 3, itemHrid: bought.itemHrid, side: 'sell', quantity: 1, price: 50000, coins: 48000 };
+        const { items } = aggregateLedger([...first.fills, sold]);
+        expect(items[0].avgBuyPrice).toBe(43840);
+        expect(items[0].realizedProfit).toBe(48000 - 43840);
+    });
+
+    test('unclaimed coins never change a sell, a resting fill, or a fill they cannot be a refund of', () => {
+        // A sell holds its proceeds there
+        const sell = listing({ isSell: true, filledQuantity: 100, status: FILLED, unclaimedCoinCount: 9600 });
+        expect(detectFills({}, [sell], { now: 1 }).fills[0].coins).toBe(9600);
+        // A resting buy fills at its own price; what waits on it is an earlier refund
+        const resting = { 1: { filledQuantity: 3, itemHrid: '/items/coal', enhancementLevel: 0, price: 100 } };
+        const more = listing({ filledQuantity: 5, unclaimedCoinCount: 30 });
+        expect(detectFills(resting, [more], { now: 1 }).fills[0].coins).toBe(200);
+        // Absent, zero (already collected), fractional or as large as the fill itself
+        for (const unclaimedCoinCount of [undefined, 0, 12.5, 300, 5000]) {
+            const buy = listing({ filledQuantity: 3, orderQuantity: 3, status: FILLED, unclaimedCoinCount });
+            expect(detectFills({}, [buy], { now: 1 }).fills[0].coins).toBe(300);
+        }
+        // A cancelled order first seen at its cancel: whatever it holds is not read as a price improvement
+        const cancelled = listing({ filledQuantity: 8, orderQuantity: 10, status: CANCELLED, unclaimedCoinCount: 200 });
+        expect(detectFills({}, [cancelled], { now: 1 }).fills[0].coins).toBe(800);
     });
 
     test('an unknown active listing the event did not report changed stays baseline-only', () => {

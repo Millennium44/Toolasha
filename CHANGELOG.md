@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 53: labyrinth, trade ledger, panels
+
+- The trade ledger records what a buy placed above the ask actually paid, so realized profit and average buy cost are right.
+- A labyrinth run that ends during a character switch is saved to the character who ran it.
+- Reset layout on the overlay keeps its position; a minimized panel and the market history window stay on screen after the window shrinks.
+- Closing the overlay while holding a tile no longer leaves the rebuilt overlay blank.
+- Ctrl+K no longer offers the Iron Cow valuation setting to a Standard character.
+
+### Gathering tiles refresh on buff changes
+
+Gathering stats and max-craftable counts redraw when a house upgrade, seal, guild or achievement buff changes, instead of waiting for an inventory change.
+
+### Partly priced bonus crates are flagged
+
+A tile that values an essence or rare-find crate from only some of its contents shows the partial-price marker instead of looking firm.
+
 ### Saved changes kept when the database drops
 
 A change waiting to be saved is no longer lost when the browser's database fails a write, drops its connection during several tab hides or character switches, or two saves of one record meet.

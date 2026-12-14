@@ -40,6 +40,29 @@ export function getRareFindParts(actionType, characterEquipment, itemDetailMap) 
 }
 
 /**
+ * Value an openable container drop and say whether the figure leaves some contents out.
+ * @param {string} itemHrid - Container item HRID
+ * @param {boolean} grossContainers - Value with untaxed contents (personal-use mode)
+ * @returns {{price: number, partial: boolean}} Expected value (0 when unavailable) and whether any
+ *   contained drop had no price
+ */
+function priceOpenable(itemHrid, grossContainers) {
+    const calculator = expectedValueCalculator();
+    if (grossContainers) {
+        const price = calculator?.calculateGrossContainerValue(itemHrid) || 0;
+        // The gross pass records no missing count, so work it fresh for the partial flag
+        const result = calculator?.calculateContainerValue?.(itemHrid, null, {
+            path: new Set([itemHrid]),
+            truncated: false,
+            gross: true,
+        });
+        return { price, partial: Boolean(result?.isPartial) };
+    }
+    const price = calculator?.getCachedValue(itemHrid) || calculator?.calculateSingleContainer(itemHrid) || 0;
+    return { price, partial: (calculator?.containerMissingCounts?.get(itemHrid) || 0) > 0 };
+}
+
+/**
  * Calculate bonus revenue from essence and rare find drops
  * Display totals include raw market prices and already-net container EV. Each
  * container drop carries `taxExempt`; `taxExemptBonusRevenue` sums that portion
@@ -116,13 +139,12 @@ export function calculateBonusRevenue(
             // Get price: Check if openable container (use EV), otherwise market price
             let itemPrice = 0;
             let isMissingPrice = false;
+            let isPartialPrice = false;
             if (itemDetails.isOpenable) {
                 // Use expected value for openable containers (with on-demand fallback)
-                itemPrice = grossContainers
-                    ? expectedValueCalculator()?.calculateGrossContainerValue(drop.itemHrid) || 0
-                    : expectedValueCalculator()?.getCachedValue(drop.itemHrid) ||
-                      expectedValueCalculator()?.calculateSingleContainer(drop.itemHrid) ||
-                      0;
+                const container = priceOpenable(drop.itemHrid, grossContainers);
+                itemPrice = container.price;
+                isPartialPrice = container.partial;
                 if (itemPrice === 0) {
                     console.warn(`[BonusRevenue] EV lookup returned 0 for openable container: ${drop.itemHrid}`);
                     isMissingPrice = true;
@@ -151,12 +173,15 @@ export function calculateBonusRevenue(
                 revenuePerAction,
                 type: 'essence',
                 missingPrice: isMissingPrice,
+                partialPrice: isPartialPrice,
                 taxExempt: Boolean(itemDetails.isOpenable),
             });
 
             totalBonusRevenue += revenuePerHour;
             if (itemDetails.isOpenable) taxExemptBonusRevenue += revenuePerHour;
-            if (isMissingPrice) {
+            // A crate valued from only some of its contents keeps a positive EV, so it is flagged the
+            // way an unpriced drop is: callers read hasMissingPrices for their partial marker
+            if (isMissingPrice || (isPartialPrice && dropsPerHour > 0)) {
                 hasMissingPrices = true;
             }
         }
@@ -180,13 +205,12 @@ export function calculateBonusRevenue(
             // Get price: Check if openable container (use EV), otherwise market price
             let itemPrice = 0;
             let isMissingPrice = false;
+            let isPartialPrice = false;
             if (itemDetails.isOpenable) {
                 // Use expected value for openable containers (with on-demand fallback)
-                itemPrice = grossContainers
-                    ? expectedValueCalculator()?.calculateGrossContainerValue(drop.itemHrid) || 0
-                    : expectedValueCalculator()?.getCachedValue(drop.itemHrid) ||
-                      expectedValueCalculator()?.calculateSingleContainer(drop.itemHrid) ||
-                      0;
+                const container = priceOpenable(drop.itemHrid, grossContainers);
+                itemPrice = container.price;
+                isPartialPrice = container.partial;
                 if (itemPrice === 0) {
                     console.warn(`[BonusRevenue] EV lookup returned 0 for openable container: ${drop.itemHrid}`);
                     isMissingPrice = true;
@@ -215,12 +239,15 @@ export function calculateBonusRevenue(
                 revenuePerAction,
                 type: 'rare_find',
                 missingPrice: isMissingPrice,
+                partialPrice: isPartialPrice,
                 taxExempt: Boolean(itemDetails.isOpenable),
             });
 
             totalBonusRevenue += revenuePerHour;
             if (itemDetails.isOpenable) taxExemptBonusRevenue += revenuePerHour;
-            if (isMissingPrice) {
+            // A crate valued from only some of its contents keeps a positive EV, so it is flagged the
+            // way an unpriced drop is: callers read hasMissingPrices for their partial marker
+            if (isMissingPrice || (isPartialPrice && dropsPerHour > 0)) {
                 hasMissingPrices = true;
             }
         }

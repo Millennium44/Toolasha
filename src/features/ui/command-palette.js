@@ -54,6 +54,7 @@ import { registerCommand, unregisterCommand, registeredCommands } from '../../ut
 import { showToast } from '../../utils/toast.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import { isTypingTarget } from '../../utils/dom.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import overlayPanel from './overlay-panel.js';
 import pformancePanel from '../dev/pformance-panel.js';
 import commandPaletteButtons from './command-palette-buttons.js';
@@ -285,7 +286,8 @@ export const CHIP_SETTING_IDS = new Set(['ironCow_enabled']);
 /**
  * Every setting the panel draws, flattened. A `hidden` setting has no row (the panel skips it, and its control,
  * if any, lives elsewhere), so picking one typed its label into the search box, filtered every row away and
- * revealed nothing; only the mode chips are kept.
+ * revealed nothing; only the mode chips are kept. The same goes for an `ironCowOnly` setting on any other
+ * character. Read when the palette opens, so it follows the character on screen.
  *
  * @returns {Array<{id: string, label: string, group: string}>}
  */
@@ -295,6 +297,8 @@ export function settingEntries() {
         for (const [id, definition] of Object.entries(group?.settings || {})) {
             if (!definition?.label) continue;
             if (definition.hidden && !CHIP_SETTING_IDS.has(id)) continue;
+            // The panel draws an Iron Cow row only for an Iron Cow character (settings-ui `ironCowOnly`)
+            if (definition.ironCowOnly && !isIronCowCharacter()) continue;
             found.push({ id, label: definition.label, group: group.title || 'Settings' });
         }
     }

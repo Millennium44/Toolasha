@@ -31,6 +31,15 @@ const storageMock = vi.hoisted(() => {
             storeFor(store).set(key, structuredClone(value));
             return true;
         },
+        update: async (key, mutate, store = 'settings') => {
+            if (storageMock.unavailable) return null;
+            const map = storeFor(store);
+            const found = map.has(key) && map.get(key) != null;
+            const next = mutate(found ? structuredClone(map.get(key)) : undefined, found);
+            if (next === undefined) return { written: false, value: map.get(key) };
+            map.set(key, structuredClone(next));
+            return { written: true, value: next };
+        },
         delete: async (key, store = 'settings') => {
             storeFor(store).delete(key);
             return true;
@@ -406,6 +415,27 @@ describe('the ring survives a failed read and a second tab', () => {
         expect(stored()).toHaveLength(1);
         expect(stored()[0]).toMatchObject({ key: 'S10', endedAt: expect.any(Number), spent: { torch: 10 } });
         expect(observedUse(stored(), 'torch')).toEqual([10]);
+    });
+
+    test("a run that ends as the character changes is kept in the departing character's ring", async () => {
+        // char1 has two runs on record; char2 has one of its own
+        storageMock.storeFor('labyrinth').set(KEY, [ending('2'), ending('1')]);
+        storageMock.storeFor('labyrinth').set('labyrinthRunLedger_char2', [ending('7')]);
+        const run = { startedAt: 'S20', currentFloor: 1, torchCount: 100, shroudCount: 4, beaconCount: 5 };
+        labyrinthRunLedger.observe({ ...run, isActive: true });
+        // The ending the game sends: same floor, same start, an empty grid
+        labyrinthRunLedger.observe({ ...run, isActive: false, roomData: [], pathData: '[]', torchCount: 0 });
+        // The switch lands while the ledger's read of char1's ring is still out
+        game.characterId = 'char2';
+        for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(storageMock.storeFor('labyrinth').get('labyrinthRunLedger_char2')).toEqual([ending('7')]);
+        expect(stored().map((entry) => entry.key)).toEqual(['S20', '2', '1']);
+        expect(stored()[0]).toMatchObject({ left: { torch: 100 }, endedAt: expect.any(Number) });
+
+        // The same ending arriving again for the departed character adds nothing
+        expect(await labyrinthRunLedger._appendUnder(KEY, { key: 'S20', floor: 1, endedAt: 5 })).toBe(false);
+        expect(stored().map((entry) => entry.key)).toEqual(['S20', '2', '1']);
     });
 
     test('an ending is appended newest first under the character key', async () => {

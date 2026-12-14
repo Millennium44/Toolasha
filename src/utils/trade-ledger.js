@@ -56,6 +56,24 @@ export function fillCoins(isSell, quantity, price, itemHrid = null) {
 }
 
 /**
+ * Coins a buy order got back for filling under its own price.
+ *
+ * A buy that crosses a cheaper sell offer pays that offer's price, and the game hands the difference back on the
+ * listing as `unclaimedCoinCount` (a buy at 584 that took 4 at 574 carries 40). Only a buy holds coins there for
+ * that reason in the captures: a cancel sent the unspent coins straight to the inventory. A cancelled or expired
+ * order is still left at its limit, in case one ever parks unspent coins there. Read only for a fill counted from
+ * zero, where every unit the refund belongs to is in the fill; a refund already collected just reads lower.
+ * @param {Object} listing - Wire listing of a buy order
+ * @param {number} gross - The fill at the listing's own price
+ * @returns {number} Whole coins to take off `gross`; 0 when the field is absent or cannot be a refund of this fill
+ */
+function buyRefund(listing, gross) {
+    if (TERMINAL_STATUSES.has(listing.status) && listing.status !== '/market_listing_status/filled') return 0;
+    const refund = listing.unclaimedCoinCount;
+    return Number.isInteger(refund) && refund > 0 && refund < gross ? refund : 0;
+}
+
+/**
  * Whether a wire listing carries everything a diff needs.
  * @param {Object} listing - Listing object from `market_listings_updated`
  * @returns {boolean} True when it can be diffed
@@ -149,6 +167,7 @@ export function detectFills(prevStates, listings, options = {}) {
         if (basis !== null && listing.filledQuantity > basis) {
             const quantity = listing.filledQuantity - basis;
             const isSell = Boolean(listing.isSell);
+            const coins = fillCoins(isSell, quantity, listing.price, listing.itemHrid);
             fills.push({
                 t: now,
                 itemHrid: listing.itemHrid,
@@ -156,7 +175,7 @@ export function detectFills(prevStates, listings, options = {}) {
                 side: isSell ? 'sell' : 'buy',
                 quantity,
                 price: listing.price,
-                coins: fillCoins(isSell, quantity, listing.price, listing.itemHrid),
+                coins: prev || isSell ? coins : coins - buyRefund(listing, coins),
                 listingId: listing.id,
             });
         }
