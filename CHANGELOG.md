@@ -14,6 +14,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Calibration no longer headlines a skill measured once and leaves party fights out of combat.
 - Auto-reload waits while a chat message is unsent and never takes a character back from another device.
 
+### Audit round 63
+
+- Two characters logging in at once no longer drop each other's name from the Account panel, and hiding or showing a character there takes effect at once.
+- Houses no longer call a room affordable when part of its cost has no price, and the house cost total names the materials it could not price.
+- Daily skill and ability checkpoints try again after a save that could not run.
+
 ### Buy form shows what fills at each price
 
 - The New Buy Listing form shows the average price a buy really pays through the visible sell offers, cheapest first, and the coins that come back to collect; hover it for the units at each price.
