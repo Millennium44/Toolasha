@@ -16,6 +16,7 @@ import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { tileBadgeFontCSS } from '../../utils/tile-badge-text.js';
 import { setTextIfChanged } from '../../utils/text-if-changed.js';
+import { itemHridFromIcon } from '../../utils/item-icon.js';
 
 /**
  * Wait for `promise`, but never past `timeoutMs`.
@@ -589,16 +590,22 @@ class InventorySort {
     /**
      * Whether a category's tiles should be price-sorted.
      *
-     * Prefers the category's own button text, exactly as before (`Equipment` /
+     * Prefers the game's item category of the grid's tiles (from their sprites, so a translated
+     * client is read right), then the category's own button text, as before (`Equipment` /
      * `Loots`) — but a single-category native tab's grid has neither an `Inventory_label` nor an
      * `Inventory_categoryButton` at all (checked live: `Resources`, 136 tiles), so a button-driven
      * search finds nothing for it and it never sorted. When there is no button, fall back to the
      * selected tab's icon id instead — see `NEVER_SORT_TAB_ICON_IDS`.
      * @param {Element|null} categoryButton - The grid's own `Inventory_categoryButton`, if any
      * @param {string|null} selectedTabIconId - `selectedTabIconId()` for the current inventory
+     * @param {string|null} [gridCategoryHrid] - `gridCategoryHrid()` for the grid, if any
      * @returns {boolean}
      */
-    shouldSortCategory(categoryButton, selectedTabIconId) {
+    shouldSortCategory(categoryButton, selectedTabIconId, gridCategoryHrid = null) {
+        // The game's own category of the grid's tiles first: the heading is translated, so a
+        // Chinese client's loot heading never read "Loots" and its loot tiles were price-sorted
+        if (gridCategoryHrid === '/item_categories/loot') return false;
+        if (gridCategoryHrid === '/item_categories/equipment') return config.getSetting('invSort_sortEquipment');
         if (categoryButton) {
             const categoryName = categoryButton.textContent.trim();
             if (categoryName === 'Loots') return false;
@@ -607,6 +614,25 @@ class InventorySort {
         }
         if (selectedTabIconId === 'item_category_equipment') return config.getSetting('invSort_sortEquipment');
         return !InventorySort.NEVER_SORT_TAB_ICON_IDS.has(selectedTabIconId);
+    }
+
+    /**
+     * The game's item category shared by every tile of a category grid whose icon resolves, read
+     * from the sprite rather than the translated heading. Null when no tile resolves or the tiles
+     * disagree (a mixed grid is no single category).
+     * @param {Element} grid - An Inventory_itemGrid
+     * @returns {string|null} e.g. '/item_categories/loot'
+     */
+    gridCategoryHrid(grid) {
+        let found = null;
+        for (const tile of grid.querySelectorAll('[class*="Item_itemContainer"]')) {
+            const itemHrid = itemHridFromIcon(tile);
+            const categoryHrid = itemHrid ? dataManager.getItemDetails?.(itemHrid)?.categoryHrid : null;
+            if (!categoryHrid) continue;
+            if (found && found !== categoryHrid) return null;
+            found = categoryHrid;
+        }
+        return found;
     }
 
     /**
@@ -752,7 +778,11 @@ class InventorySort {
 
         for (const grid of grids) {
             const categoryButton = grid.querySelector('[class*="Inventory_categoryButton"]');
-            const shouldSort = this.shouldSortCategory(categoryButton, selectedTabIconId);
+            const shouldSort = this.shouldSortCategory(
+                categoryButton,
+                selectedTabIconId,
+                categoryButton ? this.gridCategoryHrid(grid) : null
+            );
 
             // Ensure category label stays at top
             const label = grid.querySelector('[class*="Inventory_label"]');

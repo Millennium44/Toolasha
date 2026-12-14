@@ -90,7 +90,10 @@ vi.mock('../../api/marketplace.js', () => ({
 vi.mock('../../utils/formatters.js', () => ({
     formatKMB: (v, decimals) => (decimals ? `${v}.${decimals}dp` : String(v)),
 }));
-vi.mock('../../core/data-manager.js', () => ({ default: { on: () => {}, off: () => {} } }));
+const itemDetails = vi.hoisted(() => ({ map: {} }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: { on: () => {}, off: () => {}, getItemDetails: (hrid) => itemDetails.map[hrid] ?? null },
+}));
 vi.mock('./inventory-badge-manager.js', () => ({
     default: {
         registerProvider: () => {},
@@ -1188,5 +1191,83 @@ describe('InventorySort.disable — leaves the inventory as the game draws it', 
         quiet.mockRestore();
         stop();
         failing();
+    });
+});
+
+describe('InventorySort — a translated client (category headings not in English)', () => {
+    /** A tile carrying the game's item sprite, the way the game draws one */
+    function spriteTile(id, askValue) {
+        const node = tile(id, askValue);
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('xlink:href', `/static/media/items_sprite.abc.svg#${id}`);
+        svg.appendChild(use);
+        node.appendChild(svg);
+        return node;
+    }
+
+    function translatedGrid(heading, items) {
+        const grid = el('div', 'Inventory_itemGrid__g');
+        const label = el('div', 'Inventory_label__q');
+        const button = el('button', 'Inventory_categoryButton__r');
+        button.textContent = heading;
+        label.append(button);
+        grid.append(label);
+        for (const [id, value] of items) grid.appendChild(spriteTile(id, value));
+        return grid;
+    }
+
+    beforeEach(() => {
+        document.body.innerHTML = '';
+        settings.invSort = true;
+        settings.invSort_sortEquipment = false;
+        badgeManager.hang = false;
+        badgeManager.onRender = null;
+        inventorySort.currentMode = 'ask';
+        inventorySort.isCalculating = false;
+        itemDetails.map = {
+            '/items/purple_chest': { categoryHrid: '/item_categories/loot' },
+            '/items/small_box': { categoryHrid: '/item_categories/loot' },
+            '/items/iron_sword': { categoryHrid: '/item_categories/equipment' },
+            '/items/iron_bow': { categoryHrid: '/item_categories/equipment' },
+            '/items/cheese': { categoryHrid: '/item_categories/food' },
+            '/items/apple': { categoryHrid: '/item_categories/food' },
+        };
+    });
+
+    afterEach(() => {
+        inventorySort.currentInventoryElem = null;
+        itemDetails.map = {};
+    });
+
+    test('loot never sorts and equipment follows its setting, whatever the headings say', async () => {
+        const inv = el('div', 'Inventory_items__6SXv0');
+        inv.append(
+            translatedGrid('战利品', [
+                ['small_box', 5],
+                ['purple_chest', 50],
+            ]),
+            translatedGrid('装备', [
+                ['iron_sword', 1],
+                ['iron_bow', 100],
+            ]),
+            translatedGrid('食物', [
+                ['cheese', 1],
+                ['apple', 9],
+            ])
+        );
+        document.body.appendChild(inv);
+        inventorySort.currentInventoryElem = inv;
+
+        await inventorySort.applyCurrentSort();
+
+        const items = itemsByHrid(inv);
+        expect(items.get('purple_chest').style.order).toBe('');
+        expect(items.get('small_box').style.order).toBe('');
+        expect(items.get('iron_bow').style.order).toBe('');
+        expect(items.get('iron_sword').style.order).toBe('');
+        // Any other category still sorts
+        expect(items.get('apple').style.order).toBe('0');
+        expect(items.get('cheese').style.order).toBe('1');
     });
 });
