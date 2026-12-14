@@ -920,7 +920,9 @@ class TeaRecommendation {
                 `;
                 const costSuffix =
                     alt.teaCostPerHour?.total > 0 ? ` · ${formatKMB(alt.teaCostPerHour.total)} cost/hr` : '';
-                altRow.textContent = `${alt.teas.join(', ')} (${formatKMB(alt.avgScore)}/hr${costSuffix})`;
+                const unpricedMark = shouldWarnUnpriced(goal, alt.hasMissingPrices) ? ' ⚠ missing prices' : '';
+                altRow.textContent = `${alt.teas.join(', ')} (${formatKMB(alt.avgScore)}/hr${costSuffix})${unpricedMark}`;
+                if (unpricedMark) altRow.title = UNPRICED_WARNING_TITLE;
                 altSection.appendChild(altRow);
             }
 
