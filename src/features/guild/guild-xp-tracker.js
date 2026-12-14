@@ -831,11 +831,14 @@ class GuildXPTracker {
      * Append the login snapshot's guild and member XP to the in-memory histories.
      * Touches no metadata; persisting is the caller's.
      * @param {Object} data - `init_character_data`
+     * @param {number} [at] - When the XP in `data` was read (epoch ms), for a caller whose `data` is the live
+     *   character data and not a login payload; defaults to the payload's own `currentTimestamp`
      */
-    _pushLoginSample(data) {
+    _pushLoginSample(data, at) {
         const guild = data?.guild;
         if (!guild?.name) return;
-        const t = data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
+        const stated = data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
+        const t = Number.isFinite(at) ? at : stated;
 
         // Record guild XP snapshot
         if (!this.guildXPHistory[guild.name]) {
@@ -881,7 +884,10 @@ class GuildXPTracker {
             // from the current character data, for this guild only, so the display has a sample
             const current = dataManager.characterData;
             if (current?.guild?.name === name) {
-                this._pushLoginSample(current);
+                // Stamped now, not at the payload's login time: the data manager keeps the guild and member XP in
+                // this object current, so it is today's XP, and dated at login it lands behind the session's own
+                // samples (and on top of the login sample, whose time it shares)
+                this._pushLoginSample(current, Date.now());
                 this._persist(`guildXP_${name}`, this.guildXPHistory);
                 if (id) this._persist(`memberXP_${id}`, this.memberXPHistory);
             }
