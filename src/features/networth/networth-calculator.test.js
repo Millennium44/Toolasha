@@ -923,6 +923,59 @@ describe('guild shrines and the net worth pricing mode setting', () => {
         expect(result.fixedAssets.guildShrines.tokens).toBe(0);
         expect(result.fixedAssets.guildShrines.tokensUnpriced).toBe(false);
     });
+
+    test('spent tokens no exchange rate values mark the whole total as a floor, not just the shrine row', async () => {
+        // No token rate read: the 10 tokens of Force Combat 1 count as 0
+        const result = await calculateNetworth();
+
+        expect(result.fixedAssets.guildShrines.tokensUnpriced).toBe(true);
+        expect(result.partial.count).toBe(1);
+        expect(result.partial.names).toEqual(['Force Combat 1 (guild shrine)']);
+    });
+
+    test('a credit nothing converts into marks the total as a floor too', async () => {
+        mocks.guildTokenValuation = { gold: 4000, creditItemHrid: CREDIT, note: null };
+        mocks.initData.guildBuffDetailMap['/guild_buffs/force_combat'].levelCosts[1].creditCosts.push({
+            itemHrid: '/items/guild_credit_unconvertible',
+            count: 3,
+        });
+
+        const result = await calculateNetworth();
+
+        expect(result.fixedAssets.guildShrines.tokensUnpriced).toBe(false);
+        expect(result.partial.names).toEqual(['Force Combat 1 (guild shrine)']);
+    });
+
+    test('a fully priced shrine leaves the total whole', async () => {
+        mocks.guildTokenValuation = { gold: 4000, creditItemHrid: CREDIT, note: null };
+
+        const result = await calculateNetworth();
+
+        expect(result.fixedAssets.guildShrines.totalCost).toBe(7500 + 40_000);
+        expect(result.partial.count).toBe(0);
+    });
+
+    test('an excluded shrine, or the whole excluded section, leaves no floor behind', async () => {
+        mocks.excluded.add('guildShrine:/guild_buffs/force_combat');
+        expect((await calculateNetworth()).partial.count).toBe(0);
+
+        mocks.excluded = new Set(['assetType:guildShrines']);
+        expect((await calculateNetworth()).partial.count).toBe(0);
+    });
+
+    test('a whole excluded section that nothing prices still drops its rows and its floor', async () => {
+        // Neither the credits nor the tokens price: the section is worth 0 and must still leave entirely
+        mocks.initData.guildBuffDetailMap['/guild_buffs/force_combat'].levelCosts[1].creditCosts = [
+            { itemHrid: '/items/guild_credit_unconvertible', count: 3 },
+        ];
+        mocks.excluded = new Set(['assetType:guildShrines']);
+
+        const result = await calculateNetworth();
+
+        expect(result.fixedAssets.guildShrines.breakdown).toEqual([]);
+        expect(result.fixedAssets.guildShrines.tokensUnpriced).toBeFalsy();
+        expect(result.partial.count).toBe(0);
+    });
 });
 
 describe('isUnpricedCurrency', () => {

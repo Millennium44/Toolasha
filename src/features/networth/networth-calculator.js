@@ -6,7 +6,7 @@
  * - Market listings
  * - Houses (all 17)
  * - Abilities (equipped + others)
- * - Guild shrine levels bought (credits only — the tokens spent on them are not counted)
+ * - Guild shrine levels bought (credits, and the tokens spent on them at the held-token rate)
  *
  * Tokens held in the inventory (task, dungeon, labyrinth, guild) are valued at
  * the best gold one token converts into, and listed again in a token breakdown
@@ -1712,8 +1712,11 @@ export async function calculateNetworth() {
         shrinesPricingMode,
         creditRates
     );
-    if (isExcluded('assetType', 'guildShrines') && guildShrinesData.totalCost > 0) {
-        trackExcluded('assetType', 'guildShrines', 'All Guild Shrines', guildShrinesData.totalCost);
+    // As for listings: an excluded section nothing prices is still excluded, and leaves no floor behind
+    if (isExcluded('assetType', 'guildShrines')) {
+        if (guildShrinesData.totalCost > 0) {
+            trackExcluded('assetType', 'guildShrines', 'All Guild Shrines', guildShrinesData.totalCost);
+        }
         guildShrinesData = { totalCost: 0, tokens: 0, breakdown: [], known: guildShrinesData.known, unpriced: [] };
     } else {
         let excludedShrineCost = 0;
@@ -1741,6 +1744,14 @@ export async function calculateNetworth() {
                 tokensUnpriced:
                     !!guildShrinesData.tokensUnpriced && remainingShrines.some((shrine) => shrine.tokens > 0),
             };
+        }
+    }
+
+    // A counted shrine with a credit nothing converts into, or spent tokens no exchange rate values, adds 0 for
+    // them: the row reads "at least", and the total is a floor by that much too
+    for (const shrine of guildShrinesData.breakdown) {
+        if (shrine.unpriced?.length > 0 || (shrine.tokens > 0 && !(shrine.tokenGold > 0))) {
+            partialItems.set(`guildShrine:${shrine.hrid}`, `${shrine.name} (guild shrine)`);
         }
     }
 
