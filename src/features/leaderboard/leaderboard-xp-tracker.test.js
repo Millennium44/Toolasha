@@ -180,6 +180,30 @@ describe('leaderboard XP tracker', () => {
         expect(leaderboardXPTracker.getLatestValue('Q', 'foraging')).toBe(2);
     });
 
+    test('a weekly board gives no previous rank from before its series restarted', () => {
+        leaderboardXPTracker.playerXPHistory['rank|guild_weekly_xp|all_W'] = [
+            { t: 1000, r: 9 },
+            { t: 9000, r: 4 },
+        ];
+        // The weekly count dropped at t=5000 and the series started over there
+        leaderboardXPTracker.playerXPHistory['guild_weekly_xp_W'] = [
+            { t: 5000, xp: 10 },
+            { t: 9000, xp: 20 },
+        ];
+        expect(leaderboardXPTracker.getPreviousRank('W', 'guild_weekly_xp', 'all')).toBeNull();
+
+        // A previous reading inside this week's series still counts
+        leaderboardXPTracker.playerXPHistory['rank|guild_weekly_xp|all_V'] = [
+            { t: 6000, r: 9 },
+            { t: 9000, r: 4 },
+        ];
+        leaderboardXPTracker.playerXPHistory['guild_weekly_xp_V'] = [
+            { t: 5000, xp: 10 },
+            { t: 9000, xp: 20 },
+        ];
+        expect(leaderboardXPTracker.getPreviousRank('V', 'guild_weekly_xp', 'all')).toEqual({ rank: 9, at: 6000 });
+    });
+
     test('a single reading is not enough for a rate', () => {
         game.handlers.leaderboard_updated({
             leaderboardCategory: 'foraging',
