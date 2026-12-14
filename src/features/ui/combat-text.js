@@ -36,6 +36,7 @@ import { registerRow } from '../../utils/overlay-rows.js';
 import { healthDeltas, createCombatLog } from '../../utils/combat-events.js';
 import { newAttributionState, noteActions, attributeTick } from '../../utils/damage-attribution.js';
 import { registerCommand } from '../../utils/command-registry.js';
+import performanceMonitor from '../../utils/performance-monitor.js';
 
 const FLOATING_SETTING = 'combatText_floating';
 const SCROLLING_SETTING = 'combatText_scrolling';
@@ -83,6 +84,8 @@ const madeRelative = new WeakSet();
 /** Drop the held tiles; the next tick looks them up again. */
 function invalidateTiles() {
     tileCache = null;
+    // A new panel's layout is not the old one's
+    panelLaidOut = null;
 }
 
 /**
@@ -195,31 +198,43 @@ function onBattleUpdated(data) {
         if (!events.length) return;
 
         if (config.getSetting(SCROLLING_SETTING)) log.add(events, Date.now());
-        if (config.getSetting(FLOATING_SETTING)) drawFloating(events);
+        if (config.getSetting(FLOATING_SETTING)) queueFloating(events);
     } catch (error) {
         console.error('[CombatText] Reading a combat tick failed:', error);
     }
 }
 
 /**
- * Put a number over each unit that changed.
+ * Whether the battle panel was laid out when a frame last looked: true, false, or null for not known yet.
+ *
+ * Asking inside the socket handler (`getClientRects`) forces a layout of the whole page whenever anything has
+ * dirtied it since the last frame, so the question is asked in the frame, where that layout is the one the frame
+ * does anyway, and the answer is used by the ticks after it. While it is known to be laid out, a tick's numbers
+ * are added in the tick's own task, in the same mutation batch as the game's redraw of the health bars, so the
+ * page's DOM watchers wake once per tick, not once more for our numbers. Only while it is unknown (a new panel)
+ * do the numbers wait for the frame that answers it.
+ */
+let panelLaidOut = null;
+/** A tile of the panel the frame should measure, from the latest tick */
+let measureTile = null;
+/** Ticks waiting for the frame because the panel was not known to be laid out, oldest first */
+let pendingFloats = [];
+let floatFrame = null;
+
+/**
+ * Pick the tile and the number for each unit that changed, and draw them, or hold them for the next frame.
  *
  * One per unit per tick — the largest — because a tick can carry a dozen events
  * and a number per event is a lot of DOM for something nobody can read.
  *
  * @param {Array<Object>} events - From `healthDeltas`
  */
-function drawFloating(events) {
+function queueFloating(events) {
     // Nothing to see on a hidden tab, and the animation would not run anyway
     if (document.hidden) return;
 
     const tiles = unitTiles();
-    const anyTile = tiles.monsters[0] || tiles.players[0];
-    if (!anyTile) return;
-    // A panel that is in the document but not laid out (another tab of the game
-    // is open over it) gives every tile a zero-size box, so the numbers would
-    // stack invisibly in a corner and still cost a node each
-    if (!anyTile.getClientRects().length) return;
+    if (!tiles.monsters[0] && !tiles.players[0]) return;
 
     // Keyed by side as well as index, because the two sides are numbered
     // independently: monster 0 and player 0 are two units, not one
@@ -233,12 +248,134 @@ function drawFloating(events) {
     // The game's tiles are in order and the maps are keyed by index, which is
     // the only join the payload offers — an id that is not an index simply finds
     // no tile and draws nothing, rather than drawing over the wrong unit
+    const targets = [];
     for (const event of biggest.values()) {
         const side = event.side === 'ally' ? tiles.players : tiles.monsters;
         const tile = side[Number(event.id)];
-        if (!tile) continue;
-        floatOver(tile, event);
+        if (tile) targets.push({ tile, event });
     }
+    if (!targets.length) return;
+
+    measureTile = targets[0].tile;
+    const now = Date.now();
+    if (panelLaidOut === true) {
+        sweepFloats(now, 0);
+        for (const { tile, event } of targets) floatOver(tile, event, now);
+    } else if (panelLaidOut === null) {
+        pendingFloats.push({ targets, at: now });
+    }
+    // Laid out or not, the next frame says whether it still is
+    if (floatFrame === null) floatFrame = requestAnimationFrame(flushFloating);
+}
+
+/** Measure the panel in the frame, and draw anything that waited for the answer */
+function flushFloating() {
+    floatFrame = null;
+    const batches = pendingFloats;
+    pendingFloats = [];
+    const startedAt = performanceMonitor.enabled ? performance.now() : 0;
+    try {
+        // A panel that is in the document but not laid out (another tab of the game
+        // is open over it) gives every tile a zero-size box, so the numbers would
+        // stack invisibly in a corner and still cost a node each
+        const tile = measureTile?.isConnected ? measureTile : null;
+        panelLaidOut = tile ? tile.getClientRects().length > 0 : null;
+        if (!panelLaidOut) return;
+
+        const now = Date.now();
+        for (const { targets, at } of batches) {
+            // A frame delayed past the animation (the tab was hidden in between)
+            // would only flash numbers that are already over
+            if (now - at > FLOAT_MS) continue;
+            // A tile the panel has since replaced is a unit no longer on screen
+            for (const target of targets) {
+                if (target.tile.isConnected) floatOver(target.tile, target.event, now);
+            }
+        }
+    } catch (error) {
+        console.error('[CombatText] Drawing combat numbers failed:', error);
+    } finally {
+        // Off the socket handler's row, so the frame's share is measured on its own
+        if (startedAt) performanceMonitor.record('frame:combatText.floating', performance.now() - startedAt);
+    }
+}
+
+/** Drop any numbers still waiting for a frame, and forget what the last frame measured */
+function dropPendingFloats() {
+    if (floatFrame !== null) cancelAnimationFrame(floatFrame);
+    floatFrame = null;
+    pendingFloats = [];
+    panelLaidOut = null;
+    measureTile = null;
+}
+
+/**
+ * Numbers on screen and when their animation ends.
+ *
+ * Taken off by the next tick's drawing pass, in the same batch as its new
+ * numbers, rather than by a timeout of their own: a timeout per number was one
+ * more mutation batch per tick for every DOM watcher on the page. A number whose
+ * animation has ended is invisible (it rests at opacity 0), so leaving it until
+ * the next tick changes nothing on screen. The timer below only takes over when
+ * the ticks stop.
+ */
+let liveFloats = [];
+let sweepTimer = null;
+/** How long past its end a number may wait for a tick before the timer removes it */
+const SWEEP_GRACE_MS = 600;
+
+/**
+ * Remove the numbers whose animation ended at least `graceMs` ago.
+ * @param {number} now - Clock
+ * @param {number} graceMs - How long past its end a number is left for a tick
+ */
+function sweepFloats(now, graceMs) {
+    if (!liveFloats.length) return;
+    const keep = [];
+    for (const float of liveFloats) {
+        if (now - float.endsAt >= graceMs) float.node.remove();
+        else keep.push(float);
+    }
+    liveFloats = keep;
+}
+
+/** Arm the fallback that clears numbers once no tick is coming to do it */
+function armSweepTimer() {
+    if (sweepTimer !== null || !liveFloats.length) return;
+    const due = Math.max(0, liveFloats[0].endsAt + SWEEP_GRACE_MS - Date.now());
+    sweepTimer = setTimeout(() => {
+        sweepTimer = null;
+        sweepFloats(Date.now(), SWEEP_GRACE_MS);
+        armSweepTimer();
+    }, due);
+}
+
+/** Take every number off the page now */
+function removeAllFloats() {
+    if (sweepTimer !== null) clearTimeout(sweepTimer);
+    sweepTimer = null;
+    liveFloats = [];
+    document.querySelectorAll(`.${FLOAT_CLASS}`).forEach((text) => text.remove());
+}
+
+const FLOAT_STYLE_ID = 'toolasha-floating-combat-text-style';
+
+/**
+ * The rise and fade, as a keyframe animation that starts the moment the number is added.
+ *
+ * It used to be a transition started from a frame callback, which wrote the
+ * number's style once more after adding it: another mutation for every watcher
+ * that sees attributes. Same motion, same timing, same easing.
+ */
+function ensureFloatStyle() {
+    if (document.getElementById(FLOAT_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = FLOAT_STYLE_ID;
+    style.textContent =
+        '@keyframes toolasha-float-rise {' +
+        ' from { transform: translate(-50%, 0); opacity: 1; }' +
+        ' to { transform: translate(-50%, -34px); opacity: 0; } }';
+    document.head.appendChild(style);
 }
 
 /**
@@ -263,11 +400,12 @@ function colorFor(event) {
  * @param {HTMLElement} tile - A unit's tile
  * @param {Object} event - One event
  */
-function floatOver(tile, event) {
+function floatOver(tile, event, now = Date.now()) {
     if (!madeRelative.has(tile)) {
         if (getComputedStyle(tile).position === 'static') tile.style.position = 'relative';
         madeRelative.add(tile);
     }
+    ensureFloatStyle();
 
     const text = document.createElement('div');
     text.className = FLOAT_CLASS;
@@ -289,16 +427,11 @@ function floatOver(tile, event) {
         textShadow: '-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000',
         color: colorFor(event),
         zIndex: String(config.Z_HUD),
-        transition: `transform ${FLOAT_MS}ms ease-out, opacity ${FLOAT_MS}ms ease-out`,
+        animation: `toolasha-float-rise ${FLOAT_MS}ms ease-out forwards`,
     });
     tile.appendChild(text);
-
-    // Started on the next frame, or the transition has nothing to move from
-    requestAnimationFrame(() => {
-        text.style.transform = 'translate(-50%, -34px)';
-        text.style.opacity = '0';
-    });
-    setTimeout(() => text.remove(), FLOAT_MS + 60);
+    liveFloats.push({ node: text, endsAt: now + FLOAT_MS });
+    armSweepTimer();
 }
 
 /** Subscribe only while something wants the events */
@@ -329,7 +462,9 @@ function applySettings() {
         handler = null;
         newBattleHandler = null;
         attribution = newAttributionState();
-        document.querySelectorAll(`.${FLOAT_CLASS}`).forEach((text) => text.remove());
+        dropPendingFloats();
+        removeAllFloats();
+        document.getElementById(FLOAT_STYLE_ID)?.remove();
     }
 }
 
@@ -361,7 +496,9 @@ export default {
         handler = null;
         newBattleHandler = null;
         attribution = newAttributionState();
-        document.querySelectorAll(`.${FLOAT_CLASS}`).forEach((text) => text.remove());
+        dropPendingFloats();
+        removeAllFloats();
+        document.getElementById(FLOAT_STYLE_ID)?.remove();
         log.clear();
     },
 };

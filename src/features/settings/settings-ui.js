@@ -162,6 +162,31 @@ function liveOptionLabel(settingId, optValue, optLabel) {
     return optLabel;
 }
 
+/** Any part of the game's settings panel: the tabs container, and the panel the callbacks' buttons sit in */
+const SETTINGS_PANEL_PART = '[class*="SettingsPanel"]';
+
+/**
+ * Whether a batch added an element in or as part of the game's settings panel.
+ *
+ * The settings watcher's work (our tab, the callbacks' buttons) only ever adds
+ * to that panel, and only an addition there can bring it in or take something
+ * of ours out in a redraw. Matches are element-local: no document search.
+ * @param {MutationRecord[]} mutations - Observer batch
+ * @returns {boolean}
+ */
+export function mutationsAddToSettingsPanel(mutations) {
+    for (const mutation of mutations) {
+        let addedElement = false;
+        for (const node of mutation.addedNodes || []) {
+            if (node.nodeType !== 1) continue;
+            addedElement = true;
+            if (node.matches?.(SETTINGS_PANEL_PART) || node.querySelector?.(SETTINGS_PANEL_PART)) return true;
+        }
+        if (addedElement && mutation.target?.closest?.(SETTINGS_PANEL_PART)) return true;
+    }
+    return false;
+}
+
 class SettingsUI {
     constructor() {
         this.config = config;
@@ -413,7 +438,13 @@ class SettingsUI {
                 return;
             }
 
-            const onMutation = (_mutations) => {
+            const onMutation = (mutations) => {
+                // Only a batch that adds something to the game's settings panel can
+                // need our tab or a callback's button put back. Everything else the
+                // game redraws (a combat tick's health bars, several times a second)
+                // used to pay a page-wide search and, with the panel mounted, every
+                // callback, on each batch.
+                if (!mutationsAddToSettingsPanel(mutations)) return;
                 // Look for the settings tabs container
                 const tabsContainer = document.querySelector('div[class*="SettingsPanel_tabsComponentContainer"]');
 

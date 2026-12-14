@@ -116,6 +116,24 @@ describe('combat boss eta', () => {
         expect(etaText()).toBe('· 7 to boss');
     });
 
+    test('the re-inject poll does not rewrite an unchanged chip', async () => {
+        game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 0 }];
+        game.actionDetails[BOSS_ZONE] = bossZoneDetail;
+        game.wsHandlers.new_battle({ battleId: 323 });
+        expect(etaText()).toBe('· 7 to boss');
+
+        // The header row is watched by the action bar; an identical rewrite still mutates it
+        const records = [];
+        const watcher = new MutationObserver((batch) => records.push(...batch));
+        watcher.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+        for (let i = 0; i < 5; i++) combatBossEta._injectOrUpdate();
+        await Promise.resolve();
+        watcher.disconnect();
+
+        expect(records).toHaveLength(0);
+        expect(etaText()).toBe('· 7 to boss');
+    });
+
     test('the boss-now edge shows "boss now" rather than a battle number', () => {
         game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 0 }];
         game.actionDetails[BOSS_ZONE] = bossZoneDetail;

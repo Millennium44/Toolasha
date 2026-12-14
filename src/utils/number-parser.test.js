@@ -299,6 +299,24 @@ describe('parseGameNumber', () => {
         localStorage.setItem('i18nextLng', 'de-DE'); // no cache reset — the getter must notice
         expect(parseGameNumber('1,5')).toBe(1.5);
     });
+
+    test('asks Intl about a language tag once, not once per number read', () => {
+        // A trial panel scrape reads a number off hundreds of elements a pass
+        asLocale('de-DE');
+        parseGameNumber('1,5');
+        const lookups = vi.spyOn(Intl.NumberFormat, 'supportedLocalesOf');
+        try {
+            expect(parseGameNumber('1,5')).toBe(1.5);
+            expect(parseGameNumber('2,5')).toBe(2.5);
+            expect(lookups).not.toHaveBeenCalled();
+            // …and a switch is still noticed on the next read
+            localStorage.setItem('i18nextLng', 'en-US');
+            expect(parseGameNumber('1,5')).toBe(15);
+            expect(lookups).toHaveBeenCalledTimes(1);
+        } finally {
+            lookups.mockRestore();
+        }
+    });
 });
 
 describe('gameNumberPattern / gameDigitsSource', () => {

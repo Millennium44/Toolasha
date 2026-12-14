@@ -74,6 +74,8 @@ class GuildTrialBossDebuffsUI {
         this.unregisterReady = null;
         this.timers = createTimerRegistry();
         this.drawScheduled = null;
+        /** Strips this drew that may still be on the page, so a pass with no live stream need not look for them */
+        this.strips = new Set();
     }
 
     /** Follow the setting, and start drawing when it is on */
@@ -122,6 +124,7 @@ class GuildTrialBossDebuffsUI {
         if (typeof document !== 'undefined') {
             for (const strip of document.querySelectorAll(`[${STRIP_MARK}]`)) strip.remove();
         }
+        this.strips.clear();
         this.enabled = false;
     }
 
@@ -142,6 +145,16 @@ class GuildTrialBossDebuffsUI {
         try {
             if (typeof document === 'undefined') return;
             const live = liveBossDebuffs(now);
+            // No stream: nothing can be drawn, and the only work is taking down what an earlier pass drew. The
+            // search below is a substring-class query over the whole page, which every one-second tick paid for
+            // all the time nobody was watching a trial fight
+            if (!live) {
+                for (const strip of this.strips) strip.remove();
+                this.strips.clear();
+                return;
+            }
+            // A strip the game tore down with its tile is no longer this feature's to remove
+            for (const strip of this.strips) if (!strip.isConnected) this.strips.delete(strip);
             for (const area of document.querySelectorAll(GAME.BATTLE_MONSTERS_AREA)) {
                 if (!isTrialArea(area)) continue;
                 bossTiles(area).forEach((tile, slot) => this._strip(tile, live?.get(String(slot)), now));
@@ -160,7 +173,10 @@ class GuildTrialBossDebuffsUI {
     _strip(tile, effects, now) {
         const existing = tile.querySelector(`:scope > [${STRIP_MARK}]`);
         if (!effects?.length) {
-            existing?.remove();
+            if (existing) {
+                existing.remove();
+                this.strips.delete(existing);
+            }
             return;
         }
 
@@ -179,6 +195,7 @@ class GuildTrialBossDebuffsUI {
             });
             tile.appendChild(strip);
         }
+        this.strips.add(strip);
 
         const chips = new Map();
         for (const chip of strip.children) chips.set(chip.getAttribute(CHIP_MARK), chip);

@@ -222,6 +222,20 @@ describe('formatWithSeparator', () => {
         expect(formatWithSeparator(100)).toBe('100');
         expect(formatWithSeparator(999)).toBe('999');
     });
+
+    test('reuses one Intl formatter rather than building one per number', () => {
+        // Panels that redraw every second format hundreds of numbers a pass, and each fresh
+        // Intl.NumberFormat costs tens of microseconds
+        formatWithSeparator(1);
+        const built = vi.spyOn(Intl, 'NumberFormat');
+        try {
+            expect(formatWithSeparator(1234)).toBe('1,234');
+            expect(formatWithSeparator(5678)).toBe('5,678');
+            expect(built).not.toHaveBeenCalled();
+        } finally {
+            built.mockRestore();
+        }
+    });
 });
 
 describe('formatKMB', () => {

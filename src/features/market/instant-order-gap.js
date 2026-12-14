@@ -22,13 +22,16 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
-import { formatWithSeparator } from '../../utils/formatters.js';
+import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { nextPriceUp } from '../../utils/market-values.js';
 import { findQuantityInput, modalItemHrid } from '../../utils/marketplace-autofill.js';
-import { parseItemCount } from '../../utils/number-parser.js';
+import { parseGameNumber, parseItemCount } from '../../utils/number-parser.js';
 
 const SETTING = 'market_instantOrderGap';
 const LINE_CLASS = 'mwi-instant-order-gap';
+const FILL_CLASS = 'mwi-buy-listing-fill';
+// Price levels named in the fill line before the rest are folded into "+N more"
+const MAX_LEVELS_SHOWN = 4;
 // A bad book can put the two prices very far apart; there is no point counting every step
 const MAX_STEPS = 999;
 const SHOW_DELAY_MS = 150;
@@ -95,15 +98,119 @@ function modalEnhancementLevel(modal) {
 }
 
 /**
- * Which instant order a dialog is, from its title.
+ * Which dialog this is, from its title.
  * @param {HTMLElement} modal - Modal container element
- * @returns {'buy'|'sell'|null} null for anything else (a listing, the shop, another modal)
+ * @returns {'buy'|'sell'|'listing'|null} buy / sell for the instant orders, listing for the New Buy Listing form;
+ *     null for anything else (a sell listing, the shop, another modal)
  */
 function instantKind(modal) {
     const title = modal.querySelector('div[class*="MarketplacePanel_header"]')?.textContent || '';
     if (title.includes('Buy Now')) return 'buy';
     if (title.includes('Sell Now')) return 'sell';
+    if (title.includes('Buy Listing')) return 'listing';
     return null;
+}
+
+/**
+ * Walk the sell side of a book the way the game fills a buy order: cheapest ask first, every ask at or below the
+ * order's price, each unit paid at the ask's own price (not the order's). Asks at one price are one level.
+ * @param {Array<{price: number, quantity: number}>|undefined} asks - One enhancement level's sell offers
+ * @param {number} limit - The buy order's price
+ * @param {number} quantity - Units wanted
+ * @returns {{levels: Array<{price: number, quantity: number}>, filled: number, cost: number, refund: number,
+ *     rest: number, askAbove: boolean}} `cost` is what the filled units really cost, `refund` what the game hands
+ *     back on the listing (filled units x limit less cost), `rest` the units no visible ask takes, `askAbove`
+ *     whether an ask above the limit is visible (so the visible asks at or below it are all of them)
+ */
+export function walkAsks(asks, limit, quantity) {
+    const usable = (Array.isArray(asks) ? asks : [])
+        .filter((ask) => ask && ask.price > 0 && ask.quantity > 0)
+        .sort((a, b) => a.price - b.price);
+    const levels = [];
+    let remaining = quantity;
+    for (const ask of usable) {
+        if (ask.price > limit || remaining <= 0) break;
+        const take = Math.min(ask.quantity, remaining);
+        const last = levels[levels.length - 1];
+        if (last && last.price === ask.price) last.quantity += take;
+        else levels.push({ price: ask.price, quantity: take });
+        remaining -= take;
+    }
+    const filled = quantity - remaining;
+    const cost = levels.reduce((sum, level) => sum + level.price * level.quantity, 0);
+    return {
+        levels,
+        filled,
+        cost,
+        refund: filled * limit - cost,
+        rest: remaining,
+        askAbove: usable.some((ask) => ask.price > limit),
+    };
+}
+
+/**
+ * A coin amount for the fill line: whole figures under a million, then K/M/B with up to two decimals, trailing zeros dropped.
+ * @param {number} value
+ * @returns {string}
+ */
+function coinText(value) {
+    if (Math.abs(value) < 1e6) return formatWithSeparator(Math.round(value * 100) / 100);
+    const text = formatKMB(value, 2);
+    return text.replace(/(\.\d*?)0+(?=[A-Za-z]|$)/, '$1').replace(/\.(?=[A-Za-z]|$)/, '');
+}
+
+/**
+ * The New Buy Listing fill line: short text on screen, the breakdown in the hover.
+ * @param {ReturnType<typeof walkAsks>} walk
+ * @param {number} limit - The buy order's price
+ * @returns {{text: string, title: string}}
+ */
+export function fillText(walk, limit) {
+    if (walk.filled <= 0) return { text: 'None fill now', title: '' };
+    let text = `Avg ${coinText(walk.cost / walk.filled)}`;
+    if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+    const shown = walk.levels
+        .slice(0, MAX_LEVELS_SHOWN)
+        .map((l) => `${formatWithSeparator(l.quantity)} @ ${coinText(l.price)}`);
+    const hidden = walk.levels.length - shown.length;
+    if (hidden > 0) shown.push(`+${hidden} more price${hidden === 1 ? '' : 's'}`);
+    let title = `${shown.join(', ')}; total ${coinText(walk.cost)}`;
+    if (walk.rest > 0) {
+        title += walk.askAbove
+            ? `; ${formatWithSeparator(walk.rest)} more wait as a buy order at ${coinText(limit)}`
+            : `; ${formatWithSeparator(walk.rest)} more past the visible sell offers`;
+    }
+    return { text, title };
+}
+
+/**
+ * The price a buy listing form is set to. The game draws it as text (`MarketplacePanel_priceDisplay`, moved by the
+ * Min / - / + / Max buttons) and swaps in an input only while it is being typed.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {number} 0 when the form shows no price
+ */
+function modalPrice(modal) {
+    const row = modal.querySelector('div[class*="MarketplacePanel_priceInputs"]');
+    if (!row) return 0;
+    const input = row.querySelector('input');
+    if (input) return parseItemCount(input.value, 0);
+    const text = row.querySelector('div[class*="MarketplacePanel_priceDisplay"]')?.textContent;
+    const price = parseGameNumber(text, 0);
+    return price > 0 ? price : 0;
+}
+
+/**
+ * The last order-book message the game sent for an item, for a form opened after the book arrived while this module
+ * had not cached it (cache pruned, or the module started late).
+ * @param {string|null} itemHrid
+ * @returns {Object|null} That message's `marketItemOrderBooks`
+ */
+function lastBookFor(itemHrid) {
+    const arrivedAt = dataManager.getLastOrderBooksAt?.();
+    // An unknown arrival time counts as too old
+    if (!(arrivedAt > 0) || Date.now() - arrivedAt > MAX_BOOK_AGE_MS) return null;
+    const books = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
+    return books && itemHrid && books.itemHrid === itemHrid ? books : null;
 }
 
 /**
@@ -175,6 +282,13 @@ class InstantOrderGap {
             this.cleanupRegistry.registerListener(modal, 'click', () => setTimeout(onChange, 0), true),
         ];
         // Let the dialog finish rendering before reading its state
+        // The price is text the buttons rewrite, which fires no input event
+        const priceRow = modal.querySelector('div[class*="MarketplacePanel_priceInputs"]');
+        if (priceRow && typeof MutationObserver !== 'undefined') {
+            const observer = new MutationObserver(onChange);
+            observer.observe(priceRow, { characterData: true, childList: true, subtree: true });
+            releases.push(this.cleanupRegistry.registerObserver(observer));
+        }
         const timer = this.cleanupRegistry.scheduleTimeout(() => this.refresh(modal), SHOW_DELAY_MS);
         releases.push(() => this.cleanupRegistry.cancelTimeout(timer));
         this.openModals.set(modal, () => releases.forEach((release) => release()));
@@ -218,7 +332,13 @@ class InstantOrderGap {
         const itemHrid = modalItemHrid(modal);
         const level = modalEnhancementLevel(modal);
         const cached = itemHrid ? this.orderBooks.get(itemHrid) : null;
-        const books = cached && Date.now() - cached.receivedAt <= MAX_BOOK_AGE_MS ? cached.books : null;
+        let books = cached && Date.now() - cached.receivedAt <= MAX_BOOK_AGE_MS ? cached.books : null;
+        if (!books && kind === 'listing') books = lastBookFor(itemHrid);
+        if (kind === 'listing') {
+            existing?.remove();
+            this.refreshFill(modal, books && books.itemHrid === itemHrid ? bookAtLevel(books.orderBooks, level) : null);
+            return;
+        }
         const gap =
             kind && books && books.itemHrid === itemHrid
                 ? measureGap(bookAtLevel(books.orderBooks, level), level)
@@ -244,8 +364,39 @@ class InstantOrderGap {
         el.textContent = gapText(kind, { steps: gap.steps, each: gap.ask - gap.bid }, quantity);
     }
 
+    /**
+     * Draw, update or remove the fill line of a New Buy Listing form.
+     * @param {HTMLElement} modal - Modal container element
+     * @param {{asks?: Array<{price: number, quantity: number}>}|null} book - The form item's book at the form's level
+     */
+    refreshFill(modal, book) {
+        const existing = modal.querySelector(`.${FILL_CLASS}`);
+        const quantity = parseItemCount(findQuantityInput(modal)?.value, 0);
+        const limit = modalPrice(modal);
+        if (!book || !(quantity > 0) || !(limit > 0)) {
+            existing?.remove();
+            return;
+        }
+        const el = existing || document.createElement('div');
+        if (!existing) {
+            el.className = FILL_CLASS;
+            el.style.cssText = `text-align: center; font-size: 13px; margin: 4px 0; color: ${config.COLOR_INFO}; width: 0; min-width: 100%; box-sizing: border-box; white-space: normal; overflow-wrap: anywhere;`;
+            // Next to the game's own "You Pay" line when it is there, else under the quantity
+            const youPay = Array.from(modal.querySelectorAll('div, span')).find(
+                (node) => !node.querySelector('div, span') && /^\s*You Pay/.test(node.textContent || '')
+            );
+            const quantityRow = modal.querySelector('div[class*="MarketplacePanel_quantityInputs"]');
+            const anchor = youPay || quantityRow;
+            if (anchor) anchor.insertAdjacentElement('afterend', el);
+            else modal.appendChild(el);
+        }
+        const { text, title } = fillText(walkAsks(book.asks, limit, quantity), limit);
+        el.textContent = text;
+        el.title = title;
+    }
+
     disable() {
-        document.querySelectorAll(`.${LINE_CLASS}`).forEach((el) => el.remove());
+        document.querySelectorAll(`.${LINE_CLASS}, .${FILL_CLASS}`).forEach((el) => el.remove());
         this.cleanupRegistry.cleanupAll();
         this.processedModals = new WeakSet();
         this.openModals = new Map();

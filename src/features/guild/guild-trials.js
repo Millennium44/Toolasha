@@ -211,6 +211,7 @@ import {
     recordTileSample,
     rollRecordToWeek,
     saveTrialRecord,
+    saveTrialRecordBeforeTeardown,
     saveWorkBases,
     scheduledFromPayload,
     weeklyTrialSetFrom,
@@ -245,6 +246,13 @@ import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 /** Class every injected element carries, so cleanup is one query */
 const CSS_CLASS = 'mwi-trial-info';
 
+/**
+ * The inline style `_placeBlock` last wrote on each block, and what the browser read it back as, so an
+ * unchanged style is not written again. Keyed by the element: a block the game tore down takes its entry with it.
+ * @type {WeakMap<Element, {style: string, readBack: string}>}
+ */
+const writtenBlockStyles = new WeakMap();
+
 /** Marks the scoreboard toggle beside the guild panel's tabs, so every copy can be found and removed */
 const SCOREBOARD_TAB_ATTR = 'data-mwi-scoreboard-tab';
 
@@ -273,6 +281,34 @@ export function guildPanelTabList(panel) {
 
 /** How often a reading is taken while the tab is open */
 const SAMPLE_MS = 5000;
+
+/**
+ * The longest a sample that changed nothing but the cards' stated-points series waits to be saved.
+ *
+ * The Trials tab files a point sample on every card every five seconds even when nothing on it moved, and each save
+ * reads, merges and writes the whole record (archive included) — tens of milliseconds of main thread for a series
+ * that holds the same figure. Anything else a pass changes is saved at once, as before; see `_saveSampled`.
+ */
+export const POINTS_SAVE_MS = 60_000;
+
+/**
+ * What a sampler save would write, less what may wait for {@link POINTS_SAVE_MS}: the stated-points series
+ * (`pointSamples`) and the time a card's badge was last read (`tierReadAt`, which every Trials-tab pass restamps
+ * beside it). A bar-reading series is reduced to its length and ends, which is enough to see a sample added.
+ * @param {Object|null} record - The record in hand
+ * @returns {string|null} Null when it cannot be told, which saves at once
+ */
+export function sampleSaveSignature(record) {
+    try {
+        return JSON.stringify(record, (key, value) => {
+            if (key === 'pointSamples' || key === 'tierReadAt') return undefined;
+            if (key === 'samples' && Array.isArray(value)) return [value.length, value[0]?.t, value.at(-1)?.t];
+            return value;
+        });
+    } catch {
+        return null;
+    }
+}
 
 /** Every trial starts here, which is what makes the first tier knowable */
 const FIRST_TIER = 1;
@@ -2561,6 +2597,33 @@ function fightBattleArea(grid) {
 }
 
 /**
+ * The game elements this file has marked (`data-mwi-phone`, `data-mwi-stacked`) and not yet put back.
+ *
+ * Kept here rather than found by an attribute search: the restores run on every render pass over the whole
+ * document, and a search for a bare attribute is a walk of every node on the page that no index answers. Only
+ * this file writes the marks, and each is added here as it is written and dropped as it is removed.
+ */
+const phoneMarked = new Set();
+const stackedRows = new Set();
+
+/**
+ * The marked elements inside a scope, in document order — what `scope.querySelectorAll` of the mark answered.
+ * An element the game has since torn down is dropped: it is nobody's to restore.
+ * @param {Set<Element>} marked - One of the sets above
+ * @param {ParentNode|null} scope - Where to look
+ * @returns {Element[]}
+ */
+function markedIn(marked, scope) {
+    if (!scope?.contains) return [];
+    const found = [];
+    for (const el of marked) {
+        if (!el.isConnected) marked.delete(el);
+        else if (scope !== el && scope.contains(el)) found.push(el);
+    }
+    return found.sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+}
+
+/**
  * Whether the fight is a guild trial on a phone-sized area, where the readout leaves the boss grid.
  * @param {Element} grid - The fight's unit grid
  * @returns {boolean}
@@ -2581,6 +2644,7 @@ function applyPhoneFight(grid) {
         for (const el of panel.querySelectorAll(selector)) {
             const wanted = styles(el);
             if (el.dataset.mwiPhone === undefined) {
+                phoneMarked.add(el);
                 el.dataset.mwiPhone = JSON.stringify(
                     Object.fromEntries(Object.keys(wanted).map((k) => [k, el.style[k] || '']))
                 );
@@ -2597,7 +2661,7 @@ function applyPhoneFight(grid) {
  * @param {ParentNode} scope - Where to look
  */
 function restorePhoneFight(scope) {
-    const marked = scope?.querySelectorAll?.('[data-mwi-phone]') || [];
+    const marked = markedIn(phoneMarked, scope);
     if (!marked.length) return;
     if (scope.querySelector(`.${CSS_CLASS}[data-mwi-placement="fight-phone"]`)) return;
     for (const el of marked) {
@@ -2607,6 +2671,7 @@ function restorePhoneFight(scope) {
             /* a mark that cannot be read leaves the styles as the game has them */
         }
         delete el.dataset.mwiPhone;
+        phoneMarked.delete(el);
     }
 }
 
@@ -2660,6 +2725,7 @@ function unstackRow(row) {
         delete text.dataset.mwiStackedWs;
     }
     delete row.dataset.mwiStacked;
+    stackedRows.delete(row);
     delete row.dataset.mwiStackedDirection;
     delete row.dataset.mwiStackedJustify;
     delete row.dataset.mwiStackedPadTop;
@@ -2672,7 +2738,7 @@ function unstackRow(row) {
  * @param {ParentNode} scope - Where to look
  */
 function restoreStackedRows(scope) {
-    for (const row of scope?.querySelectorAll?.('[data-mwi-stacked]') || []) {
+    for (const row of markedIn(stackedRows, scope)) {
         if (!row.querySelector(`.${CSS_CLASS}[data-mwi-block^="tile:"]`)) unstackRow(row);
     }
 }
@@ -2735,6 +2801,7 @@ export function placeTrialBlock(root, card, block, name = '') {
     if (challengeRow && root?.contains?.(challengeRow)) {
         card.style.flexShrink = '0';
         if (challengeRow.dataset.mwiStacked !== '1') {
+            stackedRows.add(challengeRow);
             challengeRow.dataset.mwiStacked = '1';
             challengeRow.dataset.mwiStackedDirection = challengeRow.style.flexDirection || '';
             challengeRow.dataset.mwiStackedJustify = challengeRow.style.justifyContent || '';
@@ -3006,6 +3073,14 @@ class GuildTrials {
         this.adopting = false;
         /** When the sampler last ran, so a sampler that has stopped can be noticed */
         this.lastTickAt = 0;
+        /** {@link sampleSaveSignature} of the record the sampler last saved */
+        this.savedSignature = null;
+        /** When the sampler last sent the record to storage */
+        this.lastSampleSaveAt = 0;
+        /** Point samples held in memory that no save has carried yet */
+        this.pointsPending = false;
+        /** The trailing save of held point samples, while one is waiting */
+        this.pointsFlushTimer = null;
         /** The sampler's interval id, kept so it can be re-armed */
         this.samplerId = null;
         /** Guild name seen on the socket, when the XP tracker is not the one who saw it */
@@ -3231,6 +3306,10 @@ class GuildTrials {
         for (const type of ['guild_updated', 'guild_characters_updated', 'guild_trial_signup_updated']) {
             webSocketHook.on(type, this._refresh);
         }
+        // Point samples held back by the once-a-minute save land as the page closes
+        if (typeof storage.onBeforeTeardown === 'function') {
+            this.unregister.push(storage.onBeforeTeardown(() => this._flushPointsBeforeTeardown()));
+        }
         this.unregister.push(() => {
             for (const type of ['guild_updated', 'guild_characters_updated', 'guild_trial_signup_updated']) {
                 webSocketHook.off(type, this._refresh);
@@ -3441,6 +3520,13 @@ class GuildTrials {
      * character is read back once the socket says who they are.
      */
     _forgetCharacter(newId = null) {
+        // The leaving character's held point samples, saved under their own key while record, guild and id are
+        // still theirs: `_persistRecord` takes all three before anything here clears them
+        try {
+            this._flushPoints();
+        } catch (error) {
+            console.error('[GuildTrials] Saving held point samples before a switch failed:', error);
+        }
         try {
             closeTrialInputCapture();
             this.record = null;
@@ -3449,6 +3535,8 @@ class GuildTrials {
             this.characterId = newId;
             this.adopting = false;
             this.lastRecordSaveAt = 0;
+            this.savedSignature = null;
+            this.lastSampleSaveAt = 0;
             this.recordUnread = false;
             // The switch message arrives *before* the arriving character's own
             // data does, so for a moment every source of a guild name still
@@ -3655,6 +3743,68 @@ class GuildTrials {
         } catch (error) {
             console.error('[GuildTrials] Scrubbing tier observations failed:', error);
             return record;
+        }
+    }
+
+    /**
+     * The sampler's save. Saved at once when the pass changed anything but the stated-points series (and the
+     * badge read time beside it); a pass that only added point samples is saved at most once a
+     * {@link POINTS_SAVE_MS} — the first at once, the rest held for one trailing save, so the newest minute is
+     * never held for longer than that.
+     * @param {number} now - Clock
+     */
+    _saveSampled(now) {
+        const signature = sampleSaveSignature(this.record);
+        if (signature !== null && signature === this.savedSignature && now - this.lastSampleSaveAt < POINTS_SAVE_MS) {
+            this.pointsPending = true;
+            if (this.pointsFlushTimer === null) {
+                const wait = Math.max(0, this.lastSampleSaveAt + POINTS_SAVE_MS - now);
+                this.pointsFlushTimer = setTimeout(() => {
+                    this.pointsFlushTimer = null;
+                    this._flushPoints();
+                }, wait);
+                this.timers.registerTimeout(this.pointsFlushTimer, 'guildTrials.pointsFlush');
+            }
+            return;
+        }
+        this.savedSignature = signature;
+        this._clearPointsHold();
+        this.lastSampleSaveAt = now;
+        this._persistRecord();
+    }
+
+    /** Save the point samples held back by {@link _saveSampled}, if there are any */
+    _flushPoints() {
+        if (!this.pointsPending) return;
+        this._clearPointsHold();
+        this.lastSampleSaveAt = Date.now();
+        this._persistRecord();
+    }
+
+    /** Nothing held: no pending point samples, no trailing save waiting */
+    _clearPointsHold() {
+        this.pointsPending = false;
+        if (this.pointsFlushTimer !== null) {
+            clearTimeout(this.pointsFlushTimer);
+            this.pointsFlushTimer = null;
+        }
+    }
+
+    /**
+     * The held point samples, written as the page closes. Called by `storage.onBeforeTeardown`, before the
+     * connection closes: the ordinary save reads storage on a later task the closing page never runs, so this
+     * opens its read-merge-write transaction before returning.
+     */
+    _flushPointsBeforeTeardown() {
+        if (!this.pointsPending || !this.record || this._suppressSave) return;
+        this._clearPointsHold();
+        try {
+            saveTrialRecordBeforeTeardown(this.guildName, this.record, this.characterId, {
+                guildId: this._guildId(),
+                scrub: (record) => this._scrubRecord(record),
+            })?.catch?.(() => {});
+        } catch (error) {
+            console.error('[GuildTrials] Saving held point samples on page close failed:', error);
         }
     }
 
@@ -4717,7 +4867,7 @@ class GuildTrials {
             // which is the sampling interval's own promise anyway.
             if (tiles.length && !this._suppressSave && now - this.lastRecordSaveAt >= SAMPLE_MS) {
                 this.lastRecordSaveAt = now;
-                this._persistRecord();
+                this._saveSampled(now);
             }
 
             // A live reading on a real trial card is evidence a trial is running,
@@ -4854,8 +5004,12 @@ class GuildTrials {
                 // so the tab-wide badge injector can read it: past the level
                 // cap the level no longer identifies the tier and the banked
                 // count is the better number.
-                if (tile.element?.dataset)
-                    tile.element.dataset.mwiTrialBanked = String(analysis.tiersClearedSoFar ?? 0);
+                // Written only on a change: an attribute set to the value it already holds still queues a
+                // mutation record for every observer of the game's card, every pass
+                const bankedText = String(analysis.tiersClearedSoFar ?? 0);
+                if (tile.element?.dataset && tile.element.dataset.mwiTrialBanked !== bankedText) {
+                    tile.element.dataset.mwiTrialBanked = bankedText;
+                }
                 this._badgeTile(tile, analysis);
 
                 const key = `tile:${tileKey(tile)}`;
@@ -5573,7 +5727,16 @@ class GuildTrials {
                 this.blockHtml.set(key, html);
                 onBuild?.(existing);
             }
-            if (existing.style.cssText !== style) existing.style.cssText = style;
+            // The browser reads `cssText` back normalized ("position: static;" for "position:static;"), so
+            // comparing the read-back with the string this writes never matched, and every block's inline
+            // style was rewritten — and its style invalidated — on every pass. Compared instead against what
+            // the last write of this same string read back as: a block whose style something else changed
+            // since (a placement's width) still reads differently, and is reset exactly as before
+            const written = writtenBlockStyles.get(existing);
+            if (!(written && written.style === style && existing.style.cssText === written.readBack)) {
+                existing.style.cssText = style;
+                writtenBlockStyles.set(existing, { style, readBack: existing.style.cssText });
+            }
             return existing;
         }
 
@@ -5581,6 +5744,7 @@ class GuildTrials {
         block.className = CSS_CLASS;
         block.dataset.mwiBlock = key;
         block.style.cssText = style;
+        writtenBlockStyles.set(block, { style, readBack: block.style.cssText });
         block.innerHTML = html;
         this.blockHtml.set(key, html);
         onBuild?.(block);
@@ -7286,6 +7450,12 @@ class GuildTrials {
     }
 
     cleanup() {
+        // Turned off: the held point samples are saved before the record's listeners and timers go
+        try {
+            this._flushPoints();
+        } catch (error) {
+            console.error('[GuildTrials] Saving held point samples on cleanup failed:', error);
+        }
         unregisterCommand('Trial Damage');
         unregisterCommand('Start trial capture');
         unregisterCommand('Export trial JSON');

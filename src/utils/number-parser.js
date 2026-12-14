@@ -14,6 +14,9 @@ const SPACING_SEPARATORS = /\s/g;
 /** Resolved separators for one locale; re-resolved when the game's language changes. */
 let separatorCache = null;
 
+/** The supported locale the last language tag resolved to, keyed by that tag */
+let resolvedLocale = null;
+
 /**
  * The locale the game formats its numbers in, as `Intl` names it.
  * @returns {string} A locale `Intl` supports; en-US when the game's is unknown
@@ -26,11 +29,17 @@ function gameNumberLocale() {
         // Site data blocked — en-US, same as a missing key
     }
     const candidate = (stored || 'en-US').replaceAll('_', '-');
+    // The key is still read on every call, so a language switch is noticed at once; only the `Intl` lookup,
+    // several microseconds and run once per number a scrape reads, is kept for the tag it answered
+    if (resolvedLocale && resolvedLocale.candidate === candidate) return resolvedLocale.locale;
+    let locale = 'en-US';
     try {
-        return Intl.NumberFormat.supportedLocalesOf([candidate])[0] ?? 'en-US';
+        locale = Intl.NumberFormat.supportedLocalesOf([candidate])[0] ?? 'en-US';
     } catch {
-        return 'en-US';
+        // An unusable tag — en-US
     }
+    resolvedLocale = { candidate, locale };
+    return locale;
 }
 
 /**
@@ -371,6 +380,7 @@ export function gameDigitsSource({ decimal = true, grouping = true } = {}) {
 /** Drop the resolved separators and any regex fragments built from them. Tests only. */
 export function _resetGameNumberSeparators() {
     separatorCache = null;
+    resolvedLocale = null;
     patternCache = null;
 }
 

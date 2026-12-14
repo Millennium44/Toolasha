@@ -944,6 +944,16 @@ async function loadPendingRestore(generation, characterId) {
     else if (battlesSinceInit > 1) pendingRestore = null;
 }
 
+/**
+ * Whether a tick mentions a monster slot that has no name yet, which is the only
+ * case where reading names off the battle panel can change anything.
+ * @param {Object} mMap - The tick's monsters
+ * @returns {boolean}
+ */
+function hasUnnamedSlot(mMap) {
+    return Object.keys(mMap || {}).some((index) => !monsters[index]);
+}
+
 let onNewBattle = null;
 let onBattleUpdated = null;
 let onUnitFetched = null;
@@ -1160,8 +1170,13 @@ export default {
                 // the kill counts quietly short. The game is drawing the names.
                 // Every tick until a battle is announced, not just while the map
                 // is empty: `mMap` is a delta, so a wave arrives one monster at a
-                // time and stopping early names the first and no other
-                if (!announced) {
+                // time and stopping early names the first and no other.
+                // Only while a slot this tick mentions is still unnamed: the read
+                // is a page-wide search plus a walk of every monster tile, and
+                // the first tick after each `new_battle` resets `announced`, so
+                // without this it ran on every tick of every fight only to have
+                // each name it found thrown away by the guard below.
+                if (!announced && hasUnnamedSlot(data?.mMap)) {
                     for (const [index, name] of Object.entries(recoverMonsterNames(data?.mMap))) {
                         if (!monsters[index]) monsters[index] = { name };
                     }

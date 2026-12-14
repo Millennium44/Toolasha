@@ -401,6 +401,59 @@ describe('drawing, and coming back after a rebuild', () => {
         ]);
     });
 
+    test('the one-second tick reuses the players areas it found while they are still on the page', () => {
+        vi.useFakeTimers();
+        try {
+            const area = panel(card('Alice'));
+            opts.run = { players: [{ name: 'Alice', damage: 10, dps: 1 }] };
+            feature.initialize();
+            expect(badgeOf(area.children[0])).not.toBeNull();
+
+            const searches = vi.spyOn(document, 'querySelectorAll');
+            const pageSearches = () =>
+                searches.mock.calls.filter(([selector]) => selector.includes('BattlePanel_playersArea')).length;
+            try {
+                opts.run = { players: [{ name: 'Alice', damage: 30, dps: 3 }] };
+                vi.advanceTimersByTime(3000);
+                expect(pageSearches()).toBe(0);
+                // The figures still move on the kept area
+                expect(badgeOf(area.children[0]).textContent).toBe('3/s · 100%');
+
+                // The area is rebuilt: the tick notices its area left, and finds the new one
+                area.remove();
+                const rebuilt = panel(card('Alice'));
+                vi.advanceTimersByTime(1000);
+                expect(pageSearches()).toBe(1);
+                expect(badgeOf(rebuilt.children[0])).not.toBeNull();
+
+                // The observer reporting an arrival makes the next draw search again
+                const second = panel(card('Bob'));
+                opts.run = { players: [{ name: 'Bob', damage: 10, dps: 1 }] };
+                for (const handler of opts.handlers) handler.callback(second);
+                vi.advanceTimersByTime(1000);
+                expect(pageSearches()).toBe(2);
+            } finally {
+                searches.mockRestore();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('a tick after a search that found no players area searches again', () => {
+        vi.useFakeTimers();
+        try {
+            opts.run = { players: [{ name: 'Alice', damage: 10, dps: 1 }] };
+            feature.initialize();
+            // The area mounts with no observer event reporting it
+            const area = panel(card('Alice'));
+            vi.advanceTimersByTime(1000);
+            expect(badgeOf(area.children[0])).not.toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('a draw that changed nothing does not rewrite the badge', () => {
         const area = panel(card('Alice'));
         opts.run = { players: [{ name: 'Alice', damage: 10, dps: 1 }] };

@@ -811,3 +811,26 @@ describe('rows matched to listings by the React row key', () => {
         expect(rows.map((row) => row.dataset.listingId)).toEqual(['2', '1']);
     });
 });
+
+describe('Total Price of a filled buy (measured live 2026-12-14)', () => {
+    // 5 bought at a 59.2M limit: 3 @ 48.4M and 2 @ 59.2M. The game took 296M and parked 32.4M on the listing.
+    const total = (...args) => listingPriceDisplay._computeTotalPrice('/items/amber', false, ...args);
+
+    test('shows what the buy cost, not what was set aside', () => {
+        expect(total(59200000, 5, 5, 32400000, 5)).toBe(263600000);
+    });
+
+    test('a buy at its ask has no refund and keeps the plain figure', () => {
+        expect(total(574, 4, 4, 0, 4)).toBe(2296);
+    });
+
+    test('a refund that cannot belong to the fill (as big as the whole fill, or fractional) is ignored', () => {
+        expect(total(100, 2, 2, 200, 2)).toBe(200);
+        expect(total(100, 2, 2, 50.5, 2)).toBe(200);
+    });
+
+    test('a filled sell is still the coins waiting, and an open buy is still the unfilled remainder', () => {
+        expect(listingPriceDisplay._computeTotalPrice('/items/amber', true, 100, 5, 5, 480, 0)).toBe(480);
+        expect(total(100, 5, 2, 0, 2)).toBe(300);
+    });
+});

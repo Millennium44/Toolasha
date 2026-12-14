@@ -120,6 +120,22 @@ const BASIS_TOOLTIP =
     'for the same item + enhancement level. Sell proceeds are always net of the market tax. ' +
     'Sells of items never bought through the ledger are shown as revenue with cost "—", not as profit.';
 
+/**
+ * Whether our tab still sits in the marketplace's own strip (the one holding Market Listings).
+ *
+ * The tab watcher's whole pass is then a no-op whatever it finds: a visible strip is this one and already
+ * holds the tab, and a hidden one leaves the tab where it is. Answering that from the tab's own parent skips
+ * `visibleTabsContainer()`, whose `offsetParent` and `getBoundingClientRect` reads force a layout of the page
+ * on every batch that touches any tab strip.
+ * @param {HTMLElement|null} tab - Our tab
+ * @returns {boolean}
+ */
+function tabStillPlaced(tab) {
+    const strip = tab?.isConnected ? tab.parentElement : null;
+    if (!strip) return false;
+    return Array.from(strip.children).some((btn) => btn !== tab && btn.textContent.includes('Market Listings'));
+}
+
 class TradeLedgerView {
     constructor() {
         this.isInitialized = false;
@@ -214,6 +230,7 @@ class TradeLedgerView {
                 (mutations) => {
                     // Only a batch that touches a tab strip or the marketplace can change what this watcher reacts to
                     if (!mutationsTouchSelector(mutations, MARKET_TAB_WATCH_SEL)) return;
+                    if (tabStillPlaced(this.marketplaceTab)) return;
                     const tabsContainer = visibleTabsContainer();
                     if (!tabsContainer) {
                         if (this.marketplaceTab && !document.body.contains(this.marketplaceTab)) {

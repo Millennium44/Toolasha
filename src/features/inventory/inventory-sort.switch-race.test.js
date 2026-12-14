@@ -74,6 +74,7 @@ vi.mock('./inventory-badge-manager.js', () => ({
         registerProvider: (name) => badgeMock.providers.add(name),
         unregisterProvider: (name) => badgeMock.providers.delete(name),
         invalidateCache: () => {},
+        invalidateInventoryLookup: () => {},
         requestRender: () => {},
         onRepriced: () => () => {},
     },

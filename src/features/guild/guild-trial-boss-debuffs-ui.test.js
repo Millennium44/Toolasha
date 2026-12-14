@@ -135,6 +135,30 @@ describe('the boss debuff strip', () => {
         expect(document.querySelector(`[${STRIP_MARK}]`)).toBeNull();
     });
 
+    test('with no live stream a tick does not search the page, and still takes down what it drew', () => {
+        feature.initialize();
+        const searches = vi.spyOn(document, 'querySelectorAll');
+        try {
+            vi.advanceTimersByTime(3000);
+            expect(searches).not.toHaveBeenCalled();
+        } finally {
+            searches.mockRestore();
+        }
+
+        game.live = new Map([['0', [iceSpear]]]);
+        feature.redraw(now);
+        expect(document.querySelectorAll(`[${STRIP_MARK}]`)).toHaveLength(1);
+        game.live = null;
+        const quiet = vi.spyOn(document, 'querySelectorAll');
+        try {
+            feature.redraw(now + 1000);
+            expect(quiet).not.toHaveBeenCalled();
+        } finally {
+            quiet.mockRestore();
+        }
+        expect(document.querySelector(`[${STRIP_MARK}]`)).toBeNull();
+    });
+
     test('the one-second timer redraws while it is on', () => {
         game.live = new Map([['0', [iceSpear]]]);
         feature.initialize();

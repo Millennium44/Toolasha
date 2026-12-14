@@ -92,6 +92,33 @@ import {
 } from '../../utils/game-text.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 
+/**
+ * Compiled patterns, by the source and flags they were built from.
+ *
+ * The parsers below are run on every element of the trials panel that has text of its own, every render pass,
+ * and each one used to compile a fresh `RegExp` from {@link gameDigitsSource} per call. The source still comes
+ * from the game's language on every call, so a language switch builds (and keeps) the new pattern; the same
+ * language reuses the compiled one. A handful of entries per language, so it is never pruned.
+ */
+const compiledPatterns = new Map();
+
+/**
+ * A compiled pattern for a source, reused while the source is the same.
+ * @param {string} source - Regex source
+ * @param {string} [flags] - Regex flags; a `g` pattern is handed back with `lastIndex` at 0
+ * @returns {RegExp}
+ */
+function compiledPattern(source, flags = '') {
+    const key = `${flags}/${source}`;
+    let pattern = compiledPatterns.get(key);
+    if (!pattern) {
+        pattern = new RegExp(source, flags);
+        compiledPatterns.set(key, pattern);
+    }
+    pattern.lastIndex = 0;
+    return pattern;
+}
+
 /** Suffix multipliers on abbreviated numbers the game renders in bars */
 const SUFFIXES = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 };
 
@@ -110,7 +137,7 @@ const SUFFIXES = { k: 1e3, m: 1e6, b: 1e9, t: 1e12 };
  */
 export function parseAmount(raw) {
     if (typeof raw !== 'string') return null;
-    const match = raw.trim().match(new RegExp(`^(${gameDigitsSource()})\\s*([kmbt])?$`, 'i'));
+    const match = raw.trim().match(compiledPattern(`^(${gameDigitsSource()})\\s*([kmbt])?$`, 'i'));
     if (!match) return null;
 
     const value = parseGameNumber(match[1]);
@@ -135,7 +162,7 @@ export function parseBarReadings(text) {
 
     const readings = [];
     const amount = `${gameDigitsSource()}\\s*[kmbt]?`;
-    const pattern = new RegExp(`(${amount})\\s*\\/\\s*(${amount})`, 'gi');
+    const pattern = compiledPattern(`(${amount})\\s*\\/\\s*(${amount})`, 'gi');
     let match = pattern.exec(text);
     while (match) {
         const current = parseAmount(match[1]);
@@ -216,7 +243,7 @@ export function parseSignups(text) {
     // hardcoded `\d[\d,]*` only recognises comma grouping, which reads
     // "1.234/5.000" as "1/5" in a period-grouping locale.
     const digits = gameDigitsSource({ decimal: false });
-    const match = text.match(new RegExp(`(${digits})\\s*\\/\\s*(${digits})`));
+    const match = text.match(compiledPattern(`(${digits})\\s*\\/\\s*(${digits})`));
     if (!match) return null;
 
     const signed = parseGameNumber(match[1]);
@@ -230,11 +257,24 @@ export function parseSignups(text) {
  * @returns {number|null} Points, or null when the line does not carry any
  */
 export function parsePoints(text) {
-    const match = typeof text === 'string' ? text.match(trialPointsPattern()) : null;
+    const match = typeof text === 'string' ? text.match(pointsPattern()) : null;
     if (!match) return null;
     const points = parseGameNumber(match[1]);
     return Number.isFinite(points) ? points : null;
 }
+
+/**
+ * {@link trialPointsPattern}, compiled once per digit source rather than once per line read.
+ * @returns {RegExp}
+ */
+function pointsPattern() {
+    const digits = gameDigitsSource({ decimal: false });
+    if (pointsPatternCache?.digits !== digits) pointsPatternCache = { digits, pattern: trialPointsPattern() };
+    return pointsPatternCache.pattern;
+}
+
+/** The last {@link pointsPattern}, with the digit source it was built for */
+let pointsPatternCache = null;
 
 /**
  * The trial level a tile is showing, from its `Lv.<n>` summary.
@@ -504,7 +544,7 @@ export function findTrialsRoot(scope = typeof document === 'undefined' ? null : 
     // depend on which element holds it, and the cards themselves are read line
     // by line further down
     const hasSummary = Boolean(panel.querySelector('[class*="GuildPanel_tileSummary"]'));
-    const hasReading = new RegExp(`${gameDigitsSource()}\\s*\\/\\s*\\d`).test(panel.textContent || '');
+    const hasReading = compiledPattern(`${gameDigitsSource()}\\s*\\/\\s*\\d`).test(panel.textContent || '');
     return hasSummary || hasReading ? panel : null;
 }
 
@@ -687,8 +727,8 @@ export function readPersonalStats(root, allLines = null) {
 
     const lines = allLines || textLines(root);
     const digits = gameDigitsSource();
-    const value = new RegExp(`^[+-]?(?:${digits})\\s*(%|s|ms|x)?$`, 'i');
-    const inline = new RegExp(`^(.+?)[:\\s]\\s*([+-]?(?:${digits})\\s*(?:%|s|ms|x)?)$`, 'i');
+    const value = compiledPattern(`^[+-]?(?:${digits})\\s*(%|s|ms|x)?$`, 'i');
+    const inline = compiledPattern(`^(.+?)[:\\s]\\s*([+-]?(?:${digits})\\s*(?:%|s|ms|x)?)$`, 'i');
 
     for (let index = 0; index < lines.length; index += 1) {
         const line = lines[index];
@@ -728,7 +768,7 @@ const NON_STAT_LABELS = /^(time|total|elapsed|duration|remaining|left|now)$/i;
  * @returns {RegExp}
  */
 function numericLabelPattern() {
-    return new RegExp(`^(?:${gameDigitsSource()})\\s*[a-z]{0,2}$`, 'i');
+    return compiledPattern(`^(?:${gameDigitsSource()})\\s*[a-z]{0,2}$`, 'i');
 }
 
 /**

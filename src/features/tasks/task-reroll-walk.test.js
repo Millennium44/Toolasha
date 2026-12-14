@@ -3543,3 +3543,60 @@ describe("a finished walk re-arms itself, and Purple's Gift is claimed as a step
         expect(walk.state).toBe('done');
     });
 });
+
+describe('the board watcher off the Tasks page', () => {
+    beforeEach(async () => {
+        walk.isInitialized = false;
+        watcher.callback = null;
+        walk.summary = '';
+        walk.priorSummary = '';
+        document.body.replaceChildren();
+        await walk.initialize();
+    });
+
+    test('a batch elsewhere (a combat tick) does not search the page for the task list', () => {
+        const bars = document.createElement('div');
+        bars.className = 'CombatUnit_combatUnit__x';
+        document.body.appendChild(bars);
+        const search = vi.spyOn(document, 'querySelector');
+        const sync = vi.spyOn(walk, '_syncWidget');
+        try {
+            for (let i = 0; i < 5; i++) {
+                const hp = document.createTextNode(String(i));
+                watcher.callback([
+                    { type: 'childList', target: bars, addedNodes: [hp], removedNodes: [] },
+                    { type: 'attributes', target: bars, addedNodes: [], removedNodes: [] },
+                ]);
+            }
+            expect(sync).not.toHaveBeenCalled();
+            expect(
+                search.mock.calls.filter(([selector]) => selector === '[class*="TasksPanel_taskList"]')
+            ).toHaveLength(0);
+        } finally {
+            search.mockRestore();
+            sync.mockRestore();
+        }
+    });
+
+    test('the task list arriving, or a class that makes one, still brings the widget up', () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const panel = list.parentElement;
+        watcher.callback([{ type: 'childList', target: document.body, addedNodes: [panel], removedNodes: [] }]);
+        expect(chipText()).toBe('▶ Reroll walk');
+
+        // Gone again, then an existing element takes the list's class
+        document.body.replaceChildren();
+        watcher.callback([{ type: 'childList', target: document.body, addedNodes: [], removedNodes: [panel] }]);
+        expect(document.getElementById('mwi-task-reroll-walk-chip')).toBeNull();
+        board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        const reclassed = document.querySelector('[class*="TasksPanel_taskList"]');
+        watcher.callback([{ type: 'attributes', target: reclassed, addedNodes: [], removedNodes: [] }]);
+        expect(chipText()).toBe('▶ Reroll walk');
+    });
+
+    test('a readout left from a walk is still cleared by the next batch, as before', () => {
+        walk.summary = 'Rerolled 3';
+        watcher.callback([{ type: 'childList', target: document.body, addedNodes: [], removedNodes: [] }]);
+        expect(walk.summary).toBe('');
+    });
+});

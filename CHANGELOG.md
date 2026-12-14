@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Buy form shows what fills at each price
+
+- The New Buy Listing form shows the average price a buy really pays through the visible sell offers, cheapest first, and the coins that come back to collect; hover it for the units at each price.
+- My Listings shows a filled buy at what it really cost, the refund for cheaper fills taken off, instead of every unit at your limit price.
+
+### Less stutter in combat and guild trials
+
+- Guild trial tracking, the damage tracker, floating combat text and several page watchers do far less work on each combat update, so the page hitches less while fighting.
+- Loot no longer reprices every inventory tile or the alchemy figures: only the stacks that changed are redrawn, and the net worth breakdown is rebuilt only while it is open.
+
 ### Sync keeps edits made around a switch or a fast clock
 
 - An edit made just before switching character is saved under that character, never lost or filed under the next one.

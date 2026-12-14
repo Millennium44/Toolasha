@@ -95,7 +95,12 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: () => 10,
 }));
-vi.mock('../../utils/number-parser.js', () => ({ parseItemCount: (text) => parseInt(text, 10) || 0 }));
+vi.mock('../../utils/number-parser.js', () => ({
+    parseItemCount: (text) => {
+        const [, digits, suffix] = String(text).match(/^\s*([\d.]+)\s*([kmbt])?/i) ?? [];
+        return Math.floor(Number(digits || 0) * ({ k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[suffix?.toLowerCase()] ?? 1));
+    },
+}));
 vi.mock('../../utils/dungeon-keys.js', () => ({ DUNGEON_CHEST_CHEST_KEYS: {} }));
 vi.mock('../../utils/token-valuation.js', () => ({
     DUNGEON_TOKEN_HRIDS: new Set(),
@@ -191,6 +196,8 @@ beforeEach(() => {
     inventoryBadgeManager.initialize();
     inventoryBadgeManager.currentInventoryElem = inv;
     inventoryBadgeManager._lastPricing = null;
+    // The lookup a previous test built is not this test's inventory
+    inventoryBadgeManager.invalidateCache();
     inventoryBadgeManager.lastCalculationTime = 0;
     inventoryBadgeManager.lastRenderTime = 0;
 });
@@ -220,9 +227,68 @@ describe('a pass over unchanged inputs', () => {
         expect(tiles[0].dataset.askValue).toBe('15000');
     });
 
-    test('an items_updated prices every tile again', async () => {
+    test('an items_updated that moved no stack prices no tile', async () => {
         await pricedTiles();
         mocks.dataListeners.items_updated();
+        expect(await pricedTiles()).toBe(0);
+    });
+
+    test('an items_updated prices only the stacks that changed, by exact count', async () => {
+        // res_0 is a big stack: the tile text a player sees is cut ("100K") and does not move when it grows
+        const cut = tiles[5];
+        cut.querySelector('[class*="Item_count"]').textContent = '100K';
+        mocks.inventory = mocks.inventory.map((item) =>
+            item.itemHrid === '/items/res_0' ? { ...item, count: 100_000 } : item
+        );
+        await pricedTiles();
+        expect(cut.dataset.askValue).toBe(String(100 * 100_000));
+
+        mocks.inventory = mocks.inventory.map((item) =>
+            item.itemHrid === '/items/res_0' ? { ...item, count: 100_500 } : item
+        );
+        mocks.dataListeners.items_updated();
+        expect(await pricedTiles()).toBe(1);
+        expect(cut.dataset.askValue).toBe(String(100 * 100_500));
+        expect(await pricedTiles()).toBe(0);
+    });
+
+    test('a stack sold to nothing, or a new enhancement level, is priced again', async () => {
+        await pricedTiles();
+        mocks.inventory = mocks.inventory.filter((item) => item.itemHrid !== '/items/res_1');
+        mocks.dataListeners.items_updated();
+        expect(await pricedTiles()).toBe(1);
+
+        // The +15 piece becomes a +16 (the tile is redrawn by the game with the new level)
+        mocks.inventory = mocks.inventory.map((item) =>
+            item.itemHrid === '/items/holy_sword' ? { ...item, enhancementLevel: 16 } : item
+        );
+        tiles[0].querySelector('[class*="Item_enhancementLevel"]').textContent = '+16';
+        mocks.dataListeners.items_updated();
+        expect(await pricedTiles()).toBeGreaterThanOrEqual(1);
+        expect(tiles[0].dataset.askValue).toBe(String(16000));
+    });
+
+    test('an items_updated invalidation keeps the badge mark of a tile it did not reprice', async () => {
+        await pricedTiles();
+        for (const t of tiles) inventoryBadgeManager.processedItems.add(t);
+        mocks.inventory = mocks.inventory.map((item) =>
+            item.itemHrid === '/items/res_0' ? { ...item, count: item.count + 1 } : item
+        );
+        mocks.dataListeners.items_updated();
+        inventoryBadgeManager.invalidateInventoryLookup();
+        expect(await pricedTiles()).toBe(1);
+        expect(inventoryBadgeManager.processedItems.has(tiles[5])).toBe(false);
+        expect(inventoryBadgeManager.processedItems.has(tiles[6])).toBe(true);
+    });
+
+    test('a price refresh and a pricing-mode change still price every tile after an items_updated', async () => {
+        await pricedTiles();
+        mocks.dataListeners.items_updated();
+        mocks.priceVersion += 1;
+        expect(await pricedTiles()).toBe(tiles.length);
+        mocks.dataListeners.items_updated();
+        mocks.settings.networth_pricingMode = 'bid';
+        mocks.anySetting('networth_pricingMode', 'bid');
         expect(await pricedTiles()).toBe(tiles.length);
     });
 

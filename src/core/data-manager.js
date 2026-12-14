@@ -293,6 +293,7 @@ class DataManager {
         // The latest order-book push, kept so a market feature switched on while a book is already open can
         // draw from it instead of waiting for the next push (the game's Refresh button)
         this._lastOrderBooks = null;
+        this._lastOrderBooksAt = 0;
 
         // Player data (updated via WebSocket)
         this.characterData = null;
@@ -1917,7 +1918,10 @@ class DataManager {
         // market data — the same book whichever character is looking at it — so it is
         // deliberately left unguarded by the socket-ownership check.
         this.webSocketHook.on('market_item_order_books_updated', (data) => {
-            if (data?.marketItemOrderBooks) this._lastOrderBooks = data;
+            if (data?.marketItemOrderBooks) {
+                this._lastOrderBooks = data;
+                this._lastOrderBooksAt = Date.now();
+            }
             this.emit('market_item_order_books_updated', data);
         });
 
@@ -3549,6 +3553,14 @@ class DataManager {
      */
     getLastOrderBooks() {
         return this._lastOrderBooks;
+    }
+
+    /**
+     * When the last order-book push arrived.
+     * @returns {number} Epoch milliseconds; 0 when none has arrived
+     */
+    getLastOrderBooksAt() {
+        return this._lastOrderBooksAt;
     }
 
     /**
