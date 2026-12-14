@@ -42,6 +42,9 @@ import {
     priceSwitch,
     runSwitchSims,
     switchStyles,
+    bestZone,
+    runZoneSweep,
+    sweepRunCeiling,
     weaponItemLevels,
     weaponStyleKey,
     weaponsForStyle,
@@ -703,5 +706,109 @@ describe('running the kits', () => {
             measure: () => ({}),
         });
         expect(out.stopped).toBe(true);
+    });
+});
+
+describe('all zones: each kit on every zone it clears', () => {
+    const zones = [
+        { zoneHrid: '/actions/combat/z1', maxTier: 2 },
+        { zoneHrid: '/actions/combat/z2', maxTier: 1 },
+    ];
+    // The current kit dies at z1 T1; the switched kit clears everything, best at z2 T1
+    const figuresFor = (kit, zone, tier) => ({
+        deathsPerHour: kit === 'current' && zone.endsWith('z1') && tier === 1 ? 0.5 : 0,
+        encountersPerHour: 10,
+        profitPerHour: (zone.endsWith('z2') ? 100 : 10) * (tier + 1) * (kit === 'switched' ? 2 : 1),
+        xpPerHour: zone.endsWith('z1') ? 1000 * (tier + 1) : 1,
+        dps: 1,
+    });
+    const base = (runSim, extra = {}) => ({
+        gameData: gameData(),
+        playerDTOs: [slasher({ hrid: 'player1' })],
+        playerHrid: 'player1',
+        kits: [
+            { key: 'current', dto: slasher({ hrid: 'player1' }) },
+            { key: 'switched', dto: { ...slasher({ hrid: 'player1' }), tag: 'switched' } },
+        ],
+        zones,
+        hours: 10,
+        runSim,
+        measure: (result) => figuresFor(result.kit, result.zone, result.tier),
+        ...extra,
+    });
+    const sim = (calls) =>
+        vi.fn(async (params) => {
+            calls.push(params);
+            const kit = params.playerDTOs[0].tag ? 'switched' : 'current';
+            return { kit, zone: params.zoneHrid, tier: params.difficultyTier };
+        });
+
+    test('climbs each zone while it clears, one seed per zone tier across kits, at least 100 hours', async () => {
+        const calls = [];
+        const done = [];
+        const progress = [];
+        const out = await runZoneSweep(
+            base(sim(calls), {
+                concurrency: 2,
+                onKitDone: (key, figures) => done.push([key, figures.length]),
+                onProgress: (p) => progress.push(p.chainsDone),
+            })
+        );
+        const ran = (kit) =>
+            calls
+                .filter((c) => (c.playerDTOs[0].tag ? 'switched' : 'current') === kit)
+                .map((c) => `${c.zoneHrid.slice(-2)}T${c.difficultyTier}`)
+                .sort();
+        expect(ran('current')).toEqual(['z1T0', 'z1T1', 'z2T0', 'z2T1']);
+        expect(ran('switched')).toEqual(['z1T0', 'z1T1', 'z1T2', 'z2T0', 'z2T1']);
+        expect(sweepRunCeiling(zones, 2)).toBe(10);
+        expect(out.runs).toBe(9);
+        const seedOf = (kit, zone, tier) =>
+            calls.find(
+                (c) =>
+                    Boolean(c.playerDTOs[0].tag) === (kit === 'switched') &&
+                    c.zoneHrid.endsWith(zone) &&
+                    c.difficultyTier === tier
+            ).seed;
+        expect(seedOf('current', 'z1', 0)).toBe(seedOf('switched', 'z1', 0));
+        expect(seedOf('current', 'z2', 1)).toBe(seedOf('switched', 'z2', 1));
+        expect(seedOf('switched', 'z1', 0)).not.toBe(seedOf('switched', 'z1', 1));
+        expect(calls.every((c) => c.hours === 100)).toBe(true);
+        expect(done.map(([key]) => key).sort()).toEqual(['current', 'switched']);
+        expect(progress.at(-1)).toBe(4);
+        expect(out.stopped).toBe(false);
+    });
+
+    test('the best zone is the best cleared tier by the chosen sort; none cleared is marked dies', async () => {
+        const out = await runZoneSweep(base(sim([])));
+        const current = out.figures.get('current');
+        // z1 T1 killed the current kit: never its best, though its XP is the highest
+        expect(bestZone(current, 'xp')).toMatchObject({ zoneHrid: '/actions/combat/z1', tier: 0, dies: false });
+        expect(bestZone(current, 'profit')).toMatchObject({ zoneHrid: '/actions/combat/z2', tier: 1 });
+        expect(bestZone(out.figures.get('switched'), 'xp')).toMatchObject({ tier: 2 });
+        const dying = [{ zoneHrid: 'z', tier: 0, cleared: false, metrics: { profitPerHour: 5 } }];
+        expect(bestZone(dying, 'profit')).toMatchObject({ dies: true });
+        expect(bestZone([], 'profit')).toBeNull();
+    });
+
+    test('Stop mid-sweep keeps what finished and starts nothing new', async () => {
+        const controller = new AbortController();
+        const calls = [];
+        const runSim = vi.fn(async (params) => {
+            calls.push(params);
+            if (calls.length === 3) controller.abort();
+            return { kit: params.playerDTOs[0].tag ? 'switched' : 'current', zone: params.zoneHrid, tier: 0 };
+        });
+        const out = await runZoneSweep(base(runSim, { signal: controller.signal }));
+        expect(out.stopped).toBe(true);
+        expect(calls).toHaveLength(3);
+        expect(out.runs).toBe(2);
+    });
+
+    test('a failed run fails the sweep', async () => {
+        const runSim = vi.fn(async () => {
+            throw new Error('worker died');
+        });
+        await expect(runZoneSweep(base(runSim, { concurrency: 2 }))).rejects.toThrow('worker died');
     });
 });

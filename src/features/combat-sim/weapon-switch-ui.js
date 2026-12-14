@@ -21,6 +21,10 @@ import {
     styleLabel,
     switchStyles,
     TIER_MODES,
+    ZONE_SORTS,
+    bestZone,
+    runZoneSweep,
+    sweepRunCeiling,
     tierLabel,
     weaponItemLevels,
     weaponsForStyle,
@@ -174,6 +178,8 @@ export function inputSignature(ctx) {
         ctx.hours,
         ctx.communityBuffs,
         ctx.priceBasis,
+        ctx.sweepZones,
+        ctx.sweepHours,
     ]);
     let hash = 0;
     for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
@@ -264,6 +270,46 @@ function kitCells(gameData, dto, kit) {
     };
 }
 
+/** Labels of the all-zones sorts */
+const SORT_LABELS = { profit: 'Profit', xp: 'XP', dps: 'DPS' };
+
+/**
+ * An all-zones result read under one sort: each kit's best zone tier and its figures. A configured-zone result is
+ * returned as it is. The sort is a view only: changing it re-reads the same runs.
+ * @param {Object} result
+ * @param {string} sort - A key of `ZONE_SORTS`
+ * @returns {Object} The result with `metrics` and `best` by kit key
+ */
+export function sweepView(result, sort) {
+    if (!result?.sweep) return result;
+    const metrics = new Map();
+    const best = new Map();
+    for (const [key, entry] of result.sweep) {
+        const pick = bestZone(entry.figures, sort);
+        if (!pick) continue;
+        metrics.set(key, pick.metrics);
+        best.set(key, {
+            ...pick,
+            complete: entry.complete,
+            zonesRun: new Set(entry.figures.map((f) => f.zoneHrid)).size,
+        });
+    }
+    return { ...result, metrics, best, sort };
+}
+
+/**
+ * @param {Object} pick - A `sweepView` best entry
+ * @param {Object} result
+ * @returns {string} "Best zone: Zone T2", with whether it is final
+ */
+export function bestZoneText(pick, result) {
+    const name = result.zoneNames?.[pick.zoneHrid] || String(pick.zoneHrid).split('/').pop();
+    const where = `${name} T${pick.tier}`;
+    let text = pick.dies ? `Clears no zone without dying; best: ${where}` : `Best zone: ${where}`;
+    if (!pick.complete) text += ` (stopped: best of ${pick.zonesRun} of ${result.zonesTotal} zones)`;
+    return text;
+}
+
 /**
  * The Compare result: current kit and switched kit side by side, their figures, and the switch cost.
  * @param {Object} result
@@ -283,6 +329,10 @@ export function compareResultHtml(result) {
     html += row('Abilities', now.abilities, next.abilities);
     html += row('Drinks', now.drinks, next.drinks);
     html += row('Changed gear', '', next.gear);
+    if (result.best) {
+        const zoneCell = (key) => (result.best.get(key) ? esc(bestZoneText(result.best.get(key), result)) : '—');
+        html += row(`Best zone (${SORT_LABELS[result.sort] || 'Profit'})`, zoneCell('current'), zoneCell('switched'));
+    }
     const base = metrics?.get('current');
     const switched = metrics?.get('switched');
     for (const metric of METRICS) {
@@ -299,7 +349,11 @@ export function compareResultHtml(result) {
     if (budget)
         html += `<div style="font-size:11px; color:${GAME_COLORS.textDim};">${esc(budgetLine(budget, gameData))}</div>`;
     html += notesHtml(gameData, kit);
-    html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Match: ${esc(MATCH_LABELS[match])} · ${hours} h each on one seed, so the difference is the switch.</div>`;
+    html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Match: ${esc(MATCH_LABELS[match])} · ${
+        result.sweep
+            ? `all zones: each kit climbs every zone while it clears it, ${hours} h a run, one seed per zone tier; the two kits' best zones can differ.`
+            : `${hours} h each on one seed, so the difference is the switch.`
+    }</div>`;
     return html;
 }
 
@@ -341,7 +395,9 @@ export function rankResultHtml(result) {
     const measured = rows.filter((r) => r.kit && metrics.get(r.key));
     const unrun = rows.filter((r) => r.kit && !metrics.get(r.key));
     const greyed = rows.filter((r) => !r.kit);
-    measured.sort((a, b) => (metrics.get(b.key).dps || 0) - (metrics.get(a.key).dps || 0));
+    // All zones: by the sort picked for the best zone; one zone: by DPS
+    const field = result.best ? ZONE_SORTS[result.sort] || 'profitPerHour' : 'dps';
+    measured.sort((a, b) => (metrics.get(b.key)[field] || 0) - (metrics.get(a.key)[field] || 0));
     const td = 'padding:2px 6px; border-top:1px solid #2a2a2a; vertical-align:top;';
     let html = `<table data-switch-rank style="width:100%; border-collapse:collapse; font-size:11px;">`;
     html += `<tr>${['#', 'Weapon (style)', 'DPS', 'XP/hr', 'Profit/day', 'Deaths', 'Switch cost']
@@ -358,6 +414,10 @@ export function rankResultHtml(result) {
         }${
             unpriced
                 ? `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc(unpricedOf(r.cost).join(', '))}</div>`
+                : ''
+        }${
+            result.best?.get(r.key)
+                ? `<div data-switch-best-zone style="font-size:10px;">${esc(bestZoneText(result.best.get(r.key), result))}</div>`
                 : ''
         }<div style="font-size:10px; color:${GAME_COLORS.textDim};">Match: ${esc(MATCH_LABELS[match])}${
             r.current ? '' : ` · Tier: ${esc(tierLabel(result.tier ?? 'best'))}`
@@ -382,9 +442,9 @@ export function rankResultHtml(result) {
         html += `<div style="font-size:11px; color:#ff9800;">No style can be simulated: every other weapon needs higher levels.</div>`;
     }
     if (stopped) html += `<div style="font-size:11px; color:#ff9800;">Stopped after ${done} of ${total} kits.</div>`;
-    html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Match: ${esc(MATCH_LABELS[match])} · ${hours} h each on one seed · ${
-        gameData ? 'cost is the switch from the current kit' : ''
-    }</div>`;
+    html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Match: ${esc(MATCH_LABELS[match])} · ${
+        result.sweep ? `all zones, ${hours} h a run, one seed per zone tier` : `${hours} h each on one seed`
+    } · ${gameData ? 'cost is the switch from the current kit' : ''}</div>`;
     return html;
 }
 
@@ -410,6 +470,10 @@ export class WeaponSwitchPanel {
         this._match = 'equivalent';
         /** Rank's weapon tier: `best`, `worn` or an item level */
         this._tier = 'best';
+        /** `configured` (the Configure zone and tier) or `all` (every zone each kit clears) */
+        this._zones = 'configured';
+        /** How an all-zones result picks each kit's best zone; a view, not part of the key */
+        this._sort = 'profit';
         this._picked = '';
         /** @type {Map<string, Object>} Results by player hrid, mode, Match and weapon */
         this._results = new Map();
@@ -434,6 +498,7 @@ export class WeaponSwitchPanel {
             mode,
             this._match,
             this._tier,
+            this._zones,
             mode === 'compare' ? this._picked : '',
             inputSignature(ctx),
         ].join('|');
@@ -518,6 +583,7 @@ export class WeaponSwitchPanel {
                     `<option value="${esc(String(t))}" ${String(t) === String(this._tier) ? 'selected' : ''}>${esc(tierLabel(t))}</option>`
             )
             .join('')}</select></label></div>`;
+        html += this._zoneControls(ctx, running);
         if (this._mode === 'compare') {
             html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px;">Tier picks each style's weapon for Rank; Compare uses the weapon you pick.</div>`;
         }
@@ -537,7 +603,8 @@ export class WeaponSwitchPanel {
             // A result that cannot be drawn says so; the controls above it still work
             let body;
             try {
-                body = result.mode === 'compare' ? compareResultHtml(result) : rankResultHtml(result);
+                const view = sweepView(result, this._sort);
+                body = view.mode === 'compare' ? compareResultHtml(view) : rankResultHtml(view);
             } catch (error) {
                 console.error('[WeaponSwitch] Result could not be drawn:', error);
                 body = `<div data-switch-draw-error style="color:#ff9800;">Result could not be drawn: ${esc(
@@ -552,6 +619,58 @@ export class WeaponSwitchPanel {
             if (open) html += `<div data-switch-result style="margin-top:6px;">${body}</div>`;
         }
         this._el.innerHTML = html;
+    }
+
+    /**
+     * The zone choice: the configured zone, or every zone with the best for each kit (and the sort that picks it), with
+     * how many runs that can take.
+     */
+    _zoneControls(ctx, running) {
+        const select = (attr, options, value) =>
+            `<select ${attr} ${running ? 'disabled' : ''} style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${options
+                .map(([v, label]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${esc(label)}</option>`)
+                .join('')}</select>`;
+        let html = `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:4px; color:${GAME_COLORS.textDim};">`;
+        html += `<label>Zones ${select(
+            'data-switch-zones',
+            [
+                ['configured', 'Configured zone'],
+                ['all', 'All zones — best for each kit'],
+            ],
+            this._zones
+        )}</label>`;
+        if (this._zones === 'all') {
+            html += `<label>Best by ${select(
+                'data-switch-sort',
+                Object.keys(ZONE_SORTS).map((k) => [k, SORT_LABELS[k]]),
+                this._sort
+            )}</label>`;
+        }
+        html += '</div>';
+        if (this._zones === 'all') {
+            const zones = ctx.sweepZones || [];
+            const tiers = sweepRunCeiling(zones, 1);
+            const kits = this._mode === 'compare' ? 2 : this._rankKitCount(ctx);
+            html += `<div data-switch-sweep-size style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px;">${
+                zones.length
+            } zones (${tiers} zone tiers) × ${kits} kits: up to ${tiers * kits} runs of ${Math.max(
+                MIN_SWITCH_HOURS,
+                ctx.sweepHours || 0
+            )} h. A zone's next tier runs only after a kit clears the one below (no deaths); dungeons are left out.</div>`;
+        }
+        return html;
+    }
+
+    /** @returns {number} Kits a ranking runs: each style with a wearable weapon, and the current kit */
+    _rankKitCount(ctx) {
+        const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
+        const styles = new Set(switchStyles(dto, ctx.gameData));
+        const wearable = new Set(
+            listSwitchWeapons(dto, ctx.gameData)
+                .filter((w) => w.wearable && !w.isCurrent && styles.has(w.styleKey))
+                .map((w) => w.styleKey)
+        );
+        return wearable.size + 1;
     }
 
     _compareControls(ctx, dto, running) {
@@ -613,6 +732,13 @@ export class WeaponSwitchPanel {
         if (target.matches?.('[data-switch-match]')) {
             this._match = target.value;
             this._status = '';
+            this.render();
+        } else if (target.matches?.('[data-switch-zones]')) {
+            this._zones = target.value === 'all' ? 'all' : 'configured';
+            this._status = '';
+            this.render();
+        } else if (target.matches?.('[data-switch-sort]')) {
+            this._sort = ZONE_SORTS[target.value] ? target.value : 'profit';
             this.render();
         } else if (target.matches?.('[data-switch-tier]')) {
             this._tier = /^\d+$/.test(target.value) ? Number(target.value) : target.value;
@@ -711,6 +837,7 @@ export class WeaponSwitchPanel {
             this._hrid !== run.hrid ||
             this._match !== run.match ||
             this._tier !== run.tier ||
+            this._zones !== run.zones ||
             this._picked !== run.picked ||
             !ctx.stillOwner(ctx.ownerId)
         );
@@ -718,7 +845,13 @@ export class WeaponSwitchPanel {
 
     async _runCompare() {
         // Who and what this run is for, read before the first await
-        const run = { hrid: this._hrid, match: this._match, tier: this._tier, picked: this._picked };
+        const run = {
+            hrid: this._hrid,
+            match: this._match,
+            tier: this._tier,
+            zones: this._zones,
+            picked: this._picked,
+        };
         const ctx = this._getContext(run.hrid);
         if (ctx?.error || !run.picked) {
             this._status = ctx?.error || '';
@@ -755,6 +888,7 @@ export class WeaponSwitchPanel {
             cost: built.cost,
             budget: built.budget || null,
             match: run.match,
+            zones: run.zones,
             metrics: null,
             hours: Math.max(MIN_SWITCH_HOURS, ctx.hours || 0),
             stopped: false,
@@ -767,7 +901,13 @@ export class WeaponSwitchPanel {
     }
 
     async _runRank() {
-        const run = { hrid: this._hrid, match: this._match, tier: this._tier, picked: this._picked };
+        const run = {
+            hrid: this._hrid,
+            match: this._match,
+            tier: this._tier,
+            zones: this._zones,
+            picked: this._picked,
+        };
         const ctx = this._getContext(run.hrid);
         if (ctx?.error) {
             this._status = ctx.error;
@@ -841,6 +981,7 @@ export class WeaponSwitchPanel {
             rows,
             match: run.match,
             tier: run.tier,
+            zones: run.zones,
             metrics: new Map(),
             hours: Math.max(MIN_SWITCH_HOURS, ctx.hours || 0),
             stopped: false,
@@ -868,6 +1009,70 @@ export class WeaponSwitchPanel {
      * @param {Object} result
      * @param {Array<Object>} kits
      */
+    /**
+     * The all-zones run: every kit on every zone it clears, rows filled as each kit's zones end.
+     * @private
+     */
+    async _sweep(ctx, playerHrid, key, result, kits, run, saleTaxRate) {
+        const zones = ctx.sweepZones || [];
+        const concurrency = Math.max(1, maxConcurrentSims());
+        Object.assign(result, {
+            sweep: new Map(),
+            zonesTotal: zones.length,
+            zoneNames: Object.fromEntries(zones.map((z) => [z.zoneHrid, z.name || z.zoneHrid])),
+            hours: Math.max(MIN_SWITCH_HOURS, ctx.sweepHours || 0),
+            done: 0,
+            total: kits.length,
+        });
+        const chains = kits.length * zones.length;
+        this._status = `Simulating zones: 0 of ${chains} (${kits.length} kits × ${zones.length} zones)…`;
+        this.render();
+        try {
+            const out = await runZoneSweep({
+                gameData: ctx.gameData,
+                playerDTOs: ctx.playerDTOs,
+                playerHrid,
+                kits,
+                zones,
+                hours: ctx.sweepHours,
+                communityBuffs: ctx.communityBuffs,
+                saleTaxRate,
+                signal: run.controller.signal,
+                concurrency,
+                workersPerRun: workersPerRun(concurrency),
+                onProgress: ({ chainsDone, runs }) => {
+                    if (this._run !== run) return;
+                    this._status = `Simulating zones: ${chainsDone} of ${chains} (${kits.length} kits × ${zones.length} zones, ${runs} runs)…`;
+                    this.render();
+                },
+                onKitDone: (kitKey, figures) => {
+                    if (this._run !== run) return;
+                    result.sweep.set(kitKey, { figures: [...figures], complete: true });
+                    result.done = result.sweep.size;
+                    this.render();
+                },
+            });
+            if (this._run !== run || !ctx.stillOwner(ctx.ownerId)) return;
+            // A kit stopped part way keeps the zones it finished, marked as such
+            for (const [kitKey, figures] of out.figures) {
+                if (!result.sweep.has(kitKey) && figures.length) {
+                    result.sweep.set(kitKey, { figures: [...figures], complete: false });
+                }
+            }
+            result.stopped = out.stopped;
+            result.done = [...result.sweep.values()].filter((entry) => entry.complete).length;
+            this._status = out.stopped && result.mode !== 'rank' ? 'Stopped.' : '';
+        } catch (error) {
+            if (this._run !== run) return;
+            console.error('[WeaponSwitch] Zone sweep failed:', error);
+            this._status = `Simulation error: ${error.message || error}`;
+            this._results.delete(key);
+        } finally {
+            if (this._run === run) this._run = null;
+        }
+        if (this._el) this.render();
+    }
+
     async _simulate(ctx, playerHrid, key, result, kits) {
         const controller = new AbortController();
         const run = { controller, key };
@@ -875,6 +1080,14 @@ export class WeaponSwitchPanel {
         const concurrency = Math.max(1, Math.min(kits.length, maxConcurrentSims()));
         this._status = `Simulating 0 of ${kits.length}…`;
         this.render();
+        const saleTaxRate = saleTaxRateOf(
+            ctx.playerDTOs.find((p) => p?.hrid === playerHrid),
+            ctx.isSelf
+        );
+        if (result.zones === 'all') {
+            await this._sweep(ctx, playerHrid, key, result, kits, run, saleTaxRate);
+            return;
+        }
         try {
             const out = await runSwitchSims({
                 gameData: ctx.gameData,
@@ -885,10 +1098,7 @@ export class WeaponSwitchPanel {
                 difficultyTier: ctx.difficultyTier,
                 hours: ctx.hours,
                 communityBuffs: ctx.communityBuffs,
-                saleTaxRate: saleTaxRateOf(
-                    ctx.playerDTOs.find((p) => p?.hrid === playerHrid),
-                    ctx.isSelf
-                ),
+                saleTaxRate,
                 signal: controller.signal,
                 concurrency,
                 workersPerRun: workersPerRun(concurrency),

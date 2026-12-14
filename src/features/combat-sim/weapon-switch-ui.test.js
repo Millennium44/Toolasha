@@ -3,7 +3,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const prices = vi.hoisted(() => ({ buy: {}, sell: {} }));
 /** How the mocked runs end */
-const runs = vi.hoisted(() => ({ calls: [], impl: null, build: null }));
+const runs = vi.hoisted(() => ({ calls: [], impl: null, build: null, sweeps: [], sweep: null }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getInventory: () => null, getInitClientData: () => null, characterData: {} },
@@ -41,6 +41,10 @@ vi.mock('./weapon-switch.js', async (importOriginal) => {
     return {
         ...actual,
         buildKitForMatch: vi.fn((...args) => (runs.build ? runs.build(...args) : actual.buildKitForMatch(...args))),
+        runZoneSweep: vi.fn((params) => {
+            runs.sweeps.push(params);
+            return runs.sweep(params);
+        }),
         runSwitchSims: vi.fn((params) => {
             runs.calls.push(params);
             return runs.impl(params);
@@ -70,6 +74,11 @@ function context(hrid) {
         difficultyTier: 0,
         hours: 24,
         communityBuffs: {},
+        sweepZones: [
+            { zoneHrid: '/actions/combat/z1', name: 'Zone One', maxTier: 2 },
+            { zoneHrid: '/actions/combat/z2', name: 'Zone Two', maxTier: 1 },
+        ],
+        sweepHours: 10,
         ownerId: 'c1',
         stillOwner: () => true,
     };
@@ -92,6 +101,8 @@ beforeEach(() => {
     prices.sell = {};
     runs.calls = [];
     runs.build = null;
+    runs.sweeps = [];
+    runs.sweep = null;
     runs.impl = async (params) => ({
         metrics: new Map(params.kits.map((kit, i) => [kit.key, metric(100 + i * 10)])),
         stopped: false,
@@ -572,5 +583,107 @@ describe('Tier', () => {
         setTier(85);
         expect(mount.querySelector('[data-switch-rank]')).not.toBeNull();
         expect(runs.calls).toHaveLength(1);
+    });
+});
+
+describe('Zones: all zones, best for each kit', () => {
+    const setSelect = (selector, value) => {
+        const select = mount.querySelector(selector);
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const fig = (zone, tier, profit, xp, cleared = true) => ({
+        zoneHrid: `/actions/combat/${zone}`,
+        tier,
+        cleared,
+        metrics: { ...metric(100), profitPerHour: profit, xpPerHour: xp },
+    });
+
+    test('offers the configured zone or all zones, with the sort and how many runs it can take', () => {
+        panel.open('player1');
+        expect([...mount.querySelectorAll('[data-switch-zones] option')].map((o) => o.textContent)).toEqual([
+            'Configured zone',
+            'All zones — best for each kit',
+        ]);
+        expect(mount.querySelector('[data-switch-sort]')).toBeNull();
+        setSelect('[data-switch-zones]', 'all');
+        expect([...mount.querySelectorAll('[data-switch-sort] option')].map((o) => o.textContent)).toEqual([
+            'Profit',
+            'XP',
+            'DPS',
+        ]);
+        // 3 + 2 tiers, two kits, the All Zones hours floored at 100
+        expect(mount.querySelector('[data-switch-sweep-size]').textContent).toContain(
+            '2 zones (5 zone tiers) × 2 kits: up to 10 runs of 100 h'
+        );
+    });
+
+    test('Compare fills each kit as its zones finish, shows its best zone, and the sort re-reads the same runs', async () => {
+        let finish;
+        runs.sweep = (params) =>
+            new Promise((resolve) => {
+                params.onKitDone('current', [fig('z1', 0, 50, 900), fig('z2', 1, 80, 100)]);
+                finish = () => {
+                    params.onKitDone('switched', [
+                        fig('z1', 2, 70, 2000),
+                        fig('z2', 0, 90, 10),
+                        fig('z2', 1, 999, 1, false),
+                    ]);
+                    resolve({ figures: new Map(), stopped: false, hours: 100, runs: 5 });
+                };
+            });
+        panel.open('player1');
+        setSelect('[data-switch-zones]', 'all');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(runs.calls).toEqual([]);
+        expect(runs.sweeps).toHaveLength(1);
+        expect(runs.sweeps[0].zones.map((z) => z.zoneHrid)).toEqual(['/actions/combat/z1', '/actions/combat/z2']);
+        expect(text()).toContain('Best zone: Zone Two T1');
+        expect(text()).toContain('Simulating zones');
+        finish();
+        await flush();
+        // The 999 profit tier killed the kit: never its best
+        expect(text()).toContain('Best zone (Profit)');
+        expect(text()).toContain('Best zone: Zone Two T0');
+        expect(text()).toContain("the two kits' best zones can differ");
+        setSelect('[data-switch-sort]', 'xp');
+        expect(text()).toContain('Best zone: Zone One T0');
+        expect(text()).toContain('Best zone: Zone One T2');
+        expect(runs.sweeps).toHaveLength(1);
+        // The configured zone is another result
+        setSelect('[data-switch-zones]', 'configured');
+        expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+    });
+
+    test('Rank stopped mid-sweep: a kit part way says best of how many zones; one never started waits', async () => {
+        runs.sweep = (params) =>
+            new Promise((resolve) => {
+                params.onKitDone('current', [fig('z1', 0, 50, 1), fig('z2', 0, 60, 1)]);
+                params.signal.addEventListener('abort', () =>
+                    resolve({
+                        figures: new Map([
+                            ['current', []],
+                            [params.kits[1].key, [fig('z1', 0, 40, 1)]],
+                        ]),
+                        stopped: true,
+                        hours: 100,
+                        runs: 3,
+                    })
+                );
+            });
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        setSelect('[data-switch-zones]', 'all');
+        press('[data-switch-run="rank"]');
+        await flush();
+        press('[data-switch-stop]');
+        await flush();
+        const key = runs.sweeps[0].kits[1].key;
+        const row = mount.querySelector(`[data-switch-rank-row="${key}"]`);
+        expect(row.textContent).toContain('Best zone: Zone One T0 (stopped: best of 1 of 2 zones)');
+        expect(text()).toContain('Not run (stopped)');
+        expect(text().match(/Stopped/g)).toHaveLength(1);
     });
 });

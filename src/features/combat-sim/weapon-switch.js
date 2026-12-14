@@ -43,7 +43,7 @@ import { buildGuidePlan } from './build-guide.js';
 import { seedSimPriceCache } from './combat-sim-adapter.js';
 import { runSimulation, getMaxWorkers } from './combat-sim-runner.js';
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
-import { randomSeed } from './engine/rng.js';
+import { deriveSeed, randomSeed } from './engine/rng.js';
 import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
 import { floorPriceAfterTax } from '../../utils/profit-constants.js';
@@ -1429,6 +1429,191 @@ export async function runSwitchSims(params) {
     const lanes = Math.max(1, Math.min(Math.floor(concurrency) || 1, kits.length));
     await Promise.all(Array.from({ length: lanes }, lane));
     return { metrics, stopped: stopped || Boolean(stop()), hours, seed };
+}
+
+/** Sort keys for a kit's best zone */
+export const ZONE_SORTS = { profit: 'profitPerHour', xp: 'xpPerHour', dps: 'dps' };
+
+/**
+ * Whether a kit clears a zone tier: it kills at least one encounter and never dies. A tier above is tried only after
+ * one is cleared, and only cleared tiers can be a kit's best zone.
+ * @param {Object} metrics - From `computeMetrics`
+ * @returns {boolean}
+ */
+export function clearsZone(metrics) {
+    return Boolean(metrics) && metrics.deathsPerHour === 0 && metrics.encountersPerHour > 0;
+}
+
+/**
+ * How many zone runs an all-zones sweep can take at most: every tier of every zone for every kit (fewer in practice,
+ * since a zone's higher tiers run only after a lower one is cleared).
+ * @param {Array<{maxTier: number}>} zones
+ * @param {number} kitCount
+ * @returns {number}
+ */
+export function sweepRunCeiling(zones, kitCount) {
+    return kitCount * zones.reduce((sum, zone) => sum + (Math.max(0, zone.maxTier || 0) + 1), 0);
+}
+
+/**
+ * A kit's best zone tier by a sort: the best cleared one, or, when it clears none, the best of all marked `dies`.
+ * @param {Array<{zoneHrid: string, tier: number, metrics: Object, cleared: boolean}>} figures
+ * @param {string} sort - A key of {@link ZONE_SORTS}
+ * @returns {{zoneHrid: string, tier: number, metrics: Object, cleared: boolean, dies: boolean}|null}
+ */
+export function bestZone(figures, sort = 'profit') {
+    const field = ZONE_SORTS[sort] || ZONE_SORTS.profit;
+    const cleared = (figures || []).filter((f) => f.cleared);
+    const pool = cleared.length ? cleared : figures || [];
+    let best = null;
+    for (const figure of pool) {
+        if (!best || (figure.metrics?.[field] ?? -Infinity) > (best.metrics?.[field] ?? -Infinity)) best = figure;
+    }
+    return best ? { ...best, dies: !cleared.length } : null;
+}
+
+/**
+ * Simulate several kits of one player on every zone each clears.
+ *
+ * Each kit climbs each zone from tier 0, one tier at a time while it clears ({@link clearsZone}). Every run of one
+ * zone tier uses the same seed whichever kit it is (derived from one seed by the zone tier's place), and every run the
+ * same worker count, so two kits' figures in one zone differ by the kit, not by luck. The runs go through the Combat
+ * Sim's own seeded runner with this run's stop signal (the All Zones runner has no seed and one run at a time, so a
+ * sweep here would cancel the player's own All Zones run). Stops cleanly: whatever finished is kept.
+ *
+ * @param {Object} params - As {@link runSwitchSims}, plus:
+ * @param {Array<{zoneHrid: string, maxTier: number}>} params.zones
+ * @param {Function} [params.onProgress] - ({chainsDone, chains, runs}) as each kit × zone climb ends
+ * @param {Function} [params.onKitDone] - (key, figures) when every zone of a kit has ended
+ * @returns {Promise<{figures: Map<string, Array<Object>>, stopped: boolean, hours: number, seed: number, runs: number}>}
+ */
+export async function runZoneSweep(params) {
+    const {
+        gameData,
+        playerDTOs,
+        playerHrid,
+        kits,
+        zones,
+        communityBuffs,
+        saleTaxRate = null,
+        signal = null,
+        onProgress = null,
+        onKitDone = null,
+        concurrency = 1,
+        workersPerRun = 1,
+        runSim = runSimulation,
+        measure = computeMetrics,
+    } = params;
+    const hours = Math.max(MIN_SWITCH_HOURS, Number(params.hours) || 0);
+    const seed = randomSeed();
+    const consumables = [
+        ...playerDTOs.flatMap((dto) => [...(dto?.food || []), ...(dto?.drinks || [])]),
+        ...kits.flatMap((kit) => [...(kit.dto?.food || []), ...(kit.dto?.drinks || [])]),
+    ].map((entry) => entry?.hrid);
+    const priceCaches = new Map();
+    const priceCacheFor = (zoneHrid) => {
+        if (!priceCaches.has(zoneHrid)) {
+            const cache = new Map();
+            seedSimPriceCache(cache, gameData, {
+                zoneHrid,
+                ...(Number.isFinite(saleTaxRate) ? { saleTaxRate } : {}),
+                consumableHrids: consumables,
+            });
+            priceCaches.set(zoneHrid, cache);
+        }
+        return priceCaches.get(zoneHrid);
+    };
+    const figures = new Map(kits.map((kit) => [kit.key, []]));
+    const chainsLeft = new Map(kits.map((kit) => [kit.key, zones.length]));
+    const chains = kits.length * zones.length;
+    let chainsDone = 0;
+    let runs = 0;
+    let stopped = false;
+    const stop = () => Boolean(signal?.aborted);
+    const queue = [];
+    for (const kit of kits) zones.forEach((zone, zoneIndex) => queue.push({ kit, zone, zoneIndex, tier: 0 }));
+
+    const endChain = (kit) => {
+        chainsDone++;
+        const left = chainsLeft.get(kit.key) - 1;
+        chainsLeft.set(kit.key, left);
+        onProgress?.({ chainsDone, chains, runs });
+        if (left === 0) onKitDone?.(kit.key, figures.get(kit.key));
+    };
+
+    const runTask = async (task) => {
+        const { kit, zone, zoneIndex, tier } = task;
+        const party = playerDTOs.map((dto) => (dto?.hrid === playerHrid ? kit.dto : dto));
+        const result = await runSim(
+            {
+                gameData,
+                playerDTOs: party,
+                zoneHrid: zone.zoneHrid,
+                difficultyTier: tier,
+                hours,
+                communityBuffs,
+                // One seed per zone tier, shared by every kit
+                seed: deriveSeed(seed, zoneIndex * 64 + tier),
+                taskDamageMode: TASK_DAMAGE_OFF,
+            },
+            null,
+            { preempt: false, workers: workersPerRun, signal }
+        );
+        if (stop()) return;
+        runs++;
+        const metrics = measure(result, gameData, playerHrid, hours, {
+            priceCache: priceCacheFor(zone.zoneHrid),
+            ...(Number.isFinite(saleTaxRate) ? { saleTaxRate } : {}),
+        });
+        const cleared = clearsZone(metrics);
+        figures.get(kit.key).push({ zoneHrid: zone.zoneHrid, tier, metrics, cleared });
+        if (cleared && tier < (zone.maxTier || 0)) queue.unshift({ ...task, tier: tier + 1 });
+        else endChain(kit);
+    };
+
+    // Lanes take tasks as they come; a lane with nothing to take waits while another may still queue a tier above
+    let active = 0;
+    let failed = false;
+    const waiting = [];
+    const wake = () => {
+        for (const resolve of waiting.splice(0)) resolve();
+    };
+    const idle = () => new Promise((resolve) => waiting.push(resolve));
+    const lane = async () => {
+        for (;;) {
+            if (failed) return;
+            if (stop()) {
+                stopped = true;
+                wake();
+                return;
+            }
+            const task = queue.shift();
+            if (!task) {
+                if (active === 0) {
+                    wake();
+                    return;
+                }
+                await idle();
+                continue;
+            }
+            active++;
+            try {
+                await runTask(task);
+            } catch (error) {
+                if (!stop()) {
+                    failed = true;
+                    throw error;
+                }
+                stopped = true;
+            } finally {
+                active--;
+                wake();
+            }
+        }
+    };
+    const lanes = Math.max(1, Math.min(Math.floor(concurrency) || 1, queue.length || 1));
+    await Promise.all(Array.from({ length: lanes }, lane));
+    return { figures, stopped: stopped || stop(), hours, seed, runs };
 }
 
 /**

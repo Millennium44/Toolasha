@@ -9654,6 +9654,26 @@ class CombatSimUI {
      * @returns {Object} The context, or `{error}` when a run cannot start
      * @private
      */
+    /**
+     * The zones Switch weapon's all-zones choice runs: those ticked in the All Zones checklist, or every zone when
+     * none is; dungeons are left out (a party run, not a weapon comparison).
+     * @returns {Array<{zoneHrid: string, name: string, maxTier: number}>}
+     * @private
+     */
+    _weaponSwitchZones() {
+        const zones = getCombatZones().filter((zone) => !zone.isDungeon);
+        const ticked = new Set();
+        this.panel
+            ?.querySelectorAll('#mwi-csim-zone-checklist .mwi-csim-zone-cb:checked')
+            .forEach((cb) => ticked.add(cb.dataset.hrid));
+        const picked = zones.filter((zone) => ticked.has(zone.hrid));
+        return (picked.length ? picked : zones).map((zone) => ({
+            zoneHrid: zone.hrid,
+            name: zone.name,
+            maxTier: zone.maxDifficulty || 0,
+        }));
+    }
+
     _weaponSwitchContext(hrid) {
         const gameData = buildGameDataPayload();
         if (!gameData) return { error: 'No game data available.' };
@@ -9681,6 +9701,13 @@ class CombatSimUI {
                 max: 10000,
             }),
             communityBuffs: getCommunityBuffs(),
+            // All zones: the All Zones checklist's zones (every zone when none is ticked), dungeons left out, and its
+            // hours box (the panel never runs fewer than 100 hours)
+            sweepZones: this._weaponSwitchZones(),
+            sweepHours: resolveHours(this.panel.querySelector('#mwi-csim-allzones-hours')?.value, {
+                fallback: config.getSettingValue('combatSim_allZonesDefaultHours', 10),
+                max: 10000,
+            }),
             // Part of a result's key: a pricing change makes every cost and profit another figure
             priceBasis: [
                 config.getSettingValue('profitCalc_pricingMode'),
