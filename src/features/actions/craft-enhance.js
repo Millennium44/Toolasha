@@ -26,6 +26,7 @@ import marketAPI from '../../api/marketplace.js';
 import profitCalculator from '../market/profit-calculator.js';
 import { quoteDirectEnhancement } from '../combat-sim/direct-enhancement-cost.js';
 import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
+import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getProductionChainActions } from '../../utils/enhancement-pricing.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
@@ -339,6 +340,9 @@ export function craftEnhanceFingerprint({ targetLevel, ownedMode, params, priceS
         // The patient tick moves every profit-context price the ranking reads (sale, inputs, drinks, protection)
         isPatientTickOn('buy') ? 'tick-buy' : '',
         isPatientTickOn('sell') ? 'tick-sell' : '',
+        // What the enhancement quote's input rule reads beyond the book: the base-item crafting setting (a copy of
+        // the item spent as protection is priced as its base), the cape base value and the game's value map
+        pricingStamp(),
     ].join('|');
 }
 
