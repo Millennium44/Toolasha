@@ -62,6 +62,39 @@ function findCombatSnapshot(ref) {
     return snapshots.find((s) => s.id != null && String(s.id) === String(ref)) || snapshots.find((s) => s.name === ref);
 }
 
+/**
+ * The player a profile payload is for, as the modal names them.
+ * @param {Object} profileData - A `profile_shared` message
+ * @returns {string|null}
+ */
+function profileDisplayName(profileData) {
+    const name = profileData?.profile?.sharableCharacter?.name ?? profileData?.profile?.characterName;
+    return typeof name === 'string' && name.trim() ? name.trim() : null;
+}
+
+/**
+ * The player the open profile modal shows, from its header's name element (`data-name` when the game
+ * sets it: the element also holds badges and icons other features add beside the name).
+ * @returns {string|null} null when no profile modal is open or its name cannot be read
+ */
+function displayedProfileName() {
+    const header = document.querySelector('[class*="SharableProfile_header"]');
+    const nameEl = header?.querySelector('[class*="CharacterName_name"]');
+    const name = (nameEl?.getAttribute('data-name') || nameEl?.textContent || '').trim();
+    return name || null;
+}
+
+/**
+ * Whether the open profile modal shows this player.
+ * @param {string|null} profileName - From {@link profileDisplayName}
+ * @returns {boolean|null} null when it cannot be told (no name on either side)
+ */
+function modalShows(profileName) {
+    const shown = displayedProfileName();
+    if (!profileName || !shown) return null;
+    return shown === profileName;
+}
+
 class CombatScore {
     constructor() {
         this.isActive = false;
@@ -74,7 +107,9 @@ class CombatScore {
         // suspended on an await (storage, waitForProfilePanel's up-to-2s poll, calculateCombatScore)
         // knows its render is stale and must not append a panel after the module was switched off.
         this._renderGeneration = 0;
-        // Bumped per profile_shared event: a slower earlier profile must not replace a newer one's panel.
+        // Numbers every profile_shared event; _profileRequestSeq is the one that took the open modal, so a
+        // slower earlier profile cannot replace a newer one's panel and a background fetch takes nothing.
+        this._profileRequestCounter = 0;
         this._profileRequestSeq = 0;
     }
 
@@ -173,13 +208,30 @@ class CombatScore {
         // Captured before any await: disable() bumping this means every render below is stale,
         // even once a later initialize() has isInitialized true again for an unrelated open.
         const generation = this._renderGeneration;
-        const requestSeq = ++this._profileRequestSeq;
+        const requestSeq = ++this._profileRequestCounter;
+        // A newer profile that took the modal supersedes this one
+        const isStale = () => generation !== this._renderGeneration || this._profileRequestSeq > requestSeq;
 
-        // The game can share a second profile into the modal already open. The previous profile's
-        // panels (its name, its score, export buttons bound to it) would otherwise stay beside the
-        // new profile until its score lands, which takes seconds for enhanced gear, and for good
-        // when no panel is drawn for it at all
-        this.removeProfilePanels();
+        // Other features fetch profiles in the background (guild skills, party finder, guild roster)
+        // while a different player's profile may be open. Only a profile the open modal shows may take
+        // its panels: a background one must neither blank them nor draw its score beside the wrong player.
+        const profileName = profileDisplayName(profileData);
+        const claim = () => {
+            this._profileRequestSeq = requestSeq;
+            // The previous profile's panels (its name, its score, export buttons bound to it) would
+            // otherwise stay beside the new profile until its score lands, seconds for enhanced gear
+            this.removeProfilePanels();
+        };
+        if (modalShows(profileName) === true) claim();
+
+        // Wait for the profile panel, showing this player, to appear in DOM
+        const profilePanel = await this.waitForProfilePanel(profileName, isStale);
+        if (isStale()) return;
+        if (!profilePanel) {
+            // Never shown: a background fetch, or a modal that did not mount. Whatever is open keeps its panels
+            return;
+        }
+        if (this._profileRequestSeq !== requestSeq) claim();
 
         // Extract character ID from profile data
         const characterId =
@@ -192,14 +244,6 @@ class CombatScore {
         if (generation !== this._renderGeneration || requestSeq !== this._profileRequestSeq) return;
 
         // Note: Memory cache is handled by websocket.js listener (don't duplicate here)
-
-        // Wait for profile panel to appear in DOM
-        const profilePanel = await this.waitForProfilePanel();
-        if (generation !== this._renderGeneration || requestSeq !== this._profileRequestSeq) return;
-        if (!profilePanel) {
-            console.error('[CombatScore] Could not find profile panel');
-            return;
-        }
 
         // Find the modal container
         const modalContainer =
@@ -231,13 +275,18 @@ class CombatScore {
     }
 
     /**
-     * Wait for profile panel to appear in DOM
-     * @returns {Promise<Element|null>} Profile panel element or null if timeout
+     * Wait for the profile panel to appear in DOM, showing the given player.
+     * @param {string|null} [profileName] - The payload's player; null takes whichever profile is open
+     * @param {function(): boolean} [isStale] - Stops the wait early
+     * @returns {Promise<Element|null>} Profile panel element, or null on timeout or when the open
+     *   profile is another player's throughout
      */
-    async waitForProfilePanel() {
+    async waitForProfilePanel(profileName = null, isStale = () => false) {
         for (let i = 0; i < 20; i++) {
+            if (isStale()) return null;
             const panel = document.querySelector('div[class*="SharableProfile_overviewTab"]');
-            if (panel) {
+            // An unreadable name cannot tell a background fetch from the open profile: taken as shown
+            if (panel && modalShows(profileName) !== false) {
                 return panel;
             }
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -258,6 +307,8 @@ class CombatScore {
             // Calculate combat score
             const scoreData = await calculateCombatScore(profileData);
             if (generation !== this._renderGeneration || requestSeq !== this._profileRequestSeq) return;
+            // The modal moved on to another player during the score: this one's figures do not belong there
+            if (modalShows(profileDisplayName(profileData)) === false) return;
 
             // Display score panel
             this.showScorePanel(profileData, scoreData, modalContainer);

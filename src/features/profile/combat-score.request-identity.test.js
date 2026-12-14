@@ -109,13 +109,25 @@ beforeEach(async () => {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function mountProfilePanel() {
+function mountProfilePanel(shownName = null) {
     const modal = document.createElement('div');
+    if (shownName !== null) {
+        // The modal header as the game draws it; data-name is exact where the text may carry badges
+        modal.innerHTML =
+            `<div class="SharableProfile_header__h"><div class="CharacterName_characterName__c">` +
+            `<div class="CharacterName_name__n" data-name="${shownName}">${shownName}</div></div></div>`;
+    }
     const panel = document.createElement('div');
     panel.setAttribute('class', 'SharableProfile_overviewTab_x');
     modal.appendChild(panel);
     document.body.appendChild(modal);
     return modal;
+}
+
+function showName(name) {
+    const el = document.querySelector('[class*="CharacterName_name"]');
+    el.setAttribute('data-name', name);
+    el.textContent = name;
 }
 
 function profileFor(name, id) {
@@ -156,7 +168,7 @@ describe('combat score request identity', () => {
         scoreGate.pending.length = 0;
         settings.abilitiesTriggers = true;
         combatScore.initialize();
-        const modal = mountProfilePanel();
+        const modal = mountProfilePanel('Alice');
         // The game's own ability icon, which the abilities panel takes its sprite sheet from
         modal.innerHTML += '<svg><use href="/static/abilities_sprite.svg#poke"></use></svg>';
         const handler = wsHandlers.get('profile_shared');
@@ -176,7 +188,9 @@ describe('combat score request identity', () => {
         expect(document.getElementById('mwi-combat-score-panel').textContent).toContain('Alice');
         expect(document.getElementById('mwi-abilities-triggers-panel').textContent).toContain('Alice');
 
-        // Bob's score is still being worked out: nothing of Alice's may sit beside his profile meanwhile
+        // The game re-shares Bob into the same modal; while his score is still being worked out,
+        // nothing of Alice's may sit beside his profile
+        showName('Bob');
         const bob = handler(withAbilities('Bob', 2));
         await flush();
         await flush();
@@ -190,6 +204,63 @@ describe('combat score request identity', () => {
         expect(document.getElementById('mwi-combat-score-panel').textContent).toContain('Bob');
         expect(document.querySelectorAll('#mwi-combat-score-panel')).toHaveLength(1);
         expect(document.querySelectorAll('#mwi-abilities-triggers-panel')).toHaveLength(1);
+    });
+
+    test("a profile fetched in the background leaves the open profile's panels and score alone", async () => {
+        scoreGate.pending.length = 0;
+        combatScore.initialize();
+        mountProfilePanel('Alice');
+        const handler = wsHandlers.get('profile_shared');
+
+        const alice = handler(profileFor('Alice', 1));
+        await flush();
+        await flush();
+        scoreGate.pending[0].resolve();
+        await alice;
+        await flush();
+        const alicePanel = document.getElementById('mwi-combat-score-panel');
+        expect(alicePanel.textContent).toContain('Alice');
+
+        // Another feature opens Bob's profile data; the modal keeps showing Alice
+        vi.useFakeTimers();
+        try {
+            const bob = handler(profileFor('Bob', 2));
+            expect(document.getElementById('mwi-combat-score-panel')).toBe(alicePanel);
+            await vi.advanceTimersByTimeAsync(3000);
+            await bob;
+        } finally {
+            vi.useRealTimers();
+        }
+        await flush();
+
+        expect(scoreGate.pending).toHaveLength(1);
+        expect(document.getElementById('mwi-combat-score-panel')).toBe(alicePanel);
+        expect(alicePanel.isConnected).toBe(true);
+        expect(document.body.textContent).not.toContain('Bob');
+    });
+
+    test("a background profile does not cancel the open profile's score still being worked out", async () => {
+        scoreGate.pending.length = 0;
+        combatScore.initialize();
+        mountProfilePanel('Alice');
+        const handler = wsHandlers.get('profile_shared');
+
+        const alice = handler(profileFor('Alice', 1));
+        await flush();
+        await flush();
+        vi.useFakeTimers();
+        try {
+            const bob = handler(profileFor('Bob', 2));
+            await vi.advanceTimersByTimeAsync(3000);
+            await bob;
+        } finally {
+            vi.useRealTimers();
+        }
+        scoreGate.pending[0].resolve();
+        await alice;
+        await flush();
+
+        expect(document.getElementById('mwi-combat-score-panel').textContent).toContain('Alice');
     });
 
     test('ordered completion still draws the latest profile', async () => {
