@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Saved changes kept when the database drops
+
+A change waiting to be saved is no longer lost when the browser's database fails a write, drops its connection during several tab hides or character switches, or two saves of one record meet.
+
 ### Tab editor buttons act on the right row
 
 When a sync or loadout change edits a tab while its editor is open, the remove and move buttons now act on their own row instead of a neighbor, and two overlay layout saves in quick succession both keep.
