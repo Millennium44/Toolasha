@@ -18,6 +18,7 @@
  */
 
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
+import { protectionKeepChance } from '../../utils/enhancement-calculator.js';
 
 /**
  * Recover the item, target level, success and attempt count from a loot-log
@@ -209,7 +210,10 @@ export function computeEnhancingSummary(run, deps) {
 
     const materialActual = perAttempt * run.attempts;
     const actualProtects = countProtections(run.levelCounts, best.protectFrom, run.targetLevel, run.success);
-    const protectActual = protUnit * actualProtects;
+    // Every protected failure the drops show is counted, but Conservation keeps some of those protections and the
+    // loot log cannot say which. Thinned by the same keep chance as the expected side, so the luck figure compares
+    // like with like instead of reading Conservation's saving as bad luck
+    const protectActual = protUnit * actualProtects * (1 - protectionKeepChance(params.conservation, null));
     const totalActual = materialActual + protectActual;
 
     // Protections were counted but nothing prices the item: their cost is left out, not free

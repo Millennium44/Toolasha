@@ -59,7 +59,8 @@ import { getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.j
  */
 const PROTECT_ASSUMED_NOTE =
     'Protect-from is not recorded in the loot log: both columns assume the cost-optimal ' +
-    'protect-from for this item and target, and count protections from the parity of the drops.';
+    'protect-from for this item and target, and count protections from the parity of the drops. ' +
+    'Both are thinned by your Conservation, since the log does not show which protections it kept.';
 
 /** Costs are understated when a per-attempt material has no price at all. */
 const UNPRICED_NOTE = 'a material has no price; costs are understated';

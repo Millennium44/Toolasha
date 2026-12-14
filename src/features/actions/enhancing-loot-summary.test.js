@@ -104,6 +104,37 @@ describe('computeEnhancingSummary', () => {
         expect(s.diff).toBe(9000); // above expected (unlucky)
     });
 
+    test('protections spent are thinned by Conservation, as the expected side is', () => {
+        const protectedRun = {
+            ...run,
+            success: false,
+            targetLevel: 5,
+            maxLevel: 4,
+            levelCounts: { 0: 6, 1: 4, 2: 7, 3: 5, 4: 3 },
+            attempts: 25,
+        };
+        const withProtects = () => ({ attempts: 10, protectionCount: 4 });
+        const plain = computeEnhancingSummary(protectedRun, {
+            calculateEnhancement: withProtects,
+            params: {},
+            ...deps,
+            itemDetails,
+        });
+        expect(plain.actualProtects).toBeGreaterThan(0);
+        expect(plain.protectActual).toBe(5000 * plain.actualProtects);
+
+        const kept = computeEnhancingSummary(protectedRun, {
+            calculateEnhancement: withProtects,
+            params: { conservation: 0.1 },
+            ...deps,
+            itemDetails,
+        });
+        // The count is what the drops show; its cost is what Conservation leaves spent
+        expect(kept.actualProtects).toBe(plain.actualProtects);
+        expect(kept.protectActual).toBeCloseTo(5000 * plain.actualProtects * 0.9, 6);
+        expect(kept.totalActual).toBeCloseTo(kept.materialActual + kept.protectActual, 6);
+    });
+
     test('worth-it profit = +N value after fee − base after fee − spent', () => {
         const s = computeEnhancingSummary(run, {
             calculateEnhancement,
