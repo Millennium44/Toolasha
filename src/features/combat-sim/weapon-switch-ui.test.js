@@ -362,3 +362,61 @@ describe('a failure while building kits', () => {
         errors.mockRestore();
     });
 });
+
+describe('a run the panel has moved on from, or cannot draw', () => {
+    test('a result that throws while drawing says so and the run buttons come back', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        runs.impl = async () => ({
+            metrics: new Map([
+                ['current', metric(100)],
+                [
+                    'switched',
+                    {
+                        get dps() {
+                            throw new Error('bad figure');
+                        },
+                    },
+                ],
+            ]),
+            stopped: false,
+            hours: 100,
+        });
+        panel.open('player1');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-draw-error]').textContent).toBe(
+            'Result could not be drawn: bad figure'
+        );
+        expect(mount.querySelector('[data-switch-run="compare"]').disabled).toBe(false);
+        errors.mockRestore();
+    });
+
+    test("opening another player mid-build drops the first player's build: nothing runs or is filed", async () => {
+        const actual = await vi.importActual('./weapon-switch.js');
+        let release;
+        const gate = new Promise((resolve) => (release = resolve));
+        runs.build = async (...args) => {
+            await gate;
+            return actual.buildKitForMatch(...args);
+        };
+        panel.open('player1');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-status]').textContent).toBe('Building kits…');
+        panel.open('player2');
+        release();
+        await flush();
+        expect(runs.calls).toEqual([]);
+        expect(mount.querySelector('[data-switch-result]')).toBeNull();
+        expect(mount.querySelector('[data-switch-status]')).toBeNull();
+        // Player 2 can run at once
+        runs.build = null;
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(runs.calls).toHaveLength(1);
+        expect(runs.calls[0].playerHrid).toBe('player2');
+    });
+});

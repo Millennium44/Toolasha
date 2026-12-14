@@ -48,6 +48,7 @@ import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
 import { floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { maxEnhancementLevel } from '../../utils/game-maximums.js';
+import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 
 export const MAIN_HAND = '/equipment_types/main_hand';
 export const OFF_HAND = '/equipment_types/off_hand';
@@ -55,12 +56,23 @@ export const TWO_HAND = '/equipment_types/two_hand';
 const CHARM = '/equipment_types/charm';
 const WEAPON_SLOTS = [TWO_HAND, MAIN_HAND];
 
-/** Kits the budget search builds before it hands the main thread back to the page */
-const BUILDS_PER_YIELD = 4;
+/** Longest stretch of kit building before the main thread is handed back to the page */
+const BUILD_SLICE_MS = 12;
 
-/** @returns {Promise<void>} Resolves on a later task, so the page can paint and take input */
-export function yieldToPage() {
-    return new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * A clock for long kit-building loops: the returned function yields to the browser once a slice has run longer than
+ * `sliceMs`, and is free otherwise (so a hidden tab's throttled timers cost one wait per slice, not one per kit).
+ * @param {number} [sliceMs]
+ * @returns {Function} async () → void
+ */
+export function buildSlicer(sliceMs = BUILD_SLICE_MS) {
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    let start = now();
+    return async () => {
+        if (now() - start <= sliceMs) return;
+        await yieldToBrowser();
+        start = now();
+    };
 }
 
 /** Every run this feature starts simulates at least this many hours (maintainer rule) */
@@ -1123,18 +1135,16 @@ export function weaponsForStyle(dto, gameData, styleKey, options) {
  * @param {Function} options.makeHoldings - () → a fresh {@link Holdings}
  * @param {Object} options.pricing - `priceSwitch` options without the kit (gameData, isSelf, taxRate, prices)
  * @param {number} [options.maxLevel] - Highest enhancement the budget search tries
- * @param {number} [options.yieldEvery] - Kits built between yields to the page
+ * @param {Function} [options.slice] - From {@link buildSlicer}: shared by a caller building several styles
  * @returns {Promise<{kit: Object, cost: Object, budget?: {value: number, partial: boolean, unpriced: string[],
  *   overBudget: boolean, level: number, abilities: Array<Object>}}>}
  */
 export async function buildKitForMatch(dto, weapons, gameData, options) {
-    const { match, makeHoldings, pricing, yieldEvery = BUILDS_PER_YIELD } = options;
+    const { match, makeHoldings, pricing, slice = buildSlicer() } = options;
     const buyPrice = pricing.buyPrice || defaultBuyPrice;
-    let builds = 0;
-    // The budget search builds up to weapons × levels kits: hand the main thread back every few
+    // The budget search builds up to weapons × levels kits: the page is given a frame between slices
     const build = async (hrid, level) => {
-        if (builds > 0 && builds % yieldEvery === 0) await yieldToPage();
-        builds++;
+        await slice();
         return buildSwitchedKit(dto, hrid, gameData, { holdings: makeHoldings(), match, level, buyPrice });
     };
     if (match !== 'budget') {

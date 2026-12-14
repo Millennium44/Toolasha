@@ -22,7 +22,7 @@ import {
     switchStyles,
     weaponsForStyle,
     workersPerRun,
-    yieldToPage,
+    buildSlicer,
 } from './weapon-switch.js';
 import { saleTaxRateOf } from './upgrade-advisor.js';
 import { maxConcurrentSims } from './sim-performance-settings.js';
@@ -381,6 +381,7 @@ export class WeaponSwitchPanel {
         this._run = null;
         /** Kits are being built (before any simulation starts); Stop asks the build to end */
         this._building = false;
+        this._buildToken = null;
         this._buildStopped = false;
         this._status = '';
     }
@@ -409,7 +410,12 @@ export class WeaponSwitchPanel {
             this._el.addEventListener('change', (event) => this._onChange(event));
             this._mount.insertBefore(this._el, this._before || this._mount.firstChild);
         }
-        if (this._hrid !== playerHrid) this._picked = '';
+        if (this._hrid !== playerHrid) {
+            this._picked = '';
+            // A build for the player this panel showed is abandoned (its run checks who the panel shows)
+            this._building = false;
+            this._buildToken = null;
+        }
         this._hrid = playerHrid;
         this._status = '';
         this.render();
@@ -472,9 +478,17 @@ export class WeaponSwitchPanel {
             html += `<div data-switch-status style="margin-top:4px; font-size:11px;">${esc(this._status)}</div>`;
         const result = this._results.get(this._key(ctx));
         if (result) {
-            html += `<div data-switch-result style="margin-top:6px;">${
-                result.mode === 'compare' ? compareResultHtml(result) : rankResultHtml(result)
-            }</div>`;
+            // A result that cannot be drawn says so; the controls above it still work
+            let body;
+            try {
+                body = result.mode === 'compare' ? compareResultHtml(result) : rankResultHtml(result);
+            } catch (error) {
+                console.error('[WeaponSwitch] Result could not be drawn:', error);
+                body = `<div data-switch-draw-error style="color:#ff9800;">Result could not be drawn: ${esc(
+                    error?.message || String(error)
+                )}</div>`;
+            }
+            html += `<div data-switch-result style="margin-top:6px;">${body}</div>`;
         }
         this._el.innerHTML = html;
     }
@@ -577,6 +591,8 @@ export class WeaponSwitchPanel {
      */
     async _guard(label, task) {
         if (this._run || this._building) return;
+        const token = {};
+        this._buildToken = token;
         this._building = true;
         this._buildStopped = false;
         this._status = 'Building kits…';
@@ -585,10 +601,12 @@ export class WeaponSwitchPanel {
             await task();
         } catch (error) {
             console.error(`[WeaponSwitch] ${label} failed:`, error);
-            this._status = `${label} failed: ${error?.message || error}`;
-        } finally {
-            this._building = false;
+            if (this._buildToken === token) this._status = `${label} failed: ${error?.message || error}`;
         }
+        // A build the panel has moved on from (another player opened) leaves the panel alone
+        if (this._buildToken !== token) return;
+        this._buildToken = null;
+        this._building = false;
         if (this._el) this.render();
     }
 
@@ -602,19 +620,39 @@ export class WeaponSwitchPanel {
         return this._guard('Rank', () => this._runRank());
     }
 
+    /**
+     * Whether a build started for `run` no longer matches the panel: closed, another player shown, or the owner gone.
+     * @param {Object} ctx
+     * @param {{hrid: string, match: string, picked: string}} run
+     * @returns {boolean}
+     */
+    _stale(ctx, run) {
+        return (
+            !this._el ||
+            this._hrid !== run.hrid ||
+            this._match !== run.match ||
+            this._picked !== run.picked ||
+            !ctx.stillOwner(ctx.ownerId)
+        );
+    }
+
     async _runCompare() {
-        const ctx = this._getContext(this._hrid);
-        if (ctx?.error || !this._picked) {
+        // Who and what this run is for, read before the first await
+        const run = { hrid: this._hrid, match: this._match, picked: this._picked };
+        const ctx = this._getContext(run.hrid);
+        if (ctx?.error || !run.picked) {
             this._status = ctx?.error || '';
             return;
         }
-        const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
+        const key = this._key(ctx, 'compare');
+        const dto = ctx.playerDTOs.find((p) => p?.hrid === run.hrid);
         const { pricing, makeHoldings } = this._pricingFor(ctx, dto);
-        const built = await buildKitForMatch(dto, [this._picked], ctx.gameData, {
-            match: this._match,
+        const built = await buildKitForMatch(dto, [run.picked], ctx.gameData, {
+            match: run.match,
             makeHoldings,
             pricing,
         });
+        if (this._stale(ctx, run)) return;
         if (!built.kit.ok) {
             this._status =
                 built.kit.reason === 'unwearable'
@@ -624,12 +662,11 @@ export class WeaponSwitchPanel {
                       : 'Not a weapon this panel can switch to.';
             return;
         }
-        if (!this._el || !ctx.stillOwner(ctx.ownerId) || this._buildStopped) {
-            this._status = this._buildStopped && this._el ? 'Stopped.' : '';
+        if (this._buildStopped) {
+            this._status = 'Stopped.';
             return;
         }
         this._building = false;
-        const key = this._key(ctx, 'compare');
         const result = {
             mode: 'compare',
             gameData: ctx.gameData,
@@ -637,25 +674,28 @@ export class WeaponSwitchPanel {
             kit: built.kit,
             cost: built.cost,
             budget: built.budget || null,
-            match: this._match,
+            match: run.match,
             metrics: null,
             hours: Math.max(MIN_SWITCH_HOURS, ctx.hours || 0),
             stopped: false,
         };
         this._results.set(key, result);
-        await this._simulate(ctx, key, result, [
+        await this._simulate(ctx, run.hrid, key, result, [
             { key: 'current', dto },
             { key: 'switched', dto: built.kit.dto },
         ]);
     }
 
     async _runRank() {
-        const ctx = this._getContext(this._hrid);
+        const run = { hrid: this._hrid, match: this._match, picked: this._picked };
+        const ctx = this._getContext(run.hrid);
         if (ctx?.error) {
             this._status = ctx.error;
             return;
         }
-        const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
+        const key = this._key(ctx, 'rank');
+        const slice = buildSlicer();
+        const dto = ctx.playerDTOs.find((p) => p?.hrid === run.hrid);
         const { pricing, makeHoldings } = this._pricingFor(ctx, dto);
         const current = currentWeapon(dto, ctx.gameData);
         const rows = [
@@ -668,18 +708,15 @@ export class WeaponSwitchPanel {
             },
         ];
         for (const style of switchStyles(dto, ctx.gameData)) {
-            // One style at a time, the page given back between them
-            await yieldToPage();
-            if (!this._el || !ctx.stillOwner(ctx.ownerId)) {
-                this._status = '';
-                return;
-            }
+            // One style at a time, the page given a frame when a slice runs long
+            await slice();
+            if (this._stale(ctx, run)) return;
             if (this._buildStopped) {
                 this._status = 'Stopped.';
                 return;
             }
             const pick = weaponsForStyle(dto, ctx.gameData, style, {
-                match: this._match,
+                match: run.match,
                 makeHoldings,
                 buyPrice: pricing.buyPrice,
             });
@@ -689,10 +726,12 @@ export class WeaponSwitchPanel {
                 continue;
             }
             const built = await buildKitForMatch(dto, pick.weapons, ctx.gameData, {
-                match: this._match,
+                match: run.match,
                 makeHoldings,
                 pricing,
+                slice,
             });
+            if (this._stale(ctx, run)) return;
             if (!built.kit.ok) {
                 rows.push({ key: style, styleLabel: styleLabel(style), kit: null, reason: built.kit.reason });
                 continue;
@@ -706,13 +745,12 @@ export class WeaponSwitchPanel {
                 budget: built.budget || null,
             });
         }
-        const key = this._key(ctx, 'rank');
         const kits = rows.filter((r) => r.kit).map((r) => ({ key: r.key, dto: r.kit.dto }));
         const result = {
             mode: 'rank',
             gameData: ctx.gameData,
             rows,
-            match: this._match,
+            match: run.match,
             metrics: new Map(),
             hours: Math.max(MIN_SWITCH_HOURS, ctx.hours || 0),
             stopped: false,
@@ -729,11 +767,18 @@ export class WeaponSwitchPanel {
         }
         this._building = false;
         this._results.set(key, result);
-        await this._simulate(ctx, key, result, kits);
+        await this._simulate(ctx, run.hrid, key, result, kits);
     }
 
-    /** Run the kits, with progress and Stop; the result is filed under `key` */
-    async _simulate(ctx, key, result, kits) {
+    /**
+     * Run the kits, with progress and Stop; the result is filed under `key`.
+     * @param {Object} ctx
+     * @param {string} playerHrid - The player switched, as the run read it before any await
+     * @param {string} key
+     * @param {Object} result
+     * @param {Array<Object>} kits
+     */
+    async _simulate(ctx, playerHrid, key, result, kits) {
         const controller = new AbortController();
         const run = { controller, key };
         this._run = run;
@@ -744,14 +789,14 @@ export class WeaponSwitchPanel {
             const out = await runSwitchSims({
                 gameData: ctx.gameData,
                 playerDTOs: ctx.playerDTOs,
-                playerHrid: this._hrid,
+                playerHrid,
                 kits,
                 zoneHrid: ctx.zoneHrid,
                 difficultyTier: ctx.difficultyTier,
                 hours: ctx.hours,
                 communityBuffs: ctx.communityBuffs,
                 saleTaxRate: saleTaxRateOf(
-                    ctx.playerDTOs.find((p) => p?.hrid === this._hrid),
+                    ctx.playerDTOs.find((p) => p?.hrid === playerHrid),
                     ctx.isSelf
                 ),
                 signal: controller.signal,
