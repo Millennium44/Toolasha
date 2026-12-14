@@ -558,9 +558,20 @@ export class WeaponSwitchPanel {
         if (!styles.length) {
             return `<div data-switch-empty style="color:#ff9800;">No other weapon style to switch to.</div>`;
         }
+        // The count on the button is what runs: styles with a weapon the character can wear, and the current kit
+        const wearable = new Set(
+            listSwitchWeapons(dto, ctx.gameData)
+                .filter((w) => w.wearable && !w.isCurrent)
+                .map((w) => w.styleKey)
+        );
+        const runnable = styles.filter((style) => wearable.has(style)).length;
+        const greyed = styles.length - runnable;
+        const note = greyed
+            ? ` <span style="color:${GAME_COLORS.textDim};">(${greyed} style${greyed === 1 ? '' : 's'} not wearable, listed only)</span>`
+            : '';
         return running
             ? `<button data-switch-stop style="${BUTTON}">Stop</button>`
-            : `<button data-switch-run="rank" style="${BUTTON}">Rank ${styles.length} styles</button>`;
+            : `<button data-switch-run="rank" style="${BUTTON}">Rank ${runnable} style${runnable === 1 ? '' : 's'} (${runnable + 1} kit${runnable === 0 ? '' : 's'})</button>${note}`;
     }
 
     _onChange(event) {
@@ -829,9 +840,14 @@ export class WeaponSwitchPanel {
                 signal: controller.signal,
                 concurrency,
                 workersPerRun: workersPerRun(concurrency),
-                onProgress: ({ done, total }) => {
+                onProgress: ({ done, total, key: kitKey, metrics }) => {
                     if (this._run !== run) return;
                     result.done = done;
+                    // Each kit's figures go on its row as it finishes
+                    if (kitKey && metrics) {
+                        result.metrics = result.metrics || new Map();
+                        result.metrics.set(kitKey, metrics);
+                    }
                     this._status = `Simulating ${done} of ${total}…`;
                     this.render();
                 },
@@ -840,7 +856,8 @@ export class WeaponSwitchPanel {
             result.metrics = out.metrics;
             result.stopped = out.stopped;
             result.done = out.metrics.size;
-            this._status = out.stopped ? 'Stopped.' : '';
+            // A ranking says where it stopped under its table; a comparison says it here
+            this._status = out.stopped && result.mode !== 'rank' ? 'Stopped.' : '';
         } catch (error) {
             if (this._run !== run) return;
             console.error('[WeaponSwitch] Simulation failed:', error);

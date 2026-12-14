@@ -218,7 +218,33 @@ describe('Switch weapon panel', () => {
         expect(table.querySelector('[data-unwearable]').textContent).toContain('Magic 95 (has 50)');
         expect(table.textContent).toContain('Not run (stopped)');
         expect(text()).toContain('Stopped after 1 of');
+        // Said once, under the table
+        expect(text().match(/Stopped/g)).toHaveLength(1);
         expect(runs.calls[0].signal.aborted).toBe(true);
+    });
+
+    test('Rank fills each row as its kit finishes, and the button counts what runs', async () => {
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        const button = mount.querySelector('[data-switch-run="rank"]');
+        let finish;
+        runs.impl = (params) =>
+            new Promise((resolve) => {
+                params.onProgress({ done: 1, total: params.kits.length, key: 'current', metrics: metric(100) });
+                finish = () => resolve({ metrics: new Map(), stopped: false, hours: 100 });
+            });
+        const label = button.textContent;
+        expect(text()).toContain('1 style not wearable, listed only');
+        press('[data-switch-run="rank"]');
+        await flush();
+        const kits = runs.calls[0].kits.length;
+        expect(label).toBe(`Rank ${kits - 1} styles (${kits} kits)`);
+        // One kit done, the run still going: its row is filled, the rest wait
+        const current = mount.querySelector('[data-switch-rank-row="current"]');
+        expect(current.textContent).toContain('100');
+        expect(text()).toContain('Waiting');
+        finish();
+        await flush();
     });
 
     test('a finished ranking orders by DPS with the switch cost', async () => {

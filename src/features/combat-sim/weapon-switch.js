@@ -1374,7 +1374,7 @@ export async function runSwitchSims(params) {
                 })
             );
             done++;
-            onProgress?.({ done, total: kits.length, key: kit.key });
+            onProgress?.({ done, total: kits.length, key: kit.key, metrics: metrics.get(kit.key) });
         }
     };
     const lanes = Math.max(1, Math.min(Math.floor(concurrency) || 1, kits.length));
