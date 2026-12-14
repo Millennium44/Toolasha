@@ -21,6 +21,17 @@ export const DUNGEON_TOKEN_HRIDS = [
 ];
 
 /**
+ * The dungeon tokens this game build has: the list above, minus any the loaded item table lacks (the
+ * Constellation token on a server the Temple has not reached). An unloaded table leaves the whole list.
+ * @returns {string[]}
+ */
+export function availableDungeonTokens() {
+    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+    if (!itemDetailMap || Object.keys(itemDetailMap).length === 0) return DUNGEON_TOKEN_HRIDS;
+    return DUNGEON_TOKEN_HRIDS.filter((hrid) => itemDetailMap[hrid]);
+}
+
+/**
  * Every Dungeon-shop item bought with one token.
  *
  * @param {string} tokenHrid - A dungeon token
@@ -80,4 +91,4 @@ export function ownedTokenCount(tokenHrid) {
     return count;
 }
 
-export default { DUNGEON_TOKEN_HRIDS, dungeonShopOffers, ownedTokenCount };
+export default { DUNGEON_TOKEN_HRIDS, availableDungeonTokens, dungeonShopOffers, ownedTokenCount };
