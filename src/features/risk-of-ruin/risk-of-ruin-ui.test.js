@@ -772,12 +772,12 @@ describe('sell-depth context from a real enhancing run', () => {
     });
 
     /** Run a +0 to +target enhancement of a tradable cheese sword through the real producer */
-    async function runEnhancement(targetLevel) {
+    async function runEnhancement(targetLevel, detail = { isTradable: true }) {
         const itemDetailMap = {
             '/items/cheese_sword': {
                 name: 'Cheese Sword',
                 itemLevel: 1,
-                isTradable: true,
+                ...detail,
                 enhancementCosts: [{ itemHrid: '/items/coin', count: 12 }],
             },
         };
@@ -807,6 +807,16 @@ describe('sell-depth context from a real enhancing run', () => {
             costPerAction: 1000,
             items: [{ itemHrid: '/items/cheese_sword', enhancementLevel: 10, quantityPerAction: 1 }],
         });
+    });
+
+    test('an item without the tradable flag (how the game marks untradable gear) is not tracked', async () => {
+        // The game omits `isTradable` on untradable items rather than sending false
+        await runEnhancement(10, {});
+
+        expect(riskOfRuinUI.getDepthCapContext()).toBeNull();
+        expect(panel().querySelector('#mwi-ror-results').textContent).toContain(
+            'Cheese Sword is untradeable, so no "Sell depth" check applies.'
+        );
     });
 });
 
