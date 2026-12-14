@@ -124,6 +124,23 @@ describe('onOrderBooks', () => {
         expect(marketPriceStore.get('/items/sword', 1)).toMatchObject({ ask: 500 });
     });
 
+    test('an orderBooks object keyed by level files each book under its own level', () => {
+        dataManagerMock.handlers['market_item_order_books_updated']({
+            marketItemOrderBooks: {
+                itemHrid: '/items/sword',
+                orderBooks: {
+                    0: { asks: [{ price: 500, quantity: 1 }], bids: [] },
+                    5: { asks: [{ price: 9000, quantity: 2 }], bids: [] },
+                },
+            },
+        });
+
+        expect(marketPriceStore.get('/items/sword', 0)).toMatchObject({ ask: 500 });
+        expect(marketPriceStore.get('/items/sword', 5)).toMatchObject({ ask: 9000 });
+        expect(marketPriceStore.get('/items/sword', 1)).toBeNull();
+        expect(marketPriceStore.depthFor('/items/sword', 5)?.asks[0].price).toBe(9000);
+    });
+
     test('a payload with no marketItemOrderBooks or itemHrid is a no-op', () => {
         const listener = vi.fn();
         marketPriceStore.onChange(listener);

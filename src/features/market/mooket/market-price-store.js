@@ -256,11 +256,16 @@ class MarketPriceStore {
         if (!itemHrid || !books.orderBooks) return;
 
         const at = Date.now();
-        const levels = Array.isArray(books.orderBooks) ? books.orderBooks : Object.values(books.orderBooks);
+        // An object keyed by level ({ "0": {...}, "5": {...} }) is read by its keys: its values' positions are
+        // not levels, and filed the +5 book under +1
+        const levels = Array.isArray(books.orderBooks)
+            ? books.orderBooks.map((book, enhancementLevel) => [book, enhancementLevel])
+            : Object.entries(books.orderBooks).map(([level, book]) => [book, Number(level)]);
         const changed = [];
         let depthChanged = false;
 
-        levels.forEach((book, enhancementLevel) => {
+        levels.forEach(([book, enhancementLevel]) => {
+            if (!Number.isInteger(enhancementLevel) || enhancementLevel < 0) return;
             // A null level is an item that cannot be enhanced that far. The
             // original crashed on these until it learned to skip them.
             if (!book) return;

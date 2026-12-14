@@ -552,6 +552,25 @@ describe('a character switch landing mid-merge', () => {
     });
 });
 
+describe('a switch landing mid-read of the historical entries', () => {
+    test('the departing character’s entries are not handed to the caller', async () => {
+        await lootLogHistory.mergeAndSave([entry(1, '2026-08-01T13:20:00Z')]);
+        lootLogHistory._store.forget();
+
+        const originalLoad = lootLogHistory._load.bind(lootLogHistory);
+        vi.spyOn(lootLogHistory, '_load').mockImplementation(async (charId) => {
+            const result = await originalLoad(charId);
+            character.id = 'char-2';
+            return result;
+        });
+
+        const read = await lootLogHistory.getHistoricalEntries(new Set());
+        lootLogHistory._load.mockRestore();
+
+        expect(read).toEqual([]);
+    });
+});
+
 describe('a delete racing a merge', () => {
     test('a delete queued while a merge is mid-flight is not undone by the merge finishing after it', async () => {
         // Two entries already on record.

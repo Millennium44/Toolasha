@@ -167,6 +167,15 @@ export function splitBuySellVolume(rows) {
             if (v <= 0) continue;
             const p = row.p;
 
+            // A row with no price (the volume-only rows a merged feed adds for an hour mooket I has no row
+            // in carry p = -1) says nothing about which side crossed: -1 sat below every bid and sent the whole
+            // hour's volume to "sold". Halved, like the case with no spread to place it in
+            if (!(p > 0)) {
+                buyVolume += v * 0.5;
+                sellVolume += v * 0.5;
+                continue;
+            }
+
             if ((curAsk > 0 && p >= curAsk) || (lastAsk > 0 && p >= lastAsk)) {
                 buyVolume += v;
                 continue;

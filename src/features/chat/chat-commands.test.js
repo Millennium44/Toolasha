@@ -387,6 +387,28 @@ describe('/shrines', () => {
         expect(echoed()).toContain('Toollennium /shrines');
     });
 
+    test('an Enter that confirms an IME composition runs nothing and leaves the box alone', () => {
+        buildChatHistory();
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        input.value = '/wiki 苹果';
+        const composing = {
+            key: 'Enter',
+            isComposing: true,
+            target: input,
+            preventDefault: vi.fn(),
+            stopPropagation: vi.fn(),
+        };
+        const legacy = { key: 'Enter', keyCode: 229, target: input, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+
+        cmd.handleKeydown(composing);
+        cmd.handleKeydown(legacy);
+
+        expect(composing.preventDefault).not.toHaveBeenCalled();
+        expect(legacy.preventDefault).not.toHaveBeenCalled();
+        expect(input.value).toBe('/wiki 苹果');
+    });
+
     test('the same report is available on the page global for the console', () => {
         game.characterGuildBuffMap = { '/guild_buffs/force_combat': { level: 2 } };
         window.Toolasha = { debug: { storage: () => 'kept' } };

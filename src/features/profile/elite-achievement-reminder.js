@@ -40,6 +40,18 @@ export function isEliteTierIncomplete(characterAchievements, achievementDetailMa
     return completedHrids.size < total;
 }
 
+/**
+ * The player the open profile modal shows, from its header's name element (`data-name` when the game
+ * sets it).
+ * @returns {string|null} null when no profile modal is open or its name cannot be read
+ */
+function displayedProfileName() {
+    const header = document.querySelector('[class*="SharableProfile_header"]');
+    const nameEl = header?.querySelector('[class*="CharacterName_name"]');
+    const name = (nameEl?.getAttribute('data-name') || nameEl?.textContent || '').trim();
+    return name || null;
+}
+
 class EliteAchievementReminder {
     constructor() {
         this.isActive = false;
@@ -47,6 +59,8 @@ class EliteAchievementReminder {
         this.profileSharedHandler = null;
         this.currentIcon = null;
         this.currentIconCleanup = null;
+        /** @type {string|null} The player whose reminder the drawn icon whispers */
+        this.currentIconOwner = null;
         this.profileRequestId = 0;
     }
 
@@ -90,21 +104,31 @@ class EliteAchievementReminder {
         try {
             if (!config.getSetting('eliteAchievementReminder')) return;
 
+            const playerName = profileData?.profile?.sharableCharacter?.name;
+            // Other features fetch profiles in the background (guild roster, party finder, guild skills) while a
+            // different player's profile is open. Such a payload must neither clear the open player's icon nor
+            // draw its own player's whisper icon on the open player's header: the name on screen decides.
+            const shown = playerName ? displayedProfileName() : null;
+            const otherPlayerOpen = Boolean(shown) && shown !== playerName;
+
             // A profile can be re-shared into the same open modal (switching between
             // players without the modal closing in between). The cleanup observer only
             // fires on full modal removal, so without this the previous player's icon
             // — and its click handler bound to their name — would survive next to the
             // new player's name whenever this handler returns early below.
-            this.clearIcon();
+            // A background payload keeps the icon only while it still belongs to the player on screen: a
+            // later payload may have cancelled the handler that was moving it to a newly shown player.
+            if (!otherPlayerOpen || this.currentIconOwner !== shown) this.clearIcon();
 
             const clientData = dataManager.getInitClientData();
             const characterAchievements = profileData?.profile?.characterAchievements;
-            if (!isEliteTierIncomplete(characterAchievements, clientData?.achievementDetailMap)) return;
-
-            const playerName = profileData?.profile?.sharableCharacter?.name;
+            const incomplete = isEliteTierIncomplete(characterAchievements, clientData?.achievementDetailMap);
             if (!playerName) return;
+            // Nothing to draw, and the open modal already shows this player (or none): done. When another
+            // player is open this may be the first half of a switch to this one, so wait to see it shown
+            if (!incomplete && !otherPlayerOpen) return;
 
-            const profilePanel = await this.waitForProfilePanel(requestId);
+            const profilePanel = await this.waitForProfilePanel(requestId, playerName);
             if (
                 !profilePanel ||
                 requestId !== this.profileRequestId ||
@@ -112,6 +136,9 @@ class EliteAchievementReminder {
             ) {
                 return;
             }
+            // The modal moved to this player: whatever icon the previous one left is no longer theirs
+            this.clearIcon();
+            if (!incomplete) return;
 
             // Prefix-matched: the game ships these class names with a CSS-module
             // hash suffix that changes on every rebuild. The profile modal is
@@ -139,13 +166,15 @@ class EliteAchievementReminder {
     /**
      * Wait for the profile panel to appear in the DOM
      * @param {number} requestId - Shared profile request that owns the wait
+     * @param {string|null} [playerName] - The payload's player; a panel showing someone else is not taken
      * @returns {Promise<Element|null>} Profile panel element or null if timeout
      */
-    async waitForProfilePanel(requestId = this.profileRequestId) {
+    async waitForProfilePanel(requestId = this.profileRequestId, playerName = null) {
         for (let i = 0; i < 20; i++) {
             if (requestId !== this.profileRequestId || !config.getSetting('eliteAchievementReminder')) return null;
             const panel = document.querySelector(GAME.SHARABLE_PROFILE_OVERVIEW);
-            if (panel) return panel;
+            const shown = playerName ? displayedProfileName() : null;
+            if (panel && (!shown || shown === playerName)) return panel;
             await new Promise((resolve) => setTimeout(resolve, 100));
         }
         return null;
@@ -159,6 +188,7 @@ class EliteAchievementReminder {
             this.currentIconCleanup();
             this.currentIconCleanup = null;
         }
+        this.currentIconOwner = null;
         if (this.currentIcon) {
             this.currentIcon.remove();
             this.currentIcon = null;
@@ -190,6 +220,7 @@ class EliteAchievementReminder {
 
         nameContainer.appendChild(icon);
         this.currentIcon = icon;
+        this.currentIconOwner = playerName;
 
         this.setupCleanupObserver(icon, modalContainer);
     }

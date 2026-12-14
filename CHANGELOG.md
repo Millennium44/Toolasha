@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Seen loadouts keep the whole party
+
+Guild loadout capture no longer drops teammates seen while it is still loading after a character switch, and ignores late messages from a connection the game has replaced.
+
+### Market volume split counts quiet hours fairly
+
+With merged market history, an hour that has volume but no price no longer counts all of its volume as sold in the 1d/3d/5d Bought/Sold rows; it is split evenly like an hour with no spread.
+
+### Loot log keeps characters apart
+
+The loot log history and pivot panel no longer show the previous character's loot when you switch characters while they load, and a row with no elapsed time shows "—/hr" for XP instead of a rate of 0.
+
+### Pop-out chat never posts to the wrong channel
+
+A line sent from the pop-out chat goes to its own channel's tab, found by channel rather than by its English name, and is not sent at all when that tab is missing, instead of landing in whichever channel was open.
+
+### Chat commands wait for IME input
+
+The Enter that accepts Chinese, Japanese or Korean input no longer runs /item, /wiki or /market on the half-typed text.
+
+### Elite reminder stays on the open profile
+
+A profile the game fetched in the background (guild roster, party finder) no longer clears the whisper icon on the profile you have open or draws another player's reminder on it.
+
 ### Account totals split by game mode
 
 The Account panel and its overlay tile total net worth separately for Standard and Iron Cow characters instead of adding them together; a character whose mode is not known yet is listed apart until you play it.

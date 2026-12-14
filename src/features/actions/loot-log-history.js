@@ -484,7 +484,11 @@ class LootLogHistory {
      * @returns {Promise<Array>}
      */
     async getHistoricalEntries(currentIds) {
-        const all = await this._load();
+        // Whose log is read is fixed before the await: a switch landing in the read must not hand the departing
+        // character's entries to a caller that then draws or exports them as the arriving character's
+        const charId = this._charId();
+        const all = await this._load(charId);
+        if (this._charId() !== charId) return [];
         return all.filter((e) => !currentIds.has(lootEntryIdentity(e)));
     }
 
