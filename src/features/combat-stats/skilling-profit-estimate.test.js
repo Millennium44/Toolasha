@@ -37,7 +37,8 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../utils/action-context.js', () => ({
     resolveRunningContext: (...args) => game.context(...args),
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     guildMemberSkills: () => null,
     gatheringProfit: () => (game.bridgeUp ? { calculateGatheringProfit: (...args) => game.gather(...args) } : null),

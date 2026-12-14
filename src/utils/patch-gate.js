@@ -5,11 +5,12 @@
  * added the Constellation Temple to the game data. So the rules are on when the host is the test server or
  * when the game data carries the Temple. Read at the point of use, never cached.
  *
- * Main thread only: a sim worker cannot see the host or the data manager and must take the game-data
+ * Read through the bundle bridge, not an import: importing the data manager would copy it into the sim
+ * bundle. Main thread only: a sim worker cannot see the host or the data manager and must take the game-data
  * payload's `dragonPlanetRules` instead (see engine/patch-rules.js), which the adapter fills from here.
  */
 
-import dataManager from '../core/data-manager.js';
+import { dataManager } from './bundle-bridge.js';
 import { isTestServer } from './game-server.js';
 import { hasTalismanData } from './patch-markers.js';
 
@@ -29,7 +30,7 @@ export function hasPatchGameData(clientData) {
  * @returns {boolean}
  */
 export function talismansActive() {
-    return isTestServer() || hasTalismanData(dataManager.getInitClientData?.()?.talismanModifierDetailMap);
+    return isTestServer() || hasTalismanData(dataManager()?.getInitClientData?.()?.talismanModifierDetailMap);
 }
 
 /**
@@ -37,5 +38,5 @@ export function talismansActive() {
  * @returns {boolean} True on the test server or once live data carries the patch
  */
 export function patchRulesActive() {
-    return isTestServer() || hasPatchGameData(dataManager.getInitClientData?.());
+    return isTestServer() || hasPatchGameData(dataManager()?.getInitClientData?.());
 }

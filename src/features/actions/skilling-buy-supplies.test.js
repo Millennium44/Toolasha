@@ -14,7 +14,8 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/dom-observer.js', () => ({
     default: { onClass: vi.fn(() => game.unregister) },
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     consumablesPanel: () => game.panel,
     guildMemberSkills: () => null,
     marketUndercutAlerts: () => null,

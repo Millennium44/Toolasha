@@ -83,7 +83,8 @@ vi.mock('../../utils/action-context.js', () => ({
 vi.mock('../../utils/experience-parser.js', () => ({
     calculateExperienceMultiplier: () => ({ totalMultiplier: 1 }),
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     gatheringProfit: () => mocks.gatheringCalculator,
     productionProfit: () => null,
     marketUndercutAlerts: () => null,

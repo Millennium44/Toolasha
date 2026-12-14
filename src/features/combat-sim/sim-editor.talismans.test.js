@@ -50,7 +50,8 @@ vi.mock('../../utils/character-key.js', () => ({
     readScoped: async (_base, _store, defaultValue = null) => defaultValue,
     writeScoped: async () => {},
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,

@@ -50,7 +50,8 @@ vi.mock('../../api/marketplace.js', () => ({
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getSnapshotInfoForSkill: () => null, onUpdate: () => {}, offUpdate: () => {} },
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     scrollSimulator: () => null,
     loadoutSnapshot: () => null,
     scrollPlannerInstance: () => null,

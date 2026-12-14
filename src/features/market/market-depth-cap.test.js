@@ -10,7 +10,8 @@ vi.mock('../../core/config.js', () => ({ default: { getSetting: vi.fn(() => true
 // shipped a second copy of it in the market bundle)
 /** What the Risk of Ruin panel is currently offering; null means "no run to cost against" */
 const bridge = vi.hoisted(() => ({ context: null }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,

@@ -2,7 +2,10 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ clientData: null, testServer: false }));
 
-vi.mock('../core/data-manager.js', () => ({ default: { getInitClientData: () => mocks.clientData } }));
+vi.mock('./bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    dataManager: () => ({ getInitClientData: () => mocks.clientData }),
+}));
 vi.mock('./game-server.js', () => ({ isTestServer: () => mocks.testServer }));
 
 const { patchRulesActive, hasPatchGameData, talismansActive } = await import('./patch-gate.js');

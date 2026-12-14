@@ -30,7 +30,8 @@ const actions = {
 vi.mock('../../core/data-manager.js', () => ({
     default: { getInitClientData: () => ({ actionDetailMap: actions }), getCurrentCharacterId: () => 'c1' },
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     gatheringProfit: () => null,
     productionProfit: () => ({ calculateProductionProfit: async () => mocks.profit }),
     guildMemberSkills: () => null,

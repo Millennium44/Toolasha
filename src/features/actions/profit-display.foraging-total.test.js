@@ -91,7 +91,8 @@ vi.mock('./production-profit.js', () => ({ calculateProductionProfit: vi.fn() })
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getSnapshotInfoForSkill: () => null },
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,

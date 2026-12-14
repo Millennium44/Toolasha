@@ -25,7 +25,8 @@ vi.mock('./storage.js', () => ({
     },
 }));
 vi.mock('./config.js', () => ({ default: { getSetting: () => true } }));
-vi.mock('../utils/bundle-bridge.js', () => ({
+vi.mock('../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     guildMemberSkills: () => null,
     marketUndercutAlerts: () => null,
     webSocketHook: () => null,

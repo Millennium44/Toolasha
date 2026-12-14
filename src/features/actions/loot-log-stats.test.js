@@ -104,7 +104,8 @@ vi.mock('../../utils/patient-tick.js', () => ({
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({
     priceMaterial: (...args) => ({ price: enhancing.material(...args), partial: enhancing.materialPartial }),
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,

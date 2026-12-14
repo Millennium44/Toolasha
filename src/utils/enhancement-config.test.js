@@ -39,7 +39,8 @@ vi.mock('../core/config.js', () => ({
 }));
 
 // settings-schema pulls these in for unrelated settings groups; neither matters here
-vi.mock('./bundle-bridge.js', () => ({
+vi.mock('./bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
