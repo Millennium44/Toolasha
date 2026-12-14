@@ -467,12 +467,29 @@ describe('Buy Now fill line', () => {
         expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
     });
 
-    test('quantity beyond what is available at the price: the unfilled units come back whole', () => {
+    test('quantity beyond what is available at the price: the rest stays as a buy order, not a refund', () => {
         deliverBook();
         const modal = openBuyNow({ quantity: '10' });
-        // 7 available at or below 1100: 3000 + 4400 = 7400; price x qty = 11000
-        expect(fill(modal).textContent).toBe('Avg 1,057.14 \u00b7 3,600 back');
-        expect(fill(modal).title).toContain('3 not available at this price');
+        // 7 fill at or below 1100: 3000 + 4400 = 7400; refund is 7 x 1100 - 7400 = 300
+        expect(fill(modal).textContent).toBe('Avg 1,057.14 \u00b7 300 back \u00b7 3 stay as a buy order at 1,100');
+        expect(fill(modal).title).toContain('3 @ 1,000, 4 @ 1,100; total 7,400');
+    });
+
+    test('the price is read from the priceDisplay div inside priceInputs', () => {
+        deliverBook(
+            [
+                { quantity: 35, price: 28 },
+                { quantity: 1, price: 40 },
+            ],
+            []
+        );
+        document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">Buy Now</div>
+            <div class="MarketplacePanel_priceInputs__x"><div class="MarketplacePanel_input__x"><div class="MarketplacePanel_priceDisplay__x">30</div></div></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="37" /></div></div>`;
+        const modal = document.querySelector('.modal');
+        instantOrderGap.handleModal(modal);
+        instantOrderGap.refresh(modal);
+        expect(fill(modal).textContent).toBe('Avg 28 \u00b7 70 back \u00b7 2 stay as a buy order at 30');
     });
 
     test('no asks in range says none fill now', () => {

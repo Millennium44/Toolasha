@@ -163,25 +163,21 @@ function coinText(value) {
  * The New Buy Listing fill line: short text on screen, the breakdown in the hover.
  * @param {ReturnType<typeof walkAsks>} walk
  * @param {number} limit - The buy order's price
- * @param {'listing'|'buy'} [kind='listing'] - Buy Now pays at most price x quantity and hands back the rest, so
- *     its refund is measured against that (units no ask takes come back whole); a listing keeps them waiting
- * @param {number} [quantity] - Units typed in the dialog
  * @returns {{text: string, title: string}}
  */
-export function fillText(walk, limit, kind = 'listing', quantity = walk.filled) {
+export function fillText(walk, limit) {
     if (walk.filled <= 0) return { text: 'None fill now', title: '' };
     let text = `Avg ${coinText(walk.cost / walk.filled)}`;
-    const refund = kind === 'buy' ? quantity * limit - walk.cost : walk.refund;
-    if (refund > 0) text += ` \u00b7 ${coinText(refund)} back`;
+    if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+    // Units no ask takes stay as an open buy order at the limit, paid for up front (measured live)
+    if (walk.rest > 0) text += ` \u00b7 ${formatWithSeparator(walk.rest)} stay as a buy order at ${coinText(limit)}`;
     const shown = walk.levels
         .slice(0, MAX_LEVELS_SHOWN)
         .map((l) => `${formatWithSeparator(l.quantity)} @ ${coinText(l.price)}`);
     const hidden = walk.levels.length - shown.length;
     if (hidden > 0) shown.push(`+${hidden} more price${hidden === 1 ? '' : 's'}`);
     let title = `${shown.join(', ')}; total ${coinText(walk.cost)}`;
-    if (walk.rest > 0 && kind === 'buy') {
-        title += `; ${formatWithSeparator(walk.rest)} not available at this price`;
-    } else if (walk.rest > 0) {
+    if (walk.rest > 0) {
         title += walk.askAbove
             ? `; ${formatWithSeparator(walk.rest)} more wait as a buy order at ${coinText(limit)}`
             : `; ${formatWithSeparator(walk.rest)} more past the visible sell offers`;
@@ -413,7 +409,7 @@ class InstantOrderGap {
             if (anchor) anchor.insertAdjacentElement('afterend', el);
             else modal.appendChild(el);
         }
-        const { text, title } = fillText(walkAsks(book.asks, limit, quantity), limit, kind, quantity);
+        const { text, title } = fillText(walkAsks(book.asks, limit, quantity), limit);
         el.textContent = text;
         el.title = title;
     }
