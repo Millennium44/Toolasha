@@ -601,6 +601,42 @@ describe('reading it all back out of storage', () => {
     });
 });
 
+describe('a forced read after a change to what is stored', () => {
+    test('is not answered by a read that started before the change', async () => {
+        db.stores.networthHistory = { networth_a: [{ t: 1, total: 5 }] };
+        let release;
+        db.gate = new Promise((resolve) => {
+            release = resolve;
+        });
+
+        // A read is under way and has already listed the keys when something is written (a character shown again)
+        const early = refreshAccount(0);
+        await Promise.resolve();
+        db.stores.networthHistory.networth_b = [{ t: 2, total: 9 }];
+        const forced = refreshAccount(0);
+        db.gate = null;
+        release();
+        await early;
+        const account = await forced;
+
+        expect(account.characters.map((row) => row.id)).toContain('b');
+    });
+
+    test('an ordinary refresh still shares the read in flight', async () => {
+        db.stores.networthHistory = { networth_a: [{ t: 1, total: 5 }] };
+        let release;
+        db.gate = new Promise((resolve) => {
+            release = resolve;
+        });
+
+        const first = refreshAccount();
+        const second = refreshAccount();
+        release();
+
+        expect(await first).toBe(await second);
+    });
+});
+
 /**
  * What happens when the database will not answer.
  *

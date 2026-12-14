@@ -545,7 +545,13 @@ export function cachedAccount() {
  */
 export async function refreshAccount(ttlMs = CACHE_TTL_MS) {
     if (cached && Date.now() - cached.at < ttlMs) return cached;
-    if (inFlight) return inFlight;
+    if (inFlight) {
+        if (!(ttlMs <= 0)) return inFlight;
+        // A forced read follows a change to what is stored (a hide, a Show): a read already under way may have
+        // listed the keys before it, and its answer would be installed as the fresh one. Let it finish, then read again
+        await inFlight;
+        if (inFlight) return inFlight;
+    }
 
     // A clear during the read (a character switch) must not let this run's
     // result reinstall itself — its currentId belongs to the departed
