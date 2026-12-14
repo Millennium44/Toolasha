@@ -6087,3 +6087,176 @@ describe('a solo death on the last wave', () => {
         expect(tracker.isFinalWaveCleared()).toBe(true);
     });
 });
+
+describe('party chat stamps on a device whose clock is wrong', () => {
+    const MINUTE = 60_000;
+    const ROSTER = 'Key counts: [Alice - 11] [Marketcow - 40]';
+    let clock;
+
+    /** Put the device `aheadMs` ahead of the server (negative: behind), as the wave updates teach it. */
+    function deviceAhead(aheadMs) {
+        clock.resetServerClock();
+        clock.noteServerStamp(Date.now() - aheadMs, Date.now());
+    }
+
+    beforeEach(async () => {
+        clock = await import('../../core/server-clock.js');
+        game.actions = [{ id: 7, actionHrid: DEN, difficultyTier: 0, ordinal: 0, isDone: false }];
+    });
+
+    afterEach(() => {
+        clock.resetServerClock();
+    });
+
+    test('ten minutes fast: a completion key count still opens the next run of the action', async () => {
+        // Device 10:15, server 10:05
+        vi.setSystemTime(Date.parse('2026-08-04T10:15:00.000Z'));
+        deviceAhead(10 * MINUTE);
+        beTracking({
+            startTime: Date.parse('2026-08-04T10:10:00.000Z'),
+            currentWave: 10,
+            wavesCompleted: 10,
+            keyCountsMap: { Alice: 12, Marketcow: 41 },
+            anchoredAt: '2026-08-04T10:00:00.000Z',
+            partyNames: ['Alice', 'Marketcow'],
+        });
+
+        tracker.onChatMessage(keyCountsData('2026-08-04T10:04:59.000Z', ROSTER));
+        await flush();
+        expect(game.savedRuns).toHaveLength(1);
+
+        vi.setSystemTime(Date.parse('2026-08-04T10:15:02.000Z'));
+        await tracker.onNewBattle({
+            wave: 1,
+            battleId: 43,
+            players: [{ character: { name: 'Alice' } }, { character: { name: 'Marketcow' } }],
+        });
+        await flush();
+
+        expect(tracker.firstKeyCountTimestamp).toBe(Date.parse('2026-08-04T10:04:59.000Z'));
+    });
+
+    test('ten minutes fast: a run with no opening count is banked at its real length', async () => {
+        // Started 10:00 server time (10:10 here); the completion count is stamped 10:04:32 by the server
+        vi.setSystemTime(Date.parse('2026-08-04T10:14:32.000Z'));
+        deviceAhead(10 * MINUTE);
+        beTracking({
+            startTime: Date.parse('2026-08-04T10:10:00.000Z'),
+            currentWave: 10,
+            wavesCompleted: 10,
+            partyNames: ['Alice', 'Marketcow'],
+        });
+
+        tracker.onChatMessage(keyCountsData('2026-08-04T10:04:32.000Z', ROSTER));
+        await flush();
+
+        expect(game.savedRuns).toHaveLength(1);
+        expect(game.savedRuns[0].run).toMatchObject({
+            duration: 272_000,
+            validated: true,
+            timestamp: '2026-08-04T10:00:00.000Z',
+        });
+    });
+
+    test('ten minutes slow: that run is not banked ten minutes long', async () => {
+        vi.setSystemTime(Date.parse('2026-08-04T09:54:32.000Z'));
+        deviceAhead(-10 * MINUTE);
+        beTracking({
+            startTime: Date.parse('2026-08-04T09:50:00.000Z'),
+            currentWave: 10,
+            wavesCompleted: 10,
+            partyNames: ['Alice', 'Marketcow'],
+        });
+
+        tracker.onChatMessage(keyCountsData('2026-08-04T10:04:32.000Z', ROSTER));
+        await flush();
+
+        expect(game.savedRuns).toHaveLength(1);
+        expect(game.savedRuns[0].run.duration).toBe(272_000);
+    });
+
+    test('four hours fast: a run minutes old is not dropped as older than any run', async () => {
+        vi.setSystemTime(Date.parse('2026-08-04T14:03:00.000Z'));
+        deviceAhead(240 * MINUTE);
+        beTracking({
+            startTime: Date.parse('2026-08-04T14:00:00.000Z'),
+            currentWave: 3,
+            wavesCompleted: 2,
+            keyCountsMap: { Alice: 12, Marketcow: 41 },
+            anchoredAt: '2026-08-04T10:00:00.000Z',
+            partyNames: ['Alice', 'Marketcow'],
+        });
+
+        await tracker.onNewBattle({
+            wave: 4,
+            battleId: 42,
+            players: [{ character: { name: 'Alice' } }, { character: { name: 'Marketcow' } }],
+        });
+        await flush();
+
+        expect(tracker.currentRun.joinedMidRun).not.toBe(true);
+        expect(tracker.currentRun.currentWave).toBe(4);
+        expect(tracker.firstKeyCountTimestamp).toBe(Date.parse('2026-08-04T10:00:00.000Z'));
+    });
+
+    test('four hours fast: a saved record of that run is still restored after a reload', () => {
+        vi.setSystemTime(Date.parse('2026-08-04T14:03:00.000Z'));
+        deviceAhead(240 * MINUTE);
+
+        expect(
+            tracker.canRestoreRecord(
+                {
+                    battleId: 42,
+                    startTime: Date.parse('2026-08-04T14:00:00.000Z'),
+                    firstKeyCountTimestamp: Date.parse('2026-08-04T10:00:00.000Z'),
+                    currentWave: 3,
+                    lastUpdateTime: Date.now() - 20_000,
+                },
+                42
+            )
+        ).toBe(true);
+    });
+
+    test.each([
+        ['fast', 10],
+        ['slow', -10],
+    ])('ten minutes %s: Elapsed from the chat anchor is the run’s real age', (_label, minutes) => {
+        // Three minutes after the server stamped the opening count
+        vi.setSystemTime(Date.parse('2026-08-04T10:03:00.000Z') + minutes * MINUTE);
+        deviceAhead(minutes * MINUTE);
+        beTracking({
+            startTime: Date.parse('2026-08-04T10:00:01.000Z') + minutes * MINUTE,
+            keyCountsMap: { Alice: 12, Marketcow: 41 },
+            anchoredAt: '2026-08-04T10:00:00.000Z',
+            partyNames: ['Alice', 'Marketcow'],
+        });
+
+        const run = tracker.getCurrentRun();
+        expect(run.elapsedFromPartyChat).toBe(true);
+        expect(run.totalElapsed).toBe(3 * MINUTE);
+    });
+
+    test.each([
+        ['fast', 60],
+        ['slow', -60],
+    ])('an hour %s: a key count three minutes old is still fresh, and one from yesterday is not', (_l, minutes) => {
+        vi.setSystemTime(Date.parse('2026-08-04T10:03:00.000Z') + minutes * MINUTE);
+        deviceAhead(minutes * MINUTE);
+
+        expect(tracker.isFreshChatAnchor(Date.parse('2026-08-04T10:00:00.000Z'))).toBe(true);
+        expect(tracker.isFreshChatAnchor(Date.parse('2026-08-03T10:00:00.000Z'))).toBe(false);
+    });
+
+    test('a device within a minute of the server is left on its own clock', () => {
+        vi.setSystemTime(Date.parse('2026-08-04T10:03:20.000Z'));
+        deviceAhead(20_000);
+        beTracking({
+            startTime: Date.parse('2026-08-04T10:00:21.000Z'),
+            keyCountsMap: { Alice: 12 },
+            anchoredAt: '2026-08-04T10:00:00.000Z',
+            partyNames: ['Alice', 'Marketcow'],
+        });
+
+        expect(tracker.getCurrentRun().totalElapsed).toBe(200_000);
+    });
+});
