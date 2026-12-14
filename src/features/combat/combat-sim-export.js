@@ -714,7 +714,11 @@ export function constructPartyPlayer(profile, clientObj, battleObj) {
     // When abilityDetailMap is available (game page), use isSpecialAbility for precise detection.
     // On Shykai (cross-domain, no clientObj), fall back to the convention that equippedAbilities[0]
     // is the special/aura ability when 4 or more abilities are present.
-    const equippedAbilities = profile.profile?.equippedAbilities || [];
+    // The sim casts in slot order, so rows are put in `slotNumber` order as the in-house sim adapter and the View
+    // Loadout path do. Every row here is equipped, so any number is a slot (0 included); the sort is stable and a
+    // row with no slot number keeps its place after the slotted ones.
+    const slotOf = (row) => (Number.isFinite(row?.slotNumber) ? row.slotNumber : Number.MAX_SAFE_INTEGER);
+    const equippedAbilities = [...(profile.profile?.equippedAbilities || [])].sort((a, b) => slotOf(a) - slotOf(b));
     const hasProfileDetailMap = !!clientObj?.abilityDetailMap;
     let profileNormalIndex = 1;
 
