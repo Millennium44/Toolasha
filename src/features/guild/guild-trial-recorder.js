@@ -62,6 +62,7 @@ import { loadTrialRecord } from './guild-trials-store.js';
 import {
     recordFinishedTrial,
     sameTrialCycle,
+    scheduledCycle,
     signupParticipation,
     TRIAL_CYCLE_SPAN_MS,
     trialCycleAnchor,
@@ -593,6 +594,9 @@ class GuildTrialRecorder {
      * the skilling hour, or a session pressed open just after its fight ended, keeps its fight. Live runs one
      * cycle a week, where the week check already answers.
      *
+     * Where the game stated the fight's start (`fightStartMs`), the fight is refused only when it began before the
+     * start of the cycle the session opened in (`scheduledCycle`); the client-time rule below is the fallback.
+     *
      * A session that already knows its cycle (`cycleAt`, seeded across a reload from the session the reload cut
      * off) keeps a fight of that same cycle however late it restarted: that fight is the one it was watching.
      * A stale fight never sets `cycleAt` itself, since {@link _foldContext} is gated on this check.
@@ -603,8 +607,15 @@ class GuildTrialRecorder {
      */
     _fromEarlierCycle(breakdown, session) {
         if (!isTestServer()) return false;
+        if (!Number.isFinite(session?.startedAt)) return false;
+        // The game's own fight start decides where it has one: this client's "last seen" time says only when the
+        // tab last looked, so a session opened hours after today's fight (reload, tab closed) read it as stale
+        const gameStart = breakdown?.fightStartMs;
+        if (Number.isFinite(gameStart) && gameStart > 0) {
+            return gameStart < scheduledCycle(session.startedAt, true).from;
+        }
         const seen = this._fightSeenAt(breakdown);
-        if (seen === undefined || !Number.isFinite(session?.startedAt)) return false;
+        if (seen === undefined) return false;
         if (seen >= session.startedAt - TRIAL_CYCLE_SPAN_MS) return false;
         const anchor = trialCycleAnchor(breakdown);
         return !(

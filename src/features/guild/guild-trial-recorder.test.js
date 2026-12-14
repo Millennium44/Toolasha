@@ -924,6 +924,46 @@ describe('a trial that has already ended', () => {
         expect(sessionContribution(game.accrued[0].session, game.accrued[0])).toBeNull();
     });
 
+    test('on the test server, today’s fight is folded by the game’s start time when Record opens 2 h after it', () => {
+        game.testServer = true;
+        // Combat hour 22:00 UTC; the fight ended 23:00 and the session opens at 01:30, after a reload with no cycleAt
+        const fightStart = Date.UTC(2026, 11, 8, 22, 0, 17);
+        const ended = fightStart + 3_600_000;
+        vi.setSystemTime(ended + 2.5 * 3_600_000);
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: ended,
+            spectator: { lastAt: ended },
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+            fightStartMs: fightStart,
+            fightSeenAt: fightStart,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: 'badger', roster: ['Tib', 'Moo'], participants: 2 });
+    });
+
+    test('on the test server, yesterday’s fight by the game’s start time is still refused', () => {
+        game.testServer = true;
+        const fightStart = Date.UTC(2026, 11, 7, 22, 0, 17);
+        const ended = fightStart + 3_600_000;
+        vi.setSystemTime(Date.UTC(2026, 11, 8, 21, 30));
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: ended,
+            spectator: { lastAt: ended },
+            roster: { 0: 'Tib' },
+            participants: 1,
+            fightStartMs: fightStart,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: null, roster: [], participants: null });
+    });
+
     test('on the test server, a fight that ended just before Record was pressed is still the session’s own', () => {
         game.testServer = true;
         const justNow = now - 20 * 60_000;
