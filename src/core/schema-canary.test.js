@@ -221,6 +221,20 @@ describe('dungeon wave counts', () => {
         expect(failures).toHaveLength(1);
         expect(failures[0].name).toContain('no longer an action');
     });
+
+    test('a test-server-only dungeon missing from the game is not a failure', () => {
+        const actions = healthyClientData().actionDetailMap;
+        delete actions['/actions/combat/constellation_temple'];
+        expect(checkClientDataShape(healthyClientData({ actionDetailMap: actions }))).toEqual([]);
+    });
+
+    test('a test-server-only dungeon is still checked when the game has it', () => {
+        const actions = healthyClientData().actionDetailMap;
+        actions['/actions/combat/constellation_temple'].combatZoneInfo.dungeonInfo.maxWaves = 49;
+        const failures = checkClientDataShape(healthyClientData({ actionDetailMap: actions }));
+        expect(failures).toHaveLength(1);
+        expect(failures[0].name).toContain('50');
+    });
 });
 
 describe('runSchemaCanary', () => {

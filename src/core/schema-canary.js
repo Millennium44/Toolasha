@@ -105,6 +105,12 @@ export const DUNGEON_WAVE_FALLBACKS = {
 };
 
 /**
+ * Dungeons that so far exist only on the test server. Their fallback is checked when the game has them, and
+ * their absence is not a failure: the live server does not carry them until the patch ships there.
+ */
+export const PREVIEW_DUNGEONS = new Set(['/actions/combat/constellation_temple']);
+
+/**
  * Is this a populated map or table?
  * @param {*} value - Candidate
  * @returns {boolean} True when it holds at least one entry
@@ -197,6 +203,7 @@ export function checkClientDataShape(clientData) {
         for (const [hrid, fallbackWaves] of Object.entries(DUNGEON_WAVE_FALLBACKS)) {
             const action = actions[hrid];
             if (!action) {
+                if (PREVIEW_DUNGEONS.has(hrid)) continue;
                 failures.push(failure(`schema:dungeon:${hrid}`, `${hrid} is no longer an action`));
                 continue;
             }

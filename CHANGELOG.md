@@ -21,6 +21,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The gear warning stays quiet only during a labyrinth room fight, the weekly rank arrow hides across a reset, reroll targets survive a character switch, and once you use the page a data-change reload waits for your click.
 - Turning Remaining XP off keeps the XP rate, the production board reprices on a valuation change, and shop Max-buy no longer counts an unreadable cost as free.
 
+### No false startup warning for the Constellation Temple
+
+On the live server, the health report no longer lists the dungeon tracker's check as failed because the Constellation Temple is missing: that dungeon exists only on the test server so far, and it is still checked once the game has it.
+
 ### Audit round 60: goal planner, Combat Sim export, translated client
 
 - The goal planner no longer shows profit for a craft whose output has no market price, and no longer sells, decomposes or coinifies items a goal is counting on holding.
