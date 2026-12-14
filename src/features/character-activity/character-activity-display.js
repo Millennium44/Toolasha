@@ -84,8 +84,9 @@ export function resolveDisplayProjection(stored, freshLastOfflineTime) {
         // freshLastOfflineTime) and that expires before the projected cap can make the honoured
         // hours uncertain. A pass that had already expired before the interval began was never
         // active during it and cannot make a trustworthy cap ambiguous. Fail closed rather than
-        // assert a deadline that assumes the full cap held.
-        return terminalCause === 'infinite'
+        // assert a deadline that assumes the full cap held. A finite chain is only safe while it
+        // ends before the pass does: past that point its end also assumes the full cap held.
+        return terminalCause === 'infinite' || terminalAt === null || terminalAt > mooPassExpireTime
             ? { segments, terminalCause: 'unknown', terminalAt: null }
             : { segments, terminalCause, terminalAt };
     }

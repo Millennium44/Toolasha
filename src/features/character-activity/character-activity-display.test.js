@@ -171,6 +171,20 @@ describe('offline cap overlay', () => {
         expect(resolved.terminalAt).toBeNull();
     });
 
+    test('a finite queue that outlasts a MooPass expiring inside the offline window fails closed', () => {
+        const offline = { hourCap: 24, mooPassExpireTime: NOW + 2 * HOUR };
+
+        expect(resolveDisplayProjection(record({ endsInMs: 20 * HOUR, offline }), NOW)).toMatchObject({
+            terminalCause: 'unknown',
+            terminalAt: null,
+        });
+        // Ending before the pass does, the queue's own deadline needs no cap at all
+        expect(resolveDisplayProjection(record({ endsInMs: HOUR, offline }), NOW)).toMatchObject({
+            terminalCause: 'queue',
+            terminalAt: NOW + HOUR,
+        });
+    });
+
     test('a MooPass that expired before the offline window began leaves the cap trusted (TLA-025B)', () => {
         const wentOffline = NOW;
         const resolved = resolveDisplayProjection(
