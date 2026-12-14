@@ -3241,6 +3241,7 @@ class Storage {
      * @param {Record<string, *>} entries - Map of key → value to write
      * @param {{bypassRestoreLatch?: boolean, folds?: Record<string, Function>}} [options] - Restore/bookkeeping
      *   write exemption, and the keys whose value is folded into the stored copy (see `set`)
+     * @param {{offline?: boolean}} [options.attempt] - Set `offline: true` when no connection let it try at all
      * @returns {Promise<Array<string>>} The keys that were written
      * @private
      */
@@ -3250,6 +3251,8 @@ class Storage {
         // silent no-op that still reported "restored".
         if (!this.db && !(await this._awaitConnection())) {
             console.warn(`[Storage] Database not available, cannot bulk write to store: ${storeName}`);
+            // Not a refusal of the values: `flushAll` must not spend their give-up budget on it
+            if (options.attempt) options.attempt.offline = true;
             return [];
         }
 
@@ -3480,13 +3483,21 @@ class Storage {
                     // different: the store answered, one key was poison, and
                     // isolating it is exactly right.
                     const timeoutsBefore = this._writeTimeouts;
+                    // Whether a transaction could be opened at all. `MAX_FLUSH_ATTEMPTS` is for a value the store
+                    // refuses; with no connection nothing was refused, and every tab hide, unload and character
+                    // switch flushes, so three of them in one outage dropped every queued value.
+                    const bulkAttempt = {};
                     try {
-                        writtenKeys = new Set(await this._putAllWritten(storeName, entries, { folds, listeners }));
+                        writtenKeys = new Set(
+                            await this._putAllWritten(storeName, entries, { folds, listeners, attempt: bulkAttempt })
+                        );
                     } catch (error) {
                         console.error(`[Storage] Flush of store ${storeName} failed:`, error);
                         writtenKeys = new Set();
                     }
                     const wedged = this._writeTimeouts > timeoutsBefore;
+                    /** Keys whose last try found no connection, and so were not tried */
+                    const untried = new Set(bulkAttempt.offline ? items.map((item) => item.key) : []);
 
                     // One key the store refuses — an un-cloneable value, or the key whose
                     // size tipped the quota — aborts the whole transaction and takes every
@@ -3518,21 +3529,24 @@ class Storage {
                     const stragglers = items.filter(
                         (item) => !writtenKeys.has(item.key) && this.pendingWrites.get(item.timerKey) === item.pending
                     );
-                    if (!wedged && stragglers.length > 0) {
+                    if (!wedged && !bulkAttempt.offline && stragglers.length > 0) {
+                        const attempts = stragglers.map(() => ({}));
                         const retried = await Promise.all(
-                            stragglers.map((item) =>
+                            stragglers.map((item, i) =>
                                 this._putAllWritten(
                                     storeName,
                                     { [item.key]: item.pending.value },
                                     {
                                         folds: item.pending.fold ? { [item.key]: item.pending.fold } : null,
                                         listeners,
+                                        attempt: attempts[i],
                                     }
                                 )
                             )
                         );
                         stragglers.forEach((item, i) => {
                             if (retried[i].length > 0) writtenKeys.add(item.key);
+                            else if (attempts[i].offline) untried.add(item.key);
                         });
                     }
 
@@ -3548,7 +3562,7 @@ class Storage {
                                 this._writeGeneration.delete(timerKey);
                             }
                             this._flushFailures.delete(timerKey);
-                        } else if (!success && countFailures) {
+                        } else if (!success && countFailures && !untried.has(key)) {
                             const failures = (this._flushFailures.get(timerKey) || 0) + 1;
                             if (failures >= MAX_FLUSH_ATTEMPTS) {
                                 console.warn(
