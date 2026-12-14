@@ -1360,3 +1360,38 @@ describe('RiskOfRuinUI enhancement details with a worn Conservation talisman', (
         expect(html).toContain('the protection is kept');
     });
 });
+
+describe('chest details with unpriced drops', () => {
+    const details = (dropBreakdown) =>
+        riskOfRuinUI._chestDetailsHTML(
+            {
+                costBreakdown: { entryKey: null, chestKey: null, total: 1000 },
+                dropBreakdown,
+                minimumGuaranteedPayout: 0,
+            },
+            1_000_000,
+            1000,
+            1000
+        );
+    const priced = { itemName: 'Coin', dropRate: 1, avgCount: 5, priceEach: 1, expectedValue: 5, hasPriceData: true };
+
+    test('says an unpriced drop is counted as 0 gold and the total is priced drops only', () => {
+        const html = details([
+            priced,
+            { itemName: 'Jade', dropRate: 0.1, avgCount: 1, priceEach: 0, expectedValue: 0, hasPriceData: false },
+        ]);
+        expect(html).toContain('1 drop has no market price and is counted as 0 gold');
+        expect(html).toContain('Total EV per open (priced drops only)');
+    });
+
+    test('counts an unpriceable drop inside a nested container too', () => {
+        const html = details([{ ...priced, missingCount: 2 }]);
+        expect(html).toContain('2 drops have no market price and are counted as 0 gold');
+    });
+
+    test('a fully priced chest carries no note', () => {
+        const html = details([priced]);
+        expect(html).not.toContain('counted as 0 gold');
+        expect(html).not.toContain('priced drops only');
+    });
+});

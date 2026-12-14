@@ -1221,8 +1221,20 @@ class RiskOfRuinUI {
                 `= cost − guaranteed minimum payout = ${fmtGold(costBreakdown.total)} − ${fmtGold(minimumGuaranteedPayout)}</div>`
         );
         rows.push(this._riskFormulaLine(startingBalance, maxSinglePossibleLoss, minActions));
-
         const totalEV = dropBreakdown.reduce((sum, drop) => sum + drop.expectedValue, 0);
+        // The simulation pays an unpriced drop (and an unpriceable one inside a nested container) as 0, so the
+        // ruin figure and the total are a floor on the chest's value, never the whole of it: say so, as the
+        // alchemy table does for its own gap
+        const unpricedCount = dropBreakdown.reduce(
+            (sum, drop) => sum + (drop.hasPriceData ? 0 : 1) + (drop.missingCount || 0),
+            0
+        );
+        const unpricedNote = unpricedCount
+            ? `<div style="color:#c98; margin-top:4px; font-size:11px;">${formatWithSeparator(unpricedCount)} ` +
+              `${unpricedCount === 1 ? 'drop has' : 'drops have'} no market price and ` +
+              `${unpricedCount === 1 ? 'is' : 'are'} counted as 0 gold, so the ruin figure and the total EV ` +
+              `below are pessimistic, a floor on what this chest pays.</div>`
+            : '';
         const dropRows = dropBreakdown
             .map(
                 (drop) =>
@@ -1247,10 +1259,11 @@ class RiskOfRuinUI {
                         <tr style="color:#888;"><th style="text-align:left;">Item</th><th>Drop rate</th><th>Avg count</th><th>Price</th><th>EV</th></tr>
                         ${dropRows}
                         <tr style="border-top:1px solid #444; font-weight:600;">
-                            <td style="padding:2px 6px;" colspan="4">Total EV per open</td>
+                            <td style="padding:2px 6px;" colspan="4">Total EV per open${unpricedCount ? ' (priced drops only)' : ''}</td>
                             <td style="padding:2px 6px; text-align:right;">${fmtGold(totalEV)}</td>
                         </tr>
-                    </table>`,
+                    </table>
+                    ${unpricedNote}`,
                     true
                 )
         );
