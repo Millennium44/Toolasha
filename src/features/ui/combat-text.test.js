@@ -303,8 +303,9 @@ describe('two labyrinth rooms in a row, both battle 1', () => {
 });
 
 describe('the tick handler leaves the drawing to the next frame', () => {
-    test('a tick reads no layout and adds no node until the frame runs', () => {
+    test('a tick reads no layout and adds no node until the frame runs (tiles already held)', () => {
         battle(tick()); // the baseline
+        battle(tick()); // the first numbers, which look the tiles up
         clearFloats();
         const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects');
         document.querySelectorAll.mockClear();
@@ -337,6 +338,26 @@ describe('the tick handler leaves the drawing to the next frame', () => {
         now.mockReturnValue(1_000_000 + 5_000);
         flushFrame();
         expect(floatedUnits()).toEqual([]);
+    });
+
+    test('a panel rebuilt before the frame does not get the last battle’s numbers', () => {
+        battle(tick('b1'));
+        clearFloats();
+        hooks.battle(tick('b1'));
+        // The next battle's panel replaces the units before the frame runs
+        mountBattlePanel();
+        hooks.areaCallback(document.querySelector('[class*="BattlePanel_playersArea"]'));
+        flushFrame();
+        expect(floatedUnits()).toEqual([]);
+    });
+
+    test('the frame is measured on its own row while the monitor runs', async () => {
+        const monitor = (await import('../../utils/performance-monitor.js')).default;
+        const record = vi.spyOn(monitor, 'record').mockImplementation(() => {});
+        vi.spyOn(monitor, 'enabled', 'get').mockReturnValue(true);
+        battle(tick());
+        battle(tick());
+        expect(record.mock.calls.some(([name]) => name === 'frame:combatText.floating')).toBe(true);
     });
 
     test('turning the numbers off drops a frame still waiting', () => {

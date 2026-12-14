@@ -36,6 +36,7 @@ import { registerRow } from '../../utils/overlay-rows.js';
 import { healthDeltas, createCombatLog } from '../../utils/combat-events.js';
 import { newAttributionState, noteActions, attributeTick } from '../../utils/damage-attribution.js';
 import { registerCommand } from '../../utils/command-registry.js';
+import performanceMonitor from '../../utils/performance-monitor.js';
 
 const FLOATING_SETTING = 'combatText_floating';
 const SCROLLING_SETTING = 'combatText_scrolling';
@@ -204,68 +205,28 @@ function onBattleUpdated(data) {
 /**
  * Ticks whose numbers wait for the next frame, oldest first, and that frame's handle.
  *
- * The drawing is not done inside the message handler. It reads layout (whether the panel is laid out at all)
- * and writes nodes, and inside the socket dispatch that read forces a layout of the whole page on top of the one
- * the next frame does anyway; in the frame the two are the same layout. The numbers show at the same paint.
+ * Which tile each number goes on is decided at the tick, against the tiles of the battle the tick belongs to;
+ * only the layout read (whether the panel is laid out at all) and the node writes wait. Inside the socket
+ * dispatch that read forces a layout of the whole page on top of the one the next frame does anyway; in the frame
+ * the two are the same layout. The numbers show at the same paint.
  */
 let pendingFloats = [];
 let floatFrame = null;
 
 /**
- * Hold one tick's events for the next frame.
- * @param {Array<Object>} events - One tick's events
- */
-function queueFloating(events) {
-    // Nothing to see on a hidden tab, and the animation would not run anyway
-    if (document.hidden) return;
-    pendingFloats.push({ events, at: Date.now() });
-    if (floatFrame === null) floatFrame = requestAnimationFrame(flushFloating);
-}
-
-/** Draw every tick held since the last frame */
-function flushFloating() {
-    floatFrame = null;
-    const batches = pendingFloats;
-    pendingFloats = [];
-    const now = Date.now();
-    try {
-        for (const { events, at } of batches) {
-            // A frame delayed past the animation (the tab was hidden in between)
-            // would only flash numbers that are already over
-            if (now - at > FLOAT_MS) continue;
-            drawFloating(events);
-        }
-    } catch (error) {
-        console.error('[CombatText] Drawing combat numbers failed:', error);
-    }
-}
-
-/** Drop any numbers still waiting for a frame */
-function dropPendingFloats() {
-    if (floatFrame !== null) cancelAnimationFrame(floatFrame);
-    floatFrame = null;
-    pendingFloats = [];
-}
-
-/**
- * Put a number over each unit that changed.
+ * Pick the tile and the number for each unit that changed, and hold them for the next frame.
  *
  * One per unit per tick — the largest — because a tick can carry a dozen events
  * and a number per event is a lot of DOM for something nobody can read.
  *
  * @param {Array<Object>} events - From `healthDeltas`
  */
-function drawFloating(events) {
+function queueFloating(events) {
     // Nothing to see on a hidden tab, and the animation would not run anyway
     if (document.hidden) return;
 
     const tiles = unitTiles();
-    const anyTile = tiles.monsters[0] || tiles.players[0];
-    if (!anyTile) return;
-    // A panel that is in the document but not laid out (another tab of the game
-    // is open over it) gives every tile a zero-size box, so the numbers would
-    // stack invisibly in a corner and still cost a node each
-    if (!anyTile.getClientRects().length) return;
+    if (!tiles.monsters[0] && !tiles.players[0]) return;
 
     // Keyed by side as well as index, because the two sides are numbered
     // independently: monster 0 and player 0 are two units, not one
@@ -279,12 +240,52 @@ function drawFloating(events) {
     // The game's tiles are in order and the maps are keyed by index, which is
     // the only join the payload offers — an id that is not an index simply finds
     // no tile and draws nothing, rather than drawing over the wrong unit
+    const targets = [];
     for (const event of biggest.values()) {
         const side = event.side === 'ally' ? tiles.players : tiles.monsters;
         const tile = side[Number(event.id)];
-        if (!tile) continue;
-        floatOver(tile, event);
+        if (tile) targets.push({ tile, event });
     }
+    if (!targets.length) return;
+
+    pendingFloats.push({ targets, at: Date.now() });
+    if (floatFrame === null) floatFrame = requestAnimationFrame(flushFloating);
+}
+
+/** Draw every tick held since the last frame */
+function flushFloating() {
+    floatFrame = null;
+    const batches = pendingFloats;
+    pendingFloats = [];
+    const startedAt = performanceMonitor.enabled ? performance.now() : 0;
+    try {
+        const now = Date.now();
+        for (const { targets, at } of batches) {
+            // A frame delayed past the animation (the tab was hidden in between)
+            // would only flash numbers that are already over
+            if (now - at > FLOAT_MS) continue;
+            // A tile the panel has since replaced is a unit no longer on screen
+            const live = targets.filter(({ tile }) => tile.isConnected);
+            if (!live.length) continue;
+            // A panel that is in the document but not laid out (another tab of the game
+            // is open over it) gives every tile a zero-size box, so the numbers would
+            // stack invisibly in a corner and still cost a node each
+            if (!live[0].tile.getClientRects().length) continue;
+            for (const { tile, event } of live) floatOver(tile, event);
+        }
+    } catch (error) {
+        console.error('[CombatText] Drawing combat numbers failed:', error);
+    } finally {
+        // Off the socket handler's row, so the frame's share is measured on its own
+        if (startedAt) performanceMonitor.record('frame:combatText.floating', performance.now() - startedAt);
+    }
+}
+
+/** Drop any numbers still waiting for a frame */
+function dropPendingFloats() {
+    if (floatFrame !== null) cancelAnimationFrame(floatFrame);
+    floatFrame = null;
+    pendingFloats = [];
 }
 
 /**
