@@ -130,6 +130,24 @@ describe.each(modules)('%s tab watcher', (name, mod) => {
         expect(ours.isConnected).toBe(false);
     });
 
+    test('a batch in a tab strip does no layout read while our tab sits in the marketplace strip', () => {
+        const list = strip();
+        const listings = document.createElement('button');
+        listings.textContent = 'Market Listings';
+        const ours = document.createElement('button');
+        ours.textContent = 'Ours';
+        list.append(listings, ours);
+        instance.marketplaceTab = ours;
+        tabs.visible.mockReturnValue(list);
+
+        // Something inside a tab strip changes, as some strip does on every combat tick
+        for (let i = 0; i < 5; i++) callback(batch(list, { added: [document.createTextNode(String(i))] }));
+        expect(tabs.visible).not.toHaveBeenCalled();
+        expect(tabs.insert).not.toHaveBeenCalled();
+        expect(instance.marketplaceTab).toBe(ours);
+        expect(ours.isConnected).toBe(true);
+    });
+
     test('removing the whole strip drops the stale reference', () => {
         const panel = document.createElement('div');
         const list = document.createElement('div');
