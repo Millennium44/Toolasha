@@ -212,6 +212,19 @@ function formatConsumableCostSide(amount, unpriced = 0, unknownRate = 0, estimat
 }
 
 /**
+ * A restock total with its unpriced items on its face, so a partial sum is never read as the whole bill.
+ * @param {number} cost - Coins for the items that have a price
+ * @param {number} [unpriced] - Items to buy that have no price; they are not in `cost`
+ * @param {number} [estimated] - Priced items whose price is a value-map stand-in
+ * @returns {string} e.g. `2K`, `~2K`, `2K (1 unpriced)`, or `— (2 unpriced)` when nothing was priced
+ */
+function formatRestockCost(cost, unpriced = 0, estimated = 0) {
+    const nothingPriced = unpriced > 0 && !(cost > 0);
+    const total = nothingPriced ? '—' : `${estimated ? '~' : ''}${formatLargeNumber(Math.round(cost))}`;
+    return unpriced ? `${total} (${unpriced} unpriced)` : total;
+}
+
+/**
  * The Buy-all walk's floating control — outside the panel, which hides itself to
  * go shopping, so the walk's next step and its rules stay reachable while the
  * marketplace is up.
@@ -3773,7 +3786,7 @@ class ConsumablesPanel {
             const buyLine = document.createElement('div');
             Object.assign(buyLine.style, { textAlign: 'right', padding: '3px 0 1px', fontWeight: 'bold' });
             const buyAll = document.createElement('span');
-            buyAll.textContent = `Buy all ${formatLargeNumber(labTotal)} · ${formatLargeNumber(Math.round(labCost))}`;
+            buyAll.textContent = `Buy all ${formatLargeNumber(labTotal)} · ${formatRestockCost(labCost, labUnpriced)}`;
             Object.assign(buyAll.style, {
                 color: ROW_COLORS.gold,
                 cursor: 'pointer',
@@ -4636,7 +4649,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                 buy.textContent =
                     `Short ${formatLargeNumber(need.items)}` +
                     (need.unrated ? ` known · ${need.unrated} rate unknown` : '') +
-                    ` · ${need.estimated ? '~' : ''}${formatLargeNumber(Math.round(need.cost))}`;
+                    ` · ${formatRestockCost(need.cost, need.unpriced, need.estimated)}`;
                 buy.style.color = COLORS.textDim;
                 buy.title =
                     'What they are short of for this duration and what it would cost. Only they can buy it.' +
@@ -4658,7 +4671,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
             const buyText = need.items
                 ? `Buy all ${formatLargeNumber(need.items)}` +
                   (need.unrated ? ` known · ${need.unrated} rate unknown` : '') +
-                  ` · ${need.estimated ? '~' : ''}${formatLargeNumber(Math.round(need.cost))}`
+                  ` · ${formatRestockCost(need.cost, need.unpriced, need.estimated)}`
                 : '';
             // Keys on the craft route are not part of the count above: they are shopped as materials
             const craftText = craftCount ? `${buyText ? ' + ' : 'Craft '}${formatLargeNumber(craftCount)} keys ⚒` : '';

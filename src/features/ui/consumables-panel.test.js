@@ -773,6 +773,58 @@ describe('a restock shows at once', () => {
         expect(consumablesPanel.bodyEl.textContent).toContain('Ask: — (1 unpriced) / Bid: — (1 unpriced)');
     });
 
+    test('the restock total marks what it could not price, for you and for a party member', async () => {
+        game.latest = {
+            durationSeconds: 3600,
+            players: [
+                { name: 'Me', isCurrentPlayer: true },
+                { name: 'Ally', isCurrentPlayer: false },
+            ],
+        };
+        game.prices['/items/spaceberry_cake'] = { ask: 100, bid: 90 };
+        const breakdown = () => [
+            {
+                itemHrid: '/items/spaceberry_cake',
+                itemName: 'Spaceberry Cake',
+                inventoryAmount: 0,
+                consumptionRate: 24 / 86400,
+                pricePerItem: 100,
+            },
+            {
+                itemHrid: '/items/blackberry_cake',
+                itemName: 'Blackberry Cake',
+                inventoryAmount: 3,
+                consumptionRate: 240 / 86400,
+                pricePerItem: null,
+            },
+            {
+                itemHrid: '/items/mooberry_cake',
+                itemName: 'Mooberry Cake',
+                inventoryAmount: 0,
+                consumptionRate: 12 / 86400,
+                pricePerItem: null,
+            },
+        ];
+        game.statsByName = { Me: { consumableBreakdown: breakdown() }, Ally: { consumableBreakdown: breakdown() } };
+        consumablesPanel.show();
+        await settled();
+        consumablesPanel._render();
+
+        // 24 priced at 100, plus 237 and 12 nobody prices: the 2K is not the whole bill
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 273 · 2K (2 unpriced)');
+        expect(consumablesPanel.bodyEl.textContent).toContain('Short 273 · 2K (2 unpriced)');
+
+        // Nothing priced at all is a blank, never a bill of zero
+        delete game.prices['/items/spaceberry_cake'];
+        const unpriced = () => breakdown().map((entry) => ({ ...entry, pricePerItem: null }));
+        game.statsByName = { Me: { consumableBreakdown: unpriced() }, Ally: { consumableBreakdown: unpriced() } };
+        consumablesPanel._render();
+
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 273 · — (3 unpriced)');
+        expect(consumablesPanel.bodyEl.textContent).toContain('Short 273 · — (3 unpriced)');
+        expect(consumablesPanel.bodyEl.textContent).not.toMatch(/(Buy all|Short) 273 · 0/);
+    });
+
     test('an ask filled in from the market value with no sellers still buys by order at the bid', async () => {
         game.latest = { durationSeconds: 3600, players: [{ name: 'Me', isCurrentPlayer: true }] };
         // No sell listings: reconcileBook stands the market value in for the ask and flags it
@@ -1601,6 +1653,25 @@ describe('the labyrinth buy all', () => {
         ]);
         // Names ride along so the marketplace tabs can label themselves
         expect(shopping.calls[0].items.every((i) => typeof i.name === 'string' && i.name)).toBe(true);
+    });
+
+    test('the lab total marks supplies it could not price instead of reading as free', async () => {
+        consumablesPanel.show();
+        await settled();
+        consumablesPanel._render();
+        // Nothing has a price
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 545 · — (3 unpriced)');
+
+        // 500 torches at 10; shrouds and beacons still unpriced
+        game.prices['/items/basic_torch'] = { ask: 10, bid: 9 };
+        consumablesPanel._render();
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 545 · 5K (2 unpriced)');
+
+        game.prices['/items/basic_shroud'] = { ask: 100, bid: 90 };
+        game.prices['/items/basic_beacon'] = { ask: 40, bid: 30 };
+        consumablesPanel._render();
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 545 · 8K');
+        expect(consumablesPanel.bodyEl.textContent).not.toContain('unpriced');
     });
 
     describe('the crates a restock is sized for', () => {
