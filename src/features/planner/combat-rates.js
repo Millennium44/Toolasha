@@ -71,6 +71,7 @@ import dataManager from '../../core/data-manager.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadCombatGear, saveCombatGear } from './goal-planner-store.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
+import { resolveLoadoutTalismans } from '../../utils/talisman-bonuses.js';
 
 /** Older than this and a snapshot is still used, but flagged */
 export const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -185,7 +186,26 @@ export function combatLoadoutSignature(loadout) {
         .filter((slot) => slot?.itemHrid)
         .map((slot) => `${slot.itemLocationHrid}=${slot.itemHrid}+${slot.enhancementLevel || 0}`)
         .sort();
-    return parts.length ? parts.join(',') : null;
+    // The loadout names its talismans by id, and an id outlives a reroll: the lines it resolves to are signed
+    const talismans = talismanLinesPart(
+        resolveLoadoutTalismans(loadout.talismanIdMap, dataManager.getCharacterTalismans?.() || [])
+    );
+    return parts.length ? parts.join(',') + talismans : null;
+}
+
+/**
+ * Talisman lines, written down the same way every time: slot, then each line's hrid and grade. Empty for none, so a
+ * character without talismans keeps the signature it already had.
+ * @param {Array<Object>} talismans - Records ({slotIndex, modifiers:[{hrid, grade}]})
+ * @returns {string} '' or '~t=1:/talisman_modifiers/armor@2+...;2:...'
+ */
+export function talismanLinesPart(talismans) {
+    const lines = (Array.isArray(talismans) ? talismans : [])
+        .filter((t) => t && Number.isInteger(t.slotIndex))
+        .sort((a, b) => a.slotIndex - b.slotIndex)
+        .map((t) => `${t.slotIndex}:${(t.modifiers || []).map((m) => `${m?.hrid}@${m?.grade}`).join('+')}`)
+        .join(';');
+    return lines ? `~t=${lines}` : '';
 }
 
 /**
@@ -206,7 +226,7 @@ export function wornSignature() {
         if (!item?.itemHrid) continue;
         parts.push(`${item.itemLocationHrid || location}=${item.itemHrid}+${item.enhancementLevel || 0}`);
     }
-    return parts.length ? parts.sort().join(',') : null;
+    return parts.length ? parts.sort().join(',') + talismanLinesPart(dataManager.getSlottedTalismans?.()) : null;
 }
 
 /**
@@ -421,6 +441,7 @@ export default {
     combatLoadouts,
     chooseCombatLoadout,
     combatLoadoutSignature,
+    talismanLinesPart,
     readCombatLoadout,
     ageLabel,
     COMBAT_ACTION_TYPE,

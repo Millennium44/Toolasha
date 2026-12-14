@@ -34,6 +34,9 @@ const game = vi.hoisted(() => ({
     resolveThrows: false,
     /** Who is logged in */
     characterId: 'char-a',
+    /** Talismans owned, and those slotted now */
+    owned: [],
+    slotted: [],
 }));
 
 // The default export, because that is what the module reads — see the note on
@@ -48,7 +51,12 @@ vi.mock('../combat-sim/combat-sim-ui.js', () => ({
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getEquipment: () => game.equipment, getCurrentCharacterId: () => game.characterId },
+    default: {
+        getEquipment: () => game.equipment,
+        getCurrentCharacterId: () => game.characterId,
+        getCharacterTalismans: () => game.owned,
+        getSlottedTalismans: () => game.slotted,
+    },
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: {
@@ -365,6 +373,31 @@ describe('which loadout the rates are judged against', () => {
         const read = readCombatLoadout();
         expect(read.source).toBe('worn');
         expect(read.signature).toBe('/item_locations/main_hand=/items/spear+2');
+    });
+
+    test('a reroll of a talisman the loadout names changes its signature; no talismans keeps the old one', () => {
+        game.owned = [];
+        game.slotted = [];
+        const fighting = loadout('Fighting', { talismanIdMap: { 1: 7, 2: 0 } });
+        // No talisman owned under that id: the signature is the gear alone, as before
+        expect(combatLoadoutSignature(fighting)).toBe(SWORD_5);
+        game.owned = [{ id: 7, slotIndex: 0, modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 2 }] }];
+        const before = combatLoadoutSignature(fighting);
+        expect(before).not.toBe(SWORD_5);
+        // Same id, rerolled: a new grade
+        game.owned = [{ id: 7, slotIndex: 0, modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 5 }] }];
+        expect(combatLoadoutSignature(fighting)).not.toBe(before);
+        game.owned = [];
+    });
+
+    test('with no loadouts the worn signature carries the talismans slotted now', () => {
+        game.loadouts = [];
+        game.equipment = new Map([['/item_locations/main_hand', { itemHrid: '/items/spear', enhancementLevel: 2 }]]);
+        game.slotted = [];
+        const bare = readCombatLoadout().signature;
+        game.slotted = [{ slotIndex: 1, modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 3 }] }];
+        expect(readCombatLoadout().signature).not.toBe(bare);
+        game.slotted = [];
     });
 
     test('a loadout store that throws costs the signature, not the rates', () => {
