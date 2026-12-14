@@ -98,6 +98,24 @@ describe('a zone’s outlook', () => {
         });
     });
 
+    test('a count a float sum left a hair under 10 is not zero hours from a point', () => {
+        // Party credits of a tenth, a hundred times: 9.99999999999998, already paid as 10. Rat is at 3
+        let tenths = 0;
+        for (let i = 0; i < 100; i += 1) tenths += 0.1;
+        const outlook = zoneBestiaryOutlook({
+            creditsPerHour: { '/monsters/fly': 10, '/monsters/rat': 1 },
+            counts: { '/monsters/fly': tenths, '/monsters/rat': 3 },
+            hours: 1,
+        });
+        const fly = outlook.monsters.find((m) => m.monsterHrid === '/monsters/fly');
+        expect(fly.nextAt).toBe(100);
+        expect(fly.hoursToNext).toBeCloseTo(9, 6);
+        // The rat's 10th kill, seven hours off, is the zone's first point: not the fly's phantom one
+        expect(outlook.firstPointHours).toBeCloseTo(7, 6);
+        expect(outlook.monsters[0].monsterHrid).toBe('/monsters/rat');
+        expect(outlook.pointsGained).toBe(0);
+    });
+
     test('points over the horizon, and how soon the first one lands', () => {
         // Fly at 12 kills, 60/hr: reaches 100 in ~1.47 h (+3), 1,000 in ~16.5 h (+4)
         // Rat never met, 30/hr: first kill in 2 minutes (+1), 10 in 20 min (+2), 100 in 3.3 h (+3)

@@ -181,7 +181,9 @@ export function computeLiveProjection(now = Date.now()) {
         }
 
         const segmentEndAt = currentTime + timing.totalTime * 1000;
-        const stopCause = timing.limitType?.startsWith('material') ? 'materials' : 'count';
+        // Any channel that stopped the row short of what it asked: an input (`material:`), the upgrade
+        // item (`upgrade:`) or coins (`gold`). `limitType` is only set when a channel binds.
+        const stopCause = timing.limitType ? 'materials' : 'count';
 
         segments.push(
             buildSegment({

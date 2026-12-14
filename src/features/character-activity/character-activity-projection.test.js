@@ -331,3 +331,76 @@ describe('computeLiveProjection transmute self-returns', () => {
         expect(projection.certainty).toBe('trustworthy');
     });
 });
+
+/**
+ * A row stopped short by its upgrade item or by coins ran out of something it spends, the same as
+ * one stopped by an input. Only `material:` limits were read as that, so these two said the queue
+ * (or the action) ended, as if the row had run the count it asked for.
+ */
+describe('computeLiveProjection stop cause', () => {
+    const BAR = '/items/bar';
+    const SWORD = '/items/sword';
+    const COIN = '/items/coin';
+    const FORGE = '/actions/cheesesmithing/big_sword';
+    const PAID = '/actions/crafting/paid_thing';
+
+    function counted(id, actionHrid, maxCount) {
+        return { id, ordinal: id, actionHrid, hasMaxCount: true, maxCount, currentCount: 0, isDone: false };
+    }
+
+    beforeEach(() => {
+        game.itemDetails = {};
+        game.actionDetails = {
+            [FORGE]: {
+                hrid: FORGE,
+                name: 'Big Sword',
+                type: '/action_types/cheesesmithing',
+                coinCost: 0,
+                inputItems: [{ itemHrid: BAR, count: 2 }],
+                upgradeItemHrid: SWORD,
+                outputItems: [{ itemHrid: '/items/big_sword', count: 1 }],
+            },
+            [PAID]: {
+                hrid: PAID,
+                name: 'Paid Thing',
+                type: '/action_types/crafting',
+                coinCost: 100,
+                inputItems: [{ itemHrid: BAR, count: 1 }],
+                outputItems: [{ itemHrid: '/items/thing', count: 1 }],
+            },
+        };
+    });
+
+    test('a counted craft that runs out of its upgrade item ends on materials', () => {
+        // Bars for 50, swords for 3: the row asked for 10 and runs 3. A +2 sword is not the +0 stack.
+        game.inventory = [stack(BAR, 100), stack(SWORD, 3), { ...stack(SWORD, 9), enhancementLevel: 2 }];
+        game.currentActions = [counted(1, FORGE, 10)];
+
+        const projection = computeLiveProjection(NOW);
+
+        expect(projection.terminalAt).toBe(NOW + 30_000);
+        expect(projection.segments[0].stopCause).toBe('materials');
+        expect(projection.terminalCause).toBe('materials');
+    });
+
+    test('a counted craft that runs out of coins ends on materials', () => {
+        game.inventory = [stack(BAR, 100), stack(COIN, 250)];
+        game.currentActions = [counted(1, PAID, 10)];
+
+        const projection = computeLiveProjection(NOW);
+
+        expect(projection.terminalAt).toBe(NOW + 20_000);
+        expect(projection.terminalCause).toBe('materials');
+    });
+
+    test('a row inside its materials still ends on its count', () => {
+        game.inventory = [stack(BAR, 100), stack(SWORD, 3), stack(COIN, 250)];
+        game.currentActions = [counted(1, FORGE, 3), counted(2, PAID, 2)];
+
+        const projection = computeLiveProjection(NOW);
+
+        expect(projection.segments.map((s) => s.stopCause)).toEqual(['count', 'count']);
+        expect(projection.terminalAt).toBe(NOW + 50_000);
+        expect(projection.terminalCause).toBe('queue');
+    });
+});

@@ -35,6 +35,41 @@ describe('planning a Bestiary route', () => {
         expect(planBestiaryRoute().segments).toEqual([]);
     });
 
+    test('a count a float sum left a hair under a rung sends no zero-point hop to its zone', () => {
+        // Fly sits at 9.99999999999998 (a tenth of a credit, a hundred times), already paid as 10: zone a's
+        // next point is its 100th, nine hours off. Zone b's bee is one kill, an hour off
+        let tenths = 0;
+        for (let i = 0; i < 100; i += 1) tenths += 0.1;
+        const plan = planBestiaryRoute({
+            zones: [zone('a', { '/monsters/fly': 10 }), zone('b', { '/monsters/bee': 1 })],
+            counts: { '/monsters/fly': tenths },
+            hours: 1,
+        });
+        expect(plan.segments.map((s) => [s.zoneHrid, s.points])).toEqual([['b', 1]]);
+        expect(plan.segments[0].hours).toBeCloseTo(1, 9);
+        expect(plan.totalPoints).toBe(1);
+
+        // A points target is the same: one point is the bee, not a free hop to zone a
+        const targeted = planBestiaryRoute({
+            zones: [zone('a', { '/monsters/fly': 10 }), zone('b', { '/monsters/bee': 1 })],
+            counts: { '/monsters/fly': tenths },
+            targetPoints: 1,
+        });
+        expect(targeted.segments.map((s) => s.zoneHrid)).toEqual(['b']);
+        expect(targeted.bestSingle).toMatchObject({ zoneHrid: 'b' });
+        expect(targeted.bestSingle.hours).toBeCloseTo(1, 9);
+
+        // Held alone, zone a shows the fly at the 10 it is paid as, heading for 100
+        const alone = planBestiaryRoute({
+            zones: [zone('a', { '/monsters/fly': 10 })],
+            counts: { '/monsters/fly': tenths },
+            hours: 1,
+        });
+        expect(alone.segments).toHaveLength(1);
+        expect(alone.segments[0].monsters[0]).toMatchObject({ from: 10, to: 100, reached: false });
+        expect(alone.segments[0].hours).toBeCloseTo(1, 9);
+    });
+
     test('hops to whichever zone has the nearest threshold, and merges a zone held twice', () => {
         // Fly is at 8 kills: two more to the 10 threshold at 10/hr → 12 min.
         // Rat is unmet: one kill at 2/hr → 30 min. Both in zone a; zone b has

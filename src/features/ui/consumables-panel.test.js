@@ -117,8 +117,18 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrices: (hrid) => game.prices[hrid] || {},
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
+// What a Buy press parked for the next buy form, as the real manager holds it until a form takes it
+const autofill = vi.hoisted(() => ({ parked: null }));
 vi.mock('../../utils/marketplace-autofill.js', () => ({
-    createAutofillManager: () => ({ initialize: () => {}, setQuantity: () => {} }),
+    createAutofillManager: () => ({
+        initialize: () => {},
+        setQuantity: (quantity, { itemHrid = null } = {}) => {
+            autofill.parked = { quantity, itemHrid };
+        },
+        clearQuantity: () => {
+            autofill.parked = null;
+        },
+    }),
 }));
 vi.mock('../../utils/order-book.js', () => ({ estimateFillSeconds: () => null }));
 const shopping = vi.hoisted(() => ({ calls: [] }));
@@ -773,6 +783,58 @@ describe('a restock shows at once', () => {
         expect(consumablesPanel.bodyEl.textContent).toContain('Ask: — (1 unpriced) / Bid: — (1 unpriced)');
     });
 
+    test('the restock total marks what it could not price, for you and for a party member', async () => {
+        game.latest = {
+            durationSeconds: 3600,
+            players: [
+                { name: 'Me', isCurrentPlayer: true },
+                { name: 'Ally', isCurrentPlayer: false },
+            ],
+        };
+        game.prices['/items/spaceberry_cake'] = { ask: 100, bid: 90 };
+        const breakdown = () => [
+            {
+                itemHrid: '/items/spaceberry_cake',
+                itemName: 'Spaceberry Cake',
+                inventoryAmount: 0,
+                consumptionRate: 24 / 86400,
+                pricePerItem: 100,
+            },
+            {
+                itemHrid: '/items/blackberry_cake',
+                itemName: 'Blackberry Cake',
+                inventoryAmount: 3,
+                consumptionRate: 240 / 86400,
+                pricePerItem: null,
+            },
+            {
+                itemHrid: '/items/mooberry_cake',
+                itemName: 'Mooberry Cake',
+                inventoryAmount: 0,
+                consumptionRate: 12 / 86400,
+                pricePerItem: null,
+            },
+        ];
+        game.statsByName = { Me: { consumableBreakdown: breakdown() }, Ally: { consumableBreakdown: breakdown() } };
+        consumablesPanel.show();
+        await settled();
+        consumablesPanel._render();
+
+        // 24 priced at 100, plus 237 and 12 nobody prices: the 2K is not the whole bill
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 273 · 2K (2 unpriced)');
+        expect(consumablesPanel.bodyEl.textContent).toContain('Short 273 · 2K (2 unpriced)');
+
+        // Nothing priced at all is a blank, never a bill of zero
+        delete game.prices['/items/spaceberry_cake'];
+        const unpriced = () => breakdown().map((entry) => ({ ...entry, pricePerItem: null }));
+        game.statsByName = { Me: { consumableBreakdown: unpriced() }, Ally: { consumableBreakdown: unpriced() } };
+        consumablesPanel._render();
+
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 273 · — (3 unpriced)');
+        expect(consumablesPanel.bodyEl.textContent).toContain('Short 273 · — (3 unpriced)');
+        expect(consumablesPanel.bodyEl.textContent).not.toMatch(/(Buy all|Short) 273 · 0/);
+    });
+
     test('an ask filled in from the market value with no sellers still buys by order at the bid', async () => {
         game.latest = { durationSeconds: 3600, players: [{ name: 'Me', isCurrentPlayer: true }] };
         // No sell listings: reconcileBook stands the market value in for the ask and flags it
@@ -1155,6 +1217,44 @@ describe('a restock shows at once', () => {
             else globalThis.window.Toolasha = previous;
         }
     });
+
+    test('an idle row that is out of stock with a book on both sides is bought now, at a stated cost', () => {
+        setConcentrationFixture();
+        game.prices[TEA] = { ask: 100, bid: 90 };
+        // A second drink nobody sells: an order at the bid is still the only way to buy it
+        const UNSOLD = '/items/lucky_coffee';
+        game.clientData.itemDetailMap[UNSOLD] = game.clientData.itemDetailMap[TEA];
+        game.items[UNSOLD] = { name: 'Lucky Coffee', consumableDetail: { buffs: [{ duration: 300000000000 }] } };
+        game.prices[UNSOLD] = { ask: null, bid: 90 };
+        // A third with no price at all
+        const UNPRICED = '/items/swiftness_coffee';
+        game.clientData.itemDetailMap[UNPRICED] = game.clientData.itemDetailMap[TEA];
+        game.items[UNPRICED] = { name: 'Swiftness Coffee', consumableDetail: { buffs: [{ duration: 300000000000 }] } };
+        game.inventory = [{ itemHrid: TEA, count: 3, itemLocationHrid: '/item_locations/inventory' }];
+        const restoreBridge = useIdleSnapshotBridge(
+            idleCombatSnapshot({ drinks: [{ itemHrid: TEA }, { itemHrid: UNSOLD }, { itemHrid: UNPRICED }] })
+        );
+
+        try {
+            const section = consumablesPanel._idleSection();
+            const titles = [...section.querySelectorAll('span')].map((el) => el.title).filter((t) => /^Buy \d/.test(t));
+            expect(titles).toHaveLength(3);
+
+            // 316.8 a day at 10% concentration, 3 held: 314 to buy at the ask of 100
+            expect(titles[0]).toContain('Buy 314 for about 31,400 coins');
+            expect(titles[0]).toContain('\nBuy now');
+            expect(titles[0]).not.toContain('Nothing is for sale');
+
+            expect(titles[1]).toContain('Buy 317.');
+            expect(titles[1]).toContain('Nothing is for sale');
+
+            // Unpriced stays unpriced: no cost is quoted
+            expect(titles[2]).toContain('Buy 317.');
+            expect(titles[2]).not.toContain('coins');
+        } finally {
+            restoreBridge();
+        }
+    });
 });
 
 describe('the readiness card is not stale', () => {
@@ -1392,6 +1492,43 @@ describe('switching character', () => {
 
         expect(consumablesPanel.panel).not.toBe(null);
     });
+
+    test('a quantity parked by a Buy press does not wait for the arriving character’s buy form', async () => {
+        settings.values.market_consumableBuyOpenRecommended = false;
+        game.items['/items/spaceberry_cake'] = { name: 'Spaceberry Cake', consumableDetail: {} };
+        game.prices['/items/spaceberry_cake'] = { ask: 100, bid: 90 };
+        game.latest = { durationSeconds: 3600, players: [{ name: 'Me', isCurrentPlayer: true }] };
+        game.statsByName = {
+            Me: {
+                consumableBreakdown: [
+                    {
+                        itemHrid: '/items/spaceberry_cake',
+                        itemName: 'Spaceberry Cake',
+                        inventoryAmount: 3,
+                        consumptionRate: 24 / 86400,
+                        pricePerItem: 100,
+                    },
+                ],
+            },
+        };
+        autofill.parked = null;
+        consumablesPanel.show();
+        await settled();
+        consumablesPanel._render();
+
+        // The row's own Buy cell: 24 a day, 3 held
+        const cell = [...consumablesPanel.bodyEl.querySelectorAll('span')].find((el) => /^Buy 21\b/.test(el.title));
+        cell.click();
+        expect(autofill.parked).toEqual({ quantity: 21, itemHrid: '/items/spaceberry_cake' });
+
+        // No buy form was opened for it; the player logs into another character instead
+        bus.characterId = 'char2';
+        _resetCaches();
+        dataManager.emit('character_switched', {});
+        await settled();
+
+        expect(autofill.parked).toBe(null);
+    });
 });
 
 describe('the Buy all craft bill', () => {
@@ -1563,6 +1700,25 @@ describe('the labyrinth buy all', () => {
         ]);
         // Names ride along so the marketplace tabs can label themselves
         expect(shopping.calls[0].items.every((i) => typeof i.name === 'string' && i.name)).toBe(true);
+    });
+
+    test('the lab total marks supplies it could not price instead of reading as free', async () => {
+        consumablesPanel.show();
+        await settled();
+        consumablesPanel._render();
+        // Nothing has a price
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 545 · — (3 unpriced)');
+
+        // 500 torches at 10; shrouds and beacons still unpriced
+        game.prices['/items/basic_torch'] = { ask: 10, bid: 9 };
+        consumablesPanel._render();
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 545 · 5K (2 unpriced)');
+
+        game.prices['/items/basic_shroud'] = { ask: 100, bid: 90 };
+        game.prices['/items/basic_beacon'] = { ask: 40, bid: 30 };
+        consumablesPanel._render();
+        expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 545 · 8K');
+        expect(consumablesPanel.bodyEl.textContent).not.toContain('unpriced');
     });
 
     describe('the crates a restock is sized for', () => {

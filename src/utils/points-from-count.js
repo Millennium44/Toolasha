@@ -33,11 +33,15 @@ export function pointsFromCount(count) {
 
 /**
  * The next count worth a point: the first power of ten past `count`.
+ *
+ * Floored with the same allowance as {@link pointsFromCount}: a count a float sum left a hair under a
+ * rung (0.1 added a hundred times is 9.99999999999998) has already been paid for that rung, so its next
+ * one is the rung after, not the one it is standing on.
  * @param {number} count - Monsters defeated, or items collected
  * @returns {number} 1 for a count of 0, else 10, 100, …
  */
 export function nextPointCount(count) {
-    const n = Math.max(0, Math.floor(Number(count) || 0));
+    const n = Math.max(0, Math.floor((Number(count) || 0) + 1e-9));
     let threshold = 1;
     while (threshold <= n && threshold < POINTS_CAP) threshold *= 10;
     return threshold;
