@@ -402,9 +402,18 @@ export async function rememberCurrentCharacter() {
         const name = dataManager.getCurrentCharacterName();
         if (!id || !name) return;
 
-        const names = (await storage.get(NAMES_KEY, SETTINGS_STORE, {})) || {};
-        if (names[id] === name) return;
-        await storage.set(NAMES_KEY, { ...names, [id]: name }, SETTINGS_STORE);
+        // One read-change-write of the stored map: this record is shared by every tab (and synced), so two
+        // characters logging in at once must each add their own name to what is stored rather than one
+        // overwriting the map the other read
+        await storage.update(
+            NAMES_KEY,
+            (stored) => {
+                const names = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+                if (names[id] === name) return undefined;
+                return { ...names, [id]: name };
+            },
+            SETTINGS_STORE
+        );
     } catch (error) {
         // Same database, same one-per-session notice: a name that cannot be
         // written is the first sign of the read that is about to fail too

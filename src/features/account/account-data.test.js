@@ -22,6 +22,8 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, storeName, fallback = null) => {
             if (db.broken) throw new Error(db.broken);
+            // What another tab had not written yet when this one read
+            if (db.staleNames && key === 'accountCharacterNames') return db.staleNames;
             if (db.hiddenBroken && key === 'hiddenCharacters') throw new Error('hidden read failed');
             return db.stores[storeName]?.[key] ?? fallback;
         },
@@ -31,9 +33,22 @@ vi.mock('../../core/storage.js', () => ({
             db.stores[storeName][key] = value;
             return true;
         },
+        // One read-change-write against what is stored right now, as the real one is
+        update: async (key, mutate, storeName) => {
+            if (db.broken) throw new Error(db.broken);
+            const current = db.stores[storeName]?.[key];
+            const next = mutate(current, current !== undefined);
+            if (next === undefined) return { written: false, value: current };
+            db.stores[storeName] = db.stores[storeName] || {};
+            db.stores[storeName][key] = next;
+            return { written: true, value: next };
+        },
         getAllKeys: async (storeName) => {
             if (db.broken) throw new Error(db.broken);
-            return Object.keys(db.stores[storeName] || {});
+            const keys = Object.keys(db.stores[storeName] || {});
+            // A listing taken now and answered later, as a slow database does
+            if (db.gate && storeName === 'networthHistory') await db.gate;
+            return keys;
         },
         getAll: async (storeName) => {
             if (db.broken) throw new Error(db.broken);
@@ -73,6 +88,8 @@ beforeEach(() => {
     db.stores = {};
     db.broken = null;
     db.hiddenBroken = false;
+    db.staleNames = null;
+    db.gate = null;
     game.id = 'char-1';
     game.name = 'Main';
     toasts.length = 0;
@@ -571,6 +588,16 @@ describe('reading it all back out of storage', () => {
         await rememberCurrentCharacter();
 
         expect(db.stores.settings.accountCharacterNames).toEqual({ 'char-1': 'Main', 'char-2': 'Alt' });
+    });
+
+    test('a name another tab stored meanwhile is kept, not overwritten by this tab\u2019s older read', async () => {
+        // Two characters logging in at once, one per tab: this tab read the map before the other wrote its name
+        db.stores.settings = { accountCharacterNames: { 'char-2': 'Alt' } };
+        db.staleNames = {};
+
+        await rememberCurrentCharacter();
+
+        expect(db.stores.settings.accountCharacterNames).toEqual({ 'char-2': 'Alt', 'char-1': 'Main' });
     });
 });
 
