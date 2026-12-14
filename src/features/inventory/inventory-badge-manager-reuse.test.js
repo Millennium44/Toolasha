@@ -372,3 +372,61 @@ describe('disable', () => {
         expect(await pricedTiles()).toBe(tiles.length);
     });
 });
+
+describe('a badge already drawn', () => {
+    test('is redrawn when a moved price reprices its tile', async () => {
+        // A stack badge, the way the sort's provider draws one, reading the tile's value
+        const drawn = [];
+        inventoryBadgeManager.registerProvider('test-stack', (itemElem) => {
+            let badge = itemElem.querySelector('.mwi-stack-price');
+            if (!badge) {
+                badge = document.createElement('div');
+                badge.className = 'mwi-stack-price';
+                itemElem.querySelector('[class*="Item_item"]').appendChild(badge);
+            }
+            badge.textContent = itemElem.dataset.askValue;
+            drawn.push(itemElem);
+        });
+        try {
+            await inventoryBadgeManager.renderAllBadges();
+            const res0 = tiles[5];
+            expect(res0.querySelector('.mwi-stack-price').textContent).toBe(String(100 * 10));
+
+            // The market moves (a price update): no items_updated, no invalidateCache
+            mocks.priceBatch.set('/items/res_0:0', { ask: 200, bid: 90 });
+            mocks.priceVersion += 1;
+            drawn.length = 0;
+            inventoryBadgeManager.lastRenderTime = 0;
+            inventoryBadgeManager.lastCalculationTime = 0;
+            await inventoryBadgeManager.renderAllBadges();
+
+            expect(res0.dataset.askValue).toBe(String(200 * 10));
+            expect(drawn).toContain(res0);
+            expect(res0.querySelector('.mwi-stack-price').textContent).toBe(String(200 * 10));
+        } finally {
+            inventoryBadgeManager.unregisterProvider('test-stack');
+        }
+    });
+
+    test('a pass that reuses every tile redraws nothing', async () => {
+        const drawn = [];
+        inventoryBadgeManager.registerProvider('test-stack', (itemElem) => {
+            if (!itemElem.querySelector('.mwi-stack-price')) {
+                const badge = document.createElement('div');
+                badge.className = 'mwi-stack-price';
+                itemElem.querySelector('[class*="Item_item"]').appendChild(badge);
+            }
+            drawn.push(itemElem);
+        });
+        try {
+            await inventoryBadgeManager.renderAllBadges();
+            drawn.length = 0;
+            inventoryBadgeManager.lastRenderTime = 0;
+            inventoryBadgeManager.lastCalculationTime = 0;
+            await inventoryBadgeManager.renderAllBadges();
+            expect(drawn).toHaveLength(0);
+        } finally {
+            inventoryBadgeManager.unregisterProvider('test-stack');
+        }
+    });
+});

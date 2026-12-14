@@ -818,6 +818,10 @@ class InventoryBadgeManager {
                 continue;
             }
             this._pricedTiles.set(itemElem, tileSignature);
+            // Priced afresh, so its badges are drawn again: a tile the render already badged is
+            // otherwise skipped, and a market move (no items_updated, no invalidateCache) left the
+            // stack badge, the per-item badges and the category total on the old price
+            this.processedItems.delete(itemElem);
             current = itemElem;
             expectDecided = false;
             expectPrice = null;
