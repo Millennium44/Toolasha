@@ -153,6 +153,8 @@ class SkillExperiencePercentage {
         // The nav is block layout; without this, our injected span makes
         // contentContainer wider, squeezing the icon (e.g. Cheesesmithing)
         if (!skillContainer.style.maxWidth) {
+            // Marked so disable() can take off what it put on the game's node, and only that
+            skillContainer.dataset.mwiExpPctMaxWidth = '1';
             skillContainer.style.maxWidth = 'calc(100% - 30px)';
         }
 
@@ -163,6 +165,8 @@ class SkillExperiencePercentage {
         // Find the NavigationBar_level span to set its width
         const levelSpan = skillContainer.querySelector('[class*="NavigationBar_level"]');
         if (levelSpan) {
+            if (levelSpan.dataset.mwiExpPctWidth === undefined)
+                levelSpan.dataset.mwiExpPctWidth = levelSpan.style.width;
             levelSpan.style.width = 'auto';
         }
 
@@ -220,6 +224,17 @@ class SkillExperiencePercentage {
 
             // Remove all percentage spans
             document.querySelectorAll('.mwi-exp-percentage').forEach((span) => span.remove());
+
+            // And the sizing they needed on the game's own nodes: the width cap squeezed the row, and the level
+            // span's width was the game's
+            document.querySelectorAll('[data-mwi-exp-pct-max-width]').forEach((el) => {
+                el.style.maxWidth = '';
+                delete el.dataset.mwiExpPctMaxWidth;
+            });
+            document.querySelectorAll('[data-mwi-exp-pct-width]').forEach((el) => {
+                el.style.width = el.dataset.mwiExpPctWidth;
+                delete el.dataset.mwiExpPctWidth;
+            });
 
             this.unregisterHandlers.forEach((unregister) => unregister());
             this.unregisterHandlers = [];

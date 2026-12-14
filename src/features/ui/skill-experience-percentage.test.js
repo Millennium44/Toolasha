@@ -90,3 +90,23 @@ describe('the sidebar percentage', () => {
         expect(shown()).toBeNull();
     });
 });
+
+describe('turning it off', () => {
+    test('gives the game back its row sizing, not only the percentage', () => {
+        const bar = navRow('tailoring', 'Tailoring', '97.6%');
+        const level = document.querySelector('[class*="NavigationBar_level"]');
+        level.style.width = '40px';
+        const container = bar.parentNode.parentNode;
+
+        feature.updateSkillPercentage(bar);
+        expect(container.style.maxWidth).not.toBe('');
+        expect(level.style.width).toBe('auto');
+
+        feature.disable();
+
+        expect(shown()).toBeNull();
+        expect(container.style.maxWidth).toBe('');
+        expect(level.style.width).toBe('40px');
+        expect(document.querySelector('[data-mwi-exp-pct-max-width], [data-mwi-exp-pct-width]')).toBeNull();
+    });
+});
