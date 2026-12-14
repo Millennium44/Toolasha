@@ -294,8 +294,12 @@ class CombatBossEta {
             el.style.cssText = 'color: rgba(255,255,255,0.6); margin-left: 6px; white-space: nowrap;';
             nameRow.appendChild(el);
         }
-        el.textContent = `· ${text}`;
-        el.title = title;
+        // Only when it changed: this runs on a 1.5 s poll, and rewriting the same
+        // text still replaces the text node, which wakes every watcher on the
+        // header row (the action bar's re-render among them) for nothing
+        const label = `· ${text}`;
+        if (el.textContent !== label) el.textContent = label;
+        if (el.title !== title) el.title = title;
     }
 
     disable() {

@@ -383,6 +383,27 @@ const PENDING_RETRY_LIMIT = 12;
  */
 const PAID_WAIT_LIMIT = 25;
 
+/**
+ * Whether a mutation batch could have put a task list into the page: an added
+ * subtree holding one, or a class change that makes an element one. A class
+ * change elsewhere cannot, since the list is matched on its own class.
+ * @param {MutationRecord[]} mutations - Observer batch
+ * @returns {boolean}
+ */
+export function mutationsMayMountBoard(mutations) {
+    for (const mutation of mutations) {
+        if (mutation.type === 'attributes') {
+            if (mutation.target?.matches?.(GAME.TASK_LIST)) return true;
+            continue;
+        }
+        for (const node of mutation.addedNodes || []) {
+            if (node.nodeType !== 1) continue;
+            if (node.matches?.(GAME.TASK_LIST) || node.querySelector?.(GAME.TASK_LIST)) return true;
+        }
+    }
+    return false;
+}
+
 class TaskRerollWalk {
     constructor() {
         this.isInitialized = false;
@@ -511,6 +532,8 @@ class TaskRerollWalk {
         /** The ✕ puts the widget away until the header 🎲 asks for it back */
         this.hidden = false;
         this.boardWatcher = null;
+        /** The last sync found no task list on the page; see `_idleWithoutBoard` */
+        this.boardAbsent = false;
     }
 
     /** Set the walk up; its widget appears with the task board. */
@@ -568,6 +591,12 @@ class TaskRerollWalk {
                 // which set the label… and the Tasks page froze solid
                 const own = this.widget?.element;
                 if (own && mutations.every((m) => own.contains(m.target))) return;
+                // Off the Tasks page, with nothing up and no press waiting, the
+                // sync below would only search the whole page for the task list
+                // again — on every DOM change the game makes, a combat tick's
+                // health bars included. Until a batch could have brought the
+                // list in, that search can only answer "still absent".
+                if (this._idleWithoutBoard() && !mutationsMayMountBoard(mutations)) return;
                 this._syncWidget();
                 this._settleCheck();
             },
@@ -2412,8 +2441,10 @@ class TaskRerollWalk {
             // and no longer describes what is on screen
             this.summary = '';
             this.priorSummary = '';
+            this.boardAbsent = true;
             return;
         }
+        this.boardAbsent = false;
         // A finished walk meets a board with work on it again: plan the first step so the chip shows it
         if (this.state === 'done' && this._rearmIfWork()) return;
         // The shield popup's cap can move while the walk sits armed, and the
@@ -2440,6 +2471,16 @@ class TaskRerollWalk {
             }
         }
         this._render();
+    }
+
+    /**
+     * Whether a sync would find what the last one did: no task list, no widget, no readout, no press waiting.
+     * Only then may the board watcher skip a batch that cannot have brought the list in.
+     * @returns {boolean}
+     * @private
+     */
+    _idleWithoutBoard() {
+        return this.boardAbsent && !this.widget && this.state !== 'waiting' && !this.summary && !this.priorSummary;
     }
 
     /**
@@ -3039,6 +3080,7 @@ class TaskRerollWalk {
         }
         this.unregisterHandlers = [];
         this.boardWatcher = null;
+        this.boardAbsent = false;
         document.querySelectorAll(`.${BUTTON_CLASS}`).forEach((el) => el.remove());
         this.state = 'idle';
         this.step = null;

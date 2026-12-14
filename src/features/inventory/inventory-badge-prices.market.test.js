@@ -33,6 +33,7 @@ vi.mock('./inventory-badge-manager.js', () => ({
         registerProvider: () => {},
         unregisterProvider: () => {},
         invalidateCache: () => {},
+        invalidateInventoryLookup: () => {},
         renderAllBadges: async () => {
             state.renders += 1;
         },

@@ -331,6 +331,16 @@ class InventoryBadgeManager {
     }
 
     /**
+     * Forget the inventory lookup after an items_updated, and nothing else. A tile whose stack changed
+     * is repriced by the next pass, which also drops that tile's processed mark; a tile whose stack did
+     * not keeps its badges, which a full invalidateCache() redrew for every tile on every update.
+     */
+    invalidateInventoryLookup() {
+        this.inventoryLookupCache = null;
+        this.inventoryLookupCacheTime = 0;
+    }
+
+    /**
      * Invalidate caches so next renderAllBadges() uses fresh data.
      * Call this when inventory contents change (items_updated events).
      */
@@ -577,8 +587,9 @@ class InventoryBadgeManager {
      * Everything a tile's price is read from besides the tile itself, or null when some part of
      * it cannot be watched (then nothing is reused). The market's price version covers every
      * order-book patch, snapshot and custom price edit; the settings epoch every pricing setting;
-     * the reprice epoch the game's value map and the value source; the items version the
-     * inventory; and the expected-value generation the container values.
+     * the reprice epoch the game's value map and the value source; and the expected-value generation
+     * the container values. The inventory is not in it: a tile reads only its own stack, so each
+     * tile is matched against its exact inventory count instead (see calculateItemPrices).
      * @returns {string|null}
      * @private
      */
@@ -593,7 +604,6 @@ class InventoryBadgeManager {
         return [
             marketAPI.priceVersion,
             marketAPI.liveSourced === true,
-            this._itemsVersion,
             this._repriceEpoch,
             this._settingsEpoch,
             expectedValueCalculator.generation,
@@ -810,14 +820,23 @@ class InventoryBadgeManager {
             // A tile the last pass priced, still showing what it showed then, priced from the same
             // inputs: its values and mark stand as they are
             const tileSignature = this._tileSignature(itemElem);
+            // The stack it was priced from, by exact count (the tile's own text is cut: "138K"). A tile
+            // whose stack moved, was sold out, or changed level reads another count here and is priced;
+            // one whose pricing never reached its count (a branch before it) is reused only while the
+            // inventory has not moved at all
+            const record = this._pricedTiles.get(itemElem);
             if (
                 pricing.reuseTiles === true &&
                 itemElem.dataset.askValue !== undefined &&
-                this._pricedTiles.get(itemElem) === tileSignature
+                record?.signature === tileSignature &&
+                (record.stackKey === undefined
+                    ? record.itemsVersion === this._itemsVersion
+                    : inventoryLookup.get(record.stackKey)?.count === record.stackCount)
             ) {
                 continue;
             }
-            this._pricedTiles.set(itemElem, tileSignature);
+            const priced = { signature: tileSignature, itemsVersion: this._itemsVersion };
+            this._pricedTiles.set(itemElem, priced);
             // Priced afresh, so its badges are drawn again: a tile the render already badged is
             // otherwise skipped, and a market move (no items_updated, no invalidateCache) left the
             // stack badge, the per-item badges and the category total on the old price
@@ -871,10 +890,10 @@ class InventoryBadgeManager {
 
             const enhEl = itemElem.querySelector('[class*="Item_enhancementLevel"]');
             const domEnhancementLevel = enhEl ? parseInt(enhEl.textContent.trim().replace('+', ''), 10) || 0 : 0;
-            const itemCount = tileCount(
-                countElem.textContent,
-                inventoryLookup.get(`${itemHrid}@${domEnhancementLevel}`)?.count
-            );
+            const stackKey = `${itemHrid}@${domEnhancementLevel}`;
+            const itemCount = tileCount(countElem.textContent, inventoryLookup.get(stackKey)?.count);
+            priced.stackKey = stackKey;
+            priced.stackCount = inventoryLookup.get(stackKey)?.count;
 
             // Dungeon tokens have no market listing, but each is spendable in its token shop for
             // an item that does trade: value them by the same best gold-per-token figure the

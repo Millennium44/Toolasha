@@ -2869,33 +2869,15 @@ export async function clearTrialStorage(now = Date.now()) {
 }
 
 /**
- * Write a guild's record.
- *
- * What is stored is re-read and folded under the record in hand first
- * ({@link mergeTrialRecords}: samples unioned, the fresher tile's identity
- * standing), so samples another tab took, or that were written before a read
- * failed, survive; and the write is refused outright when storage cannot be
- * read. Writes to one key run in order.
+ * What an ordinary save writes, and how it folds the stored copy under it.
  * @param {string|null} guildName - Guild name
  * @param {Object} record - The record
- * @param {string|number|null} [characterId] - The viewing character, for the fallback key
  * @param {Object} [options]
- * @param {boolean} [options.overwrite=false] - Write the record as-is. For the
- *   one write that is meant to lose tiles: archiving a finished cycle.
- * @param {Object|null} [options.basis] - For an overwrite, the record it was derived from (memory before the
- *   archive, or the copy a load just read). The write lands as-is only while what is stored holds nothing the
- *   basis lacks ({@link trialRecordAbsorbs}); a stored copy with more (a sync pull applied in between, with another
- *   device's samples, archive or results) is folded like an ordinary save instead, and the archive is left to the
- *   next pass. Without one the write is as-is, carrying only the stored clear.
- * @param {function(Object): Object} [options.scrub] - Applied to every merged record before it is written
- * @returns {Promise<boolean>} True when the write was queued
+ * @param {string|null} [options.guildId] - The guild's id
+ * @param {function(Object): Object} [options.scrub] - Applied to every merged record
+ * @returns {{stamped: Object, isForeign: function(Object): boolean, fold: function(Object, Object): Object}}
  */
-export async function saveTrialRecord(
-    guildName,
-    record,
-    characterId = null,
-    { guildId = null, overwrite = false, scrub = null, basis = null } = {}
-) {
+function trialRecordWrite(guildName, record, { guildId = null, scrub = null } = {}) {
     // Stamped on the way out, so the next session can tell whose it is
     // …with its results folded from its archive, so an as-is write carries them too
     // Memory's own epoch never counts: it can have come from another key, and only the stored copy's applies
@@ -2923,6 +2905,65 @@ export async function saveTrialRecord(
             guildName: merged.guildName ?? stamped.guildName,
         };
     };
+    return { stamped, isForeign, fold };
+}
+
+/**
+ * Write a guild's record as the page closes: the ordinary save's fold, in one read-merge-write transaction that is
+ * opened before this returns, so a `storage.onBeforeTeardown` listener can call it and still land. Nothing is
+ * awaited first, unlike {@link saveTrialRecord}, whose read happens on a later task the closing page never runs.
+ * @param {string|null} guildName - Guild name
+ * @param {Object} record - The record
+ * @param {string|number|null} [characterId] - The viewing character, for the fallback key
+ * @param {Object} [options]
+ * @param {string|null} [options.guildId] - The guild's id
+ * @param {function(Object): Object} [options.scrub] - Applied to the merged record before it is written
+ * @returns {Promise<Object|null>|null} What `storage.update` answers; null when it cannot be asked
+ */
+export function saveTrialRecordBeforeTeardown(
+    guildName,
+    record,
+    characterId = null,
+    { guildId = null, scrub = null } = {}
+) {
+    if (!record || typeof storage.update !== 'function') return null;
+    const { stamped, fold } = trialRecordWrite(guildName, record, { guildId, scrub });
+    return storage.update(
+        guildTrialsStorageKey(guildName, characterId),
+        (stored) => (stored && typeof stored === 'object' ? fold(stored, stamped) : stamped),
+        STORE_NAME
+    );
+}
+
+/**
+ * Write a guild's record.
+ *
+ * What is stored is re-read and folded under the record in hand first
+ * ({@link mergeTrialRecords}: samples unioned, the fresher tile's identity
+ * standing), so samples another tab took, or that were written before a read
+ * failed, survive; and the write is refused outright when storage cannot be
+ * read. Writes to one key run in order.
+ * @param {string|null} guildName - Guild name
+ * @param {Object} record - The record
+ * @param {string|number|null} [characterId] - The viewing character, for the fallback key
+ * @param {Object} [options]
+ * @param {boolean} [options.overwrite=false] - Write the record as-is. For the
+ *   one write that is meant to lose tiles: archiving a finished cycle.
+ * @param {Object|null} [options.basis] - For an overwrite, the record it was derived from (memory before the
+ *   archive, or the copy a load just read). The write lands as-is only while what is stored holds nothing the
+ *   basis lacks ({@link trialRecordAbsorbs}); a stored copy with more (a sync pull applied in between, with another
+ *   device's samples, archive or results) is folded like an ordinary save instead, and the archive is left to the
+ *   next pass. Without one the write is as-is, carrying only the stored clear.
+ * @param {function(Object): Object} [options.scrub] - Applied to every merged record before it is written
+ * @returns {Promise<boolean>} True when the write was queued
+ */
+export async function saveTrialRecord(
+    guildName,
+    record,
+    characterId = null,
+    { guildId = null, overwrite = false, scrub = null, basis = null } = {}
+) {
+    const { stamped, isForeign, fold } = trialRecordWrite(guildName, record, { guildId, scrub });
     // An as-is write may lose tiles, never a clear: the stored epoch is carried onto it, and what it clears is left
     // out. Nor another device's data: a stored copy the basis does not hold is merged, never written over. A fold
     // that throws writes its value as given, which is that loss, so a failure here merges, or keeps what is stored.

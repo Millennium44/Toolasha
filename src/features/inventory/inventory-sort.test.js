@@ -105,6 +105,7 @@ vi.mock('./inventory-badge-manager.js', () => ({
             };
         },
         invalidateCache: () => {},
+        invalidateInventoryLookup: () => {},
         clearProcessedTracking: () => {},
         renderAllBadges: async () => {
             badgeManager.calls += 1;

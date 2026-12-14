@@ -20,6 +20,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 const game = vi.hoisted(() => ({
     initClientData: null,
     skills: [],
+    itemsHandler: null,
 }));
 
 const experience = vi.hoisted(() => ({ totalMultiplier: 1 }));
@@ -72,7 +73,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 
 vi.mock('../../core/dom-observer.js', () => ({
-    default: { onClass: () => () => {}, register: () => () => {} },
+    default: { onClass: () => () => {}, onReady: () => () => {}, on: () => () => {}, register: () => () => {} },
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -80,7 +81,9 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => game.initClientData,
         getSkills: () => game.skills,
         getItemDetails: (hrid) => game.initClientData?.itemDetailMap?.[hrid] || null,
-        on: () => {},
+        on: (event, cb) => {
+            if (event === 'items_updated') game.itemsHandler = cb;
+        },
         off: () => {},
     },
 }));
@@ -107,7 +110,7 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
 }));
 
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => market.loaded },
+    default: { isLoaded: () => market.loaded, on: () => {}, off: () => {} },
 }));
 
 vi.mock('../../utils/experience-parser.js', () => ({
@@ -1162,5 +1165,60 @@ describe('the retransmute line under Net Profit', () => {
         draw(transmuteData(), 'transmute', whatIf);
 
         expect(retransmute.calls[0][1]).toEqual({ useLiveSetup: true, catalystChoice: 'prime' });
+    });
+});
+
+describe('items_updated redraw', () => {
+    const inventoryOnly = { endCharacterItems: [{ itemLocationHrid: '/item_locations/inventory', count: 5 }] };
+    const equipping = {
+        endCharacterItems: [
+            { itemLocationHrid: '/item_locations/inventory', count: 0 },
+            { itemLocationHrid: '/item_locations/main_hand', count: 1 },
+        ],
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        game.itemsHandler = null;
+        display.initialize();
+        display.lastFingerprint = 'kept';
+    });
+
+    afterEach(() => {
+        clearTimeout(display.equipmentChangeTimeout);
+        display.isActive = false;
+        display.isInitialized = false;
+        vi.useRealTimers();
+    });
+
+    test('a loot update with no alchemy panel on screen does no work', () => {
+        const check = vi.spyOn(display, 'checkAndUpdateDisplay');
+        game.itemsHandler(inventoryOnly);
+        vi.advanceTimersByTime(500);
+        expect(check).not.toHaveBeenCalled();
+        expect(display.lastFingerprint).toBe('kept');
+    });
+
+    test('an equipment move still redraws', () => {
+        const check = vi.spyOn(display, 'checkAndUpdateDisplay').mockImplementation(() => {});
+        game.itemsHandler(equipping);
+        vi.advanceTimersByTime(500);
+        expect(check).toHaveBeenCalledTimes(1);
+        expect(display.lastFingerprint).toBeNull();
+    });
+
+    test('a loot update with the alchemy panel showing still redraws', () => {
+        document.body.innerHTML = '<div class="SkillActionDetail_alchemyComponent__x"></div>';
+        const check = vi.spyOn(display, 'checkAndUpdateDisplay').mockImplementation(() => {});
+        game.itemsHandler(inventoryOnly);
+        vi.advanceTimersByTime(500);
+        expect(check).toHaveBeenCalledTimes(1);
+    });
+
+    test('a payload with no entry list still redraws', () => {
+        const check = vi.spyOn(display, 'checkAndUpdateDisplay').mockImplementation(() => {});
+        game.itemsHandler({});
+        vi.advanceTimersByTime(500);
+        expect(check).toHaveBeenCalledTimes(1);
     });
 });

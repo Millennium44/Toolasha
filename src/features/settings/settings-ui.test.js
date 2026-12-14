@@ -2915,3 +2915,51 @@ describe('the damaged saved record notice', () => {
         }
     });
 });
+
+describe('the settings panel watcher', () => {
+    /** Let the real MutationObserver deliver what was queued */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    test('game redraws outside the settings panel search nothing and run no callback', async () => {
+        document.body.innerHTML = '<div class="GamePage_gamePanel__x"><div class="BattlePanel_x"></div></div>';
+        const callback = vi.fn();
+        settingsUI.settingsPanelCallbacks = [callback];
+        const inject = vi.spyOn(settingsUI, 'injectSettingsTab').mockResolvedValue(undefined);
+        settingsUI.observeSettingsPanel();
+        const search = vi.spyOn(document, 'querySelector');
+        try {
+            const battle = document.querySelector('.BattlePanel_x');
+            search.mockClear();
+            for (let i = 0; i < 5; i++) {
+                battle.appendChild(document.createElement('span'));
+                battle.firstChild.remove();
+                battle.appendChild(document.createTextNode(String(i)));
+                await settle();
+            }
+            expect(search.mock.calls.filter(([sel]) => String(sel).includes('SettingsPanel'))).toHaveLength(0);
+            expect(callback).not.toHaveBeenCalled();
+
+            // The settings panel opening still adds our tab and runs every callback
+            const panel = document.createElement('div');
+            panel.className = 'SettingsPanel_settingsPanel__x';
+            panel.innerHTML = '<div class="SettingsPanel_tabsComponentContainer__x"></div>';
+            document.querySelector('.GamePage_gamePanel__x').appendChild(panel);
+            await settle();
+            expect(inject).toHaveBeenCalled();
+            // At least once: watchers an earlier test started in this file run the same list
+            expect(callback).toHaveBeenCalled();
+            const opened = callback.mock.calls.length;
+
+            // A redraw inside the open panel still reaches the callbacks
+            panel.appendChild(document.createElement('div'));
+            await settle();
+            expect(callback.mock.calls.length).toBeGreaterThan(opened);
+        } finally {
+            search.mockRestore();
+            inject.mockRestore();
+            settingsUI.settingsObserverCleanup?.();
+            settingsUI.settingsPanelCallbacks = [];
+            document.body.innerHTML = '';
+        }
+    });
+});

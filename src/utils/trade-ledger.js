@@ -67,7 +67,7 @@ export function fillCoins(isSell, quantity, price, itemHrid = null) {
  * @param {number} gross - The fill at the listing's own price
  * @returns {number} Whole coins to take off `gross`; 0 when the field is absent or cannot be a refund of this fill
  */
-function buyRefund(listing, gross) {
+export function buyRefund(listing, gross) {
     if (TERMINAL_STATUSES.has(listing.status) && listing.status !== '/market_listing_status/filled') return 0;
     const refund = listing.unclaimedCoinCount;
     return Number.isInteger(refund) && refund > 0 && refund < gross ? refund : 0;

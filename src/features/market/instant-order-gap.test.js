@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
     settings: { market_instantOrderGap: true },
     listeners: {},
     modalItem: '/items/x',
+    lastBooks: null,
+    lastBooksAt: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -16,6 +18,8 @@ vi.mock('../../core/data-manager.js', () => ({
             (mocks.listeners[event] ||= new Set()).add(handler);
         },
         off: (event, handler) => mocks.listeners[event]?.delete(handler),
+        getLastOrderBooks: () => mocks.lastBooks,
+        getLastOrderBooksAt: () => mocks.lastBooksAt,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
@@ -25,7 +29,14 @@ vi.mock('../../utils/marketplace-autofill.js', () => ({
 }));
 
 const { getCleanupRegistryCensus } = await import('../../utils/cleanup-registry.js');
-const { default: instantOrderGap, countPriceSteps, measureGap, gapText } = await import('./instant-order-gap.js');
+const {
+    default: instantOrderGap,
+    countPriceSteps,
+    measureGap,
+    gapText,
+    walkAsks,
+    fillText,
+} = await import('./instant-order-gap.js');
 
 const deliver = (itemHrid, ask, bid, extra = {}) => {
     for (const handler of mocks.listeners.market_item_order_books_updated || []) {
@@ -232,5 +243,171 @@ describe('InstantOrderGap', () => {
         show(fresh);
         // The old book was dropped with the feature; nothing is shown until a book arrives
         expect(line(fresh)).toBeNull();
+    });
+});
+
+// Measured live 2026-12-14 (test server, self-trade): two sell listings 3 @ 48.4M and 3 @ 59.2M, then a buy
+// listing at 59.2M for 5 filled at once: 3 @ 48.4M + 2 @ 59.2M, 296M taken, 32.4M left on the listing to Collect
+const LIVE_ASKS = [
+    { listingId: 1, quantity: 3, price: 48400000 },
+    { listingId: 2, quantity: 3, price: 59200000 },
+];
+
+describe('walkAsks and fillText', () => {
+    test('the live fill: 3 @ 48.4M, 2 @ 59.2M, real cost 263.6M, 32.4M back', () => {
+        const walk = walkAsks(LIVE_ASKS, 59200000, 5);
+        expect(walk).toMatchObject({ filled: 5, cost: 263600000, refund: 32400000, rest: 0 });
+        expect(walk.levels).toEqual([
+            { price: 48400000, quantity: 3 },
+            { price: 59200000, quantity: 2 },
+        ]);
+        expect(fillText(walk, 59200000)).toEqual({
+            text: 'Avg 52.72M \u00b7 32.4M back',
+            title: '3 @ 48.4M, 2 @ 59.2M; total 263.6M',
+        });
+    });
+
+    test('part fill: units past the asks wait as a buy order when a dearer ask is visible', () => {
+        const walk = walkAsks(LIVE_ASKS, 50000000, 5);
+        expect(walk).toMatchObject({ filled: 3, cost: 145200000, refund: 4800000, rest: 2, askAbove: true });
+        expect(fillText(walk, 50000000).title).toContain('; 2 more wait as a buy order at 50M');
+    });
+
+    test('every visible ask taken and units left: not claimed to rest as an order', () => {
+        const walk = walkAsks(LIVE_ASKS, 60000000, 10);
+        expect(walk.rest).toBe(4);
+        expect(fillText(walk, 60000000).title).toContain('4 more past the visible sell offers');
+    });
+
+    test('no ask at or below the price fills nothing; unsorted, duplicate-priced and empty asks are safe', () => {
+        expect(fillText(walkAsks(LIVE_ASKS, 40000000, 5), 40000000).text).toBe('None fill now');
+        expect(walkAsks([], 100, 5).filled).toBe(0);
+        expect(walkAsks(undefined, 100, 5).filled).toBe(0);
+        const walk = walkAsks(
+            [
+                { price: 60, quantity: 2 },
+                { price: 50, quantity: 1 },
+                { price: 50, quantity: 1 },
+                { price: 55, quantity: 0 },
+            ],
+            60,
+            10
+        );
+        expect(walk.levels).toEqual([
+            { price: 50, quantity: 2 },
+            { price: 60, quantity: 2 },
+        ]);
+        expect(walk.cost).toBe(220);
+    });
+
+    test('a buy at exactly the ask pays no refund and says nothing about one', () => {
+        expect(fillText(walkAsks([{ price: 574, quantity: 4 }], 574, 4), 574).text).toBe('Avg 574');
+    });
+});
+
+describe('New Buy Listing fill line', () => {
+    beforeEach(() => {
+        mocks.settings.market_instantOrderGap = true;
+        mocks.modalItem = '/items/x';
+        mocks.listeners = {};
+        instantOrderGap.initialize();
+    });
+    afterEach(() => {
+        instantOrderGap.cleanup();
+        document.body.innerHTML = '';
+    });
+
+    const openForm = ({ price = '59,200,000', quantity = '5', enhancement = null } = {}) => {
+        document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">Buy Listing</div>
+            ${enhancement === null ? '' : `<div><span>Enhancement Level</span><input value="${enhancement}" /></div>`}
+            <div class="MarketplacePanel_priceInputs__x"><div class="MarketplacePanel_input__x"><div class="MarketplacePanel_priceDisplay__x">${price}</div></div></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="${quantity}" /></div>
+            <div class="MarketplacePanel_totalPrice__x">You Pay: ${price} (less if better offers exist)</div></div>`;
+        const modal = document.querySelector('.modal');
+        instantOrderGap.handleModal(modal);
+        instantOrderGap.refresh(modal);
+        return modal;
+    };
+    const fill = (modal) => modal.querySelector('.mwi-buy-listing-fill');
+    const type = (modal, selector, value) => {
+        const input = modal.querySelector(selector);
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    // The game rewrites the text of the price display; no input event fires
+    const setPrice = async (modal, text) => {
+        modal.querySelector('[class*="priceDisplay"]').textContent = text;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const book = (extra = {}) => ({ 0: { asks: LIVE_ASKS, bids: [] }, ...extra });
+    const deliverBook = (orderBooks) => {
+        for (const handler of mocks.listeners.market_item_order_books_updated || []) {
+            handler({ marketItemOrderBooks: { itemHrid: '/items/x', orderBooks } });
+        }
+    };
+
+    test('shows the walk after You Pay and follows the price text and quantity typing', async () => {
+        deliverBook(book());
+        const modal = openForm();
+        expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
+        expect(fill(modal).textContent).toBe('Avg 52.72M \u00b7 32.4M back');
+        expect(fill(modal).title).toBe('3 @ 48.4M, 2 @ 59.2M; total 263.6M');
+        type(modal, '[class*="quantityInputs"] input', '2');
+        expect(fill(modal).textContent).toBe('Avg 48.4M \u00b7 21.6M back');
+        await setPrice(modal, '40,000,000');
+        expect(fill(modal).textContent).toBe('None fill now');
+    });
+
+    test('no book for the item: no line, and none for an empty quantity or price', () => {
+        let modal = openForm();
+        expect(fill(modal)).toBeNull();
+        deliverBook(book());
+        expect(fill(modal)).not.toBeNull();
+        type(modal, '[class*="quantityInputs"] input', '');
+        expect(fill(modal)).toBeNull();
+        modal = openForm({ price: '' });
+        expect(fill(modal)).toBeNull();
+    });
+
+    test("a form opened after the book arrived, with the module holding no copy, reads the game's last book", () => {
+        mocks.lastBooksAt = Date.now();
+        mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/x', orderBooks: book() } };
+        expect(fill(openForm()).title).toContain('3 @ 48.4M, 2 @ 59.2M');
+        mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/other', orderBooks: book() } };
+        expect(fill(openForm())).toBeNull();
+        mocks.lastBooks = null;
+    });
+
+    test("the game's last book is not used once it is older than the Buy Now limit, or has no arrival time", () => {
+        mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/x', orderBooks: book() } };
+        mocks.lastBooksAt = Date.now() - 6 * 60 * 1000;
+        expect(fill(openForm())).toBeNull();
+        mocks.lastBooksAt = 0;
+        expect(fill(openForm())).toBeNull();
+        mocks.lastBooks = null;
+    });
+
+    test('no asks at all: None fill now', () => {
+        deliverBook({ 0: { asks: [], bids: [] } });
+        expect(fill(openForm()).textContent).toBe('None fill now');
+    });
+
+    test('an enhanced item walks the book of the form level', () => {
+        deliverBook(book({ 5: { asks: [{ quantity: 1, price: 70000000 }], bids: [] } }));
+        const modal = openForm({ enhancement: 5, quantity: '1', price: '70000000' });
+        expect(fill(modal).textContent).toBe('Avg 70M');
+    });
+
+    test('a Sell Listing form gets nothing, and turning the feature off removes the line', () => {
+        deliverBook(book());
+        document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">Sell Listing</div>
+            <div class="MarketplacePanel_priceInputs__x"><input value="59200000" /></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="5" /></div></div>`;
+        instantOrderGap.handleModal(document.querySelector('.modal'));
+        expect(document.querySelector('.mwi-buy-listing-fill')).toBeNull();
+        const modal = openForm();
+        expect(fill(modal)).not.toBeNull();
+        instantOrderGap.disable();
+        expect(fill(modal)).toBeNull();
     });
 });

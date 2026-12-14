@@ -243,7 +243,8 @@ class InventorySort {
             clearTimeout(this.itemsUpdatedDebounceTimer);
             this.itemsUpdatedDebounceTimer = setTimeout(() => {
                 if (this.currentInventoryElem) {
-                    inventoryBadgeManager.invalidateCache();
+                    // The lookup only: a tile whose stack changed is repriced and redrawn by the pass itself
+                    inventoryBadgeManager.invalidateInventoryLookup();
                     this.applyCurrentSort();
                 }
             }, this.DEBOUNCE_DELAY);

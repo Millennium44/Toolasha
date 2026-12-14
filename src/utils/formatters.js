@@ -195,6 +195,9 @@ export function parseKMB(text) {
     return parseFloat(match[1]) * (MAGNITUDE_SUFFIXES[match[2]] ?? 1);
 }
 
+/** The formatter {@link formatWithSeparator} reuses, made on first use */
+let separatorFormat = null;
+
 /**
  * Format a number with thousand separators based on locale
  * @param {number} num - The number to format
@@ -204,7 +207,11 @@ export function parseKMB(text) {
  * formatWithSeparator(1000000) // "1,000,000" (US locale)
  */
 export function formatWithSeparator(num) {
-    return new Intl.NumberFormat().format(num);
+    // One formatter for the page: constructing an `Intl.NumberFormat` costs tens of microseconds and this is
+    // called hundreds of times a pass by the panels that redraw every second. The default locale it resolves
+    // is fixed for the page's lifetime, so a cached one formats exactly as a fresh one would
+    separatorFormat ??= new Intl.NumberFormat();
+    return separatorFormat.format(num);
 }
 
 /**

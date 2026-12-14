@@ -267,6 +267,10 @@ class NetworthInventoryDisplay {
         this.currentData = null;
         this.isInitialized = false;
         this.networthFeature = null;
+        // The newest figures, held back while the breakdown is collapsed (see update)
+        this.deferredData = null;
+        // The header buttons the last full render drew; a change to either needs a full render
+        this.renderedButtonsKey = null;
     }
 
     /**
@@ -341,12 +345,33 @@ class NetworthInventoryDisplay {
      * Update panel with networth data
      * @param {Object} networthData - Networth data from calculator
      */
-    update(networthData) {
+    update(networthData, { forceFull = false } = {}) {
         this.currentData = networthData;
 
         if (!this.container || !document.body.contains(this.container)) {
             return;
         }
+
+        // A collapsed breakdown is not on screen: rebuilding its hundreds of rows and re-binding every toggle
+        // every pass was the whole cost of this call. Only the always-visible header line is rewritten; the
+        // newest figures wait in `deferredData` and the breakdown is built from them the moment it is opened.
+        const buttonsKey = `${config.getSetting('networth_historyChart')}|${config.getSetting('networth_goldSources')}`;
+        const details = this.container.querySelector('#mwi-networth-details');
+        const headerToggle = this.container.querySelector('#mwi-networth-toggle');
+        if (
+            !forceFull &&
+            details &&
+            headerToggle &&
+            details.style.display === 'none' &&
+            this.renderedButtonsKey === buttonsKey
+        ) {
+            this.deferredData = networthData;
+            const partialMark = (networthData.partial?.count ?? 0) > 0 ? PARTIAL_MARK : '';
+            headerToggle.textContent = `+ Net Worth: ${networthFormatter(Math.round(networthData.totalNetworth))}${partialMark}`;
+            return;
+        }
+        this.deferredData = null;
+        this.renderedButtonsKey = buttonsKey;
 
         // Preserve expand/collapse states before updating
         const expandedStates = {};
@@ -885,11 +910,18 @@ class NetworthInventoryDisplay {
         const fa = networthData.fixedAssets;
         const excl = networthData.excluded ?? { total: 0, items: [] };
 
-        // Main networth toggle
+        // Main networth toggle. While a collapsed panel holds newer figures back, opening it builds them first
+        // and then replays the click on the fresh toggle, so the label and rows are the newest ones
         this.setupToggle(
             'mwi-networth-toggle',
             'mwi-networth-details',
-            `Net Worth: ${networthFormatter(Math.round(networthData.totalNetworth))}${networthData.partial?.count > 0 ? PARTIAL_MARK : ''}`
+            `Net Worth: ${networthFormatter(Math.round(networthData.totalNetworth))}${networthData.partial?.count > 0 ? PARTIAL_MARK : ''}`,
+            () => {
+                if (!this.deferredData) return false;
+                this.update(this.deferredData, { forceFull: true });
+                this.container?.querySelector('#mwi-networth-toggle')?.click();
+                return true;
+            }
         );
 
         // Chart button
@@ -927,7 +959,8 @@ class NetworthInventoryDisplay {
         if (exclusionsBtn) {
             exclusionsBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                networthExclusionPopup.open(networthData, () => {
+                // The newest figures, not the ones this render was built from: a collapsed panel keeps its old rows
+                networthExclusionPopup.open(this.currentData ?? networthData, () => {
                     if (this.networthFeature) this.networthFeature.recalculate();
                 });
             });
@@ -1181,13 +1214,15 @@ class NetworthInventoryDisplay {
      * @param {string} detailsId - Details element ID
      * @param {string} label - Label text (without +/- prefix)
      */
-    setupToggle(toggleId, detailsId, label) {
+    setupToggle(toggleId, detailsId, label, beforeToggle = null) {
         const toggleBtn = this.container.querySelector(`#${toggleId}`);
         const details = this.container.querySelector(`#${detailsId}`);
 
         if (!toggleBtn || !details) return;
 
         toggleBtn.addEventListener('click', () => {
+            // Returns true when it rebuilt the panel and replayed this click on the new toggle
+            if (beforeToggle && beforeToggle()) return;
             const isCollapsed = details.style.display === 'none';
             details.style.display = isCollapsed ? 'block' : 'none';
             toggleBtn.textContent = (isCollapsed ? '- ' : '+ ') + label;
@@ -1218,6 +1253,8 @@ class NetworthInventoryDisplay {
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
         this.currentData = null;
+        this.deferredData = null;
+        this.renderedButtonsKey = null;
         this.isInitialized = false;
     }
 }

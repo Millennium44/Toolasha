@@ -25,6 +25,9 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { clampToBand } from '../../utils/market-values.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
+import { buyRefund } from '../../utils/trade-ledger.js';
+
+const FILLED_STATUS = '/market_listing_status/filled';
 
 /**
  * The filled and order quantities from a listing row's quantity cell, e.g.
@@ -1130,7 +1133,11 @@ class ListingPriceDisplay {
      */
     _computeTotalPrice(itemHrid, isSell, price, orderQuantity, filledQuantity, unclaimedCoinCount, unclaimedItemCount) {
         if (filledQuantity === orderQuantity) {
-            return isSell ? unclaimedCoinCount : unclaimedItemCount * price;
+            if (isSell) return unclaimedCoinCount;
+            // A filled buy cost what it paid: a crossed ask is paid at its own price and the difference waits on
+            // the listing as coins. Same refund rule as the trade ledger
+            const gross = unclaimedItemCount * price;
+            return gross - buyRefund({ status: FILLED_STATUS, unclaimedCoinCount }, gross);
         }
         const taxRate = isSell ? (itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX) : 0;
         return (orderQuantity - filledQuantity) * Math.floor(calculatePriceAfterTax(price, taxRate));

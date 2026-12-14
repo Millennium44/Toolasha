@@ -142,7 +142,18 @@ class AlchemyProfitDisplay {
         });
 
         // Listen for equipment changes (alchemy allows equipment changes while panel is open)
-        this.equipmentChangeHandler = () => {
+        this.equipmentChangeHandler = (data) => {
+            // Loot and consumed stacks only move inventory counts, which this display does not read. Skipped
+            // only when every entry is an inventory one and no alchemy panel (or display of ours) is on screen;
+            // a payload without an entry list is treated as a possible equipment change, as before
+            if (
+                Array.isArray(data?.endCharacterItems) &&
+                data.endCharacterItems.every((entry) => entry?.itemLocationHrid === '/item_locations/inventory') &&
+                !this.displayElement?.isConnected &&
+                !document.querySelector('[class*="SkillActionDetail_alchemyComponent"]')
+            ) {
+                return;
+            }
             // Debounce to avoid excessive updates
             clearTimeout(this.equipmentChangeTimeout);
             this.equipmentChangeTimeout = setTimeout(() => {

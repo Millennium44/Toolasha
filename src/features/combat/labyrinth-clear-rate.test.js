@@ -3733,6 +3733,51 @@ describe('the live clear chance on the attempt bar', () => {
 
         labyrinthClearRate.clearLiveProgress();
     });
+
+    test('ticks of an ordinary fight take the readout down once, then do no clearing work', () => {
+        buildActionBar();
+        openFight();
+        expect(document.querySelector(LIVE_SELECTOR)).not.toBeNull();
+
+        // The run is left for a regular zone: the first tick takes the readout down
+        buildActionBar('Twilight Zone');
+        const node = document.createElement('span');
+        node.className = 'mwi-labyrinth-live-combat';
+        document.body.appendChild(node);
+        labyrinthClearRate.onBattleUpdated(tick(0.9, 0.9, ++atk));
+        expect(document.querySelector(LIVE_SELECTOR)).toBeNull();
+        expect(labyrinthClearRate._fight).toBeNull();
+
+        // Every tick after that finds nothing up and searches nothing for it
+        const search = vi.spyOn(document, 'querySelectorAll');
+        const clear = vi.spyOn(labyrinthClearRate, 'clearLiveCombat');
+        try {
+            for (let i = 0; i < 10; i++) labyrinthClearRate.onBattleUpdated(tick(0.8, 0.8, ++atk));
+            expect(clear).not.toHaveBeenCalled();
+            expect(search.mock.calls.filter(([selector]) => selector.includes('live-combat'))).toHaveLength(0);
+        } finally {
+            search.mockRestore();
+            clear.mockRestore();
+        }
+    });
+
+    test('a readout left up while idle-looking state is cleared is still taken down', () => {
+        // A fight opened then the setting's other state zeroed: the placed node alone keeps it from idling
+        buildActionBar();
+        openFight();
+        labyrinthClearRate._fight = null;
+        clearTimeout(labyrinthClearRate._liveCombatTimeout);
+        labyrinthClearRate._liveCombatTimeout = null;
+        labyrinthClearRate._liveCombatDrawnAt = 0;
+        labyrinthClearRate._liveNodeMaxWidth = 0;
+        labyrinthClearRate._headerReadoutText = {};
+        const row = document.querySelector('[class*="Header_displayName"]');
+        row.textContent = 'Twilight Zone';
+        row.appendChild(Object.assign(document.createElement('span'), { className: 'mwi-labyrinth-live-combat' }));
+
+        labyrinthClearRate.onBattleUpdated(tick(0.8, 0.8, ++atk));
+        expect(document.querySelector(LIVE_SELECTOR)).toBeNull();
+    });
 });
 
 /**
