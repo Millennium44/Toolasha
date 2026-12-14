@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Loot log keeps characters apart
+
+The loot log history and pivot panel no longer show the previous character's loot when you switch characters while they load, and a row with no elapsed time shows "—/hr" for XP instead of a rate of 0.
+
 ### Pop-out chat never posts to the wrong channel
 
 A line sent from the pop-out chat goes to its own channel's tab, found by channel rather than by its English name, and is not sent at all when that tab is missing, instead of landing in whichever channel was open.
