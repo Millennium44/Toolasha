@@ -2485,7 +2485,10 @@ function costOf(
         // The worn piece used up: its sale is the very trade-in the baseline nets (the same lookup), so the
         // unknown cancels and the real cost is known after all
         if (!noSell && heldCopyAt(copy.itemHrid, copy.level, worn)?.worn === true) return 0;
-        return dataManager.getItemDetails?.(copy.itemHrid)?.isTradable === false ? 0 : null;
+        return (() => {
+            const d = dataManager.getItemDetails?.(copy.itemHrid);
+            return d && d.isTradable !== true ? 0 : null;
+        })();
     };
     const realOf = (gross, copy) => {
         const sale = gives(copy);

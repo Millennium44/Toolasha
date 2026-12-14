@@ -226,9 +226,9 @@ describe('Task shop lines', () => {
     });
 
     beforeEach(() => {
-        mocks.items['/items/chest'] = { name: 'Chest', isOpenable: true, isTradable: false };
-        mocks.items['/items/crate'] = { name: 'Crate', isOpenable: true, isTradable: false };
-        mocks.items['/items/crystal'] = { name: 'Crystal', isTradable: false };
+        mocks.items['/items/chest'] = { name: 'Chest', isOpenable: true };
+        mocks.items['/items/crate'] = { name: 'Crate', isOpenable: true };
+        mocks.items['/items/crystal'] = { name: 'Crystal' };
         mocks.taskShopItemDetailMap = {
             a: taskLine('/items/essence', 10, 2),
             b: taskLine('/items/chest', 30),

@@ -58,7 +58,7 @@ export function suggestProtectionSubstituteProxyPrice(itemHrid) {
 
     // The saved override is read as a pre-tax price, but the EV calculator only taxes a
     // tradable drop; an untradeable substitute would keep the Mirror's gross quote, so net it here
-    const substituteTradable = dataManager.getItemDetails(itemHrid)?.isTradable !== false;
+    const substituteTradable = dataManager.getItemDetails(itemHrid)?.isTradable === true;
     const price = priceInfo.needsTax && !substituteTradable ? calculatePriceAfterTax(priceInfo.value) : priceInfo.value;
     return { price, viaItemHrid: UNIVERSAL_PROTECTION_ITEM_HRID };
 }

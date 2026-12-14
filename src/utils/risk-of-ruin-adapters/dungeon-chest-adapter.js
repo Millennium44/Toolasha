@@ -135,7 +135,7 @@ function priceRealizedDrop(itemHrid, count) {
     if (itemHrid === COIN_HRID) return count * resolved.value;
 
     const itemDetails = dataManager.getItemDetails(itemHrid);
-    const canBeSold = itemDetails?.isTradable !== false;
+    const canBeSold = itemDetails?.isTradable === true;
     return canBeSold && resolved.needsTax ? calculatePriceAfterTax(resolved.value) * count : count * resolved.value;
 }
 

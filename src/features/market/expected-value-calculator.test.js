@@ -136,7 +136,7 @@ beforeEach(() => {
     mocks.itemDetails = {
         [CHEST_HRID]: { name: 'Test Chest', isOpenable: true },
         [GEM_HRID]: { name: 'Test Gem', isTradable: true },
-        [JUNK_HRID]: { name: 'Test Junk', isTradable: false },
+        [JUNK_HRID]: { name: 'Test Junk' },
     };
     mocks.prices = {
         [GEM_HRID]: 1000,
@@ -314,7 +314,7 @@ describe('calculateSingleContainer', () => {
         const junkValue = 1 * 3 * 50 * (1 - MARKET_TAX); // avg count 3, taxed (junk is tradable per isTradable check... wait untradable)
         const coinValue = 1 * 100 * 1; // untaxed
 
-        // Junk is isTradable: false, so it is NOT taxed
+        // Junk carries no isTradable key (how the game marks an untradable item), so it is NOT taxed
         const junkUntaxed = 1 * 3 * 50;
         expect(ev).toBeCloseTo(gemValue + junkUntaxed + coinValue, 6);
         // Sanity: confirms the tax was in fact skipped for junk
@@ -738,7 +738,7 @@ describe('a self-dropping openable', () => {
 
     beforeEach(() => {
         mocks.itemDetails[PURPLES_GIFT] = { name: "Purple's Gift", isOpenable: true, isTradable: true };
-        mocks.itemDetails['/items/coin'] = { name: 'Gold', isTradable: false };
+        mocks.itemDetails['/items/coin'] = { name: 'Gold' };
         mocks.initData.openableLootDropMap = {
             [PURPLES_GIFT]: [
                 { itemHrid: '/items/coin', dropRate: 1, minCount: 30000, maxCount: 60000 },
@@ -1566,8 +1566,8 @@ describe('Task Tokens and Task Crystals in a chest', () => {
         mocks.itemDetails[ARTISAN] = { name: "Large Artisan's Crate", isOpenable: true };
         mocks.itemDetails[CACHE] = { name: 'Large Meteorite Cache', isOpenable: true };
         mocks.itemDetails[GIFT] = { name: "Purple's Gift", isOpenable: true, isTradable: true };
-        mocks.itemDetails[TASK_TOKEN] = { name: 'Task Token', isTradable: false };
-        mocks.itemDetails[TASK_CRYSTAL] = { name: 'Task Crystal', isTradable: false };
+        mocks.itemDetails[TASK_TOKEN] = { name: 'Task Token' };
+        mocks.itemDetails[TASK_CRYSTAL] = { name: 'Task Crystal' };
         mocks.itemDetails[BAD_ROW] = { name: 'Unlisted', isTradable: true };
         delete mocks.prices[GIFT];
         mocks.initData = {

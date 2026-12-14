@@ -5266,7 +5266,11 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
         const vendor = atLevel === 0 ? Number(gameData?.itemDetailMap?.[hrid]?.sellPrice) || 0 : 0;
         const market = afterSaleTax(quote(hrid, atLevel, 'sell'));
         const value = Math.max(vendor, market);
-        return value > 0 ? value : gameData?.itemDetailMap?.[hrid]?.isTradable === false ? 0 : null;
+        return value > 0
+            ? value
+            : gameData?.itemDetailMap?.[hrid] && gameData.itemDetailMap[hrid].isTradable !== true
+              ? 0
+              : null;
     };
     const hrids = new Set(
         [itemHrid, recipe?.upgradeItemHrid, ...removedPieces(candidate).map((piece) => piece.hrid)].filter(Boolean)
