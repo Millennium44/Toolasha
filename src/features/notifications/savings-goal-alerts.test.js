@@ -25,6 +25,8 @@ const game = vi.hoisted(() => ({
     priceListeners: [],
     notified: [],
     fired: true,
+    online: true,
+    connHandlers: {},
     /** `itemHrid:level` → epoch ms; `''` is the bare snapshot timestamp */
     priceTimestamps: {},
 }));
@@ -32,6 +34,17 @@ const game = vi.hoisted(() => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key, fallback = false) => (key in game.settings ? game.settings[key] : fallback),
+    },
+}));
+vi.mock('../../core/connection-state.js', () => ({
+    default: {
+        isConnected: () => game.online,
+        on: (event, handler) => {
+            game.connHandlers[event] = handler;
+        },
+        off: (event, handler) => {
+            if (game.connHandlers[event] === handler) delete game.connHandlers[event];
+        },
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({
@@ -99,6 +112,8 @@ beforeEach(() => {
     game.priceListeners = [];
     game.notified = [];
     game.fired = true;
+    game.online = true;
+    game.connHandlers = {};
     game.priceTimestamps = { '': NOW - 2 * 60 * 1000 };
     savingsGoalAlerts.disable();
 });
@@ -109,6 +124,43 @@ describe('the setting', () => {
         expect(definition).toBeTruthy();
         expect(definition.type).toBe('checkbox');
         expect(definition.default).toBe(false);
+    });
+});
+
+describe('offline', () => {
+    test('a goal reached while offline is held, then announced once on reconnect', async () => {
+        game.targets = [gearTarget({ affordable: false })];
+        await savingsGoalAlerts.initialize();
+        savingsGoalAlerts.check();
+
+        game.online = false;
+        game.targets = [gearTarget({ affordable: true })];
+        savingsGoalAlerts.check();
+        expect(game.notified).toHaveLength(0);
+
+        game.online = true;
+        expect(game.connHandlers.reconnected).toBeUndefined();
+        game.dmHandlers.character_initialized();
+        expect(game.notified).toHaveLength(1);
+        savingsGoalAlerts.check();
+        expect(game.notified).toHaveLength(1);
+    });
+
+    test('a goal the refreshed data no longer affords is not announced on reconnect', async () => {
+        game.targets = [gearTarget({ affordable: false })];
+        await savingsGoalAlerts.initialize();
+        savingsGoalAlerts.check();
+
+        game.online = false;
+        game.targets = [gearTarget({ affordable: true })];
+        savingsGoalAlerts.check();
+
+        // The coins were spent elsewhere while this tab was offline: the reconnect's inventory says so
+        game.online = true;
+        game.targets = [gearTarget({ affordable: false })];
+        expect(game.connHandlers.reconnected).toBeUndefined();
+        game.dmHandlers.character_initialized();
+        expect(game.notified).toHaveLength(0);
     });
 });
 

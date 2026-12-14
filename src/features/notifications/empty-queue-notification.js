@@ -93,6 +93,9 @@ class EmptyQueueNotification {
         // jump from the old length to the new one is not read as a drop
         const initHandler = (data) => {
             this.lastCount = Array.isArray(data?.characterActions) ? data.characterActions.length : null;
+            // The queue was refilled while this tab was away (no actions_updated reaches it): the next empty is
+            // a fresh transition, not the one already announced before the drop
+            if (this.lastCount > 0) this.wasEmpty = false;
         };
 
         webSocketHook.on('init_character_data', initHandler);
@@ -114,11 +117,14 @@ class EmptyQueueNotification {
 
         this.checkThresholds(count);
 
+        const isEmpty = count === 0;
+
         if (!config.getSetting('notifiEmptyAction')) {
+            // Followed while the notice is off, so switching it back on later does not inherit an "already
+            // announced" bit from before the queue refilled
+            this.wasEmpty = isEmpty;
             return;
         }
-
-        const isEmpty = count === 0;
 
         // Only notify on transition from not-empty to empty
         if (isEmpty && !this.wasEmpty) {

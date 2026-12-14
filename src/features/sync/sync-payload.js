@@ -278,9 +278,10 @@ function readStamp(stamp) {
  *
  * The later change wins, by the wall clock of the device that made it. The
  * sync counter each side had reached breaks an exact tie of clocks and
- * nothing more. A device whose clock runs fast wins every setting both devices
- * changed within that skew, which is the price of honouring "the change I made
- * last" across devices with no shared clock.
+ * nothing more. A change made over a stamp this device already holds is
+ * stamped after it (`settingsStorage._planStamps`), so a change made after
+ * pulling a fast clock's stamp still wins. Two changes neither device had seen
+ * the other make are left to the clocks: a fast one wins those within its skew.
  *
  * A system stamp (`at: 0`: a migration, a default rewrite, the first-load
  * seed) is older than any change a person made, so it never beats one.

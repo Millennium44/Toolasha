@@ -78,6 +78,43 @@ describe('empty queue notification', () => {
         expect(game.notified).toEqual([{ key: 'empty-queue', message: 'Your action queue is empty!' }]);
     });
 
+    test('a queue refilled while offline: the first empty after the reconnect is announced again', () => {
+        game.actions = [];
+        game.wsHandlers.actions_updated({});
+        expect(game.notified).toHaveLength(1);
+
+        // Refilled elsewhere while the tab was away; only the login payload says so
+        game.actions = [{ actionHrid: '/actions/foraging/x' }];
+        game.wsHandlers.init_character_data({ characterActions: game.actions });
+
+        game.actions = [];
+        game.wsHandlers.actions_updated({});
+        expect(game.notified).toHaveLength(2);
+    });
+
+    test('a reconnect into a still-empty queue does not repeat the announcement', () => {
+        game.actions = [];
+        game.wsHandlers.actions_updated({});
+        game.wsHandlers.init_character_data({ characterActions: [] });
+        game.wsHandlers.actions_updated({});
+        expect(game.notified).toHaveLength(1);
+    });
+
+    test('refilling while the notice is switched off does not leave it silenced once switched on', () => {
+        game.actions = [];
+        game.wsHandlers.actions_updated({});
+        expect(game.notified).toHaveLength(1);
+
+        game.setting = false;
+        game.actions = [{ actionHrid: '/actions/foraging/x' }];
+        game.wsHandlers.actions_updated({});
+
+        game.setting = true;
+        game.actions = [];
+        game.wsHandlers.actions_updated({});
+        expect(game.notified).toHaveLength(2);
+    });
+
     test('staying empty across multiple updates only notifies once', () => {
         game.actions = [];
         game.wsHandlers.actions_updated({});

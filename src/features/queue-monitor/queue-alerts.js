@@ -128,12 +128,18 @@ class QueueAlerts {
                 await releaseAlert(key, token);
                 return null;
             }
-            this.announced.set(characterId, idleSince);
 
-            notificationService.notify(
+            const result = notificationService.notify(
                 `character-idle:${characterId}`,
                 `${character.characterName} has probably run out of queued actions.`
             );
+            if (result?.fired !== true) {
+                // Reached no channel (no toast host yet, permission refused): give the claim back and leave the
+                // spell unannounced, so the next pass retries it rather than losing it for good
+                await releaseAlert(key, token);
+                return null;
+            }
+            this.announced.set(characterId, idleSince);
             return character;
         } catch (error) {
             console.error('[QueueAlerts] Failed to claim alert:', error);

@@ -2418,6 +2418,40 @@ describe('settings change stamps, for the sync merge', () => {
         expect(stored.get(STAMPS).chatCommands.at).toBe(NOW);
     });
 
+    test('a change over a stamp from a clock running ahead is stamped after it, so the next sync keeps it', async () => {
+        stored.set('json:script_settingsMap_alice', {
+            chatCommands: { isTrue: true },
+            whatsNew_showPopup: { isTrue: true },
+        });
+        // Pulled from a device an hour ahead
+        stored.set(STAMPS, {
+            chatCommands: { at: NOW + 3_600_000, seq: 2 },
+            whatsNew_showPopup: { at: 5, seq: 1 },
+        });
+        await settingsStorage.saveSettings(
+            { chatCommands: { isTrue: false }, whatsNew_showPopup: { isTrue: false } },
+            new Set(['chatCommands', 'whatsNew_showPopup'])
+        );
+        expect(stored.get(STAMPS).chatCommands.at).toBe(NOW + 3_600_001);
+        // An older held stamp leaves the clock as it is
+        expect(stored.get(STAMPS).whatsNew_showPopup.at).toBe(NOW);
+    });
+
+    test('once the server clock is known, a change over a stamp from a clock ahead still wins the next pull', async () => {
+        const clock = await import('./server-clock.js');
+        const { localStampWins } = await import('../features/sync/sync-payload.js');
+        clock.resetServerClock();
+        clock.noteServerStamp(NOW, NOW);
+        const ahead = { at: NOW + 3_600_000, seq: 2 };
+        stored.set('json:script_settingsMap_alice', { chatCommands: { isTrue: true } });
+        stored.set(STAMPS, { chatCommands: ahead });
+        await settingsStorage.saveSettings({ chatCommands: { isTrue: false } }, new Set(['chatCommands']));
+        clock.resetServerClock();
+        // A peer that pulled the hour-ahead stamp still holds it
+        expect(localStampWins(stored.get(STAMPS).chatCommands, ahead)).toBe(true);
+        expect(localStampWins(ahead, stored.get(STAMPS).chatCommands)).toBe(false);
+    });
+
     test('a save with no dirty tracking still stamps what it changed', async () => {
         stored.set('json:script_settingsMap_alice', { chatCommands: { isTrue: true } });
         await settingsStorage.saveSettings({ chatCommands: { isTrue: false } });

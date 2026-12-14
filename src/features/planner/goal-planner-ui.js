@@ -1896,9 +1896,9 @@ class GoalPlannerPanel {
         if (skill && (skill.level !== basis.level || skill.experience !== basis.experience)) {
             return 'you have gained experience since';
         }
-        // Within budget is an answer about the coins in hand, so a different purse is a different answer
+        // Within budget is an answer about the coins left to this goal: coins in hand, or a goal above claiming more
         if (Math.round(this._routeBudget(goal.id).gold) !== Math.round(basis.gold))
-            return 'your coins have changed since';
+            return 'the coins left for this goal have changed since';
         return null;
     }
 

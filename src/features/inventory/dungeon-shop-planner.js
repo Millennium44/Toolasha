@@ -39,7 +39,7 @@ import { tokenPriceOf, tokenPricingSide } from '../../utils/token-valuation.js';
 import { isPatientTickOn } from '../../utils/patient-tick.js';
 
 import { openShopTab, setShopFilter } from '../../utils/tester-shop-nav.js';
-import { DUNGEON_TOKEN_HRIDS, dungeonShopOffers, ownedTokenCount } from './dungeon-shop-offers.js';
+import { availableDungeonTokens, dungeonShopOffers, ownedTokenCount } from './dungeon-shop-offers.js';
 import {
     DEFAULT_CAP_DAYS,
     DEFAULT_CAP_SHARE_PERCENT,
@@ -468,7 +468,7 @@ class DungeonShopPlanner {
 
         const select = document.createElement('select');
         select.className = 'toolasha-dungeon-plan-token';
-        for (const hrid of DUNGEON_TOKEN_HRIDS) {
+        for (const hrid of availableDungeonTokens()) {
             const option = document.createElement('option');
             option.value = hrid;
             option.textContent = `${itemName(hrid)} (${formatWithSeparator(ownedTokenCount(hrid))})`;
@@ -861,9 +861,10 @@ function clampHoldPercent(value) {
 
 /** The dungeon token the character holds most of, the first one when none */
 function mostHeldToken() {
-    let best = DUNGEON_TOKEN_HRIDS[0];
+    const tokens = availableDungeonTokens();
+    let best = tokens[0];
     let bestCount = -1;
-    for (const hrid of DUNGEON_TOKEN_HRIDS) {
+    for (const hrid of tokens) {
         const count = ownedTokenCount(hrid);
         if (count > bestCount) {
             best = hrid;

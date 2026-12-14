@@ -18,7 +18,227 @@
  *
  * The stored shape is `{ clearedAt, entries }`. A bare array is what every one
  * of these records held before, and reads as an uncleared record.
+ *
+ * A Clear is stamped with {@link clearStamp}: the earlier of this device's clock and the server's, and an epoch more than
+ * {@link CLEAR_FUTURE_TOLERANCE_MS} ahead of the server (a device whose clock ran fast, or an older build) is
+ * clamped to the server's time the first time it is folded, as the dungeon run history does (`mergeClearEpochs`).
+ * Otherwise a Clear made on a fast clock dropped every entry the other devices recorded until that time arrived,
+ * and the later-wins fold could never lower it. Each device clamps a far-future epoch to the server time of its own
+ * first sight of it, so two devices may hold the same Clear at slightly different instants, and keeps that instant
+ * across reloads (a remembered clamp applies even once its raw epoch is in the past). Until this device's remembered
+ * clamps are read no epoch drops anything: one already held here is kept as it is, one arriving is left out of what
+ * the fold writes, so it is judged (with the mass-drop guard) by a later fold.
  */
+
+import storage from '../core/storage.js';
+import { serverNow, clockOffsetMs } from '../core/server-clock.js';
+
+/** How far ahead of the server's clock a clear epoch may still be believed (as the dungeon history's) */
+export const CLEAR_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+
+/** Where the far-future epochs already clamped are kept: device-local (the `toolasha_local_` prefix never syncs) */
+export const CLEAR_CLAMP_KEY = 'toolasha_local_clearedRecordEpochClamps';
+
+/** How many clamped epochs are remembered; the newest stay */
+export const CLEAR_CLAMP_CAP = 8;
+
+/** Raw far-future epoch to the instant it was first clamped to */
+const clearClamps = new Map();
+let clampsLoaded = false;
+let clampsLoading = null;
+/** Clamps made here and not yet merged into the stored map; kept until a merge lands */
+const unsavedClamps = new Map();
+let clampsPersisting = false;
+let clampRetryTimer = null;
+/** How long a failed merge of the clamps waits before it is tried again */
+const CLAMP_RETRY_MS = 5000;
+
+/**
+ * Put one clamp into a map; for an epoch already there the earlier instant stays. The clamp is the moment the epoch
+ * is treated as, and a fold drops every entry up to it: the earlier of two keeps everything either tab kept, so a
+ * merge can never be what deletes an entry another tab still shows.
+ * @param {Map<number, number>} map
+ * @param {number} raw - The epoch as stamped
+ * @param {number} clamped - The instant it is treated as
+ */
+function mergeClamp(map, raw, clamped) {
+    if (!(raw > 0) || !(clamped > 0)) return;
+    const held = map.get(raw);
+    if (held === undefined || clamped < held) map.set(raw, clamped);
+}
+
+/**
+ * The newest {@link CLEAR_CLAMP_CAP} clamps of a map, by the instant they were made.
+ * @param {Map<number, number>} map
+ * @returns {Map<number, number>}
+ */
+function capClamps(map) {
+    if (map.size <= CLEAR_CLAMP_CAP) return map;
+    return new Map([...map].sort((a, b) => b[1] - a[1]).slice(0, CLEAR_CLAMP_CAP));
+}
+
+/** Fold a stored clamp map (any shape) into `into` */
+function mergeStoredClamps(into, stored) {
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return;
+    for (const [raw, clamped] of Object.entries(stored)) mergeClamp(into, Number(raw), Number(clamped));
+}
+
+/** Replace the in-memory clamps with a capped copy of themselves */
+function capMemory() {
+    const capped = capClamps(clearClamps);
+    if (capped === clearClamps) return;
+    clearClamps.clear();
+    for (const [raw, clamped] of capped) clearClamps.set(raw, clamped);
+}
+
+/**
+ * Merge the clamps made here into the stored map in one transaction: another tab's clamps already there stay, and the
+ * stored map is folded back into memory. Never this tab's snapshot over the stored map, which erased the clamps
+ * another tab had made since this one read them. A merge that fails keeps the clamps in memory and is tried again.
+ */
+function persistClamps() {
+    if (clampsPersisting || unsavedClamps.size === 0) return;
+    clampsPersisting = true;
+    const adding = new Map(unsavedClamps);
+    let merged = null;
+    const finish = (landed) => {
+        clampsPersisting = false;
+        if (landed) {
+            for (const [raw, clamped] of adding) if (unsavedClamps.get(raw) === clamped) unsavedClamps.delete(raw);
+            for (const [raw, clamped] of merged) mergeClamp(clearClamps, raw, clamped);
+            capMemory();
+            persistClamps();
+        } else if (!clampRetryTimer) {
+            clampRetryTimer = setTimeout(() => {
+                clampRetryTimer = null;
+                persistClamps();
+            }, CLAMP_RETRY_MS);
+        }
+    };
+    Promise.resolve()
+        .then(() => {
+            if (typeof storage.update !== 'function') return null;
+            return storage.update(
+                CLEAR_CLAMP_KEY,
+                (current) => {
+                    const next = new Map();
+                    mergeStoredClamps(next, current);
+                    for (const [raw, clamped] of adding) mergeClamp(next, raw, clamped);
+                    merged = capClamps(next);
+                    return Object.fromEntries(merged);
+                },
+                'settings'
+            );
+        })
+        .then((result) => {
+            if (!result || !merged) console.warn('[ClearedRecord] Could not keep the epoch clamp; trying again');
+            finish(Boolean(result && merged));
+        })
+        .catch((error) => {
+            console.warn('[ClearedRecord] Could not keep the epoch clamp:', error);
+            finish(false);
+        });
+}
+
+/**
+ * Load the remembered clamps from this device, once per page. Started at module load, and awaited before every
+ * clearable record's load ({@link withClearClamps}). Until they are read no epoch is judged: an epoch clamped before
+ * a reload may have fallen behind the clock since, and read raw it would drop what was recorded after its clamp. So a
+ * fold before the load drops nothing, keeps its own epoch and leaves the incoming one out (see {@link mergeClearable}).
+ * @returns {Promise<void>}
+ */
+export function loadClearClamps() {
+    if (clampsLoading) return clampsLoading;
+    clampsLoading = (async () => {
+        try {
+            // Before storage is initialized `get` answers its default, which would pass for "nothing remembered"
+            const probe =
+                typeof storage.tryGet === 'function' ? await storage.tryGet(CLEAR_CLAMP_KEY, 'settings') : null;
+            if (probe == null) {
+                clampsLoading = null;
+                return;
+            }
+            mergeStoredClamps(clearClamps, probe.found ? probe.value : null);
+            capMemory();
+            clampsLoaded = true;
+        } catch (error) {
+            console.warn('[ClearedRecord] Could not read the remembered epoch clamps:', error);
+            clampsLoading = null;
+        }
+    })();
+    return clampsLoading;
+}
+
+/**
+ * Forget the in-memory clamps (tests); `loaded: false` is the state before the stored ones are read.
+ * @param {{loaded?: boolean}} [options]
+ */
+export function resetClearClamps({ loaded = true } = {}) {
+    clearClamps.clear();
+    unsavedClamps.clear();
+    clearTimeout(clampRetryTimer);
+    clampRetryTimer = null;
+    clampsPersisting = false;
+    clampsLoaded = loaded;
+    clampsLoading = loaded ? Promise.resolve() : null;
+}
+
+/**
+ * Have a clearable record read the remembered clamps before every load, so the folds its load and its saves run
+ * judge every epoch. A fold that still meets them unread (a sync pull first thing) is safe as well, only slower to
+ * take a Clear.
+ * @param {Object} record - From `createPersistedRecord`
+ * @returns {Object} The same record
+ */
+export function withClearClamps(record) {
+    const { load } = record;
+    record.load = async (...args) => {
+        if (!clampsLoaded) await loadClearClamps();
+        return load(...args);
+    };
+    return record;
+}
+
+/**
+ * The moment to stamp a Clear with: the earlier of this device's clock and the server's. The entries a clear is
+ * compared against carry their recording device's own `Date.now()`, so a Clear stamped ahead of this device's
+ * clock (a slow device on the server's time) dropped its own entries until its clock caught up, and one stamped ahead
+ * of the server (a fast device on its own clock) dropped every other device's. The earlier of the two does neither;
+ * the price is mild: an entry another device recorded just before the Clear can come back.
+ * @returns {number} Epoch milliseconds
+ */
+export function clearStamp() {
+    return Math.min(Date.now(), serverNow());
+}
+
+/**
+ * A clear epoch on the server's clock: as stored, unless it is further ahead of the server than the tolerance,
+ * when it is the server's time it was first seen at (and always that same instant after).
+ * @param {*} value - A stored or downloaded epoch
+ * @returns {number} The epoch, 0 when unusable or not yet judged
+ */
+export function clampClearEpoch(value) {
+    const epoch = Number(value) || 0;
+    if (epoch <= 0) return 0;
+    // Not yet read: any epoch may be one clamped before a reload, whose raw value is behind the clock by now
+    if (!clampsLoaded) {
+        loadClearClamps();
+        return 0;
+    }
+    // Once clamped, always the same instant, even after its raw time has passed: re-clamping to a later "now", or
+    // believing the raw value, would walk the clear over entries recorded since
+    const seen = clearClamps.get(epoch);
+    if (seen !== undefined) return seen;
+    // Until the server's time is known a fast clock cannot be told from a recent clear: nothing is lowered
+    if (clockOffsetMs() === null) return epoch;
+    const now = serverNow();
+    if (epoch <= now + CLEAR_FUTURE_TOLERANCE_MS) return epoch;
+    clearClamps.set(epoch, now);
+    capMemory();
+    unsavedClamps.set(epoch, now);
+    persistClamps();
+    return now;
+}
 
 /**
  * How many entries one fold may drop on a clear the local side does not hold.
@@ -93,8 +313,17 @@ export function clearedRecord(entries = [], clearedAt = 0) {
  */
 export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label = 'record' } = {}) {
     return (base, fresh) => {
-        const ours = clearedAtOf(base);
-        const theirs = clearedAtOf(fresh);
+        // On the server's clock: a fast device's epoch is clamped (see the module header)
+        const rawOurs = clearedAtOf(base);
+        const rawTheirs = clearedAtOf(fresh);
+        const ours = clampClearEpoch(rawOurs);
+        const theirs = clampClearEpoch(rawTheirs);
+        // An epoch not judged yet (the remembered clamps are still being read) drops nothing in this fold. Our own
+        // is kept in what the fold writes, so a Clear held here is not erased: the next fold judges it. Theirs is
+        // not admitted: kept, it would come back as ours next fold and skip the guard below against a clear this
+        // device did not make. It is judged, guard and all, at the next fold that brings it after the clamps load
+        const unjudged = (raw, clamped) => (clamped === 0 && raw > 0 ? raw : 0);
+        const deferred = unjudged(rawOurs, ours);
         const merged = merge(entriesOf(base), entriesOf(fresh)) || [];
 
         const apply = (at) => (at > 0 ? merged.filter((entry) => (Number(timeOf(entry)) || 0) > at) : merged);
@@ -108,9 +337,9 @@ export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label 
                 `[ClearedRecord] Refusing a fold that would drop ${merged.length - kept.length} ${label} entries ` +
                     'at once on a clear this device did not make; every entry is kept. Reset here to clear them.'
             );
-            return clearedRecord(apply(ours), ours);
+            return clearedRecord(apply(ours), Math.max(ours, unjudged(rawOurs, ours)));
         }
-        return clearedRecord(kept, newest);
+        return clearedRecord(kept, Math.max(newest, deferred));
     };
 }
 
@@ -128,7 +357,10 @@ export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label 
  *   unmarked until the next ordinary save.
  * @returns {Promise<boolean>} Whether the write landed
  */
-export function clearRecord(record, clearedAt = Date.now(), shape = clearedRecord) {
+export function clearRecord(record, clearedAt = clearStamp(), shape = clearedRecord) {
     record.set(shape([], clearedAt));
     return record.save({ overwrite: true });
 }
+
+// Read as early as possible, so a sync pull right after a reload finds them
+loadClearClamps();

@@ -1968,7 +1968,13 @@ class SettingsStorage {
                 const seq = Number.isSafeInteger(rawSeq) && rawSeq >= 0 ? rawSeq : null;
                 stamp = { at: Date.now(), seq };
             }
-            for (const id of changed) stamps[id] = { ...stamp };
+            // A change outranks the stamp it was made over, even one from a device whose clock runs ahead: the sync
+            // merge keeps the later stamp, so a plain `now` below the held one handed the setting back
+            for (const id of changed) {
+                const held = Number(stamps[id]?.at);
+                stamps[id] =
+                    system || !Number.isFinite(held) || held < stamp.at ? { ...stamp } : { ...stamp, at: held + 1 };
+            }
             for (const id of unchosen) stamps[id] = { at: 0, seq: null, system: true, fill: true };
         }
         for (const id of removed) delete stamps[id];

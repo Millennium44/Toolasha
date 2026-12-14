@@ -1,5 +1,39 @@
-import { describe, test, expect, vi } from 'vitest';
-import { CLEAR_FOLD_LIMIT, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from './cleared-record.js';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const storageMock = vi.hoisted(() => ({
+    stored: new Map(),
+    tryGet: null,
+    set: null,
+    update: null,
+}));
+storageMock.tryGet = vi.fn(async (key) =>
+    storageMock.stored.has(key) ? { found: true, value: storageMock.stored.get(key) } : { found: false, value: null }
+);
+storageMock.set = vi.fn(async (key, value) => {
+    storageMock.stored.set(key, structuredClone(value));
+    return true;
+});
+const realUpdate = async (key, mutate) => {
+    const found = storageMock.stored.has(key);
+    const value = mutate(found ? structuredClone(storageMock.stored.get(key)) : undefined, found);
+    storageMock.stored.set(key, structuredClone(value));
+    return { written: true, value };
+};
+storageMock.update = vi.fn(realUpdate);
+vi.mock('../core/storage.js', () => ({ default: storageMock }));
+
+import {
+    loadClearClamps,
+    CLEAR_CLAMP_KEY,
+    CLEAR_FOLD_LIMIT,
+    clearRecord,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+    resetClearClamps,
+} from './cleared-record.js';
+import { noteServerStamp, resetServerClock } from '../core/server-clock.js';
 
 /** The union these records already had: everything from both sides, by id */
 const union = (base, fresh) => {
@@ -7,6 +41,9 @@ const union = (base, fresh) => {
     for (const entry of [...base, ...fresh]) byId.set(entry.id, entry);
     return [...byId.values()].sort((a, b) => a.at - b.at);
 };
+// The module reads the clamps at import, before this file's storage mock is filled in: start each test read
+beforeEach(() => resetClearClamps());
+
 const fold = mergeClearable(union, (entry) => entry?.at, { label: 'test' });
 const at = (id, moment) => ({ id, at: moment });
 
@@ -100,6 +137,247 @@ describe('the mass-delete refusal', () => {
 
         expect(merged.clearedAt).toBe(50);
         expect(merged.entries.some((entry) => entry.id === 'ancient')).toBe(false);
+        warn.mockRestore();
+    });
+});
+
+describe('a clear on a device whose clock runs fast (server clock)', () => {
+    const NOW = Date.parse('2026-12-14T12:00:00.000Z');
+    const HOUR = 3_600_000;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        resetServerClock();
+        resetClearClamps();
+        storageMock.stored.clear();
+    });
+
+    afterEach(() => {
+        resetServerClock();
+        resetClearClamps();
+        vi.useRealTimers();
+    });
+
+    test('a Clear is stamped with the server time, not the fast local clock', async () => {
+        // This device runs an hour fast: the server said NOW - 1h when the local clock read NOW
+        noteServerStamp(NOW - HOUR, NOW);
+        let held = null;
+        const record = { set: (value) => (held = value), save: async () => true };
+        await clearRecord(record);
+        expect(held.clearedAt).toBe(NOW - HOUR);
+    });
+
+    test('a fast device’s Clear does not drop what another device records after it', async () => {
+        noteServerStamp(NOW - HOUR, NOW);
+        let held = null;
+        await clearRecord({ set: (value) => (held = value), save: async () => true });
+        // Another device, on a correct clock, records a minute after the (real) Clear
+        const merged = fold([at('later', NOW - HOUR + 60_000)], held);
+        expect(merged.entries.map((e) => e.id)).toEqual(['later']);
+    });
+
+    test('a slow device’s Clear never drops what it records itself after the Clear', async () => {
+        // This device runs ten minutes slow: the server said NOW + 10 min when the local clock read NOW
+        noteServerStamp(NOW + 10 * 60_000, NOW);
+        let held = null;
+        await clearRecord({ set: (value) => (held = value), save: async () => true });
+        expect(held.clearedAt).toBe(NOW);
+        // Its own next entry carries its own clock
+        vi.setSystemTime(new Date(NOW + 60_000));
+        const merged = fold(held, [at('mine', Date.now())]);
+        expect(merged.entries.map((e) => e.id)).toEqual(['mine']);
+    });
+
+    test('entries recorded after a fast clock’s Clear survive it here, and the clamp stays put', async () => {
+        // This device is correct, and has heard from the server
+        noteServerStamp(NOW, NOW);
+        // The other device cleared, stamped an hour ahead of the server; this fold is the first to see it
+        const theirs = clearedRecord([], NOW + HOUR);
+        const merged = fold([at('before', NOW - 60_000)], theirs);
+        expect(merged).toEqual({ clearedAt: NOW, entries: [] });
+        await Promise.resolve();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [NOW + HOUR]: NOW });
+        // Ten minutes on, what this device recorded since survives the same epoch, which lands on the same instant
+        vi.setSystemTime(new Date(NOW + 10 * 60_000));
+        const later = fold([at('since', NOW + 5 * 60_000)], theirs);
+        expect(later.entries.map((e) => e.id)).toEqual(['since']);
+        expect(later.clearedAt).toBe(NOW);
+    });
+
+    test('until the server clock is known an epoch ahead is believed, so a real recent clear still applies', () => {
+        const merged = fold([at('x', NOW)], clearedRecord([], NOW + HOUR));
+        expect(merged).toEqual({ clearedAt: NOW + HOUR, entries: [] });
+    });
+
+    test('before the remembered clamps are read a far-future epoch is left out of the fold, dropping nothing', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: false });
+        storageMock.stored.set(CLEAR_CLAMP_KEY, { [NOW + HOUR]: NOW - 30_000 });
+        const first = fold([at('a', NOW - 60_000)], clearedRecord([], NOW + HOUR));
+        expect(first.entries.map((e) => e.id)).toEqual(['a']);
+        // A Clear arriving unjudged is not admitted as this device's own
+        expect(first.clearedAt).toBe(0);
+        await vi.waitFor(() => expect(storageMock.tryGet).toHaveBeenCalled());
+        await Promise.resolve();
+        await Promise.resolve();
+        // The remembered clamp is the one used once read
+        expect(fold([at('a', NOW - 60_000)], clearedRecord([], NOW + HOUR)).clearedAt).toBe(NOW - 30_000);
+    });
+
+    const many = (count) => Array.from({ length: count }, (_, i) => at('e' + i, NOW - HOUR + i));
+    const settleClamps = async () => {
+        await vi.waitFor(() => expect(storageMock.tryGet).toHaveBeenCalled());
+        await loadClearClamps();
+    };
+
+    const flush = async () => {
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+
+    test('a remembered clamp still applies after a reload, once its raw epoch is in the past', async () => {
+        noteServerStamp(NOW, NOW);
+        const remote = clearedRecord([], NOW + HOUR);
+        // 12:00: another device's Clear, stamped an hour ahead, is clamped to now and remembered
+        const first = fold([at('old', NOW - 60_000)], remote);
+        expect(first.entries).toEqual([]);
+        await flush();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [NOW + HOUR]: NOW });
+        // 12:01: an entry recorded after the Clear
+        vi.setSystemTime(new Date(NOW + 60_000));
+        const kept = fold(clearedRecord([...first.entries, at('after', NOW + 60_000)], first.clearedAt), remote);
+        expect(kept.entries.map((e) => e.id)).toEqual(['after']);
+        // A reload at 13:01: the raw epoch is no longer ahead
+        resetClearClamps({ loaded: false });
+        resetServerClock();
+        vi.setSystemTime(new Date(NOW + HOUR + 60_000));
+        noteServerStamp(Date.now(), Date.now());
+        const early = fold(kept, remote);
+        expect(early.entries.map((e) => e.id)).toEqual(['after']);
+        await loadClearClamps();
+        const late = fold(early, remote);
+        expect(late.entries.map((e) => e.id)).toEqual(['after']);
+        expect(late.clearedAt).toBe(NOW);
+    });
+
+    test('two tabs each clamping an epoch keep both: a reloaded tab still finds its own', async () => {
+        const instance = async () => {
+            vi.resetModules();
+            const clock = await import('../core/server-clock.js');
+            const cleared = await import('./cleared-record.js');
+            clock.noteServerStamp(Date.now(), Date.now());
+            await cleared.loadClearClamps();
+            return { ...cleared, fold: cleared.mergeClearable(union, (entry) => entry?.at, { label: 'test' }) };
+        };
+        const tabA = await instance();
+        const tabB = await instance();
+        const X = NOW + HOUR;
+        const Y = NOW + 2 * HOUR;
+        // Both tabs have read the (empty) map; A clamps X at 12:00, then B clamps Y a minute later
+        tabA.fold([], clearedRecord([], X));
+        await flush();
+        vi.setSystemTime(new Date(NOW + 60_000));
+        tabB.fold([], clearedRecord([], Y));
+        await flush();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [X]: NOW, [Y]: NOW + 60_000 });
+        // A reloads after X has passed: its clamp is still found, so an entry from 12:00:30 stays
+        vi.setSystemTime(new Date(NOW + 3 * HOUR));
+        const reloaded = await instance();
+        const out = reloaded.fold([at('after', NOW + 30_000)], clearedRecord([], X));
+        expect(out.entries.map((e) => e.id)).toEqual(['after']);
+        expect(out.clearedAt).toBe(NOW);
+        vi.resetModules();
+    });
+
+    test('a clamp both tabs made keeps the earlier instant, which drops the least', async () => {
+        noteServerStamp(NOW, NOW);
+        const X = NOW + HOUR;
+        storageMock.stored.set(CLEAR_CLAMP_KEY, { [X]: NOW - 120_000 });
+        // This tab read the map before the other tab stored its clamp, and clamps X itself, later
+        fold([], clearedRecord([], X));
+        await flush();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [X]: NOW - 120_000 });
+        // And takes the earlier instant itself, once the merge lands
+        expect(fold([at('kept', NOW - 60_000)], clearedRecord([], X)).entries.map((e) => e.id)).toEqual(['kept']);
+    });
+
+    test('a clamp whose merge fails is kept in memory and merged again later', async () => {
+        noteServerStamp(NOW, NOW);
+        const X = NOW + HOUR;
+        storageMock.update.mockImplementationOnce(async () => null);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        fold([], clearedRecord([], X));
+        await flush();
+        expect(storageMock.stored.has(CLEAR_CLAMP_KEY)).toBe(false);
+        // Memory still holds it: a later entry survives
+        vi.setSystemTime(new Date(NOW + 60_000));
+        expect(fold([at('after', NOW + 30_000)], clearedRecord([], X)).clearedAt).toBe(NOW);
+        await vi.advanceTimersByTimeAsync(5000);
+        await flush();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [X]: NOW });
+        warn.mockRestore();
+    });
+
+    test('a past epoch never clamped applies as it is once the clamps are read', async () => {
+        noteServerStamp(NOW, NOW);
+        const out = fold([at('before', NOW - 2 * HOUR), at('after', NOW - 60_000)], clearedRecord([], NOW - HOUR));
+        expect(out.entries.map((e) => e.id)).toEqual(['after']);
+        expect(out.clearedAt).toBe(NOW - HOUR);
+    });
+
+    test('when the clamps cannot be read, an incoming Clear stays unjudged and drops nothing', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: false });
+        storageMock.tryGet.mockImplementation(async () => null);
+        try {
+            const remote = clearedRecord([], NOW - HOUR);
+            const first = fold([at('before', NOW - 2 * HOUR)], remote);
+            await loadClearClamps();
+            const second = fold(first, remote);
+            for (const out of [first, second]) {
+                expect(out.entries.map((e) => e.id)).toEqual(['before']);
+                expect(out.clearedAt).toBe(0);
+            }
+        } finally {
+            storageMock.tryGet.mockImplementation(async (key) =>
+                storageMock.stored.has(key)
+                    ? { found: true, value: storageMock.stored.get(key) }
+                    : { found: false, value: null }
+            );
+        }
+    });
+
+    test('a far-future Clear from another device, met before the clamps are read, cannot skip the mass-drop guard', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: false });
+        const remote = clearedRecord([], NOW + HOUR);
+        const first = fold(many(101), remote);
+        expect(first.entries).toHaveLength(101);
+        await settleClamps();
+        // Folded again, once the clamps are read: the guard holds, nothing is dropped
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const second = fold(first, remote);
+        expect(second.entries).toHaveLength(101);
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
+    });
+
+    test('a Clear held here, met before the clamps are read, is kept in what the fold writes', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: false });
+        const local = clearedRecord([at('old', NOW - HOUR)], NOW + HOUR);
+        const first = fold(local, [at('a', NOW - 60_000)]);
+        expect(first.clearedAt).toBe(NOW + HOUR);
+        expect(first.entries.map((e) => e.id)).toEqual(['old', 'a']);
+    });
+
+    test('a far-future Clear from another device, once the clamps are read, still meets the guard', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: true });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const out = fold(many(101), clearedRecord([], NOW + HOUR));
+        expect(out.entries).toHaveLength(101);
+        expect(warn).toHaveBeenCalled();
         warn.mockRestore();
     });
 });

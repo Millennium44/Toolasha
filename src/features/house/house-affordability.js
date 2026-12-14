@@ -134,6 +134,9 @@ let untracked = new Set();
  */
 let untrackedKnownFor = null;
 
+/** The list as last read from or saved to disk for `untrackedKnownFor`: what a failed save goes back to */
+let untrackedOnDisk = new Set();
+
 /**
  * @returns {Set<string>} Room hrids left out of the count
  */
@@ -151,6 +154,9 @@ export function isRoomTracked(houseRoomHrid) {
 
 /** Counts this tab's saves, so only the newest one to answer replaces the in-memory list */
 let untrackedWriteSeq = 0;
+
+/** Each room's newest save: a failed save takes back its own change only when nothing newer set that room */
+const roomWriteSeq = new Map();
 
 /**
  * Start or stop counting a room.
@@ -180,6 +186,7 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
     if (tracked) untracked.delete(houseRoomHrid);
     else untracked.add(houseRoomHrid);
     const seq = ++untrackedWriteSeq;
+    roomWriteSeq.set(houseRoomHrid, seq);
 
     let result = null;
     try {
@@ -199,12 +206,18 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
     const stillHere = dataManager.getCurrentCharacterId() === charId && untrackedKnownFor === charId;
     if (!result) {
         console.error('[Houses] Which rooms to count could not be saved; showing what is stored.');
-        // Not saved: show what is stored rather than a change that did not land
+        // Not saved: show what is stored rather than a change that did not land. Taken back here first, since the
+        // read below keeps the list in memory when it fails too (a database that stopped answering)
+        if (stillHere && roomWriteSeq.get(houseRoomHrid) === seq) {
+            if (untrackedOnDisk.has(houseRoomHrid)) untracked.add(houseRoomHrid);
+            else untracked.delete(houseRoomHrid);
+        }
         if (stillHere) loadUntrackedRooms();
         return false;
     }
-    if (stillHere && seq === untrackedWriteSeq && Array.isArray(result.value)) {
-        untracked = new Set(result.value);
+    if (stillHere && Array.isArray(result.value)) {
+        untrackedOnDisk = new Set(result.value);
+        if (seq === untrackedWriteSeq) untracked = new Set(result.value);
     }
     return true;
 }
@@ -252,6 +265,7 @@ export async function loadUntrackedRooms() {
         if (dataManager.getCurrentCharacterId() !== charId) return untracked;
         if (read.ok) {
             untracked = Array.isArray(read.value) ? new Set(read.value) : new Set();
+            untrackedOnDisk = new Set(untracked);
             untrackedKnownFor = charId ?? null;
         } else {
             unreadable(charId);

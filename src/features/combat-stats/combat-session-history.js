@@ -35,7 +35,15 @@
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
-import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearStamp,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+    withClearClamps,
+} from '../../utils/cleared-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
 /**
@@ -333,13 +341,15 @@ export function mergeSessionHistory(base, fresh) {
     return storedShape(folded.entries, folded.clearedAt);
 }
 
-const sessionRecord = createPersistedRecord({
-    base: STORE_KEY,
-    store: STORE_NAME,
-    empty: () => [],
-    merge: mergeSessionHistory,
-    label: 'CombatSessionHistory',
-});
+const sessionRecord = withClearClamps(
+    createPersistedRecord({
+        base: STORE_KEY,
+        store: STORE_NAME,
+        empty: () => [],
+        merge: mergeSessionHistory,
+        label: 'CombatSessionHistory',
+    })
+);
 
 /*
  * Registered so a cross-device sync PULL combines this record instead of
@@ -500,7 +510,7 @@ export async function archiveSession(snapshot) {
 export async function clearSessions() {
     try {
         // Stamped with the moment, so the Clear outlives a pull of the old copy
-        await clearRecord(record(), Date.now());
+        await clearRecord(record(), clearStamp());
     } catch (error) {
         console.error('[CombatSessionHistory] Clearing the session list failed:', error);
     }

@@ -16,6 +16,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Guild trial tracking, the damage tracker, floating combat text and several page watchers do far less work on each combat update, so the page hitches less while fighting.
 - Loot no longer reprices every inventory tile or the alchemy figures: only the stacks that changed are redrawn, and the net worth breakdown is rebuilt only while it is open.
 
+### Sync keeps edits made around a switch or a fast clock
+
+- An edit made just before switching character is saved under that character, never lost or filed under the next one.
+- A Clear on synced histories is stamped with server time, so a device with a fast clock no longer wipes entries other devices record; a setting you just changed, and a renamed budget basket, win over a copy from such a device.
+
+### Audit round 61
+
+- A failed house-room save goes back to what is really saved instead of showing the unsaved tick.
+- Calibration says it can't tell what moved when your pricing mode changed between batches, and notes that older versions were measured at ask prices; the planner route says the coins left for the goal changed.
+- On the live server, Risk of Ruin's chest picker and the dungeon shop planner no longer list the test-server-only temple.
+
+### Alerts that no longer go quiet
+
+- The empty-queue alert fires again after a queue refilled while offline or with the setting off, and the idle-alt alert retries when it could not be shown.
+- Savings-goal and consumable alerts wait while disconnected, and Philosopher's Stone and idle notices have their own names in the digest.
+
 ### Signup removals link both names
 
 In chat, "miku removed Hasik's signup for Foraging." now makes both names clickable to open their profiles, in the main chat and the pop-out window.
