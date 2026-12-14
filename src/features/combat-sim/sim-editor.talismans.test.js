@@ -566,3 +566,19 @@ describe('Belt equipment row', () => {
         expect(el.textContent).not.toContain('could not be drawn');
     });
 });
+
+describe('run label for a belt saved under its old hrid', () => {
+    test('names the belt by the name the game lists now, and a re-pick of the same belt is no change', async () => {
+        const { RENAMED_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+        game.gameData.itemDetailMap = { ...RENAMED_BELT_ITEMS };
+        const { editor } = open([dtoWith('player1', '/items/large_talisman_belt', null, 5)]);
+        const edited = editor._editedDTOs.player1;
+        edited.equipment[BELT] = { hrid: '/items/dragon_belt', enhancementLevel: 5 };
+        expect(editor.generateSimLabel('player1')).toContain("Orion's Belt \u2192 Dragon Belt");
+        expect(editor.generateSimLabel('player1')).not.toContain('large_talisman_belt');
+        // The same belt picked again under its new hrid, one level up: a level change, not a swap
+        edited.equipment[BELT] = { hrid: '/items/orions_belt', enhancementLevel: 6 };
+        expect(editor.generateSimLabel('player1')).toContain('Belt +5\u2192+6');
+        expect(editor.generateSimLabel('player1')).not.toContain('\u2192 Orion');
+    });
+});
