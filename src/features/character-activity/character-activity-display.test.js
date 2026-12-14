@@ -65,7 +65,7 @@ describe('staleness and expiry', () => {
 
     test('a record older than the maximum age is expired rather than shown as fact', () => {
         const old = record({ observedAt: NOW - MAX_RECORD_AGE_MS - 1 });
-        const state = computeSlotDisplayState(old, { id: '1' }, PREFS, NOW);
+        const state = computeSlotDisplayState(old, { id: '1', isOnline: true }, PREFS, NOW);
 
         expect(state.firstLineText).toBe('Activity status expired');
         expect(state.limiterColor).toBe('neutral');
@@ -74,7 +74,7 @@ describe('staleness and expiry', () => {
 
     test('a record just inside the maximum age is still shown', () => {
         const nearly = record({ observedAt: NOW - MAX_RECORD_AGE_MS + HOUR, endsInMs: 4 * HOUR });
-        const state = computeSlotDisplayState(nearly, { id: '1' }, PREFS, NOW);
+        const state = computeSlotDisplayState(nearly, { id: '1', isOnline: true }, PREFS, NOW);
 
         expect(state.firstLineText).toBe('Cow');
         expect(state.limiterColor).toBe('green');
@@ -200,6 +200,20 @@ describe('offline cap overlay', () => {
         expect(resolved.terminalAt).toBe(wentOffline + 24 * HOUR);
     });
 
+    test('a finite queue is not asserted for a character that is not online and has no offline time', () => {
+        const queued = record({ endsInMs: 20 * HOUR, offline: { hourCap: 8, mooPassExpireTime: null } });
+
+        expect(computeSlotDisplayState(queued, { id: '1', isOnline: false }, PREFS, NOW)).toMatchObject({
+            limiterText: 'End time unavailable',
+            limiterColor: 'neutral',
+        });
+        expect(computeSlotDisplayState(queued, { id: '1' }, PREFS, NOW).limiterText).toBe('End time unavailable');
+        // An online character has no cap running: its queue keeps its own end
+        expect(computeSlotDisplayState(queued, { id: '1', isOnline: true }, PREFS, NOW).limiterText).toContain(
+            'Queue ends'
+        );
+    });
+
     test('a character never seen offline never reaches the MooPass comparison at all', () => {
         // `mooPassExpireTime > freshLastOfflineTime` is false against a null, which would
         // read as "the pass was already dead" and quietly trust a cap nothing has measured.
@@ -229,7 +243,7 @@ describe('offline cap overlay', () => {
 
 describe('the two lines a slot shows', () => {
     test('plenty of runway is green and names the action', () => {
-        const state = computeSlotDisplayState(record({ endsInMs: 4 * HOUR }), { id: '1' }, PREFS, NOW);
+        const state = computeSlotDisplayState(record({ endsInMs: 4 * HOUR }), { id: '1', isOnline: true }, PREFS, NOW);
 
         expect(state.limiterColor).toBe('green');
         expect(state.firstLineText).toBe('Cow');
@@ -237,13 +251,18 @@ describe('the two lines a slot shows', () => {
     });
 
     test('under an hour left is amber', () => {
-        const state = computeSlotDisplayState(record({ endsInMs: 30 * 60 * 1000 }), { id: '1' }, PREFS, NOW);
+        const state = computeSlotDisplayState(
+            record({ endsInMs: 30 * 60 * 1000 }),
+            { id: '1', isOnline: true },
+            PREFS,
+            NOW
+        );
 
         expect(state.limiterColor).toBe('yellow');
     });
 
     test('a deadline already past is red and in the past tense', () => {
-        const state = computeSlotDisplayState(record({ endsInMs: -HOUR }), { id: '1' }, PREFS, NOW);
+        const state = computeSlotDisplayState(record({ endsInMs: -HOUR }), { id: '1', isOnline: true }, PREFS, NOW);
 
         expect(state.limiterColor).toBe('red');
         expect(state.limiterText).toContain('Queue ended');
@@ -305,12 +324,12 @@ describe('the two lines a slot shows', () => {
         ];
         const rec = record({ endsInMs: null, terminalCause: 'unknown', segments });
 
-        const during = computeSlotDisplayState(rec, { id: '1' }, PREFS, NOW);
+        const during = computeSlotDisplayState(rec, { id: '1', isOnline: true }, PREFS, NOW);
         expect(during.firstLineText).toBe('Cooking +1 queued');
         expect(during.actionTypeHrid).toBe('/action_types/cooking');
         expect(during.limiterText).toBe('End time unavailable');
 
-        const after = computeSlotDisplayState(rec, { id: '1' }, PREFS, NOW + 4 * HOUR);
+        const after = computeSlotDisplayState(rec, { id: '1', isOnline: true }, PREFS, NOW + 4 * HOUR);
         expect(after.firstLineText).toBe('Enhancing');
         expect(after.actionTypeHrid).toBe('/action_types/enhancing');
     });
@@ -324,7 +343,7 @@ describe('the two lines a slot shows', () => {
                 { actionName: 'Bread', actionTypeHrid: '/action_types/cooking', endAt: NOW + 6 * HOUR },
             ],
         });
-        const state = computeSlotDisplayState(queued, { id: '1' }, PREFS, NOW);
+        const state = computeSlotDisplayState(queued, { id: '1', isOnline: true }, PREFS, NOW);
 
         expect(state.firstLineText).toBe('Cow +2 queued');
     });
