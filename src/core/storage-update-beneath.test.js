@@ -221,3 +221,64 @@ describe('Storage.update over a queued fold that deletes the key', () => {
         expect(disk.get('chunk')).toEqual([9]);
     });
 });
+
+describe('Storage.set with a fold against a plain write already in flight', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._closingForTeardown = false;
+    });
+
+    afterEach(() => {
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const union = (stored, value) => [...new Set([...(stored || []), ...value])];
+
+    test('a debounced fold queued while a reset travels and fails folds into the reset', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old1', 'old2'] });
+        storage.db = db;
+
+        // A reset (plain write) is landing when the next folding write is asked for
+        storage.set('ids', ['kept'], 'settings');
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        storage.set('ids', ['new'], 'settings', false, { fold: union });
+        await settle();
+        await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY);
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'new']);
+    });
+
+    test('an immediate fold asked for while a reset travels and fails folds into the reset', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old1', 'old2'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        await storage.set('ids', ['new'], 'settings', true, { fold: union });
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'new']);
+    });
+
+    test('a reset that commits first is folded over from the disk, once', async () => {
+        const { db, disk } = createSerialDb({ ids: ['old1'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        await storage.set('ids', ['new'], 'settings', true, { fold: union });
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'new']);
+    });
+});

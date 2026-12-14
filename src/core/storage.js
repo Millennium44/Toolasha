@@ -526,7 +526,7 @@ class Storage {
          * A write that asks for a key while one of these travels (an `update`, a folding `set`) supersedes it:
          * the generation bump stops a failed one requeueing behind the newer write. A replacement is right to
          * drop it; a read-modify-write is not, since what it reads from disk lacks the value if the write then
-         * fails. Those carry the entry instead, the way they carry one still queued (see `_writeBeneath`).
+         * fails. Those carry the entry instead, the way they carry one still queued (see `_foldBeneath`).
          * @type {Map<string, Object>}
          */
         this._inFlightEntries = new Map();
@@ -1843,13 +1843,14 @@ class Storage {
      * @private
      */
     async _writeNow(key, value, storeName, fold = null, listeners = null) {
-        const superseded = this._supersedePending(`${storeName}:${key}`);
-        const overQueued = fold && superseded && (!superseded.fold || superseded.over);
+        const timerKey = `${storeName}:${key}`;
+        const superseded = this._supersedePending(timerKey);
+        const beneath = this._foldBeneath(timerKey, fold, superseded);
         const success = await this._saveToIndexedDB(
             key,
             value,
             storeName,
-            overQueued ? foldOverQueued(fold, key, value, superseded).fold : fold,
+            beneath ? foldOverQueued(fold, key, value, beneath).fold : fold,
             listeners
         );
         // The coalesced callers were awaiting a write to this key; this is it.
@@ -1887,6 +1888,26 @@ class Storage {
         this.pendingWrites.delete(timerKey);
         this._flushFailures.delete(timerKey);
         return pending;
+    }
+
+    /**
+     * The write a new folding write of a key goes over, if it must: a plain write still queued, or one in flight.
+     *
+     * A plain write is a replacement (a reset, a purge) and a fold asked for after it folds into its value, not
+     * the disk (see `foldOverQueued`). One whose timer already fired is out of the queue and travelling; the new
+     * write's generation bump stops it requeueing if it fails, so the fold carries it too. `foldOverQueued` folds
+     * over the disk instead once that write commits.
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @param {Function|null} fold - The new write's fold
+     * @param {Object|null} queued - The entry still queued for the key, if any
+     * @param {boolean} [withInFlight=true] - False when requeueing the in-flight entry itself
+     * @returns {Object|null} The entry to fold over, or null to fold over the disk
+     * @private
+     */
+    _foldBeneath(timerKey, fold, queued, withInFlight = true) {
+        if (!fold) return null;
+        const beneath = queued || (withInFlight ? this._inFlightEntries.get(timerKey) : null) || null;
+        return beneath && (!beneath.fold || beneath.over) ? beneath : null;
     }
 
     /**
@@ -2584,7 +2605,7 @@ class Storage {
             }
             return;
         }
-        this._debouncedSave(key, entry.value, entry.storeName, entry.fold || null, entry.listeners);
+        this._debouncedSave(key, entry.value, entry.storeName, entry.fold || null, entry.listeners, false);
         const queued = this.pendingWrites.get(timerKey);
         queued.over = entry.over;
         queued.commit = entry.commit;
@@ -2603,10 +2624,11 @@ class Storage {
      * @param {string} storeName - Object store name
      * @param {Function|null} [fold] - See `set`; travels with the value, so whichever path lands it folds
      * @param {Object|null} [listeners] - See `listenersOf`; travels with the value too
+     * @param {boolean} [overInFlight=true] - See `_foldBeneath`; false when `_requeue` puts back the in-flight entry
      * @returns {Promise<boolean>} Whether the write landed
      * @private
      */
-    _debouncedSave(key, value, storeName, fold = null, listeners = null) {
+    _debouncedSave(key, value, storeName, fold = null, listeners = null, overInFlight = true) {
         const timerKey = `${storeName}:${key}`;
 
         // The restore generation this write was scheduled under. A restore that
@@ -2617,8 +2639,8 @@ class Storage {
         const existing = this.pendingWrites.get(timerKey);
         const resolvers = existing?.resolvers || [];
 
-        const overQueued = fold && existing && (!existing.fold || existing.over);
-        const composed = overQueued ? foldOverQueued(fold, key, value, existing) : null;
+        const beneath = this._foldBeneath(timerKey, fold, existing, overInFlight);
+        const composed = beneath ? foldOverQueued(fold, key, value, beneath) : null;
 
         const generation = (this._writeGeneration.get(timerKey) || 0) + 1;
         this._writeGeneration.set(timerKey, generation);
