@@ -520,6 +520,29 @@ class Storage {
          * requeue back into the queue in time to be part of the same flush.
          */
         this._inFlightWrites = new Set();
+        /**
+         * The same in-flight debounced writes, by `${storeName}:${key}`, holding the entry being written.
+         *
+         * A write that asks for a key while one of these travels (an `update`, a folding `set`) supersedes it:
+         * the generation bump stops a failed one requeueing behind the newer write. A replacement is right to
+         * drop it; a read-modify-write is not, since what it reads from disk lacks the value if the write then
+         * fails. Those carry the entry instead, the way they carry one still queued (see `_foldBeneath`).
+         * @type {Map<string, Object>}
+         */
+        this._inFlightEntries = new Map();
+        /**
+         * Writes still outstanding that carry an older queued or in-flight write of a key (an `update`, an
+         * immediate folding `set`), by `${storeName}:${key}`: one token each, `{superseded: boolean}`.
+         *
+         * Such a write puts what it carried back in the queue if it fails, since the carried write was the newest
+         * word on the key when it was asked for. A replacement asked for since (an immediate plain `set`, a
+         * `delete`, a `setMany`) leaves nothing in `pendingWrites` for `_requeue` to see, so it marks these
+         * instead, and the stale write is not put back behind it. A newer write that would build on the key (an
+         * `update`, a fold) takes the carried entry over instead (`_absorbCarried`), since it is in neither
+         * `pendingWrites` nor `_inFlightEntries` for that write to find.
+         * @type {Map<string, Set<{superseded: boolean, entry: ?Object}>>}
+         */
+        this._carriers = new Map();
         this.SAVE_DEBOUNCE_DELAY = 3000; // 3 seconds
         /** A fold's answer for "delete the key" — see {@link FOLD_DELETE} */
         this.FOLD_DELETE = FOLD_DELETE;
@@ -1833,17 +1856,35 @@ class Storage {
      * @private
      */
     async _writeNow(key, value, storeName, fold = null, listeners = null) {
-        const superseded = this._supersedePending(`${storeName}:${key}`);
-        const overQueued = fold && superseded && (!superseded.fold || superseded.over);
-        const success = await this._saveToIndexedDB(
-            key,
-            value,
-            storeName,
-            overQueued ? foldOverQueued(fold, key, value, superseded).fold : fold,
-            listeners
-        );
+        const timerKey = `${storeName}:${key}`;
+        const superseded = this._supersedePending(timerKey);
+        // A plain value is a replacement: nothing older may be carried or put back over it. A fold builds on
+        // what an outstanding carrier holds, and takes it over from that carrier.
+        if (!fold) this._replaceKey(timerKey);
+        const queued = fold ? this._absorbCarried(key, timerKey, superseded) : superseded;
+        // A carried entry this took over is folded beneath it whatever its kind: the carrier no longer keeps it
+        const absorbed = queued && queued !== superseded;
+        const beneath = absorbed ? queued : this._foldBeneath(timerKey, fold, queued, true, true);
+        const carry = beneath ? this._carry(timerKey, beneath) : null;
+        let success;
+        try {
+            success = await this._saveToIndexedDB(
+                key,
+                value,
+                storeName,
+                beneath ? foldOverQueued(fold, key, value, beneath).fold : fold,
+                // Landing this transaction lands the write it folded over too, even after the watchdog gave up
+                beneath ? this._carriedListeners(key, beneath, listeners) : listeners
+            );
+        } finally {
+            if (carry) this._releaseCarry(timerKey, carry);
+        }
         // The coalesced callers were awaiting a write to this key; this is it.
         for (const resolve of superseded?.resolvers || []) resolve(success);
+        // The write this one folded over was the newest word on the key until now; a failed one must not drop it
+        // (as `update` does). Unless it commits after all, having only been slow: then it is on disk. Or a
+        // replacement was asked for meanwhile: then it is the newest word, and the old write must not follow it.
+        if (!success && beneath && !beneath.commit.landed && !carry.superseded) this._requeue(key, beneath);
         return success;
     }
 
@@ -1880,10 +1921,129 @@ class Storage {
     }
 
     /**
+     * A replacement of a key (an immediate plain `set`, a `delete`, a `setMany`) was asked for. The debounced
+     * write still travelling is no longer something to carry, and an older write an outstanding `update` or
+     * immediate fold carries is no longer something to put back if that fails (see `_carriers`).
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @returns {void}
+     * @private
+     */
+    _replaceKey(timerKey) {
+        this._inFlightEntries.delete(timerKey);
+        for (const token of this._carriers.get(timerKey) || []) token.superseded = true;
+    }
+
+    /**
+     * Register a write that carries an older one of the key (see `_carriers`), and note that the older one has
+     * been tried, so a later plain try of it checks first whether this one landed it (see `_runSave`).
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @param {Object|null} entry - The write carried, if any
+     * @returns {{superseded: boolean}} The token, for `_releaseCarry`
+     * @private
+     */
+    _carry(timerKey, entry) {
+        if (entry) entry.commit.tried = true;
+        const token = { superseded: false, entry: entry || null };
+        const tokens = this._carriers.get(timerKey);
+        if (tokens) tokens.add(token);
+        else this._carriers.set(timerKey, new Set([token]));
+        return token;
+    }
+
+    /**
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @param {{superseded: boolean}} token - From `_carry`
+     * @returns {void}
+     * @private
+     */
+    _releaseCarry(timerKey, token) {
+        const tokens = this._carriers.get(timerKey);
+        if (!tokens) return;
+        tokens.delete(token);
+        if (tokens.size === 0) this._carriers.delete(timerKey);
+    }
+
+    /**
+     * Take over the write an outstanding carrier holds for a key, for a newer write that builds on the key.
+     *
+     * The carrier stands down (it no longer puts the write back if it fails), and the newer write owns it: it
+     * lands it, or puts it back when it fails itself. That is only safe because the newer write takes the
+     * entry into the value it writes: the caller folds the returned entry beneath its own write, a queued fold
+     * is composed over the carried entry (a fold over a fold included: repeating an idempotent merge is mild,
+     * losing an edit is not), and only a queued plain value, a replacement, drops it.
+     * @param {string} key - Storage key
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @param {Object|null} queued - The entry the newer write took from the queue, if any
+     * @returns {Object|null} The entry the newer write carries: `queued` (perhaps composed), or the carried one
+     * @private
+     */
+    _absorbCarried(key, timerKey, queued) {
+        let carried = null;
+        for (const token of this._carriers.get(timerKey) || []) {
+            if (token.superseded) continue;
+            token.superseded = true;
+            // A carrier that started later took over any earlier one's entry, so the last is the newest
+            if (token.entry && !token.entry.commit.landed) carried = token.entry;
+        }
+        if (!carried) return queued;
+        if (!queued) return carried;
+        if (queued.fold && !queued.over?.includes(carried.commit)) {
+            Object.assign(queued, foldOverQueued(queued.fold, key, queued.value, carried));
+        }
+        return queued;
+    }
+
+    /**
+     * What an immediate fold that folded over an older write reports to: its own writer, and the older write's,
+     * which lands (or rolls back) with it, as a write `update` carries does.
+     * @param {string} key - Storage key
+     * @param {Object} entry - The write folded over
+     * @param {Object|null} listeners - The immediate write's own (see `listenersOf`)
+     * @returns {{onLanded: Function, onRolledBack: Function}}
+     * @private
+     */
+    _carriedListeners(key, entry, listeners) {
+        return {
+            onLanded: () => {
+                // An in-flight write whose own transaction committed first has told its writer already
+                if (!entry.commit.landed) this._noteCommitted(key, entry);
+                tellWriter(listeners, 'onLanded', key);
+            },
+            onRolledBack: () => {
+                if (!entry.commit.landed) tellWriter(entry.listeners, 'onRolledBack', key);
+                tellWriter(listeners, 'onRolledBack', key);
+            },
+        };
+    }
+
+    /**
+     * The write a new folding write of a key goes over, if it must: a plain write still queued, or one in flight.
+     *
+     * A plain write is a replacement (a reset, a purge) and a fold asked for after it folds into its value, not
+     * the disk (see `foldOverQueued`). One whose timer already fired is out of the queue and travelling; the new
+     * write's generation bump stops it requeueing if it fails, so the fold carries it too. `foldOverQueued` folds
+     * over the disk instead once that write commits.
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @param {Function|null} fold - The new write's fold
+     * @param {Object|null} queued - The entry still queued for the key, if any
+     * @param {boolean} [withInFlight=true] - False when requeueing the in-flight entry itself
+     * @param {boolean} [anyKind=false] - Fold over a folding entry too. An immediate write stops the entry it
+     *   supersedes retrying, so it takes it into its value whatever its kind, as `update` does; a debounced one
+     *   keeps the queue's rule that the newest fold's value stands for the older one's
+     * @returns {Object|null} The entry to fold over, or null to fold over the disk
+     * @private
+     */
+    _foldBeneath(timerKey, fold, queued, withInFlight = true, anyKind = false) {
+        if (!fold) return null;
+        const beneath = queued || (withInFlight ? this._inFlightEntries.get(timerKey) : null) || null;
+        return beneath && (anyKind || !beneath.fold || beneath.over) ? beneath : null;
+    }
+
+    /**
      * Internal: Save to IndexedDB (immediate)
      * @private
      */
-    async _saveToIndexedDB(key, value, storeName, fold = null, listeners = null) {
+    async _saveToIndexedDB(key, value, storeName, fold = null, listeners = null, commit = null) {
         // The debounced flush reaches here without `set`'s guard; a write that
         // lands in a reconnect gap waits it out the same way (a refused
         // debounced write is requeued by the caller, so this only shortens the
@@ -1895,7 +2055,7 @@ class Storage {
         // Timer writes reach this path without set()'s post-reconnect check.
         if (this._refuseDuringRestore(key, storeName, 'save')) return false;
         return this._guardedWrite('set', key, storeName, false, () =>
-            this._runSave(key, value, storeName, fold, listeners)
+            this._runSave(key, value, storeName, fold, listeners, commit)
         );
     }
 
@@ -1906,13 +2066,20 @@ class Storage {
      * @param {string} storeName - Object store name
      * @param {Function|null} [fold] - Read the key in the same transaction and write `fold(stored, value)`
      * @param {Object|null} [listeners] - See `listenersOf`; told even when the watchdog has given up by then
+     * @param {{landed: boolean}|null} [commit] - The queued write's commit record. A folding write whose commit
+     *   landed while it waited (a slow earlier try finished) is not folded a second time
      * @returns {Promise<boolean>} Whether the write landed
      * @private
      */
-    _runSave(key, value, storeName, fold = null, listeners = null) {
+    _runSave(key, value, storeName, fold = null, listeners = null, commit = null) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve, _reject) => {
             let settled = false;
+            let skipped = false;
+            // A write tried before may have landed in that slow try, or with a write that carried it: a later try
+            // checks before writing. Its first try writes at once.
+            const recheck = Boolean(commit?.tried);
+            if (commit) commit.tried = true;
             /**
              * Resolve once, whichever of request/transaction reports first.
              * A quota failure fires both `request.onerror` and the transaction's
@@ -1946,12 +2113,29 @@ class Storage {
                     };
                 };
 
-                if (fold) {
+                if (fold || recheck) {
                     // Read and written in this one transaction, so nothing another
                     // tab commits can land between the two
                     const read = store.get(key);
-                    read.onsuccess = () => put(foldForWrite(fold, key, value, read.result));
-                    read.onerror = () => {
+                    read.onsuccess = () => {
+                        // Every earlier transaction on the store has finished by now: if one of them committed
+                        // this write, the disk holds it, perhaps folded into a newer value. Folding it again would
+                        // count it twice; writing a plain value again would undo what was folded over it.
+                        if (commit?.landed) {
+                            skipped = true;
+                            return;
+                        }
+                        put(fold ? foldForWrite(fold, key, value, read.result) : value);
+                    };
+                    read.onerror = (event) => {
+                        if (!fold) {
+                            // The check read of a plain value: a record the read cannot return (damaged) is still
+                            // written over, as a plain write always did. Handled, so the transaction carries on.
+                            event?.preventDefault?.();
+                            if (commit?.landed) skipped = true;
+                            else put(value);
+                            return;
+                        }
                         console.error(`[Storage] Failed to read key ${key} before writing it:`, read.error);
                         settle(false, read.error);
                     };
@@ -1961,6 +2145,10 @@ class Storage {
 
                 // The commit, not the request, is what proves there was room
                 transaction.oncomplete = () => {
+                    if (skipped) {
+                        settle(true, null);
+                        return;
+                    }
                     this._noteWriteCommitted(failuresAtStart);
                     this._announceCommit(storeName, [key]);
                     // Written over (or deleted): whatever was damaged on disk is not what the key holds now
@@ -2027,14 +2215,29 @@ class Storage {
         if (this._refuseDuringRestore(key, storeName, 'save')) return null;
 
         this._emitWrite(storeName, [key], 'local');
-        const superseded = this._supersedePending(`${storeName}:${key}`);
-        const result = await this._guardedWrite('update', key, storeName, null, () =>
-            this._runUpdate(key, mutate, storeName, superseded, listenersOf(options))
-        );
+        const timerKey = `${storeName}:${key}`;
+        // Read before the supersede: a debounced write whose timer already fired is out of the queue and still
+        // travelling. Its transaction was opened first, so it finishes before this one reads; if it failed, its
+        // value is carried here, since the supersede below stops it requeueing itself.
+        const inFlight = this._inFlightEntries.get(timerKey) || null;
+        const superseded = this._supersedePending(timerKey);
+        // A write an outstanding update or immediate fold carries is in neither place: taken over from it
+        const queued = this._absorbCarried(key, timerKey, superseded);
+        const beneath = queued || inFlight;
+        const carry = this._carry(timerKey, beneath);
+        let result;
+        try {
+            result = await this._guardedWrite('update', key, storeName, null, () =>
+                this._runUpdate(key, mutate, storeName, queued, listenersOf(options), inFlight)
+            );
+        } finally {
+            this._releaseCarry(timerKey, carry);
+        }
         for (const resolve of superseded?.resolvers || []) resolve(Boolean(result));
         // The queued value was the newest word on the key; a failed update must not drop it.
         // Unless it commits after all, having only been slow: then it is on disk, and is dropped (`_noteCommitted`).
-        if (!result && superseded && !superseded.commit.landed) this._requeue(key, superseded);
+        // Or a replacement was asked for meanwhile: it is the newest word now, and the old value must not follow it.
+        if (!result && beneath && !beneath.commit.landed && !carry.superseded) this._requeue(key, beneath);
         return result;
     }
 
@@ -2046,10 +2249,12 @@ class Storage {
      * @param {Object|null} queued - The entry of a debounced write `update` took over, if any; it lands with this
      *   transaction, so its writer is told too
      * @param {Object|null} [listeners] - See `listenersOf`
+     * @param {Object|null} [inFlight] - The entry of a debounced write that was travelling when `update` was asked
+     *   for; carried like `queued` when there is no queued entry and its own transaction did not commit
      * @returns {Promise<{written: boolean, value: *}|null>} See `update`
      * @private
      */
-    _runUpdate(key, mutate, storeName, queued, listeners = null) {
+    _runUpdate(key, mutate, storeName, queued, listeners = null, inFlight = null) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve) => {
             let settled = false;
@@ -2062,6 +2267,8 @@ class Storage {
             const NOT_WRITTEN = Symbol('not written');
             let written = NOT_WRITTEN;
             let unchanged = null;
+            /** The queued or in-flight write this transaction lands, decided once the read shows what is on disk */
+            let carried = null;
 
             try {
                 const transaction = this.db.transaction([storeName], 'readwrite');
@@ -2070,14 +2277,20 @@ class Storage {
 
                 read.onsuccess = () => {
                     let next;
+                    // Readwrite transactions on a store run one at a time, so a write that was landing this entry
+                    // (a flush, or the timer's own transaction) has finished by now. If it committed, the disk
+                    // holds it and folding it again would apply it twice; if not, it is carried here.
+                    if (queued) carried = queued.commit.landed ? null : queued;
+                    else if (inFlight && !inFlight.commit.landed) carried = inFlight;
                     // A queued value that was to be folded as it landed is folded now
-                    const folded = queued?.fold
-                        ? foldForWrite(queued.fold, key, queued.value, read.result)
-                        : queued?.value;
+                    const folded = carried?.fold
+                        ? foldForWrite(carried.fold, key, carried.value, read.result)
+                        : carried?.value;
                     const held = folded === FOLD_DELETE ? undefined : folded;
                     try {
-                        const found = queued ? true : read.result !== undefined;
-                        next = mutate(queued ? held : read.result, found);
+                        // A carried write whose fold deletes the key leaves nothing stored
+                        const found = carried ? folded !== FOLD_DELETE : read.result !== undefined;
+                        next = mutate(carried ? held : read.result, found);
                     } catch (error) {
                         console.error(`[Storage] Update of key ${key} failed while computing its value:`, error);
                         try {
@@ -2088,19 +2301,21 @@ class Storage {
                         settle(null, null);
                         return;
                     }
-                    // Declining to change a value that was only queued still owes the queue its write.
-                    if (next === undefined && queued) next = held;
+                    // Declining to change a value that was only queued still owes the queue its write,
+                    // a delete included: its fold answered FOLD_DELETE, which `held` reads as nothing.
+                    if (next === undefined && carried) next = folded;
                     if (next === undefined) {
                         unchanged = { written: false, value: read.result };
                         return;
                     }
-                    this._noteLargeWrite(key, storeName, next);
-                    const write = store.put(next, key);
+                    const removal = next === FOLD_DELETE;
+                    if (!removal) this._noteLargeWrite(key, storeName, next);
+                    const write = removal ? store.delete(key) : store.put(next, key);
                     // Not settled here: a request that succeeds can still be lost
                     // to a transaction that aborts or fails at commit, and a caller
                     // that took this for written would drop its dirty state.
                     write.onsuccess = () => {
-                        written = next;
+                        written = removal ? undefined : next;
                     };
                     write.onerror = () => {
                         console.error(`[Storage] Failed to update key ${key}:`, write.error);
@@ -2120,7 +2335,7 @@ class Storage {
                     if (written !== NOT_WRITTEN) {
                         this._noteWriteCommitted(failuresAtStart);
                         this._announceCommit(storeName, [key]);
-                        if (queued) this._noteCommitted(key, queued);
+                        if (carried) this._noteCommitted(key, carried);
                         tellWriter(listeners, 'onLanded', key);
                         settle({ written: true, value: written }, null);
                     } else if (unchanged) settle(unchanged, null);
@@ -2132,7 +2347,9 @@ class Storage {
                 };
                 transaction.onabort = () => {
                     console.error(`[Storage] Update transaction aborted for key ${key}:`, transaction.error);
-                    tellWriter(queued?.listeners, 'onRolledBack', key);
+                    // Not a queued write a flush already landed: its writer was told so, and this never carried it
+                    const rolledBack = carried || (queued && !queued.commit.landed ? queued : null);
+                    tellWriter(rolledBack?.listeners, 'onRolledBack', key);
                     tellWriter(listeners, 'onRolledBack', key);
                     settle(null, transaction.error);
                 };
@@ -2170,7 +2387,11 @@ class Storage {
             keys.some(
                 (key) =>
                     (!bypassRestoreLatch && this._refuseDuringRestore(key, storeName, 'save')) ||
-                    this.pendingWrites.has(`${storeName}:${key}`)
+                    this.pendingWrites.has(`${storeName}:${key}`) ||
+                    // Travelling, and requeued if it fails: it would then land over what this commits
+                    this._inFlightEntries.has(`${storeName}:${key}`) ||
+                    // Carried by an outstanding update or immediate fold, and requeued if that fails
+                    this._carriers.has(`${storeName}:${key}`)
             );
         if (refused()) return null;
         if (!this.db && !(await this._awaitConnection())) return null;
@@ -2549,14 +2770,14 @@ class Storage {
         const timerKey = `${entry.storeName}:${key}`;
         const newer = this.pendingWrites.get(timerKey);
         if (newer) {
-            // Asked for while the update ran, so it is the newer word. A fold still goes over a plain value it
-            // would have found queued; anything else replaces this write, as it would have then
-            if (newer.fold && !newer.over && (!entry.fold || entry.over)) {
+            // Asked for while the update ran, so it is the newer word. A plain value replaces this write; a fold
+            // goes over it, a fold included (see `_absorbCarried`), unless it already does
+            if (newer.fold && !newer.over?.includes(entry.commit)) {
                 Object.assign(newer, foldOverQueued(newer.fold, key, newer.value, entry));
             }
             return;
         }
-        this._debouncedSave(key, entry.value, entry.storeName, entry.fold || null, entry.listeners);
+        this._debouncedSave(key, entry.value, entry.storeName, entry.fold || null, entry.listeners, false);
         const queued = this.pendingWrites.get(timerKey);
         queued.over = entry.over;
         queued.commit = entry.commit;
@@ -2575,10 +2796,11 @@ class Storage {
      * @param {string} storeName - Object store name
      * @param {Function|null} [fold] - See `set`; travels with the value, so whichever path lands it folds
      * @param {Object|null} [listeners] - See `listenersOf`; travels with the value too
+     * @param {boolean} [overInFlight=true] - See `_foldBeneath`; false when `_requeue` puts back the in-flight entry
      * @returns {Promise<boolean>} Whether the write landed
      * @private
      */
-    _debouncedSave(key, value, storeName, fold = null, listeners = null) {
+    _debouncedSave(key, value, storeName, fold = null, listeners = null, overInFlight = true) {
         const timerKey = `${storeName}:${key}`;
 
         // The restore generation this write was scheduled under. A restore that
@@ -2589,11 +2811,14 @@ class Storage {
         const existing = this.pendingWrites.get(timerKey);
         const resolvers = existing?.resolvers || [];
 
-        const overQueued = fold && existing && (!existing.fold || existing.over);
-        const composed = overQueued ? foldOverQueued(fold, key, value, existing) : null;
+        const beneath = this._foldBeneath(timerKey, fold, existing, overInFlight);
+        const composed = beneath ? foldOverQueued(fold, key, value, beneath) : null;
 
         const generation = (this._writeGeneration.get(timerKey) || 0) + 1;
         this._writeGeneration.set(timerKey, generation);
+        // A plain value replaces the key. Once its timer fires it is in neither `pendingWrites` nor the queue
+        // `_requeue` looks at, so an outstanding carrier that then fails is told here not to put an older one back.
+        if (!fold) for (const token of this._carriers.get(timerKey) || []) token.superseded = true;
         this.pendingWrites.set(timerKey, {
             value,
             storeName,
@@ -2654,6 +2879,9 @@ class Storage {
                 // Take ownership: remove from the queue before attempting the save so a
                 // concurrent newer write can claim the slot cleanly.
                 this.pendingWrites.delete(timerKey);
+                // An outstanding carrier's older write would otherwise be put back behind this one if the carrier
+                // fails; a fold that went over the disk is composed over it instead (see `_absorbCarried`)
+                this._absorbCarried(key, timerKey, pending);
 
                 // Tracked from here until it settles: between the delete above
                 // and the await below this write exists nowhere a `flushAll()`
@@ -2663,14 +2891,17 @@ class Storage {
                     pending.value,
                     pending.storeName,
                     pending.fold,
-                    this._entryListeners(key, pending)
+                    this._entryListeners(key, pending),
+                    pending.commit
                 );
                 this._inFlightWrites.add(inFlight);
+                this._inFlightEntries.set(timerKey, pending);
                 let success;
                 try {
                     success = await inFlight;
                 } finally {
                     this._inFlightWrites.delete(inFlight);
+                    if (this._inFlightEntries.get(timerKey) === pending) this._inFlightEntries.delete(timerKey);
                 }
 
                 if (!success) {
@@ -2842,6 +3073,7 @@ class Storage {
         if (keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'))) return false;
 
         const superseded = keys.map((key) => this._supersedePending(`${storeName}:${key}`));
+        for (const key of keys) this._replaceKey(`${storeName}:${key}`);
         const written = await this._putAllWritten(storeName, entries);
         const success = written.length === keys.length;
         for (const entry of superseded) for (const resolve of entry?.resolvers || []) resolve(success);
@@ -2875,6 +3107,7 @@ class Storage {
         // record", quietly undid itself. Its callers are told the write did not
         // happen, which is true: the key is being removed instead.
         const superseded = this._supersedePending(`${storeName}:${key}`);
+        this._replaceKey(`${storeName}:${key}`);
         for (const resolve of superseded?.resolvers || []) resolve(false);
 
         return this._guardedWrite('delete', key, storeName, false, () => this._runDelete(key, storeName));
@@ -3187,8 +3420,11 @@ class Storage {
      * and requeue only what failed, which a count cannot tell it.
      * @param {string} storeName - Object store name
      * @param {Record<string, *>} entries - Map of key → value to write
-     * @param {{bypassRestoreLatch?: boolean, folds?: Record<string, Function>}} [options] - Restore/bookkeeping
-     *   write exemption, and the keys whose value is folded into the stored copy (see `set`)
+     * @param {{bypassRestoreLatch?: boolean, folds?: Record<string, Function>,
+     *   commits?: Record<string, {landed: boolean}>}} [options] - Restore/bookkeeping write exemption, the keys whose
+     *   value is folded into the stored copy (see `set`), and their queued writes' commit records (a folded key
+     *   whose commit landed meanwhile is not folded again)
+     * @param {{offline?: boolean}} [options.attempt] - Set `offline: true` when no connection let it try at all
      * @returns {Promise<Array<string>>} The keys that were written
      * @private
      */
@@ -3198,6 +3434,8 @@ class Storage {
         // silent no-op that still reported "restored".
         if (!this.db && !(await this._awaitConnection())) {
             console.warn(`[Storage] Database not available, cannot bulk write to store: ${storeName}`);
+            // Not a refusal of the values: `flushAll` must not spend their give-up budget on it
+            if (options.attempt) options.attempt.offline = true;
             return [];
         }
 
@@ -3230,7 +3468,7 @@ class Storage {
         entries,
         keys,
         folds = null,
-        { strictFolds = false, writeReport = null, listeners = null } = {}
+        { strictFolds = false, writeReport = null, listeners = null, commits = null } = {}
     ) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve) => {
@@ -3239,6 +3477,8 @@ class Storage {
                 const store = transaction.objectStore(storeName);
                 const written = [];
                 const values = {};
+                /** Keys an earlier try already landed: counted as written, but nobody is told twice */
+                const skipped = new Set();
 
                 const put = (key, value) => {
                     if (value !== FOLD_DELETE) this._noteLargeWrite(key, storeName, value);
@@ -3257,7 +3497,11 @@ class Storage {
 
                 for (const key of keys) {
                     const fold = folds && typeof folds[key] === 'function' ? folds[key] : null;
-                    if (!fold) {
+                    // A queued write tried before (see `_runSave`) checks whether that try landed it first
+                    const commit = commits?.[key] || null;
+                    const recheck = Boolean(commit?.tried);
+                    if (commit) commit.tried = true;
+                    if (!fold && !recheck) {
                         put(key, entries[key]);
                         continue;
                     }
@@ -3265,6 +3509,17 @@ class Storage {
                     // another tab commits can land between the two
                     const read = store.get(key);
                     read.onsuccess = () => {
+                        // A slow earlier try of this write committed it, perhaps folded into a newer value: folding
+                        // again would count it twice, and writing a plain value again would undo the newer one
+                        if (commit?.landed) {
+                            written.push(key);
+                            skipped.add(key);
+                            return;
+                        }
+                        if (!fold) {
+                            put(key, entries[key]);
+                            return;
+                        }
                         if (!strictFolds) {
                             put(key, foldForWrite(fold, key, entries[key], read.result));
                             return;
@@ -3281,7 +3536,16 @@ class Storage {
                             transaction.abort();
                         }
                     };
-                    read.onerror = () => {
+                    read.onerror = (event) => {
+                        if (!fold) {
+                            // As in `_runSave`: a plain value is written over a record the check cannot read
+                            event?.preventDefault?.();
+                            if (commit?.landed) {
+                                written.push(key);
+                                skipped.add(key);
+                            } else put(key, entries[key]);
+                            return;
+                        }
                         console.error(
                             `[Storage] Failed to read key ${key} in ${storeName} before writing it:`,
                             read.error
@@ -3293,11 +3557,12 @@ class Storage {
                     if (writeReport) writeReport.values = values;
                     // Only at commit: an aborted transaction leaves a damaged record exactly as damaged
                     for (const key of written) this._noteReadable(key, storeName);
-                    if (written.length > 0) {
+                    const landed = written.filter((key) => !skipped.has(key));
+                    if (landed.length > 0) {
                         this._noteWriteCommitted(failuresAtStart);
-                        this._announceCommit(storeName, written);
+                        this._announceCommit(storeName, landed);
                     }
-                    for (const key of written) tellWriter(listeners?.[key], 'onLanded', key);
+                    for (const key of landed) tellWriter(listeners?.[key], 'onLanded', key);
                     resolve(written);
                 };
                 // A quota abort fires `abort` and never `complete` or `error`;
@@ -3308,7 +3573,9 @@ class Storage {
                     if (this._isQuotaError(transaction.error)) {
                         this._handleQuotaExceeded(keys[0], storeName, transaction.error);
                     }
-                    for (const key of keys) tellWriter(listeners?.[key], 'onRolledBack', key);
+                    for (const key of keys) {
+                        if (!skipped.has(key)) tellWriter(listeners?.[key], 'onRolledBack', key);
+                    }
                     // Per-request `onsuccess` fires before commit, so `written` lists keys
                     // an abort has since rolled back. Reporting them as written would let
                     // flushAll drop them from pendingWrites and tell callers they landed.
@@ -3406,8 +3673,11 @@ class Storage {
             let folds = null;
             /** Who to tell how each key's write ended */
             const listeners = {};
+            /** The queued writes' commit records, so a fold already landed by a slow earlier try is not repeated */
+            const commits = {};
             for (const item of items) {
                 entries[item.key] = item.pending.value;
+                commits[item.key] = item.pending.commit;
                 listeners[item.key] = this._entryListeners(item.key, item.pending);
                 if (item.pending.fold) {
                     folds = folds || {};
@@ -3428,13 +3698,26 @@ class Storage {
                     // different: the store answered, one key was poison, and
                     // isolating it is exactly right.
                     const timeoutsBefore = this._writeTimeouts;
+                    // Whether a transaction could be opened at all. `MAX_FLUSH_ATTEMPTS` is for a value the store
+                    // refuses; with no connection nothing was refused, and every tab hide, unload and character
+                    // switch flushes, so three of them in one outage dropped every queued value.
+                    const bulkAttempt = {};
                     try {
-                        writtenKeys = new Set(await this._putAllWritten(storeName, entries, { folds, listeners }));
+                        writtenKeys = new Set(
+                            await this._putAllWritten(storeName, entries, {
+                                folds,
+                                listeners,
+                                commits,
+                                attempt: bulkAttempt,
+                            })
+                        );
                     } catch (error) {
                         console.error(`[Storage] Flush of store ${storeName} failed:`, error);
                         writtenKeys = new Set();
                     }
                     const wedged = this._writeTimeouts > timeoutsBefore;
+                    /** Keys whose last try found no connection, and so were not tried */
+                    const untried = new Set(bulkAttempt.offline ? items.map((item) => item.key) : []);
 
                     // One key the store refuses — an un-cloneable value, or the key whose
                     // size tipped the quota — aborts the whole transaction and takes every
@@ -3466,21 +3749,25 @@ class Storage {
                     const stragglers = items.filter(
                         (item) => !writtenKeys.has(item.key) && this.pendingWrites.get(item.timerKey) === item.pending
                     );
-                    if (!wedged && stragglers.length > 0) {
+                    if (!wedged && !bulkAttempt.offline && stragglers.length > 0) {
+                        const attempts = stragglers.map(() => ({}));
                         const retried = await Promise.all(
-                            stragglers.map((item) =>
+                            stragglers.map((item, i) =>
                                 this._putAllWritten(
                                     storeName,
                                     { [item.key]: item.pending.value },
                                     {
                                         folds: item.pending.fold ? { [item.key]: item.pending.fold } : null,
                                         listeners,
+                                        commits,
+                                        attempt: attempts[i],
                                     }
                                 )
                             )
                         );
                         stragglers.forEach((item, i) => {
                             if (retried[i].length > 0) writtenKeys.add(item.key);
+                            else if (attempts[i].offline) untried.add(item.key);
                         });
                     }
 
@@ -3496,7 +3783,7 @@ class Storage {
                                 this._writeGeneration.delete(timerKey);
                             }
                             this._flushFailures.delete(timerKey);
-                        } else if (!success && countFailures) {
+                        } else if (!success && countFailures && !untried.has(key)) {
                             const failures = (this._flushFailures.get(timerKey) || 0) + 1;
                             if (failures >= MAX_FLUSH_ATTEMPTS) {
                                 console.warn(

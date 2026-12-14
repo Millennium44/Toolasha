@@ -1775,6 +1775,7 @@ describe('Storage restore quiescing', () => {
                 'mine',
                 'marketListings',
                 null,
+                expect.any(Object),
                 expect.any(Object)
             );
         });

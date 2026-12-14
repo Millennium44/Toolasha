@@ -22,6 +22,10 @@ Gathering stats and max-craftable counts redraw when a house upgrade, seal, guil
 
 A tile that values an essence or rare-find crate from only some of its contents shows the partial-price marker instead of looking firm.
 
+### Saved changes kept when the database drops
+
+A change waiting to be saved is no longer lost when the browser's database fails a write, drops its connection during several tab hides or character switches, or two saves of one record meet.
+
 ### Audit round 52: enhancing and production profit
 
 - Craft & Enhance re-ranks when the base-item crafting cost setting changes.
