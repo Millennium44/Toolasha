@@ -2076,10 +2076,10 @@ export const settingsGroups = {
             market_instantOrderGap: {
                 id: 'market_instantOrderGap',
                 needsPrices: true,
-                label: 'Marketplace: Warn when Buy Now / Sell Now is more than one price step from the best listing',
+                label: 'Marketplace: Warn when Buy Now / Sell Now is more than one price step from the best listing, and show what a New Buy Listing fills now',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a line to the Buy Now and Sell Now dialogs when the best sell and buy offers are two or more price steps apart, showing what the gap costs per item and for your quantity. Text only; silent when no recent order book has been seen. Read from English dialog titles.',
+                help: 'Adds a line to Buy Now and Sell Now when the best offers are two or more price steps apart. In a New Buy Listing, shows which sell offers it fills now, cheapest first, and the refund. Text only; silent without a recent order book. English dialog titles.',
             },
             market_marketplaceShortcuts: {
                 id: 'market_marketplaceShortcuts',
