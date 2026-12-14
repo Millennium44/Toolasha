@@ -12,6 +12,31 @@ const game = vi.hoisted(() => ({
     notifyResult: { fired: true, channels: ['toast'] },
 }));
 
+const conn = vi.hoisted(() => ({ connected: true, handlers: new Map() }));
+vi.mock('../../core/connection-state.js', () => ({
+    default: {
+        isConnected: () => conn.connected,
+        on: (event, handler) => {
+            if (!conn.handlers.has(event)) conn.handlers.set(event, []);
+            conn.handlers.get(event).push(handler);
+        },
+        off: (event, handler) => {
+            const list = conn.handlers.get(event) || [];
+            const i = list.indexOf(handler);
+            if (i > -1) list.splice(i, 1);
+        },
+    },
+}));
+/** Flip the tab back online the way the real state does: set it, then emit 'reconnected' */
+const goOnline = () => {
+    conn.connected = true;
+    for (const handler of [...(conn.handlers.get('reconnected') || [])]) handler({});
+};
+beforeEach(() => {
+    conn.connected = true;
+    conn.handlers.clear();
+});
+
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key, fallback = false) => (key in game.settings ? game.settings[key] : fallback),
@@ -297,6 +322,23 @@ describe('community buff expiry alerts', () => {
 
         vi.advanceTimersByTime(10 * CHECK_INTERVAL_MS);
         expect(game.notified).toHaveLength(0);
+    });
+    test('while the tab is not connected an expiring buff is not announced or marked told, and is announced after', () => {
+        game.wsHandlers.community_buffs_updated({ communityBuffs: [buff(EXPERIENCE, 10)] });
+        game.notified = [];
+        communityBuffAlerts.notifiedExpiry.clear();
+
+        conn.connected = false;
+        vi.advanceTimersByTime(CHECK_INTERVAL_MS * 2);
+        expect(game.notified).toHaveLength(0);
+        expect(communityBuffAlerts.notifiedExpiry.size).toBe(0);
+
+        goOnline();
+        vi.advanceTimersByTime(CHECK_INTERVAL_MS);
+        expect(game.notified).toHaveLength(1);
+
+        vi.advanceTimersByTime(CHECK_INTERVAL_MS * 2);
+        expect(game.notified).toHaveLength(1);
     });
 });
 

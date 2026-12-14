@@ -18,6 +18,31 @@ const game = vi.hoisted(() => ({
     notifyResult: { fired: true, channels: ['toast'] },
 }));
 
+const conn = vi.hoisted(() => ({ connected: true, handlers: new Map() }));
+vi.mock('../../core/connection-state.js', () => ({
+    default: {
+        isConnected: () => conn.connected,
+        on: (event, handler) => {
+            if (!conn.handlers.has(event)) conn.handlers.set(event, []);
+            conn.handlers.get(event).push(handler);
+        },
+        off: (event, handler) => {
+            const list = conn.handlers.get(event) || [];
+            const i = list.indexOf(handler);
+            if (i > -1) list.splice(i, 1);
+        },
+    },
+}));
+/** Flip the tab back online the way the real state does: set it, then emit 'reconnected' */
+const goOnline = () => {
+    conn.connected = true;
+    for (const handler of [...(conn.handlers.get('reconnected') || [])]) handler({});
+};
+beforeEach(() => {
+    conn.connected = true;
+    conn.handlers.clear();
+});
+
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: (key, fallback = false) => (key in game.settings ? game.settings[key] : fallback) },
 }));
@@ -203,5 +228,20 @@ describe('labyrinth entry alerts', () => {
         game.settings = { [MASTER_SETTING]: false };
         stock({ entries: 2, lastHoursAgo: 0.3 });
         expect(labyrinthEntryAlerts.check()).toBeNull();
+    });
+
+    test('while the tab is not connected a regenerated entry is not announced or spent, and fires once after', () => {
+        stock({ entries: 1, lastHoursAgo: 49 });
+        labyrinthEntryAlerts.check({ seed: true });
+
+        conn.connected = false;
+        expect(labyrinthEntryAlerts.check()).toBeNull();
+        expect(game.notified).toHaveLength(0);
+        expect(labyrinthEntryAlerts.announcedAt).toBeNull();
+
+        goOnline();
+        expect(labyrinthEntryAlerts.check()?.fired).toBe(true);
+        expect(labyrinthEntryAlerts.check()).toBeNull();
+        expect(game.notified).toHaveLength(1);
     });
 });

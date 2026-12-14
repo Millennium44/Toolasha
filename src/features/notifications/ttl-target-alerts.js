@@ -36,6 +36,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import notificationService from './notification-service.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { selectedTarget, currentSelection } from '../ui/combat-level-panel.js';
@@ -130,6 +131,9 @@ class TtlTargetAlerts {
             this.notifiedTarget.set(chosen.hrid, target);
             return;
         }
+
+        // Offline: not announced and not marked told, so the first check after the reconnect says it once
+        if (!connectionState.isConnected()) return;
 
         const result = notificationService.notify(
             `${EVENT_KEY_PREFIX}:${chosen.hrid}:${target}`,

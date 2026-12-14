@@ -46,6 +46,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import marketAPI from '../../api/marketplace.js';
 import marketHistoryAPI from '../market/mooket/market-history-api.js';
 import { freshestSighting } from '../market/mooket/market-history-data.js';
@@ -119,6 +120,10 @@ class PriceTargetAlerts {
         // re-run on the events that move either half
         dataManager.on('character_initialized', handler);
         this.unregisterHandlers.push(() => dataManager.off('character_initialized', handler));
+
+        // A target reached while the tab was offline is announced on reconnect, not dropped
+        connectionState.on('reconnected', handler);
+        this.unregisterHandlers.push(() => connectionState.off('reconnected', handler));
 
         this.characterSwitchingHandler = () => {
             this.disable();
@@ -294,6 +299,10 @@ class PriceTargetAlerts {
             state.armed = armed;
             return;
         }
+
+        // Offline: nothing is announced or recorded, and the armed bit stays up, so a target still met after the
+        // reconnect fires once
+        if (!connectionState.isConnected()) return;
 
         // The pin's own record of the target's life. Written here rather than
         // where the chip lights up, because this is the only place that knows

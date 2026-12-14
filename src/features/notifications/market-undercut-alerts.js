@@ -37,6 +37,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import marketAPI from '../../api/marketplace.js';
 import marketHistoryAPI from '../market/mooket/market-history-api.js';
 import { freshestSighting } from '../market/mooket/market-history-data.js';
@@ -136,6 +137,11 @@ class MarketUndercutAlerts {
             dataManager.off('character_initialized', handler);
             dataManager.off('market_listings_updated', handler);
         });
+
+        // A clock-driven undercut is held back while the tab is offline (see evaluateListing); it is
+        // re-evaluated the moment the connection is back rather than waiting for the next market message
+        connectionState.on('reconnected', handler);
+        this.unregisterHandlers.push(() => connectionState.off('reconnected', handler));
 
         marketAPI.on(handler);
         this.unregisterHandlers.push(() => marketAPI.off(handler));
@@ -365,6 +371,10 @@ class MarketUndercutAlerts {
             state.armed = armed;
             return;
         }
+
+        // Offline: say nothing and leave the armed bit alone, so the undercut still true after the reconnect is
+        // announced once. The prices were last known before the connection dropped and prove nothing now.
+        if (!connectionState.isConnected()) return;
 
         const result = notificationService.notify(
             `market-undercut-${listing.id}:${state.generation}`,

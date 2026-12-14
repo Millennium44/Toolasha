@@ -42,6 +42,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
 import { forecastLabyrinthEntries } from './labyrinth-entry-forecast.js';
@@ -143,6 +144,9 @@ class LabyrinthEntryAlerts {
      */
     check({ seed = false, now = Date.now() } = {}) {
         if (!config.getSetting(MASTER_SETTING)) return null;
+        // Offline: the projection keeps running on the clock but the count it is compared with is stale. Neither
+        // the baseline nor the announced instant moves, so the first check after the reconnect decides afresh.
+        if (!seed && !connectionState.isConnected()) return null;
 
         const forecast = this.forecast(now);
         if (!forecast.ok) return null;

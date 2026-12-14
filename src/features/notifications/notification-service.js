@@ -62,6 +62,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import { showToast } from '../../utils/toast.js';
 import { appendNotice } from './notice-log.js';
 import {
@@ -412,6 +413,8 @@ class NotificationService {
 
         state.digestTimer = setTimeout(() => {
             state.digestTimer = null;
+            // Offline: the window has run out but the summary waits, with its notices, for the reconnect
+            if (!connectionState.isConnected()) return;
             this.flushDigest();
         }, this.digestWindowMs());
     }
@@ -617,6 +620,29 @@ class NotificationService {
         });
     }
 
+    /**
+     * Say the held summary once the connection is back, if its window ran out while offline.
+     * Installed once across every bundle copy, like the other watchers. A character switch flushes through its
+     * own path and does not wait for a connection.
+     */
+    watchReconnect() {
+        const state = sharedState();
+        if (state.watchingReconnect) return;
+        if (typeof connectionState?.on !== 'function') return;
+        state.watchingReconnect = true;
+
+        connectionState.on('reconnected', () => {
+            const current = sharedState();
+            // A window still running will flush itself; only one that expired offline has no timer left
+            if (!current.digest.length || current.digestTimer) return;
+            try {
+                this.flushDigest();
+            } catch (error) {
+                console.warn('[NotificationService] Flushing the digest on reconnect failed:', error);
+            }
+        });
+    }
+
     /** Forget every cooldown and put the title back. For teardown and for tests. */
     reset() {
         const state = sharedState();
@@ -634,5 +660,6 @@ const notificationService = new NotificationService();
 // Side effect at module scope, deliberately: see `watchSettings`
 notificationService.watchSettings();
 notificationService.watchCharacterSwitch();
+notificationService.watchReconnect();
 
 export default notificationService;

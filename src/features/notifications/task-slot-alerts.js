@@ -44,6 +44,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
 import { countActiveTasks, forecastTaskSlots } from '../tasks/task-slot-forecast.js';
@@ -191,6 +192,8 @@ class TaskSlotAlerts {
      */
     check(now = Date.now()) {
         if (!config.getSetting(MASTER_SETTING)) return null;
+        // Offline: neither fire nor mark anything told; the next tick after the reconnect decides afresh
+        if (!connectionState.isConnected()) return null;
 
         const forecast = this.forecast(now);
         // No cap, no cadence or no last-task time: the character data has not
