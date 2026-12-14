@@ -411,3 +411,88 @@ describe('New Buy Listing fill line', () => {
         expect(fill(modal)).toBeNull();
     });
 });
+
+describe('Buy Now fill line', () => {
+    beforeEach(() => {
+        mocks.settings.market_instantOrderGap = true;
+        mocks.modalItem = '/items/x';
+        mocks.listeners = {};
+        mocks.lastBooks = null;
+        mocks.lastBooksAt = 0;
+        instantOrderGap.initialize();
+    });
+    afterEach(() => {
+        instantOrderGap.cleanup();
+        document.body.innerHTML = '';
+    });
+
+    // Three ask levels; best bid far enough below the best ask to draw the step line
+    const ASKS = [
+        { quantity: 3, price: 1000 },
+        { quantity: 4, price: 1100 },
+        { quantity: 5, price: 1300 },
+    ];
+    const deliverBook = (asks = ASKS, bids = [{ quantity: 1, price: 900 }]) => {
+        for (const handler of mocks.listeners.market_item_order_books_updated || []) {
+            handler({ marketItemOrderBooks: { itemHrid: '/items/x', orderBooks: { 0: { asks, bids } } } });
+        }
+    };
+    const openBuyNow = ({ price = '1,100', quantity = '5' } = {}) => {
+        document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">Buy Now</div>
+            <div class="MarketplacePanel_priceInputs__x"><input value="${price}" /></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="${quantity}" /></div>
+            <div class="MarketplacePanel_totalPrice__x">You Pay: 5,500 (less if better offers exist)</div></div>`;
+        const modal = document.querySelector('.modal');
+        instantOrderGap.handleModal(modal);
+        instantOrderGap.refresh(modal);
+        return modal;
+    };
+    const fill = (modal) => modal.querySelector('.mwi-buy-listing-fill');
+
+    test('three ask levels, quantity crossing two: average, refund against You Pay, breakdown, under the step line', () => {
+        deliverBook();
+        const modal = openBuyNow();
+        // 3 @ 1000 + 2 @ 1100 = 5200 for 5; price x qty = 5500
+        expect(fill(modal).textContent).toBe('Avg 1,040 \u00b7 300 back');
+        expect(fill(modal).title).toBe('3 @ 1,000, 2 @ 1,100; total 5,200');
+        expect(modal.querySelector('.mwi-instant-order-gap')).not.toBeNull();
+        expect(fill(modal).previousElementSibling).toBe(modal.querySelector('.mwi-instant-order-gap'));
+    });
+
+    test('shows without the step line when the best offers are adjacent', () => {
+        deliverBook(ASKS, [{ quantity: 1, price: 999 }]);
+        const modal = openBuyNow();
+        expect(modal.querySelector('.mwi-instant-order-gap')).toBeNull();
+        expect(fill(modal).textContent).toBe('Avg 1,040 \u00b7 300 back');
+        expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
+    });
+
+    test('quantity beyond what is available at the price: the unfilled units come back whole', () => {
+        deliverBook();
+        const modal = openBuyNow({ quantity: '10' });
+        // 7 available at or below 1100: 3000 + 4400 = 7400; price x qty = 11000
+        expect(fill(modal).textContent).toBe('Avg 1,057.14 \u00b7 3,600 back');
+        expect(fill(modal).title).toContain('3 not available at this price');
+    });
+
+    test('no asks in range says none fill now', () => {
+        deliverBook();
+        expect(fill(openBuyNow({ price: '500' })).textContent).toBe('None fill now');
+        deliverBook([], []);
+        expect(fill(openBuyNow()).textContent).toBe('None fill now');
+    });
+
+    test("a stale book draws no fill line, cached or the game's last", () => {
+        mocks.lastBooks = {
+            marketItemOrderBooks: { itemHrid: '/items/x', orderBooks: { 0: { asks: ASKS, bids: [] } } },
+        };
+        mocks.lastBooksAt = Date.now() - 6 * 60 * 1000;
+        expect(fill(openBuyNow())).toBeNull();
+        vi.useFakeTimers();
+        deliverBook();
+        vi.advanceTimersByTime(6 * 60 * 1000);
+        const modal = openBuyNow();
+        expect(fill(modal)).toBeNull();
+        vi.useRealTimers();
+    });
+});

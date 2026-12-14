@@ -163,19 +163,25 @@ function coinText(value) {
  * The New Buy Listing fill line: short text on screen, the breakdown in the hover.
  * @param {ReturnType<typeof walkAsks>} walk
  * @param {number} limit - The buy order's price
+ * @param {'listing'|'buy'} [kind='listing'] - Buy Now pays at most price x quantity and hands back the rest, so
+ *     its refund is measured against that (units no ask takes come back whole); a listing keeps them waiting
+ * @param {number} [quantity] - Units typed in the dialog
  * @returns {{text: string, title: string}}
  */
-export function fillText(walk, limit) {
+export function fillText(walk, limit, kind = 'listing', quantity = walk.filled) {
     if (walk.filled <= 0) return { text: 'None fill now', title: '' };
     let text = `Avg ${coinText(walk.cost / walk.filled)}`;
-    if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+    const refund = kind === 'buy' ? quantity * limit - walk.cost : walk.refund;
+    if (refund > 0) text += ` \u00b7 ${coinText(refund)} back`;
     const shown = walk.levels
         .slice(0, MAX_LEVELS_SHOWN)
         .map((l) => `${formatWithSeparator(l.quantity)} @ ${coinText(l.price)}`);
     const hidden = walk.levels.length - shown.length;
     if (hidden > 0) shown.push(`+${hidden} more price${hidden === 1 ? '' : 's'}`);
     let title = `${shown.join(', ')}; total ${coinText(walk.cost)}`;
-    if (walk.rest > 0) {
+    if (walk.rest > 0 && kind === 'buy') {
+        title += `; ${formatWithSeparator(walk.rest)} not available at this price`;
+    } else if (walk.rest > 0) {
         title += walk.askAbove
             ? `; ${formatWithSeparator(walk.rest)} more wait as a buy order at ${coinText(limit)}`
             : `; ${formatWithSeparator(walk.rest)} more past the visible sell offers`;
@@ -333,10 +339,14 @@ class InstantOrderGap {
         const level = modalEnhancementLevel(modal);
         const cached = itemHrid ? this.orderBooks.get(itemHrid) : null;
         let books = cached && Date.now() - cached.receivedAt <= MAX_BOOK_AGE_MS ? cached.books : null;
-        if (!books && kind === 'listing') books = lastBookFor(itemHrid);
+        const fillBooks = books || (kind === 'listing' || kind === 'buy' ? lastBookFor(itemHrid) : null);
         if (kind === 'listing') {
             existing?.remove();
-            this.refreshFill(modal, books && books.itemHrid === itemHrid ? bookAtLevel(books.orderBooks, level) : null);
+            this.refreshFill(
+                modal,
+                fillBooks && fillBooks.itemHrid === itemHrid ? bookAtLevel(fillBooks.orderBooks, level) : null,
+                kind
+            );
             return;
         }
         const gap =
@@ -344,6 +354,14 @@ class InstantOrderGap {
                 ? measureGap(bookAtLevel(books.orderBooks, level), level)
                 : null;
 
+        if (kind === 'buy') {
+            this.refreshFill(
+                modal,
+                fillBooks && fillBooks.itemHrid === itemHrid ? bookAtLevel(fillBooks.orderBooks, level) : null,
+                kind,
+                gap && gap.steps >= MIN_STEPS_TO_WARN
+            );
+        }
         if (!gap || gap.steps < MIN_STEPS_TO_WARN) {
             existing?.remove();
             return;
@@ -361,6 +379,9 @@ class InstantOrderGap {
             if (quantityRow) quantityRow.insertAdjacentElement('beforebegin', el);
             else modal.appendChild(el);
         }
+        // The Buy Now fill line sits right under the step line, whichever of the two was drawn first
+        const fillLine = kind === 'buy' ? modal.querySelector(`.${FILL_CLASS}`) : null;
+        if (fillLine && fillLine.previousElementSibling !== el) el.insertAdjacentElement('afterend', fillLine);
         el.textContent = gapText(kind, { steps: gap.steps, each: gap.ask - gap.bid }, quantity);
     }
 
@@ -368,8 +389,10 @@ class InstantOrderGap {
      * Draw, update or remove the fill line of a New Buy Listing form.
      * @param {HTMLElement} modal - Modal container element
      * @param {{asks?: Array<{price: number, quantity: number}>}|null} book - The form item's book at the form's level
+     * @param {'listing'|'buy'} kind
+     * @param {boolean} [stepLine=false] - Buy Now: the step line is showing, so the fill line goes under it
      */
-    refreshFill(modal, book) {
+    refreshFill(modal, book, kind, stepLine = false) {
         const existing = modal.querySelector(`.${FILL_CLASS}`);
         const quantity = parseItemCount(findQuantityInput(modal)?.value, 0);
         const limit = modalPrice(modal);
@@ -386,11 +409,11 @@ class InstantOrderGap {
                 (node) => !node.querySelector('div, span') && /^\s*You Pay/.test(node.textContent || '')
             );
             const quantityRow = modal.querySelector('div[class*="MarketplacePanel_quantityInputs"]');
-            const anchor = youPay || quantityRow;
+            const anchor = (stepLine && modal.querySelector(`.${LINE_CLASS}`)) || youPay || quantityRow;
             if (anchor) anchor.insertAdjacentElement('afterend', el);
             else modal.appendChild(el);
         }
-        const { text, title } = fillText(walkAsks(book.asks, limit, quantity), limit);
+        const { text, title } = fillText(walkAsks(book.asks, limit, quantity), limit, kind, quantity);
         el.textContent = text;
         el.title = title;
     }
