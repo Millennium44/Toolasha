@@ -22,6 +22,8 @@ const game = vi.hoisted(() => ({
     observers: {},
     /** key → promise a `storage.get` of it waits on */
     holds: {},
+    /** Set to make every frame read as one from a replaced socket */
+    staleSocket: false,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -29,6 +31,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => game.clientData,
         getCurrentCharacterId: () => game.characterId,
         getCurrentCharacterName: () => game.characterName,
+        isFromActiveSocket: () => !game.staleSocket,
     },
 }));
 vi.mock('../../core/storage.js', () => ({
@@ -461,6 +464,24 @@ describe('the capture', () => {
         expect(game.store[guildLoadoutsStorageKey('char-2')].players.moo).toBeDefined();
     });
 
+    test('frames from a socket the game has replaced record nothing', () => {
+        const party = {
+            players: [{ character: { name: 'Tib' }, combatDetails: { maxHitpoints: 100, combatStats: {} } }],
+        };
+        game.staleSocket = true;
+        try {
+            game.wsHandlers.new_battle(party, { socket: {} });
+            game.wsHandlers.battle_unit_fetched(
+                { unit: { character: { name: 'Moo' }, combatDetails: { maxHitpoints: 100, combatStats: {} } } },
+                { socket: {} }
+            );
+        } finally {
+            game.staleSocket = false;
+        }
+
+        expect(guildLoadoutCapture.seen()).toEqual([]);
+    });
+
     test('a broken payload is logged rather than thrown', () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         expect(() => game.wsHandlers.battle_unit_fetched(null)).not.toThrow();
@@ -678,6 +699,60 @@ describe('guild scoping', () => {
         expect(game.store[guildLoadoutsStorageKey('char-2', 'Testmaxxing')]).toBeUndefined();
         // …and char-2's own "Seen loadouts" must not be pruned against it
         expect(game.store[guildLoadoutsStorageKey('char-2')].players.tib).toBeDefined();
+    });
+
+    test('a sighting taken while the guild key is being read joins the guild record', async () => {
+        const guildKey = guildLoadoutsStorageKey('char-1', 'Testmaxxing');
+        game.store[guildKey] = { players: { moo: { name: 'Moo', rows: [], at: 1 } }, updatedAt: 1 };
+        let release;
+        game.holds[guildKey] = new Promise((resolve) => {
+            release = resolve;
+        });
+
+        const adopting = guildLoadoutCapture.setGuildName('Testmaxxing');
+        await Promise.resolve();
+        // Seen inside this guild, after the read began and before it landed
+        game.wsHandlers.battle_unit_fetched(sheet('Tib'));
+        release();
+        await adopting;
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(
+            guildLoadoutCapture
+                .seen()
+                .map((entry) => entry.name)
+                .sort()
+        ).toEqual(['Moo', 'Tib']);
+        expect(game.store[guildKey].players.tib).toBeDefined();
+    });
+
+    test('a party that arrives right after a character switch is recorded whole', async () => {
+        game.store[guildLoadoutsStorageKey('char-2')] = {
+            players: { old: { name: 'Old', rows: [], at: 1 } },
+            updatedAt: 1,
+        };
+        game.characterId = 'char-2';
+        // One frame, three teammates: the first notices the switch and reads the record, the rest arrive mid-read
+        game.wsHandlers.new_battle({
+            players: ['Tib', 'Moo', 'Kas'].map((name) => ({
+                character: { name },
+                combatDetails: { maxHitpoints: 100, combatStats: {} },
+            })),
+        });
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(
+            guildLoadoutCapture
+                .seen()
+                .map((entry) => entry.name)
+                .sort()
+        ).toEqual(['Kas', 'Moo', 'Old', 'Tib']);
+        expect(Object.keys(game.store[guildLoadoutsStorageKey('char-2')].players).sort()).toEqual([
+            'kas',
+            'moo',
+            'old',
+            'tib',
+        ]);
     });
 });
 

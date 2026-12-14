@@ -277,8 +277,8 @@ class GuildLoadoutCapture {
         }
         if (!stillOurs(ticket)) return;
 
-        this.onUnitFetched = (message) => this._onUnitFetched(message);
-        this.onNewBattle = (message) => this._onNewBattle(message);
+        this.onUnitFetched = (message, context) => this._onUnitFetched(message, context);
+        this.onNewBattle = (message, context) => this._onNewBattle(message, context);
         webSocketHook.on('battle_unit_fetched', this.onUnitFetched);
         webSocketHook.on('new_battle', this.onNewBattle);
         this.unregister.push(() => {
@@ -391,7 +391,6 @@ class GuildLoadoutCapture {
             }
             if (name === this.guildName) return;
 
-            const held = this.record;
             const before = this.guildName;
             // The character, not just the name. The old check compared the
             // NAME, and the name a switch leaves behind is `null` — which is
@@ -412,8 +411,10 @@ class GuildLoadoutCapture {
             // sighting in hand was taken inside the guild being left
             const since = before === null ? Math.max(this.startedAt, this.guildEpochAt) : Infinity;
 
+            // Read after the await: a sighting taken while the guild key was being read is in `this.record` now,
+            // and the record held before it began would leave that sighting out
             let record = purgeMonsterLoadouts(stored).record || { players: {}, updatedAt: 0 };
-            for (const player of loadoutList(held)) {
+            for (const player of loadoutList(this.record)) {
                 if (Number.isFinite(player?.at) && player.at >= since) record = foldLoadout(record, player);
             }
 
@@ -449,8 +450,11 @@ class GuildLoadoutCapture {
 
     /**
      * @param {Object} message - `battle_unit_fetched`
+     * @param {Object} [context] - The frame's socket
      */
-    _onUnitFetched(message) {
+    _onUnitFetched(message, context) {
+        // A late frame from the socket the game replaced is the departed character's, not this one's
+        if (dataManager.isFromActiveSocket?.(context) === false) return;
         try {
             const loadout = extractLoadout(message);
             // The end-of-session variant carries loot and no sheet, and
@@ -467,8 +471,10 @@ class GuildLoadoutCapture {
 
     /**
      * @param {Object} message - `new_battle`
+     * @param {Object} [context] - The frame's socket
      */
-    _onNewBattle(message) {
+    _onNewBattle(message, context) {
+        if (dataManager.isFromActiveSocket?.(context) === false) return;
         try {
             for (const loadout of extractPartyLoadouts(message)) {
                 // The local player's own `new_battle` fires on every wave of
@@ -561,7 +567,8 @@ class GuildLoadoutCapture {
             const record = await loadLoadouts(characterId);
             // Another switch may have happened while the read was in flight
             if (characterId !== this.characterId) return;
-            this.record = foldLoadout(record, loadout);
+            // Teammates of the same frame were noted while the read was out; they are in `this.record`
+            this.record = foldLoadout(mergeLoadoutRecords(record, this.record), loadout);
             this._emitCaptured(loadout);
             this._queueSave();
         } catch (error) {
