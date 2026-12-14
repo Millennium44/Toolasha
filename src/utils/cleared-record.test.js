@@ -204,6 +204,8 @@ describe('a clear on a device whose clock runs fast (server clock)', () => {
         storageMock.stored.set(CLEAR_CLAMP_KEY, { [NOW + HOUR]: NOW - 30_000 });
         const first = fold([at('a', NOW - 60_000)], clearedRecord([], NOW + HOUR));
         expect(first.entries.map((e) => e.id)).toEqual(['a']);
+        // The Clear is kept in what is written, only left out of this fold
+        expect(first.clearedAt).toBe(NOW + HOUR);
         await vi.waitFor(() => expect(storageMock.tryGet).toHaveBeenCalled());
         await Promise.resolve();
         await Promise.resolve();

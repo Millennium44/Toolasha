@@ -23,7 +23,8 @@
  * {@link CLEAR_FUTURE_TOLERANCE_MS} ahead of the server (a device whose clock ran fast, or an older build) is
  * clamped to the server's time the first time it is folded, as the dungeon run history does (`mergeClearEpochs`).
  * Otherwise a Clear made on a fast clock dropped every entry the other devices recorded until that time arrived,
- * and the later-wins fold could never lower it.
+ * and the later-wins fold could never lower it. Each device clamps a far-future epoch to the server time of its own
+ * first sight of it, so two devices may hold the same Clear at slightly different instants.
  */
 
 import storage from '../core/storage.js';
@@ -198,8 +199,14 @@ export function clearedRecord(entries = [], clearedAt = 0) {
 export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label = 'record' } = {}) {
     return (base, fresh) => {
         // On the server's clock: a fast device's epoch is clamped (see the module header)
-        const ours = clampClearEpoch(clearedAtOf(base));
-        const theirs = clampClearEpoch(clearedAtOf(fresh));
+        const rawOurs = clearedAtOf(base);
+        const rawTheirs = clearedAtOf(fresh);
+        const ours = clampClearEpoch(rawOurs);
+        const theirs = clampClearEpoch(rawTheirs);
+        // An epoch not judged yet (the remembered clamps are still being read) drops nothing in this fold, but is
+        // kept in what the fold writes, so the Clear is not erased here: the next fold judges it
+        const unjudged = (raw, clamped) => (clamped === 0 && raw > 0 ? raw : 0);
+        const deferred = Math.max(unjudged(rawOurs, ours), unjudged(rawTheirs, theirs));
         const merged = merge(entriesOf(base), entriesOf(fresh)) || [];
 
         const apply = (at) => (at > 0 ? merged.filter((entry) => (Number(timeOf(entry)) || 0) > at) : merged);
@@ -213,9 +220,9 @@ export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label 
                 `[ClearedRecord] Refusing a fold that would drop ${merged.length - kept.length} ${label} entries ` +
                     'at once on a clear this device did not make; every entry is kept. Reset here to clear them.'
             );
-            return clearedRecord(apply(ours), ours);
+            return clearedRecord(apply(ours), Math.max(ours, unjudged(rawOurs, ours)));
         }
-        return clearedRecord(kept, newest);
+        return clearedRecord(kept, Math.max(newest, deferred));
     };
 }
 
