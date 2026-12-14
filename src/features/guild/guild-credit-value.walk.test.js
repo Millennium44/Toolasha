@@ -450,7 +450,7 @@ describe('shrine planner walker and pop-out', () => {
         const bar = barOf(popout());
         expect(bar.querySelector('.mwi-shrine-walk-next').disabled).toBe(true);
         expect(bar.querySelector('.mwi-shrine-walk-status').textContent).toContain(
-            'open the guild credit exchange (Trade)'
+            'open Guild → Shop for the Trade exchange'
         );
     });
 

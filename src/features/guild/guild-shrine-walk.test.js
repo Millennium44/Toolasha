@@ -239,7 +239,7 @@ describe('buildWalkSteps', () => {
 describe('contextBlock', () => {
     const step = { kind: 'exchange', creditHrid: BLUE, creditName: 'Blue Guild Credit' };
     test('says which window to open', () => {
-        expect(contextBlock(step, { open: false }, ITEMS).text).toContain('open the guild credit exchange (Blue)');
+        expect(contextBlock(step, { open: false }, ITEMS).text).toContain('open Guild → Shop for the Blue exchange');
         expect(contextBlock(step, { open: true, creditHrid: PURPLE }, ITEMS).text).toBe(
             'open the Blue exchange; this one is Purple'
         );
@@ -271,8 +271,13 @@ const fiber = (stateNode, memoizedProps = {}) => ({
  * Build an exchange window for `creditHrid` holding the character's `characterItemMap`.
  * @returns {Object} The window: {modal, instance, button, input, confirms, onExchange}
  */
-function openWindow(creditHrid, characterItemMap) {
-    document.body.innerHTML = '';
+function openWindow(creditHrid, characterItemMap, { keepBody = false } = {}) {
+    if (keepBody) {
+        document.getElementById('root')?.remove();
+        document.querySelector('[class*="GuildPanel_exchangeModalContent"]')?.remove();
+    } else {
+        document.body.innerHTML = '';
+    }
     const root = document.createElement('div');
     root.id = 'root';
     document.body.appendChild(root);
@@ -347,6 +352,72 @@ function openWindow(creditHrid, characterItemMap) {
     root._reactRootContainer = { current: tree };
     win.instance = instance;
     return win;
+}
+
+/**
+ * The Guild Shop tab with its credit tiles, and the exchange window of `openCredit` when one is open. A tile is the
+ * game's guildTile div keyed by the credit's hrid, its onClick `creditTileClicked.bind(null, hrid)`; opening and
+ * closing re-render the window the way the panel's setState does (synchronously, outside a React event).
+ */
+function openShop(characterItemMap, openCredit = null) {
+    const shop = { clicks: [], closes: 0, win: null, el: null, instance: null };
+    const render = (credit) => {
+        document.querySelector('[class*="GuildPanel_shopTab"]')?.remove();
+        let instanceFiber;
+        if (credit) {
+            shop.win = openWindow(credit, characterItemMap, { keepBody: true });
+            shop.instance = shop.win.instance;
+            instanceFiber = document.getElementById('root')._reactRootContainer.current.child;
+        } else {
+            document.getElementById('root')?.remove();
+            document.querySelector('[class*="GuildPanel_exchangeModalContent"]')?.remove();
+            const root = document.createElement('div');
+            root.id = 'root';
+            document.body.prepend(root);
+            shop.win = null;
+            shop.instance = { state: { exchangeCreditTypeHrid: null } };
+            instanceFiber = fiber(shop.instance);
+            root._reactRootContainer = { current: link(fiber(null), [instanceFiber]) };
+        }
+        shop.instance.creditTileClicked = (hrid) => render(hrid);
+        shop.instance.closeExchangeModal = () => {
+            shop.closes += 1;
+            render(null);
+        };
+        const el = document.createElement('div');
+        el.className = 'GuildPanel_shopTab__x';
+        const grid = document.createElement('div');
+        grid.className = 'GuildPanel_tileGrid__x';
+        const header = document.createElement('div');
+        header.className = 'GuildPanel_sectionHeader__x';
+        const labelRow = document.createElement('div');
+        labelRow.className = 'GuildPanel_sectionLabelRow__x';
+        labelRow.textContent = 'Guild Credits';
+        header.appendChild(labelRow);
+        grid.appendChild(header);
+        const tileFibers = [];
+        for (const hrid of [BLUE, PURPLE, GOLD]) {
+            const tile = document.createElement('div');
+            tile.className = 'GuildPanel_guildTile__x';
+            tile.textContent = ITEMS[hrid].name;
+            grid.appendChild(tile);
+            const onClick = () => {
+                shop.clicks.push(hrid);
+                shop.instance.creditTileClicked(hrid);
+            };
+            tileFibers.push({ ...fiber(tile, { onClick }), key: hrid });
+        }
+        el.appendChild(grid);
+        document.body.appendChild(el);
+        shop.el = el;
+        const shopFiber = link(fiber(el), [link(fiber(grid), [fiber(header), ...tileFibers])]);
+        // The shop tab sits beside the window under the panel component
+        const children = [];
+        for (let child = instanceFiber.child; child; child = child.sibling) children.push(child);
+        link(instanceFiber, [...children, shopFiber]);
+    };
+    render(openCredit);
+    return shop;
 }
 
 function itemMap(entries) {
@@ -435,7 +506,7 @@ describe('ShrineWalker', () => {
         walker.mount('modal', el, plan({ missingMats: [], steps: [plan().steps[1]], shoppingOwed: { [PURPLE]: 5 } }));
         expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe('✓ Exchanged 200 Cheese → 20 Blue');
         expect(win.confirms.length).toBe(1);
-        expect(statusOf(el)).toContain('open the guild credit exchange (Purple)');
+        expect(statusOf(el)).toContain('open Guild → Shop for the Purple exchange');
     });
 
     test('the done line says what went through, and a part-filled exchange says so', async () => {
@@ -561,7 +632,7 @@ describe('ShrineWalker', () => {
         const onlyBlue = plan({ missingMats: [], steps: [plan().steps[0]], shoppingOwed: { [BLUE]: 20 } });
         walker.mount('popout', el, onlyBlue);
         expect(nextButton(el).disabled).toBe(true);
-        expect(statusOf(el)).toBe('Blocked: exchange 200 Cheese → 20 Blue (open the guild credit exchange (Blue))');
+        expect(statusOf(el)).toBe('Blocked: exchange 200 Cheese → 20 Blue (open Guild → Shop for the Blue exchange)');
 
         const win = openWindow(PURPLE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
         document.body.appendChild(el);
@@ -569,6 +640,62 @@ describe('ShrineWalker', () => {
         expect(statusOf(el)).toContain('open the Blue exchange; this one is Purple');
         expect(await walker.pressNext('popout')).toBe('blocked');
         expect(win.confirms).toEqual([]);
+    });
+
+    test('with the Guild Shop on screen, a press opens the needed color and stops there', async () => {
+        const map = itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]);
+        const shop = openShop(map);
+        game.inventory = [stack(CHEESE, 300)];
+        const el = host();
+        const onlyBlue = plan({ missingMats: [], steps: [plan().steps[0]], shoppingOwed: { [BLUE]: 20 } });
+        walker.mount('popout', el, onlyBlue);
+        expect(nextButton(el).disabled).toBe(false);
+        expect(statusOf(el)).toBe('Next: open the Blue exchange, then exchange 200 Cheese → 20 Blue');
+
+        expect(await walker.pressNext('popout')).toBe('opened');
+        expect(shop.clicks).toEqual([BLUE]);
+        expect(shop.instance.state.exchangeCreditTypeHrid).toBe(BLUE);
+        expect(shop.win.selects).toEqual([]);
+        expect(shop.win.confirms).toEqual([]);
+        expect(statusOf(el)).toBe('Opened the Blue exchange: press Next step to exchange.');
+
+        // The next press exchanges, as with a window the player opened
+        expect(await walker.pressNext('popout')).toBe('sent');
+        expect(shop.win.confirms).toEqual([{ hash: 'h0', draft: '200' }]);
+        expect(shop.clicks).toEqual([BLUE]);
+    });
+
+    test('another color open with the shop on screen: one press closes it, the next opens the right one', async () => {
+        const map = itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]);
+        const shop = openShop(map, PURPLE);
+        game.inventory = [stack(CHEESE, 300)];
+        const el = host();
+        const onlyBlue = plan({ missingMats: [], steps: [plan().steps[0]], shoppingOwed: { [BLUE]: 20 } });
+        walker.mount('popout', el, onlyBlue);
+        expect(statusOf(el)).toContain('Next: close the open exchange window, then exchange 200 Cheese');
+
+        const purple = shop.win;
+        expect(await walker.pressNext('popout')).toBe('closed');
+        expect(shop.closes).toBe(1);
+        expect(shop.clicks).toEqual([]);
+        expect(purple.confirms).toEqual([]);
+        expect(statusOf(el)).toBe('Closed the Purple exchange: press Next step to open the Blue one.');
+
+        expect(await walker.pressNext('popout')).toBe('opened');
+        expect(shop.clicks).toEqual([BLUE]);
+        expect(shop.win.confirms).toEqual([]);
+    });
+
+    test('a tile that does not open its window is reported, and nothing else is pressed', async () => {
+        const shop = openShop(itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        shop.instance.creditTileClicked = () => {};
+        game.inventory = [stack(CHEESE, 300)];
+        const el = host();
+        walker.mount('popout', el, plan({ missingMats: [], steps: [plan().steps[0]], shoppingOwed: { [BLUE]: 20 } }));
+        const pressed = walker.pressNext('popout');
+        await vi.waitFor(() => expect(shop.clicks).toEqual([BLUE]), { timeout: 3000 });
+        expect(await pressed).toBe('failed');
+        expect(statusOf(el)).toContain('The Blue exchange did not open');
     });
 
     test('controls the walker cannot find are reported, not guessed at', async () => {

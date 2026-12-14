@@ -347,15 +347,58 @@ export function buildWalkSteps(plan, inventory) {
  * @returns {{open: boolean, creditHrid: string|null}}
  */
 export function openExchangeColor(itemDetailMap) {
-    if (typeof document === 'undefined') return { open: false, creditHrid: null };
+    if (typeof document === 'undefined') return { open: false, creditHrid: null, closable: false };
     const modal = document.querySelector(EXCHANGE_MODAL_SELECTOR);
-    if (!modal) return { open: false, creditHrid: null };
+    if (!modal) return { open: false, creditHrid: null, closable: false };
+    // The window's own state first (any language); the header's English name only when the tree cannot be read
+    const { instance } = findExchangeControls();
+    const fromState = instance?.state?.exchangeCreditTypeHrid || null;
     const title = modal.querySelector('[class*="GuildPanel_header"]')?.textContent?.trim() || '';
     const creditHrid =
+        fromState ||
         Object.keys(itemDetailMap || {}).find(
             (hrid) => hrid.includes('guild_credit') && itemDetailMap[hrid]?.name === title
-        ) || null;
-    return { open: true, creditHrid };
+        ) ||
+        null;
+    return { open: true, creditHrid, closable: typeof instance?.closeExchangeModal === 'function' };
+}
+
+/** The Guild Shop tab, whose first tile grid holds the credit tiles */
+export const SHOP_TAB_SELECTOR = '[class*="GuildPanel_shopTab"]';
+
+/**
+ * The Guild Shop's credit tiles on screen, by credit hrid. A tile is the game's `renderGuildTile` div, keyed by the
+ * credit's hrid and clicked through `creditTileClicked.bind(null, hrid)`; it is found by that React key, never by
+ * its (translated) name.
+ * @returns {Map<string, Element>}
+ */
+export function findCreditTiles() {
+    const tiles = new Map();
+    if (typeof document === 'undefined') return tiles;
+    const shop = document.querySelector(SHOP_TAB_SELECTOR);
+    if (!shop) return tiles;
+    const own = fiberFor(shop);
+    if (!own) return tiles;
+    const stack = [own.child];
+    let guard = 0;
+    while (stack.length && guard++ < 20000) {
+        const current = stack.pop();
+        if (!current) continue;
+        const node = current.stateNode;
+        if (
+            node?.nodeType === 1 &&
+            typeof current.key === 'string' &&
+            current.key.includes('guild_credit') &&
+            typeof current.memoizedProps?.onClick === 'function' &&
+            String(node.className || '').includes('GuildPanel_guildTile') &&
+            node.isConnected
+        ) {
+            tiles.set(current.key, node);
+        }
+        if (current.child) stack.push(current.child);
+        if (current.sibling) stack.push(current.sibling);
+    }
+    return tiles;
 }
 
 /**
@@ -368,7 +411,7 @@ export function openExchangeColor(itemDetailMap) {
 export function contextBlock(step, context, itemDetailMap) {
     if (step.kind !== 'exchange') return null;
     if (!context?.open) {
-        return { code: 'closed', text: `open the guild credit exchange (${shortName(step.creditName)})` };
+        return { code: 'closed', text: `open Guild → Shop for the ${shortName(step.creditName)} exchange` };
     }
     if (context.creditHrid && context.creditHrid !== step.creditHrid) {
         return {
@@ -594,11 +637,22 @@ export class ShrineWalker {
         if (!plan) return { steps: [], next: null, plan: null };
         const inventory = dataManager.getInventory?.() || [];
         const context = openExchangeColor(plan.itemDetailMap);
-        const steps = buildWalkSteps(plan, inventory).map((step) => ({
-            ...step,
-            blocked: step.blocked || contextBlock(step, context, plan.itemDetailMap),
-        }));
-        const next = steps.find((step) => !step.blocked) || null;
+        let tiles = null;
+        const steps = buildWalkSteps(plan, inventory).map((step) => {
+            if (step.blocked) return step;
+            const block = contextBlock(step, context, plan.itemDetailMap);
+            if (!block) return step;
+            // A window the walker can reach itself is a press of its own: open the color's tile, or close the
+            // other color's window first (one game action a press either way)
+            if (block.code === 'closed') {
+                tiles ??= findCreditTiles();
+                if (tiles.has(step.creditHrid)) return { ...step, opener: 'open' };
+            }
+            if (block.code === 'color' && context.closable) return { ...step, opener: 'close' };
+            return { ...step, blocked: block };
+        });
+        // A step the open window can take now goes before one that needs another window
+        const next = steps.find((step) => !step.blocked && !step.opener) || steps.find((step) => !step.blocked) || null;
         return { steps, next, plan };
     }
 
@@ -698,7 +752,7 @@ export class ShrineWalker {
             statusText = 'Nothing to buy and nothing to convert: the plan is covered.';
             tone = '#4ade80';
         } else if (next) {
-            statusText = `Next: ${describeStep(next)}`;
+            statusText = `Next: ${openerText(next)}${describeStep(next)}`;
             tone = '#e0e0e0';
         } else {
             statusText = `Blocked: ${describeStep(steps[0])} (${steps[0].blocked.text})`;
@@ -728,7 +782,7 @@ export class ShrineWalker {
             const marker = step === next ? '▶' : step.blocked ? '⏸' : '·';
             const color = step === next ? '#e0e0e0' : step.blocked ? '#9ca3af' : '#9ca3af';
             row.style.cssText = `color:${color}; padding:1px 0;`;
-            let text = `${marker} ${describeStep(step)}`;
+            let text = `${marker} ${openerText(step)}${describeStep(step)}`;
             if (step.blocked) text += ` (${step.blocked.text})`;
             if (step.kind === 'buy' && this.pendingBuy?.itemHrid === step.itemHrid) {
                 const held = heldAtLevelZero(dataManager.getInventory?.() || [], step.itemHrid);
@@ -799,7 +853,64 @@ export class ShrineWalker {
             return 'buy';
         }
 
+        if (next.opener) return this._pressOpen(next);
         return this._pressExchange(next);
+    }
+
+    /**
+     * The press before an exchange whose window is not open: close another color's window, or click this color's
+     * tile in the Guild Shop. Client state only (no message to the server), and still one press for one action.
+     * @param {Object} step - The exchange step, with `opener` 'open' or 'close'
+     * @returns {Promise<string>} 'opened', 'closed', 'aborted' or 'failed'
+     */
+    async _pressOpen(step) {
+        const gen = this.generation;
+        const characterId = dataManager.getCurrentCharacterId?.() ?? null;
+        const color = shortName(step.creditName);
+        this.busy = true;
+        this.rerender();
+        const fail = (text) => {
+            this._setMessage(text, 'warn');
+            return 'failed';
+        };
+        try {
+            await nextTask();
+            if (!this._stillOurs(gen, characterId)) return 'aborted';
+            const { modal, instance } = findExchangeControls();
+            if (modal) {
+                const openColor = instance?.state?.exchangeCreditTypeHrid;
+                if (openColor === step.creditHrid) return 'opened';
+                if (!instance || typeof instance.closeExchangeModal !== 'function') {
+                    return fail(`Another exchange window is open; close it to open the ${color} one.`);
+                }
+                const detailMap = [...this.mounts.values()].find((mount) => mount.plan)?.plan.itemDetailMap;
+                const was = shortName(itemName(detailMap, openColor));
+                instance.closeExchangeModal();
+                const closed = await waitFor(
+                    () => !this._stillOurs(gen, characterId) || !document.querySelector(EXCHANGE_MODAL_SELECTOR)
+                );
+                if (!this._stillOurs(gen, characterId)) return 'aborted';
+                if (!closed) return fail(`The ${was} exchange did not close; close it yourself.`);
+                this._setMessage(`Closed the ${was} exchange: press Next step to open the ${color} one.`);
+                return 'closed';
+            }
+            const tile = findCreditTiles().get(step.creditHrid);
+            if (!tile) return fail(`Open Guild → Shop: the ${color} credit tile is not on screen.`);
+            const how = clickThroughReact(tile, { reactFirst: true });
+            if (how === 'none') return fail(`Could not click the ${color} credit tile; click it yourself.`);
+            const opened = await waitFor(
+                () =>
+                    !this._stillOurs(gen, characterId) ||
+                    findExchangeControls().instance?.state?.exchangeCreditTypeHrid === step.creditHrid
+            );
+            if (!this._stillOurs(gen, characterId)) return 'aborted';
+            if (!opened) return fail(`The ${color} exchange did not open; click its tile yourself.`);
+            this._setMessage(`Opened the ${color} exchange: press Next step to exchange.`);
+            return 'opened';
+        } finally {
+            this.busy = false;
+            this.rerender();
+        }
     }
 
     async _pressExchange(step) {
@@ -963,6 +1074,13 @@ export class ShrineWalker {
  * @param {Object} step
  * @returns {string}
  */
+/** What the press before an exchange does, said ahead of the exchange it leads to */
+function openerText(step) {
+    if (step.opener === 'open') return `open the ${shortName(step.creditName)} exchange, then `;
+    if (step.opener === 'close') return `close the open exchange window, then `;
+    return '';
+}
+
 export function describeStep(step) {
     if (step.kind === 'buy') return `buy ${step.count.toLocaleString()} ${step.itemName} on the marketplace`;
     if (step.kind === 'unpriced') return `${step.owed.toLocaleString()} ${shortName(step.creditName)} credits`;
