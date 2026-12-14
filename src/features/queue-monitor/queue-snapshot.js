@@ -455,6 +455,12 @@ class QueueSnapshot {
             const mine = this.snapshots.get(id);
             if (!mine || mine.timestamp < stored.timestamp) this.snapshots.set(id, normalizeLegacySnapshot(stored));
         }
+        // Nothing was written because storage already holds this reading's equivalent (an empty queue over an empty
+        // one): memory takes the stored entry back, or "idle since" would read as now in this tab only, and the
+        // idle alert would be claimed for a spell other tabs know by its stored start
+        if (result && !result.written && stored?.characterId === id && this.snapshots.get(id) === snapshot) {
+            this.snapshots.set(id, normalizeLegacySnapshot(stored));
+        }
     }
 
     /**

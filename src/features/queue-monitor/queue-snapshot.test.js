@@ -861,6 +861,32 @@ describe('queue snapshot', () => {
             expect(game.stored.queueSnapshot_char1.timestamp).toBe(emptied.timestamp);
         });
 
+        test('leaving a character whose empty queue is already stored keeps the stored idle start in memory', async () => {
+            vi.useFakeTimers();
+            vi.setSystemTime(new Date('2026-12-14T12:00:00Z'));
+            const ranOut = Date.now() - 3 * 3600_000;
+            const stored = {
+                characterId: 'char1',
+                characterName: 'Me',
+                timestamp: ranOut,
+                actions: [],
+                totalQueueSeconds: 0,
+                hasInfiniteAction: false,
+                hasUnknownAction: false,
+            };
+            game.stored.queueSnapshot_char1 = stored;
+            game.storedKeys.push('queueSnapshot_char1');
+            queueSnapshot.initialize();
+            await queueSnapshot.whenLoaded();
+
+            game.actions = [];
+            await game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Me', newId: 'char2' });
+
+            // Nothing was written (empty over empty), so the idle start is still when it ran out, in memory too
+            expect(game.stored.queueSnapshot_char1.timestamp).toBe(ranOut);
+            expect(queueSnapshot.getSnapshot('char1').timestamp).toBe(ranOut);
+        });
+
         test('a failed storage write leaves the in-memory entry and does not throw', async () => {
             game.updateFails = true;
             game.dmHandlers.actions_updated({});
