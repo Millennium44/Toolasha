@@ -497,8 +497,11 @@ class HousesPanel {
 
         const coins = coinBalance();
         const rooms = roomUpgrades(dataManager.getCombinedData()?.characterHouseRoomMap, coins);
-        const buyable = rooms.filter((room) => room.affordable).length;
-        const cheapest = rooms.find((room) => !room.maxed && room.cost > 0);
+        // The header is the Houses tile's own headline, so it leaves out the rooms switched off the count:
+        // a room nobody is saving for is neither affordable nor the cheapest thing to buy next
+        const counted = rooms.filter((room) => isRoomTracked(room.hrid));
+        const buyable = counted.filter((room) => room.affordable).length;
+        const cheapest = counted.find((room) => !room.maxed && room.cost > 0);
 
         this.titleEl.textContent = cheapest
             ? `Houses — ${buyable} affordable · cheapest ${cheapest.name} ${formatLargeNumber(Math.round(cheapest.cost))}`
