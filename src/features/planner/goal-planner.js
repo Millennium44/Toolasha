@@ -351,11 +351,60 @@ export function normalizeGoal(raw, { keepUnloaded = false } = {}) {
  * @param {Object} context - The planning context
  * @returns {{rates: Array<Object>, best: Object|null}} All rates and the winner
  */
-function goldRates(context) {
-    const rates = ask(context, 'goldRates', [], []) || [];
+function goldRates(context, holds = null) {
+    const rates = (ask(context, 'goldRates', [], []) || []).map((rate) => keepHeldStock(rate, context, holds));
     const usable = rates.filter((rate) => rate && num(rate.goldPerHour) > 0 && sustainableGold(rate) > 0);
     usable.sort((a, b) => num(b.goldPerHour) - num(a.goldPerHour));
     return { rates: usable, best: usable[0] || null };
+}
+
+/**
+ * Whether a rate's ceiling is a stack in the bag (alchemy eats the item it is run on).
+ * @param {Object} rate - A gold rate
+ * @returns {boolean} True when its cap counts held copies of `rate.itemHrid`
+ */
+function eatsHeldStock(rate) {
+    return Boolean(
+        rate?.itemHrid &&
+        rate.sustainable?.source === 'inventory' &&
+        num(rate.sustainable?.goldPerUnit) > 0 &&
+        Number.isFinite(sustainableGold(rate))
+    );
+}
+
+/**
+ * A rate that eats held stock, held to the copies nothing else is counting on.
+ *
+ * The alchemy ranking caps a rate by the whole bag. A house goal that counts 500 held logs as its materials,
+ * or a goal above that holds them, cannot also transmute those logs for coins: each copy is either kept or
+ * sold. So the cap is cut to what this goal may plan against (`owned`, which is the bag less the other goals'
+ * claims and what their legs already ate) less what this goal itself counts as held.
+ *
+ * @param {Object} rate - A gold rate
+ * @param {Object} context - The planning context
+ * @param {{goalId?: string|null, use?: Map<string, number>}|null} holds - The goal asking, and the held
+ *   copies it already counts on, by item
+ * @returns {Object} The rate, or a copy with a smaller cap
+ */
+function keepHeldStock(rate, context, holds) {
+    if (!eatsHeldStock(rate) || typeof context?.owned !== 'function') return rate;
+    const free = num(ask(context, 'owned', [rate.itemHrid, holds?.goalId ?? null], Infinity), Infinity);
+    const ownUse = num(holds?.use?.get(rate.itemHrid));
+    const goldPerUnit = num(rate.sustainable.goldPerUnit);
+    const units = Math.max(0, free - ownUse);
+    const gold = units * goldPerUnit;
+    const cap = sustainableGold(rate);
+    if (!(gold < cap)) return rate;
+    return {
+        ...rate,
+        sustainable: {
+            ...rate.sustainable,
+            gold,
+            units,
+            // The ceiling before the held copies came off, for the ledger's record of the whole stack
+            beforeHeld: num(rate.sustainable.beforeHeld, cap),
+        },
+    };
 }
 
 /**
@@ -427,6 +476,8 @@ export function createResourceLedger(startingGold = 0) {
     const unknownCostGoals = [];
     /** @type {Map<string, {count: number, goals: Array<string>}>} held stock each earlier goal needs, by item */
     const stockClaims = new Map();
+    /** @type {Map<string, number>} held copies earlier goals' earning legs eat (alchemy), by item */
+    const spentStock = new Map();
 
     /**
      * The same rate, with what earlier goals took already gone from its ceiling.
@@ -516,7 +567,7 @@ export function createResourceLedger(startingGold = 0) {
                 owned: (itemHrid, goalId) => {
                     const free = num(ask(context, 'owned', [itemHrid, goalId], 0));
                     const taken = claimsApply() ? num(stockClaims.get(itemHrid)?.count) : 0;
-                    return Math.max(0, free - taken);
+                    return Math.max(0, free - taken - num(spentStock.get(itemHrid)));
                 },
                 reservationNote: (short, itemHrid, goalId) => {
                     const own = ask(context, 'reservationNote', [short, itemHrid, goalId], '');
@@ -581,12 +632,22 @@ export function createResourceLedger(startingGold = 0) {
                     const cap = sustainableGold(leg?.rate);
                     if (!Number.isFinite(cap) || !(num(leg.gold) > 0)) continue;
 
+                    // Copies a leg eats are gone from the bag for every goal below, whatever the reservation
+                    // ledger says: it never hears about alchemy
+                    if (eatsHeldStock(leg.rate)) {
+                        const eaten = num(leg.gold) / num(leg.rate.sustainable.goldPerUnit);
+                        spentStock.set(leg.rate.itemHrid, num(spentStock.get(leg.rate.itemHrid)) + eaten);
+                    }
+
                     const key = rateKey(leg.rate);
                     const claim = claims.get(key) || {
                         // The cap as the *first* goal to reach it saw it, which is the
                         // whole cap: later goals see a decorated copy, so reading the
-                        // cap off them would ratchet it down twice
-                        cap,
+                        // cap off them would ratchet it down twice (and the copies that goal
+                        // held for itself are still in the stack the cap describes)
+                        cap: Number.isFinite(Number(leg.rate.sustainable?.beforeHeld))
+                            ? Number(leg.rate.sustainable.beforeHeld)
+                            : cap,
                         label: leg.rate.sustainable?.unitLabel || leg.rate.itemName || leg.rate.label || 'that method',
                         goldPerHour: num(leg.rate.goldPerHour),
                         claimed: 0,
@@ -800,14 +861,16 @@ function describeEarning(plan) {
  * @param {Object} context - The planning context
  * @param {number} spend - Coins the rest of the plan spends
  * @param {Array<string>} spenderIds - Steps that do the spending
+ * @param {{goalId?: string|null, use?: Map<string, number>}|null} [holds] - The goal, and the held copies it
+ *   counts on (so its earning does not sell them; see {@link keepHeldStock})
  * @returns {{step: Object|null, warnings: Array<string>}} The step, if needed
  */
-function fundingStep(context, spend, spenderIds) {
+function fundingStep(context, spend, spenderIds, holds = null) {
     const have = num(context?.gold);
     const shortfall = Math.max(0, spend - have);
     if (shortfall <= 0) return { step: null, warnings: [] };
 
-    const { best, rates } = goldRates(context);
+    const { best, rates } = goldRates(context, holds);
     const earning = planEarnings(rates, shortfall);
     const warnings = [];
     if (!best) {
@@ -870,7 +933,7 @@ function planGoldGoal(goal, context) {
     const shortfall = Math.max(0, target - have);
     const satisfied = shortfall <= 0;
 
-    const { best, rates } = goldRates(context);
+    const { best, rates } = goldRates(context, { goalId: goal.id });
     const earning = planEarnings(rates, shortfall);
     const warnings = [];
     if (!satisfied && !best) {
@@ -1154,10 +1217,13 @@ function planEquipmentGoal(goal, context) {
     }
 
     const spend = peakFunds(orderSteps(steps));
+    // The +0 copy the plan enhances is not also sold to fund it
+    const baseUse = new Map(owned === 0 ? [[itemHrid, 1]] : []);
     const { step: funding, warnings: fundingWarnings } = fundingStep(
         context,
         spend,
-        steps.filter((step) => stepSpend(step) > 0).map((step) => step.id)
+        steps.filter((step) => stepSpend(step) > 0).map((step) => step.id),
+        { goalId: goal.id, use: baseUse }
     );
     warnings.push(...fundingWarnings);
 
@@ -1530,7 +1596,12 @@ function planSkillGoal(goal, context, stepId = 'train') {
 
     const steps = [step];
     const spend = stepSpend(step);
-    const { step: funding, warnings: fundingWarnings } = fundingStep(context, spend, [step.id]);
+    // Held teas the climb drinks are not also sold to fund it
+    const teaUse = new Map(teaNeeds.map((tea) => [tea.itemHrid, tea.held]));
+    const { step: funding, warnings: fundingWarnings } = fundingStep(context, spend, [step.id], {
+        goalId: goal.id,
+        use: teaUse,
+    });
     warnings.push(...fundingWarnings);
 
     return { steps: withFunding(funding, steps), warnings, satisfied: false };
@@ -1574,6 +1645,8 @@ function planHouseGoal(goal, context) {
     const coinCost = num(cost?.coins);
 
     const steps = [];
+    /** Held copies the upgrade uses, which its funding must not sell */
+    const heldUse = new Map();
 
     if (materials.length) {
         // Materials the character already holds are not a purchase, and a plan
@@ -1585,6 +1658,8 @@ function planHouseGoal(goal, context) {
                 // plan's claim on it, never its own — see the `owned` provider
                 const held = num(ask(context, 'owned', [material.itemHrid, goal.id], 0));
                 const missing = Math.max(0, num(material.count) - held);
+                const used = Math.min(held, num(material.count));
+                if (used > 0) heldUse.set(material.itemHrid, num(heldUse.get(material.itemHrid)) + used);
                 const unit = num(material.marketPrice, num(material.totalValue) / Math.max(1, num(material.count)));
                 return { ...material, held, missing, missingValue: missing * unit, costKnown: unit > 0 };
             })
@@ -1650,7 +1725,8 @@ function planHouseGoal(goal, context) {
     const { step: funding, warnings: fundingWarnings } = fundingStep(
         context,
         spend,
-        steps.filter((step) => step.goldDelta < 0).map((step) => step.id)
+        steps.filter((step) => step.goldDelta < 0).map((step) => step.id),
+        { goalId: goal.id, use: heldUse }
     );
     warnings.push(...fundingWarnings);
 
