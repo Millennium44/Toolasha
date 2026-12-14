@@ -673,6 +673,69 @@ describe('one bagful, shared between the goals', () => {
             expect(step(plans[1], 'materials').details.materials[0].missing).toBeCloseTo(200, 6);
         });
 
+        test('a goal below does not decompose the +0 copy the equipment goal above enhances', () => {
+            const CAPE = '/items/cape';
+            const plans = planGoals(
+                [
+                    { id: 'e', type: 'equipment', itemHrid: CAPE, enhancementLevel: 5 },
+                    { id: 'g', type: 'gold', amount: 10_000_000 },
+                ],
+                context({
+                    gold: 10_000_000,
+                    ownedEnhancementLevel: () => 0,
+                    owned: (hrid) => (hrid === CAPE ? 1 : 0),
+                    enhance: () => ({
+                        attempts: 10,
+                        totalCost: 1_000_000,
+                        totalTimeSeconds: 600,
+                        baseCost: 0,
+                        materialBill: [{ itemHrid: '/items/x', count: 10, unitPrice: 100_000 }],
+                    }),
+                    goldRates: () => [
+                        milking,
+                        {
+                            label: 'Decompose Cape',
+                            kind: 'alchemy',
+                            itemHrid: CAPE,
+                            goldPerHour: 900_000_000,
+                            sustainable: { gold: 4_000_000, goldPerUnit: 4_000_000, units: 1, source: 'inventory' },
+                        },
+                    ],
+                })
+            );
+
+            expect(step(plans[1], 'earn').details.legs.map((leg) => leg.rate.label)).toEqual(['Milk a Cow']);
+        });
+
+        test('two methods on one stack share it, though the market cut each below the stack', () => {
+            // 500 logs; the book lets decompose realize 50 of them and transmute 30
+            const decompose = {
+                ...transmuteLogs(),
+                label: 'Decompose Log',
+                actionHrid: '/actions/alchemy/decompose',
+                goldPerHour: 60_000_000,
+                sustainable: { ...transmuteLogs().sustainable, gold: 50_000, units: 50, verb: 'Decompose' },
+            };
+            const transmute = {
+                ...transmuteLogs(),
+                sustainable: { ...transmuteLogs().sustainable, gold: 30_000, units: 30 },
+            };
+            const plan = planGoal(
+                { id: 'g', type: 'gold', amount: 10_000_000 },
+                context({
+                    gold: 0,
+                    owned: (hrid) => (hrid === LOG ? 500 : 0),
+                    goldRates: () => [milking, decompose, transmute],
+                })
+            );
+
+            expect(step(plan, 'earn').details.legs.map((leg) => [leg.rate.label, leg.gold])).toEqual([
+                ['Decompose Log', 50_000],
+                ['Transmute Log', 30_000],
+                ['Milk a Cow', 9_920_000],
+            ]);
+        });
+
         test('an equipment goal does not decompose the +0 copy it is about to enhance', () => {
             const CAPE = '/items/cape';
             const plan = planGoal(

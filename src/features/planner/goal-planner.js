@@ -392,15 +392,21 @@ function keepHeldStock(rate, context, holds) {
     const ownUse = num(holds?.use?.get(rate.itemHrid));
     const goldPerUnit = num(rate.sustainable.goldPerUnit);
     const units = Math.max(0, free - ownUse);
+    if (!Number.isFinite(units)) return rate;
     const gold = units * goldPerUnit;
     const cap = sustainableGold(rate);
-    if (!(gold < cap)) return rate;
+    if (!(gold < cap)) {
+        // The copies this goal may sell, whatever the market lets one method realize of them: two methods on
+        // the same item share this one stack (see planEarnings)
+        return { ...rate, sustainable: { ...rate.sustainable, free: units } };
+    }
     return {
         ...rate,
         sustainable: {
             ...rate.sustainable,
             gold,
             units,
+            free: units,
             // The ceiling before the held copies came off, for the ledger's record of the whole stack
             beforeHeld: num(rate.sustainable.beforeHeld, cap),
         },
@@ -476,7 +482,10 @@ export function createResourceLedger(startingGold = 0) {
     const unknownCostGoals = [];
     /** @type {Map<string, {count: number, goals: Array<string>}>} held stock each earlier goal needs, by item */
     const stockClaims = new Map();
-    /** @type {Map<string, number>} held copies earlier goals' earning legs eat (alchemy), by item */
+    /**
+     * @type {Map<string, number>} held copies earlier goals took out of the bag where the reservation ledger
+     * never hears of it: what their earning legs eat (alchemy), and the +0 copy an equipment goal enhances
+     */
     const spentStock = new Map();
 
     /**
@@ -624,6 +633,14 @@ export function createResourceLedger(startingGold = 0) {
                 claim.count += line.count;
                 if (!claim.goals.includes(plan.title)) claim.goals.push(plan.title);
                 stockClaims.set(line.itemHrid, claim);
+            }
+
+            // The +0 copy an equipment goal enhances (or already is) is kept, not free to sell below
+            for (const step of plan.steps || []) {
+                const base = step.details;
+                if (plan.type !== 'equipment' || base?.ownedEnhancementLevel !== 0 || !base.itemHrid) continue;
+                spentStock.set(base.itemHrid, num(spentStock.get(base.itemHrid)) + 1);
+                break;
             }
 
             for (const step of plan.steps || []) {
@@ -797,7 +814,10 @@ export function planEarnings(rates, amount) {
         const eats = eatsHeldStock(rate);
         if (eats) {
             const perUnit = num(rate.sustainable.goldPerUnit);
-            const stack = rate.sustainable.units != null ? num(rate.sustainable.units, cap / perUnit) : cap / perUnit;
+            // The copies in the bag this goal may sell (keepHeldStock), not this method's own cap, which the
+            // market may have cut below the stack: decomposing 50 of 500 leaves 450 to transmute
+            const own = rate.sustainable.units != null ? num(rate.sustainable.units, cap / perUnit) : cap / perUnit;
+            const stack = rate.sustainable.free != null ? num(rate.sustainable.free, own) : own;
             cap = Math.min(cap, Math.max(0, stack - num(eaten.get(rate.itemHrid))) * perUnit);
             if (!(cap > 0)) continue;
         }
@@ -1068,6 +1088,7 @@ function planEquipmentGoal(goal, context) {
                     kind: 'acquire',
                     description: `Already own ${name}${target > 0 ? ` +${target}` : ''}`,
                     done: true,
+                    details: { itemHrid, ownedEnhancementLevel: owned },
                 }),
             ],
             warnings,
