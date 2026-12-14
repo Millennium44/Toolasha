@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Elite reminder stays on the open profile
+
+A profile the game fetched in the background (guild roster, party finder) no longer clears the whisper icon on the profile you have open or draws another player's reminder on it.
+
 ### Audit round 62
 
 - Character select no longer shows a queue end it can't know (past a MooPass expiry, or with no offline time).
