@@ -686,6 +686,27 @@ describe('rendering the panel', () => {
         expect(store.collections.flags_market123['cf-c1-9']).toBe(false);
     });
 
+    test('the D5 box hides where the game data has no Constellation Temple, shows where it has', () => {
+        const { panelEl } = buildPanel([{ itemId: 'milk', count: '5' }]);
+
+        mockDataManager.clientData = { itemDetailMap: { '/items/milk': {} } };
+        collectionFilters._rerenderPanel(panelEl);
+        expect(panelEl.querySelector('.cf-d5.toolasha-cf').getAttribute('style')).toContain('display: none');
+        expect(panelEl.querySelector('.cf-d4.toolasha-cf').getAttribute('style')).not.toContain('display: none');
+
+        mockDataManager.clientData = { itemDetailMap: { '/items/milk': {}, '/items/constellation_chest': {} } };
+        collectionFilters._rerenderPanel(panelEl);
+        expect(panelEl.querySelector('.cf-d5.toolasha-cf').getAttribute('style')).not.toContain('display: none');
+    });
+
+    test('the D5 box stays shown while the item table is not loaded', () => {
+        const { panelEl } = buildPanel([{ itemId: 'milk', count: '5' }]);
+
+        mockDataManager.clientData = null;
+        collectionFilters._rerenderPanel(panelEl);
+        expect(panelEl.querySelector('.cf-d5.toolasha-cf').getAttribute('style')).not.toContain('display: none');
+    });
+
     test('the charm and celestial boxes hide themselves until uncollected items are shown', () => {
         const { panelEl } = buildPanel([{ itemId: 'milk', count: '5' }]);
 
