@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Less stutter in combat and guild trials
+
+- Guild trial tracking, the damage tracker, floating combat text and several page watchers do far less work on each combat update, so the page hitches less while fighting.
+- Loot no longer reprices every inventory tile or the alchemy figures: only the stacks that changed are redrawn, and the net worth breakdown is rebuilt only while it is open.
+
 ### Signup removals link both names
 
 In chat, "miku removed Hasik's signup for Foraging." now makes both names clickable to open their profiles, in the main chat and the pop-out window.
