@@ -948,7 +948,10 @@ class HouseCostDisplay {
             color: ${config.COLOR_ACCENT};
             text-align: center;
         `;
-        totalDiv.textContent = `Total Market Value: ${coinFormatter(costData.totalValue)}`;
+        // A material with no price was added as nothing, so the total is only part of the bill and says so
+        const unpriced = costData.materials.filter((material) => !(material.marketPrice > 0)).length;
+        totalDiv.textContent =
+            `Total Market Value: ${coinFormatter(costData.totalValue)}` + (unpriced ? ` (+${unpriced} unpriced)` : '');
         footer.appendChild(totalDiv);
 
         // Add Missing Mats Marketplace button if any materials are missing
@@ -1025,7 +1028,10 @@ class HouseCostDisplay {
                 color: ${config.COLOR_ACCENT};
                 min-width: 180px;
             `;
-            pricingSpan.textContent = `@ ${coinFormatter(material.marketPrice)} = ${coinFormatter(material.totalValue)}`;
+            pricingSpan.textContent =
+                material.marketPrice > 0
+                    ? `@ ${coinFormatter(material.marketPrice)} = ${coinFormatter(material.totalValue)}`
+                    : 'no price';
             row.appendChild(pricingSpan);
         } else {
             // Empty spacer for coins

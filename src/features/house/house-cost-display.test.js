@@ -211,6 +211,41 @@ describe('house material hints and reservations', () => {
     });
 });
 
+describe('a material with no price', () => {
+    afterEach(() => {
+        inventoryState.unitPrice = 10;
+        houseCostDisplay.disable();
+    });
+
+    const open = async () => {
+        houseCostDisplay.initialize();
+        const modalContent = document.createElement('div');
+        const costsSection = document.createElement('div');
+        modalContent.className = 'HousePanel_modalContent__test';
+        costsSection.className = 'HousePanel_costs__test';
+        modalContent.appendChild(costsSection);
+        document.body.appendChild(modalContent);
+        await houseCostDisplay.addCostColumn(costsSection, '/house_rooms/mystical_study', modalContent);
+        return modalContent;
+    };
+
+    test('is named unpriced beside the total instead of being added as nothing without a word', async () => {
+        inventoryState.unitPrice = 0;
+        const modalContent = await open();
+
+        const list = modalContent.querySelector('.mwi-cumulative-materials-list');
+        expect(list.textContent).toContain('no price');
+        expect(list.textContent).not.toContain('@ 0 = 0');
+        expect(modalContent.textContent).toContain('Total Market Value: 5,000 (+14 unpriced)');
+    });
+
+    test('a fully priced room has no unpriced note', async () => {
+        const modalContent = await open();
+
+        expect(modalContent.textContent).not.toContain('unpriced');
+    });
+});
+
 describe('market quote refresh', () => {
     test('updates rendered prices when market quotes change and unregisters on disable', async () => {
         houseCostDisplay.initialize();
