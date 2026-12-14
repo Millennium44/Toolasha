@@ -900,6 +900,61 @@ describe('a trial that has already ended', () => {
         expect(sessionContribution(game.accrued[0].session, game.accrued[0])).toBeNull();
     });
 
+    test('on the test server, yesterday’s fight left in memory is not folded into today’s skilling hour', () => {
+        // E61: the test server runs a cycle a day, so yesterday's fight is from this same trial week
+        game.testServer = true;
+        const yesterday = now - 22 * 3_600_000;
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: yesterday,
+            spectator: { lastAt: yesterday },
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+            fightSeenAt: yesterday - 3_600_000,
+            reported,
+        });
+        guildTrialRecorder.start('button');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        guildTrialRecorder.stop('button');
+
+        expect(game.accrued).toHaveLength(1);
+        expect(game.accrued[0]).toMatchObject({ encounter: null, roster: [], participants: null, cycleAt: null });
+        expect(game.accrued[0].session.snapshots).toEqual([]);
+        expect(sessionContribution(game.accrued[0].session, game.accrued[0])).toBeNull();
+    });
+
+    test('on the test server, a fight that ended just before Record was pressed is still the session’s own', () => {
+        game.testServer = true;
+        const justNow = now - 20 * 60_000;
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: justNow,
+            spectator: { lastAt: justNow },
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: 'badger', roster: ['Tib', 'Moo'], participants: 2 });
+        expect(game.accrued[0].session.snapshots.length).toBeGreaterThan(0);
+    });
+
+    test('on live, a fight from earlier in the same trial week still folds as before', () => {
+        const yesterday = now - 22 * 3_600_000;
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            spectator: { lastAt: yesterday },
+            roster: { 0: 'Tib' },
+            participants: 1,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: 'badger', roster: ['Tib'], participants: 1 });
+    });
+
     test('a fight still running past the weekly rollover keeps being recorded', () => {
         const rollover = trialWeekStart(now) + 7 * 86_400_000;
         vi.setSystemTime(rollover - 10 * 60_000);
