@@ -114,4 +114,19 @@ describe('equipment level display — chest key zone label placement', () => {
         expect(overlay.style.cssText).toMatch(/bottom:\s*2px/);
         expect(overlay.style.cssText).toMatch(/left:\s*2px/);
     });
+
+    test.each(['constellation_entry_key', 'constellation_chest_key'])(
+        'the Constellation Temple %s reads D5, one line, bottom-left',
+        async (key) => {
+            const container = document.body.appendChild(makeItemContainer(key));
+            equipmentLevelDisplay.initialize();
+            await wait(0);
+
+            const overlay = container.querySelector('.script_itemLevel');
+            expect(overlay).toBeTruthy();
+            expect(overlay.textContent).toBe('D5');
+            expect(overlay.querySelectorAll('br')).toHaveLength(0);
+            expect(overlay.style.cssText).toMatch(/bottom:\s*2px/);
+        }
+    );
 });
