@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Pop-out chat never posts to the wrong channel
+
+A line sent from the pop-out chat goes to its own channel's tab, found by channel rather than by its English name, and is not sent at all when that tab is missing, instead of landing in whichever channel was open.
+
+### Chat commands wait for IME input
+
+The Enter that accepts Chinese, Japanese or Korean input no longer runs /item, /wiki or /market on the half-typed text.
+
 ### Elite reminder stays on the open profile
 
 A profile the game fetched in the background (guild roster, party finder) no longer clears the whisper icon on the profile you have open or draws another player's reminder on it.
