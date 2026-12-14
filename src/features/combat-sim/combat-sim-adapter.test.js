@@ -400,6 +400,14 @@ describe('a party member with a shared party loadout', () => {
             mocks.profileList = [bare];
             ({ players } = await buildAllPlayerDTOs());
             expect(players[1].food[0]).toMatchObject({ hrid: '/items/donut' });
+
+            // An empty map lists no kit either
+            const empty = withKit(2_000);
+            empty.profile.consumableCombatTriggersMap = {};
+            mocks.profileList = [empty];
+            ({ players } = await buildAllPlayerDTOs());
+            expect(players[1].food[0]).toMatchObject({ hrid: '/items/donut' });
+            expect(players[1].drinks[0]).toMatchObject({ hrid: '/items/wisdom_coffee' });
         } finally {
             dataManager.battleData = null;
             delete dataManager.battleDataReceivedAt;

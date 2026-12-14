@@ -285,7 +285,8 @@ function profileNewerThanBattle(battleObj, profile) {
     const battleAt = battleReceivedAt(battleObj);
     const profileAt = profile?.timestamp;
     const kit = profile?.profile?.consumableCombatTriggersMap;
-    if (!kit || typeof kit !== 'object') return false;
+    // An empty map lists no kit either: taking it would export them with nothing where the battle knew
+    if (!kit || typeof kit !== 'object' || Object.keys(kit).length === 0) return false;
     return Number.isFinite(battleAt) && Number.isFinite(profileAt) && profileAt > battleAt;
 }
 

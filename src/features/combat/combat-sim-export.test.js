@@ -1030,6 +1030,13 @@ describe("a teammate's kit: the newer of the last fight and their shared profile
             food: ['/items/donut', '', ''],
             drinks: ['/items/wisdom_tea', '', ''],
         });
+        // Nor does an empty one: it lists no kit either
+        const empty = profile(2_000);
+        empty.profile.consumableCombatTriggersMap = {};
+        expect(kit(constructPartyPlayer(empty, clientObj, dataManagerMock.battleData))).toMatchObject({
+            food: ['/items/donut', '', ''],
+            drinks: ['/items/wisdom_tea', '', ''],
+        });
     });
 
     /** A simulator page's GM store: this character's battle slot, its stamp as the game tab wrote it */
