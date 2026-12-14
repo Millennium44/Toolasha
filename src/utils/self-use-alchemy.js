@@ -719,6 +719,30 @@ function valueRunOutputs(result, sourceDetails, opts) {
             continue;
         }
         if (itemHrid === sourceHrid) {
+            // A caller that lets the player choose what the returned copy is worth (`selfOutput`, from
+            // the item lookup) gets the same Keep / Sell / Retransmute / Ignore pricing as any output
+            const choice = typeof opts.selfOutput === 'function' ? opts.selfOutput(itemHrid, result, input) : null;
+            if (choice) {
+                const unit = choice.retransmuted
+                    ? finiteOrNull(choice.priceOf(itemHrid))
+                    : usablePrice(choice.priceOf(itemHrid));
+                if (unit === null) unpriced.push(itemHrid);
+                else creditPerAction += units * unit;
+                if (choice.ignored) ignored.add(itemHrid);
+                partlyUnpriced ||= Boolean(choice.partial) && unit !== null;
+                lines.push({
+                    itemHrid,
+                    units,
+                    role: 'self',
+                    bonus: false,
+                    kept: choice.kept,
+                    ignored: Boolean(choice.ignored),
+                    unit,
+                    value: unit === null ? null : units * unit,
+                    ...retransmuteFlags(choice),
+                });
+                continue;
+            }
             creditPerAction += units * input;
             lines.push({ itemHrid, units, role: 'self', bonus: false, unit: input, value: units * input });
             continue;

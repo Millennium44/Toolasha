@@ -362,6 +362,7 @@ export class AlchemyLookupPanel {
                 want: this.want ?? 0,
                 goldPerHour: this.goldOverride,
                 modeOf: (hrid) => this.modeOf(hrid),
+                selfModeOf: (hrid) => this.modes.get(hrid) ?? null,
                 heldOf: (hrid) => this.hooks.heldOf?.(hrid) ?? 0,
                 isCurrent: () => token === this.token && Boolean(this.root),
             });
@@ -728,9 +729,11 @@ export class AlchemyLookupPanel {
      * @param {Object} row - A GET IT row or a USE IT figure
      * @param {Object} options
      * @param {boolean} options.forWant - Quantities for the amount wanted (else per action)
+     * @param {{goldPerHour: number, below: boolean}|null} [options.summary] - USE IT: end with the one-line result
+     * @param {boolean} [options.selfChoices] - The returned copy of the item itself has the four choices (USE IT)
      * @returns {HTMLElement}
      */
-    outputsTable(row, { forWant }) {
+    outputsTable(row, { forWant, selfChoices = false, summary = null }) {
         const wrap = el('div');
         wrap.setAttribute('data-mwi-lookup-outputs', 'true');
         const setup = [];
@@ -756,6 +759,10 @@ export class AlchemyLookupPanel {
             const worth = el('td', CELL);
             if (line.role === 'target') {
                 how.textContent = 'target';
+            } else if (line.role === 'self' && selfChoices) {
+                // The searched item, returned by its own action: Keep (its input price) until pressed
+                how.appendChild(this.modeButtons(line.itemHrid, line));
+                worth.textContent = this.outputWorthText(line, 'returned, at its input price');
             } else if (line.role === 'self') {
                 how.textContent = 'returned, at its input price';
                 worth.textContent = signed(line.value);
@@ -764,17 +771,7 @@ export class AlchemyLookupPanel {
                 worth.textContent = signed(line.value);
             } else {
                 how.appendChild(this.modeButtons(line.itemHrid, line));
-                if (line.ignored) worth.textContent = 'ignored (0)';
-                else if (line.value === null) worth.textContent = 'no price';
-                else if (line.retransmuted) {
-                    // A partial retransmute figure leaves some book of the chain out: a lower bound
-                    worth.textContent =
-                        `↻ ${line.partial ? '≥' : ''}${money(line.unit)} retransmute → ` +
-                        `${line.partial ? '≥' : ''}${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
-                } else {
-                    const side = line.kept ? 'buy' : 'sell, after tax';
-                    worth.textContent = `${money(line.unit)} ${side} → ${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
-                }
+                worth.textContent = this.outputWorthText(line);
                 const note = forWant ? this.resaleNote(line) : null;
                 if (note) {
                     const flag = el(
@@ -806,7 +803,42 @@ export class AlchemyLookupPanel {
             table.appendChild(tr);
         }
         wrap.appendChild(table);
+        if (summary) {
+            const bound = row.partlyUnpriced ? '≥' : '';
+            const rate =
+                summary.goldPerHour > 0
+                    ? ` (${summary.below ? 'below' : 'above'} your ${money(summary.goldPerHour)}/hr gold rate)`
+                    : '';
+            const line = el(
+                'div',
+                `margin-top: 4px; font-weight: 600; color: ${summary.below ? GAME_COLORS.bad : GAME_COLORS.good};`,
+                `With your choices: ${bound}${signed(row.netPerAction)} /action · ` +
+                    `${bound}${signed(row.netPerHour)} /hr${rate}`
+            );
+            line.setAttribute('data-mwi-lookup-choices-line', 'true');
+            wrap.appendChild(line);
+        }
         return wrap;
+    }
+
+    /**
+     * What one output line is worth, in words, under the choice it was valued by.
+     * @param {Object} line - The merged output line
+     * @param {string} [keptLabel] - What a kept line says instead of "buy"
+     * @returns {string}
+     */
+    outputWorthText(line, keptLabel = 'buy') {
+        if (line.ignored) return 'ignored (0)';
+        if (line.value === null) return 'no price';
+        if (line.retransmuted) {
+            // A partial retransmute figure leaves some book of the chain out: a lower bound
+            return (
+                `↻ ${line.partial ? '≥' : ''}${money(line.unit)} retransmute → ` +
+                `${line.partial ? '≥' : ''}${signed(line.value)}${line.partial ? ' (part priced)' : ''}`
+            );
+        }
+        const side = line.kept ? keptLabel : 'sell, after tax';
+        return `${money(line.unit)} ${side} → ${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
     }
 
     /**
@@ -945,7 +977,13 @@ export class AlchemyLookupPanel {
                 const detail = el('tr');
                 const td = el('td', 'padding: 4px 6px 8px 24px;');
                 td.colSpan = 5;
-                td.appendChild(this.outputsTable(action.choices, { forWant: false }));
+                td.appendChild(
+                    this.outputsTable(action.choices, {
+                        forWant: false,
+                        selfChoices: true,
+                        summary: { goldPerHour: result.goldPerHour, below: action.belowGoldRate },
+                    })
+                );
                 detail.appendChild(td);
                 table.appendChild(detail);
             }

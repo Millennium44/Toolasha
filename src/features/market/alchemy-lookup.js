@@ -25,7 +25,7 @@ import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { RETRANSMUTE_SETTING, retransmuteBookValue, warmBookTerms } from '../../utils/retransmute-value.js';
-import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate } from '../../utils/self-use-alchemy.js';
+import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate, outputPricing } from '../../utils/self-use-alchemy.js';
 import {
     GOLD_RATE_SETTING,
     bookPrice,
@@ -336,7 +336,26 @@ export function computeUseIt(itemHrid, deps) {
             itemAsk === null
                 ? null
                 : bestRun(candidates, run(itemAsk, { isWanted: () => false, isIgnored: () => false }));
-        const choices = ownBasis === null ? null : bestRun(candidates, run(ownPrice, modePricing(modeOf, goldPerHour)));
+        // The returned copy of the item itself is a choice of its own: Keep (its input price) until pressed
+        const selfOutput =
+            typeof deps.selfModeOf === 'function'
+                ? (hrid, result, input) => {
+                      const mode = deps.selfModeOf(hrid) || 'keep';
+                      const picked = modePricing(() => mode, goldPerHour);
+                      return outputPricing(hrid, {
+                          priceOf: () => input,
+                          sellOf,
+                          isWanted: picked.isWanted,
+                          isIgnored: picked.isIgnored,
+                          retransmuteOf: picked.retransmuteOf,
+                          result,
+                      });
+                  }
+                : undefined;
+        const choices =
+            ownBasis === null
+                ? null
+                : bestRun(candidates, run(ownPrice, { ...modePricing(modeOf, goldPerHour), selfOutput }));
         const shape = (pick, inputPrice) =>
             pick
                 ? {
@@ -524,6 +543,8 @@ export async function warmRetransmute(itemHrid, prepared, goldPerHour, isCurrent
  * @param {number} options.want
  * @param {number|null} [options.goldPerHour] - Null for the gold-rate setting
  * @param {(hrid: string) => string} options.modeOf - Each output's what-if mode
+ * @param {(hrid: string) => string|null} [options.selfModeOf] - The player's pick for the returned copy of the item
+ *   itself in USE IT (null: Keep, its input price)
  * @param {(hrid: string) => number} [options.heldOf] - Copies held
  * @param {() => boolean} [options.isCurrent] - False once the caller moved on
  * @returns {Promise<Object|null>} `{status, itemHrid, getIt, useIt, sourceCount, goldPerHour}`; null when
@@ -564,6 +585,7 @@ async function lookup(itemHrid, options = {}) {
         containerValue,
         sellContainerValue,
         modeOf: options.modeOf ?? initialModeOf,
+        selfModeOf: options.selfModeOf,
         heldOf: options.heldOf,
         goldPerHour,
     };

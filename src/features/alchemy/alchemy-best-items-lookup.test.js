@@ -132,7 +132,13 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                 fakes.lookups.push({ hrid, want: opts.want });
                 if (!game.loaded) return { status: 'notLoaded', itemHrid: hrid };
                 const sources = fakes.sources[hrid] ?? [];
-                const deps = { ...priceDeps(), modeOf: opts.modeOf, heldOf: opts.heldOf, goldPerHour: 0 };
+                const deps = {
+                    ...priceDeps(),
+                    modeOf: opts.modeOf,
+                    selfModeOf: opts.selfModeOf,
+                    heldOf: opts.heldOf,
+                    goldPerHour: 0,
+                };
                 return {
                     status: 'ok',
                     itemHrid: hrid,
@@ -411,6 +417,72 @@ describe('the Lookup tab', () => {
             expect(q('[data-mwi-lookup-verdict]')).toBeNull();
             expect(q('[data-mwi-lookup-worse-toggle]')).toBeNull();
             expect(qa('[data-mwi-lookup-source]')[0].children[4].textContent).toBe('—');
+        });
+    });
+
+    describe('USE IT: the returned copy and the result line', () => {
+        const useRow = () => q('[data-mwi-lookup-use="transmute"]');
+        const selfLine = () => q(`[data-mwi-lookup-use="transmute"] + tr [data-mwi-lookup-line="${TARGET}"]`);
+        const modeOfSelf = () => selfLine().querySelector('[aria-pressed="true"]').getAttribute('data-mwi-lookup-mode');
+        const choicesCell = () => useRow().children[3].textContent;
+        const resultLine = () => q('[data-mwi-lookup-choices-line]');
+
+        test('the returned item has the four choices, starts on Keep and its value follows the press', async () => {
+            openLookup();
+            await pick('Provoke');
+            const before = choicesCell();
+            useRow().click();
+            expect(selfLine().textContent).toContain('returned, at its input price');
+            expect(modeOfSelf()).toBe('keep');
+            const modes = [...selfLine().querySelectorAll('[data-mwi-lookup-mode]')].map((b) =>
+                b.getAttribute('data-mwi-lookup-mode')
+            );
+            expect(modes).toEqual(expect.arrayContaining(['keep', 'sell', 'ignore']));
+            const keepValue = selfLine().textContent;
+
+            selfLine().querySelector('[data-mwi-lookup-mode="sell"]').click();
+            await settle();
+            expect(modeOfSelf()).toBe('sell');
+            expect(selfLine().textContent).toContain('sell, after tax');
+            expect(choicesCell()).not.toBe(before);
+
+            selfLine().querySelector('[data-mwi-lookup-mode="ignore"]').click();
+            await settle();
+            expect(selfLine().textContent).toContain('ignored (0)');
+            expect(choicesCell()).not.toBe(before);
+
+            selfLine().querySelector('[data-mwi-lookup-mode="keep"]').click();
+            await settle();
+            expect(selfLine().textContent).toBe(keepValue);
+            expect(choicesCell()).toBe(before);
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('an untouched lookup values the returned copy exactly as before the choices existed', async () => {
+            openLookup();
+            await pick('Provoke');
+            const { actions } = bestItems.lookupPanel.result.useIt;
+            const line = actions[0].choices.lines.find((l) => l.role === 'self');
+            expect(line.kept).toBe(true);
+            expect(line.value).toBeCloseTo(line.qty * actions[0].choices.inputPrice, 6);
+        });
+
+        test('the result line repeats the Your choices figures and follows each press', async () => {
+            openLookup();
+            await pick('Provoke');
+            useRow().click();
+            const sameFigures = () => {
+                const [perAction, perHour] = [useRow().children[3].textContent, useRow().children[4].textContent];
+                const text = resultLine().textContent;
+                expect(text).toContain(`With your choices: ${perAction} /action`);
+                expect(text).toContain(`${perHour.replace(' (below your gold rate)', '')} /hr`);
+            };
+            sameFigures();
+            const first = resultLine().textContent;
+            selfLine().querySelector('[data-mwi-lookup-mode="ignore"]').click();
+            await settle();
+            expect(resultLine().textContent).not.toBe(first);
+            sameFigures();
         });
     });
 
