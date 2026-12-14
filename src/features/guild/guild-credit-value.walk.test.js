@@ -508,6 +508,63 @@ describe('shrine planner walker and pop-out', () => {
         expect(shopping.calls).toEqual([]);
     });
 
+    /** The Guild Shop tab as the game draws it: credits grid first (heading, then tiles), buffs grid second */
+    function shopTab() {
+        const shop = document.createElement('div');
+        shop.className = 'GuildPanel_shopTab__18dJW';
+        for (const label of ['Guild Credits', 'Guild Buffs']) {
+            const grid = document.createElement('div');
+            grid.className = 'GuildPanel_tileGrid__21UWA';
+            grid.innerHTML =
+                '<div class="GuildPanel_sectionHeader___R6-d"><div class="GuildPanel_sectionLabelRow__1T5JJ">' +
+                `<div class="GuildPanel_sectionLabel__3YKEf">${label}</div></div></div>` +
+                '<div class="GuildPanel_guildTile__2zFmu"></div>';
+            shop.appendChild(grid);
+        }
+        document.body.appendChild(shop);
+        game.observers.GuildPanel_shopTab(shop);
+        return shop;
+    }
+    const shopButtons = () => document.querySelectorAll('.mwi-shrine-shop-btn');
+
+    test('Guild Shop: one planner button right of the credits heading, opening the pop-out', () => {
+        for (const old of document.querySelectorAll('[class*="GuildPanel_shopTab"]')) old.remove();
+        const shop = shopTab();
+        expect(shopButtons()).toHaveLength(1);
+        const row = shop.querySelector('[class*="GuildPanel_sectionLabelRow"]');
+        expect(row.lastElementChild).toBe(shopButtons()[0]);
+        expect(row.firstElementChild.className).toContain('GuildPanel_sectionLabel');
+
+        // The tab seen again (a re-render, a second observer pass): still one
+        game.observers.GuildPanel_shopTab(shop);
+        expect(shopButtons()).toHaveLength(1);
+
+        shopButtons()[0].click();
+        expect(popout()).not.toBeNull();
+    });
+
+    test('Guild Shop button: gone on disable and with either setting off, back when turned on', () => {
+        for (const old of document.querySelectorAll('[class*="GuildPanel_shopTab"]')) old.remove();
+        shopTab();
+        turnOff('guildShrineUpgradePlanner');
+        expect(shopButtons()).toHaveLength(0);
+        game.settings.guildShrineUpgradePlanner = true;
+        for (const callback of game.settingCallbacks.guildShrineUpgradePlanner || []) callback(true);
+        expect(shopButtons()).toHaveLength(1);
+
+        turnOff('guildCreditValue');
+        expect(shopButtons()).toHaveLength(0);
+        // Off: a fresh shop tab gets none
+        shopTab();
+        expect(shopButtons()).toHaveLength(0);
+        game.settings.guildCreditValue = true;
+
+        shopTab();
+        expect(shopButtons().length).toBeGreaterThan(0);
+        guildCreditValue.cleanup();
+        expect(shopButtons()).toHaveLength(0);
+    });
+
     test('a buy that leaves the plan without a purchase is not ticked as bought', () => {
         // Trade credits at one token each, and tokens enough to cover them
         game.rates = { [TRADE]: { creditItemHrid: TRADE, tokensPerExchange: 1, creditsPerExchange: 1 } };

@@ -56,7 +56,7 @@ import {
     explainGuildTokenValue,
 } from './guild-token-value.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
-import { ShrineWalker } from './guild-shrine-walk.js';
+import { ShrineWalker, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
 import { openShrinePlannerPopout } from './guild-shrine-popout.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 
@@ -1537,6 +1537,13 @@ class GuildCreditValue {
         );
         this.unregisterObservers.push(unregisterTrial);
 
+        // Guild > Shop: a "⧉ Shrine planner" button beside the Guild Credits heading, opening the pop-out
+        const unregisterShop = domObserver.onClass('GuildCreditValue-ShopPlanner', 'GuildPanel_shopTab', (el) =>
+            this._mountShopPlannerButton(el)
+        );
+        this.unregisterObservers.push(unregisterShop);
+        this.unregisterObservers.push(() => this._removeShopPlannerButtons());
+
         const unregisterTileSummary = domObserver.onClass(
             'GuildCreditValue-TileSummary',
             'GuildPanel_tileSummary',
@@ -1558,9 +1565,13 @@ class GuildCreditValue {
         // registry entry's customCheck), so turning either off closes the pop-out and stops a walk mid-press here
         for (const key of ['guildCreditValue', 'guildShrineUpgradePlanner']) {
             const unregister = config.onSettingChange?.(key, (enabled) => {
-                if (enabled) return;
+                if (enabled) {
+                    for (const shop of document.querySelectorAll(SHOP_TAB_SELECTOR)) this._mountShopPlannerButton(shop);
+                    return;
+                }
                 this.closePlannerPopout();
                 this._walker.reset();
+                this._removeShopPlannerButtons();
             });
             if (unregister) this.unregisterObservers.push(unregister);
         }
@@ -1900,6 +1911,45 @@ class GuildCreditValue {
      * Open the planner in its own panel (or raise it). The copy in the exchange window stays.
      * @returns {void}
      */
+    /**
+     * Put the "⧉ Shrine planner" button right of the Guild Shop's Guild Credits heading. The heading is the section
+     * header of the tile grid holding the credit tiles (found by their React keys, the credit hrids), or of the
+     * shop tab's first grid (where the game renders the credits) when the tree cannot be read; never by its text.
+     * One button per heading.
+     * @param {Element} shopEl - The `GuildPanel_shopTab` element
+     */
+    _mountShopPlannerButton(shopEl) {
+        if (!config.getSetting('guildCreditValue', true) || !config.getSetting('guildShrineUpgradePlanner', true)) {
+            return;
+        }
+        if (!shopEl?.isConnected) return;
+        const tile = [...findCreditTiles().values()].find((el) => shopEl.contains(el));
+        const grid =
+            tile?.closest('[class*="GuildPanel_tileGrid"]') || shopEl.querySelector('[class*="GuildPanel_tileGrid"]');
+        const row = grid?.querySelector('[class*="GuildPanel_sectionLabelRow"]');
+        if (!row || row.querySelector('.mwi-shrine-shop-btn')) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mwi-shrine-shop-btn';
+        button.textContent = '⧉ Shrine planner';
+        button.title = 'Open the shrine upgrade planner in its own panel';
+        button.style.cssText =
+            'margin-left:8px; padding:1px 8px; background:rgba(196,181,253,0.12); ' +
+            'border:1px solid rgba(196,181,253,0.4); border-radius:4px; color:#c4b5fd; cursor:pointer; ' +
+            'font-size:12px; line-height:18px; vertical-align:middle;';
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.openPlannerPopout();
+        });
+        row.appendChild(button);
+    }
+
+    _removeShopPlannerButtons() {
+        if (typeof document === 'undefined') return;
+        for (const button of document.querySelectorAll('.mwi-shrine-shop-btn')) button.remove();
+    }
+
     openPlannerPopout() {
         if (!config.getSetting('guildCreditValue', true) || !config.getSetting('guildShrineUpgradePlanner', true)) {
             return;
