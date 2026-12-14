@@ -131,10 +131,28 @@ export function stateFingerprint(priceStamp = marketAPI.lastFetchTimestamp || 0)
         .sort()
         .join(',');
 
+    // A seal, an achievement tier or a guild buff moves efficiency, speed and Gourmet without moving the buff state
+    // version either: the calculator reads them off these maps for each production skill
+    const characterData = dataManager.characterData;
+    const actionBuffs = [
+        dataManager.personalActionTypeBuffsMap,
+        characterData?.achievementActionTypeBuffsMap,
+        characterData?.guildActionTypeBuffsMap,
+    ]
+        .map((map) =>
+            PRODUCTION_SKILLS.map((skill) =>
+                (Array.isArray(map?.[skill.type]) ? map[skill.type] : [])
+                    .map((buff) => `${buff?.typeHrid || ''}:${buff?.flatBoost || 0}:${buff?.ratioBoost || 0}`)
+                    .sort()
+                    .join('+')
+            ).join(',')
+        )
+        .join('/');
+
     // A snapshot moves the fetch stamp; an order book opened or a custom price edited moves only `priceVersion`
     const priceVersion = marketAPI.priceVersion || 0;
 
-    return `${priceStamp}:${priceVersion}|${levels}|${drinks}|${gear}|${settings}|${house}|${community}|${talismanVersion}`;
+    return `${priceStamp}:${priceVersion}|${levels}|${drinks}|${gear}|${settings}|${house}|${community}|${actionBuffs}|${talismanVersion}`;
 }
 
 /** Throw away the memoised ranking, for anything the fingerprint cannot see */
