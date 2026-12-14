@@ -221,6 +221,17 @@ export function dataQuality(profitData, now = Date.now()) {
         return { flag: 'no-price', note: 'No market price for the output — valued at its crafting cost' };
     }
     if (profitData.hasMissingPrices) {
+        const costMissing = [...(profitData.materialCosts || []), ...(profitData.teaCosts || [])].some(
+            (line) => line?.missingPrice
+        );
+        // The flag also covers an essence or rare drop with no price (or a crate valued from part of its
+        // contents): that understates the revenue, not the cost
+        if (!costMissing && profitData.bonusRevenue?.hasMissingPrices) {
+            return {
+                flag: 'missing-input',
+                note: 'An essence or rare drop has no market price — the revenue is understated',
+            };
+        }
         return { flag: 'missing-input', note: 'A material or drink has no market price — the cost is understated' };
     }
     const stamp = marketAPI.getPriceTimestamp?.(profitData.itemHrid, 0);

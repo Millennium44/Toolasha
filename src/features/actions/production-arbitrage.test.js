@@ -569,6 +569,31 @@ describe('dataQuality', () => {
         expect(dataQuality(answer({ hasMissingPrices: true }), now).flag).toBe('missing-input');
     });
 
+    test('an unpriced essence or rare drop says the revenue is understated, not the cost', () => {
+        const quality = dataQuality(
+            answer({
+                hasMissingPrices: true,
+                materialCosts: [{ itemHrid: '/items/egg', missingPrice: false }],
+                teaCosts: [],
+                bonusRevenue: { hasMissingPrices: true },
+            }),
+            now
+        );
+        expect(quality.flag).toBe('missing-input');
+        expect(quality.note).toMatch(/revenue is understated/);
+        expect(quality.note).not.toMatch(/cost is understated/);
+        // A material without a price still says the cost is
+        const both = dataQuality(
+            answer({
+                hasMissingPrices: true,
+                materialCosts: [{ itemHrid: '/items/egg', missingPrice: true }],
+                bonusRevenue: { hasMissingPrices: true },
+            }),
+            now
+        );
+        expect(both.note).toMatch(/cost is understated/);
+    });
+
     test('a stale output price', () => {
         market.stamps['/items/thing'] = now - STALE_PRICE_MS - 1;
         expect(dataQuality(answer(), now)).toMatchObject({ flag: 'stale' });
