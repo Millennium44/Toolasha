@@ -14,6 +14,11 @@ const state = vi.hoisted(() => ({
     syncBusy: false,
     flushGate: null,
     logged: [],
+    connected: true,
+}));
+
+vi.mock('../../core/connection-state.js', () => ({
+    default: { isConnected: () => state.connected },
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -101,6 +106,7 @@ beforeEach(() => {
     state.flushFails = false;
     state.syncBusy = false;
     state.flushGate = null;
+    state.connected = true;
     state.logged = [];
     state.dm = {};
     state.settingCallbacks = [];
@@ -238,6 +244,68 @@ describe('what holds it back', () => {
         input.focus();
         prompt();
         await advance(31 * SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    /** The game's chat box, as the game nests it */
+    const chatBox = (tag = 'input') => {
+        const container = document.createElement('div');
+        container.className = 'Chat_chatInputContainer__2z5cJ';
+        const box = document.createElement(tag);
+        container.appendChild(box);
+        document.body.appendChild(container);
+        return box;
+    };
+
+    test('the chat box holding an unsent message delays it until the message is sent or cleared', async () => {
+        const chat = chatBox();
+        chat.focus();
+        chat.value = 'selling 200 milk, pm me';
+        prompt();
+        await advance(40 * SEC);
+        expect(reloadSpy).not.toHaveBeenCalled();
+        expect(toastText()).toContain('text box');
+        chat.value = '';
+        await advance(RECHECK_MS + SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a chat box that is a textarea counts too', async () => {
+        const chat = chatBox('textarea');
+        chat.focus();
+        chat.value = 'brb';
+        prompt();
+        await advance(40 * SEC);
+        expect(reloadSpy).not.toHaveBeenCalled();
+    });
+
+    test('an empty focused chat box does not hold it off', async () => {
+        chatBox().focus();
+        prompt();
+        await advance(31 * SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a filled text box outside Toolasha that is not the chat box does not hold it off', async () => {
+        const filter = document.createElement('input');
+        filter.type = 'text';
+        document.body.appendChild(filter);
+        filter.focus();
+        filter.value = 'cheese';
+        prompt();
+        await advance(31 * SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a tab whose game connection is down (taken over) waits rather than taking the character back', async () => {
+        state.connected = false;
+        prompt();
+        await advance(10 * 60 * SEC);
+        expect(reloadSpy).not.toHaveBeenCalled();
+        expect(toastText()).toContain('connected again');
+        // A dropped connection the game restores: the wait ends in the reload
+        state.connected = true;
+        await advance(RECHECK_MS + SEC);
         expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 

@@ -66,6 +66,7 @@ vi.mock('../alchemy/coinify-history-tracker.js', () => ({
 store.rows = [];
 
 const { calibrationPanel, registerCalibrationRow, forgetAlchemySessions } = await import('./calibration-panel.js');
+const { ROW_COLORS } = await import('../../utils/overlay-format.js');
 
 const HOUR = 3600_000;
 const now = Date.parse('2026-08-04T12:00:00Z');
@@ -538,6 +539,21 @@ describe('the alchemy success cards', () => {
     });
 });
 
+describe('the persistent-gap line', () => {
+    test('claims what a median shows, not that every run agrees', () => {
+        // Six runs, four far under the forecast and two over it: flagged on the median
+        store.records = [
+            ...Array.from({ length: 4 }, (_, i) => pair('milking', 1_000_000, 500_000, i + 1)),
+            ...Array.from({ length: 2 }, (_, i) => pair('milking', 1_000_000, 1_500_000, i + 5)),
+        ];
+        calibrationPanel.show({ remember: false });
+        const titles = [...calibrationPanel.panel.querySelectorAll('[title]')].map((el) => el.title);
+        const line = titles.find((title) => title.includes('missed the same way'));
+        expect(line).toContain('The median of 6 runs');
+        expect(titles.some((title) => /At least \d+ runs agree/.test(title))).toBe(false);
+    });
+});
+
 describe('the overlay tile', () => {
     test('is only put up when asked, and opens the panel', () => {
         expect(store.rows).toHaveLength(0);
@@ -554,6 +570,56 @@ describe('the overlay tile', () => {
         expect(container.textContent).toContain('Milking');
         expect(container.textContent).toContain('-50.0%');
         expect(container.title).toContain('This gap has held');
+    });
+
+    test('with nothing flagged, leads with a skill that has enough runs, not a one-run outlier', () => {
+        registerCalibrationRow();
+        store.records = [
+            // One run, wildly off: the largest median, and nothing behind it
+            pair('cooking', 1_000_000, 200_000, 1),
+            // Six runs, a modest gap: below the flag, but a measurement
+            ...Array.from({ length: 6 }, (_, i) => pair('milking', 1_000_000, 900_000, i + 2)),
+        ];
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+        expect(container.textContent).toContain('Milking');
+        expect(container.textContent).not.toContain('Cooking');
+    });
+
+    test('a tile figure on too few runs is drawn dim, never as a gap', () => {
+        // The color a style ends up holding, normalized the way the DOM normalizes it
+        const asStyled = (color) => {
+            const probe = document.createElement('span');
+            probe.style.color = color;
+            return probe.style.color;
+        };
+        const figureColor = (root) =>
+            [...root.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent.trim() === '-75.0%')
+                ?.style.color;
+
+        registerCalibrationRow();
+        store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+        expect(container.textContent).toContain('Cooking');
+        expect(figureColor(container)).toBe(asStyled(ROW_COLORS.dim));
+    });
+
+    test('a skill card and the Overall line draw a median on too few runs dim', () => {
+        const asStyled = (color) => {
+            const probe = document.createElement('span');
+            probe.style.color = color;
+            return probe.style.color;
+        };
+        store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
+        calibrationPanel.show({ remember: false });
+        expect(text()).not.toContain('could not be drawn');
+        // The Overall line and the Cooking card both carry the two-run median
+        const figures = [...calibrationPanel.panel.querySelectorAll('*')].filter(
+            (el) => el.children.length === 0 && el.textContent.trim() === '-75.0%'
+        );
+        expect(figures).toHaveLength(2);
+        for (const figure of figures) expect(figure.style.color).toBe(asStyled(ROW_COLORS.dim));
     });
 
     test('draws nothing rather than zeroes when there is no history', () => {

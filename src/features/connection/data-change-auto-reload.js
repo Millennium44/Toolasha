@@ -11,8 +11,10 @@
  * Safety rules:
  * - A visible countdown with Reload now and Cancel; the notice is checked again right before reloading.
  * - Any pointer, key, touch or wheel input after the prompt turns the automatic reload into an offer.
- * - A Combat Sim or Lab Sim run in progress, or a focused text box inside a Toolasha window, delays the
- *   reload; it is checked again every {@link RECHECK_MS}.
+ * - A Combat Sim or Lab Sim run in progress, a focused text box inside a Toolasha window, or the game's chat
+ *   box focused with an unsent message in it, delays the reload; it is checked again every
+ *   {@link RECHECK_MS}. So does a game connection that is down: a tab taken over by another device would
+ *   otherwise take the character back from it.
  * - Pending saves are written first; a write that does not finish turns the reload into an offer.
  * - Loop guard: {@link MAX_AUTO_RELOADS} automatic reloads within {@link GUARD_WINDOW_MS} (kept in
  *   `sessionStorage`, which survives the reload) stop it, and it says so. A record that cannot be read or
@@ -21,11 +23,13 @@
  */
 
 import config from '../../core/config.js';
+import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { onPrompt } from '../../core/reload-log.js';
 import syncManager from '../sync/sync-manager.js';
 import { toolashaRoot } from '../../utils/bundle-bridge.js';
+import { GAME } from '../../utils/selectors.js';
 import {
     addInteractionListeners,
     formatClock,
@@ -89,6 +93,27 @@ export function isToolashaInputFocused() {
         const editable = tag === 'input' || tag === 'textarea' || tag === 'select' || active.isContentEditable === true;
         if (!editable) return false;
         return Boolean(active.closest?.('[data-toolasha-surface], [class*="toolasha"], [id*="toolasha"]'));
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Whether the game's chat box has focus and holds an unsent message, typed before the prompt appeared. A reload
+ * would throw it away. Identified as an input or textarea inside the game's chat input container
+ * (`GAME.CHAT_INPUT_CONTAINER`, the node chat-commands.js reads its input from), by class rather than by
+ * wording, so a Chinese client matches too. An empty chat box does not count: the game can keep it focused for
+ * as long as the tab is open. Any other text box outside Toolasha (a filter, a quantity) never holds the reload.
+ * @returns {boolean} True when it does
+ */
+export function isChatDraftFocused() {
+    try {
+        const active = document.activeElement;
+        if (!active || active === document.body) return false;
+        const tag = String(active.tagName || '').toLowerCase();
+        if (tag !== 'input' && tag !== 'textarea') return false;
+        if (!active.closest?.(GAME.CHAT_INPUT_CONTAINER)) return false;
+        return String(active.value || '').trim() !== '';
     } catch {
         return false;
     }
@@ -234,9 +259,13 @@ class DataChangeAutoReload {
      */
     _blockedBy() {
         if (isSimRunning()) return 'sim';
-        if (isToolashaInputFocused()) return 'input';
+        if (isToolashaInputFocused() || isChatDraftFocused()) return 'input';
         if (storage.isRestoreInProgress?.()) return 'restore';
         if (syncManager.isOperationInFlight?.()) return 'sync';
+        // A tab whose character was opened elsewhere still pulls: reloading it would log back in and take the
+        // character from the device the player is on. A takeover reload is takeover-auto-reload's to make,
+        // under its own count and backoff; a dropped connection the game reconnects by itself, and this waits
+        if (!connectionState.isConnected()) return 'connection';
         return null;
     }
 
@@ -275,10 +304,14 @@ class DataChangeAutoReload {
                       ? 'a text box is being edited'
                       : blocked === 'sync'
                         ? 'a sync is still running'
-                        : 'a restore is still writing';
+                        : blocked === 'connection'
+                          ? 'the game is connected again'
+                          : 'a restore is still writing';
             setNoticeText(
                 this.toast,
-                `Stored data changed. Toollennium will reload this tab once ${reason} is over, unless you use the page first.`
+                blocked === 'connection'
+                    ? `Stored data changed. Toollennium will reload this tab once ${reason}, unless you use the page first.`
+                    : `Stored data changed. Toollennium will reload this tab once ${reason} is over, unless you use the page first.`
             );
             this.reloadTimer = setTimeout(() => this._fire(), RECHECK_MS);
             return;

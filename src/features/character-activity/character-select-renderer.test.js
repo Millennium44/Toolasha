@@ -263,7 +263,7 @@ describe('drawing into character select', () => {
 
         expect(blocks()).toHaveLength(1);
         expect(blocks()[0].textContent).toContain('Cow');
-        expect(blocks()[0].textContent).toContain('Queue ends');
+        expect(blocks()[0].textContent).toContain('End time unavailable');
     });
 
     test('the status line is cut with an ellipsis and carries its full text as a title', async () => {
@@ -273,7 +273,7 @@ describe('drawing into character select', () => {
         await renderer.onCharacterSelectMounted(root);
 
         const status = [...blocks()[0].querySelectorAll('span')].find((span) =>
-            span.textContent.includes('Queue ends')
+            span.textContent.includes('End time unavailable')
         );
         expect(status.style.textOverflow).toBe('ellipsis');
         expect(status.style.minWidth).toBe('0');

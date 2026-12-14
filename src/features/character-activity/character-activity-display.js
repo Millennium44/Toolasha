@@ -84,8 +84,9 @@ export function resolveDisplayProjection(stored, freshLastOfflineTime) {
         // freshLastOfflineTime) and that expires before the projected cap can make the honoured
         // hours uncertain. A pass that had already expired before the interval began was never
         // active during it and cannot make a trustworthy cap ambiguous. Fail closed rather than
-        // assert a deadline that assumes the full cap held.
-        return terminalCause === 'infinite'
+        // assert a deadline that assumes the full cap held. A finite chain is only safe while it
+        // ends before the pass does: past that point its end also assumes the full cap held.
+        return terminalCause === 'infinite' || terminalAt === null || terminalAt > mooPassExpireTime
             ? { segments, terminalCause: 'unknown', terminalAt: null }
             : { segments, terminalCause, terminalAt };
     }
@@ -197,7 +198,13 @@ export function computeSlotDisplayState(record, character, prefs, now = Date.now
     // earlier interval, and overlaying the offline cap on it reads a running character as "Offline progress
     // stopped". No offline evidence, so only the queue's own deadline stands.
     const offlineEvidence = character?.isOnline === true ? null : lastOfflineTime;
-    const { segments, terminalCause, terminalAt } = resolveDisplayProjection(record, offlineEvidence);
+    const resolved = resolveDisplayProjection(record, offlineEvidence);
+    // Not online and no offline time to measure the cap from: a finite end cannot be checked against the cap, so it
+    // is not asserted (an online character has no cap running, and keeps its queue's own end)
+    const capUnknowable = character?.isOnline !== true && lastOfflineTime == null;
+    const finiteEnd = ['action', 'queue', 'materials'].includes(resolved.terminalCause);
+    const { segments, terminalCause, terminalAt } =
+        capUnknowable && finiteEnd ? { ...resolved, terminalCause: 'unknown', terminalAt: null } : resolved;
 
     if (terminalCause === 'idle') {
         return {

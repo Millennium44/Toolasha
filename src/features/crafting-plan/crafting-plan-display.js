@@ -783,25 +783,29 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
             : 'Shopping List';
         content.appendChild(shoppingHeader);
 
-        // Sort by total cost descending
+        // Sort by total cost descending; a line nobody sells (no price at all) goes last, never as a number
+        const isPriced = (item) => Number.isFinite(item.totalCost);
         const sortedItems = [...buyItems.entries()]
             .map(([itemHrid, item]) => ({ itemHrid, ...item }))
-            .sort((a, b) => b.totalCost - a.totalCost);
+            .sort((a, b) => Number(isPriced(b)) - Number(isPriced(a)) || (isPriced(a) ? b.totalCost - a.totalCost : 0));
 
         for (const item of sortedItems) {
             const qty = Math.ceil(item.quantity);
-            const cost = formatKMB(Math.round(item.totalCost));
-            const unit = formatWithSeparator(Math.round(item.unitCost));
+            const priceText = isPriced(item)
+                ? `${formatKMB(Math.round(item.totalCost))} (${formatWithSeparator(Math.round(item.unitCost))}/ea)`
+                : 'no price';
             content.appendChild(
-                createRow(`${item.itemName} x${formatWithSeparator(qty)}`, `${cost} (${unit}/ea)`, {
+                createRow(`${item.itemName} x${formatWithSeparator(qty)}`, priceText, {
                     walkKey: `buy:${item.itemHrid}`,
                 })
             );
         }
 
-        // Total buy cost
-        const totalBuyCost = sortedItems.reduce((sum, item) => sum + item.totalCost, 0);
-        const totalRow = createRow('Total still to buy', formatWithSeparator(Math.round(totalBuyCost)), {
+        // Total buy cost: the priced lines only, and said so when a line has no price
+        const totalBuyCost = sortedItems.filter(isPriced).reduce((sum, item) => sum + item.totalCost, 0);
+        const anyUnpriced = sortedItems.some((item) => !isPriced(item));
+        const totalText = `${formatWithSeparator(Math.round(totalBuyCost))}${anyUnpriced ? ' + unpriced' : ''}`;
+        const totalRow = createRow('Total still to buy', totalText, {
             leftColor: 'var(--text-color-primary, #fff)',
         });
         totalRow.style.borderTop = '1px solid var(--border-color, #333)';

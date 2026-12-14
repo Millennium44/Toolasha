@@ -331,6 +331,20 @@ describe('inventory rows with other claims taken out', () => {
         ]);
     });
 
+    test('a claim is taken from bag rows only, even when a worn row is listed first', async () => {
+        setInventory([
+            { itemHrid: LOGS, count: 1, itemLocationHrid: '/item_locations/equipment' },
+            { itemHrid: LOGS, count: 300, itemLocationHrid: '/item_locations/inventory' },
+        ]);
+        await reserve('goal:a', [{ itemHrid: LOGS, count: 100 }]);
+
+        const rows = effectiveInventoryRows(mockDataManager.inventory, { excludeOwner: 'goal:b' });
+        expect(rows.map((row) => [row.itemLocationHrid, row.count])).toEqual([
+            ['/item_locations/equipment', 1],
+            ['/item_locations/inventory', 200],
+        ]);
+    });
+
     test('the caller cannot write through the result into the real inventory', async () => {
         await reserve('goal:a', [{ itemHrid: LOGS, count: 100 }]);
         const rows = effectiveInventoryRows(mockDataManager.inventory, { excludeOwner: 'goal:b' });

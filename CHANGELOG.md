@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 62
+
+- Character select no longer shows a queue end it can't know (past a MooPass expiry, or with no offline time).
+- The crafting shopping list reads "no price" for a material nobody sells instead of infinity.
+- Plans that set items aside take other plans' claims from bag copies only.
+- Calibration no longer headlines a skill measured once and leaves party fights out of combat.
+- Auto-reload waits while a chat message is unsent and never takes a character back from another device.
+
 ### Buy form shows what fills at each price
 
 - The New Buy Listing form shows the average price a buy really pays through the visible sell offers, cheapest first, and the coins that come back to collect; hover it for the units at each price.
