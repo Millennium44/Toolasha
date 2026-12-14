@@ -833,8 +833,11 @@ class GuildXPTracker {
      * @param {Object} data - `init_character_data`
      * @param {number} [at] - When the XP in `data` was read (epoch ms), for a caller whose `data` is the live
      *   character data and not a login payload; defaults to the payload's own `currentTimestamp`
+     * @param {number|null} [membersAt] - With `at`: when the member XP in `data` was read (the roster's own
+     *   time). Members' XP moves only with a roster message, so it is as old as the roster, not as `at`.
+     *   Not finite: the members are left unseeded. A member already sampled at or after it is skipped
      */
-    _pushLoginSample(data, at) {
+    _pushLoginSample(data, at, membersAt) {
         const guild = data?.guild;
         if (!guild?.name) return;
         const stated = data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
@@ -847,11 +850,17 @@ class GuildXPTracker {
         pushXP(this.guildXPHistory[guild.name], { t, xp: guild.experience });
 
         // Record member XP snapshots
+        const seeded = Number.isFinite(at);
+        if (seeded && !Number.isFinite(membersAt)) return;
+        const memberT = seeded ? membersAt : t;
         for (const [charId, guildChar] of Object.entries(data.guildCharacterMap || {})) {
-            if (!this.memberXPHistory[charId]) {
+            const held = this.memberXPHistory[charId];
+            // A seed never goes behind (or on top of) a sample the series already ends with
+            if (seeded && held?.length && memberT <= held[held.length - 1].t) continue;
+            if (!held) {
                 this.memberXPHistory[charId] = [];
             }
-            pushXP(this.memberXPHistory[charId], { t, xp: guildChar.guildExperience });
+            pushXP(this.memberXPHistory[charId], { t: memberT, xp: guildChar.guildExperience });
         }
     }
 
@@ -887,7 +896,9 @@ class GuildXPTracker {
                 // Stamped now, not at the payload's login time: the data manager keeps the guild and member XP in
                 // this object current, so it is today's XP, and dated at login it lands behind the session's own
                 // samples (and on top of the login sample, whose time it shares)
-                this._pushLoginSample(current, Date.now());
+                // The members' XP is as old as the roster that carried it: dated now, the next roster message
+                // would spread hours of XP over the minutes since the switch
+                this._pushLoginSample(current, Date.now(), this.getMemberListAt());
                 this._persist(`guildXP_${name}`, this.guildXPHistory);
                 if (id) this._persist(`memberXP_${id}`, this.memberXPHistory);
             }

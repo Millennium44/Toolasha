@@ -119,6 +119,11 @@ describe('the sample seeded when XP tracking is switched back on', () => {
             102: { guildID: 7, guildExperience: 40 },
         };
         await guildXPTracker._onGuildUpdated({ guild: login.guild });
+        // Member XP only moves with a roster message, which the tracker sees whatever the setting says
+        await guildXPTracker._onMembersUpdated({
+            guildCharacterMap: login.guildCharacterMap,
+            guildSharableCharacterMap: login.guildSharableCharacterMap,
+        });
         vi.setSystemTime(new Date(LOGIN + 4 * HOUR));
         await flipSetting(true);
         await flush();
@@ -131,7 +136,21 @@ describe('the sample seeded when XP tracking is switched back on', () => {
         const ada = guildXPTracker.getMemberSeries('101');
         expect(ada.map((s) => s.xp)).toEqual([5, 20, 30, 50]);
         expect(ascending(ada)).toBe(true);
-        expect(guildXPTracker.getMemberStats('101').lastXPH).toBeCloseTo(10);
+        // Dated when the roster carried it (hour 3), not when the setting came on (hour 4)
+        expect(ada[ada.length - 1].t).toBe(LOGIN + 3 * HOUR);
+        expect(guildXPTracker.getMemberStats('101').lastXPH).toBeCloseTo(20);
+
+        // The next roster, two hours after the one seeded from: 10 XP over 2 h, not over the 1 h since the switch
+        vi.setSystemTime(new Date(LOGIN + 5 * HOUR));
+        await guildXPTracker._onMembersUpdated({
+            guildCharacterMap: {
+                101: { guildID: 7, guildExperience: 60 },
+                102: { guildID: 7, guildExperience: 40 },
+            },
+            guildSharableCharacterMap: login.guildSharableCharacterMap,
+        });
+        await flush();
+        expect(guildXPTracker.getMemberStats('101').lastXPH).toBeCloseTo(5);
 
         // What was saved reads the same way after a reload
         const savedGuild = storageMock.store.get('guildXP_Milky').Milky;
@@ -140,5 +159,46 @@ describe('the sample seeded when XP tracking is switched back on', () => {
         expect(savedAda.find((s) => s.t === LOGIN).xp).toBe(5);
         expect(ascending(savedGuild) && neverDrops(savedGuild)).toBe(true);
         expect(ascending(savedAda) && neverDrops(savedAda)).toBe(true);
+    });
+
+    test('leaves the members unseeded when no roster time is known, and still seeds the guild', async () => {
+        const login = {
+            currentTimestamp: new Date(LOGIN).toISOString(),
+            guild: { id: 7, name: 'Milky', experience: 1000, createdAt: 0 },
+            guildCharacterMap: { 101: { guildID: 7, guildExperience: 5 } },
+            guildSharableCharacterMap: { 101: { name: 'Ada' } },
+        };
+        settings.guildXPTracker = false;
+        await guildXPTracker.initialize();
+        dataManagerMock.characterData = login;
+        await guildXPTracker._onCharacterInit(login);
+        guildXPTracker.memberMetaAt = null;
+
+        vi.setSystemTime(new Date(LOGIN + 4 * HOUR));
+        await flipSetting(true);
+        await flush();
+
+        expect(guildXPTracker.guildXPHistory.Milky).toEqual([{ t: LOGIN + 4 * HOUR, xp: 1000 }]);
+        expect(guildXPTracker.getMemberSeries('101')).toEqual([]);
+    });
+
+    test('a member already sampled at the roster time is not sampled again behind it', async () => {
+        const login = {
+            currentTimestamp: new Date(LOGIN).toISOString(),
+            guild: { id: 7, name: 'Milky', experience: 1000, createdAt: 0 },
+            guildCharacterMap: { 101: { guildID: 7, guildExperience: 5 } },
+            guildSharableCharacterMap: { 101: { name: 'Ada' } },
+        };
+        await guildXPTracker.initialize();
+        dataManagerMock.characterData = login;
+        await guildXPTracker._onCharacterInit(login);
+        await flush();
+
+        await flipSetting(false);
+        vi.setSystemTime(new Date(LOGIN + 4 * HOUR));
+        await flipSetting(true);
+        await flush();
+
+        expect(guildXPTracker.getMemberSeries('101')).toEqual([{ t: LOGIN, xp: 5 }]);
     });
 });
