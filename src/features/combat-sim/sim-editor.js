@@ -3633,7 +3633,7 @@ export class SimEditor {
 
             html += editorRowOpen(equipRow++);
             html += `<span style="color:#888; width:70px; flex-shrink:0;">${label}</span>`;
-            html += `<span style="color:#e0e0e0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(equip.hrid, name)}</span>`;
+            html += `<span style="color:#e0e0e0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(resolveBeltHrid(equip.hrid, itemDetailMap), name)}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:11px;">+</span>`;
             html += `<input type="number" min="0" max="${maxEnhancementLevel()}" value="${equip.enhancementLevel}"
                 data-enhance-slot="${slotType}"

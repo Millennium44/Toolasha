@@ -582,3 +582,15 @@ describe('run label for a belt saved under its old hrid', () => {
         expect(editor.generateSimLabel('player1')).not.toContain('\u2192 Orion');
     });
 });
+
+describe('Belt row icon for a belt saved under its old hrid', () => {
+    test('takes the artwork of the belt the game lists now', async () => {
+        const { RENAMED_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+        game.gameData.itemDetailMap = { ...RENAMED_BELT_ITEMS };
+        const { el } = open([dtoWith('player1', '/items/large_talisman_belt', null, 2)]);
+        const icons = [...el.querySelectorAll('[data-sim-item-icon]')].map((i) => i.getAttribute('data-sim-item-icon'));
+        expect(icons).toContain('/items/orions_belt');
+        expect(icons).not.toContain('/items/large_talisman_belt');
+        expect(el.textContent).toContain("Orion's Belt");
+    });
+});
