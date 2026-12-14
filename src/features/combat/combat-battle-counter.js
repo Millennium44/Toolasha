@@ -245,7 +245,10 @@ class CombatBattleCounter {
             el.style.cssText = 'color: rgba(255,255,255,0.6); margin-left: 6px; white-space: nowrap;';
             nameRow.appendChild(el);
         }
-        el.textContent = text;
+        // Only when it changed: this runs on a 1.5 s poll, and rewriting the same
+        // text still replaces the text node, which wakes every watcher on the
+        // header row (the action bar's re-render among them) for nothing
+        if (el.textContent !== text) el.textContent = text;
     }
 
     disable() {
