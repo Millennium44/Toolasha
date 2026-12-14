@@ -939,6 +939,113 @@ describe('constructPartyPlayer drink classification', () => {
     });
 });
 
+describe("a teammate's kit: the newer of the last fight and their shared profile", () => {
+    // The fight saw a Donut, Wisdom Tea and an auto-heal trigger; they have since swapped to Gummy and Coffee
+    const battle = () => ({
+        players: [
+            {
+                character: { id: 'char-a' },
+                combatConsumables: [{ itemHrid: '/items/donut' }, { itemHrid: '/items/wisdom_tea' }],
+                abilityCombatTriggersMap: { '/abilities/heal': [{ old: true }] },
+                consumableCombatTriggersMap: { '/items/donut': [], '/items/wisdom_tea': [] },
+            },
+            // Another member with the same food, which must not leak into this one
+            { character: { id: 'char-b' }, combatConsumables: [{ itemHrid: '/items/donut' }] },
+        ],
+    });
+    const clientObj = {
+        itemDetailMap: {
+            '/items/wisdom_tea': { categoryHrid: '/item_categories/drink' },
+            '/items/coffee': { categoryHrid: '/item_categories/drink' },
+        },
+    };
+    const profile = (timestamp) => ({
+        characterID: 'char-a',
+        characterName: 'A',
+        timestamp,
+        profile: {
+            characterSkills: [],
+            wearableItemMap: {},
+            abilityCombatTriggersMap: { '/abilities/heal': [{ new: true }] },
+            consumableCombatTriggersMap: { '/items/gummy': [], '/items/coffee': [] },
+        },
+    });
+    const kit = (player) => ({
+        food: player.food['/action_types/combat'].map((slot) => slot.itemHrid),
+        drinks: player.drinks['/action_types/combat'].map((slot) => slot.itemHrid),
+        heal: player.triggerMap['/abilities/heal'],
+    });
+
+    afterEach(() => {
+        delete dataManagerMock.battleDataReceivedAt;
+    });
+
+    test("a profile shared after the fight wins: food, drinks and triggers are the profile's", async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        dataManagerMock.battleData = battle();
+        dataManagerMock.battleDataReceivedAt = 1_000;
+        const player = constructPartyPlayer(profile(2_000), clientObj, dataManagerMock.battleData);
+        expect(kit(player)).toEqual({
+            food: ['/items/gummy', '', ''],
+            drinks: ['/items/coffee', '', ''],
+            heal: [{ new: true }],
+        });
+        expect(player.triggerMap['/items/donut']).toBeUndefined();
+    });
+
+    test('a fight after the profile still wins', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        dataManagerMock.battleData = battle();
+        dataManagerMock.battleDataReceivedAt = 3_000;
+        const player = constructPartyPlayer(profile(2_000), clientObj, dataManagerMock.battleData);
+        expect(kit(player)).toEqual({
+            food: ['/items/donut', '', ''],
+            drinks: ['/items/wisdom_tea', '', ''],
+            heal: [{ old: true }],
+        });
+    });
+
+    test('an unknown time on either side keeps the fight first, as before', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        dataManagerMock.battleData = battle();
+        dataManagerMock.battleDataReceivedAt = null;
+        expect(kit(constructPartyPlayer(profile(2_000), clientObj, dataManagerMock.battleData)).food[0]).toBe(
+            '/items/donut'
+        );
+        dataManagerMock.battleDataReceivedAt = 1_000;
+        expect(kit(constructPartyPlayer(profile(undefined), clientObj, dataManagerMock.battleData)).food[0]).toBe(
+            '/items/donut'
+        );
+        // A battle built elsewhere (a View Loadout) carries no time and keeps its kit
+        expect(kit(constructPartyPlayer(profile(2_000), clientObj, battle())).food[0]).toBe('/items/donut');
+    });
+
+    test('a profile without a consumable trigger map keeps the fight, rather than exporting no kit', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        dataManagerMock.battleData = battle();
+        dataManagerMock.battleDataReceivedAt = 1_000;
+        const bare = profile(2_000);
+        delete bare.profile.consumableCombatTriggersMap;
+        expect(kit(constructPartyPlayer(bare, clientObj, dataManagerMock.battleData))).toMatchObject({
+            food: ['/items/donut', '', ''],
+            drinks: ['/items/wisdom_tea', '', ''],
+        });
+    });
+
+    test('on a simulator page the bridged battle has no receipt time, so it keeps its kit', async () => {
+        // Its stamp is when it was last written, and opening a simulator rewrites the newest battle
+        const { constructPartyPlayer, getBattleData } = await import('./combat-sim-export.js');
+        const entries = {
+            toolasha_init_character_data: JSON.stringify({ character: { id: 'me', name: 'me' } }),
+            toolasha_init_character_data_meta: metaFor('me'),
+            'toolasha_new_battle:me': JSON.stringify(battle()),
+            'toolasha_new_battle:me_meta': metaFor('me', { writtenAt: Date.now() - 60_000 }),
+        };
+        globalThis.GM_getValue = vi.fn((key, fallback) => (key in entries ? entries[key] : fallback));
+        expect(kit(constructPartyPlayer(profile(Date.now()), clientObj, getBattleData())).food[0]).toBe('/items/donut');
+    });
+});
+
 describe('slottedTalismans in the export', async () => {
     const { SLOTTED_TALISMANS, UNSLOTTED_TALISMANS } = await import('../../__fixtures__/talisman-3a-30404.js');
     const { constructPartyPlayer } = await import('./combat-sim-export.js');

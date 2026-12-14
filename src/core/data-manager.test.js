@@ -1865,6 +1865,25 @@ describe('socket ownership across a character switch', () => {
         expect(dataManager.characterSkills).toEqual([{ skillHrid: '/skills/milking', level: 11, experience: 0 }]);
     });
 
+    test('a battle is timed on receipt, and a switch clears the time with the battle', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+        resetCharacter(dataManager);
+        dataManager.lastCharacterSwitchTime = 0;
+        await loginOn({ id: 'char-1', name: 'One' }, socketA);
+
+        const before = Date.now();
+        webSocketHandlers.get('new_battle')(
+            { combatStartTime: '2020-01-01T00:00:00Z', players: [] },
+            { socket: socketA }
+        );
+        expect(dataManager.battleDataReceivedAt).toBeGreaterThanOrEqual(before);
+
+        dataManager.lastCharacterSwitchTime = 0;
+        await loginOn({ id: 'char-2', name: 'Two' }, socketB);
+        expect(dataManager.battleData).toBeNull();
+        expect(dataManager.battleDataReceivedAt).toBeNull();
+    });
+
     test('a discarded quest leaves characterQuests like a claimed one, and a live one stays', async () => {
         const { default: dataManager } = await import('./data-manager.js');
         resetCharacter(dataManager);

@@ -362,6 +362,50 @@ describe('a party member with a shared party loadout', () => {
         expect(profileStatus[0]).toMatchObject({ name: 'Ally', gearSource: 'loadout', loadoutCapturedAt: 1234 });
     });
 
+    test("the last fight's food and triggers give way to a profile shared after it", async () => {
+        const dataManager = (await import('../../core/data-manager.js')).default;
+        const fight = {
+            players: [
+                {
+                    character: { id: 'ally' },
+                    combatConsumables: [{ itemHrid: '/items/donut' }, { itemHrid: '/items/wisdom_coffee' }],
+                    abilityCombatTriggersMap: {},
+                    consumableCombatTriggersMap: {},
+                },
+            ],
+        };
+        const withKit = (timestamp) => {
+            const profile = allyProfile();
+            profile.timestamp = timestamp;
+            profile.profile.consumableCombatTriggersMap = { '/items/spaceberry_cake': [] };
+            return profile;
+        };
+        try {
+            dataManager.battleData = fight;
+            dataManager.battleDataReceivedAt = 1_000;
+            mocks.profileList = [withKit(2_000)];
+            let { players } = await buildAllPlayerDTOs();
+            expect(players[1].food[0]).toMatchObject({ hrid: '/items/spaceberry_cake' });
+            expect(players[1].drinks[0]?.hrid ?? null).toBe(null);
+
+            // The fight came after the profile: its kit is the newer one
+            mocks.profileList = [withKit(500)];
+            ({ players } = await buildAllPlayerDTOs());
+            expect(players[1].food[0]).toMatchObject({ hrid: '/items/donut' });
+            expect(players[1].drinks[0]).toMatchObject({ hrid: '/items/wisdom_coffee' });
+
+            // A newer profile with no consumable trigger map has no kit to give: the fight's stays
+            const bare = withKit(2_000);
+            delete bare.profile.consumableCombatTriggersMap;
+            mocks.profileList = [bare];
+            ({ players } = await buildAllPlayerDTOs());
+            expect(players[1].food[0]).toMatchObject({ hrid: '/items/donut' });
+        } finally {
+            dataManager.battleData = null;
+            delete dataManager.battleDataReceivedAt;
+        }
+    });
+
     test('keeps worn gear when the only capture is a trial loadout, and says so', async () => {
         mocks.sharedLoadouts = [
             {

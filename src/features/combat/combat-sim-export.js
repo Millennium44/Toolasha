@@ -235,6 +235,38 @@ export function getBattleData() {
 }
 
 /**
+ * When a battle from {@link getBattleData} reached this script (ms), or null when that is unknown.
+ *
+ * Only the game tab's own battle is timed (on receipt). A bridged one (a simulator page) is not: its
+ * stamp's `writtenAt` is when it was last written, and opening a simulator rewrites the newest battle,
+ * so an hours-old fight would read as just received.
+ * @param {Object|null} battleObj - Battle data
+ * @returns {number|null}
+ */
+function battleReceivedAt(battleObj) {
+    if (!battleObj || typeof battleObj !== 'object' || battleObj !== dataManager.battleData) return null;
+    const at = dataManager.battleDataReceivedAt;
+    return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * Whether a teammate's shared profile was received after the battle, so its food, drinks and
+ * triggers are newer than the battle's. Unknown on either side keeps the battle first, as before, and
+ * so does a profile with no consumable trigger map: its kit is read from that map's keys, and without
+ * it the profile would export them with nothing where the battle knew what they carry.
+ * @param {Object|null} battleObj - Battle data
+ * @param {Object} profile - A `profile_list` entry (`timestamp` is its receipt time)
+ * @returns {boolean}
+ */
+function profileNewerThanBattle(battleObj, profile) {
+    const battleAt = battleReceivedAt(battleObj);
+    const profileAt = profile?.timestamp;
+    const kit = profile?.profile?.consumableCombatTriggersMap;
+    if (!kit || typeof kit !== 'object') return false;
+    return Number.isFinite(battleAt) && Number.isFinite(profileAt) && profileAt > battleAt;
+}
+
+/**
  * Get init_client_data from dataManager (in-memory, always current).
  * Falls back to GM storage when running on the Shykai page. Client data is static game
  * reference data (item/action/ability definitions) shared by every character, so a writer
@@ -655,8 +687,9 @@ export function constructPartyPlayer(profile, clientObj, battleObj) {
     }
 
     // Get consumables from battle data if available
+    // The last fight's kit unless the teammate shared their profile since: then the profile's is newer
     let battlePlayer = null;
-    if (battleObj?.players) {
+    if (battleObj?.players && !profileNewerThanBattle(battleObj, profile)) {
         battlePlayer = battleObj.players.find((p) => sameCharacterId(p.character?.id, profile.characterID));
     }
 
