@@ -41,6 +41,7 @@ import { itemIcon, linkToMarketplace, shortDuration, ROW_COLORS } from '../../ut
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
 import { createSkillHistory } from '../../utils/skill-history.js';
 import { rateFor as checkpointRateFor, rateWindowLabel } from './ability-checkpoints.js';
@@ -168,15 +169,18 @@ function armAutofill() {
 /**
  * Whether a book is bought from the Tester shop rather than the marketplace.
  *
- * Sold in the shop and priced against it is the whole condition — the same one
- * the Item Dictionary's book panel uses, so the two surfaces cannot disagree
- * about where a book comes from.
+ * Exactly when the row is costed at the shop (`bookBuyPrice` floored it): the
+ * shop is strictly cheaper than the market's ask, or the market has none, or
+ * the character is an Iron Cow and the shop sells the book at all. The
+ * row's tooltip names where the click goes from that same flag, and a click
+ * that opened the shop for a book the market sells for less would arm a count
+ * the player pays more for than the cost the row shows.
  *
  * @param {string} itemHrid - The book
  * @returns {boolean}
  */
 function boughtFromTesterShop(itemHrid) {
-    return testerShopEnabled() && testerShopCoinCost(itemHrid) > 0;
+    return bookBuyPrice(itemHrid).floored;
 }
 
 /**
@@ -232,6 +236,12 @@ function openBook(itemHrid) {
  * is no quote at all does it stand in for a missing one. A dearer shop never
  * raises a price.
  *
+ * An Iron Cow is the exception: it cannot buy on the market, and its "ask" is
+ * the vendor or coinify valuation (`getItemPrices` answers with that), not a
+ * price anyone sells at. A book the shop sells is costed, labeled and bought
+ * at the shop whatever that valuation says. A book the shop does not sell keeps
+ * the valuation, as before, and its click still opens the marketplace.
+ *
  * This is what the panel ranks on, not only what it prints: `costToNext` is the
  * sort key and the header's "cheapest next level", so a book cheaper in the
  * shop than on the market has to be costed at the shop or the panel names an
@@ -241,8 +251,9 @@ function openBook(itemHrid) {
  * @returns {{price: number, floored: boolean}} `floored` is whether the figure is the shop's
  */
 function bookBuyPrice(itemHrid) {
-    const marketAsk = getItemPrices(itemHrid)?.ask || 0;
     const shopCost = testerShopEnabled() ? testerShopCoinCost(itemHrid) : 0;
+    if (shopCost > 0 && isIronCowCharacter()) return { price: shopCost, floored: true };
+    const marketAsk = getItemPrices(itemHrid)?.ask || 0;
     const floored = shopCost > 0 && (!(marketAsk > 0) || shopCost < marketAsk);
     return { price: floored ? shopCost : marketAsk, floored };
 }
