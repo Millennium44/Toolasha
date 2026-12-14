@@ -3449,8 +3449,9 @@ class ConsumablesPanel {
                       : 'food unrated — run a sim to rate it';
 
         const listings = dataManager.getMarketListings?.();
-        const forecasts = entries.map(({ itemHrid, perDay }) =>
-            withBuyOrders(
+        const forecasts = entries.map(({ itemHrid, perDay }) => {
+            const prices = getItemPrices(itemHrid);
+            return withBuyOrders(
                 forecast(
                     {
                         itemHrid,
@@ -3458,12 +3459,15 @@ class ConsumablesPanel {
                         inventoryAmount: heldInInventory(inventory, itemHrid),
                         consumptionRate: perDay === null ? null : perDay / 86400,
                         consumedPerDay: perDay === null ? null : Math.ceil(perDay),
+                        // The top ask, as the combat and skilling rows carry it: without it the Buy cell
+                        // weighs an order against no ask at all and reads every book as having nothing for sale
+                        pricePerItem: Number(prices?.ask) > 0 ? Number(prices.ask) : null,
                     },
-                    getItemPrices(itemHrid)
+                    prices
                 ),
                 listings
-            )
-        );
+            );
+        });
         const shortfall = forecasts
             .map((entry) => ({
                 ...refillFor(entry, this.target.seconds),

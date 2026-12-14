@@ -1155,6 +1155,44 @@ describe('a restock shows at once', () => {
             else globalThis.window.Toolasha = previous;
         }
     });
+
+    test('an idle row that is out of stock with a book on both sides is bought now, at a stated cost', () => {
+        setConcentrationFixture();
+        game.prices[TEA] = { ask: 100, bid: 90 };
+        // A second drink nobody sells: an order at the bid is still the only way to buy it
+        const UNSOLD = '/items/lucky_coffee';
+        game.clientData.itemDetailMap[UNSOLD] = game.clientData.itemDetailMap[TEA];
+        game.items[UNSOLD] = { name: 'Lucky Coffee', consumableDetail: { buffs: [{ duration: 300000000000 }] } };
+        game.prices[UNSOLD] = { ask: null, bid: 90 };
+        // A third with no price at all
+        const UNPRICED = '/items/swiftness_coffee';
+        game.clientData.itemDetailMap[UNPRICED] = game.clientData.itemDetailMap[TEA];
+        game.items[UNPRICED] = { name: 'Swiftness Coffee', consumableDetail: { buffs: [{ duration: 300000000000 }] } };
+        game.inventory = [{ itemHrid: TEA, count: 3, itemLocationHrid: '/item_locations/inventory' }];
+        const restoreBridge = useIdleSnapshotBridge(
+            idleCombatSnapshot({ drinks: [{ itemHrid: TEA }, { itemHrid: UNSOLD }, { itemHrid: UNPRICED }] })
+        );
+
+        try {
+            const section = consumablesPanel._idleSection();
+            const titles = [...section.querySelectorAll('span')].map((el) => el.title).filter((t) => /^Buy \d/.test(t));
+            expect(titles).toHaveLength(3);
+
+            // 316.8 a day at 10% concentration, 3 held: 314 to buy at the ask of 100
+            expect(titles[0]).toContain('Buy 314 for about 31,400 coins');
+            expect(titles[0]).toContain('\nBuy now');
+            expect(titles[0]).not.toContain('Nothing is for sale');
+
+            expect(titles[1]).toContain('Buy 317.');
+            expect(titles[1]).toContain('Nothing is for sale');
+
+            // Unpriced stays unpriced: no cost is quoted
+            expect(titles[2]).toContain('Buy 317.');
+            expect(titles[2]).not.toContain('coins');
+        } finally {
+            restoreBridge();
+        }
+    });
 });
 
 describe('the readiness card is not stale', () => {
