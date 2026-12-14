@@ -172,3 +172,48 @@ describe('addRemainingXP names the skill by its icon', () => {
         expect(fromStuck).toBe(normal.link.querySelector('.mwi-remaining-xp')?.textContent);
     });
 });
+
+describe('the XP tracker rate shares the span', () => {
+    const SPRITE = '/static/media/skills_sprite.0a1b2c.svg';
+
+    const navWithRate = () => {
+        document.body.innerHTML = '';
+        game.initClientData.skillDetailMap = { '/skills/milking': { name: 'Milking' } };
+        const link = document.createElement('div');
+        link.className = 'NavigationBar_navigationLink__x';
+        link.innerHTML =
+            `<svg><use href="${SPRITE}#milking"></use></svg><span class="NavigationBar_label__y">Milking</span>` +
+            '<div class="NavigationBar_progress__z"><div class="NavigationBar_currentExperience__w"></div></div>';
+        document.body.appendChild(link);
+        const bar = link.querySelector('[class*="NavigationBar_currentExperience"]');
+        remainingXP.addRemainingXP(bar);
+        // the tracker appends its rate into the shared span
+        const rate = document.createElement('span');
+        rate.className = 'mwi-xp-rate';
+        rate.textContent = '12K xp/h';
+        link.querySelector('.mwi-remaining-xp').appendChild(rate);
+        return { link, bar };
+    };
+
+    test('turning Remaining XP off leaves the rate and removes the label', () => {
+        const { link } = navWithRate();
+        remainingXP.initialized = true;
+        remainingXP.disable();
+        expect(link.querySelector('.mwi-xp-rate')?.textContent).toBe('12K xp/h');
+        expect(link.querySelector('.mwi-remaining-xp')?.textContent).toBe('12K xp/h');
+    });
+
+    test('a span with no rate is removed whole', () => {
+        document.body.innerHTML = '<div><span class="mwi-remaining-xp">5 XP left</span></div>';
+        remainingXP.disable();
+        expect(document.querySelector('.mwi-remaining-xp')).toBeNull();
+    });
+
+    test('a progress update keeps the rate and refreshes the label once', () => {
+        const { link, bar } = navWithRate();
+        remainingXP.updateSingleSkillBar(bar);
+        expect(link.querySelectorAll('.mwi-remaining-xp')).toHaveLength(1);
+        expect(link.querySelector('.mwi-xp-rate')?.textContent).toBe('12K xp/h');
+        expect(link.querySelector('.mwi-remaining-xp')?.textContent).toContain('XP left');
+    });
+});
