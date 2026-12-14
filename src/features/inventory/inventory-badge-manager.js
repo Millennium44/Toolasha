@@ -818,6 +818,10 @@ class InventoryBadgeManager {
                 continue;
             }
             this._pricedTiles.set(itemElem, tileSignature);
+            // Priced afresh, so its badges are drawn again: a tile the render already badged is
+            // otherwise skipped, and a market move (no items_updated, no invalidateCache) left the
+            // stack badge, the per-item badges and the category total on the old price
+            this.processedItems.delete(itemElem);
             current = itemElem;
             expectDecided = false;
             expectPrice = null;
@@ -1015,7 +1019,9 @@ class InventoryBadgeManager {
             // Match to inventory item to get enhancement level
             const key = `${itemHrid}|${itemCount}|${domEnhancementLevel}`;
             const inventoryItem = inventoryLookup.get(key);
-            const enhancementLevel = inventoryItem?.enhancementLevel || 0;
+            // The tile's own level when the count-keyed match misses (the inventory moved and the tile
+            // has not been redrawn yet): a +N piece is never priced as its +0 base
+            const enhancementLevel = inventoryItem ? inventoryItem.enhancementLevel || 0 : domEnhancementLevel;
 
             // Check if item is equipment
             const isEquipment = !!itemDetails?.equipmentDetail;

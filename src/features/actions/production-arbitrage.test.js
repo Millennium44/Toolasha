@@ -21,6 +21,9 @@ const game = vi.hoisted(() => ({
     personalBuffs: {},
     achievementBuffs: {},
     guildBuffs: {},
+    gameMode: 'standard',
+    /** actionType → {equipment, drinks}: the loadout the calculator costs that skill with */
+    contexts: {},
 }));
 
 const calculator = vi.hoisted(() => ({
@@ -71,6 +74,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => game.equipment,
         getBuffStateVersion: () => game.buffVersion,
         getHouseRooms: () => game.houseRooms,
+        getCurrentCharacterGameMode: () => game.gameMode,
         get personalActionTypeBuffsMap() {
             return game.personalBuffs;
         },
@@ -132,6 +136,11 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
         }
         return { goldPerHour, capped: false, limit: null };
     },
+}));
+
+vi.mock('../../utils/action-context.js', () => ({
+    resolveActionContext: (type) =>
+        game.contexts[type] ?? { equipment: game.equipment, drinks: game.drinks[type] || [] },
 }));
 
 vi.mock('../../utils/background-work.js', () => ({
@@ -487,6 +496,58 @@ describe('stateFingerprint', () => {
         settings.directRecipeOnly = false;
     });
 
+    test('moves with the Iron Cow valuation, which reprices every row without moving a price feed', () => {
+        game.gameMode = 'ironcow';
+        settings.profitCalc_ironCowValuation = 'market';
+        const market = stateFingerprint(5);
+        settings.profitCalc_ironCowValuation = 'vendor';
+        const vendor = stateFingerprint(5);
+        expect(vendor).not.toBe(market);
+        settings.profitCalc_ironCowValuation = 'best';
+        expect(stateFingerprint(5)).not.toBe(vendor);
+        delete settings.profitCalc_ironCowValuation;
+        game.gameMode = 'standard';
+    });
+
+    test('moves with the game mode, which decides whether the sale is taxed', () => {
+        const standard = stateFingerprint(5);
+        game.gameMode = 'ironcow';
+        expect(stateFingerprint(5)).not.toBe(standard);
+        game.gameMode = 'standard';
+        expect(stateFingerprint(5)).toBe(standard);
+    });
+
+    test("moves when a skill's saved loadout changes, though the worn gear and live drinks do not", () => {
+        const cooking = '/action_types/cooking';
+        const withLevel = (level) =>
+            new Map([['/item_locations/hands', { itemHrid: '/items/chef_gloves', enhancementLevel: level }]]);
+        game.contexts = { [cooking]: { equipment: withLevel(5), drinks: [{ itemHrid: '/items/gourmet_tea' }] } };
+        const before = stateFingerprint(5);
+        // The loadout is re-saved with the gloves at +10: nothing worn moved
+        game.contexts = { [cooking]: { equipment: withLevel(10), drinks: [{ itemHrid: '/items/gourmet_tea' }] } };
+        const geared = stateFingerprint(5);
+        expect(geared).not.toBe(before);
+        // ...and with another tea in it
+        game.contexts = { [cooking]: { equipment: withLevel(10), drinks: [{ itemHrid: '/items/efficiency_tea' }] } };
+        expect(stateFingerprint(5)).not.toBe(geared);
+        game.contexts = {};
+    });
+
+    test("moves when a skill's loadout carries other talismans, which ride on the Map rather than its entries", () => {
+        const brewing = '/action_types/brewing';
+        const bonusKey = Symbol.for('toolasha.talismanBonuses');
+        const withTalisman = (efficiency) => {
+            const equipment = new Map();
+            equipment[bonusKey] = { noncombat: { brewingEfficiency: efficiency }, buffs: {}, combat: {} };
+            return equipment;
+        };
+        game.contexts = { [brewing]: { equipment: withTalisman(0.04), drinks: [] } };
+        const before = stateFingerprint(5);
+        game.contexts = { [brewing]: { equipment: withTalisman(0.06), drinks: [] } };
+        expect(stateFingerprint(5)).not.toBe(before);
+        game.contexts = {};
+    });
+
     test('moves with the volume-cap switch', () => {
         const on = stateFingerprint(5);
         liquidity.capEnabled = false;
@@ -506,6 +567,31 @@ describe('dataQuality', () => {
 
     test('a material without a price', () => {
         expect(dataQuality(answer({ hasMissingPrices: true }), now).flag).toBe('missing-input');
+    });
+
+    test('an unpriced essence or rare drop says the revenue is understated, not the cost', () => {
+        const quality = dataQuality(
+            answer({
+                hasMissingPrices: true,
+                materialCosts: [{ itemHrid: '/items/egg', missingPrice: false }],
+                teaCosts: [],
+                bonusRevenue: { hasMissingPrices: true },
+            }),
+            now
+        );
+        expect(quality.flag).toBe('missing-input');
+        expect(quality.note).toMatch(/revenue is understated/);
+        expect(quality.note).not.toMatch(/cost is understated/);
+        // A material without a price still says the cost is
+        const both = dataQuality(
+            answer({
+                hasMissingPrices: true,
+                materialCosts: [{ itemHrid: '/items/egg', missingPrice: true }],
+                bonusRevenue: { hasMissingPrices: true },
+            }),
+            now
+        );
+        expect(both.note).toMatch(/cost is understated/);
     });
 
     test('a stale output price', () => {

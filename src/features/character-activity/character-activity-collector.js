@@ -10,6 +10,7 @@
  */
 
 import config from '../../core/config.js';
+import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
 import { computeLiveProjection } from './character-activity-projection.js';
 import { saveCharacterActivity, saveAccountPreferences } from './character-activity-storage.js';
@@ -54,7 +55,13 @@ class CharacterActivityCollector {
             dataManager.on('character_switching', this.switchingHandler);
         }
 
-        this.beforeUnloadHandler = () => this.recomputeAndPersist(generation, true);
+        // Not from a page whose socket is gone: one taken over by another device (close 1005) sits on the
+        // game's Disconnected overlay holding the queue from that moment, and stamping it now on the way out
+        // projects that old queue from the present and outranks the live device's newer record in the merge
+        this.beforeUnloadHandler = () => {
+            if (!connectionState.isConnected()) return;
+            this.recomputeAndPersist(generation, true);
+        };
         window.addEventListener('beforeunload', this.beforeUnloadHandler);
 
         // Not awaited: the persist rides the storage module's 3-second write

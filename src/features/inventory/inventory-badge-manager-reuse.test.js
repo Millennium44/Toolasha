@@ -372,3 +372,82 @@ describe('disable', () => {
         expect(await pricedTiles()).toBe(tiles.length);
     });
 });
+
+describe('a badge already drawn', () => {
+    test('is redrawn when a moved price reprices its tile', async () => {
+        // A stack badge, the way the sort's provider draws one, reading the tile's value
+        const drawn = [];
+        inventoryBadgeManager.registerProvider('test-stack', (itemElem) => {
+            let badge = itemElem.querySelector('.mwi-stack-price');
+            if (!badge) {
+                badge = document.createElement('div');
+                badge.className = 'mwi-stack-price';
+                itemElem.querySelector('[class*="Item_item"]').appendChild(badge);
+            }
+            badge.textContent = itemElem.dataset.askValue;
+            drawn.push(itemElem);
+        });
+        try {
+            await inventoryBadgeManager.renderAllBadges();
+            const res0 = tiles[5];
+            expect(res0.querySelector('.mwi-stack-price').textContent).toBe(String(100 * 10));
+
+            // The market moves (a price update): no items_updated, no invalidateCache
+            mocks.priceBatch.set('/items/res_0:0', { ask: 200, bid: 90 });
+            mocks.priceVersion += 1;
+            drawn.length = 0;
+            inventoryBadgeManager.lastRenderTime = 0;
+            inventoryBadgeManager.lastCalculationTime = 0;
+            await inventoryBadgeManager.renderAllBadges();
+
+            expect(res0.dataset.askValue).toBe(String(200 * 10));
+            expect(drawn).toContain(res0);
+            expect(res0.querySelector('.mwi-stack-price').textContent).toBe(String(200 * 10));
+        } finally {
+            inventoryBadgeManager.unregisterProvider('test-stack');
+        }
+    });
+
+    test('a pass that reuses every tile redraws nothing', async () => {
+        const drawn = [];
+        inventoryBadgeManager.registerProvider('test-stack', (itemElem) => {
+            if (!itemElem.querySelector('.mwi-stack-price')) {
+                const badge = document.createElement('div');
+                badge.className = 'mwi-stack-price';
+                itemElem.querySelector('[class*="Item_item"]').appendChild(badge);
+            }
+            drawn.push(itemElem);
+        });
+        try {
+            await inventoryBadgeManager.renderAllBadges();
+            drawn.length = 0;
+            inventoryBadgeManager.lastRenderTime = 0;
+            inventoryBadgeManager.lastCalculationTime = 0;
+            await inventoryBadgeManager.renderAllBadges();
+            expect(drawn).toHaveLength(0);
+        } finally {
+            inventoryBadgeManager.unregisterProvider('test-stack');
+        }
+    });
+});
+
+describe('an enhanced tile whose count the inventory no longer matches', () => {
+    test('is priced at the level it shows, never at +0', async () => {
+        // A +5 piece below the cost-rule level, so the order book prices it per level
+        mocks.initData.itemDetailMap['/items/iron_sword'] = {
+            name: 'iron_sword',
+            equipmentDetail: { type: '/equipment_types/main_hand' },
+        };
+        mocks.priceBatch.set('/items/iron_sword:0', { ask: 100, bid: 90 });
+        mocks.priceBatch.set('/items/iron_sword:5', { ask: 5000, bid: 4500 });
+        // The inventory already holds 2; the tile still reads 1 (a pass before React redraws it)
+        mocks.inventory.push({ itemHrid: '/items/iron_sword', itemLocationHrid: INV, count: 2, enhancementLevel: 5 });
+        const sword = tile('/items/iron_sword', 1, 5);
+        grid.appendChild(sword);
+
+        await pricedTiles();
+
+        expect(sword.dataset.askPrice).toBe('5000');
+        expect(sword.dataset.bidPrice).toBe('4500');
+    });
+});
