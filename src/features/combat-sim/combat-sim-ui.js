@@ -5990,7 +5990,12 @@ class CombatSimUI {
         const optionsHtml =
             '<option value="">— Current Gear —</option>' +
             options
-                .map((s, index) => `<option value="${this._soloPartyLoadoutIdFor(s, index)}">${s.name}</option>`)
+                // A loadout's name is the player's own text: escaped, as the Configure tab's picker escapes it
+                .map(
+                    (s, index) =>
+                        `<option value="${escapeAttribute(this._soloPartyLoadoutIdFor(s, index))}">` +
+                        `${escapeAttribute(s.name)}</option>`
+                )
                 .join('');
         for (const [select, value] of [
             [soloSelect, this._soloZonesLoadoutName],

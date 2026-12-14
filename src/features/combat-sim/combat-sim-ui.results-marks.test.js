@@ -1040,3 +1040,43 @@ describe('Comparison table: a run that did not have the open player shows no fig
         expect(third[4]).toMatch(/[-−]/);
     });
 });
+
+describe('Solo zones + party dungeons loadout pickers', () => {
+    const COMBAT = '/action_types/combat';
+    // No server id on the first: its option value is the position and the name, quotes and all
+    const options = [
+        { name: 'Mage <AoE> & "DPS"', actionTypeHrid: COMBAT },
+        { id: 7, name: '<b>Tank</b>', actionTypeHrid: COMBAT },
+    ];
+
+    beforeEach(() => {
+        ui.buildPanel();
+        vi.spyOn(ui, '_soloPartyLoadoutOptions').mockReturnValue(options);
+        ui._allZonesMode = 'soloVsParty';
+        ui._soloZonesLoadoutName = '';
+        ui._dungeonsLoadoutName = '';
+    });
+
+    afterEach(() => {
+        ui._allZonesMode = null;
+        ui._soloZonesLoadoutName = null;
+        ui._dungeonsLoadoutName = null;
+        vi.restoreAllMocks();
+        ui.destroy();
+    });
+
+    test('a loadout name with markup or quotes is listed as typed and still resolves to its loadout', () => {
+        ui._updateSoloPartyLoadoutPickers();
+        for (const id of ['#mwi-csim-soloparty-solo-loadout', '#mwi-csim-soloparty-dungeon-loadout']) {
+            const select = ui.panel.querySelector(id);
+            expect([...select.options].map((o) => o.textContent)).toEqual([
+                '— Current Gear —',
+                'Mage <AoE> & "DPS"',
+                '<b>Tank</b>',
+            ]);
+            expect(select.querySelector('b')).toBeNull();
+            expect(ui._resolveSoloPartyLoadout(select.options[1].value)).toBe(options[0]);
+            expect(ui._resolveSoloPartyLoadout(select.options[2].value)).toBe(options[1]);
+        }
+    });
+});
