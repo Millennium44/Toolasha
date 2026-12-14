@@ -139,10 +139,28 @@ describe('offline', () => {
         expect(game.notified).toHaveLength(0);
 
         game.online = true;
-        game.connHandlers.reconnected();
+        expect(game.connHandlers.reconnected).toBeUndefined();
+        game.dmHandlers.character_initialized();
         expect(game.notified).toHaveLength(1);
         savingsGoalAlerts.check();
         expect(game.notified).toHaveLength(1);
+    });
+
+    test('a goal the refreshed data no longer affords is not announced on reconnect', async () => {
+        game.targets = [gearTarget({ affordable: false })];
+        await savingsGoalAlerts.initialize();
+        savingsGoalAlerts.check();
+
+        game.online = false;
+        game.targets = [gearTarget({ affordable: true })];
+        savingsGoalAlerts.check();
+
+        // The coins were spent elsewhere while this tab was offline: the reconnect's inventory says so
+        game.online = true;
+        game.targets = [gearTarget({ affordable: false })];
+        expect(game.connHandlers.reconnected).toBeUndefined();
+        game.dmHandlers.character_initialized();
+        expect(game.notified).toHaveLength(0);
     });
 });
 

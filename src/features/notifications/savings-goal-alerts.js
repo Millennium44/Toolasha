@@ -194,9 +194,9 @@ class SavingsGoalAlerts {
         marketAPI.on(handler);
         this.unregisterHandlers.push(() => marketAPI.off(handler));
 
-        // A goal that became affordable while offline is announced on reconnect, not dropped
-        connectionState.on('reconnected', handler);
-        this.unregisterHandlers.push(() => connectionState.off('reconnected', handler));
+        // A goal that became affordable while offline is announced after the reconnect, on the character_initialized
+        // above: connection-state's 'reconnected' fires before data-manager installs the new inventory, so a check
+        // there would judge the goal on the coins held before the drop
 
         this.characterSwitchingHandler = () => {
             this.disable();
