@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 56: undercut alerts, enhancing, combat stats
+
+- Undercut alerts no longer treat your own filled, cancelled or repriced listing as the undercut.
+- The enhancement tracker extends the newest matching session after a reload, not an old finished one.
+- The combat level panel keeps its session when you click a monster mid-fight, and labyrinth rooms no longer fill the combat session history.
+
 ### Audit round 53: labyrinth, trade ledger, panels
 
 - The trade ledger records what a buy placed above the ask actually paid, so realized profit and average buy cost are right.
