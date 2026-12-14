@@ -20,6 +20,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Houses no longer call a room affordable when part of its cost has no price, and the house cost total names the materials it could not price.
 - Daily skill and ability checkpoints try again after a save that could not run.
 
+### Audit round 64
+
+- Switching away from a character whose queue already ran out no longer moves its "idle since" time, so one idle spell can't be announced twice.
+- Welcome Back marks a chest or task token valued from partly unpriced contents as a minimum.
+- Risk of Ruin labels a chest's total "(priced drops only)" and says how many drops had no price.
+
 ### Buy form shows what fills at each price
 
 - The New Buy Listing form shows the average price a buy really pays through the visible sell offers, cheapest first, and the coins that come back to collect; hover it for the units at each price.
