@@ -219,6 +219,7 @@ class HouseCostDisplay {
         this._itemsUpdatedHandler = null; // Inventory change listener
         this._houseRoomsUpdatedHandler = null; // House room level change listener
         this._marketPricesUpdatedHandler = null; // Market quote change listener
+        this._marketValuesUpdatedHandler = null; // Game value map listener
         this._cumulativeState = null; // State for refreshing cumulative display
         this._costContext = null; // { houseRoomHrid, currentLevel, targetLevel } for recalculating missing mats
         this._refreshGen = 0; // Generation counter to discard stale async refreshes
@@ -298,6 +299,10 @@ class HouseCostDisplay {
             if (pricesMoved(change)) this._onMarketPricesUpdated();
         };
         marketAPI.on(this._marketPricesUpdatedHandler);
+        // The game's value map prices a material with an empty book and clamps a stale quote, and arrives on its
+        // own message that the market listener above never hears (the Houses tile listens for it too)
+        this._marketValuesUpdatedHandler = () => this._onMarketPricesUpdated();
+        dataManager.on('market_item_values_updated', this._marketValuesUpdatedHandler);
 
         this.autofillManager.initialize();
 
@@ -1506,6 +1511,11 @@ class HouseCostDisplay {
         if (this._marketPricesUpdatedHandler) {
             marketAPI.off(this._marketPricesUpdatedHandler);
             this._marketPricesUpdatedHandler = null;
+        }
+
+        if (this._marketValuesUpdatedHandler) {
+            dataManager.off('market_item_values_updated', this._marketValuesUpdatedHandler);
+            this._marketValuesUpdatedHandler = null;
         }
 
         this._cumulativeState = null;
