@@ -98,6 +98,9 @@ function itemLabel(key) {
  * @returns {string} '≥', '~' or ''
  */
 export function sourceShortMark(attribution, key) {
+    // Welcome Back sessions leave unpriced items out on either side (gained or consumed), so the net is
+    // an estimate in neither direction
+    if (key === 'offline' && attribution?.partialOfflineSessions > 0) return '~ ';
     const kind = PRICED_SOURCE_KINDS[key];
     if (!kind || !(attribution?.unpricedSourceItems?.[key]?.length > 0)) return '';
     return kind === 'income' ? '≥ ' : '~ ';
@@ -110,7 +113,8 @@ export function sourceShortMark(attribution, key) {
  * @returns {string} '~ ' or ''
  */
 export function netShortMark(attribution) {
-    return Object.keys(PRICED_SOURCE_KINDS).some((key) => attribution?.unpricedSourceItems?.[key]?.length > 0)
+    return Object.keys(PRICED_SOURCE_KINDS).some((key) => attribution?.unpricedSourceItems?.[key]?.length > 0) ||
+        attribution?.partialOfflineSessions > 0
         ? '~ '
         : '';
 }
@@ -133,7 +137,17 @@ export function unpricedSourceLines(attribution) {
                 : `${label}: ${plural(items.length, 'item')} had no price and counted as free (${names}), so this cost is understated`
         );
     }
+    const partial = attribution?.partialOfflineSessions || 0;
+    if (partial > 0) lines.push(offlinePartialLine(partial));
     return lines;
+}
+
+/**
+ * @param {number} count - Welcome Back sessions in the window with an unpriced item
+ * @returns {string} The line the panel, the hover and the copied text share
+ */
+function offlinePartialLine(count) {
+    return `${SOURCE_META.offline.label}: ${plural(count, 'Welcome Back session')} had an item with no price that counted as nothing, so this row is only an estimate`;
 }
 
 const RESIDUAL_NOTE =
@@ -666,7 +680,13 @@ export function buildTotalsTable(attribution) {
             totals[key] || 0,
             sourceTooltip(key, attribution?.coverage, combatBasis) +
                 (mark
-                    ? `\n${mark.trim()} ${unpricedSourceLines({ unpricedSourceItems: { [key]: attribution.unpricedSourceItems[key] } })[0]}.`
+                    ? `\n${mark.trim()} ${
+                          key === 'offline'
+                              ? offlinePartialLine(attribution.partialOfflineSessions)
+                              : unpricedSourceLines({
+                                    unpricedSourceItems: { [key]: attribution.unpricedSourceItems[key] },
+                                })[0]
+                      }.`
                     : ''),
             basis,
             false,

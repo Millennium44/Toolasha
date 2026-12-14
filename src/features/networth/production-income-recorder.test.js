@@ -52,7 +52,10 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/offline-economics-calculator.js', () => ({
-    calculateOfflineEconomics: ({ offlineItems }) => ({ profit: offlineItems.length * 1000 }),
+    calculateOfflineEconomics: ({ offlineItems }) => ({
+        profit: offlineItems.length * 1000,
+        isPartial: offlineItems.some((item) => item.partial),
+    }),
 }));
 // A saved loadout the forecasts would prefer. A recorded run must never read it
 vi.mock('../../utils/action-context.js', () => {
@@ -494,6 +497,24 @@ describe('offline income', () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(sessionCount()).toBe(2);
         const row = state.saved.rows.find((entry) => entry.d === TODAY);
+        expect(row.offlineProfit).toBe(2000);
+    });
+
+    test('a session with an unpriced item is saved flagged, a whole one is not', async () => {
+        const login = (hours, items) => ({
+            offlineItems: items,
+            currentTimestamp: new Date().toISOString(),
+            character: { lastOfflineTime: new Date(Date.now() - hours * 3600_000).toISOString() },
+        });
+        recorder._onCharacterInitialized(login(3, [{ itemHrid: '/items/cheese', offlineCount: 3 }]));
+        await vi.waitFor(() => expect(state.saved).not.toBeNull());
+        let row = state.saved.rows.find((entry) => entry.d === TODAY);
+        expect(row.offlinePartial).toBeUndefined();
+        state.stored = state.saved.rows;
+        recorder._onCharacterInitialized(login(1, [{ itemHrid: '/items/unpriced', offlineCount: 1, partial: true }]));
+        await vi.waitFor(() => expect(Object.keys(state.saved.rows[0].offlineSessions)).toHaveLength(2));
+        row = state.saved.rows.find((entry) => entry.d === TODAY);
+        expect(Object.keys(row.offlinePartial)).toHaveLength(1);
         expect(row.offlineProfit).toBe(2000);
     });
 

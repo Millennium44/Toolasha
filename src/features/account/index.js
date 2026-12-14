@@ -18,6 +18,7 @@
 import { accountPanel, registerAccountRow } from './account-panel.js';
 import { initializeBriefingSnapshots, snapshotNow } from '../briefing/briefing-snapshot.js';
 import { clearAccountCache, rememberCurrentCharacter } from './account-data.js';
+import { recordCurrentCharacterMode } from './account-modes.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 
 export { accountPanel };
@@ -29,6 +30,8 @@ export default {
         // Names are the one thing no store keeps against an id, so each login
         // records its own — that is what lets the other characters be named
         await rememberCurrentCharacter();
+        // And its game mode, so the account totals never add Standard and Iron Cow together
+        await recordCurrentCharacterMode();
 
         // The recorder lives with the reader. Its listener is registered once
         // and never removed — feature-registry disables every feature during

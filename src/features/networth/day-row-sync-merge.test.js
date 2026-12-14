@@ -141,6 +141,23 @@ describe('production income', () => {
             expect(merged.offlineProfit).toBe(50);
         });
 
+        test('a partial flag survives the merge from either copy, and a row without one stays without', () => {
+            const flagged = { ...row({ s1: 100, s2: 30 }), offlinePartial: { s2: true } };
+            const plain = row({ s1: 100 });
+            for (const merged of [
+                upload(key, [flagged], [plain]),
+                upload(key, [plain], [flagged]),
+                pull(key, [plain], [flagged]),
+            ]) {
+                expect(merged[0].offlinePartial).toEqual({ s2: true });
+                expect(merged[0].offlineProfit).toBe(130);
+            }
+            const [none] = upload(key, [plain], [row({ s1: 100 })]);
+            expect(none.offlinePartial).toBeUndefined();
+            const [union] = upload(key, [flagged], [{ ...row({ s1: 100, s3: 5 }), offlinePartial: { s1: true } }]);
+            expect(union.offlinePartial).toEqual({ s1: true, s2: true });
+        });
+
         test('a legacy scalar copy is the base under the sessions', () => {
             const legacy = { ...base, offlineProfit: 100 };
             const [merged] = upload(key, [legacy], [row({ s2: -80 }, 100)]);

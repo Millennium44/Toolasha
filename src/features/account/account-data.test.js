@@ -8,13 +8,14 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ id: 'char-1', name: 'Main' }));
+const game = vi.hoisted(() => ({ id: 'char-1', name: 'Main', mode: null }));
 const db = vi.hoisted(() => ({ stores: {} }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => game.id,
         getCurrentCharacterName: () => game.name,
+        getCurrentCharacterGameMode: () => game.mode,
     },
 }));
 
@@ -33,6 +34,7 @@ vi.mock('../../core/storage.js', () => ({
             db.stores[storeName][key] = value;
             return true;
         },
+        getJSON: async (key, storeName, fallback = null) => db.stores[storeName]?.[key] ?? fallback,
         // One read-change-write against what is stored right now, as the real one is
         update: async (key, mutate, storeName) => {
             if (db.broken) throw new Error(db.broken);
@@ -84,6 +86,16 @@ const {
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
+/**
+ * The one mode group of an account whose characters all share a mode (here: none recorded).
+ * @param {Object} account - From `readAccount`
+ * @returns {Object} The group
+ */
+function only(account) {
+    expect(account.modeGroups).toHaveLength(1);
+    return account.modeGroups[0];
+}
+
 beforeEach(() => {
     db.stores = {};
     db.broken = null;
@@ -92,6 +104,7 @@ beforeEach(() => {
     db.gate = null;
     game.id = 'char-1';
     game.name = 'Main';
+    game.mode = null;
     toasts.length = 0;
     clearAccountCache();
     resetAccountReadFailure();
@@ -282,6 +295,54 @@ describe('what a queue snapshot still implies', () => {
         expect(queueState({ timestamp: now - 3 * HOUR, totalQueueSeconds: 3600 }, now).state).toBe('idle');
     });
 
+    describe('the offline hour cap', () => {
+        const long = (agoHours, extra = {}) => ({
+            timestamp: now - agoHours * HOUR,
+            totalQueueSeconds: (30 * HOUR) / 1000,
+            actions: [{ estimatedSeconds: (30 * HOUR) / 1000, isInfinite: false }],
+            offlineHourCap: 20,
+            ...extra,
+        });
+
+        test('a queue past the cap is idle and marked as stopped by it', () => {
+            expect(queueState(long(25), now, 0, true)).toMatchObject({
+                state: 'idle',
+                offlineCap: true,
+                remainingSeconds: 0,
+            });
+        });
+
+        test('before the cap it is busy until the cap, not the end of the work', () => {
+            const state = queueState(long(18), now, 0, true);
+            expect(state).toMatchObject({ state: 'busy', offlineCap: true });
+            expect(state.remainingSeconds).toBeCloseTo((2 * HOUR) / 1000);
+        });
+
+        test("this device's later look moves the cap", () => {
+            expect(queueState(long(25), now, now - 10 * HOUR, true).state).toBe('busy');
+            const [row] = summarizeCharacters({
+                ids: ['a'],
+                snapshotsById: { a: long(25) },
+                seenById: { a: now - 10 * HOUR },
+                currentId: null,
+                capTrusted: true,
+                now,
+            });
+            expect(row.queue.state).toBe('busy');
+        });
+
+        test('without the field the queue keeps counting the work, unmarked', () => {
+            const state = queueState(long(25, { offlineHourCap: undefined }), now);
+            expect(state.state).toBe('busy');
+            expect(state).not.toHaveProperty('offlineCap');
+        });
+
+        test('without queue snapshot sync the cap is not applied', () => {
+            expect(queueState(long(25), now)).toMatchObject({ state: 'busy' });
+            expect(queueState(long(25), now)).not.toHaveProperty('offlineCap');
+        });
+    });
+
     test('an endless action is not idle just because the finite work ended', () => {
         const snapshot = { timestamp: now - 3 * HOUR, totalQueueSeconds: 0, hasInfiniteAction: true };
         expect(queueState(snapshot, now).state).toBe('endless');
@@ -464,10 +525,10 @@ describe('reading it all back out of storage', () => {
 
         const account = await readAccount(end);
 
-        expect(account.changes.day).toMatchObject({ delta: 24_000, spanMs: 24 * HOUR });
-        expect(account.changes.week).toMatchObject({ delta: 168_000, spanMs: 7 * DAY });
-        expect(account.combined.length).toBeLessThanOrEqual(400);
-        expect(account.trend.length).toBeLessThanOrEqual(400);
+        expect(only(account).changes.day).toMatchObject({ delta: 24_000, spanMs: 24 * HOUR });
+        expect(only(account).changes.week).toMatchObject({ delta: 168_000, spanMs: 7 * DAY });
+        expect(only(account).combined.length).toBeLessThanOrEqual(400);
+        expect(only(account).trend.length).toBeLessThanOrEqual(400);
     });
 
     test('a jump just outside the window is excluded however the chart is thinned', async () => {
@@ -479,7 +540,7 @@ describe('reading it all back out of storage', () => {
         const account = await readAccount(end);
 
         // The jump (at hour 8730) is before the 24h cutoff (hour 8736): no gain inside the window
-        expect(account.changes.day).toMatchObject({ delta: 0, from: 9_000_000 });
+        expect(only(account).changes.day).toMatchObject({ delta: 0, from: 9_000_000 });
     });
 
     test.each([399, 400, 401])('crossing the chart budget (%i points) does not change the recent change', async (n) => {
@@ -488,7 +549,7 @@ describe('reading it all back out of storage', () => {
 
         const account = await readAccount((n - 1) * HOUR);
 
-        expect(account.changes.day).toMatchObject({ delta: 24_000, spanMs: 24 * HOUR });
+        expect(only(account).changes.day).toMatchObject({ delta: 24_000, spanMs: 24 * HOUR });
     });
 
     test('staggered characters use the full combined cutoff total, and a newly added one is not growth', async () => {
@@ -500,8 +561,8 @@ describe('reading it all back out of storage', () => {
 
         const account = await readAccount(end);
 
-        expect(account.changes.day.delta).toBeLessThan(100);
-        expect(account.changes.day.spanMs).toBeLessThan(13 * HOUR);
+        expect(only(account).changes.day.delta).toBeLessThan(100);
+        expect(only(account).changes.day.spanMs).toBeLessThan(13 * HOUR);
     });
 
     test('an empty history has no changes and no trend', async () => {
@@ -509,8 +570,8 @@ describe('reading it all back out of storage', () => {
 
         const account = await readAccount(5 * DAY);
 
-        expect(account.changes).toEqual({ day: null, week: null });
-        expect(account.trend).toEqual([]);
+        expect(only(account).changes).toEqual({ day: null, week: null });
+        expect(only(account).trend).toEqual([]);
     });
 
     test('a snapshot saved before the unknown-action flag is not read as busy then idle', async () => {
@@ -736,7 +797,7 @@ describe('characters hidden by hand', () => {
 
         expect(account.characters.map((row) => row.id).sort()).toEqual(['a', 'char-1']);
         expect(account.hiddenCount).toBe(1);
-        expect(account.combined.every((point) => point.total === 100)).toBe(true);
+        expect(only(account).combined.every((point) => point.total === 100)).toBe(true);
         expect(Object.keys(account.briefings)).toEqual(['a']);
         // Nothing was deleted
         expect(db.stores.networthHistory.networth_b).toBeDefined();
@@ -747,7 +808,7 @@ describe('characters hidden by hand', () => {
         seed();
         const account = await readAccount(now);
         expect(account.hiddenCount).toBe(0);
-        expect(account.combined[account.combined.length - 1].total).toBe(140);
+        expect(only(account).combined[only(account).combined.length - 1].total).toBe(140);
     });
 
     test('a character played since is listed again by itself (its newest reading is later)', async () => {

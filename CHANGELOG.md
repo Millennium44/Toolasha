@@ -26,6 +26,20 @@ The Enter that accepts Chinese, Japanese or Korean input no longer runs /item, /
 
 A profile the game fetched in the background (guild roster, party finder) no longer clears the whisper icon on the profile you have open or draws another player's reminder on it.
 
+### Account totals split by game mode
+
+The Account panel and its overlay tile total net worth separately for Standard and Iron Cow characters instead of adding them together; a character whose mode is not known yet is listed apart until you play it.
+
+### Queue end stops at the offline limit
+
+With automatic sync of everything on, a character you switched away from shows "Offline limit" once its queue runs past the offline hour cap, and the idle alert says so.
+
+### Smaller fixes
+
+- Gold Sources marks a Welcome Back session that had items with no price with "~".
+- The Houses panel's cheapest room skips rooms whose cost has an unpriced material.
+- Guild trial points held at a character switch are saved to the character you left.
+
 ### Audit round 62
 
 - Character select no longer shows a queue end it can't know (past a MooPass expiry, or with no offline time).

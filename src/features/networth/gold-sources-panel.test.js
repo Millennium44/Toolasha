@@ -589,6 +589,21 @@ describe('the covered days line', () => {
     });
 });
 
+describe('a partly priced Welcome Back session', () => {
+    test('the offline row is marked and its hover says an item had no price', () => {
+        const table = buildTotalsTable(attribution({ partialOfflineSessions: 2 }));
+        const row = table.querySelector('.mwi-gold-sources-row-offline');
+        expect(row.textContent).toContain('~');
+        expect(row.title).toContain('2 Welcome Back sessions had an item with no price');
+        expect(table.querySelector('.mwi-gold-sources-row-combat').textContent).not.toContain('~');
+    });
+
+    test('a whole record carries no mark', () => {
+        const row = buildTotalsTable(attribution()).querySelector('.mwi-gold-sources-row-offline');
+        expect(row.textContent).not.toContain('~');
+    });
+});
+
 describe('buildTotalsTable', () => {
     test('shares are taken against the measured change, so they add up to more than nothing', () => {
         const table = buildTotalsTable(attribution());

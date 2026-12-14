@@ -3521,12 +3521,10 @@ class GuildTrials {
      */
     _forgetCharacter(newId = null) {
         // The leaving character's held point samples, saved under their own key while record, guild and id are
-        // still theirs: `_persistRecord` takes all three before anything here clears them
-        try {
-            this._flushPoints();
-        } catch (error) {
-            console.error('[GuildTrials] Saving held point samples before a switch failed:', error);
-        }
+        // still theirs. Written in one transaction opened now rather than through `_persistRecord`, which re-reads
+        // first when the stored copy was never read, and whose identity check after that read then refuses the
+        // write: the switch below has already handed the tab to the arriving character
+        this._flushPointsNow('a switch');
         try {
             closeTrialInputCapture();
             this.record = null;
@@ -3796,6 +3794,17 @@ class GuildTrials {
      * opens its read-merge-write transaction before returning.
      */
     _flushPointsBeforeTeardown() {
+        this._flushPointsNow('page close');
+    }
+
+    /**
+     * The held point samples, written in one read-merge-write transaction opened before this returns, under the
+     * key, record and identity in hand at the call: for a moment after which none of them may be this tab's any
+     * more (the page closing, a character switch). The fold merges what is stored, so a stored copy never read is
+     * not written over.
+     * @param {string} when - For the log line
+     */
+    _flushPointsNow(when) {
         if (!this.pointsPending || !this.record || this._suppressSave) return;
         this._clearPointsHold();
         try {
@@ -3804,7 +3813,7 @@ class GuildTrials {
                 scrub: (record) => this._scrubRecord(record),
             })?.catch?.(() => {});
         } catch (error) {
-            console.error('[GuildTrials] Saving held point samples on page close failed:', error);
+            console.error(`[GuildTrials] Saving held point samples on ${when} failed:`, error);
         }
     }
 

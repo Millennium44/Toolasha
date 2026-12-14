@@ -2157,6 +2157,20 @@ describe('the panel, end to end', () => {
             expect(game.store[key].tiles['skilling::alchemy'].pointSamples).toHaveLength(first + 1);
         });
 
+        test('a switch saves them for the leaving character even when its stored copy was never read', async () => {
+            const first = await heldPass();
+            const key = Object.keys(game.store).find((name) => game.store[name]?.tiles?.['skilling::alchemy']);
+            // A load that failed: the next ordinary save re-reads first, and by then the tab is the arriving one's
+            guildTrials.recordUnread = true;
+            guildTrials._forgetCharacter(4242);
+            await settle();
+            expect(game.store[key].tiles['skilling::alchemy'].pointSamples).toHaveLength(first + 1);
+            // Never filed under anyone else
+            expect(
+                Object.keys(game.store).filter((name) => name !== key && game.store[name]?.tiles?.['skilling::alchemy'])
+            ).toEqual([]);
+        });
+
         test('switching the feature off saves them', async () => {
             const first = await heldPass();
             trialsFeature.cleanup();

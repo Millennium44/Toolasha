@@ -41,7 +41,8 @@ vi.mock('./account-data.js', async () => {
     const actual = await vi.importActual('./account-data.js');
     return {
         ...actual,
-        cachedAccount: () => state.account,
+        // Grouped by mode the way `readAccount` does, from the characters the test left, unless it set its own
+        cachedAccount: () => withGroups(state.account),
         // What a real read would give after the hidden record changed
         refreshAccount: () => {
             if (state.full) {
@@ -50,6 +51,7 @@ vi.mock('./account-data.js', async () => {
                     characters: state.full.characters.filter((c) => !state.hidden.has(c.id)),
                     hiddenCount: state.hidden.size,
                 };
+                delete state.account.modeGroups;
             }
             return Promise.resolve(state.account);
         },
@@ -69,6 +71,20 @@ vi.mock('../../utils/hidden-characters.js', () => ({
 }));
 
 const { accountPanel, registerAccountRow } = await import('./account-panel.js');
+const { groupByMode } = await import('./account-data.js');
+
+/**
+ * The account with its mode groups, built from its characters and series as `readAccount` builds them.
+ * @param {Object|null} account - What the test set up
+ * @returns {Object|null}
+ */
+function withGroups(account) {
+    if (!account || account.modeGroups) return account;
+    const series = account.series || {};
+    const shown = {};
+    for (const character of account.characters) shown[character.id] = series[character.id] || [];
+    return { ...account, modeGroups: groupByMode(account.characters, shown, account.at) };
+}
 const { registeredRows } = await import('../../utils/overlay-rows.js');
 
 const NOW = 1_700_000_000_000;
@@ -93,6 +109,8 @@ function sampleAccount() {
                 points: 5,
                 queue: { state: 'busy', remainingSeconds: 3600, stale: false, ageMs: HOUR },
                 isCurrent: true,
+                mode: 'standard',
+                modeGroup: 'standard',
             },
             {
                 id: 'b',
@@ -104,13 +122,14 @@ function sampleAccount() {
                 points: 3,
                 queue: { state: 'idle', remainingSeconds: 0, stale: false, ageMs: 5 * HOUR },
                 isCurrent: false,
+                mode: 'standard',
+                modeGroup: 'standard',
             },
         ],
-        combined: Array.from({ length: 10 }, (_, i) => ({
-            t: NOW - (9 - i) * HOUR,
-            total: 1_000_000 + i * 25_000,
-            contributors: 2,
-        })),
+        series: {
+            a: Array.from({ length: 10 }, (_, i) => ({ t: NOW - (9 - i) * HOUR, total: 775_000 + i * 25_000 })),
+            b: [{ t: NOW - 10 * HOUR, total: 250_000 }],
+        },
         briefings: {
             b: { characterId: 'b', characterName: 'Alt', at: NOW - 5 * HOUR, facts: { tasksReady: 4 } },
         },
@@ -149,24 +168,28 @@ describe('drawing the account', () => {
         accountPanel.show({ remember: false });
 
         expect(text()).not.toContain('could not be drawn');
-        expect(text()).toContain('Combined networth');
+        expect(text()).toContain('Networth by game mode');
         expect(text()).toContain('Characters');
     });
 
     test('the total is the sum of the last known figures', () => {
         accountPanel.show({ remember: false });
 
-        expect(text()).toContain('Total (2 of 2 characters)');
+        expect(text()).toContain('Standard (2 of 2 characters)');
         expect(text()).toContain('1.25M');
     });
 
     test('a newly recorded character’s balance is not drawn as growth', () => {
         // a flat at 100 for days; b (500) first recorded 12 h ago, so the account steps 100 -> 600
-        state.account.combined = [
-            { t: NOW - 48 * HOUR, total: 100, contributors: 1 },
-            { t: NOW - 12 * HOUR, total: 600, contributors: 2 },
-            { t: NOW, total: 600, contributors: 2 },
-        ];
+        state.account.characters[0].networth = 100;
+        state.account.characters[1].networth = 500;
+        state.account.series = {
+            a: [
+                { t: NOW - 48 * HOUR, total: 100 },
+                { t: NOW, total: 100 },
+            ],
+            b: [{ t: NOW - 12 * HOUR, total: 500 }],
+        };
         accountPanel.show({ remember: false });
 
         expect(text()).not.toContain('+500');
@@ -175,7 +198,8 @@ describe('drawing the account', () => {
     });
 
     test('the change rows show the precomputed full-history figures, not ones recomputed from the chart series', () => {
-        state.account.changes = {
+        state.account = withGroups(state.account);
+        state.account.modeGroups[0].changes = {
             day: { delta: 24_000, percent: 2.4, from: 1_000_000, to: 1_024_000, spanMs: 24 * HOUR },
             week: { delta: 168_000, percent: 16.8, from: 1_000_000, to: 1_168_000, spanMs: 7 * 24 * HOUR },
         };
@@ -202,6 +226,12 @@ describe('drawing the account', () => {
         expect(text()).toContain('Idle');
     });
 
+    test('an alt stopped by the offline hour cap reads as at the offline limit, not idle', () => {
+        state.account.characters[1].queue = { ...state.account.characters[1].queue, offlineCap: true };
+        accountPanel.show({ remember: false });
+        expect(text()).toContain('Offline limit');
+    });
+
     test('a character with no networth history is counted out of the total, not into it', () => {
         state.account.characters.push({
             id: 'c',
@@ -213,12 +243,34 @@ describe('drawing the account', () => {
             points: 0,
             queue: { state: 'unknown', remainingSeconds: null, stale: false, ageMs: null },
             isCurrent: false,
+            mode: 'standard',
+            modeGroup: 'standard',
         });
 
         accountPanel.show({ remember: false });
 
-        expect(text()).toContain('Total (2 of 3 characters)');
+        expect(text()).toContain('Standard (2 of 3 characters)');
         expect(text()).toContain('No queue snapshot');
+    });
+
+    test('Standard and Iron Cow get a total each, and nothing adds them together', () => {
+        Object.assign(state.account.characters[1], { mode: 'ironcow', modeGroup: 'ironcow' });
+        accountPanel.show({ remember: false });
+
+        expect(text()).toContain('Standard (1 of 1 character)');
+        expect(text()).toContain('Iron Cow (1 of 1 character)');
+        expect(text()).not.toContain('1.25M');
+        expect(text()).not.toContain('could not be drawn');
+    });
+
+    test('a character of unknown mode is listed apart and summed into nothing', () => {
+        Object.assign(state.account.characters[1], { mode: null, modeGroup: 'unknown' });
+        accountPanel.show({ remember: false });
+
+        expect(text()).toContain('Standard (1 of 1 character)');
+        expect(text()).toContain('Mode unknown (1 character)');
+        expect(text()).toContain('Play each of these once to record its game mode.');
+        expect(text()).not.toContain('1.25M');
     });
 
     test('the first frame, before any read has landed, is not an error', () => {
@@ -412,8 +464,45 @@ describe('the overlay tile', () => {
         expect(container.title).toContain('Alt');
     });
 
+    test('the tile shows one figure per game mode and counts the unknown ones apart', () => {
+        Object.assign(state.account.characters[1], { mode: 'ironcow', modeGroup: 'ironcow' });
+        state.account.characters.push({
+            ...state.account.characters[1],
+            id: 'c',
+            name: 'Who',
+            mode: null,
+            modeGroup: 'unknown',
+        });
+        registerAccountRow();
+        const row = registeredRows().find((entry) => entry.key === 'accountView');
+
+        const container = document.createElement('div');
+        row.render(container);
+
+        expect(container.textContent).toContain('Std 1.00M');
+        expect(container.textContent).toContain('IC 250.00K');
+        expect(container.textContent).toContain('1?');
+        expect(container.textContent).not.toContain('1.25M');
+        expect(container.title).toContain('Mode unknown, not added: 1 character(s)');
+    });
+
+    test('characters of unknown mode with no networth history leave it blank', () => {
+        for (const character of state.account.characters) {
+            Object.assign(character, { mode: null, modeGroup: 'unknown', networth: null, networthAt: null });
+        }
+        state.account.series = {};
+        registerAccountRow();
+        const row = registeredRows().find((entry) => entry.key === 'accountView');
+
+        const container = document.createElement('div');
+        row.render(container);
+
+        expect(container.textContent).not.toContain('?');
+        expect(container.textContent).not.toContain('idle');
+    });
+
     test('it draws nothing rather than a zero when there is no history', () => {
-        state.account = { at: NOW, currentId: 'a', characters: [], combined: [] };
+        state.account = { at: NOW, currentId: 'a', characters: [] };
         registerAccountRow();
         const row = registeredRows().find((entry) => entry.key === 'accountView');
 
@@ -454,7 +543,8 @@ describe('hiding a character', () => {
 
         expect(state.hidden.has('b')).toBe(true);
         expect(text()).not.toContain('Alt');
-        expect(text()).toContain('Total (1 of 1 characters, 1 hidden)');
+        expect(text()).toContain('Standard (1 of 1 character)');
+        expect(text()).toContain('1 hidden, not counted.');
         expect(text()).toContain('1 hidden · Show');
     });
 

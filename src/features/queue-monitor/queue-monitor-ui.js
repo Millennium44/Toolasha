@@ -16,6 +16,7 @@ import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownershi
 import { readHiddenCharacters, hideCharacter, showAllCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 import queueSnapshot from './queue-snapshot.js';
 import { queueTimeLeft } from './queue-projection.js';
+import { offlineCapTrusted } from './queue-cap-trust.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
 const PANEL_ID = 'toolasha-queue-monitor';
@@ -411,14 +412,22 @@ class QueueMonitorUI {
         // Sort by character name
         snapshots.sort((a, b) => a.characterName.localeCompare(b.characterName));
 
+        const capTrusted = offlineCapTrusted();
         let html = '';
         for (const snap of snapshots) {
             const elapsed = (Date.now() - snap.timestamp) / 1000;
             // How current the reading is: the later of the snapshot and this device's last look at the queue.
             // The time left still counts from the snapshot itself
-            const lastSeen = Math.max(snap.timestamp, queueSnapshot.getSeenAt(snap.characterId));
+            const seenAt = queueSnapshot.getSeenAt(snap.characterId);
+            const lastSeen = Math.max(snap.timestamp, seenAt);
             const ageMs = Math.max(0, Date.now() - lastSeen);
-            const { seconds: remaining, isLowerBound } = queueTimeLeft(snap, elapsed);
+            // A queue that outlasts the offline hour cap counts down to the cap, where the game stops it
+            const {
+                seconds: remaining,
+                isLowerBound,
+                offlineStopSeconds,
+            } = queueTimeLeft(snap, elapsed, seenAt, capTrusted);
+            const stopsAtOfflineCap = offlineStopSeconds !== undefined;
             const isStale = ageMs > STALE_THRESHOLD;
             const isExpanded = this._expandedChars.has(String(snap.characterId));
             const relativeAge = formatRelativeTime(ageMs);
@@ -431,7 +440,7 @@ class QueueMonitorUI {
             } else if (remaining <= 0 && isLowerBound) {
                 dotColor = '#666'; // Grey — counted work with no estimate may still be running
             } else if (remaining <= 0 && !snap.hasInfiniteAction) {
-                dotColor = '#e74c3c'; // Red — likely idle
+                dotColor = '#e74c3c'; // Red — likely idle (or stopped at the offline cap)
             } else if (remaining < 1800 && !snap.hasInfiniteAction && !isLowerBound) {
                 dotColor = '#f39c12'; // Yellow — less than 30 min
             } else {
@@ -447,6 +456,9 @@ class QueueMonitorUI {
                 timeDisplay = '?';
             } else if (snap.hasInfiniteAction && remaining <= 0) {
                 timeDisplay = '∞';
+            } else if (remaining <= 0 && stopsAtOfflineCap) {
+                // Stopped, not finished: work is left that runs once the character is played again
+                timeDisplay = 'Offline limit';
             } else if (remaining <= 0) {
                 timeDisplay = 'Done';
             } else {
@@ -460,7 +472,10 @@ class QueueMonitorUI {
             html += `<div style="display:flex; align-items:center; gap:6px; cursor:pointer;" data-char-id="${snap.characterId}">`;
             html += `<span style="width:8px; height:8px; border-radius:50%; background:${dotColor}; flex-shrink:0;"></span>`;
             html += `<span style="font-weight:600; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${this._escapeHtml(snap.characterName)}</span>`;
-            html += `<span style="color:#aaa; font-size:11px; white-space:nowrap;">${timeDisplay}</span>`;
+            const capTitle = stopsAtOfflineCap
+                ? ` title="Stops at the offline progress limit (${snap.offlineHourCap}h after leaving)"`
+                : '';
+            html += `<span style="color:#aaa; font-size:11px; white-space:nowrap;"${capTitle}>${timeDisplay}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:10px;">${isExpanded ? '▾' : '▸'}</span>`;
             // Hiding is by hand, in two presses, and deletes nothing; the live character is never listed here
             if (String(this._confirmHideId) === String(snap.characterId)) {
@@ -477,8 +492,9 @@ class QueueMonitorUI {
             // Expanded action details
             if (isExpanded && snap.actions.length > 0) {
                 html += `<div style="margin-left:14px; margin-top:4px; font-size:11px; color:#999;">`;
-                // Actions run sequentially — consume elapsed time through the queue in order
-                let remainingElapsed = Math.max(0, elapsed);
+                // Actions run sequentially — consume elapsed time through the queue in order. Offline the game
+                // runs no further than the cap, so the rows behind it keep their time
+                let remainingElapsed = Math.max(0, stopsAtOfflineCap ? Math.min(elapsed, offlineStopSeconds) : elapsed);
                 // Every row ahead is finished (so the next untimed row is the one running), and whether
                 // an untimed row has started: nothing behind it can be dated then
                 let priorDone = true;

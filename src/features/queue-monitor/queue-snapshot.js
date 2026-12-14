@@ -14,6 +14,8 @@ import { resolveLoadoutContext } from '../../utils/action-context.js';
 import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeLegacySnapshot } from './queue-snapshot-legacy.js';
+import { projectedQueueEnd } from './queue-projection.js';
+import { offlineCapTrusted } from './queue-cap-trust.js';
 
 const STORE_NAME = 'queueSnapshots';
 
@@ -58,7 +60,8 @@ export function mergeQueueSnapshots(local, incoming) {
 }
 
 /**
- * The part of a snapshot that says what the queue is, not how far along it is.
+ * The part of a snapshot that says what the queue is, not how far along it is. The offline hour cap is part of
+ * it, so a cap that changed (or a reading an older build wrote without one) is written at once, not an hour on.
  * @param {Object} snapshot
  * @returns {string}
  */
@@ -67,6 +70,7 @@ function shapeOf(snapshot) {
         (snapshot.actions || []).map((a) => [a.actionHrid, a.maxCount, a.hasMaxCount, a.isInfinite]),
         Boolean(snapshot.hasInfiniteAction),
         Boolean(snapshot.hasUnknownAction),
+        snapshot.offlineHourCap ?? null,
     ]);
 }
 
@@ -99,16 +103,17 @@ function restartedSince(held, snapshot) {
 
 /**
  * An empty reading of a queue that ran out before this tab saw it (offline, or between beats) is dated at
- * the held queue's projected end, not now: the briefing's "idle since" reads timestamp + total, and
- * dating it now would reset hours of idle time to the first beat after login.
+ * the held queue's projected end, not now: the briefing's "idle since" reads that end, and dating it now
+ * would reset hours of idle time to the first beat after login. The end is `projectedQueueEnd`'s, the same
+ * one the idle alert keyed its claim on (offline cap included), so the re-dated reading is the same spell.
  * @param {Object} snapshot - The reading just built
  * @param {Object|undefined} held - The last reading for this character
+ * @param {number} [seenAt] - This device's last look at the character's queue
  * @returns {Object} The reading to write
  */
-function emptiedAtProjectedEnd(snapshot, held) {
+function emptiedAtProjectedEnd(snapshot, held, seenAt = 0) {
     if (snapshot.actions.length !== 0 || !held?.actions?.length) return snapshot;
-    if (held.hasInfiniteAction || held.hasUnknownAction) return snapshot;
-    const end = held.timestamp + (Number(held.totalQueueSeconds) || 0) * 1000;
+    const end = projectedQueueEnd(held, seenAt, offlineCapTrusted())?.end;
     if (!(end > held.timestamp) || !(end < snapshot.timestamp)) return snapshot;
     return { ...snapshot, timestamp: end };
 }
@@ -352,6 +357,11 @@ class QueueSnapshot {
             hasInfiniteAction,
             hasUnknownAction,
         };
+        // Offline the game runs the queue only this many hours (`characterInfo.offlineHourCap`), so a switched-away
+        // character's projected end stops there. Left out when the game has not sent it: a reading without the field
+        // projects uncapped, as every older build's does
+        const offlineHourCap = Number(dataManager.getOfflineHourCap?.());
+        if (Number.isFinite(offlineHourCap) && offlineHourCap > 0) snapshot.offlineHourCap = offlineHourCap;
 
         return snapshot;
     }
@@ -542,7 +552,8 @@ class QueueSnapshot {
         if (!built || (onlyIfQueued && built.actions.length === 0)) return;
         const snapshot = emptiedAtProjectedEnd(
             built,
-            this.persisted.get(characterId) || this.snapshots.get(characterId)
+            this.persisted.get(characterId) || this.snapshots.get(characterId),
+            this.getSeenAt(characterId)
         );
         await this._persist(snapshot);
         this._markSeen(characterId, built.timestamp);

@@ -84,6 +84,7 @@ await import('../features/alchemy/decompose-history-tracker.js');
 await import('../features/alchemy/coinify-history-tracker.js');
 await import('../features/alchemy/alchemy-best-items-hidden.js');
 await import('../features/queue-monitor/queue-snapshot.js');
+await import('../features/account/account-modes.js');
 
 const CHAR = 'char-A';
 
@@ -306,6 +307,10 @@ const corpus = [
 
     // utils/zone-tier-memory.js — the tier last run in each combat zone
     { store: 'settings', key: `combatZoneTiers_${CHAR}`, label: 'Zone tiers last run' },
+
+    // account/account-modes.js — each character's game mode, folded per id; the names map beside it is not claimed
+    { store: 'settings', key: 'accountCharacterModes', label: 'Account character modes' },
+    { store: 'settings', key: 'accountCharacterNames', label: null },
 
     // tasks/task-completion-tracker.js — chunked, weekly buckets
     { store: 'rerollSpending', key: `taskCompletionRec_${CHAR}_2026-W03`, label: 'TaskCompletionTracker records' },

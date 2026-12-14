@@ -30,6 +30,7 @@ import config from '../../core/config.js';
 import notificationService from '../notifications/notification-service.js';
 import { newlyIdleCharacters } from '../notifications/notification-predicates.js';
 import queueSnapshot from './queue-snapshot.js';
+import { offlineCapTrusted } from './queue-cap-trust.js';
 import { claimAlertWithToken, releaseAlert } from '../../utils/alert-claims.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
@@ -42,6 +43,15 @@ const CHECK_INTERVAL_MS = 60 * 1000;
  * still claims after the wait.
  */
 export const HIDDEN_CLAIM_DELAY_MS = 4 * 1000;
+
+/**
+ * This device's last look at a character's queue, which dates when it went offline for the offline cap
+ * @param {string} characterId
+ * @returns {number} Epoch ms, 0 when never
+ */
+function seenAtOf(characterId) {
+    return queueSnapshot.getSeenAt?.(characterId) || 0;
+}
 
 /** @returns {boolean} True when this tab's document is in the background */
 function isTabHidden() {
@@ -88,7 +98,13 @@ class QueueAlerts {
         if (!config.getSetting('notifications_otherCharacterIdle')) return [];
 
         try {
-            const idle = newlyIdleCharacters(queueSnapshot.getOtherCharacterSnapshots(), Date.now(), this.announced);
+            const idle = newlyIdleCharacters(
+                queueSnapshot.getOtherCharacterSnapshots(),
+                Date.now(),
+                this.announced,
+                seenAtOf,
+                offlineCapTrusted()
+            );
             const mine = idle.filter((c) => this.claiming.get(c.characterId) !== c.idleSince);
             // Held while the claim is pending so an overlapping pass cannot claim the same spell twice.
             // `announced` is set only once the claim resolves, so a pass that dies keeps the alert due.
@@ -129,10 +145,11 @@ class QueueAlerts {
                 return null;
             }
 
-            const result = notificationService.notify(
-                `character-idle:${characterId}`,
-                `${character.characterName} has probably run out of queued actions.`
-            );
+            // A queue the offline hour cap cut short still has work in it: the character stopped, it did not finish
+            const message = character.offlineCap
+                ? `${character.characterName} has probably reached its offline progress limit.`
+                : `${character.characterName} has probably run out of queued actions.`;
+            const result = notificationService.notify(`character-idle:${characterId}`, message);
             if (result?.fired !== true) {
                 // Reached no channel (no toast host yet, permission refused): give the claim back and leave the
                 // spell unannounced, so the next pass retries it rather than losing it for good
@@ -152,7 +169,13 @@ class QueueAlerts {
     /** Is this spell still unannounced, with the setting on and the same idle spell still due? */
     _stillDue(characterId, idleSince) {
         if (!config.getSetting('notifications_otherCharacterIdle')) return false;
-        const due = newlyIdleCharacters(queueSnapshot.getOtherCharacterSnapshots(), Date.now(), this.announced);
+        const due = newlyIdleCharacters(
+            queueSnapshot.getOtherCharacterSnapshots(),
+            Date.now(),
+            this.announced,
+            seenAtOf,
+            offlineCapTrusted()
+        );
         return due.some((c) => c.characterId === characterId && c.idleSince === idleSince);
     }
 

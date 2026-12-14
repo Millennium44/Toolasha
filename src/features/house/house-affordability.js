@@ -116,6 +116,16 @@ export function unpricedMaterials(materials, side) {
 }
 
 /**
+ * The cheapest room to buy next among rooms whose whole cost is priced.
+ *
+ * @param {Array<Object>} rooms - From `roomUpgrades`, sorted cheapest first
+ * @returns {Object|null} The room, or null when none qualifies (every cost has an unpriced material)
+ */
+export function cheapestPricedRoom(rooms) {
+    return (rooms || []).find((room) => !room.maxed && room.cost > 0 && !room.unpriced) || null;
+}
+
+/**
  * Rooms the player has said they are not saving for.
  *
  * Held in memory and mirrored to storage, because the affordability count is
@@ -353,9 +363,10 @@ export function affordableUpgrades(houseRooms, coins) {
 
         total++;
         // A room with only some of its materials priced has a figure that is a part of the bill: it stays in the
-        // count, but is not claimed as affordable on a part
-        if (cost <= coins && !unpricedNextLevelMaterials(houseRoomHrid, level)) affordable++;
-        if (!cheapest || cost < cheapest.cost) {
+        // count, but is not claimed as affordable on a part, and cannot win "cheapest" (short by that material)
+        const unpriced = unpricedNextLevelMaterials(houseRoomHrid, level);
+        if (cost <= coins && !unpriced) affordable++;
+        if (!unpriced && (!cheapest || cost < cheapest.cost)) {
             const name = roomDetails[houseRoomHrid]?.name || houseRoomHrid.replace('/house_rooms/', '');
             cheapest = { name, cost };
         }
@@ -632,10 +643,15 @@ class HousesPanel {
         const counted = rooms.filter((room) => isRoomTracked(room.hrid));
         const buyable = counted.filter((room) => room.affordable).length;
         const cheapest = counted.find((room) => !room.maxed && room.cost > 0);
+        // The headline names a room only when its whole cost is priced; with none, it says nothing
+        const cheapestPriced = cheapestPricedRoom(counted);
 
-        this.titleEl.textContent = cheapest
-            ? `Houses — ${buyable} affordable · cheapest ${cheapest.name} ${formatLargeNumber(Math.round(cheapest.cost))}`
-            : 'Houses';
+        // A room exists but none is fully priced: the count stands, the cheapest clause is left off
+        this.titleEl.textContent = cheapestPriced
+            ? `Houses — ${buyable} affordable · cheapest ${cheapestPriced.name} ${formatLargeNumber(Math.round(cheapestPriced.cost))}`
+            : cheapest
+              ? `Houses — ${buyable} affordable`
+              : 'Houses';
 
         this.gridEl.replaceChildren();
         for (const room of rooms) this.gridEl.appendChild(this._tile(room));
