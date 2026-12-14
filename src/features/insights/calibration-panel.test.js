@@ -66,6 +66,7 @@ vi.mock('../alchemy/coinify-history-tracker.js', () => ({
 store.rows = [];
 
 const { calibrationPanel, registerCalibrationRow, forgetAlchemySessions } = await import('./calibration-panel.js');
+const { ROW_COLORS } = await import('../../utils/overlay-format.js');
 
 const HOUR = 3600_000;
 const now = Date.parse('2026-08-04T12:00:00Z');
@@ -554,6 +555,43 @@ describe('the overlay tile', () => {
         expect(container.textContent).toContain('Milking');
         expect(container.textContent).toContain('-50.0%');
         expect(container.title).toContain('This gap has held');
+    });
+
+    test('with nothing flagged, leads with a skill that has enough runs, not a one-run outlier', () => {
+        registerCalibrationRow();
+        store.records = [
+            // One run, wildly off: the largest median, and nothing behind it
+            pair('cooking', 1_000_000, 200_000, 1),
+            // Six runs, a modest gap: below the flag, but a measurement
+            ...Array.from({ length: 6 }, (_, i) => pair('milking', 1_000_000, 900_000, i + 2)),
+        ];
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+        expect(container.textContent).toContain('Milking');
+        expect(container.textContent).not.toContain('Cooking');
+    });
+
+    test('a figure on too few runs is drawn dim, never as a gap, on the tile and its card', () => {
+        // The color a style ends up holding, normalized the way the DOM normalizes it
+        const asStyled = (color) => {
+            const probe = document.createElement('span');
+            probe.style.color = color;
+            return probe.style.color;
+        };
+        const figureColor = (root) =>
+            [...root.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent.trim() === '-75.0%')
+                ?.style.color;
+
+        registerCalibrationRow();
+        store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+        expect(container.textContent).toContain('Cooking');
+        expect(figureColor(container)).toBe(asStyled(ROW_COLORS.dim));
+
+        calibrationPanel.show({ remember: false });
+        expect(figureColor(calibrationPanel.panel)).toBe(asStyled(ROW_COLORS.dim));
+        expect(text()).not.toContain('could not be drawn');
     });
 
     test('draws nothing rather than zeroes when there is no history', () => {

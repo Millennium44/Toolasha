@@ -48,7 +48,19 @@ import {
     mixesAskEraPairs,
     OLDER_COHORT,
     DEFAULT_GAP_PERCENT,
+    DEFAULT_MIN_SAMPLES,
 } from './calibration-math.js';
+
+/**
+ * A median's color, dimmed while too few runs back it to call a gap: the per-action and per-version
+ * folds withhold such a figure outright, and a group figure on few runs must not read as a finding either.
+ * @param {{text: string, color: string}} gap - From `signedPercent`
+ * @param {number} rated - Runs behind the median
+ * @returns {string}
+ */
+function gapColor(gap, rated) {
+    return rated >= DEFAULT_MIN_SAMPLES ? gap.color : ROW_COLORS.dim;
+}
 
 /**
  * Which skill groups are showing their per-action breakdown.
@@ -608,8 +620,11 @@ function drawGroup(body, group, all) {
         panelLine(
             `Deviation (median of ${group.rated})`,
             gap ? gap.text : '—',
-            gap ? gap.color : ROW_COLORS.dim,
-            'Negative means the run paid less than the calculator predicted.'
+            gap ? gapColor(gap, group.rated) : ROW_COLORS.dim,
+            'Negative means the run paid less than the calculator predicted.' +
+                (group.rated < DEFAULT_MIN_SAMPLES
+                    ? ` Fewer than ${DEFAULT_MIN_SAMPLES} runs is too few to call a gap.`
+                    : '')
         )
     );
 
@@ -928,7 +943,7 @@ export const calibrationPanel = createPanel({
                 panelLine(
                     'Deviation',
                     overallGap ? overallGap.text : '—',
-                    overallGap ? overallGap.color : ROW_COLORS.dim
+                    overallGap ? gapColor(overallGap, summary.overall.rated) : ROW_COLORS.dim
                 )
             );
 
@@ -969,13 +984,18 @@ export function registerCalibrationRow() {
             if (!all?.length) return blank(container);
 
             const summary = summarizeCalibration(all);
-            const worst = summary.flagged[0] || summary.groups[0];
+            // Groups are sorted by the size of their median, and the largest is most often the one with a
+            // single run behind it: with nothing flagged, a skill with enough runs to speak leads
+            const speaking = summary.groups.find(
+                (group) => group.rated >= DEFAULT_MIN_SAMPLES && group.medianDeviation !== null
+            );
+            const worst = summary.flagged[0] || speaking || summary.groups[0];
             if (!worst || worst.medianDeviation === null) return blank(container);
 
             const gap = signedPercent(worst.medianDeviation, DEFAULT_GAP_PERCENT);
             row(container, [
                 { text: titleCase(worst.actionType), color: ROW_COLORS.dim, ellipsis: true },
-                { text: gap.text, color: gap.color, bold: worst.flagged },
+                { text: gap.text, color: gapColor(gap, worst.rated), bold: worst.flagged },
                 { text: `${worst.rated} runs`, color: ROW_COLORS.dim, push: true },
             ]);
             container.title =
