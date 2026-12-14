@@ -178,3 +178,46 @@ describe('Storage.update over a queued write a flush has already landed', () => 
         expect(disk.get('count')).toBe(60);
     });
 });
+
+describe('Storage.update over a queued fold that deletes the key', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._closingForTeardown = false;
+    });
+
+    afterEach(() => {
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    test('a mutate that declines still lands the queued delete', async () => {
+        const { db, disk } = createSerialDb({ chunk: [1, 2, 3] });
+        storage.db = db;
+
+        storage.set('chunk', null, 'settings', false, { fold: () => storage.FOLD_DELETE });
+        const mutate = vi.fn(() => undefined);
+        const result = await storage.update('chunk', mutate, 'settings');
+        await settle();
+
+        expect(mutate).toHaveBeenCalledWith(undefined, false);
+        expect(result).toEqual({ written: true, value: undefined });
+        expect(disk.has('chunk')).toBe(false);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('a mutate that answers a value writes it over the queued delete', async () => {
+        const { db, disk } = createSerialDb({ chunk: [1, 2, 3] });
+        storage.db = db;
+
+        storage.set('chunk', null, 'settings', false, { fold: () => storage.FOLD_DELETE });
+        await storage.update('chunk', (current) => [...(current || []), 9], 'settings');
+        await settle();
+
+        expect(disk.get('chunk')).toEqual([9]);
+    });
+});

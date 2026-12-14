@@ -2101,7 +2101,8 @@ class Storage {
                         : carried?.value;
                     const held = folded === FOLD_DELETE ? undefined : folded;
                     try {
-                        const found = carried ? true : read.result !== undefined;
+                        // A carried write whose fold deletes the key leaves nothing stored
+                        const found = carried ? folded !== FOLD_DELETE : read.result !== undefined;
                         next = mutate(carried ? held : read.result, found);
                     } catch (error) {
                         console.error(`[Storage] Update of key ${key} failed while computing its value:`, error);
@@ -2113,19 +2114,21 @@ class Storage {
                         settle(null, null);
                         return;
                     }
-                    // Declining to change a value that was only queued still owes the queue its write.
-                    if (next === undefined && carried) next = held;
+                    // Declining to change a value that was only queued still owes the queue its write,
+                    // a delete included: its fold answered FOLD_DELETE, which `held` reads as nothing.
+                    if (next === undefined && carried) next = folded;
                     if (next === undefined) {
                         unchanged = { written: false, value: read.result };
                         return;
                     }
-                    this._noteLargeWrite(key, storeName, next);
-                    const write = store.put(next, key);
+                    const removal = next === FOLD_DELETE;
+                    if (!removal) this._noteLargeWrite(key, storeName, next);
+                    const write = removal ? store.delete(key) : store.put(next, key);
                     // Not settled here: a request that succeeds can still be lost
                     // to a transaction that aborts or fails at commit, and a caller
                     // that took this for written would drop its dirty state.
                     write.onsuccess = () => {
-                        written = next;
+                        written = removal ? undefined : next;
                     };
                     write.onerror = () => {
                         console.error(`[Storage] Failed to update key ${key}:`, write.error);
