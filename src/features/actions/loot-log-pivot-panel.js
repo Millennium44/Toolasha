@@ -98,6 +98,8 @@ const expanded = new Set();
 let currentEntries = [];
 let historicalEntries = [];
 let historyLoaded = false;
+/** Bumped by every reset, so a history read that started before one can tell it is no longer wanted */
+let historyGeneration = 0;
 
 /** See `aggregatedViews` — the memo of the last aggregation, keyed on its inputs */
 let aggregateCache = { current: null, historical: null, split: null, rows: null };
@@ -119,6 +121,7 @@ export function resetPivotState() {
     currentEntries = [];
     historicalEntries = [];
     historyLoaded = false;
+    historyGeneration += 1;
     // A character switch must not leave the departing character's sums behind a
     // pair of array identities the arriving character could coincidentally match
     aggregateCache = { current: null, historical: null, split: null, rows: null };
@@ -134,8 +137,13 @@ export function resetPivotState() {
  * @returns {Promise<void>}
  */
 async function refreshHistory() {
+    // Whose history, and which life of the panel, this read is for: a character switch or a cleanup landing in the
+    // storage round trip must not have the departing character's entries stored as the arriving one's
+    const generation = historyGeneration;
+    const characterId = dataManager.getCurrentCharacterId?.() ?? null;
     try {
-        const loaded = await lootLogHistory._load();
+        const loaded = await lootLogHistory._load(characterId ?? undefined);
+        if (generation !== historyGeneration || (dataManager.getCurrentCharacterId?.() ?? null) !== characterId) return;
         // The first read always redraws, even when it came back empty: the body
         // on screen is the "reading…" note, and leaving it there reads as the
         // panel having hung rather than as an empty history
@@ -145,7 +153,7 @@ async function refreshHistory() {
         if (changed) lootLogPivotPanel.render();
     } catch (error) {
         console.error('[LootLogPivot] Reading stored history failed:', error);
-        historyLoaded = true;
+        if (generation === historyGeneration) historyLoaded = true;
     }
 }
 
@@ -390,7 +398,8 @@ function xpCell(view) {
         line.appendChild(icon);
 
         const rate = document.createElement('span');
-        rate.textContent = `${formatLargeNumber(xp.perHour, 1)}/hr`;
+        // No elapsed time is no rate, not a rate of 0: a row whose entries have no duration yet still has its total
+        rate.textContent = view.hours > 0 ? `${formatLargeNumber(xp.perHour, 1)}/hr` : '—/hr';
         rate.style.color = ROW_COLORS.accent;
 
         const total = document.createElement('span');
@@ -418,7 +427,7 @@ function xpCell(view) {
         label.style.color = ROW_COLORS.dim;
 
         const rate = document.createElement('span');
-        rate.textContent = `${formatLargeNumber(view.totalXpPerHour, 1)}/hr`;
+        rate.textContent = view.hours > 0 ? `${formatLargeNumber(view.totalXpPerHour, 1)}/hr` : '—/hr';
         Object.assign(rate.style, { color: ROW_COLORS.accent, fontWeight: 'bold' });
 
         line.append(label, rate);

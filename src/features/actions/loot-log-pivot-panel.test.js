@@ -25,6 +25,9 @@ const world = vi.hoisted(() => ({
     // What the loot log says about the value it priced: a chest valued on real-priced contents, a guessed token
     minimum: false,
     guess: false,
+    // Whose log the mocked game says is open, and a gate that holds the storage read until a test lets it go
+    charId: 'char-1',
+    loadGate: null,
 }));
 
 /** How many times the panel summed the history, so the memo can be pinned */
@@ -45,7 +48,7 @@ const bus = vi.hoisted(() => ({ handlers: {} }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getCurrentCharacterId: () => 'char-1',
+        getCurrentCharacterId: () => world.charId,
         getInitClientData: () => ({ skillDetailMap: world.skills }),
         on: (event, handler) => {
             (bus.handlers[event] ||= []).push(handler);
@@ -110,7 +113,13 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 
 vi.mock('./loot-log-history.js', () => ({
-    default: { _load: async () => world.history },
+    default: {
+        _load: async () => {
+            const read = world.history;
+            if (world.loadGate) await world.loadGate;
+            return read;
+        },
+    },
 }));
 
 // The real one drags in the enhancement calculators and the market; what the
@@ -211,6 +220,8 @@ beforeEach(() => {
     world.askPerDrop = 2;
     world.minimum = false;
     world.guess = false;
+    world.charId = 'char-1';
+    world.loadGate = null;
     analytics.aggregateCalls = 0;
     socket.handlers = {};
     observers.registered = [];
@@ -295,6 +306,16 @@ describe('drawing the pivot', () => {
         expect(text()).not.toContain('could not be drawn');
         expect(text()).not.toContain('Infinity');
         expect(text()).not.toContain('NaN');
+    });
+
+    test('a run with no elapsed time shows no XP rate rather than a rate of 0', async () => {
+        world.history = [entry({ totalActiveMillis: 0, startTime: null, endTime: null, characterActionId: 9 })];
+        await open();
+
+        expect(text()).toContain('—/hr');
+        expect(text()).not.toMatch(/(^|[^\d.])0\/hr/);
+        // The total is still known
+        expect(text()).toContain('(3.0K)');
     });
 
     test('the live session merges over the stored copy of the same action', async () => {
@@ -535,6 +556,28 @@ describe('the button and the feature lifecycle', () => {
         await open();
 
         expect(text()).toContain('Nothing recorded yet');
+        expect(text()).not.toContain('could not be drawn');
+    });
+});
+
+describe('a history read that a character switch overtakes', () => {
+    test('the departing character’s stored entries are not shown to the arriving one', async () => {
+        let release;
+        world.loadGate = new Promise((resolve) => (release = resolve));
+        world.history = [entry({ characterActionId: 70 })];
+        lootLogPivotPanel.show({ remember: false });
+        await Promise.resolve();
+
+        // The switch lands while the read is still in flight
+        world.charId = 'char-2';
+        resetPivotState();
+        world.history = [];
+        release();
+        world.loadGate = null;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await open();
+
+        expect(bodyRows()).toHaveLength(0);
         expect(text()).not.toContain('could not be drawn');
     });
 });
