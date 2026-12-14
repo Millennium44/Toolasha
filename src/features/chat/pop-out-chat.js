@@ -12,7 +12,15 @@ import { isTwelveHourClock } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { initVisualViewportTracking } from '../../utils/visual-viewport.js';
 import { chatBlockList } from './chat-block-list.js';
-import { ANNOUNCE_RE, KICK_RE, PARTY_RE, UPGRADE_RE, VALID_NAME_RE, getProfileLinkNames } from './chat-profile-link.js';
+import {
+    ANNOUNCE_RE,
+    KICK_RE,
+    PARTY_RE,
+    SIGNUP_RE,
+    UPGRADE_RE,
+    VALID_NAME_RE,
+    getProfileLinkNames,
+} from './chat-profile-link.js';
 import { resolveLink, resolveSystemMessage } from './chat-wire-line.js';
 
 const RELAY_CHANNEL = 'mwi-chat-relay';
@@ -865,6 +873,7 @@ class PopOutChat {
   const ANNOUNCE_RE = ${ANNOUNCE_RE};
   const KICK_RE = ${KICK_RE};
   const UPGRADE_RE = ${UPGRADE_RE};
+  const SIGNUP_RE = ${SIGNUP_RE};
   const PARTY_RE = ${PARTY_RE};
   const VALID_NAME_RE = ${VALID_NAME_RE};
   const getProfileLinkNames = ${getProfileLinkNames.toString()};

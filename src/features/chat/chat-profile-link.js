@@ -62,6 +62,11 @@ export const KICK_RE = /^\s*(?:\[[^\]]*\]\s*)?([A-Za-z0-9_]+) has been kicked by
 // from linking the word "Guild".
 export const UPGRADE_RE =
     /^\s*(?:\[[^\]]*\]\s*)?(?!Guild has\b)([A-Za-z0-9_]+) has upgraded Guild .+? to level \d+!?\s*$/;
+// Guild trial signup removal: "miku removed Hasik's signup for Foraging." — two names, the
+// remover and the removed member. Anchored on the whole line so ordinary chat that says
+// "removed" never lights up.
+export const SIGNUP_RE =
+    /^\s*(?:\[[^\]]*\]\s*)*([A-Za-z0-9_]+) removed ([A-Za-z0-9_]+)'s signup for [A-Za-z][A-Za-z ]*\.\s*$/;
 // MWI player names are a single alphanumeric/underscore token — reject anything else
 // (spaces, punctuation, etc.) so a malformed name can't produce a broken /profile command.
 export const VALID_NAME_RE = VALID_PLAYER_NAME_RE;
@@ -82,6 +87,13 @@ export function getProfileLinkNames(text) {
         return [
             { name: kick[1], afterPrefixes: [' has '] },
             { name: kick[2], beforeSuffix: 'kicked by ' },
+        ];
+    }
+    const signup = text.match(SIGNUP_RE);
+    if (signup) {
+        return [
+            { name: signup[1], afterPrefixes: [' removed '] },
+            { name: signup[2], beforeSuffix: 'removed ', afterPrefixes: ["'s signup"] },
         ];
     }
     const upgrade = text.match(UPGRADE_RE);
