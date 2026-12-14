@@ -1,0 +1,501 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * The shrine plan walker: the step list it builds from the planner's plan, and one press of "Next step" against a
+ * stand-in of the game's guild exchange window (its React tree shaped the way the game's renderExchangeModal is:
+ * the guild panel component holding exchangeItemSelected / exchangeItemsInputChanged / confirmExchangeClicked, an
+ * input whose onChange is the second and a game Button whose onClick is the third).
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({
+    inventory: [],
+    charId: 'char1',
+    listeners: {},
+    clientData: null,
+}));
+
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getInventory: () => game.inventory,
+        getCurrentCharacterId: () => game.charId,
+        getInitClientData: () => game.clientData,
+        on: (event, handler) => {
+            (game.listeners[event] ||= []).push(handler);
+        },
+        off: (event, handler) => {
+            game.listeners[event] = (game.listeners[event] || []).filter((fn) => fn !== handler);
+        },
+    },
+}));
+const shopping = vi.hoisted(() => ({ calls: [] }));
+vi.mock('../../utils/shopping-list.js', () => ({
+    openShoppingList: (items, options) => shopping.calls.push({ items, options }),
+    clearShoppingList: () => {},
+}));
+
+const { buildWalkSteps, contextBlock, heldAtLevelZero, ShrineWalker, findExchangeControls, exchangeStackFor } =
+    await import('./guild-shrine-walk.js');
+
+const BLUE = '/items/blue_guild_credit';
+const PURPLE = '/items/purple_guild_credit';
+const GOLD = '/items/gold_guild_credit';
+const TOKEN = '/items/guild_token';
+const CHEESE = '/items/cheese';
+const MILK = '/items/milk';
+
+const ITEMS = {
+    [BLUE]: { name: 'Blue Guild Credit' },
+    [PURPLE]: { name: 'Purple Guild Credit' },
+    [GOLD]: { name: 'Gold Guild Credit' },
+    [CHEESE]: { name: 'Cheese' },
+    [MILK]: { name: 'Milk' },
+    [TOKEN]: { name: 'Guild Token', guildCreditConversions: [{ creditItemHrid: BLUE, itemCount: 1, creditCount: 10 }] },
+};
+
+// One item (Cheese) is the cheapest route to two credits; Milk has no ask
+const TOP = {
+    [BLUE]: [{ hrid: CHEESE, name: 'Cheese', itemCount: 10, creditCount: 1, askPrice: 5 }],
+    [PURPLE]: [{ hrid: CHEESE, name: 'Cheese', itemCount: 20, creditCount: 1, askPrice: 5 }],
+    [GOLD]: [{ hrid: MILK, name: 'Milk', itemCount: 5, creditCount: 1, askPrice: null, bidPrice: 3 }],
+};
+
+function stack(itemHrid, count, enhancementLevel = 0) {
+    return { itemHrid, count, enhancementLevel, itemLocationHrid: '/item_locations/inventory' };
+}
+
+/** A plan in the shapes creditShortfallMaterials / creditConversionPlan / tokenConversionPlan return */
+function plan(overrides = {}) {
+    return {
+        missingMats: [{ itemHrid: CHEESE, name: 'Cheese', count: 150 }],
+        steps: [
+            {
+                creditItemHrid: BLUE,
+                creditName: 'Blue Guild Credit',
+                itemHrid: CHEESE,
+                itemName: 'Cheese',
+                itemCount: 200,
+                creditCount: 20,
+                owed: 20,
+            },
+            {
+                creditItemHrid: PURPLE,
+                creditName: 'Purple Guild Credit',
+                itemHrid: CHEESE,
+                itemName: 'Cheese',
+                itemCount: 100,
+                creditCount: 5,
+                owed: 5,
+            },
+        ],
+        tokenSteps: [],
+        topConversions: TOP,
+        shoppingOwed: { [BLUE]: 20, [PURPLE]: 5 },
+        levelTokens: 0,
+        tokenHrid: TOKEN,
+        itemDetailMap: ITEMS,
+        ...overrides,
+    };
+}
+
+describe('buildWalkSteps', () => {
+    test('buys come first, then exchanges, and a stack shared by two exchanges is not counted twice', () => {
+        // 250 Cheese held (+0), plus a +3 stack that must not count
+        const steps = buildWalkSteps(plan(), [stack(CHEESE, 250), stack(CHEESE, 1000, 3)]);
+        expect(steps.map((s) => s.id)).toEqual([
+            `buy:${CHEESE}`,
+            `exchange:${BLUE}:${CHEESE}`,
+            `exchange:${PURPLE}:${CHEESE}`,
+        ]);
+        const [buy, blue, purple] = steps;
+        expect(buy).toMatchObject({ count: 150, blocked: null });
+        expect(blue).toMatchObject({ batches: 20, pressBatches: 20, blocked: null });
+        // 50 left after Blue's 200: two whole Purple exchanges of 20
+        expect(purple).toMatchObject({ batches: 5, pressBatches: 2, blocked: null });
+    });
+
+    test('a material already partly held: the exchange presses what is held, the rest waits on the buy', () => {
+        const steps = buildWalkSteps(plan(), [stack(CHEESE, 150)]);
+        const blue = steps.find((s) => s.creditHrid === BLUE);
+        const purple = steps.find((s) => s.creditHrid === PURPLE);
+        expect(blue).toMatchObject({ pressBatches: 15, blocked: null });
+        expect(purple.pressBatches).toBe(0);
+        expect(purple.blocked.code).toBe('short');
+        expect(purple.blocked.text).toContain('buy them first');
+    });
+
+    test('an unpriced material is blocked, and an owed credit nothing converts into is listed as unpriced', () => {
+        const steps = buildWalkSteps(
+            plan({
+                missingMats: [{ itemHrid: MILK, name: 'Milk', count: 50 }],
+                steps: [],
+                shoppingOwed: { [GOLD]: 10, '/items/red_guild_credit': 3 },
+                itemDetailMap: { ...ITEMS, '/items/red_guild_credit': { name: 'Red Guild Credit' } },
+            }),
+            []
+        );
+        expect(steps[0]).toMatchObject({ kind: 'buy', itemHrid: MILK });
+        expect(steps[0].blocked.code).toBe('unpriced');
+        const red = steps.find((s) => s.kind === 'unpriced');
+        expect(red).toMatchObject({ creditHrid: '/items/red_guild_credit', owed: 3 });
+        expect(red.blocked.text).toContain('Red');
+    });
+
+    test('token exchanges spend only the tokens the levels do not need', () => {
+        const tokenSteps = [
+            { creditItemHrid: BLUE, creditName: 'Blue Guild Credit', tokens: 3, credits: 30, owed: 25 },
+        ];
+        const spare = buildWalkSteps(plan({ missingMats: [], steps: [], tokenSteps, levelTokens: 80 }), [
+            stack(TOKEN, 82),
+        ]);
+        expect(spare[0]).toMatchObject({ kind: 'exchange', viaTokens: true, batches: 3, pressBatches: 2 });
+
+        const none = buildWalkSteps(plan({ missingMats: [], steps: [], tokenSteps, levelTokens: 100 }), [
+            stack(TOKEN, 100),
+        ]);
+        expect(none[0].pressBatches).toBe(0);
+        expect(none[0].blocked.code).toBe('short');
+    });
+
+    test('only enhanced copies held: the exchange says to give those by hand', () => {
+        const steps = buildWalkSteps(plan({ missingMats: [] }), [stack(CHEESE, 1000, 3)]);
+        const blue = steps.find((s) => s.creditHrid === BLUE);
+        expect(blue.pressBatches).toBe(0);
+        expect(blue.blocked.text).toContain('1,000 enhanced ones are held: exchange those by hand');
+    });
+
+    test('a token-path color with no exchange to make is listed, not dropped', () => {
+        const steps = buildWalkSteps(
+            plan({ missingMats: [], steps: [], shoppingOwed: {}, tokenSteps: [], tokenOwed: { [GOLD]: 4 } }),
+            []
+        );
+        expect(steps).toHaveLength(1);
+        expect(steps[0]).toMatchObject({ kind: 'unpriced', creditHrid: GOLD, owed: 4 });
+        expect(steps[0].blocked.code).toBe('norate');
+    });
+
+    test('nothing missing and nothing to convert is an empty walk', () => {
+        expect(buildWalkSteps(plan({ missingMats: [], steps: [], shoppingOwed: {} }), [])).toEqual([]);
+        expect(buildWalkSteps(null, [])).toEqual([]);
+    });
+
+    test('held counts leave enhanced copies and other locations out', () => {
+        const inv = [stack(CHEESE, 5), stack(CHEESE, 7, 2), { itemHrid: CHEESE, count: 9, itemLocationHrid: '/x' }];
+        expect(heldAtLevelZero(inv, CHEESE)).toBe(5);
+    });
+});
+
+describe('contextBlock', () => {
+    const step = { kind: 'exchange', creditHrid: BLUE, creditName: 'Blue Guild Credit' };
+    test('says which window to open', () => {
+        expect(contextBlock(step, { open: false }, ITEMS).text).toContain('open the guild credit exchange (Blue)');
+        expect(contextBlock(step, { open: true, creditHrid: PURPLE }, ITEMS).text).toBe(
+            'open the Blue exchange; this one is Purple'
+        );
+        expect(contextBlock(step, { open: true, creditHrid: BLUE }, ITEMS)).toBeNull();
+        expect(contextBlock({ kind: 'buy' }, { open: false }, ITEMS)).toBeNull();
+    });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The game's exchange window, as far as the walker reaches into it
+
+function link(parent, children) {
+    parent.child = children[0] || null;
+    children.forEach((c, i) => {
+        c.return = parent;
+        c.sibling = children[i + 1] || null;
+    });
+    return parent;
+}
+const fiber = (stateNode, memoizedProps = {}) => ({
+    stateNode,
+    memoizedProps,
+    child: null,
+    sibling: null,
+    return: null,
+});
+
+/**
+ * Build an exchange window for `creditHrid` holding the character's `characterItemMap`.
+ * @returns {Object} The window: {modal, instance, button, input, confirms, onExchange}
+ */
+function openWindow(creditHrid, characterItemMap) {
+    document.body.innerHTML = '';
+    const root = document.createElement('div');
+    root.id = 'root';
+    document.body.appendChild(root);
+
+    const modal = document.createElement('div');
+    modal.className = 'GuildPanel_exchangeModalContent__x';
+    const header = document.createElement('div');
+    header.className = 'GuildPanel_header__x';
+    header.textContent = ITEMS[creditHrid].name;
+    modal.appendChild(header);
+    const input = document.createElement('input');
+    modal.appendChild(input);
+    const button = document.createElement('button');
+    button.textContent = 'Exchange';
+    modal.appendChild(button);
+    document.body.appendChild(modal);
+
+    const win = { modal, input, button, confirms: [], selects: [], onExchange: null, onSelect: null };
+    const conversionOf = (itemHrid) => {
+        if (itemHrid === TOKEN) return ITEMS[TOKEN].guildCreditConversions.find((c) => c.creditItemHrid === creditHrid);
+        return TOP[creditHrid]?.find((o) => o.hrid === itemHrid) ? TOP[creditHrid][0] : null;
+    };
+    const instance = {
+        props: { characterItemMap },
+        state: {
+            exchangeCreditTypeHrid: creditHrid,
+            exchangeItemHash: null,
+            exchangeBatchCount: 1,
+            exchangeEditingField: null,
+            exchangeDraft: '',
+        },
+        sync() {
+            const item = characterItemMap.get(instance.state.exchangeItemHash);
+            const conv = item ? conversionOf(item.itemHrid) : null;
+            const max = conv ? Math.floor(item.count / conv.itemCount) : 0;
+            let count = instance.state.exchangeBatchCount;
+            if (instance.state.exchangeEditingField && conv) {
+                count = Math.min(Math.max(Math.round(Number(instance.state.exchangeDraft) / conv.itemCount), 1), max);
+            }
+            button.disabled = !(count >= 1 && count <= max);
+        },
+    };
+    instance.exchangeItemSelected = (hash) => {
+        win.selects.push(hash);
+        instance.state = { ...instance.state, exchangeItemHash: hash, exchangeBatchCount: 1, exchangeDraft: '' };
+        instance.sync();
+        win.onSelect?.();
+    };
+    instance.exchangeItemsInputChanged = (event) => {
+        instance.state = { ...instance.state, exchangeEditingField: 'items', exchangeDraft: event.target.value };
+        instance.sync();
+    };
+    instance.confirmExchangeClicked = () => {
+        win.confirms.push({ hash: instance.state.exchangeItemHash, draft: instance.state.exchangeDraft });
+        modal.remove();
+        win.onExchange?.();
+    };
+    input.addEventListener('input', () => instance.exchangeItemsInputChanged({ target: input }));
+    instance.sync();
+
+    const handleClick = () => instance.confirmExchangeClicked();
+    const tree = link(fiber(null), [
+        link(fiber(instance), [
+            link(fiber(modal), [
+                link(fiber(null, { onChange: instance.exchangeItemsInputChanged }), [fiber(input)]),
+                link(fiber(null, { onClick: instance.confirmExchangeClicked }), [
+                    fiber(button, { onClick: handleClick }),
+                ]),
+            ]),
+        ]),
+    ]);
+    root._reactRootContainer = { current: tree };
+    win.instance = instance;
+    return win;
+}
+
+function itemMap(entries) {
+    const map = new Map();
+    for (const [hash, item] of entries) map.set(hash, { ...item, itemLocationHrid: '/item_locations/inventory' });
+    return map;
+}
+
+function fire(event) {
+    for (const handler of [...(game.listeners[event] || [])]) handler();
+}
+
+function host() {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    return el;
+}
+
+const nextButton = (el) => el.querySelector('.mwi-shrine-walk-next');
+const statusOf = (el) => el.querySelector('.mwi-shrine-walk-status').textContent;
+
+describe('ShrineWalker', () => {
+    let walker;
+    beforeEach(() => {
+        game.inventory = [];
+        game.charId = 'char1';
+        game.listeners = {};
+        game.clientData = { itemDetailMap: ITEMS };
+        shopping.calls = [];
+        document.body.innerHTML = '';
+        walker = new ShrineWalker();
+        walker.confirmTimeoutMs = 60;
+    });
+    afterEach(() => walker.reset());
+
+    test('a buy step opens the marketplace on that one item, and is ticked once the inventory covers it', async () => {
+        const el = host();
+        game.inventory = [stack(CHEESE, 150)];
+        walker.mount('popout', el, plan());
+        expect(el.querySelector('[data-state="next"]').dataset.stepId).toBe(`buy:${CHEESE}`);
+
+        await walker.pressNext('popout');
+        expect(shopping.calls).toEqual([
+            { items: [{ itemHrid: CHEESE, name: 'Cheese', count: 150 }], options: { heading: 'Shrine plan' } },
+        ]);
+
+        // Bought less than needed: the step stays, and says so
+        game.inventory = [stack(CHEESE, 200)];
+        walker.mount('popout', el, plan({ missingMats: [{ itemHrid: CHEESE, name: 'Cheese', count: 100 }] }));
+        expect(el.querySelector(`[data-step-id="buy:${CHEESE}"]`).textContent).toContain('bought 50 so far');
+
+        // The rest arrives: the buy is gone from the plan and ticked
+        game.inventory = [stack(CHEESE, 300)];
+        walker.mount('popout', el, plan({ missingMats: [] }));
+        expect([...el.querySelectorAll('.mwi-shrine-walk-done')].map((r) => r.textContent)).toEqual([
+            '✓ Bought 150 Cheese',
+        ]);
+    });
+
+    test('an exchange: selects the +0 stack, fills the count and presses Exchange once', async () => {
+        const map = itemMap([
+            ['h-cheese-3', { itemHrid: CHEESE, count: 1000, enhancementLevel: 3 }],
+            ['h-cheese-0', { itemHrid: CHEESE, count: 300, enhancementLevel: 0 }],
+        ]);
+        const win = openWindow(BLUE, map);
+        game.inventory = [stack(CHEESE, 300), stack(CHEESE, 1000, 3)];
+        win.onExchange = () => {
+            game.inventory = [stack(CHEESE, 100), stack(CHEESE, 1000, 3), stack(BLUE, 20)];
+        };
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [] }));
+        expect(el.querySelector('[data-state="next"]').dataset.stepId).toBe(`exchange:${BLUE}:${CHEESE}`);
+
+        nextButton(el).click();
+        await vi.waitFor(() => expect(win.confirms.length).toBe(1));
+        expect(win.selects).toEqual(['h-cheese-0']);
+        expect(win.confirms[0]).toEqual({ hash: 'h-cheese-0', draft: '200' });
+        expect(statusOf(el)).toContain('Exchange sent');
+        expect(nextButton(el).disabled).toBe(true);
+
+        fire('items_updated');
+        expect(walker.pending).toBeNull();
+        expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe('✓ Exchanged 200 Cheese → 20 Blue');
+        // Nothing chained: the window closed with the exchange, and Purple waits for the next press (the planner
+        // redraws with the new holdings, which leaves only Purple owed)
+        walker.mount('modal', el, plan({ missingMats: [], steps: [plan().steps[1]], shoppingOwed: { [PURPLE]: 5 } }));
+        expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe('✓ Exchanged 200 Cheese → 20 Blue');
+        expect(win.confirms.length).toBe(1);
+        expect(statusOf(el)).toContain('open the guild credit exchange (Purple)');
+    });
+
+    test('an exchange the game never answers times out with a message and nothing more is pressed', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [] }));
+        expect(await walker.pressNext('modal')).toBe('sent');
+        await vi.waitFor(() => expect(walker.pending).toBeNull());
+        expect(statusOf(el)).toContain('may have refused');
+        expect(win.confirms.length).toBe(1);
+        expect(game.listeners.items_updated || []).toEqual([]);
+    });
+
+    test('the window closing before the press: nothing is exchanged', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        win.onSelect = () => win.modal.remove();
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [] }));
+        expect(await walker.pressNext('modal')).toBe('failed');
+        expect(win.confirms).toEqual([]);
+        expect(statusOf(el)).toContain('closed before the press');
+    });
+
+    test('a character switch mid-press stands the press down', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        win.onSelect = () => {
+            game.charId = 'char2';
+        };
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [] }));
+        expect(await walker.pressNext('modal')).toBe('aborted');
+        expect(win.confirms).toEqual([]);
+        expect(walker.pending).toBeNull();
+    });
+
+    test('a character switch clears the done lines and any pending exchange', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [] }));
+        await walker.pressNext('modal');
+        expect(walker.pending).not.toBeNull();
+        expect(win.confirms.length).toBe(1);
+        game.charId = 'char2';
+        walker.mount('popout', host(), plan({ missingMats: [] }));
+        expect(walker.pending).toBeNull();
+        expect(walker.log).toEqual([]);
+        expect(game.listeners.items_updated || []).toEqual([]);
+    });
+
+    test('another color open, or no window at all: the exchange step says which to open and nothing presses', async () => {
+        const el = host();
+        game.inventory = [stack(CHEESE, 300)];
+        const onlyBlue = plan({ missingMats: [], steps: [plan().steps[0]], shoppingOwed: { [BLUE]: 20 } });
+        walker.mount('popout', el, onlyBlue);
+        expect(nextButton(el).disabled).toBe(true);
+        expect(statusOf(el)).toBe('Blocked: exchange 200 Cheese → 20 Blue (open the guild credit exchange (Blue))');
+
+        const win = openWindow(PURPLE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        document.body.appendChild(el);
+        walker.rerender();
+        expect(statusOf(el)).toContain('open the Blue exchange; this one is Purple');
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(win.confirms).toEqual([]);
+    });
+
+    test('controls the walker cannot find are reported, not guessed at', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        document.getElementById('root')._reactRootContainer = null;
+        game.inventory = [stack(CHEESE, 300)];
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [] }));
+        expect(await walker.pressNext('modal')).toBe('failed');
+        expect(statusOf(el)).toContain("Could not find the game's exchange controls");
+        expect(win.confirms).toEqual([]);
+    });
+
+    test('a buy step that leaves the plan with nothing bought is dropped, not ticked', async () => {
+        const el = host();
+        game.inventory = [stack(CHEESE, 150)];
+        walker.mount('popout', el, plan());
+        await walker.pressNext('popout');
+        walker.mount('popout', el, plan({ missingMats: [] }));
+        expect(el.querySelectorAll('.mwi-shrine-walk-done')).toHaveLength(0);
+        expect(walker.pendingBuy).toBeNull();
+    });
+
+    test('nothing to buy or convert but the levels short of tokens: not covered', () => {
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [], steps: [], shoppingOwed: {}, levelTokensShort: 300 }));
+        expect(statusOf(el)).toContain('need 300 more guild tokens');
+    });
+
+    test('everything covered: nothing to press, and the status says the plan is covered', () => {
+        const el = host();
+        walker.mount('modal', el, plan({ missingMats: [], steps: [], shoppingOwed: {} }));
+        expect(nextButton(el).disabled).toBe(true);
+        expect(statusOf(el)).toContain('the plan is covered');
+    });
+
+    test('findExchangeControls and exchangeStackFor read the window by handler identity', () => {
+        const win = openWindow(BLUE, itemMap([['hx', { itemHrid: CHEESE, count: 3, hash: 'real-hash' }]]));
+        const controls = findExchangeControls();
+        expect(controls.instance).toBe(win.instance);
+        expect(controls.button).toBe(win.button);
+        expect(controls.giveInput).toBe(win.input);
+        expect(exchangeStackFor(win.instance, CHEESE)).toEqual({ hash: 'real-hash', count: 3 });
+        expect(exchangeStackFor(win.instance, MILK)).toBeNull();
+    });
+});
