@@ -11,7 +11,13 @@ let currentCharacterId = 'char1';
 
 // What the Houses tile reads: the rooms the character has, and the coins the
 // affordability comparison is against
-const game = vi.hoisted(() => ({ combined: {}, rows: {}, settingListeners: {}, gameListeners: {} }));
+const game = vi.hoisted(() => ({
+    combined: {},
+    rows: {},
+    settingListeners: {},
+    gameListeners: {},
+    noPrice: new Set(),
+}));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -41,7 +47,8 @@ vi.mock('../../core/data-manager.js', () => ({
 // Cumulative cost to reach a level: 100 per level for the dojo, 1000 for the gym
 vi.mock('../../utils/house-cost-calculator.js', () => ({
     calculateHouseBuildCost: (hrid, level) => (hrid === '/house_rooms/dojo' ? 100 : 1000) * level,
-    materialUnitPrice: () => 1,
+    // A material the market and the vendor both leave without a price comes back as 0
+    materialUnitPrice: (hrid) => (game.noPrice.has(hrid) ? 0 : 1),
 }));
 vi.mock('../../utils/overlay-rows.js', () => ({
     registerRow: (definition) => {
@@ -104,6 +111,7 @@ const {
     housesPanel,
     nextLevelCost,
     affordableUpgrades,
+    roomUpgrades,
     setRoomTracked,
     isRoomTracked,
     materialsCost,
@@ -173,6 +181,49 @@ describe('affordableUpgrades', () => {
         // The common case for a new character, and the one that used to draw a
         // blank row
         expect(affordableUpgrades(null, 100000)).toMatchObject({ affordable: 2, total: 2 });
+    });
+});
+
+describe('a room whose next level has a material with no price', () => {
+    const rooms = { '/house_rooms/dojo': { level: 3 }, '/house_rooms/gym': { level: 2 } };
+    const costs = {
+        4: [
+            { itemHrid: '/items/coin', count: 100 },
+            { itemHrid: '/items/mystery', count: 5 },
+        ],
+    };
+
+    afterEach(() => {
+        game.noPrice.clear();
+        delete roomDetails['/house_rooms/dojo'].upgradeCostsMap;
+    });
+
+    test('is not called affordable on the part of its cost that could be priced', () => {
+        roomDetails['/house_rooms/dojo'].upgradeCostsMap = costs;
+        game.noPrice.add('/items/mystery');
+
+        // The dojo's figure (100) is under the coins held, but it leaves a material out: only the gym is a claim
+        expect(affordableUpgrades(rooms, 5000)).toMatchObject({ affordable: 1, total: 2 });
+        expect(affordableUpgrades(rooms, 50)).toMatchObject({ affordable: 0, total: 2 });
+    });
+
+    test('is listed as part-priced and not affordable', () => {
+        roomDetails['/house_rooms/dojo'].upgradeCostsMap = costs;
+        game.noPrice.add('/items/mystery');
+
+        const dojo = roomUpgrades(rooms, 100000).find((room) => room.hrid === '/house_rooms/dojo');
+
+        expect(dojo).toMatchObject({ unpriced: 1, affordable: false });
+    });
+
+    test('a priced material is not flagged, and coins are never unpriced', () => {
+        roomDetails['/house_rooms/dojo'].upgradeCostsMap = costs;
+
+        expect(roomUpgrades(rooms, 100000).find((room) => room.hrid === '/house_rooms/dojo')).toMatchObject({
+            unpriced: 0,
+            affordable: true,
+        });
+        expect(affordableUpgrades(rooms, 5000)).toMatchObject({ affordable: 2, total: 2 });
     });
 });
 

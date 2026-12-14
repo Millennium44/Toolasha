@@ -295,6 +295,27 @@ export function nextLevelCost(houseRoomHrid, currentLevel) {
 }
 
 /**
+ * How many materials of a room's next level the build cost could not price.
+ *
+ * `nextLevelCost` adds those as nothing, so for a level with one of them the figure is only part of the
+ * bill. Coins are face value and never unpriced.
+ *
+ * @param {string} houseRoomHrid - Room
+ * @param {number} currentLevel - Level it is at now
+ * @returns {number}
+ */
+export function unpricedNextLevelMaterials(houseRoomHrid, currentLevel) {
+    const materials =
+        dataManager.getInitClientData()?.houseRoomDetailMap?.[houseRoomHrid]?.upgradeCostsMap?.[currentLevel + 1];
+    let unpriced = 0;
+    for (const material of materials || []) {
+        if (!material?.count || material.itemHrid === '/items/coin') continue;
+        if (!(materialUnitPrice(material.itemHrid) > 0)) unpriced++;
+    }
+    return unpriced;
+}
+
+/**
  * Which upgrades your coins cover right now.
  *
  * Counted per room rather than as a shopping basket: buying the cheapest
@@ -331,7 +352,9 @@ export function affordableUpgrades(houseRooms, coins) {
         if (cost <= 0) continue;
 
         total++;
-        if (cost <= coins) affordable++;
+        // A room with only some of its materials priced has a figure that is a part of the bill: it stays in the
+        // count, but is not claimed as affordable on a part
+        if (cost <= coins && !unpricedNextLevelMaterials(houseRoomHrid, level)) affordable++;
         if (!cheapest || cost < cheapest.cost) {
             const name = roomDetails[houseRoomHrid]?.name || houseRoomHrid.replace('/house_rooms/', '');
             cheapest = { name, cost };
@@ -349,7 +372,7 @@ export function affordableUpgrades(houseRooms, coins) {
  *
  * @param {Object} houseRooms - `characterHouseRoomMap`
  * @param {number} coins - Coins in hand
- * @returns {Array<Object>} `{ hrid, name, level, cost, affordable, maxed, materials }`
+ * @returns {Array<Object>} `{ hrid, name, level, cost, affordable, maxed, unpriced, materials }`
  */
 export function roomUpgrades(houseRooms, coins) {
     const gameData = dataManager.getInitClientData();
@@ -359,6 +382,7 @@ export function roomUpgrades(houseRooms, coins) {
         const level = (houseRooms || {})[hrid]?.level || 0;
         const cost = nextLevelCost(hrid, level);
         const maxed = level >= maxHouseRoomLevel();
+        const unpriced = maxed ? 0 : unpricedNextLevelMaterials(hrid, level);
 
         return {
             hrid,
@@ -366,7 +390,9 @@ export function roomUpgrades(houseRooms, coins) {
             level,
             cost,
             maxed,
-            affordable: !maxed && cost > 0 && cost <= coins,
+            // Materials with no price, so `cost` is only part of the bill and never "affordable"
+            unpriced,
+            affordable: !maxed && !unpriced && cost > 0 && cost <= coins,
             materials: roomDetails[hrid]?.upgradeCostsMap?.[level + 1] || [],
         };
     });
@@ -638,7 +664,8 @@ class HousesPanel {
         });
         tile.title = room.maxed
             ? `${room.name} is at the maximum level`
-            : `${room.name} → level ${room.level + 1}: ${formatLargeNumber(Math.round(room.cost))}`;
+            : `${room.name} → level ${room.level + 1}: ${formatLargeNumber(Math.round(room.cost))}` +
+              (room.unpriced ? ` (+${room.unpriced} unpriced, so only part of the cost)` : '');
 
         const top = document.createElement('div');
         Object.assign(top.style, { display: 'flex', alignItems: 'center', gap: '5px' });
