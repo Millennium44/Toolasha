@@ -14,6 +14,11 @@ const state = vi.hoisted(() => ({
     syncBusy: false,
     flushGate: null,
     logged: [],
+    connected: true,
+}));
+
+vi.mock('../../core/connection-state.js', () => ({
+    default: { isConnected: () => state.connected },
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -101,6 +106,7 @@ beforeEach(() => {
     state.flushFails = false;
     state.syncBusy = false;
     state.flushGate = null;
+    state.connected = true;
     state.logged = [];
     state.dm = {};
     state.settingCallbacks = [];
@@ -264,6 +270,18 @@ describe('what holds it back', () => {
         quantity.value = '1';
         prompt();
         await advance(31 * SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a tab whose game connection is down (taken over) waits rather than taking the character back', async () => {
+        state.connected = false;
+        prompt();
+        await advance(10 * 60 * SEC);
+        expect(reloadSpy).not.toHaveBeenCalled();
+        expect(toastText()).toContain('connected again');
+        // A dropped connection the game restores: the wait ends in the reload
+        state.connected = true;
+        await advance(RECHECK_MS + SEC);
         expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 
