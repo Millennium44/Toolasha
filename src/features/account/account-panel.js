@@ -167,6 +167,7 @@ function queueText(queue) {
         };
     if (queue.state === 'endless') return { text: 'Endless action', color: ROW_COLORS.good };
     if (queue.state === 'untimed') return { text: 'Queue length unknown', color: ROW_COLORS.dim };
+    if (queue.offlineCap) return { text: 'Offline limit', color: ROW_COLORS.bad };
     return { text: 'Idle', color: ROW_COLORS.bad };
 }
 

@@ -287,6 +287,73 @@ describe('newlyIdleCharacters', () => {
         const [reported] = newlyIdleCharacters([{ ...done, characterName: '' }], now, new Map());
         expect(reported.characterName).toBe('A character');
     });
+    describe('the offline hour cap', () => {
+        const HOUR = 3600_000;
+        // Left 21 hours ago with 30 hours of work queued
+        const left = now - 21 * HOUR;
+        const long = {
+            characterId: 'c',
+            characterName: 'Cap',
+            timestamp: left,
+            totalQueueSeconds: 30 * 3600,
+            actions: queued,
+        };
+
+        test('a queue longer than the cap stops at the cap, dated at timestamp + cap', () => {
+            const [spell] = newlyIdleCharacters([{ ...long, offlineHourCap: 20 }], now, new Map());
+            expect(spell).toMatchObject({ characterId: 'c', idleSince: left + 20 * HOUR, offlineCap: true });
+            expect(isQueueExhausted({ ...long, offlineHourCap: 20 }, left + 20 * HOUR - 1)).toBe(false);
+            expect(isQueueExhausted({ ...long, offlineHourCap: 20 }, left + 20 * HOUR)).toBe(true);
+        });
+
+        test("the cap counts from this device's later look at the unchanged queue, never earlier", () => {
+            // This device saw the unchanged queue 90 minutes after the stored reading
+            const seenAt = left + 90 * 60_000;
+            const capped = { ...long, offlineHourCap: 20 };
+            expect(newlyIdleCharacters([capped], now, new Map(), () => seenAt)).toEqual([]);
+            const later = now + HOUR;
+            const [spell] = newlyIdleCharacters([capped], later, new Map(), () => seenAt);
+            expect(spell.idleSince).toBe(seenAt + 20 * HOUR);
+            // A look older than the snapshot changes nothing
+            const [same] = newlyIdleCharacters([capped], now, new Map(), () => left - HOUR);
+            expect(same.idleSince).toBe(left + 20 * HOUR);
+        });
+
+        test('a cap longer than the queue leaves the claim key exactly as before', () => {
+            const short = { ...done, offlineHourCap: 20 };
+            const [withCap] = newlyIdleCharacters([short], now, new Map(), () => now);
+            const [without] = newlyIdleCharacters([done], now, new Map());
+            expect(withCap.idleSince).toBe(done.timestamp + 60_000);
+            expect(withCap.idleSince).toBe(without.idleSince);
+            expect(withCap.offlineCap).toBe(false);
+        });
+
+        test("no field (an older build's record) projects uncapped, as before", () => {
+            expect(newlyIdleCharacters([long], now, new Map())).toEqual([]);
+            expect(isQueueExhausted(long, left + 30 * HOUR - 1)).toBe(false);
+            const [spell] = newlyIdleCharacters([long], left + 30 * HOUR, new Map());
+            expect(spell.idleSince).toBe(left + 30 * HOUR);
+        });
+
+        test('a zero, negative or junk cap is no cap', () => {
+            for (const offlineHourCap of [0, -5, 'x', null]) {
+                expect(newlyIdleCharacters([{ ...long, offlineHourCap }], now, new Map())).toEqual([]);
+            }
+        });
+
+        test('an endless or untimed queue is still never announced, cap or not', () => {
+            const endless = { ...long, offlineHourCap: 1, hasInfiniteAction: true };
+            const untimed = { ...long, offlineHourCap: 1, hasUnknownAction: true };
+            expect(newlyIdleCharacters([endless, untimed], now, new Map())).toEqual([]);
+        });
+
+        test('the capped spell is announced once: the same reading again stays quiet', () => {
+            const capped = { ...long, offlineHourCap: 20 };
+            const [spell] = newlyIdleCharacters([capped], now, new Map());
+            const announced = new Map([['c', spell.idleSince]]);
+            expect(newlyIdleCharacters([capped], now + 5 * HOUR, announced)).toEqual([]);
+        });
+    });
 });
 
 describe('goalAffordable', () => {

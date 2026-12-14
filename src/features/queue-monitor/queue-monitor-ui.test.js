@@ -363,6 +363,75 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+describe('the offline hour cap', () => {
+    const HOUR = 3600;
+    const capped = (agoHours, extra = {}) => ({
+        characterId: 'other',
+        characterName: 'Alt Cow',
+        timestamp: Date.now() - agoHours * HOUR * 1000,
+        totalQueueSeconds: 30 * HOUR,
+        hasInfiniteAction: false,
+        hasUnknownAction: false,
+        offlineHourCap: 20,
+        actions: [
+            { actionName: 'Milking', estimatedSeconds: 10 * HOUR, isInfinite: false, hasMaxCount: false },
+            { actionName: 'Foraging', estimatedSeconds: 20 * HOUR, isInfinite: false, hasMaxCount: false },
+        ],
+        ...extra,
+    });
+
+    beforeEach(() => {
+        queueMonitorUI._expandedChars.clear();
+    });
+
+    test('past the cap the queue reads stopped at the offline limit, red, not Done', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [capped(25)];
+        await queueMonitorUI.initialize();
+        const text = document.body.textContent;
+        expect(text).toContain('Offline limit');
+        expect(text).not.toContain('Done');
+        expect(document.body.innerHTML).toContain('#e74c3c');
+    });
+
+    test('before the cap the time left counts down to the cap, not to the end of the work', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [capped(18)];
+        await queueMonitorUI.initialize();
+        expect(document.body.textContent).toContain('2h');
+        expect(document.body.textContent).not.toContain('12h');
+    });
+
+    test('the expanded rows stop at the cap: the row it cut keeps the work left', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [capped(25)];
+        await queueMonitorUI.initialize();
+        queueMonitorUI._expandedChars.add('other');
+        queueMonitorUI._updateDisplay();
+        const text = document.body.textContent;
+        // 20h run: Milking done, Foraging 10 of its 20 hours
+        expect(text).toContain('Done');
+        expect(text).toContain('10h');
+    });
+
+    test('a later look at the unchanged queue moves the cap later', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [capped(20.5)];
+        game.seen = { other: Date.now() - 19 * HOUR * 1000 };
+        await queueMonitorUI.initialize();
+        expect(document.body.textContent).not.toContain('Offline limit');
+        game.seen = undefined;
+    });
+
+    test('without the field a long queue keeps counting the work, as before', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [capped(25, { offlineHourCap: undefined })];
+        await queueMonitorUI.initialize();
+        expect(document.body.textContent).toContain('5h');
+        expect(document.body.textContent).not.toContain('Offline limit');
+    });
+});
+
 describe('other tabs', () => {
     test('each tick re-reads the stored snapshots, so a character played in another tab reads fresh', async () => {
         vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));

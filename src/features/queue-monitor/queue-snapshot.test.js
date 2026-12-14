@@ -18,6 +18,7 @@ const game = vi.hoisted(() => ({
     updateFails: false,
     updateCalls: 0,
     connected: true,
+    offlineHourCap: undefined,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -32,6 +33,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => game.equipment,
         getInitClientData: () => ({ itemDetailMap: game.itemDetailMap }),
         getActionDetails: (hrid) => game.actionDetails[hrid],
+        getOfflineHourCap: () => game.offlineHourCap ?? null,
         on: (event, handler) => {
             game.dmHandlers[event] = handler;
         },
@@ -112,6 +114,7 @@ describe('queue snapshot', () => {
         game.updateFails = false;
         game.updateCalls = 0;
         game.connected = true;
+        game.offlineHourCap = undefined;
     });
 
     afterEach(() => {
@@ -737,6 +740,82 @@ describe('queue snapshot', () => {
             // A later beat of the same empty queue leaves it there
             await vi.advanceTimersByTimeAsync(60_000);
             expect(game.stored.queueSnapshot_char1.timestamp).toBe(savedAt + 600_000);
+        });
+
+        describe('the offline hour cap', () => {
+            const HOUR = 3_600_000;
+            const longQueue = (savedAt, extra = {}) => ({
+                characterId: 'char1',
+                characterName: 'Tester',
+                timestamp: savedAt,
+                actions: [{ actionHrid: '/actions/milking/basic', maxCount: 100, currentCount: 40, hasMaxCount: true }],
+                totalQueueSeconds: 30 * 3600,
+                hasInfiniteAction: false,
+                hasUnknownAction: false,
+                offlineHourCap: 20,
+                ...extra,
+            });
+
+            test("a reading records the game's cap, and leaves the field out when the game has not sent one", async () => {
+                game.offlineHourCap = 24;
+                await game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Me', newId: 'char2' });
+                expect(game.stored.queueSnapshot_char1.offlineHourCap).toBe(24);
+
+                game.offlineHourCap = null;
+                await game.dmHandlers.character_switching({ oldId: 'char1', oldName: 'Me', newId: 'char2' });
+                expect(game.stored.queueSnapshot_char1).not.toHaveProperty('offlineHourCap');
+            });
+
+            test('a cap that appears or changes is written at once, not an hour on', async () => {
+                game.dmHandlers.character_initialized({});
+                await flush();
+                expect(game.stored.queueSnapshot_char1).not.toHaveProperty('offlineHourCap');
+                game.offlineHourCap = 20;
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.offlineHourCap).toBe(20);
+                game.offlineHourCap = 22;
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.offlineHourCap).toBe(22);
+            });
+
+            test('a capped queue found empty is dated at the cap, the end the idle alert claimed', async () => {
+                vi.setSystemTime(100 * HOUR);
+                const savedAt = 100 * HOUR - 25 * HOUR;
+                game.stored.queueSnapshot_char1 = longQueue(savedAt);
+                game.storedKeys = ['queueSnapshot_char1'];
+                game.actions = [];
+                queueSnapshot.initialize();
+                await flush();
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.actions).toEqual([]);
+                expect(game.stored.queueSnapshot_char1.timestamp).toBe(savedAt + 20 * HOUR);
+            });
+
+            test("the re-dated end counts the cap from this device's later look at the queue", async () => {
+                vi.setSystemTime(100 * HOUR);
+                const savedAt = 100 * HOUR - 25 * HOUR;
+                game.stored.queueSnapshot_char1 = longQueue(savedAt);
+                game.stored.queueSeen_char1 = { seenAt: savedAt + 40 * 60_000 };
+                game.storedKeys = ['queueSnapshot_char1', 'queueSeen_char1'];
+                game.actions = [];
+                queueSnapshot.initialize();
+                await flush();
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.timestamp).toBe(savedAt + 40 * 60_000 + 20 * HOUR);
+            });
+
+            test("without the field a long queue found empty keeps today's uncapped end", async () => {
+                vi.setSystemTime(100 * HOUR);
+                const savedAt = 100 * HOUR - 31 * HOUR;
+                const { offlineHourCap: _drop, ...old } = longQueue(savedAt);
+                game.stored.queueSnapshot_char1 = old;
+                game.storedKeys = ['queueSnapshot_char1'];
+                game.actions = [];
+                queueSnapshot.initialize();
+                await flush();
+                await vi.advanceTimersByTimeAsync(60_000);
+                expect(game.stored.queueSnapshot_char1.timestamp).toBe(savedAt + 30 * HOUR);
+            });
         });
 
         test('initialize on a logged-in character with an empty queue writes nothing', async () => {

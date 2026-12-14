@@ -13,6 +13,8 @@
  * are separate files at all.
  */
 
+import { projectedQueueEnd } from '../queue-monitor/queue-projection.js';
+
 /**
  * Whether more listings have finished than last time we looked.
  *
@@ -75,23 +77,22 @@ export function thresholdCrossing({ armed, secondsLeft, thresholdSeconds }) {
  *
  * A queue with an unbounded action in it never runs out and is excluded rather
  * than guessed at. A snapshot with no actions at all was already empty when you
- * left, which counts immediately.
+ * left, which counts immediately. A queue that outlasts the offline hour cap the
+ * snapshot carries stops at the cap (`projectedQueueEnd`).
  *
  * @param {Object} snapshot - From queue-snapshot.js
  * @param {number} now - Epoch ms
+ * @param {number} [seenAt] - This device's last look at the queue (epoch ms, 0 when never)
  * @returns {boolean} True when the queue is projected to be exhausted
  */
-export function isQueueExhausted(snapshot, now) {
+export function isQueueExhausted(snapshot, now, seenAt = 0) {
     // Untimed counted work (a counted fight) leaves the total a lower bound, so the queue may well
-    // still be running when it has elapsed
-    if (!snapshot || snapshot.hasInfiniteAction || snapshot.hasUnknownAction) return false;
-    if (!snapshot.timestamp) return false;
-
+    // still be running when it has elapsed; an endless action never ends. Both answer null
+    const projected = projectedQueueEnd(snapshot, seenAt);
+    if (!projected) return false;
     const actions = Array.isArray(snapshot.actions) ? snapshot.actions : [];
     if (!actions.length) return true;
-
-    const elapsedSeconds = (now - snapshot.timestamp) / 1000;
-    return elapsedSeconds >= (Number(snapshot.totalQueueSeconds) || 0);
+    return now >= projected.end;
 }
 
 /**
@@ -308,7 +309,8 @@ export function newDeaths(previous, current) {
  * Which characters have gone idle since the last look.
  *
  * Edge-triggered against what was already announced, keyed by when the queue
- * ran out (`idleSince`): the snapshot's timestamp plus its queued time, or the
+ * ran out (`idleSince`): the snapshot's timestamp plus its queued time (or the
+ * offline hour cap's end when that comes first, `offlineCap` true), or the
  * timestamp itself for an empty reading. Not the bare timestamp: a tab that
  * opens the idle character writes an empty reading re-dated to the old
  * projected end (`emptiedAtProjectedEnd` in queue-snapshot.js), which is the
@@ -317,18 +319,20 @@ export function newDeaths(previous, current) {
  * @param {Array<Object>} snapshots - Other characters' snapshots
  * @param {number} now - Epoch ms
  * @param {Map<string, number>} announced - characterId → the `idleSince` already announced
- * @returns {Array<{characterId: string, characterName: string, timestamp: number, idleSince: number}>} Newly idle
+ * @param {(characterId: string) => number} [seenAtOf] - This device's last look at a character's queue
+ * @returns {Array<{characterId: string, characterName: string, timestamp: number, idleSince: number,
+ *   offlineCap: boolean}>} Newly idle
  */
-export function newlyIdleCharacters(snapshots, now, announced) {
+export function newlyIdleCharacters(snapshots, now, announced, seenAtOf = null) {
     const results = [];
 
     for (const snapshot of snapshots || []) {
         if (!snapshot?.characterId) continue;
-        if (!isQueueExhausted(snapshot, now)) continue;
+        const seenAt = (seenAtOf && Number(seenAtOf(snapshot.characterId))) || 0;
+        if (!isQueueExhausted(snapshot, now, seenAt)) continue;
+        const projected = projectedQueueEnd(snapshot, seenAt);
         const queued = Array.isArray(snapshot.actions) && snapshot.actions.length > 0;
-        const idleSince = queued
-            ? snapshot.timestamp + (Number(snapshot.totalQueueSeconds) || 0) * 1000
-            : snapshot.timestamp;
+        const idleSince = queued ? projected.end : snapshot.timestamp;
         if (announced?.get(snapshot.characterId) === idleSince) continue;
 
         results.push({
@@ -336,6 +340,7 @@ export function newlyIdleCharacters(snapshots, now, announced) {
             characterName: snapshot.characterName || 'A character',
             timestamp: snapshot.timestamp,
             idleSince,
+            offlineCap: queued && projected.offlineCap,
         });
     }
     return results;

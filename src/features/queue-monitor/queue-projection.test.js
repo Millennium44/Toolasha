@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { queueTimeLeft, remainingQueueSeconds } from './queue-projection.js';
+import { queueTimeLeft, remainingQueueSeconds, projectedQueueEnd, offlineCapEnd } from './queue-projection.js';
 
 const timed = (estimatedSeconds) => ({ estimatedSeconds, isInfinite: false });
 const untimed = { estimatedSeconds: null, isInfinite: false };
@@ -74,5 +74,61 @@ describe('remainingQueueSeconds', () => {
         expect(remainingQueueSeconds({ totalQueueSeconds: 0, actions: [] }, 10)).toBe(0);
         expect(remainingQueueSeconds(null, 10)).toBe(0);
         expect(remainingQueueSeconds({ totalQueueSeconds: 300 }, 100)).toBe(200);
+    });
+});
+
+describe('the offline hour cap', () => {
+    const HOUR = 3600;
+    const base = { timestamp: 1_000_000, totalQueueSeconds: 30 * HOUR, actions: [timed(30 * HOUR)] };
+
+    test('a queue longer than the cap counts down to the cap, then reads zero with the stop point', () => {
+        const snap = { ...base, offlineHourCap: 20 };
+        expect(queueTimeLeft(snap, HOUR)).toEqual({
+            seconds: 19 * HOUR,
+            isLowerBound: false,
+            offlineStopSeconds: 20 * HOUR,
+        });
+        expect(queueTimeLeft(snap, 25 * HOUR).seconds).toBe(0);
+        expect(projectedQueueEnd(snap)).toEqual({ end: 1_000_000 + 20 * HOUR * 1000, offlineCap: true });
+    });
+
+    test("the cap counts from the later of the snapshot and this device's look", () => {
+        const snap = { ...base, offlineHourCap: 20 };
+        const seenAt = 1_000_000 + 1800 * 1000;
+        expect(offlineCapEnd(snap, seenAt)).toBe(seenAt + 20 * HOUR * 1000);
+        expect(queueTimeLeft(snap, HOUR, seenAt).offlineStopSeconds).toBe(20 * HOUR + 1800);
+        expect(offlineCapEnd(snap, 5)).toBe(1_000_000 + 20 * HOUR * 1000);
+    });
+
+    test('a cap longer than the queue changes nothing', () => {
+        const snap = { ...base, totalQueueSeconds: 5 * HOUR, actions: [timed(5 * HOUR)], offlineHourCap: 20 };
+        expect(queueTimeLeft(snap, HOUR)).toEqual({ seconds: 4 * HOUR, isLowerBound: false });
+        expect(projectedQueueEnd(snap)).toEqual({ end: 1_000_000 + 5 * HOUR * 1000, offlineCap: false });
+    });
+
+    test('no field: uncapped, exactly as before', () => {
+        expect(queueTimeLeft(base, HOUR)).toEqual({ seconds: 29 * HOUR, isLowerBound: false });
+        expect(offlineCapEnd(base)).toBeNull();
+        expect(projectedQueueEnd(base)).toEqual({ end: 1_000_000 + 30 * HOUR * 1000, offlineCap: false });
+    });
+
+    test('an endless or untimed queue keeps its reading (the cap is not applied to it)', () => {
+        const endlessTail = {
+            ...base,
+            offlineHourCap: 1,
+            hasInfiniteAction: true,
+            actions: [timed(30 * HOUR), endless],
+        };
+        expect(queueTimeLeft(endlessTail, HOUR)).toEqual({ seconds: 29 * HOUR, isLowerBound: false });
+        const untimedRow = { ...base, offlineHourCap: 1, actions: [untimed] };
+        expect(queueTimeLeft(untimedRow, HOUR)).toEqual({ seconds: 29 * HOUR, isLowerBound: true });
+        expect(projectedQueueEnd({ ...base, hasUnknownAction: true, offlineHourCap: 1 })).toBeNull();
+    });
+
+    test('an empty reading ends at its own timestamp', () => {
+        expect(projectedQueueEnd({ timestamp: 5, actions: [], offlineHourCap: 20 })).toEqual({
+            end: 5,
+            offlineCap: false,
+        });
     });
 });

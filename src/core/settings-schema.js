@@ -5510,7 +5510,7 @@ export const settingsGroups = {
                 label: 'Notify when another character has run out of queue',
                 type: 'checkbox',
                 default: false,
-                help: "Projected, not observed: each other character's queue is captured when you switch away from it, and this fires when that much time has passed. Characters with an unbounded action are skipped, and queues changed from elsewhere are invisible. Announced again only after you next switch away.",
+                help: "Projected, not observed: each other character's queue is captured when you switch away from it, and this fires when that much time has passed, or at its offline hour limit if sooner. Unbounded actions are skipped; queues changed elsewhere are invisible. Repeats only after you next switch away.",
             },
             notifications_labyrinthRunFinished: {
                 id: 'notifications_labyrinthRunFinished',

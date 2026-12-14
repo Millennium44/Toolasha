@@ -266,26 +266,29 @@ export function windowChange(points, windowMs, now = Date.now()) {
  *
  * @param {Object|null} snapshot - A `queueSnapshot_<id>` value
  * @param {number} [now] - Clock, injectable for tests
- * @returns {{state: string, remainingSeconds: number|null, stale: boolean, ageMs: number|null, atLeast?: boolean}}
- *   State is `unknown`, `idle`, `busy`, `endless` or `untimed` (counted work with no time estimate)
+ * @param {number} [seenAt] - This device's last look at the queue, which dates the offline hour cap
+ * @returns {{state: string, remainingSeconds: number|null, stale: boolean, ageMs: number|null, atLeast?: boolean,
+ *   offlineCap?: boolean}} State is `unknown`, `idle`, `busy`, `endless` or `untimed` (counted work with no time
+ *   estimate); `offlineCap` marks a queue the offline hour cap ends (an `idle` one stopped there, not finished)
  */
-export function queueState(snapshot, now = Date.now()) {
+export function queueState(snapshot, now = Date.now(), seenAt = 0) {
     if (!snapshot || !Number.isFinite(snapshot.timestamp)) {
         return { state: 'unknown', remainingSeconds: null, stale: false, ageMs: null };
     }
 
     const ageMs = now - snapshot.timestamp;
     const stale = ageMs > STALE_SNAPSHOT_MS;
-    const { seconds: remaining, isLowerBound } = queueTimeLeft(snapshot, ageMs / 1000);
+    const { seconds: remaining, isLowerBound, offlineStopSeconds } = queueTimeLeft(snapshot, ageMs / 1000, seenAt);
+    const capped = offlineStopSeconds !== undefined ? { offlineCap: true } : {};
 
     // Untimed work (a counted fight) makes the timed total a lower bound: `atLeast`
     if (remaining > 0) {
-        return { state: 'busy', remainingSeconds: remaining, stale, ageMs, atLeast: isLowerBound };
+        return { state: 'busy', remainingSeconds: remaining, stale, ageMs, atLeast: isLowerBound, ...capped };
     }
     // A lower bound that has run to zero says nothing known is left, not that the queue ended
     if (isLowerBound) return { state: 'untimed', remainingSeconds: null, stale, ageMs };
     if (snapshot.hasInfiniteAction) return { state: 'endless', remainingSeconds: null, stale, ageMs };
-    return { state: 'idle', remainingSeconds: 0, stale, ageMs };
+    return { state: 'idle', remainingSeconds: 0, stale, ageMs, ...capped };
 }
 
 /**
@@ -297,10 +300,19 @@ export function queueState(snapshot, now = Date.now()) {
  * @param {Object<string, Object>} input.snapshotsById - Queue snapshots per character
  * @param {Object<string, string>} input.namesById - Known names
  * @param {string|null} input.currentId - Who is logged in
+ * @param {Object<string, number>} [input.seenById] - This device's last look at each queue (`queueSeen_<id>`)
  * @param {number} [input.now] - Clock, injectable for tests
  * @returns {Array<Object>} Rows with id, name, networth, lastSeen, queue, isCurrent
  */
-export function summarizeCharacters({ ids, seriesById, snapshotsById, namesById, currentId, now = Date.now() }) {
+export function summarizeCharacters({
+    ids,
+    seriesById,
+    snapshotsById,
+    namesById,
+    currentId,
+    seenById = {},
+    now = Date.now(),
+}) {
     const rows = ids.map((id) => {
         const series = seriesById?.[id] || [];
         const last = series.length ? series[series.length - 1] : null;
@@ -316,7 +328,7 @@ export function summarizeCharacters({ ids, seriesById, snapshotsById, namesById,
             networthAt: last ? last.t : null,
             lastSeen: seenAt,
             points: series.length,
-            queue: queueState(snapshot, now),
+            queue: queueState(snapshot, now, Number(seenById?.[id]) || 0),
             isCurrent: id === currentId,
         };
     });
@@ -484,7 +496,11 @@ export async function readAccount(now = Date.now()) {
     }
     const hiddenSet = new Set(hiddenIds);
     const seriesById = {};
-    for (const id of shownIds) seriesById[id] = allSeries[id];
+    const seenById = {};
+    for (const id of shownIds) {
+        seriesById[id] = allSeries[id];
+        seenById[id] = Number(queueValues[`${QUEUE_SEEN_PREFIX}${id}`]?.seenAt) || 0;
+    }
 
     const characters = summarizeCharacters({
         ids: shownIds,
@@ -492,6 +508,7 @@ export async function readAccount(now = Date.now()) {
         snapshotsById,
         namesById,
         currentId,
+        seenById,
         now,
     });
 

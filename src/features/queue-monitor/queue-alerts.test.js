@@ -123,6 +123,50 @@ describe('queue alerts', () => {
         expect(game.notified).toHaveLength(2);
     });
 
+    describe('the offline hour cap', () => {
+        const HOUR = 3600_000;
+        const longQueue = (extra = {}) => ({
+            ...snapshot('Alt', { seconds: 30 * 3600, agoMs: 21 * HOUR }),
+            offlineHourCap: 20,
+            ...extra,
+        });
+
+        test('a queue longer than the cap is announced at the cap, as having stopped there', async () => {
+            game.snapshots = [longQueue()];
+            const [announced] = await queueAlerts.check();
+            expect(game.notified).toHaveLength(1);
+            expect(game.notified[0].message).toContain('offline progress limit');
+            expect(announced.idleSince).toBe(game.snapshots[0].timestamp + 20 * HOUR);
+            await queueAlerts.check();
+            expect(game.notified).toHaveLength(1);
+        });
+
+        test("the cap counts from this device's later look, so a character still played here is not announced", async () => {
+            game.snapshots = [longQueue()];
+            game.seen = { Alt: Date.now() - 60_000 };
+            await queueAlerts.check();
+            game.seen = undefined;
+            expect(game.notified).toHaveLength(0);
+        });
+
+        test('without the field the same queue stays quiet until its work runs out', async () => {
+            game.snapshots = [longQueue({ offlineHourCap: undefined })];
+            await queueAlerts.check();
+            expect(game.notified).toHaveLength(0);
+        });
+
+        test('a cap longer than the queue keeps the old message and the old claim key', async () => {
+            const plain = snapshot('Alt', { seconds: 60, agoMs: HOUR });
+            game.snapshots = [{ ...plain, offlineHourCap: 20 }];
+            const [announced] = await queueAlerts.check();
+            expect(announced.idleSince).toBe(plain.timestamp + 60_000);
+            expect(game.notified[0].message).toContain('run out of queued actions');
+            expect([...game.store.values()].flatMap((v) => Object.keys(v))).toContain(
+                `character-idle:Alt:${plain.timestamp + 60_000}`
+            );
+        });
+    });
+
     test('says it once, however many times the poll runs', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
 

@@ -282,6 +282,44 @@ describe('what a queue snapshot still implies', () => {
         expect(queueState({ timestamp: now - 3 * HOUR, totalQueueSeconds: 3600 }, now).state).toBe('idle');
     });
 
+    describe('the offline hour cap', () => {
+        const long = (agoHours, extra = {}) => ({
+            timestamp: now - agoHours * HOUR,
+            totalQueueSeconds: (30 * HOUR) / 1000,
+            actions: [{ estimatedSeconds: (30 * HOUR) / 1000, isInfinite: false }],
+            offlineHourCap: 20,
+            ...extra,
+        });
+
+        test('a queue past the cap is idle and marked as stopped by it', () => {
+            expect(queueState(long(25), now)).toMatchObject({ state: 'idle', offlineCap: true, remainingSeconds: 0 });
+        });
+
+        test('before the cap it is busy until the cap, not the end of the work', () => {
+            const state = queueState(long(18), now);
+            expect(state).toMatchObject({ state: 'busy', offlineCap: true });
+            expect(state.remainingSeconds).toBeCloseTo((2 * HOUR) / 1000);
+        });
+
+        test("this device's later look moves the cap", () => {
+            expect(queueState(long(25), now, now - 10 * HOUR).state).toBe('busy');
+            const [row] = summarizeCharacters({
+                ids: ['a'],
+                snapshotsById: { a: long(25) },
+                seenById: { a: now - 10 * HOUR },
+                currentId: null,
+                now,
+            });
+            expect(row.queue.state).toBe('busy');
+        });
+
+        test('without the field the queue keeps counting the work, unmarked', () => {
+            const state = queueState(long(25, { offlineHourCap: undefined }), now);
+            expect(state.state).toBe('busy');
+            expect(state).not.toHaveProperty('offlineCap');
+        });
+    });
+
     test('an endless action is not idle just because the finite work ended', () => {
         const snapshot = { timestamp: now - 3 * HOUR, totalQueueSeconds: 0, hasInfiniteAction: true };
         expect(queueState(snapshot, now).state).toBe('endless');

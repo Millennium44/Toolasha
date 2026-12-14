@@ -202,6 +202,12 @@ describe('drawing the account', () => {
         expect(text()).toContain('Idle');
     });
 
+    test('an alt stopped by the offline hour cap reads as at the offline limit, not idle', () => {
+        state.account.characters[1].queue = { ...state.account.characters[1].queue, offlineCap: true };
+        accountPanel.show({ remember: false });
+        expect(text()).toContain('Offline limit');
+    });
+
     test('a character with no networth history is counted out of the total, not into it', () => {
         state.account.characters.push({
             id: 'c',
