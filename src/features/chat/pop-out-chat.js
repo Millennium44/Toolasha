@@ -635,10 +635,12 @@ class PopOutChat {
         if (!channelName) return;
 
         const tabButtons = Array.from(chatPanel.querySelectorAll('button[role="tab"]'));
-        const tabBtn = tabButtons.find((btn) => {
-            const label = btn.textContent?.trim().replace(/\d+$/, '').trim();
-            return label === channelName;
-        });
+        const tabBtn =
+            tabButtons.find((btn) => btn.getAttribute('data-mention-channel') === channelHrid) ||
+            tabButtons.find((btn) => {
+                const label = btn.textContent?.trim().replace(/\d+$/, '').trim();
+                return label === channelName;
+            });
 
         const doSend = () => {
             const input = chatPanel.querySelector('[class*="Chat_chatInputContainer"] input');
@@ -655,12 +657,13 @@ class PopOutChat {
             }, 0);
         };
 
-        if (tabBtn) {
-            tabBtn.click();
-            this.timerRegistry.scheduleTimeout(doSend, 80);
-        } else {
-            doSend();
-        }
+        // No tab for the channel (a client in another language labels it differently, a channel the character
+        // cannot see): the chat input sends to whichever tab is open, so typing into it would post the line to the
+        // wrong channel. Better unsent than sent to the wrong room.
+        if (!tabBtn) return;
+
+        tabBtn.click();
+        this.timerRegistry.scheduleTimeout(doSend, 80);
     }
 
     /**

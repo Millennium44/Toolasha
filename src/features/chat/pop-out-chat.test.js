@@ -752,3 +752,65 @@ describe('pop-out chat window: time format is resolved before crossing into the 
         }
     );
 });
+
+describe('pop-out chat window: a send never lands in another channel', () => {
+    /** The game's chat panel: tabs, then the one input every tab shares */
+    function mountChatPanel(tabs) {
+        document.body.innerHTML = `
+            <div class="GamePage_chatPanel__x">
+                <div>${tabs.map((t) => `<button role="tab" ${t.channel ? `data-mention-channel="${t.channel}"` : ''}>${t.label}</button>`).join('')}</div>
+                <div class="Chat_chatInputContainer__x"><input type="text" /></div>
+            </div>`;
+        const input = document.querySelector('input');
+        const enters = [];
+        input.addEventListener('keydown', (event) => enters.push({ key: event.key, value: input.value }));
+        return { input, enters, buttons: [...document.querySelectorAll('button')] };
+    }
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+        vi.useRealTimers();
+        document.body.innerHTML = '';
+    });
+
+    test('a channel with no tab in the game sends nothing, rather than into the open tab', () => {
+        const { input, enters } = mountChatPanel([{ label: 'General', channel: '/chat_channel_types/general' }]);
+        const chat = new PopOutChat();
+
+        chat._executeSend('/chat_channel_types/guild', 'guild secret');
+        vi.advanceTimersByTime(500);
+
+        expect(input.value).toBe('');
+        expect(enters).toEqual([]);
+    });
+
+    test('a tab labelled in another language is found by its channel, then sent through', () => {
+        const { input, enters, buttons } = mountChatPanel([
+            { label: '综合', channel: '/chat_channel_types/general' },
+            { label: '队伍', channel: '/chat_channel_types/party' },
+        ]);
+        const clicked = vi.fn();
+        buttons[1].addEventListener('click', clicked);
+        const chat = new PopOutChat();
+
+        chat._executeSend('/chat_channel_types/party', ' hello party ');
+        vi.advanceTimersByTime(500);
+
+        expect(clicked).toHaveBeenCalledTimes(1);
+        expect(enters).toEqual([{ key: 'Enter', value: 'hello party' }]);
+        expect(input.value).toBe('hello party');
+    });
+
+    test('the English label still finds a tab that carries no channel attribute', () => {
+        const { enters, buttons } = mountChatPanel([{ label: 'General' }, { label: 'Party3' }]);
+        const clicked = vi.fn();
+        buttons[1].addEventListener('click', clicked);
+        const chat = new PopOutChat();
+
+        chat._executeSend('/chat_channel_types/party', 'hi');
+        vi.advanceTimersByTime(500);
+
+        expect(clicked).toHaveBeenCalledTimes(1);
+        expect(enters).toHaveLength(1);
+    });
+});
