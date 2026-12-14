@@ -26,7 +26,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({ houseRoomDetailMap: game.details, itemDetailMap: game.items }),
         getCombinedData: () => game.combined,
-        getCurrentCharacterId: () => 'char1',
+        getCurrentCharacterId: () => game.characterId ?? 'char1',
         getCurrentCharacterGameMode: () => 'standard',
         getItemDetails: (hrid) => ({ name: hrid.split('/').pop() }),
         on: () => {},
@@ -54,7 +54,16 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         ready: Promise.resolve(true),
         get: async (_k, _s, fallback = null) => fallback,
-        set: async () => true,
+        // null is a database that could not be read; otherwise found or not
+        tryGet: async (key) => {
+            if (game.readFails) return null;
+            return game.store?.has(key) ? { found: true, value: game.store.get(key) } : { found: false };
+        },
+        set: async (key, value) => {
+            (game.writes ||= []).push([key, value]);
+            (game.store ||= new Map()).set(key, value);
+            return true;
+        },
         getJSON: async (_k, _s, fallback) => fallback,
         setJSON: async () => true,
         delete: async () => true,
@@ -196,5 +205,70 @@ describe('the Houses panel header counts the rooms the tile counts', () => {
         housesPanel.selected = null;
         housesPanel._render();
         expect(housesPanel.detailEl.textContent).toContain('Library 0 → 1');
+    });
+});
+
+describe('the Houses panel holds its checkboxes while the saved list cannot be read', () => {
+    const KEY = 'housesUntracked_char2';
+    const GYM = { name: 'Gym', upgradeCostsMap: { 1: [{ itemHrid: '/items/coin', count: 500 }] } };
+    const gymBox = () =>
+        [...housesPanel.gridEl.children]
+            .find((tile) => tile.title.startsWith('Gym '))
+            .querySelector('input[type="checkbox"]');
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    let warn;
+    beforeEach(() => {
+        game.details['/house_rooms/gym'] = GYM;
+        warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(async () => {
+        const { loadUntrackedRooms, setRoomTracked } = await import('./house-affordability.js');
+        game.readFails = false;
+        game.store = new Map();
+        delete game.characterId;
+        await loadUntrackedRooms();
+        for (const hrid of Object.keys(game.details)) await setRoomTracked(hrid, true);
+        delete game.details['/house_rooms/gym'];
+        warn.mockRestore();
+    });
+
+    test('a failed read, then an untick, leaves the stored list as it was', async () => {
+        const { loadUntrackedRooms, isRoomTracked } = await import('./house-affordability.js');
+        // The player had switched the Dojo and the Library off; this load the database does not answer
+        const stored = ['/house_rooms/dojo', '/house_rooms/library'];
+        game.store = new Map([[KEY, stored]]);
+        game.readFails = true;
+        // Arriving on this character (a switch, or a page load): the list on screen until now was not theirs
+        game.characterId = 'char2';
+        await loadUntrackedRooms();
+        game.writes = [];
+
+        detailText([{ itemHrid: '/items/coin', count: 800 }]);
+        expect(gymBox().checked).toBe(true);
+        gymBox().click();
+        await settle();
+        await settle();
+
+        expect(game.writes).toEqual([]);
+        expect(game.store.get(KEY)).toEqual(stored);
+        // The box is back as it was, and the room still counts
+        expect(gymBox().checked).toBe(true);
+        expect(isRoomTracked('/house_rooms/gym')).toBe(true);
+        expect(warn.mock.calls.some(([line]) => String(line).startsWith('[Houses] '))).toBe(true);
+
+        // The database answers again: the press retried the read, so the stored list is on screen
+        game.readFails = false;
+        gymBox().click();
+        await settle();
+        await settle();
+        expect(isRoomTracked('/house_rooms/dojo')).toBe(false);
+        // And the next untick adds to it instead of replacing it
+        if (gymBox().checked) {
+            gymBox().click();
+            await settle();
+            await settle();
+        }
+        expect(new Set(game.store.get(KEY))).toEqual(new Set([...stored, '/house_rooms/gym']));
     });
 });

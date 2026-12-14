@@ -72,6 +72,14 @@ vi.mock('../../core/storage.js', () => ({
             if (delay) await delay;
             return storageState.data.has(key) ? storageState.data.get(key) : fallback;
         },
+        // The checked read the untracked list uses: found or not, never a default
+        tryGet: async (key) => {
+            const delay = storageState.delays.get(key);
+            if (delay) await delay;
+            return storageState.data.has(key)
+                ? { found: true, value: storageState.data.get(key) }
+                : { found: false, value: undefined };
+        },
         set: async () => true,
         delete: async () => true,
         getAllKeys: async () => [],
