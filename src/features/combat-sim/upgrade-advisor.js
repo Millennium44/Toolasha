@@ -516,7 +516,7 @@ function addPhiloAccessoryCandidates(playerDTO, gameData, candidates) {
  * @param {Object} gameData
  * @returns {string} e.g., 'slash', 'stab', 'smash', 'ranged', 'magic'
  */
-function getPlayerCombatStyle(playerDTO, gameData) {
+export function getPlayerCombatStyle(playerDTO, gameData) {
     const weapon = playerDTO.equipment?.[MAIN_HAND_SLOT] || playerDTO.equipment?.[TWO_HAND_SLOT];
     if (!weapon) return 'unknown';
     const weaponDetails = gameData.itemDetailMap[weapon.hrid];
@@ -537,7 +537,7 @@ function getPlayerCombatStyle(playerDTO, gameData) {
  * @param {Object} abilityDetail - From abilityDetailMap
  * @returns {string} 'stab', 'slash', 'smash', 'ranged', 'magic', 'melee', 'physical', or 'universal'
  */
-function getAbilityCombatStyle(abilityDetail) {
+export function getAbilityCombatStyle(abilityDetail) {
     // Check for direct combat style on damage/heal effects
     for (const effect of abilityDetail.abilityEffects || []) {
         if (effect.combatStyleHrid) {
@@ -588,7 +588,7 @@ function getAbilityCombatStyle(abilityDetail) {
  * @param {string} weaponStyle - From getPlayerCombatStyle()
  * @returns {boolean}
  */
-function isAbilityCompatible(abilityStyle, weaponStyle) {
+export function isAbilityCompatible(abilityStyle, weaponStyle) {
     // Universal abilities work for everyone
     if (abilityStyle === 'universal') return true;
 
@@ -792,7 +792,7 @@ const COMBAT_STATS = new Set([
  * @param {Object} itemDetails - Item detail from itemDetailMap
  * @returns {boolean}
  */
-function hasCombatStats(itemDetails) {
+export function hasCombatStats(itemDetails) {
     if (!itemDetails?.equipmentDetail?.combatStats) return false;
     for (const stat of Object.keys(itemDetails.equipmentDetail.combatStats)) {
         if (COMBAT_STATS.has(stat) && itemDetails.equipmentDetail.combatStats[stat] !== 0) {
@@ -980,7 +980,7 @@ function getItemDamageStyle(combatStats) {
  * @returns {Set<string>} Any of `magic`, `ranged`, `melee`; empty when the piece
  *   is purely defensive and so fits any style
  */
-function offensiveStyles(stats = {}) {
+export function offensiveStyles(stats = {}) {
     const styles = new Set();
     if ((stats.magicDamage || 0) > 0 || (stats.magicAccuracy || 0) > 0) styles.add('magic');
     if ((stats.rangedDamage || 0) > 0 || (stats.rangedAccuracy || 0) > 0) styles.add('ranged');

@@ -1,0 +1,1157 @@
+/**
+ * Switch weapon (Combat Sim > Configure).
+ *
+ * Builds the kit a player would fight with after changing weapon style, prices the switch, and simulates the kits
+ * side by side. Two questions it answers:
+ *
+ * - **Compare one weapon**: the player picks any main-hand or two-hand weapon; the current kit and the switched kit
+ *   are simulated on the same seed, so the difference is the switch and not sampling noise.
+ * - **Rank all weapon styles**: one kit per style the player could switch to (stab, slash, smash, bulwark, ranged,
+ *   and magic by element), each simulated once on the same seed as the current kit.
+ *
+ * What switches with the weapon:
+ * - the off hand, added for a one-hander and dropped for a two-hander;
+ * - abilities whose style the new weapon cannot use, for the new style's (the style comes from game data:
+ *   `abilityEffects[].combatStyleHrid` and a buff's `multiplierForSkillHrid`, read by `getAbilityCombatStyle`);
+ * - gear whose offensive stats serve only another style (or another magic element), and a charm focused on
+ *   another style's skill;
+ * - coffees whose level buff only another style reads (`/buff_types/melee_level`, `ranged_level`, `magic_level`).
+ *
+ * Items come from the player's own copies first (the live character's inventory and worn gear; for anyone else only
+ * what their build wears). Anything not held is the cheapest copy that fits and goes into the switch cost. How the
+ * new pieces are matched is the Match mode ({@link MATCH_MODES}): the worn tier and enhancement ("Equivalent tier",
+ * the default), the old kit's resale value ("Same total cost"), or the player's own copies with anything bought at
+ * +0 ("Held, else +0").
+ */
+
+import {
+    getAbilityCombatStyle,
+    getPlayerCombatStyle,
+    hasCombatStats,
+    isAbilityCompatible,
+    meetsLevelRequirements,
+    offensiveStyles,
+    weaponStyleGroup,
+    computeMetrics,
+} from './upgrade-advisor.js';
+import { buildBuffDrinkPools } from './food-optimizer.js';
+import { buildGuidePlan } from './build-guide.js';
+import { seedSimPriceCache } from './combat-sim-adapter.js';
+import { runSimulation, getMaxWorkers } from './combat-sim-runner.js';
+import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
+import { randomSeed } from './engine/rng.js';
+import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
+import { resolveItemPrice } from '../../utils/profit-helpers.js';
+import { floorPriceAfterTax } from '../../utils/profit-constants.js';
+import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
+import { maxEnhancementLevel } from '../../utils/game-maximums.js';
+
+export const MAIN_HAND = '/equipment_types/main_hand';
+export const OFF_HAND = '/equipment_types/off_hand';
+export const TWO_HAND = '/equipment_types/two_hand';
+const CHARM = '/equipment_types/charm';
+const WEAPON_SLOTS = [TWO_HAND, MAIN_HAND];
+
+/** Every run this feature starts simulates at least this many hours (maintainer rule) */
+export const MIN_SWITCH_HOURS = 100;
+
+/** Trigger conditions that read only HP, MP or unit counts: true of any ability, so a swapped-in one keeps them */
+const GENERIC_CONDITIONS = new Set([
+    '/combat_trigger_conditions/current_hp',
+    '/combat_trigger_conditions/current_mp',
+    '/combat_trigger_conditions/missing_hp',
+    '/combat_trigger_conditions/missing_mp',
+    '/combat_trigger_conditions/number_of_active_units',
+    '/combat_trigger_conditions/number_of_dead_units',
+    '/combat_trigger_conditions/lowest_hp_percentage',
+]);
+
+/** The level buff each weapon family reads (engine/combat-unit.js: each style's damage uses its own level) */
+const FAMILY_LEVEL_BUFF = {
+    melee: '/buff_types/melee_level',
+    ranged: '/buff_types/ranged_level',
+    magic: '/buff_types/magic_level',
+};
+
+/** The skill a charm focuses for each family */
+const FAMILY_SKILL = { melee: '/skills/melee', ranged: '/skills/ranged', magic: '/skills/magic' };
+
+const STYLE_LABELS = {
+    stab: 'Stab (melee)',
+    slash: 'Slash (melee)',
+    smash: 'Smash (melee)',
+    bulwark: 'Bulwark',
+    ranged: 'Ranged',
+    magic: 'Magic',
+};
+
+/** Order the styles are listed in */
+const STYLE_ORDER = [
+    'stab',
+    'slash',
+    'smash',
+    'bulwark',
+    'ranged',
+    'magic_fire',
+    'magic_water',
+    'magic_nature',
+    'magic',
+];
+
+/**
+ * The style group a weapon is ranked in: `weaponStyleGroup` (damage style, a bulwark apart), with magic split by
+ * the element the weapon names, as the game groups its staves.
+ * @param {string} hrid - Item hrid
+ * @param {Object} item - From `itemDetailMap`
+ * @returns {string} e.g. `slash`, `bulwark`, `magic_fire`, or `unknown`
+ */
+export function weaponStyleKey(hrid, item) {
+    const group = weaponStyleGroup(hrid, item);
+    if (group !== 'magic') return group;
+    const element = String(item?.equipmentDetail?.combatStats?.damageType || '')
+        .split('/')
+        .pop();
+    return element ? `magic_${element}` : 'magic';
+}
+
+/**
+ * @param {string} key - From {@link weaponStyleKey}
+ * @returns {string} A label for the style
+ */
+export function styleLabel(key) {
+    if (STYLE_LABELS[key]) return STYLE_LABELS[key];
+    if (String(key).startsWith('magic_')) {
+        const element = key.slice(6);
+        return `Magic (${element.charAt(0).toUpperCase()}${element.slice(1)})`;
+    }
+    return 'Unknown';
+}
+
+/**
+ * @param {string} key - From {@link weaponStyleKey}
+ * @returns {'melee'|'ranged'|'magic'|null}
+ */
+export function styleFamily(key) {
+    if (['stab', 'slash', 'smash', 'bulwark'].includes(key)) return 'melee';
+    if (key === 'ranged') return 'ranged';
+    if (String(key).startsWith('magic')) return 'magic';
+    return null;
+}
+
+/**
+ * The element a magic style names, as a damage type hrid, or null.
+ * @param {string} key
+ * @returns {string|null}
+ */
+function styleElement(key) {
+    return String(key).startsWith('magic_') ? `/damage_types/${key.slice(6)}` : null;
+}
+
+/**
+ * The style `isAbilityCompatible` reads for a weapon: a bulwark carries only defensive damage in the data, and
+ * casts the melee abilities a mace does.
+ * @param {Object} dto - Player DTO wearing the weapon
+ * @param {Object} gameData
+ * @param {string} key - The weapon's style key
+ * @returns {string}
+ */
+function abilityStyleFor(dto, gameData, key) {
+    if (key === 'bulwark') return 'smash';
+    return getPlayerCombatStyle(dto, gameData);
+}
+
+/**
+ * The level requirements a character misses for an item, worded for a greyed row.
+ * @param {Object} item - From `itemDetailMap`
+ * @param {Object} dto - Player DTO
+ * @returns {string[]} e.g. `["Ranged 90 (has 60)"]`, empty when wearable
+ */
+export function unmetRequirements(item, dto) {
+    const out = [];
+    for (const requirement of item?.equipmentDetail?.levelRequirements || []) {
+        const skill = String(requirement?.skillHrid || '')
+            .split('/')
+            .pop();
+        if (!skill) continue;
+        if (dto?.unknownLevels?.includes?.(`${skill}Level`)) continue;
+        const level = Number(dto?.[`${skill}Level`]);
+        if (Number.isFinite(level) && level < (requirement.level || 0)) {
+            out.push(`${skill.charAt(0).toUpperCase()}${skill.slice(1)} ${requirement.level} (has ${level})`);
+        }
+    }
+    return out;
+}
+
+/**
+ * The weapon a build fights with.
+ * @param {Object} dto - Player DTO
+ * @param {Object} gameData
+ * @returns {{slot: string, hrid: string, enhancementLevel: number, item: Object, styleKey: string}|null}
+ */
+export function currentWeapon(dto, gameData) {
+    for (const slot of WEAPON_SLOTS) {
+        const worn = dto?.equipment?.[slot];
+        if (!worn?.hrid) continue;
+        const item = gameData?.itemDetailMap?.[worn.hrid];
+        return {
+            slot,
+            hrid: worn.hrid,
+            enhancementLevel: worn.enhancementLevel || 0,
+            item,
+            styleKey: weaponStyleKey(worn.hrid, item),
+        };
+    }
+    return null;
+}
+
+/**
+ * Every weapon the game has that a build could switch to, wearable or not.
+ * @param {Object} dto - Player DTO
+ * @param {Object} gameData
+ * @returns {Array<{hrid: string, name: string, slot: string, itemLevel: number, refined: boolean, styleKey: string,
+ *   styleLabel: string, wearable: boolean, unmet: string[], isCurrent: boolean}>} By style, then item level
+ */
+export function listSwitchWeapons(dto, gameData) {
+    const current = currentWeapon(dto, gameData);
+    const out = [];
+    for (const [hrid, item] of Object.entries(gameData?.itemDetailMap || {})) {
+        const slot = item?.equipmentDetail?.type;
+        if (slot !== MAIN_HAND && slot !== TWO_HAND) continue;
+        if (!hasCombatStats(item)) continue;
+        const styleKey = weaponStyleKey(hrid, item);
+        if (styleKey === 'unknown') continue;
+        const unmet = unmetRequirements(item, dto);
+        out.push({
+            hrid,
+            name: item.name || hrid.split('/').pop(),
+            slot,
+            itemLevel: item.itemLevel || 0,
+            refined: hrid.endsWith('_refined'),
+            styleKey,
+            styleLabel: styleLabel(styleKey),
+            wearable: unmet.length === 0 && meetsLevelRequirements(item, dto),
+            unmet,
+            isCurrent: current?.hrid === hrid,
+        });
+    }
+    const rank = (key) => {
+        const at = STYLE_ORDER.indexOf(key);
+        return at < 0 ? STYLE_ORDER.length : at;
+    };
+    out.sort(
+        (a, b) =>
+            rank(a.styleKey) - rank(b.styleKey) ||
+            a.styleKey.localeCompare(b.styleKey) ||
+            a.itemLevel - b.itemLevel ||
+            a.name.localeCompare(b.name)
+    );
+    return out;
+}
+
+/**
+ * The copies of items and the ability levels a player holds.
+ *
+ * The live character: their inventory and worn gear (`characterItems`, a listing on the market excluded) plus what
+ * the build wears, and their learned abilities. Anyone else: only what their build wears and casts, since their
+ * inventory and book bag are not known. Every copy can be taken once ({@link Holdings#take}), so one ring is never
+ * put in two places and a stack of three is three copies.
+ */
+export class Holdings {
+    /**
+     * @param {Object} options
+     * @param {Object} options.dto - The build being switched
+     * @param {boolean} options.isSelf - Whether it is the live character's
+     * @param {Array<Object>|null} [options.items] - `characterItems` (the live character only)
+     * @param {Array<Object>|null} [options.abilities] - `characterAbilities` (the live character only)
+     */
+    constructor({ dto, isSelf, items = null, abilities = null }) {
+        this.known = Boolean(isSelf && Array.isArray(items));
+        /** @type {Map<string, number[]>} hrid → levels held, best first */
+        this._copies = new Map();
+        const add = (hrid, level, count = 1) => {
+            if (!hrid) return;
+            if (!this._copies.has(hrid)) this._copies.set(hrid, []);
+            const list = this._copies.get(hrid);
+            for (let i = 0; i < count; i++) list.push(Math.max(0, Math.floor(Number(level) || 0)));
+        };
+        if (this.known) {
+            for (const row of items) {
+                if (!row?.itemHrid) continue;
+                if (row.itemLocationHrid === MARKETPLACE_LOCATION) continue;
+                const count = row.count == null ? 1 : Math.floor(Number(row.count) || 0);
+                if (count > 0) add(row.itemHrid, row.enhancementLevel, count);
+            }
+        }
+        // What the build wears is the player's to keep or move, whether or not the inventory read says so (a
+        // loadout or an edit can wear a copy the read does not list): counted where the read has no copy at that level
+        for (const worn of Object.values(dto?.equipment || {})) {
+            if (!worn?.hrid) continue;
+            const listed = this._copies.get(worn.hrid) || [];
+            if (!listed.includes(worn.enhancementLevel || 0)) add(worn.hrid, worn.enhancementLevel || 0);
+        }
+        for (const list of this._copies.values()) list.sort((a, b) => b - a);
+
+        /** @type {Map<string, number>} ability hrid → level held */
+        this._abilities = new Map();
+        if (isSelf && Array.isArray(abilities)) {
+            for (const entry of abilities) {
+                const level = Math.floor(Number(entry?.level) || 0);
+                if (entry?.abilityHrid && level > 0) this._abilities.set(entry.abilityHrid, level);
+            }
+        }
+        for (const ability of dto?.abilities || []) {
+            if (!ability?.hrid) continue;
+            const level = Math.floor(Number(ability.level) || 0);
+            if (level > (this._abilities.get(ability.hrid) || 0)) this._abilities.set(ability.hrid, level);
+        }
+    }
+
+    /**
+     * Levels of an item still free to take, best first.
+     * @param {string} hrid
+     * @returns {number[]}
+     */
+    levels(hrid) {
+        return [...(this._copies.get(hrid) || [])];
+    }
+
+    /**
+     * Take the best free copy of an item, or the copy at one level.
+     * @param {string} hrid
+     * @param {number} [level] - A particular level; the best when omitted
+     * @returns {number|null} The level taken, null when none is free
+     */
+    take(hrid, level) {
+        const list = this._copies.get(hrid);
+        if (!list?.length) return null;
+        const at = level == null ? 0 : list.indexOf(level);
+        if (at < 0) return null;
+        return list.splice(at, 1)[0];
+    }
+
+    /**
+     * @param {string} hrid - Ability hrid
+     * @returns {number} Level held, 0 when not held (or not known)
+     */
+    abilityLevel(hrid) {
+        return this._abilities.get(hrid) || 0;
+    }
+
+    /** @returns {string[]} Abilities held */
+    abilityHrids() {
+        return [...this._abilities.keys()];
+    }
+}
+
+/**
+ * What a buy costs on the side the pricing mode buys on; null when nothing prices it. An estimate on the traded side
+ * is not a price (the pricing-mode rule), so it is unpriced too.
+ * @param {string} hrid
+ * @param {number} level
+ * @returns {number|null}
+ */
+export function defaultBuyPrice(hrid, level) {
+    const read = resolveItemPrice(hrid, { enhancementLevel: level || 0, context: 'profit', side: 'buy' });
+    if (read.missing || read.partial || read.estimated || !(read.price >= 0)) return null;
+    return read.price;
+}
+
+/**
+ * One unit's listing price on the side the pricing mode sells on, before tax; null when unpriced.
+ * @param {string} hrid
+ * @param {number} level
+ * @returns {number|null}
+ */
+export function defaultSellPrice(hrid, level) {
+    const read = resolveItemPrice(hrid, { enhancementLevel: level || 0, context: 'profit', side: 'sell' });
+    if (read.missing || read.partial || read.estimated || !(read.price >= 0)) return null;
+    return read.price;
+}
+
+/**
+ * The cost of one ability book to learn an ability at Lv1; null when the book is unpriced.
+ * @param {string} hrid
+ * @param {boolean} isSelf - A held book of the live character's is read, not bought
+ * @returns {number|null}
+ */
+function defaultLearnCost(hrid, isSelf) {
+    const read = explainAbilityCost(hrid, 1, isSelf ? {} : { heldBooks: 0 });
+    return Number.isFinite(read?.total) ? read.total : null;
+}
+
+/**
+ * Whether a non-weapon piece fits a weapon family: its offensive stats serve no other family, any elemental
+ * amplify it carries is the new weapon's element (when that weapon names one), and a charm does not focus another
+ * family's skill. A piece with no offensive stats fits anybody.
+ * @param {Object} item - From `itemDetailMap`
+ * @param {string} family - `melee`, `ranged` or `magic`
+ * @param {string|null} element - Damage type the new weapon names, or null
+ * @returns {boolean}
+ */
+export function pieceFits(item, family, element) {
+    const stats = item?.equipmentDetail?.combatStats || {};
+    if (item?.equipmentDetail?.type === CHARM) {
+        const focus = stats.focusTraining;
+        const styleSkills = Object.values(FAMILY_SKILL);
+        return !styleSkills.includes(focus) || focus === FAMILY_SKILL[family];
+    }
+    const styles = offensiveStyles(stats);
+    if ([...styles].some((style) => style !== family)) return false;
+    if (element) {
+        const amps = {
+            '/damage_types/fire': stats.fireAmplify || 0,
+            '/damage_types/water': stats.waterAmplify || 0,
+            '/damage_types/nature': stats.natureAmplify || 0,
+        };
+        const other = Object.entries(amps).some(([type, amount]) => type !== element && amount > 0);
+        if (other && !(amps[element] > 0)) return false;
+    }
+    return true;
+}
+
+/**
+ * Whether a piece serves the new family (rather than merely not clashing with it).
+ * @param {Object} item
+ * @param {string} family
+ * @returns {boolean}
+ */
+function pieceServes(item, family) {
+    const stats = item?.equipmentDetail?.combatStats || {};
+    if (item?.equipmentDetail?.type === CHARM) return stats.focusTraining === FAMILY_SKILL[family];
+    return offensiveStyles(stats).has(family);
+}
+
+/**
+ * The cheapest copy of the best item in `options`: highest item level first, then the cheapest buy price (an
+ * unpriced one last, so a priced copy of the same tier wins).
+ * @param {Array<{hrid: string, item: Object}>} options
+ * @param {Function} buyPrice - (hrid, level) → number|null
+ * @returns {{hrid: string, item: Object}|null}
+ */
+function cheapestOfBest(options, buyPrice) {
+    if (!options.length) return null;
+    const top = Math.max(...options.map((o) => o.item.itemLevel || 0));
+    const tier = options.filter((o) => (o.item.itemLevel || 0) === top);
+    const priced = tier.map((o) => ({ ...o, price: buyPrice(o.hrid, 0) }));
+    priced.sort(
+        (a, b) =>
+            (a.price == null) - (b.price == null) || (a.price ?? 0) - (b.price ?? 0) || a.hrid.localeCompare(b.hrid)
+    );
+    return priced[0];
+}
+
+/**
+ * The best held copy among `hrids`: highest item level, then highest enhancement.
+ * @param {string[]} hrids
+ * @param {Object} details - itemDetailMap
+ * @param {Holdings} holdings
+ * @returns {{hrid: string, level: number}|null}
+ */
+function bestHeld(hrids, details, holdings) {
+    let best = null;
+    for (const hrid of hrids) {
+        const levels = holdings.levels(hrid);
+        if (!levels.length) continue;
+        const itemLevel = details[hrid]?.itemLevel || 0;
+        if (!best || itemLevel > best.itemLevel || (itemLevel === best.itemLevel && levels[0] > best.level)) {
+            best = { hrid, level: levels[0], itemLevel };
+        }
+    }
+    return best ? { hrid: best.hrid, level: best.level } : null;
+}
+
+/**
+ * The same tier of another family's drink: Ranged Coffee for Magic Coffee, Super Ranged for Super Magic.
+ * @param {string} hrid - The drink worn
+ * @param {string} family - The new weapon family
+ * @param {Map} pools - From `buildBuffDrinkPools`
+ * @returns {{swap: boolean, entry?: Object}} `swap` false when the drink is not another family's
+ */
+function drinkForFamily(hrid, family, pools) {
+    const styleBuffs = Object.values(FAMILY_LEVEL_BUFF);
+    for (const pool of pools.values()) {
+        const at = pool.findIndex((entry) => entry.hrid === hrid);
+        if (at < 0) continue;
+        const buffs = pool[at].buffTypes || [];
+        const styleBuff = buffs.find((type) => styleBuffs.includes(type));
+        if (!styleBuff || styleBuff === FAMILY_LEVEL_BUFF[family]) return { swap: false };
+        const target = [...pools.values()].find((other) =>
+            other.some((entry) => (entry.buffTypes || []).includes(FAMILY_LEVEL_BUFF[family]))
+        );
+        if (!target?.length) return { swap: true, entry: null };
+        return { swap: true, entry: target[Math.min(at, target.length - 1)] };
+    }
+    return { swap: false };
+}
+
+/** The slug a trigger condition names an ability or a drink by */
+function conditionSlug(hrid) {
+    return String(hrid || '')
+        .split('/')
+        .pop();
+}
+
+/**
+ * Whether a trigger set names nothing but HP, MP and unit counts (so it applies to any ability).
+ * @param {Array<Object>|null} triggers
+ * @returns {boolean}
+ */
+function genericTriggers(triggers) {
+    return (triggers || []).every((row) => GENERIC_CONDITIONS.has(row?.conditionHrid));
+}
+
+/** How the new style's weapon and the gear that comes with it are chosen */
+export const MATCH_MODES = ['equivalent', 'budget', 'held'];
+
+export const MATCH_LABELS = {
+    equivalent: 'Equivalent tier',
+    budget: 'Same total cost',
+    held: 'Held, else +0',
+};
+
+/** How far over the old kit's value a "Same total cost" kit may go and still count as roughly the same */
+export const BUDGET_TOLERANCE = 0.1;
+
+/**
+ * A buy-price reader that reads each (item, level) once: a budget search prices the same pieces at every level.
+ * @param {Function} read - (hrid, level) → number|null
+ * @returns {Function}
+ */
+export function memoPrice(read) {
+    const cache = new Map();
+    return (hrid, level) => {
+        const key = `${hrid}|${level || 0}`;
+        if (!cache.has(key)) cache.set(key, read(hrid, level || 0));
+        return cache.get(key);
+    };
+}
+
+/**
+ * Choose one piece for a slot under a Match mode.
+ *
+ * - `held`: the best copy held (highest item level, then enhancement); else the cheapest piece of the highest tier
+ *   not above the reference, ★ only for a ★ reference, bought at +0.
+ * - `equivalent`: the nearest item level to the reference, ★ for ★ and plain for plain, at `level` (the worn
+ *   piece's enhancement): a copy held at exactly that level, else the cheapest of that tier bought at that level.
+ * - `budget`: the same tier rule at the level the budget search is trying; a held copy at that level or higher is
+ *   used (free), else bought at that level.
+ *
+ * @param {string[]} candidates - Item hrids that fit the slot and the new style
+ * @param {Object} ctx
+ * @param {string} ctx.match
+ * @param {number} ctx.level - Target enhancement (equivalent, budget)
+ * @param {{itemLevel: number, refined: boolean}|null} ctx.ref - The piece being matched
+ * @param {Object} ctx.details - itemDetailMap
+ * @param {Holdings} ctx.holdings
+ * @param {Function} ctx.buyPrice
+ * @param {Function} [ctx.prefer] - hrid → boolean; preferred candidates are tried first when any exist
+ * @returns {{hrid: string, level: number, held: boolean}|null} Taken from holdings when held
+ */
+export function pickPiece(candidates, ctx) {
+    const { match, level = 0, ref, details, holdings, buyPrice, prefer } = ctx;
+    if (!candidates.length) return null;
+    const preferred = prefer ? candidates.filter(prefer) : [];
+    const pool = preferred.length ? preferred : candidates;
+
+    if (match === 'held') {
+        const held = bestHeld(pool, details, holdings) || bestHeld(candidates, details, holdings);
+        if (held) {
+            holdings.take(held.hrid, held.level);
+            return { hrid: held.hrid, level: held.level, held: true };
+        }
+        let buyable = pool;
+        if (ref) {
+            const parity = buyable.filter((hrid) => hrid.endsWith('_refined') === ref.refined);
+            buyable = (parity.length ? parity : buyable).filter(
+                (hrid) => (details[hrid]?.itemLevel || 0) <= ref.itemLevel
+            );
+        }
+        const pick = cheapestOfBest(
+            buyable.map((hrid) => ({ hrid, item: details[hrid] })),
+            buyPrice
+        );
+        return pick ? { hrid: pick.hrid, level: 0, held: false } : null;
+    }
+
+    // Equivalent tier (and the budget search): ★ for ★, plain for plain, the nearest item level
+    const refined = Boolean(ref?.refined);
+    const parity = pool.filter((hrid) => hrid.endsWith('_refined') === refined);
+    const sameKind = parity.length ? parity : pool;
+    const target = ref ? ref.itemLevel : Math.max(...sameKind.map((hrid) => details[hrid]?.itemLevel || 0));
+    const distance = (hrid) => Math.abs((details[hrid]?.itemLevel || 0) - target);
+    const nearest = Math.min(...sameKind.map(distance));
+    // On a tie between a tier above and below, the higher one
+    const tierLevels = sameKind.filter((hrid) => distance(hrid) === nearest).map((h) => details[h]?.itemLevel || 0);
+    const tierLevel = Math.max(...tierLevels);
+    const tier = sameKind.filter((hrid) => (details[hrid]?.itemLevel || 0) === tierLevel);
+    for (const hrid of tier) {
+        const levels = holdings.levels(hrid);
+        const usable =
+            match === 'budget' ? levels.find((held) => held >= level) : levels.find((held) => held === level);
+        if (usable != null) {
+            holdings.take(hrid, usable);
+            return { hrid, level: usable, held: true };
+        }
+    }
+    const priced = tier.map((hrid) => ({ hrid, price: buyPrice(hrid, level) }));
+    priced.sort(
+        (a, b) =>
+            (a.price == null) - (b.price == null) || (a.price ?? 0) - (b.price ?? 0) || a.hrid.localeCompare(b.hrid)
+    );
+    return { hrid: priced[0].hrid, level, held: false };
+}
+
+/**
+ * Build the kit a player fights with after switching to one weapon, under one Match mode.
+ *
+ * @param {Object} dto - The build now (equipment keyed by `/equipment_types/...`)
+ * @param {string} weaponHrid - The weapon to switch to (kept as picked)
+ * @param {Object} gameData - Game data payload
+ * @param {Object} options
+ * @param {Holdings} options.holdings - What the player holds (consumed as pieces are taken)
+ * @param {string} [options.match='equivalent'] - One of {@link MATCH_MODES}
+ * @param {number} [options.level=0] - The enhancement the budget search is trying (budget only)
+ * @param {Function} [options.buyPrice] - (hrid, level) → number|null, for picking the cheapest copy
+ * @returns {Object} `{ok, reason?, dto, weapon, offHand, gear, abilities, drinks, triggerResets, buys, learns, sells,
+ *   notes, match}`. `ok` false with a reason (`same_weapon`, `unknown_weapon`, `unwearable`) builds nothing
+ */
+export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
+    const { holdings, match = 'equivalent', buyPrice = defaultBuyPrice } = options;
+    const details = gameData?.itemDetailMap || {};
+    const item = details[weaponHrid];
+    const slot = item?.equipmentDetail?.type;
+    if (!item || (slot !== MAIN_HAND && slot !== TWO_HAND)) return { ok: false, reason: 'unknown_weapon' };
+    const styleKey = weaponStyleKey(weaponHrid, item);
+    const family = styleFamily(styleKey);
+    if (!family) return { ok: false, reason: 'unknown_weapon' };
+    const unmet = unmetRequirements(item, dto);
+    if (unmet.length || !meetsLevelRequirements(item, dto)) return { ok: false, reason: 'unwearable', unmet };
+    const current = currentWeapon(dto, gameData);
+    if (current?.hrid === weaponHrid) return { ok: false, reason: 'same_weapon' };
+    // The level each piece is matched at: the worn piece's own (equivalent), the one the budget search tries
+    const levelOf = (wornLevel) => (match === 'budget' ? options.level || 0 : wornLevel || 0);
+
+    const element = styleElement(styleKey);
+    const out = structuredClone(dto);
+    out.equipment = { ...(out.equipment || {}) };
+    const buys = [];
+    const sells = [];
+    const notes = [];
+    const gear = [];
+    const leave = (worn, role) => {
+        if (worn?.hrid) sells.push({ hrid: worn.hrid, level: worn.enhancementLevel || 0, role });
+    };
+    const pickCtx = (ref, level, prefer) => ({ match, level, ref, details, holdings, buyPrice, prefer });
+
+    // Everything worn that stays where it is keeps its copy: taken first, so a spare is never counted twice
+    for (const worn of Object.values(dto.equipment || {})) {
+        if (worn?.hrid) holdings.take(worn.hrid, worn.enhancementLevel || 0);
+    }
+
+    // The weapon, as picked: the Match mode decides only its level and whether a held copy is used
+    const weaponPick = pickPiece([weaponHrid], pickCtx(null, levelOf(current?.enhancementLevel)));
+    const weapon = { hrid: weaponHrid, slot, level: weaponPick.level, held: weaponPick.held };
+    if (!weapon.held) buys.push({ hrid: weaponHrid, level: weapon.level, role: 'weapon' });
+    for (const old of WEAPON_SLOTS) {
+        if (out.equipment[old]?.hrid) leave(out.equipment[old], 'weapon');
+        out.equipment[old] = null;
+    }
+    out.equipment[slot] = { hrid: weaponHrid, enhancementLevel: weapon.level };
+
+    // The off hand: dropped for a two-hander, kept or added for a one-hander
+    const wornOff = dto.equipment?.[OFF_HAND];
+    let offHand;
+    if (slot === TWO_HAND) {
+        if (wornOff?.hrid) {
+            leave(wornOff, 'off hand');
+            offHand = { action: 'dropped', hrid: wornOff.hrid, level: wornOff.enhancementLevel || 0 };
+        } else {
+            offHand = { action: 'none' };
+        }
+        out.equipment[OFF_HAND] = null;
+    } else if (wornOff?.hrid && pieceFits(details[wornOff.hrid], family, element)) {
+        offHand = { action: 'kept', hrid: wornOff.hrid, level: wornOff.enhancementLevel || 0, held: true };
+        out.equipment[OFF_HAND] = { ...wornOff };
+    } else {
+        if (wornOff?.hrid) leave(wornOff, 'off hand');
+        const fitting = Object.entries(details)
+            .filter(
+                ([hrid, d]) =>
+                    d?.equipmentDetail?.type === OFF_HAND &&
+                    hasCombatStats(d) &&
+                    meetsLevelRequirements(d, dto) &&
+                    pieceFits(d, family, element) &&
+                    (d.itemLevel || 0) <= (item.itemLevel || 0) &&
+                    hrid !== wornOff?.hrid
+            )
+            .map(([hrid]) => hrid);
+        // Matched against the off hand worn, or the new weapon's tier when none was
+        const ref = wornOff?.hrid
+            ? { itemLevel: details[wornOff.hrid]?.itemLevel || 0, refined: wornOff.hrid.endsWith('_refined') }
+            : { itemLevel: item.itemLevel || 0, refined: weaponHrid.endsWith('_refined') };
+        const level = levelOf(wornOff?.hrid ? wornOff.enhancementLevel : weapon.level);
+        const pick = pickPiece(
+            fitting,
+            pickCtx(ref, level, (hrid) => pieceServes(details[hrid], family))
+        );
+        if (pick) {
+            offHand = { action: wornOff ? 'swapped' : 'added', ...pick };
+            if (!pick.held) buys.push({ hrid: pick.hrid, level: pick.level, role: 'off hand' });
+            out.equipment[OFF_HAND] = { hrid: pick.hrid, enhancementLevel: pick.level };
+        } else {
+            offHand = { action: wornOff ? 'dropped' : 'none' };
+            out.equipment[OFF_HAND] = null;
+            notes.push('No off hand that fits this weapon can be worn: the slot is left empty.');
+        }
+    }
+
+    // Gear that serves only another style (or another element), and a charm focused on another style's skill
+    for (const [gearSlot, worn] of Object.entries(dto.equipment || {})) {
+        if (!worn?.hrid || WEAPON_SLOTS.includes(gearSlot) || gearSlot === OFF_HAND) continue;
+        const wornItem = details[worn.hrid];
+        if (!wornItem || pieceFits(wornItem, family, element)) continue;
+        const fitting = Object.entries(details)
+            .filter(
+                ([hrid, d]) =>
+                    d?.equipmentDetail?.type === gearSlot &&
+                    hrid !== worn.hrid &&
+                    meetsLevelRequirements(d, dto) &&
+                    pieceFits(d, family, element) &&
+                    (hasCombatStats(d) || gearSlot === CHARM)
+            )
+            .map(([hrid]) => hrid);
+        const ref = { itemLevel: wornItem.itemLevel || 0, refined: worn.hrid.endsWith('_refined') };
+        // Pieces that serve the new style first; one that merely fits (no offensive stats) when none does
+        const serving = (hrid) => pieceServes(details[hrid], family);
+        const to = pickPiece(fitting, pickCtx(ref, levelOf(worn.enhancementLevel), serving));
+        if (to) {
+            if (!to.held) buys.push({ hrid: to.hrid, level: to.level, role: 'gear' });
+            leave(worn, 'gear');
+            out.equipment[gearSlot] = { hrid: to.hrid, enhancementLevel: to.level };
+            gear.push({ slot: gearSlot, from: { hrid: worn.hrid, level: worn.enhancementLevel || 0 }, to });
+        } else {
+            gear.push({ slot: gearSlot, from: { hrid: worn.hrid, level: worn.enhancementLevel || 0 }, to: null });
+            notes.push(`${wornItem.name || worn.hrid} serves another style and nothing that fits can be worn: kept.`);
+        }
+    }
+    // Abilities the new weapon's style cannot use, for the new style's
+    const newStyle = abilityStyleFor(out, gameData, styleKey);
+    const abilityDetails = gameData?.abilityDetailMap || {};
+    const compatible = (hrid) => {
+        const detail = abilityDetails[hrid];
+        return Boolean(detail) && isAbilityCompatible(getAbilityCombatStyle(detail), newStyle);
+    };
+    const bar = Array.isArray(out.abilities) ? out.abilities.map((a) => (a ? { ...a } : a)) : [];
+    const onBar = new Set(bar.filter((a) => a?.hrid).map((a) => a.hrid));
+    // The guide's set for the new weapon's archetype comes first, then whatever else the player holds
+    const plan = buildGuidePlan(out, gameData);
+    const guideOrder = plan ? [...plan.memberOf.keys()] : [];
+    const abilities = [];
+    const learns = [];
+    const dropped = [];
+    bar.forEach((ability, index) => {
+        if (!ability?.hrid || compatible(ability.hrid)) return;
+        const special = index === 0;
+        const fits = (hrid) =>
+            !onBar.has(hrid) && compatible(hrid) && Boolean(abilityDetails[hrid]?.isSpecialAbility) === special;
+        const heldPick = [
+            ...guideOrder.filter((hrid) => fits(hrid) && holdings.abilityLevel(hrid) > 0),
+            ...holdings
+                .abilityHrids()
+                .filter((hrid) => fits(hrid) && !guideOrder.includes(hrid))
+                .sort((a, b) => holdings.abilityLevel(b) - holdings.abilityLevel(a)),
+        ][0];
+        const learnPick = heldPick ? null : guideOrder.find((hrid) => fits(hrid));
+        const pick = heldPick || learnPick;
+        dropped.push(ability.hrid);
+        const from = { hrid: ability.hrid, level: ability.level || 0 };
+        if (!pick) {
+            bar[index] = null;
+            abilities.push({ slot: index, from, to: null });
+            notes.push(
+                `No ${styleLabel(styleKey)} ability fits slot ${index === 0 ? 'Special' : index}: ` +
+                    `${abilityDetails[ability.hrid]?.name || ability.hrid} is taken off and the slot left empty.`
+            );
+            return;
+        }
+        onBar.add(pick);
+        const held = Boolean(heldPick);
+        const level = held ? holdings.abilityLevel(pick) : 1;
+        if (!held) learns.push({ hrid: pick, level: 1 });
+        const keep = Array.isArray(ability.triggers) && genericTriggers(ability.triggers);
+        bar[index] = { hrid: pick, level, triggers: keep ? ability.triggers : null };
+        abilities.push({ slot: index, from, to: { hrid: pick, level, held }, triggers: keep ? 'kept' : 'default' });
+    });
+    out.abilities = bar;
+
+    // Coffees whose level buff only another style reads, for the new style's of the same tier
+    const pools = buildBuffDrinkPools(gameData);
+    const drinks = [];
+    const droppedDrinks = [];
+    out.drinks = (out.drinks || []).map((drink, index) => {
+        if (!drink?.hrid) return drink;
+        const { swap, entry } = drinkForFamily(drink.hrid, family, pools);
+        if (!swap) return drink;
+        droppedDrinks.push(drink.hrid);
+        if (!entry || (out.drinks || []).some((other) => other?.hrid === entry.hrid)) {
+            drinks.push({ index, from: drink.hrid, to: null });
+            return null;
+        }
+        drinks.push({ index, from: drink.hrid, to: entry.hrid });
+        return { hrid: entry.hrid, triggers: entry.triggers || null };
+    });
+
+    // A trigger left on the bar that names a dropped ability or coffee can no longer fire as set: back to its default
+    const goneSlugs = new Set([...dropped, ...droppedDrinks].map(conditionSlug));
+    const triggerResets = [];
+    const resetStale = (list, kind) =>
+        (list || []).map((entry, index) => {
+            if (!entry?.hrid || !Array.isArray(entry.triggers)) return entry;
+            const stale = entry.triggers.find((row) => goneSlugs.has(conditionSlug(row?.conditionHrid)));
+            if (!stale) return entry;
+            triggerResets.push({ kind, index, hrid: entry.hrid, condition: stale.conditionHrid });
+            return { ...entry, triggers: null };
+        });
+    if (goneSlugs.size) {
+        out.abilities = resetStale(out.abilities, 'ability');
+        out.drinks = resetStale(out.drinks, 'drink');
+        out.food = resetStale(out.food, 'food');
+    }
+
+    return {
+        ok: true,
+        match,
+        styleKey,
+        dto: out,
+        weapon,
+        offHand,
+        gear,
+        abilities,
+        drinks,
+        triggerResets,
+        buys,
+        learns,
+        sells,
+        notes,
+    };
+}
+
+/**
+ * What a switch costs: the pieces bought, the abilities learned, minus the old pieces sold.
+ *
+ * Held pieces are not bought. A sale is the after-tax proceeds of one unit (tax once, floored per unit as the game
+ * pays it); an untradable piece is not sold. A piece nothing prices is never counted as 0: the total is marked
+ * partial and the piece named.
+ *
+ * @param {Object} kit - From {@link buildSwitchedKit}
+ * @param {Object} options
+ * @param {Object} options.gameData
+ * @param {boolean} options.isSelf
+ * @param {number} options.taxRate - The seller's tax rate (0 for Iron Cow)
+ * @param {Function} [options.buyPrice] - (hrid, level) → number|null
+ * @param {Function} [options.sellPrice] - (hrid, level) → number|null, before tax
+ * @param {Function} [options.learnCost] - (hrid) → number|null
+ * @returns {{buy: number, learn: number, sell: number, net: number, unpricedBuys: string[], unpricedSells: string[],
+ *   kept: string[], partial: 'none'|'atLeast'|'atMost'|'both'}}
+ */
+export function priceSwitch(kit, options) {
+    const {
+        gameData,
+        isSelf,
+        taxRate,
+        buyPrice = defaultBuyPrice,
+        sellPrice = defaultSellPrice,
+        learnCost = (hrid) => defaultLearnCost(hrid, isSelf),
+    } = options;
+    const details = gameData?.itemDetailMap || {};
+    const name = (hrid, level) => `${details[hrid]?.name || hrid.split('/').pop()}${level ? ` +${level}` : ''}`;
+    let buy = 0;
+    let learn = 0;
+    let sell = 0;
+    const unpricedBuys = [];
+    const unpricedSells = [];
+    const kept = [];
+    for (const piece of kit.buys || []) {
+        const price = buyPrice(piece.hrid, piece.level);
+        if (price == null) unpricedBuys.push(name(piece.hrid, piece.level));
+        else buy += price;
+    }
+    for (const ability of kit.learns || []) {
+        const cost = learnCost(ability.hrid);
+        if (cost == null) unpricedBuys.push(`${gameData?.abilityDetailMap?.[ability.hrid]?.name || ability.hrid} book`);
+        else learn += cost;
+    }
+    for (const piece of kit.sells || []) {
+        if (details[piece.hrid]?.isTradable !== true) {
+            kept.push(name(piece.hrid, piece.level));
+            continue;
+        }
+        const price = sellPrice(piece.hrid, piece.level);
+        if (price == null) unpricedSells.push(name(piece.hrid, piece.level));
+        else sell += floorPriceAfterTax(price, taxRate);
+    }
+    const buyPartial = unpricedBuys.length > 0;
+    const sellPartial = unpricedSells.length > 0;
+    return {
+        buy,
+        learn,
+        sell,
+        net: buy + learn - sell,
+        unpricedBuys,
+        unpricedSells,
+        kept,
+        partial: buyPartial && sellPartial ? 'both' : buyPartial ? 'atLeast' : sellPartial ? 'atMost' : 'none',
+    };
+}
+
+/**
+ * The weapons that could stand for one style in the ranking, best first under a Match mode, and the ones the
+ * character cannot wear.
+ *
+ * - `held`: the best copy held (highest item level, then enhancement); else the cheapest of the highest tier not
+ *   above the worn weapon's, ★ only for a worn ★.
+ * - `equivalent`: the nearest item level to the worn weapon, ★ for ★ (plain when the style has no ★ there); a copy
+ *   held at the worn level first, else the cheapest of that tier.
+ * - `budget`: every wearable weapon, strongest first (item level, ★ before plain): the budget search takes the first
+ *   it can afford.
+ *
+ * @param {Object} dto
+ * @param {Object} gameData
+ * @param {string} styleKey
+ * @param {Object} options
+ * @param {string} options.match
+ * @param {Function} options.makeHoldings - () → a fresh {@link Holdings}
+ * @param {Function} [options.buyPrice]
+ * @returns {{weapons: string[], unwearable: Array<{hrid: string, name: string, unmet: string[]}>}}
+ */
+export function weaponsForStyle(dto, gameData, styleKey, options) {
+    const { match, makeHoldings, buyPrice = defaultBuyPrice } = options;
+    const all = listSwitchWeapons(dto, gameData).filter((w) => w.styleKey === styleKey && !w.isCurrent);
+    const wearable = all.filter((w) => w.wearable);
+    if (!wearable.length) {
+        return { weapons: [], unwearable: all.map((w) => ({ hrid: w.hrid, name: w.name, unmet: w.unmet })) };
+    }
+    const details = gameData?.itemDetailMap || {};
+    const current = currentWeapon(dto, gameData);
+    const hrids = wearable.map((w) => w.hrid);
+    if (match === 'budget') {
+        const order = [...wearable].sort((a, b) => b.itemLevel - a.itemLevel || Number(b.refined) - Number(a.refined));
+        return { weapons: order.map((w) => w.hrid), unwearable: [] };
+    }
+    const ref = current
+        ? { itemLevel: current.item?.itemLevel || 0, refined: current.hrid.endsWith('_refined') }
+        : null;
+    let pool = hrids;
+    if (match === 'held' && ref && !bestHeld(hrids, details, makeHoldings())) {
+        // Nothing held: no tier above the worn one; the lowest the character can wear when all are above it
+        const below = hrids.filter((hrid) => (details[hrid]?.itemLevel || 0) <= ref.itemLevel);
+        if (!below.length) {
+            const lowest = Math.min(...hrids.map((hrid) => details[hrid]?.itemLevel || 0));
+            pool = hrids.filter((hrid) => (details[hrid]?.itemLevel || 0) === lowest);
+        }
+    }
+    const pick = pickPiece(pool, {
+        match,
+        level: match === 'equivalent' ? current?.enhancementLevel || 0 : 0,
+        ref: match === 'held' && pool !== hrids ? null : ref,
+        details,
+        holdings: makeHoldings(),
+        buyPrice,
+    });
+    return { weapons: pick ? [pick.hrid] : [], unwearable: [] };
+}
+
+/**
+ * Build a switched kit under a Match mode, the budget search included.
+ *
+ * "Same total cost" spends what the replaced pieces sell for (after tax): every weapon offered (strongest first) is
+ * tried at every enhancement level from the top down, the gear matched at the same level, and the first kit whose
+ * buys and books come within {@link BUDGET_TOLERANCE} of that value is taken. A level whose buys are not all priced is
+ * skipped, since it cannot be shown to fit. When nothing fits, the cheapest kit at +0 is taken and marked over budget.
+ *
+ * @param {Object} dto
+ * @param {string[]} weapons - Weapon hrids to try, in order (one for Compare, as picked)
+ * @param {Object} gameData
+ * @param {Object} options
+ * @param {string} options.match
+ * @param {Function} options.makeHoldings - () → a fresh {@link Holdings}
+ * @param {Object} options.pricing - `priceSwitch` options without the kit (gameData, isSelf, taxRate, prices)
+ * @param {number} [options.maxLevel] - Highest enhancement the budget search tries
+ * @returns {{kit: Object, cost: Object, budget?: {value: number, partial: boolean, unpriced: string[],
+ *   overBudget: boolean, level: number}}}
+ */
+export function buildKitForMatch(dto, weapons, gameData, options) {
+    const { match, makeHoldings, pricing } = options;
+    const buyPrice = pricing.buyPrice || defaultBuyPrice;
+    const build = (hrid, level) =>
+        buildSwitchedKit(dto, hrid, gameData, { holdings: makeHoldings(), match, level, buyPrice });
+    if (match !== 'budget') {
+        const kit = build(weapons[0]);
+        return { kit, cost: kit.ok ? priceSwitch(kit, pricing) : null };
+    }
+    const top = Math.max(0, Math.floor(options.maxLevel ?? maxEnhancementLevel(gameData)));
+    // The replaced pieces are the same at every level, so the budget is read off any build
+    const probe = build(weapons[0], 0);
+    if (!probe.ok) return { kit: probe, cost: null };
+    const probeCost = priceSwitch(probe, pricing);
+    const budget = {
+        value: probeCost.sell,
+        partial: probeCost.unpricedSells.length > 0,
+        unpriced: probeCost.unpricedSells,
+        overBudget: false,
+        level: 0,
+    };
+    const ceiling = budget.value * (1 + BUDGET_TOLERANCE);
+    for (const hrid of weapons) {
+        for (let level = top; level >= 0; level--) {
+            const kit = build(hrid, level);
+            if (!kit.ok) break;
+            const cost = priceSwitch(kit, pricing);
+            if (cost.unpricedBuys.length) continue;
+            if (cost.buy + cost.learn <= ceiling) return { kit, cost, budget: { ...budget, level } };
+        }
+    }
+    // Nothing fits: the cheapest kit at +0
+    let best = null;
+    for (const hrid of weapons) {
+        const kit = build(hrid, 0);
+        if (!kit.ok) continue;
+        const cost = priceSwitch(kit, pricing);
+        const spend = cost.unpricedBuys.length ? Infinity : cost.buy + cost.learn;
+        if (!best || spend < best.spend) best = { kit, cost, spend };
+    }
+    return { kit: best.kit, cost: best.cost, budget: { ...budget, overBudget: true, level: 0 } };
+}
+
+/**
+ * The styles a build could switch to, one row each, in display order (the worn weapon's style left out: the current
+ * kit stands for it).
+ * @param {Object} dto
+ * @param {Object} gameData
+ * @returns {string[]} Style keys
+ */
+export function switchStyles(dto, gameData) {
+    const current = currentWeapon(dto, gameData);
+    const keys = new Set(listSwitchWeapons(dto, gameData).map((w) => w.styleKey));
+    if (current) keys.delete(current.styleKey);
+    return [...keys];
+}
+
+/**
+ * Simulate several kits of one player on one seed and read each one's figures.
+ *
+ * Every kit runs on the same seed and the same worker count, so the runs draw the same random numbers and a
+ * difference between two is the kit, not luck (engine/rng.js). The other party members are simulated as loaded; only
+ * the player being switched changes. Stops cleanly: a stopped run comes back `stopped`, with whatever finished.
+ *
+ * @param {Object} params
+ * @param {Object} params.gameData
+ * @param {Array<Object>} params.playerDTOs - The party as loaded
+ * @param {string} params.playerHrid - The player being switched
+ * @param {Array<{key: string, dto: Object}>} params.kits - That player's builds to simulate
+ * @param {string} params.zoneHrid
+ * @param {number} params.difficultyTier
+ * @param {number} params.hours - Raised to at least {@link MIN_SWITCH_HOURS}
+ * @param {Object} params.communityBuffs
+ * @param {number|null} [params.saleTaxRate] - The analyzed player's, when they are not the live character
+ * @param {AbortSignal} [params.signal]
+ * @param {Function} [params.onProgress] - ({done, total, key})
+ * @param {number} [params.concurrency] - Runs at once
+ * @param {number} [params.workersPerRun] - Workers each run is split across (the same for every run)
+ * @param {Function} [params.runSim] - Injected for tests
+ * @param {Function} [params.measure] - Injected for tests (`computeMetrics`)
+ * @returns {Promise<{metrics: Map<string, Object>, stopped: boolean, hours: number, seed: number}>}
+ */
+export async function runSwitchSims(params) {
+    const {
+        gameData,
+        playerDTOs,
+        playerHrid,
+        kits,
+        zoneHrid,
+        difficultyTier,
+        communityBuffs,
+        saleTaxRate = null,
+        signal = null,
+        onProgress = null,
+        concurrency = 1,
+        workersPerRun = 1,
+        runSim = runSimulation,
+        measure = computeMetrics,
+    } = params;
+    const hours = Math.max(MIN_SWITCH_HOURS, Number(params.hours) || 0);
+    const seed = randomSeed();
+    const priceCache = new Map();
+    seedSimPriceCache(priceCache, gameData, {
+        zoneHrid,
+        ...(Number.isFinite(saleTaxRate) ? { saleTaxRate } : {}),
+        consumableHrids: [
+            ...playerDTOs.flatMap((dto) => [...(dto?.food || []), ...(dto?.drinks || [])]),
+            ...kits.flatMap((kit) => [...(kit.dto?.food || []), ...(kit.dto?.drinks || [])]),
+        ].map((entry) => entry?.hrid),
+    });
+    const metrics = new Map();
+    const queue = [...kits];
+    let done = 0;
+    let stopped = false;
+    const stop = () => signal?.aborted;
+
+    const lane = async () => {
+        while (queue.length) {
+            if (stop()) {
+                stopped = true;
+                return;
+            }
+            const kit = queue.shift();
+            const party = playerDTOs.map((dto) => (dto?.hrid === playerHrid ? kit.dto : dto));
+            let result;
+            try {
+                result = await runSim(
+                    {
+                        gameData,
+                        playerDTOs: party,
+                        zoneHrid,
+                        difficultyTier,
+                        hours,
+                        communityBuffs,
+                        seed,
+                        taskDamageMode: TASK_DAMAGE_OFF,
+                    },
+                    null,
+                    { preempt: false, workers: workersPerRun, signal }
+                );
+            } catch (error) {
+                if (stop()) {
+                    stopped = true;
+                    return;
+                }
+                throw error;
+            }
+            if (stop()) {
+                stopped = true;
+                return;
+            }
+            metrics.set(
+                kit.key,
+                measure(result, gameData, playerHrid, hours, {
+                    priceCache,
+                    ...(Number.isFinite(saleTaxRate) ? { saleTaxRate } : {}),
+                })
+            );
+            done++;
+            onProgress?.({ done, total: kits.length, key: kit.key });
+        }
+    };
+    const lanes = Math.max(1, Math.min(Math.floor(concurrency) || 1, kits.length));
+    await Promise.all(Array.from({ length: lanes }, lane));
+    return { metrics, stopped: stopped || Boolean(stop()), hours, seed };
+}
+
+/**
+ * How many workers each of a batch's runs gets, the same for all so the seed pairs them.
+ * @param {number} runsAtOnce
+ * @returns {number}
+ */
+export function workersPerRun(runsAtOnce) {
+    return Math.max(1, Math.floor((getMaxWorkers() || 1) / Math.max(1, runsAtOnce)));
+}
