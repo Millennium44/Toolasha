@@ -640,6 +640,41 @@ describe('arranging by hand', () => {
         save.mockRestore();
     });
 
+    test('closing the panel mid-drag of a tile ends the drag, and the reopened panel draws', () => {
+        const [first] = threeUnlocked();
+        first.dispatchEvent(new window.PointerEvent('pointerdown', { button: 0, bubbles: true }));
+        expect(overlayPanel.interacting).toBe(true);
+
+        // Closed from the keyboard with the tile still held: no release has arrived
+        overlayPanel.hide();
+        expect(overlayPanel.interacting).toBe(false);
+
+        overlayPanel.show();
+        expect([...overlayPanel.tiles.keys()]).toEqual(['a', 'b', 'c']);
+        expect(overlayPanel.canvasEl.children.length).toBe(3);
+
+        // The release, when it does come, belongs to a drag that is over
+        const save = vi.spyOn(overlayPanel, '_save');
+        const orderBefore = [...overlayPanel.settings.order];
+        document.dispatchEvent(new window.PointerEvent('pointermove', { clientX: 180, clientY: 20, bubbles: true }));
+        document.dispatchEvent(new window.PointerEvent('pointerup', { bubbles: true }));
+        expect(save).not.toHaveBeenCalled();
+        expect(overlayPanel.settings.order).toEqual(orderBefore);
+        save.mockRestore();
+    });
+
+    test('a tile drag that ends normally still saves once and leaves nothing behind', () => {
+        const [first] = threeUnlocked();
+        const save = vi.spyOn(overlayPanel, '_save');
+        drag(first, 180, 20);
+
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(overlayPanel.interacting).toBe(false);
+        expect(overlayPanel._spanTeardowns?.size || 0).toBe(0);
+        expect(first.style.opacity).toBe('');
+        save.mockRestore();
+    });
+
     test('and never past the columns there are', () => {
         const [first] = threeUnlocked();
         Object.defineProperty(overlayPanel.canvasEl, 'clientWidth', { value: 200, configurable: true });

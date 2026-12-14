@@ -4130,15 +4130,21 @@ class OverlayPanel {
             tile.style.zIndex = '2';
         };
 
-        const onPointerUp = () => {
-            if (!dragging) return;
+        // Takes the document listeners away without saving or drawing: what a panel closed mid-drag needs
+        const detach = () => {
             dragging = false;
-            this.interacting = false;
+            this._spanTeardowns?.delete(detach);
             tile.style.opacity = '';
             tile.style.zIndex = '';
             document.removeEventListener('pointermove', onPointerMove);
             document.removeEventListener('pointerup', onPointerUp);
             document.removeEventListener('pointercancel', onPointerUp);
+        };
+
+        const onPointerUp = () => {
+            if (!dragging) return;
+            detach();
+            this.interacting = false;
 
             this._save();
             this._renderBody();
@@ -4161,6 +4167,9 @@ class OverlayPanel {
             document.addEventListener('pointermove', onPointerMove);
             document.addEventListener('pointerup', onPointerUp);
             document.addEventListener('pointercancel', onPointerUp);
+            // Closing the panel mid-drag must take these with it, and the suspended redraws: left behind,
+            // `interacting` stayed set and the reopened panel drew nothing until the next release anywhere
+            (this._spanTeardowns ||= new Set()).add(detach);
         });
     }
 
@@ -4471,7 +4480,7 @@ class OverlayPanel {
         this.detachResize = null;
         if (this._spanTeardowns?.size) {
             for (const detachSpan of [...this._spanTeardowns]) detachSpan();
-            // The abandoned resize had suspended redraws; nothing is left to end it
+            // The abandoned tile drag or resize had suspended redraws; nothing is left to end it
             this.interacting = false;
         }
         this._spanTeardowns?.clear();
