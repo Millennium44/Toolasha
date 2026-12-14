@@ -42,6 +42,7 @@ import {
     renderTotalsSection,
     totalsRowStyle,
     taxedHistoryTotal,
+    isHistoryResultUnpriced,
 } from './history-totals-table.js';
 import { renderCatalystColumnHeader, renderCatalystCountCell } from './alchemy-catalyst-columns.js';
 import { computeExpectedSuccesses, formatExpectedSuccesses } from './alchemy-expected-successes.js';
@@ -1447,7 +1448,8 @@ class TransmuteHistoryViewer {
                 revenueShopValued = true;
                 continue;
             }
-            if (result.unpriced) {
+            // The same pre-flag 0 with no shop value either is "could not price", never "worth nothing"
+            if (isHistoryResultUnpriced(result)) {
                 revenueUnpriced = true;
                 continue;
             }
@@ -1643,8 +1645,8 @@ class TransmuteHistoryViewer {
                 } else {
                     const total = formatKMB(result.totalValue || 0, 1);
                     const each = formatKMB(result.priceEach || 0, 1);
-                    text.textContent = `${name} x${result.count} = ${total}${result.unpriced ? '¶' : ''} (${each} each)`;
-                    if (result.unpriced) {
+                    text.textContent = `${name} x${result.count} = ${total}${isHistoryResultUnpriced(result) ? '¶' : ''} (${each} each)`;
+                    if (isHistoryResultUnpriced(result)) {
                         text.title = 'The market could not price this output — this value is incomplete, not zero.';
                     }
                 }
@@ -2429,7 +2431,7 @@ class TransmuteHistoryViewer {
                     }
                     const total = formatKMB(result.totalValue || 0, 1);
                     const each = formatKMB(result.priceEach || 0, 1);
-                    return `${name} x${result.count} = ${total} (${each} each${result.unpriced ? ', unpriced' : ''})`;
+                    return `${name} x${result.count} = ${total} (${each} each${isHistoryResultUnpriced(result) ? ', unpriced' : ''})`;
                 });
 
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);

@@ -155,6 +155,21 @@ describe('decompose history: Labyrinth Token is valued through the shop, not pri
         expect(detail.revenueUnpriced).toBe(true);
     });
 
+    test('a pre-flag zero stays unpriced (not zero) when the shop has nothing priced either', () => {
+        state.shardPrice = 0;
+        const legacy = sessionWithTokenResult();
+        // Recorded before results carried the `unpriced` field at all
+        legacy.results[TOKEN_HRID] = { totalValue: 0, priceEach: 0, count: 90 };
+        const detail = decomposeHistoryViewer.computeSessionProfit(legacy);
+
+        expect(detail.revenue).toBe(0);
+        expect(detail.revenueUnpriced).toBe(true);
+
+        const cell = document.createElement('td');
+        decomposeHistoryViewer.renderResultsCell(cell, legacy);
+        expect(cell.textContent).toContain('¶');
+    });
+
     test('the results cell marks the line as shop-derived, with a value and a tooltip naming the shop item', () => {
         state.shardPrice = 5500;
         const cell = document.createElement('td');
