@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Buy form shows what fills at each price
+
+- The New Buy Listing form shows how a buy fills through the visible sell offers, cheapest first: units at each price, the total and average, and the coins that come back to collect.
+- My Listings shows a filled buy at what it really cost, the refund for cheaper fills taken off, instead of every unit at your limit price.
+
 ### Less stutter in combat and guild trials
 
 - Guild trial tracking, the damage tracker, floating combat text and several page watchers do far less work on each combat update, so the page hitches less while fighting.
