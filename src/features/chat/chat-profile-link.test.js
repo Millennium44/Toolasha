@@ -99,6 +99,19 @@ describe('guild kick lines link both names', () => {
         expect(linkedNames('[Guild] nutsaccio has been kicked by miku.')).toEqual(['nutsaccio', 'miku']);
     });
 
+    test('a signup removal links the remover and the removed member', () => {
+        expect(linkedNames("miku removed Hasik's signup for Foraging.")).toEqual(['miku', 'Hasik']);
+        expect(linkedNames("[12/14 10:23:49 AM] miku removed Hasik's signup for Foraging.")).toEqual(['miku', 'Hasik']);
+        expect(linkedNames("[Guild] [12/14 10:23:49 AM] miku removed miku's signup for Milking.")).toEqual([
+            'miku',
+            'miku',
+        ]);
+    });
+
+    test('ordinary chat that mentions removing a signup is not linked', () => {
+        expect(linkedNames("I removed Hasik's signup for Foraging, sorry")).toEqual([]);
+    });
+
     test('KICK_RE captures both names in order', () => {
         const m = 'nutsaccio has been kicked by miku.'.match(KICK_RE);
         expect(m?.[1]).toBe('nutsaccio');

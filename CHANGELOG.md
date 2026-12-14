@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Signup removals link both names
+
+In chat, "miku removed Hasik's signup for Foraging." now makes both names clickable to open their profiles, in the main chat and the pop-out window.
+
 ### Pricing and planning follow your choices
 
 - The goal planner's Within budget route spends only what the goals above leave; Iron Cow rates are never capped by market volume; calibration prices results on your own Buy/Sell sides.
