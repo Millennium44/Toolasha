@@ -35,8 +35,16 @@ vi.mock('../../utils/shopping-list.js', () => ({
     clearShoppingList: () => {},
 }));
 
-const { buildWalkSteps, contextBlock, heldAtLevelZero, ShrineWalker, findExchangeControls, exchangeStackFor } =
-    await import('./guild-shrine-walk.js');
+const {
+    buildWalkSteps,
+    contextBlock,
+    heldAtLevelZero,
+    ShrineWalker,
+    findExchangeControls,
+    exchangeStackFor,
+    describeStep,
+    MAX_EXCHANGE_BATCHES,
+} = await import('./guild-shrine-walk.js');
 
 const BLUE = '/items/blue_guild_credit';
 const PURPLE = '/items/purple_guild_credit';
@@ -109,9 +117,10 @@ describe('buildWalkSteps', () => {
             `exchange:${PURPLE}:${CHEESE}`,
         ]);
         const [buy, blue, purple] = steps;
-        expect(buy).toMatchObject({ count: 150, blocked: null });
+        // 50 left after Blue's 200: two whole Purple exchanges of 20, and the three still owed bought (60 Cheese,
+        // less the 10 left over)
+        expect(buy).toMatchObject({ count: 50, blocked: null });
         expect(blue).toMatchObject({ batches: 20, pressBatches: 20, blocked: null });
-        // 50 left after Blue's 200: two whole Purple exchanges of 20
         expect(purple).toMatchObject({ batches: 5, pressBatches: 2, blocked: null });
     });
 
@@ -146,14 +155,10 @@ describe('buildWalkSteps', () => {
         const tokenSteps = [
             { creditItemHrid: BLUE, creditName: 'Blue Guild Credit', tokens: 3, credits: 30, owed: 25 },
         ];
-        const spare = buildWalkSteps(plan({ missingMats: [], steps: [], tokenSteps, levelTokens: 80 }), [
-            stack(TOKEN, 82),
-        ]);
+        const spare = buildWalkSteps(plan({ shoppingOwed: {}, tokenSteps, levelTokens: 80 }), [stack(TOKEN, 82)]);
         expect(spare[0]).toMatchObject({ kind: 'exchange', viaTokens: true, batches: 3, pressBatches: 2 });
 
-        const none = buildWalkSteps(plan({ missingMats: [], steps: [], tokenSteps, levelTokens: 100 }), [
-            stack(TOKEN, 100),
-        ]);
+        const none = buildWalkSteps(plan({ shoppingOwed: {}, tokenSteps, levelTokens: 100 }), [stack(TOKEN, 100)]);
         expect(none[0].pressBatches).toBe(0);
         expect(none[0].blocked.code).toBe('short');
     });
@@ -173,6 +178,51 @@ describe('buildWalkSteps', () => {
         expect(steps).toHaveLength(1);
         expect(steps[0]).toMatchObject({ kind: 'unpriced', creditHrid: GOLD, owed: 4 });
         expect(steps[0].blocked.code).toBe('norate');
+    });
+
+    test('held stock of another source goes before buying the cheapest one', () => {
+        const FORAGING = '/items/foraging_essence';
+        const ALCHEMY = '/items/alchemy_essence';
+        const conversions = {
+            [BLUE]: [
+                { hrid: ALCHEMY, name: 'Alchemy Essence', itemCount: 10, creditCount: 1, askPrice: 1, askGPC: 10 },
+                {
+                    hrid: FORAGING,
+                    name: 'Foraging Essence',
+                    itemCount: 10,
+                    creditCount: 1,
+                    askPrice: 1.1,
+                    askGPC: 11,
+                    bidGPC: 9,
+                },
+            ],
+        };
+        const steps = buildWalkSteps(plan({ conversions, shoppingOwed: { [BLUE]: 30 } }), [stack(FORAGING, 200)]);
+        // 20 Blue from the 200 Foraging held; only the other 10 are bought, as Alchemy
+        expect(steps.map((s) => s.id)).toEqual([
+            `buy:${ALCHEMY}`,
+            `exchange:${BLUE}:${ALCHEMY}`,
+            `exchange:${BLUE}:${FORAGING}`,
+        ]);
+        expect(steps[0].count).toBe(100);
+        expect(steps[2]).toMatchObject({ pressBatches: 20, heldSource: true, blocked: null });
+        expect(describeStep(steps[2])).toBe('exchange 200 Foraging Essence (from held stock) → 20 Blue');
+
+        // Worth more sold than the plan's source costs: kept, and bought instead
+        conversions[BLUE][1].bidGPC = 12;
+        const kept = buildWalkSteps(plan({ conversions, shoppingOwed: { [BLUE]: 30 } }), [stack(FORAGING, 200)]);
+        expect(kept.map((s) => s.id)).toEqual([`buy:${ALCHEMY}`, `exchange:${BLUE}:${ALCHEMY}`]);
+        expect(kept[0].count).toBe(300);
+    });
+
+    test('a step bigger than one press allows is capped, and says how many presses', () => {
+        const conversions = { [BLUE]: [{ hrid: CHEESE, name: 'Cheese', itemCount: 10, creditCount: 1, askPrice: 5 }] };
+        const [step] = buildWalkSteps(plan({ conversions, shoppingOwed: { [BLUE]: 3_408_000 } }), [
+            stack(CHEESE, 34_080_000),
+        ]);
+        expect(step).toMatchObject({ batches: 3_408_000, pressBatches: MAX_EXCHANGE_BATCHES });
+        expect(describeStep(step)).toContain('exchange 10,000,000 Cheese → 1,000,000 Blue (3,408,000 owed');
+        expect(describeStep(step)).toContain('4 presses');
     });
 
     test('nothing missing and nothing to convert is an empty walk', () => {
@@ -388,6 +438,35 @@ describe('ShrineWalker', () => {
         expect(statusOf(el)).toContain('open the guild credit exchange (Purple)');
     });
 
+    test('the done line says what went through, and a part-filled exchange says so', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        // The game took 100 of the 200 asked for
+        win.onExchange = () => {
+            game.inventory = [stack(CHEESE, 200), stack(BLUE, 10)];
+        };
+        const el = host();
+        walker.mount('modal', el, plan({ shoppingOwed: { [BLUE]: 20 } }));
+        expect(await walker.pressNext('modal')).toBe('sent');
+        fire('items_updated');
+        expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe(
+            '✓ Exchanged 100 Cheese → 10 Blue (partly: 100 of 200; press Next step for the rest)'
+        );
+    });
+
+    test('a part-filled buy the plan no longer lists keeps its shortfall line', async () => {
+        const el = host();
+        game.inventory = [];
+        walker.mount('popout', el, plan({ shoppingOwed: { [BLUE]: 20 } }));
+        await walker.pressNext('popout'); // buy 200 Cheese
+        game.inventory = [stack(CHEESE, 80)];
+        // Re-planned onto tokens: no buy step for Cheese any more
+        walker.mount('popout', el, plan({ shoppingOwed: {} }));
+        const note = el.querySelector(`[data-step-id="bought:${CHEESE}"]`);
+        expect(note.textContent).toContain('Cheese: bought 80 of 200 so far, 120 still short');
+        expect(el.querySelectorAll('.mwi-shrine-walk-done')).toHaveLength(0);
+    });
+
     test('an exchange the game never answers times out with a message and nothing more is pressed', async () => {
         const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
         game.inventory = [stack(CHEESE, 300)];
@@ -471,7 +550,7 @@ describe('ShrineWalker', () => {
         game.inventory = [stack(CHEESE, 150)];
         walker.mount('popout', el, plan());
         await walker.pressNext('popout');
-        walker.mount('popout', el, plan({ missingMats: [] }));
+        walker.mount('popout', el, plan({ shoppingOwed: {} }));
         expect(el.querySelectorAll('.mwi-shrine-walk-done')).toHaveLength(0);
         expect(walker.pendingBuy).toBeNull();
     });

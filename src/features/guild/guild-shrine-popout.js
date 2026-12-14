@@ -18,7 +18,8 @@ import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
 export const POPOUT_GEOMETRY_KEY = 'guildShrinePlannerPopout';
 export const POPOUT_CLASS = 'mwi-shrine-planner-popout';
-const DEFAULT_SIZE = { width: 420, height: 560 };
+// Room for the walker bar and the plan below it without scrolling, clamped to the viewport
+const DEFAULT_SIZE = { width: 420, height: 600 };
 const MIN_SIZE = { width: 300, height: 200 };
 
 /**
@@ -42,7 +43,7 @@ export function openShrinePlannerPopout({ onClose }, existing = null) {
         right: '40px',
         zIndex: String(config.Z_FLOATING_PANEL),
         width: `min(${DEFAULT_SIZE.width}px, 92vw)`,
-        height: panelHeightCap(DEFAULT_SIZE.height),
+        height: panelHeightCap(DEFAULT_SIZE.height, 0.85),
         ...GAME_FRAME,
         color: '#e0e0e0',
         fontSize: '12px',
@@ -108,7 +109,7 @@ export function openShrinePlannerPopout({ onClose }, existing = null) {
         onResize: (size) => saveGeometry(POPOUT_GEOMETRY_KEY, size),
         onReset: () => {
             panel.style.width = `min(${DEFAULT_SIZE.width}px, 92vw)`;
-            panel.style.height = panelHeightCap(DEFAULT_SIZE.height);
+            panel.style.height = panelHeightCap(DEFAULT_SIZE.height, 0.85);
             clearSize(POPOUT_GEOMETRY_KEY);
         },
     });

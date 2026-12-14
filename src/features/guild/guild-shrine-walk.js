@@ -92,18 +92,43 @@ function shortName(name) {
 }
 
 /**
+ * The most exchanges one press can make: the game clamps `batchCount` to its MAX_GUILD_CREDIT_EXCHANGE_BATCH_COUNT
+ * (1e6 in the 2026-12-13 bundle), so a bigger step is walked in several presses.
+ */
+export const MAX_EXCHANGE_BATCHES = 1_000_000;
+
+/**
+ * Whether a held source other than the plan's own is worth handing over: selling it would not fetch more than
+ * buying the plan's source costs, per credit (bid against ask). A source with no bid cannot be sold at a known price,
+ * so it is used; one the plan's source has no ask to compare with is used too.
+ * @param {Object} option - A conversion option (`bidGPC`)
+ * @param {Object} top - The plan's cheapest option (`askGPC`)
+ * @returns {boolean}
+ */
+export function heldSourceWorthGiving(option, top) {
+    if (!(option?.bidGPC > 0) || !(top?.askGPC > 0)) return true;
+    return option.bidGPC <= top.askGPC;
+}
+
+/**
  * The plan's steps in the order they are walked, each with why it cannot be pressed right now.
  *
- * Buys first (every missing material), then the token exchanges, then the material exchanges, then any owed credit
- * nothing priced converts into. The held stock is shared out down the list, so two exchanges that give the same item
- * do not both count the same stack, and token exchanges only spend tokens the levels themselves do not need.
+ * Buys first, then the token exchanges, then the material exchanges, then any owed credit nothing priced converts
+ * into. Held stock goes before buying: for each credit the plan settles on the market, the plan's own (cheapest)
+ * source is exchanged from what is held, then any other held item that converts into it (cheapest per credit
+ * first, and only where selling it would not fetch more than the plan's source costs, see
+ * {@link heldSourceWorthGiving}); only what is still owed after that is bought, from the plan's source. So a
+ * source the player already holds is never dropped because the market's cheapest moved mid-walk. The held stock
+ * is shared out down the list, so two exchanges that give the same item do not both count the same stack, and
+ * token exchanges only spend tokens the levels themselves do not need.
  *
  * @param {Object} plan
- * @param {Array<{itemHrid, name, count}>} plan.missingMats - From creditShortfallMaterials
- * @param {Array<Object>} plan.steps - From creditConversionPlan
- * @param {Array<Object>} plan.tokenSteps - From tokenConversionPlan
+ * @param {Object} plan.conversions - Every priced conversion per credit, cheapest ask per credit first
+ *   (`buildTopConversions` with no limit); falls back to `topConversions`
  * @param {Object} plan.topConversions - Cheapest conversion per credit, `[credit][0]`
- * @param {Object<string, number>} plan.shoppingOwed - Credits settled through the market
+ * @param {Array<Object>} plan.tokenSteps - From tokenConversionPlan
+ * @param {Object<string, number>} plan.shoppingOwed - Credits settled through the market, net of held credits
+ * @param {Object<string, number>} plan.tokenOwed - Credits settled with tokens
  * @param {number} plan.levelTokens - Tokens the levels themselves cost
  * @param {string|null} plan.tokenHrid - The guild token's hrid
  * @param {Object} plan.itemDetailMap - The game's items
@@ -113,8 +138,6 @@ function shortName(name) {
 export function buildWalkSteps(plan, inventory) {
     if (!plan) return [];
     const {
-        missingMats = [],
-        steps = [],
         tokenSteps = [],
         topConversions = {},
         shoppingOwed = {},
@@ -123,28 +146,8 @@ export function buildWalkSteps(plan, inventory) {
         tokenHrid = null,
         itemDetailMap = {},
     } = plan;
+    const conversions = plan.conversions || topConversions || {};
     const out = [];
-
-    for (const mat of missingMats) {
-        if (!(mat.count > 0)) continue;
-        const option = Object.values(topConversions || {})
-            .map((list) => (list || [])[0])
-            .find((top) => top?.hrid === mat.itemHrid);
-        const priced = option?.askPrice > 0;
-        out.push({
-            id: `buy:${mat.itemHrid}`,
-            kind: 'buy',
-            itemHrid: mat.itemHrid,
-            itemName: mat.name || itemName(itemDetailMap, mat.itemHrid),
-            count: mat.count,
-            blocked: priced
-                ? null
-                : {
-                      code: 'unpriced',
-                      text: `unpriced: no sell listing seen for ${mat.name || itemName(itemDetailMap, mat.itemHrid)}; buy it by hand`,
-                  },
-        });
-    }
 
     // What each item has left once earlier steps have taken their share
     const left = new Map();
@@ -152,6 +155,87 @@ export function buildWalkSteps(plan, inventory) {
         if (!left.has(hrid)) left.set(hrid, heldAtLevelZero(inventory, hrid));
         return left.get(hrid);
     };
+
+    // The market half, worked out first because the buys (drawn first) are what the held stock leaves over
+    const exchanges = [];
+    const wanted = new Map(); // itemHrid → {name, units, priced}
+    const creditOrder = Object.keys(shoppingOwed || {})
+        .filter((hrid) => shoppingOwed[hrid] > 0)
+        .sort((a, b) => itemName(itemDetailMap, a).localeCompare(itemName(itemDetailMap, b)));
+    for (const creditHrid of creditOrder) {
+        const list = (conversions?.[creditHrid] || []).filter((o) => o?.hrid && o.itemCount > 0 && o.creditCount > 0);
+        const top = list[0];
+        if (!top) continue;
+        const creditName = itemName(itemDetailMap, creditHrid);
+        let remaining = shoppingOwed[creditHrid];
+        const take = (option) => {
+            const free = available(option.hrid);
+            const batches = Math.max(
+                0,
+                Math.min(Math.ceil(remaining / option.creditCount), Math.floor(free / option.itemCount))
+            );
+            if (batches > 0) {
+                left.set(option.hrid, free - batches * option.itemCount);
+                remaining -= batches * option.creditCount;
+            }
+            return batches;
+        };
+        const stepFor = (option, batches, pressBatches) => ({
+            id: `exchange:${creditHrid}:${option.hrid}`,
+            kind: 'exchange',
+            viaTokens: false,
+            creditHrid,
+            creditName,
+            itemHrid: option.hrid,
+            itemName: option.name || itemName(itemDetailMap, option.hrid),
+            perItems: option.itemCount,
+            perCredits: option.creditCount,
+            batches,
+            pressBatches: Math.min(pressBatches, MAX_EXCHANGE_BATCHES),
+            heldSource: option !== top,
+            blocked: null,
+        });
+
+        const topHeld = take(top);
+        const heldSteps = [];
+        const others = list
+            .slice(1)
+            .filter((o) => o.hrid !== top.hrid && heldSourceWorthGiving(o, top))
+            .sort((a, b) => (a.askGPC ?? a.bidGPC ?? Infinity) - (b.askGPC ?? b.bidGPC ?? Infinity));
+        for (const option of others) {
+            if (remaining <= 0) break;
+            const batches = take(option);
+            if (batches > 0) heldSteps.push(stepFor(option, batches, batches));
+        }
+        const buyBatches = remaining > 0 ? Math.ceil(remaining / top.creditCount) : 0;
+        if (buyBatches > 0) {
+            const entry = wanted.get(top.hrid) || {
+                name: top.name || itemName(itemDetailMap, top.hrid),
+                units: 0,
+                priced: top.askPrice > 0,
+            };
+            entry.units += buyBatches * top.itemCount;
+            wanted.set(top.hrid, entry);
+        }
+        if (topHeld + buyBatches > 0) exchanges.push(stepFor(top, topHeld + buyBatches, topHeld));
+        exchanges.push(...heldSteps);
+    }
+
+    for (const [itemHrid, entry] of wanted) {
+        // Units held but not yet spoken for count toward the buy (a part-filled exchange's remainder)
+        const count = entry.units - (left.get(itemHrid) || 0);
+        if (!(count > 0)) continue;
+        out.push({
+            id: `buy:${itemHrid}`,
+            kind: 'buy',
+            itemHrid,
+            itemName: entry.name,
+            count,
+            blocked: entry.priced
+                ? null
+                : { code: 'unpriced', text: `unpriced: no sell listing seen for ${entry.name}; buy it by hand` },
+        });
+    }
 
     const tokenConversions = (tokenHrid && itemDetailMap?.[tokenHrid]?.guildCreditConversions) || [];
     if (tokenHrid && !left.has(tokenHrid)) {
@@ -184,7 +268,7 @@ export function buildWalkSteps(plan, inventory) {
         }
         const batches = Math.ceil(step.owed / perCredits);
         const spare = available(tokenHrid);
-        const pressBatches = Math.min(batches, Math.floor(spare / perItems));
+        const pressBatches = Math.min(batches, Math.floor(spare / perItems), MAX_EXCHANGE_BATCHES);
         left.set(tokenHrid, spare - pressBatches * perItems);
         out.push({
             ...base,
@@ -203,36 +287,23 @@ export function buildWalkSteps(plan, inventory) {
     }
 
     const buying = new Set(out.filter((s) => s.kind === 'buy').map((s) => s.itemHrid));
-    for (const step of steps) {
-        const top = (topConversions?.[step.creditItemHrid] || [])[0];
-        const perItems = Number(top?.itemCount);
-        const perCredits = Number(top?.creditCount);
-        if (!(perItems > 0) || !(perCredits > 0)) continue;
-        const batches = Math.round(step.itemCount / perItems);
-        const held = available(step.itemHrid);
-        const pressBatches = Math.min(batches, Math.floor(held / perItems));
-        left.set(step.itemHrid, held - pressBatches * perItems);
-        // The planner counts enhanced copies as held (so no buy step), but the walker only gives the +0 stack
-        const enhanced = heldAllLevels(inventory, step.itemHrid) - heldAtLevelZero(inventory, step.itemHrid);
-        const shortText =
-            `not enough held: ${(batches * perItems).toLocaleString()} ${step.itemName} needed, ` +
-            `${held.toLocaleString()} free` +
-            (buying.has(step.itemHrid) ? '; buy them first' : '') +
-            (enhanced > 0 ? `; ${enhanced.toLocaleString()} enhanced ones are held: exchange those by hand` : '');
-        out.push({
-            id: `exchange:${step.creditItemHrid}:${step.itemHrid}`,
-            kind: 'exchange',
-            viaTokens: false,
-            creditHrid: step.creditItemHrid,
-            creditName: step.creditName || itemName(itemDetailMap, step.creditItemHrid),
-            itemHrid: step.itemHrid,
-            itemName: step.itemName || itemName(itemDetailMap, step.itemHrid),
-            perItems,
-            perCredits,
-            batches,
-            pressBatches,
-            blocked: pressBatches > 0 ? null : { code: 'short', text: shortText },
-        });
+    for (const step of exchanges) {
+        if (step.pressBatches <= 0) {
+            const held = heldAtLevelZero(inventory, step.itemHrid);
+            // The planner counts enhanced copies as held (so no buy step), but the walker only gives the +0 stack
+            const enhanced = heldAllLevels(inventory, step.itemHrid) - held;
+            step.blocked = {
+                code: 'short',
+                text:
+                    `not enough held: ${(step.batches * step.perItems).toLocaleString()} ${step.itemName} needed, ` +
+                    `${(left.get(step.itemHrid) || 0).toLocaleString()} free` +
+                    (buying.has(step.itemHrid) ? '; buy them first' : '') +
+                    (enhanced > 0
+                        ? `; ${enhanced.toLocaleString()} enhanced ones are held: exchange those by hand`
+                        : ''),
+            };
+        }
+        out.push(step);
     }
 
     const tokenStepCredits = new Set(tokenSteps.map((step) => step.creditItemHrid));
@@ -251,7 +322,7 @@ export function buildWalkSteps(plan, inventory) {
 
     for (const [creditHrid, owed] of Object.entries(shoppingOwed || {})) {
         if (!(owed > 0)) continue;
-        const top = (topConversions?.[creditHrid] || [])[0];
+        const top = (conversions?.[creditHrid] || [])[0];
         if (top?.hrid && top.itemCount > 0 && top.creditCount > 0) continue;
         const creditName = itemName(itemDetailMap, creditHrid);
         out.push({
@@ -445,7 +516,13 @@ export class ShrineWalker {
         this.log = [];
         this.message = null;
         this.characterId = null;
-        for (const { el } of this.mounts.values()) if (el?.isConnected) el.innerHTML = '';
+        for (const { el, bar } of this.mounts.values()) {
+            if (el?.isConnected) el.innerHTML = '';
+            if (bar?.isConnected) {
+                bar.innerHTML = '';
+                bar.style.display = 'none';
+            }
+        }
         this.mounts.clear();
     }
 
@@ -459,10 +536,12 @@ export class ShrineWalker {
      * @param {string} slot - 'modal' or 'popout'
      * @param {Element} el - Where to draw
      * @param {Object|null} plan - Inputs for {@link buildWalkSteps}; null when the planner has no targets
+     * @param {Element} [bar] - Where the Next step button and status line go (the top of the planner, kept in view);
+     *   with `el` when left out
      */
-    mount(slot, el, plan) {
+    mount(slot, el, plan, bar = null) {
         this._checkCharacter();
-        this.mounts.set(slot, { el, plan });
+        this.mounts.set(slot, { el, plan, bar });
         this._draw(slot);
     }
 
@@ -507,6 +586,9 @@ export class ShrineWalker {
         if (stillShort) return;
         const held = heldAtLevelZero(dataManager.getInventory?.() || [], this.pendingBuy.itemHrid);
         const bought = Math.max(0, held - this.pendingBuy.heldBefore);
+        // Bought part of it and the plan now buys something else: kept, so the shortfall stays on screen (as a note
+        // row) until the rest is bought or another buy is opened
+        if (bought > 0 && bought < this.pendingBuy.wanted) return;
         // The step can also leave the plan without a purchase (a lower target, another spend mode, a token cover,
         // a cheaper conversion): only a rise in what is held is a buy
         if (bought > 0) this._done(`Bought ${bought.toLocaleString()} ${this.pendingBuy.itemName}`);
@@ -523,14 +605,27 @@ export class ShrineWalker {
         const mount = this.mounts.get(slot);
         if (!mount?.el) return;
         const { el, plan } = mount;
+        const barEl = mount.bar || el;
         el.innerHTML = '';
-        if (!plan) return;
+        if (mount.bar) mount.bar.innerHTML = '';
+        if (!plan) {
+            if (mount.bar) mount.bar.style.display = 'none';
+            return;
+        }
         const { steps, next } = this.current(slot);
         this._noteBuys(steps);
 
         el.style.cssText =
             'margin-top:8px; padding:6px; border-radius:4px; border:1px solid rgba(196,181,253,0.3); ' +
             'background:rgba(0,0,0,0.2); font-size:11px; white-space:normal; overflow-wrap:anywhere;';
+        if (mount.bar) {
+            // Kept at the top of the planner's scroll box, so the button is never a scroll away
+            mount.bar.style.cssText =
+                'display:block; position:sticky; top:0; z-index:2; margin-bottom:6px; padding:5px 6px; ' +
+                'border-radius:4px; border:1px solid rgba(196,181,253,0.4); background:rgb(19, 20, 25); ' +
+                'font-size:11px; white-space:normal; overflow-wrap:anywhere;';
+        }
+        const listEl = el;
 
         const head = document.createElement('div');
         head.style.cssText = 'display:flex; align-items:center; gap:6px; margin-bottom:4px;';
@@ -559,7 +654,7 @@ export class ShrineWalker {
         });
         head.appendChild(title);
         head.appendChild(button);
-        el.appendChild(head);
+        barEl.appendChild(head);
 
         const status = document.createElement('div');
         status.className = 'mwi-shrine-walk-status';
@@ -589,14 +684,18 @@ export class ShrineWalker {
         }
         status.textContent = statusText;
         status.style.color = tone;
-        el.appendChild(status);
+        barEl.appendChild(status);
 
+        const listTitle = document.createElement('div');
+        listTitle.style.cssText = 'color:#c4b5fd; font-weight:600; margin-bottom:3px;';
+        listTitle.textContent = 'Plan steps';
+        if (mount.bar) listEl.appendChild(listTitle);
         for (const line of this.log) {
             const row = document.createElement('div');
             row.className = 'mwi-shrine-walk-done';
             row.style.cssText = 'color:#4ade80;';
             row.textContent = `✓ ${line}`;
-            el.appendChild(row);
+            listEl.appendChild(row);
         }
 
         for (const step of steps) {
@@ -616,7 +715,23 @@ export class ShrineWalker {
                     text += ` (bought ${bought.toLocaleString()} so far, ${step.count.toLocaleString()} still short)`;
             }
             row.textContent = text;
-            el.appendChild(row);
+            listEl.appendChild(row);
+        }
+
+        // A part-filled buy the plan no longer lists (it re-planned onto another material): still said
+        const buy = this.pendingBuy;
+        if (buy && !steps.some((s) => s.kind === 'buy' && s.itemHrid === buy.itemHrid)) {
+            const held = heldAtLevelZero(dataManager.getInventory?.() || [], buy.itemHrid);
+            const bought = Math.max(0, held - buy.heldBefore);
+            const row = document.createElement('div');
+            row.className = 'mwi-shrine-walk-step';
+            row.dataset.stepId = `bought:${buy.itemHrid}`;
+            row.dataset.state = 'note';
+            row.style.cssText = 'color:#fbbf24; padding:1px 0;';
+            row.textContent =
+                `⏸ ${buy.itemName}: bought ${bought.toLocaleString()} of ${buy.wanted.toLocaleString()} so far, ` +
+                `${(buy.wanted - bought).toLocaleString()} still short (the plan now covers the rest another way)`;
+            listEl.appendChild(row);
         }
     }
 
@@ -646,7 +761,7 @@ export class ShrineWalker {
 
         if (next.kind === 'buy') {
             const heldBefore = heldAtLevelZero(dataManager.getInventory?.() || [], next.itemHrid);
-            this.pendingBuy = { itemHrid: next.itemHrid, itemName: next.itemName, heldBefore };
+            this.pendingBuy = { itemHrid: next.itemHrid, itemName: next.itemName, heldBefore, wanted: next.count };
             openShoppingList([{ itemHrid: next.itemHrid, name: next.itemName, count: next.count }], {
                 heading: 'Shrine plan',
             });
@@ -682,7 +797,9 @@ export class ShrineWalker {
                 return fail(`This exchange window is not the ${shortName(step.creditName)} one; nothing was pressed.`);
             }
             const stack = exchangeStackFor(instance, step.itemHrid);
-            const batches = stack ? Math.min(step.pressBatches, Math.floor(stack.count / step.perItems)) : 0;
+            const batches = stack
+                ? Math.min(step.pressBatches, Math.floor(stack.count / step.perItems), MAX_EXCHANGE_BATCHES)
+                : 0;
             if (!(batches > 0)) {
                 return fail(`Not enough ${step.itemName} in the inventory for one exchange; nothing was pressed.`);
             }
@@ -728,14 +845,20 @@ export class ShrineWalker {
 
             const inventory = dataManager.getInventory?.() || [];
             const creditsBefore = heldAtLevelZero(inventory, step.creditHrid);
+            const itemsBefore = heldAtLevelZero(inventory, step.itemHrid);
             const how = clickThroughReact(button, { reactFirst: true });
             if (how === 'none') return fail("Could not press the game's Exchange button; press it yourself.");
             const credits = batches * step.perCredits;
             this.pending = {
                 creditHrid: step.creditHrid,
                 creditsBefore,
+                itemHrid: step.itemHrid,
+                itemName: step.itemName,
+                itemsBefore,
+                plannedItems: items,
+                plannedCredits: credits,
+                creditName: shortName(step.creditName),
                 label: `${credits.toLocaleString()} ${shortName(step.creditName)}`,
-                done: `Exchanged ${items.toLocaleString()} ${step.itemName} → ${credits.toLocaleString()} ${shortName(step.creditName)}`,
                 how,
                 gen,
                 characterId,
@@ -790,7 +913,20 @@ export class ShrineWalker {
         if (now <= pending.creditsBefore) return;
         this._disarm();
         this.pending = null;
-        this._done(pending.done);
+        // What the inventory says went through, never the planned amount: the game clamps a count it will not take
+        const credits = now - pending.creditsBefore;
+        const itemsNow = heldAtLevelZero(dataManager.getInventory?.() || [], pending.itemHrid);
+        const spent = Math.max(0, pending.itemsBefore - itemsNow);
+        const line = `Exchanged ${spent.toLocaleString()} ${pending.itemName} → ${credits.toLocaleString()} ${pending.creditName}`;
+        if (credits < pending.plannedCredits) {
+            const ofItems = spent > 0 ? spent : Math.round((credits / pending.plannedCredits) * pending.plannedItems);
+            this._done(
+                `${line} (partly: ${ofItems.toLocaleString()} of ${pending.plannedItems.toLocaleString()}; ` +
+                    'press Next step for the rest)'
+            );
+        } else {
+            this._done(line);
+        }
         this.rerender();
     }
 }
@@ -806,9 +942,15 @@ export function describeStep(step) {
     const batches = step.pressBatches > 0 ? step.pressBatches : step.batches;
     const items = batches * step.perItems;
     const credits = batches * step.perCredits;
+    const presses =
+        step.batches > MAX_EXCHANGE_BATCHES
+            ? `; the game takes up to ${MAX_EXCHANGE_BATCHES.toLocaleString()} exchanges a press, so ` +
+              `${Math.ceil(step.batches / MAX_EXCHANGE_BATCHES)} presses`
+            : '';
+    const held = step.heldSource ? ' (from held stock)' : '';
     const partial =
         step.pressBatches > 0 && step.pressBatches < step.batches
-            ? ` (${(step.batches * step.perCredits).toLocaleString()} owed)`
+            ? ` (${(step.batches * step.perCredits).toLocaleString()} owed${presses})`
             : '';
-    return `exchange ${items.toLocaleString()} ${step.itemName} → ${credits.toLocaleString()} ${shortName(step.creditName)}${partial}`;
+    return `exchange ${items.toLocaleString()} ${step.itemName}${held} → ${credits.toLocaleString()} ${shortName(step.creditName)}${partial}`;
 }

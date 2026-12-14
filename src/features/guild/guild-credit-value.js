@@ -2118,6 +2118,12 @@ class GuildCreditValue {
         // below — so it is filled in afterwards.
         const suggestEl = document.createElement('div');
         suggestEl.className = 'mwi-shrine-next-buys';
+        // The walker's Next step button and status line go first, kept in view while the planner scrolls;
+        // filled in by recalculate(), below
+        const walkBarEl = document.createElement('div');
+        walkBarEl.className = 'mwi-shrine-walk-bar';
+        walkBarEl.style.display = 'none';
+        body.appendChild(walkBarEl);
         suggestEl.style.cssText =
             'margin-bottom:8px; padding:6px; border-radius:4px; border:1px solid rgba(255,255,255,0.1); background:rgba(0,0,0,0.2);';
         body.appendChild(suggestEl);
@@ -2162,7 +2168,7 @@ class GuildCreditValue {
             if (plans.length === 0) {
                 totalsEl.innerHTML =
                     '<div style="color:#6b7280; text-align:center; font-size:11px;">Set target levels above current to see costs</div>';
-                this._walker.mount(slot, walkEl, null);
+                this._walker.mount(slot, walkEl, null, walkBarEl);
                 return;
             }
 
@@ -2419,15 +2425,22 @@ class GuildCreditValue {
                 shoppingOwed[itemHrid] = (shoppingOwed[itemHrid] || 0) + owed;
             const flow = renderPlanFlow(shoppingOwed, budgeted.tokenOwed, itemDetailMap, inventory, budgeted.capped);
             // The walker walks exactly what was just drawn: the shopping list, then the conversions
-            this._walker.mount(slot, walkEl, {
-                ...flow,
-                shoppingOwed,
-                tokenOwed: budgeted.tokenOwed,
-                levelTokens: tokens.total,
-                levelTokensShort: tokenRow.owed,
-                tokenHrid: tokenHrid || null,
-                itemDetailMap,
-            });
+            this._walker.mount(
+                slot,
+                walkEl,
+                {
+                    ...flow,
+                    // Every priced route into each credit, so the walk can spend held stock of any of them first
+                    conversions: buildTopConversions(itemDetailMap, Infinity),
+                    shoppingOwed,
+                    tokenOwed: budgeted.tokenOwed,
+                    levelTokens: tokens.total,
+                    levelTokensShort: tokenRow.owed,
+                    tokenHrid: tokenHrid || null,
+                    itemDetailMap,
+                },
+                walkBarEl
+            );
         };
 
         /**

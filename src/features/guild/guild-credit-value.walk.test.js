@@ -243,6 +243,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     clearSize: async (key) => geometry.clearedSize.push(key),
     restoreGeometry: async (panel, key) => geometry.restored.push(key),
     markPanelInteracted: () => {},
+    clampPanelToViewport: () => {},
 }));
 const creditValueModule = await import('./guild-credit-value.js');
 const guildCreditValue = creditValueModule.default;
@@ -311,6 +312,7 @@ function setTarget(scope, buffHrid, level) {
 
 const popout = () => document.querySelector('.mwi-shrine-planner-popout');
 const walkOf = (scope) => scope.querySelector('.mwi-shrine-walk');
+const barOf = (scope) => scope.querySelector('.mwi-shrine-walk-bar');
 
 describe('shrine planner walker and pop-out', () => {
     beforeEach(() => {
@@ -347,6 +349,17 @@ describe('shrine planner walker and pop-out', () => {
     test('with no targets the walker draws nothing', () => {
         const modal = openModal();
         expect(walkOf(modal).textContent).toBe('');
+        expect(barOf(modal).style.display).toBe('none');
+    });
+
+    test('the Next step button and status sit at the top of the planner, kept in view', () => {
+        const modal = openModal();
+        setTarget(modal, FORCE, 3);
+        const body = barOf(modal).parentElement;
+        expect(body.firstElementChild).toBe(barOf(modal));
+        expect(barOf(modal).style.position).toBe('sticky');
+        expect(barOf(modal).querySelector('.mwi-shrine-walk-next')).not.toBeNull();
+        expect(barOf(modal).querySelector('.mwi-shrine-walk-status').textContent).toContain('buy 250 Iron Bar');
     });
 
     test('the walk starts with the shopping list the planner drew, one item per press', () => {
@@ -357,7 +370,7 @@ describe('shrine planner walker and pop-out', () => {
         expect(walk.querySelector('[data-state="next"]').textContent).toContain('buy 250 Iron Bar');
         expect(walk.querySelector(`[data-step-id="exchange:${TRADE}:${IRON}"]`).dataset.state).toBe('blocked');
 
-        walk.querySelector('.mwi-shrine-walk-next').click();
+        barOf(modal).querySelector('.mwi-shrine-walk-next').click();
         expect(shopping.calls).toEqual([
             { items: [{ itemHrid: IRON, name: 'Iron Bar', count: 250 }], options: { heading: 'Shrine plan' } },
         ]);
@@ -366,7 +379,7 @@ describe('shrine planner walker and pop-out', () => {
     test('once the materials are held the next step is the exchange, and the inventory redraw ticks the buy', () => {
         const modal = openModal();
         setTarget(modal, FORCE, 3);
-        walkOf(modal).querySelector('.mwi-shrine-walk-next').click();
+        barOf(modal).querySelector('.mwi-shrine-walk-next').click();
 
         game.inventory = [{ itemHrid: IRON, itemLocationHrid: '/item_locations/inventory', count: 250 }];
         for (const handler of game.listeners.items_updated || []) handler();
@@ -422,9 +435,9 @@ describe('shrine planner walker and pop-out', () => {
         modal.remove();
         for (const handler of game.listeners.items_updated || []) handler();
         vi.advanceTimersByTime(100);
-        const walk = walkOf(popout());
-        expect(walk.querySelector('.mwi-shrine-walk-next').disabled).toBe(true);
-        expect(walk.querySelector('.mwi-shrine-walk-status').textContent).toContain(
+        const bar = barOf(popout());
+        expect(bar.querySelector('.mwi-shrine-walk-next').disabled).toBe(true);
+        expect(bar.querySelector('.mwi-shrine-walk-status').textContent).toContain(
             'open the guild credit exchange (Trade)'
         );
     });
@@ -466,7 +479,7 @@ describe('shrine planner walker and pop-out', () => {
         modal.querySelector('.mwi-shrine-spend-mode-btn[data-mode="gold"]').click();
         const walk = () => walkOf(modal);
         expect(walk().querySelector('[data-state="next"]').textContent).toContain('buy 250 Iron Bar');
-        walk().querySelector('.mwi-shrine-walk-next').click();
+        barOf(modal).querySelector('.mwi-shrine-walk-next').click();
 
         // Settled with tokens instead: the buy goes, nothing was bought, and the token exchange is next
         modal.querySelector('.mwi-shrine-spend-mode-btn[data-mode="tokens"]').click();
@@ -477,7 +490,7 @@ describe('shrine planner walker and pop-out', () => {
     test("a plan short only of the levels' own tokens is not called covered", () => {
         const modal = openModal();
         setTarget(modal, TEMPO, 1);
-        const status = walkOf(modal).querySelector('.mwi-shrine-walk-status').textContent;
+        const status = barOf(modal).querySelector('.mwi-shrine-walk-status').textContent;
         expect(status).toContain('the levels need 1,000 more guild tokens');
         expect(status).not.toContain('covered');
     });
