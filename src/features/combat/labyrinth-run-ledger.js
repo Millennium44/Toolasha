@@ -53,12 +53,14 @@
  */
 
 import config from '../../core/config.js';
+import storage from '../../core/storage.js';
 import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
 import { isFromActiveSocket } from './labyrinth-activity.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
+import { characterKey } from '../../utils/character-key.js';
 import { labyrinthRunState } from '../notifications/notification-predicates.js';
 import { foldFloors, closeFloors, mergeFloors } from './labyrinth-run-floors.js';
 import { setLiveFloor, clearLiveFloor, setLedgerRecording } from './labyrinth-live-floor.js';
@@ -283,6 +285,30 @@ function withFloors(run, grid) {
     return closed ? { ...rest, floors: closed } : rest;
 }
 
+/**
+ * A ring with one ending folded in, or null when the ring already says everything the ending does.
+ *
+ * A run's first ending stands. `recorded` only knows this session, and the ring's merge lets what is in memory
+ * win over what is stored, so a run re-recorded after a reload (the server's post-run re-sends land with no
+ * memory of what was already banked) would replace its true leftovers with a post-run snapshot rather than sit
+ * beside it. Matched by stamp, not key text: the ring keeps the spelling the run was first seen with
+ * (nanoseconds, from the door), and a post-reload re-send spells the same instant at milliseconds.
+ * @param {Array<Object>} runs - The ring, newest first
+ * @param {Object} ended - The ending
+ * @returns {Array<Object>|null}
+ */
+function foldEnding(runs, ended) {
+    const stamp = labyrinthRunStamp(ended.key);
+    const sameRun = (run) => run?.key === ended.key || (!!stamp && labyrinthRunStamp(run?.key) === stamp);
+    const held = runs.find(sameRun);
+    if (!held) return [ended, ...runs].slice(0, MAX_RUNS);
+    // Its totals stand, but this ending may have watched a floor the first one joined part-way. The held copy
+    // wins a tie, so a re-send can only fill in a floor, never change one already measured
+    const floors = mergeFloors(ended.floors, held.floors);
+    if (!floors || JSON.stringify(floors) === JSON.stringify(held.floors)) return null;
+    return runs.map((run) => (run === held ? { ...run, floors } : run));
+}
+
 class LabyrinthRunLedger {
     constructor() {
         this.state = { phase: 'unknown', run: null };
@@ -407,31 +433,35 @@ class LabyrinthRunLedger {
      */
     async _append(ended) {
         const owner = dataManager.getCurrentCharacterId?.() || null;
+        // Resolved now, while the character whose run ended is still the current one
+        const ownerKey = characterKey(STORAGE_KEY);
         const ledger = this._ledger();
         await ledger.load();
         // The character changed while the read was out. The record resolves its key when the write runs, so
         // going on would put this run, and with it the ring just read for the departing character, under the
-        // arriving character's key. The same trade `observe` makes: a lost run beats a misfiled one.
-        if ((dataManager.getCurrentCharacterId?.() || null) !== owner) return false;
-        // A run's first ending stands. `recorded` only knows this session, and
-        // the ring's merge lets what is in memory win over what is stored — so
-        // a run re-recorded after a reload (the server's post-run re-sends land
-        // with no memory of what was already banked) would replace its true
-        // leftovers with a post-run snapshot rather than sit beside it.
-        // Matched by stamp, not key text: the ring keeps the spelling the run
-        // was first seen with (nanoseconds, from the door), and a post-reload
-        // re-send spells the same instant at milliseconds
-        const stamp = labyrinthRunStamp(ended.key);
-        const sameRun = (run) => run?.key === ended.key || (!!stamp && labyrinthRunStamp(run?.key) === stamp);
-        const held = ledger.get().find(sameRun);
-        if (held) {
-            // Its totals stand, but this ending may have watched a floor the first one joined part-way. The held
-            // copy wins a tie, so a re-send can only fill in a floor, never change one already measured
-            const floors = mergeFloors(ended.floors, held.floors);
-            if (!floors || JSON.stringify(floors) === JSON.stringify(held.floors)) return false;
-            return ledger.update((runs) => runs.map((run) => (run === held ? { ...run, floors } : run)));
-        }
-        return ledger.update((runs) => [ended, ...runs].slice(0, MAX_RUNS));
+        // arriving character's key. The run is written under the key it belongs to instead, never dropped.
+        if ((dataManager.getCurrentCharacterId?.() || null) !== owner) return this._appendUnder(ownerKey, ended);
+        const next = foldEnding(ledger.get(), ended);
+        if (!next) return false;
+        return ledger.update(() => next);
+    }
+
+    /**
+     * Append one ending to the ring stored under an explicit key: the departing character's, after a switch.
+     * Read, folded and written in one transaction, away from the shared record (whose memory and key are the
+     * arriving character's by now), so no other ring is touched.
+     * @param {string} key - The departing character's ledger key
+     * @param {Object} ended - The ending
+     * @returns {Promise<boolean>} Whether a write landed
+     */
+    async _appendUnder(key, ended) {
+        if (typeof storage.update !== 'function') return false;
+        const result = await storage.update(
+            key,
+            (current) => foldEnding(Array.isArray(current) ? current : [], ended) ?? undefined,
+            STORE
+        );
+        return Boolean(result?.written);
     }
 
     /**
