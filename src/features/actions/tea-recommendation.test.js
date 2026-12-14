@@ -16,7 +16,7 @@
  */
 import { describe, test, expect } from 'vitest';
 
-import { shouldWarnUnpriced } from './tea-recommendation.js';
+import { shouldWarnUnpriced, headlineValueText } from './tea-recommendation.js';
 
 describe('shouldWarnUnpriced', () => {
     test('warns for a gold recommendation that leans on an unpriced material', () => {
@@ -33,5 +33,20 @@ describe('shouldWarnUnpriced', () => {
 
     test('treats a missing/undefined flag as false (older or partial results)', () => {
         expect(shouldWarnUnpriced('gold', undefined)).toBe(false);
+    });
+});
+
+describe('headlineValueText', () => {
+    test('a gold headline resting on missing prices reads n/a (estimated)', () => {
+        expect(headlineValueText('gold', { avgScore: 1500, hasMissingPrices: true })).toBe('n/a (estimated)');
+    });
+
+    test('a fully priced gold headline shows the number', () => {
+        expect(headlineValueText('gold', { avgScore: 1500, hasMissingPrices: false })).toBe('1.5K');
+    });
+
+    test('an xp headline never reads n/a, and no result reads 0', () => {
+        expect(headlineValueText('xp', { avgScore: 1500, hasMissingPrices: true })).toBe('1.5K');
+        expect(headlineValueText('gold', null)).toBe('0');
     });
 });

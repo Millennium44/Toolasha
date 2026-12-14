@@ -38,6 +38,19 @@ export function shouldWarnUnpriced(goal, hasMissingPrices) {
     return goal === 'gold' && !!hasMissingPrices;
 }
 
+/**
+ * The headline figure for a recommendation. A gold figure that rests on an unpriced or estimated
+ * price is shown as "n/a (estimated)" instead of a number; rows and ranking are unchanged.
+ * @param {string} goal - 'xp' or 'gold'
+ * @param {{avgScore:number, hasMissingPrices?:boolean}|null|undefined} optimal
+ * @returns {string}
+ */
+export function headlineValueText(goal, optimal) {
+    if (!optimal) return '0';
+    if (shouldWarnUnpriced(goal, optimal.hasMissingPrices)) return 'n/a (estimated)';
+    return formatKMB(optimal.avgScore);
+}
+
 const UNPRICED_FLOOR_TITLE = 'Leans on an unpriced item or tea — the gold figure treats it as free';
 
 /**
@@ -573,7 +586,7 @@ class TeaRecommendation {
             border-top: 1px solid ${config.COLOR_BORDER};
         `;
 
-        const avgValue = result.optimal ? formatKMB(result.optimal.avgScore) : '0';
+        const avgValue = headlineValueText(goal, result.optimal);
         const profitableCount = result.profitableActionsCount ?? result.actionsEvaluated;
         const excludedCount = result.excludedActions?.length || 0;
         const unpricedWarningHtml = shouldWarnUnpriced(goal, result.optimal?.hasMissingPrices)
@@ -1157,7 +1170,7 @@ class TeaRecommendation {
             const goldUnpricedWarningHtml = shouldWarnUnpriced('gold', goldResult.optimal.hasMissingPrices)
                 ? ` <sup title="${UNPRICED_WARNING_TITLE}" style="cursor: help;">⚠</sup>`
                 : '';
-            goldHeader.innerHTML = `Gold/hr: ${formatKMB(goldResult.optimal.avgScore)}${goldUnpricedWarningHtml}`;
+            goldHeader.innerHTML = `Gold/hr: ${headlineValueText('gold', goldResult.optimal)}${goldUnpricedWarningHtml}`;
             goldCol.appendChild(goldHeader);
 
             for (const tea of goldResult.optimal.teas) {
