@@ -13,6 +13,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The liquidity cap counts a Processing Tea run's processed output instead of the raw it consumed.
 - The production board re-ranks when a seal, achievement or guild buff changes.
 
+### Tea popup says when its gold figure is a guess
+
+The tea popup's Avg Gold/hr reads "n/a (estimated)" when the best result depends on an unpriced or estimated item, instead of showing a figure it cannot stand behind.
+
+### Inventory badges fill a one-sided price
+
+Items with only a buy or only a sell order badge at the game's estimated value for the empty side, and totals mark it as an estimate, instead of showing no market price.
+
 ### Talisman results name renamed belts correctly
 
 A build saved under a belt's old name shows the belt's current name in talisman result headers, not "Talisman Belt".
