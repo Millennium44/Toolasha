@@ -586,7 +586,7 @@ describe('the overlay tile', () => {
         expect(container.textContent).not.toContain('Cooking');
     });
 
-    test('a figure on too few runs is drawn dim, never as a gap, on the tile and its card', () => {
+    test('a tile figure on too few runs is drawn dim, never as a gap', () => {
         // The color a style ends up holding, normalized the way the DOM normalizes it
         const asStyled = (color) => {
             const probe = document.createElement('span');
@@ -603,10 +603,23 @@ describe('the overlay tile', () => {
         store.rows[0].render(container);
         expect(container.textContent).toContain('Cooking');
         expect(figureColor(container)).toBe(asStyled(ROW_COLORS.dim));
+    });
 
+    test('a skill card and the Overall line draw a median on too few runs dim', () => {
+        const asStyled = (color) => {
+            const probe = document.createElement('span');
+            probe.style.color = color;
+            return probe.style.color;
+        };
+        store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
         calibrationPanel.show({ remember: false });
-        expect(figureColor(calibrationPanel.panel)).toBe(asStyled(ROW_COLORS.dim));
         expect(text()).not.toContain('could not be drawn');
+        // The Overall line and the Cooking card both carry the two-run median
+        const figures = [...calibrationPanel.panel.querySelectorAll('*')].filter(
+            (el) => el.children.length === 0 && el.textContent.trim() === '-75.0%'
+        );
+        expect(figures).toHaveLength(2);
+        for (const figure of figures) expect(figure.style.color).toBe(asStyled(ROW_COLORS.dim));
     });
 
     test('draws nothing rather than zeroes when there is no history', () => {
