@@ -14,6 +14,7 @@ The Guild Roster, Trial Ledger and Prediction Calibration overlay tiles, and the
 
 - Ctrl+K no longer lists each saved overlay layout twice after a quick close and reopen.
 - Combat Sim results no longer show a player's deaths, DPS, XP or profit as a change from a different player who held the same party slot in the baseline run.
+- The skilling upgrade cost for a teammate or imported profile no longer matches their freed gear against your own inventory, which could overstate it.
 - A Lab Sim baseline pin is saved even when the runs saved beside it hit a write error, instead of being lost if the page closes first.
 - The net worth chart's per-category change (such as Guild Shrines) is measured from the first point in the range that records it, instead of counting its whole value as growth.
 
