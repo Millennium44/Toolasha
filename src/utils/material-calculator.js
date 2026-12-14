@@ -7,7 +7,8 @@ import dataManager from '../core/data-manager.js';
 import { parseArtisanBonus, getDrinkConcentration } from './tea-parser.js';
 import { getEnhancingParams } from './enhancement-config.js';
 import { calculateEnhancement, protectionKeepChance } from './enhancement-calculator.js';
-import { resolveActionContext } from './action-context.js';
+import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
+import { runningAction } from './combat-actions.js';
 import { parseItemHash } from './item-hash.js';
 import { effectiveInventory, INVENTORY_LOCATION, reservedElsewhere, shortfallNote } from './inventory-reservations.js';
 import {
@@ -86,6 +87,8 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
     }
 
     const artisanMode = getArtisanMaterialMode();
+    // Which entry runs now: it reads the gear and drinks worn now, every other entry the loadout it was queued under
+    const running = runningAction(queuedActions);
 
     // Process each queued action
     for (const queuedAction of queuedActions) {
@@ -118,9 +121,17 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
             continue;
         }
 
-        // Calculate artisan bonus for this action type
+        // Artisan from the drinks this entry will run with: the loadout it was queued under (as the queue's time
+        // walk costs it), not the per-skill pick for a fresh action. An entry with no loadout id keeps that pick.
+        const context =
+            typeof queuedAction.characterLoadoutID === 'number'
+                ? resolveLoadoutContext(actionDetails.type, queuedAction.characterLoadoutID, {
+                      running: queuedAction === running,
+                  })
+                : null;
         const artisanBonus = calculateArtisanBonus(actionDetails, {
             worstCase: usesWorstCaseRounding(artisanMode, actionCount),
+            context,
         });
 
         // Process regular input items
@@ -256,9 +267,11 @@ export function unclaimedBoughtCount(itemHrid) {
  * @param {number} queued - Units the action queue has spoken for
  * @param {number} reserved - Units other owners have claimed
  * @param {string|null} ownerId - Who is asking
+ * @param {number} [claimed=0] - Units an earlier line of this call already took from the same stock
+ * @param {number} [level=0] - Enhancement level of the stock the line draws (a levelled upgrade slot)
  * @returns {{reserved?: number, reservedNote?: string}} Fields to spread onto the line
  */
-function reservationFields(missing, itemHrid, required, have, queued, reserved, ownerId, claimed = 0) {
+function reservationFields(missing, itemHrid, required, have, queued, reserved, ownerId, claimed = 0, level = 0) {
     if (!(reserved > 0) || !(missing > 0)) return {};
     // Only when the claim is what made it short: a player who is simply out of
     // logs needs no explanation, and a note that fires either way explains
@@ -268,7 +281,8 @@ function reservationFields(missing, itemHrid, required, have, queued, reserved, 
     // reserved` is not that number and suppressed the commonest case of all: a
     // bag holding precisely what the action needs, every unit of it claimed.
     if (Math.max(0, have - queued - claimed) < required) return { reserved };
-    const reservedNote = shortfallNote(missing, itemHrid, 0, { excludeOwner: ownerId });
+    // Named at the line's own level, the stock `reserved` was read from: a +3 slot's note is about +3 claims
+    const reservedNote = shortfallNote(missing, itemHrid, level, { excludeOwner: ownerId });
     return reservedNote ? { reserved, reservedNote } : { reserved };
 }
 
@@ -359,7 +373,7 @@ function buildMaterialLine(
         isUpgradeItem,
         // Only a levelled line names its stack, so every +0 line keeps the shape it always had
         ...(level > 0 ? { enhancementLevel: level } : {}),
-        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, ownerId, claimed),
+        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, ownerId, claimed, level),
     };
 }
 
@@ -538,17 +552,18 @@ export function mergeMaterialsByItem(materials) {
  * With Invigoration (talisman, cooking and brewing) the reduction is the expected one over its two outcomes; a caller
  * that bills every craft rounded up asks for `worstCase` and gets the outcome that saves least.
  * @param {Object} actionDetails - Action details from game data
- * @param {{worstCase?: boolean}} [options]
+ * @param {{worstCase?: boolean, context?: {equipment: Map, drinks: Array}|null}} [options] - `context`: the gear
+ *   and drinks to read (a queued entry's own loadout); left out, the per-skill pick of `resolveActionContext`
  * @returns {number} Artisan bonus (0-1 decimal, e.g., 0.1129 for 11.29% reduction)
  */
-export function calculateArtisanBonus(actionDetails, { worstCase = false } = {}) {
+export function calculateArtisanBonus(actionDetails, { worstCase = false, context = null } = {}) {
     try {
         const gameData = dataManager.getInitClientData();
         if (!gameData) {
             return 0;
         }
 
-        const { equipment, drinks: activeDrinks } = resolveActionContext(actionDetails.type);
+        const { equipment, drinks: activeDrinks } = context ?? resolveActionContext(actionDetails.type);
         const itemDetailMap = gameData.itemDetailMap || {};
 
         return artisanBonusFor({

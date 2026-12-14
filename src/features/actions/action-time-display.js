@@ -4201,7 +4201,8 @@ class ActionTimeDisplay {
 
         // Protection is configured but never reached on this climb: genuinely zero draws, not
         // an unknown one, so the row is exactly what it was without protection.
-        if (protectFrom <= 0 || protectFrom >= targetLevel) return null;
+        // Below +2 the game never protects (Protect From 0 or 1 is kept as typed but does nothing)
+        if (protectFrom < 2 || protectFrom >= targetLevel) return null;
 
         const predictions = calculateEnhancementPredictions(
             itemHrid,

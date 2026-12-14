@@ -21,6 +21,11 @@ import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
 let trackedEnhanceActionId = null;
 
 const ENHANCE_ACTION_HRID = '/actions/enhancing/enhance';
+
+/** The character the page is on now (null before one is known) */
+function currentCharacterId() {
+    return dataManager.getCurrentCharacterId?.() ?? null;
+}
 const PHILOSOPHERS_MIRROR_HRID = '/items/philosophers_mirror';
 
 // The level the running enhance stood at before its next attempt, read off the queue row
@@ -478,10 +483,12 @@ function getEnhancementMaterials(itemHrid) {
  * @param {string} itemHrid - Item HRID
  * @returns {Promise<void>}
  */
-async function trackMaterialCosts(itemHrid) {
+async function trackMaterialCosts(itemHrid, live = () => true) {
     const materials = getEnhancementMaterials(itemHrid) || [];
 
     for (const [resourceHrid, count] of materials) {
+        // Each charge yields; the rest of the attempt belongs to the session it started on, or to none
+        if (!live()) return;
         if (resourceHrid.includes('/items/coin')) {
             await enhancementTracker.trackCoinCost(count);
         } else {
@@ -554,13 +561,16 @@ function configuredProtectionItem(action) {
  * description). None of the item's normal materials or coins are spent.
  * @param {string} itemHrid - Item being enhanced
  * @param {number} fromLevel - Level the attempt started at
+ * @param {() => boolean} [live] - Whether the attempt's session is still the tracker's current one
  * @returns {Promise<void>}
  */
-async function trackMirrorCosts(itemHrid, fromLevel) {
+async function trackMirrorCosts(itemHrid, fromLevel, live = () => true) {
     const baseHrid = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.baseItemHrids?.[0] || itemHrid;
     const copyLevel = Math.max(0, fromLevel - 1);
     const copyPrice = unitPrice(baseHrid, copyLevel);
+    if (!live()) return;
     await enhancementTracker.trackMaterialCost(baseHrid, 1, copyPrice);
+    if (!live()) return;
     await enhancementTracker.trackMirrorCost(unitPrice(PHILOSOPHERS_MIRROR_HRID));
 }
 
@@ -585,9 +595,25 @@ async function trackMirrorCosts(itemHrid, fromLevel) {
  * @param {number} p.newLevel - Level the attempt ended at
  * @param {boolean} p.scored - False when the start level is not known: costs only
  * @param {Array} [p.changedItems] - The message's endCharacterItems, when this attempt came from one
+ * @param {*} [p.owner] - The character the attempt was played on (the current one when omitted)
  * @returns {Promise<void>}
  */
-async function applyAttempt({ session, action, itemHrid, previousLevel, newLevel, scored, changedItems }) {
+async function applyAttempt({
+    session,
+    action,
+    itemHrid,
+    previousLevel,
+    newLevel,
+    scored,
+    changedItems,
+    owner = currentCharacterId(),
+}) {
+    // The tracker's cost and outcome calls each book onto whatever session is current when they run.
+    // A character switch between two of them swaps the session list, and the rest of this attempt
+    // would land on the arriving character's run; so every call first checks the session is still
+    // this one. Dropping the remainder of one departing attempt is the mild failure.
+    const live = () => currentCharacterId() === owner && enhancementTracker.getCurrentSession() === session;
+
     session.lastAttempt = {
         attemptNumber: calculateAdjustedAttemptCount(session),
         level: newLevel,
@@ -615,10 +641,11 @@ async function applyAttempt({ session, action, itemHrid, previousLevel, newLevel
     const certain = newLevel - 1 >= mirrorMin && (newLevel - 2 >= mirrorMin || newLevel - 2 < 1);
     const mirrorFrom = knownStart ? previousLevel : certain ? newLevel - 1 : -1;
     if (mirror && mirrorFrom >= mirrorMin) {
-        await trackMirrorCosts(itemHrid, mirrorFrom);
+        await trackMirrorCosts(itemHrid, mirrorFrom, live);
     } else {
-        await trackMaterialCosts(itemHrid);
+        await trackMaterialCosts(itemHrid, live);
     }
+    if (!live()) return;
 
     if (!knownStart) {
         // Not scored — the level it started from is unknown, so it is no success or failure at
@@ -641,6 +668,7 @@ async function applyAttempt({ session, action, itemHrid, previousLevel, newLevel
 
     if (wasProtectedFailure && !mirror) {
         const protectionItemHrid = getProtectionItemHrid(action);
+        // getProtectionItemHrid and the price reads are synchronous: the check above still holds
         if (protectionItemHrid && protectionWasKept(action, protectionItemHrid, changedItems, itemHrid, newLevel)) {
             await enhancementTracker.trackKeptProtection();
         } else if (protectionItemHrid) {
@@ -651,6 +679,7 @@ async function applyAttempt({ session, action, itemHrid, previousLevel, newLevel
         }
     }
 
+    if (!live()) return;
     if (wasSuccess) {
         session.totalXP += calculateSuccessXP(previousLevel, itemHrid);
         await enhancementTracker.recordSuccess(previousLevel, newLevel, newLevel - previousLevel >= 2);
@@ -733,6 +762,10 @@ async function handleEnhancementResult(action, data) {
         // Taken first and synchronously, before anything below can yield to another attempt
         const baselineLevel = takeBaseline(action, itemHrid);
         const baselineSeenAt = lastBaselineSeenAt;
+        // The character this attempt was played on: a switch during one of the awaits below swaps the
+        // tracker's session list, and nothing after it may start, extend or charge a session there
+        const owner = currentCharacterId();
+        const sameCharacter = () => currentCharacterId() === owner;
 
         let currentSession = enhancementTracker.getCurrentSession();
         let isNewSession = false;
@@ -740,6 +773,7 @@ async function handleEnhancementResult(action, data) {
         // A session for a different item ends here; this attempt starts the next one
         if (currentSession && currentSession.itemHrid !== itemHrid) {
             await enhancementTracker.finalizeCurrentSession();
+            if (!sameCharacter()) return;
             currentSession = await startSessionFor(action, itemHrid, newLevel, baselineLevel, baselineSeenAt);
             if (!currentSession) return;
             isNewSession = true;
@@ -764,6 +798,7 @@ async function handleEnhancementResult(action, data) {
             if (extendableSessionId) {
                 const newTarget = action.enhancingMaxLevel || Math.min(newLevel + 5, ENHANCEMENT_SOLVER_MAX_LEVEL);
                 await enhancementTracker.extendSessionTarget(extendableSessionId, newTarget);
+                if (!sameCharacter()) return;
                 currentSession = enhancementTracker.getCurrentSession();
 
                 enhancementUI.switchToSession(extendableSessionId);
@@ -777,7 +812,7 @@ async function handleEnhancementResult(action, data) {
                 isNewSession = true;
             }
         }
-        if (!currentSession) return;
+        if (!currentSession || !sameCharacter()) return;
 
         // The level the attempt started from: the queue row seen just before it when there was
         // one, else the level the session's previous attempt ended at — provided that attempt
@@ -820,6 +855,7 @@ async function handleEnhancementResult(action, data) {
             newLevel,
             scored: previousLevel != null,
             changedItems: data?.endCharacterItems,
+            owner,
         });
     } catch (error) {
         console.error('[EnhancementHandlers] Enhancement result handler failed:', error);

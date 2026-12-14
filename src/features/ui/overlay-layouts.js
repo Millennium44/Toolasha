@@ -267,8 +267,42 @@ const record = createCuratedRecord({
  * @returns {Promise<Object|null>} `{ [name]: {savedAt, file} }`
  */
 export async function loadLayouts({ checked = false } = {}) {
-    const map = await loadStoredLayouts({ checked });
+    const map = await inTurn(() => loadStoredLayouts({ checked }));
     return map && liveLayouts(map);
+}
+
+/** The read or write of the map in progress; the next waits for it */
+let turn = Promise.resolve();
+
+/**
+ * Run one read, or one read-change-write, of the map after the one before has finished.
+ *
+ * A read blanks the record's copy while it waits on storage, and a save writes whatever the copy holds when its
+ * write runs. Two saves in a row (Update, then Save as) let the second's read blank the copy under the first's
+ * write, and the first layout never reached the disk; a picker redraw's read could do the same to a save.
+ *
+ * @template T
+ * @param {() => Promise<T>} run - The operation
+ * @returns {Promise<T>} Its result
+ */
+function inTurn(run) {
+    const previous = turn;
+    const next = (async () => {
+        try {
+            await previous;
+        } catch {
+            // The operation before failed; its caller has the rejection, this one still runs
+        }
+        return run();
+    })();
+    turn = (async () => {
+        try {
+            await next;
+        } catch {
+            // Each caller gets its own rejection; the queue only waits
+        }
+    })();
+    return next;
 }
 
 /**
@@ -329,12 +363,14 @@ export function flushLayoutWrites() {
  * @param {Object} file - What `toOPanelConfig` produced
  * @returns {Promise<Object>} The map as it now stands
  */
-export async function saveLayout(name, file) {
-    const current = await loadStoredLayouts();
-    const next = putLayout(current, name, file);
-    // The map that is actually stored, so a failed write leaves the dropdown
-    // showing what exists rather than a name that only ever lived in memory
-    return liveLayouts((await writeLayouts(next)) ? record.get() : current);
+export function saveLayout(name, file) {
+    return inTurn(async () => {
+        const current = await loadStoredLayouts();
+        const next = putLayout(current, name, file);
+        // The map that is actually stored, so a failed write leaves the dropdown
+        // showing what exists rather than a name that only ever lived in memory
+        return liveLayouts((await writeLayouts(next)) ? record.get() : current);
+    });
 }
 
 /**
@@ -343,10 +379,12 @@ export async function saveLayout(name, file) {
  * @param {string} name - Layout name
  * @returns {Promise<Object>} The map as it now stands
  */
-export async function deleteLayout(name) {
-    const current = await loadStoredLayouts();
-    const next = removeLayout(current, name, { removedAt: serverNow() });
-    return liveLayouts((await writeLayouts(next)) ? record.get() : current);
+export function deleteLayout(name) {
+    return inTurn(async () => {
+        const current = await loadStoredLayouts();
+        const next = removeLayout(current, name, { removedAt: serverNow() });
+        return liveLayouts((await writeLayouts(next)) ? record.get() : current);
+    });
 }
 
 /**

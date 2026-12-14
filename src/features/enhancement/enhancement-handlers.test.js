@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
     actions: [],
     characterData: null,
     prices: {},
+    characterId: 'c1',
 }));
 
 const trackerMock = vi.hoisted(() => {
@@ -96,6 +97,7 @@ vi.mock('../../core/data-manager.js', () => ({
             },
         }),
         getCurrentActions: () => state.actions,
+        getCurrentCharacterId: () => state.characterId,
         get characterData() {
             return state.characterData;
         },
@@ -166,6 +168,7 @@ beforeEach(() => {
     state.actions = [];
     state.characterData = null;
     state.prices = {};
+    state.characterId = 'c1';
     trackerMock.pendingSessionStart = false;
     setupEnhancementHandlers();
 });
@@ -1302,5 +1305,47 @@ describe('a protected failure under the Conservation talisman', () => {
         const kinds = state.calls.map(([kind]) => kind);
         expect(kinds).not.toContain('kept');
         expect(kinds).not.toContain('prot');
+    });
+});
+
+describe('a character switch in the middle of an attempt', () => {
+    test("the rest of the departing character's attempt is never booked onto the arriving one's session", async () => {
+        await state.handlers.action_completed(attempt(5, 78));
+        const departing = state.current;
+        const arriving = { id: 'other', itemHrid: '/items/enchanted_cloak_refined', totalXP: 0, lastAttempt: null };
+
+        // The switch lands while the first material charge is being saved: the tracker then holds the
+        // arriving character's list, and its current session is that character's own
+        const realTrack = trackerMock.trackMaterialCost;
+        trackerMock.trackMaterialCost = async (...a) => {
+            state.costs.push(['mat', ...a]);
+            state.characterId = 'c2';
+            state.current = arriving;
+        };
+        try {
+            state.costs = [];
+            state.calls = [];
+            await state.handlers.action_completed(attempt(6, 79));
+        } finally {
+            trackerMock.trackMaterialCost = realTrack;
+        }
+
+        // The charge already made stands; the coins and the success are not charged to anyone
+        expect(state.costs).toEqual([['mat', '/items/holy_cheese', 2]]);
+        expect(state.calls.filter(([kind]) => kind === 'success' || kind === 'failure')).toEqual([]);
+        expect(arriving.lastAttempt).toBeNull();
+        expect(departing.lastAttempt.level).toBe(6);
+    });
+
+    test('with no switch the same attempt is charged and scored in full', async () => {
+        await state.handlers.action_completed(attempt(5, 78));
+        state.costs = [];
+        state.calls = [];
+        await state.handlers.action_completed(attempt(6, 79));
+        expect(state.costs).toEqual([
+            ['mat', '/items/holy_cheese', 2],
+            ['coin', 900],
+        ]);
+        expect(state.calls.at(-1)).toEqual(['success', 5, 6, false]);
     });
 });

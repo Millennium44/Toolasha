@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
     enhancingParams: { enhancingLevel: 1, houseLevel: 0, toolBonus: 0, speedBonus: 0, teas: {}, guzzlingBonus: 1 },
     enhancementResult: { attempts: 1, protectionCount: 0 },
     marketListings: [],
+    loadoutContext: null,
 }));
 
 vi.mock('../core/config.js', () => ({
@@ -38,7 +39,11 @@ vi.mock('./action-context.js', () => {
     const mod = {
         resolveActionContext: () => ({ equipment: state.equipment, drinks: state.drinks }),
     };
-    return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
+    return {
+        ...mod,
+        resolveLoadoutContext: (actionTypeHrid, id, options) =>
+            state.loadoutContext?.(actionTypeHrid, id, options) ?? mod.resolveActionContext(actionTypeHrid),
+    };
 });
 
 vi.mock('./enhancement-config.js', () => ({
@@ -78,7 +83,8 @@ vi.mock('./inventory-reservations.js', () => ({
         }
         return Math.max(0, held - reserved);
     },
-    shortfallNote: (short, itemHrid) => `${short} short — reserved elsewhere (${itemHrid})`,
+    shortfallNote: (short, itemHrid, level = 0) =>
+        `${short} short — reserved elsewhere (${itemHrid}${level > 0 ? ` +${level}` : ''})`,
 }));
 
 const {
@@ -116,6 +122,7 @@ beforeEach(() => {
     state.equipment = new Map();
     state.drinks = [];
     state.marketListings = [];
+    state.loadoutContext = null;
     ledger.claims = {};
 });
 
@@ -254,6 +261,15 @@ describe('calculateMaterialRequirements', () => {
                 upgradeItemLevel: 3,
             }).find((m) => m.isUpgradeItem);
             expect(line.queued).toBe(0);
+        });
+
+        test("a levelled slot's reservation note names the claims at its level, not +0", () => {
+            state.inventory = stacks();
+            // Another plan claims all five +3 tables the slot draws from (the double reads claims by item)
+            ledger.claims = { other: { '/items/table': 5 } };
+            const line = upgrade({ upgradeItemLevel: 3, ownerId: 'me' });
+            expect(line).toMatchObject({ required: 2, have: 5, missing: 2, reserved: 5 });
+            expect(line.reservedNote).toBe('2 short — reserved elsewhere (/items/table +3)');
         });
 
         test('queued upgrade crafts are deducted at the level their hash names', () => {
@@ -511,6 +527,49 @@ describe('calculateQueuedMaterialsForAction', () => {
             ];
             expect(calculateQueuedMaterialsForAction().size).toBe(0);
         });
+    });
+
+    test('a queued entry is billed with the drinks of the loadout it was queued under', () => {
+        // The per-skill pick (what a fresh craft would start with) has no tea; the queued entry's own
+        // loadout slots Artisan Tea, and the entry running now reads the worn kit (also no tea here)
+        state.gameData.itemDetailMap['/items/artisan_tea'] = {
+            consumableDetail: { buffs: [{ typeHrid: '/buff_types/artisan', flatBoost: 0.1 }] },
+        };
+        const calls = [];
+        state.loadoutContext = (type, id, { running } = {}) => {
+            calls.push({ id, running });
+            return id === 7 && !running
+                ? { equipment: new Map(), drinks: [{ itemHrid: '/items/artisan_tea' }] }
+                : { equipment: new Map(), drinks: [] };
+        };
+        state.currentActions = [
+            // Insertion order: the queued entry first, the running one (lower ordinal) second
+            {
+                id: 2,
+                ordinal: 5,
+                actionHrid: '/actions/crafting/table',
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 7,
+            },
+            {
+                id: 1,
+                ordinal: 1,
+                actionHrid: '/actions/crafting/table',
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 0,
+            },
+        ];
+        const map = calculateQueuedMaterialsForAction();
+        // Running: 10 x 4 = 40 planks; queued under the tea loadout: 10 x 3.6 = 36
+        expect(map.get('/items/plank')).toBe(40 + 36);
+        expect(calls).toEqual([
+            { id: 7, running: false },
+            { id: 0, running: true },
+        ]);
     });
 
     test('filters to a specific actionHrid when provided', () => {

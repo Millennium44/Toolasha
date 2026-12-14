@@ -157,3 +157,21 @@ describe('calculateEnhancementPredictions with Conservation', () => {
         expect(kept.levelExpectations[8][0]).toBe(plain.levelExpectations[8][0]);
     });
 });
+
+describe('calculateEnhancementPredictions follows the game rule for Protect From', () => {
+    test('Protect From 1 (kept as typed, "Must Be ≥ 2 To Be Effective") predicts no protections', () => {
+        const one = calculateEnhancementPredictions('/items/test_sword', 0, 8, 1);
+        const none = calculateEnhancementPredictions('/items/test_sword', 0, 8, 0);
+        expect(one).not.toBeNull();
+        expect(one.expectedProtectionsExact).toBe(0);
+        expect(one.expectedAttemptsExact).toBe(none.expectedAttemptsExact);
+    });
+
+    test('Protect From above the target never fires: a prediction without protections, not none at all', () => {
+        const above = calculateEnhancementPredictions('/items/test_sword', 0, 8, 10);
+        const none = calculateEnhancementPredictions('/items/test_sword', 0, 8, 0);
+        expect(above).not.toBeNull();
+        expect(above.expectedProtectionsExact).toBe(0);
+        expect(above.expectedAttemptsExact).toBe(none.expectedAttemptsExact);
+    });
+});

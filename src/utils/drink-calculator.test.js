@@ -27,6 +27,8 @@ const parsers = vi.hoisted(() => ({
     concentration: 0,
     /** actionDetails → stats, or null to refuse */
     stats: { actionTime: 20, totalEfficiency: 0 },
+    /** (type, loadoutId, options) → context, or null for the default */
+    loadoutContext: null,
 }));
 
 vi.mock('../core/data-manager.js', () => ({
@@ -51,11 +53,16 @@ vi.mock('./action-context.js', () => {
     const mod = {
         resolveActionContext: () => ({ equipment: [], drinks: [] }),
     };
-    return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
+    return {
+        ...mod,
+        resolveLoadoutContext: (actionTypeHrid, id, options) =>
+            parsers.loadoutContext?.(actionTypeHrid, id, options) ?? mod.resolveActionContext(actionTypeHrid),
+    };
 });
 
 vi.mock('./action-calculator.js', () => ({
-    calculateActionStats: () => parsers.stats,
+    calculateActionStats: (details, options) =>
+        typeof parsers.stats === 'function' ? parsers.stats(details, options) : parsers.stats,
 }));
 
 const { calculateDrinkRemainingSeconds, calculateQueueTimeSeconds, artisanTeaShortfall } =
@@ -85,6 +92,7 @@ beforeEach(() => {
     game.actions = {};
     parsers.concentration = 0;
     parsers.stats = { actionTime: 20, totalEfficiency: 0 };
+    parsers.loadoutContext = null;
 });
 
 describe('calculateDrinkRemainingSeconds', () => {
@@ -280,6 +288,67 @@ describe('calculateQueueTimeSeconds', () => {
         ];
 
         expect(calculateQueueTimeSeconds(WOODCUTTING)).toBeCloseTo(300, 6);
+    });
+
+    test('each entry is timed on the loadout it was queued under, the running one on worn gear', () => {
+        // A saved loadout (id 4) carries an axe that halves the action time; worn gear does not
+        const AXE = { name: 'axe' };
+        const calls = [];
+        parsers.loadoutContext = (type, id, { running } = {}) => {
+            calls.push({ id, running });
+            return id === 4 && !running ? { equipment: AXE, drinks: [] } : { equipment: [], drinks: [] };
+        };
+        parsers.stats = (details, { equipment }) => ({ actionTime: equipment === AXE ? 10 : 20, totalEfficiency: 0 });
+        game.currentActions = [
+            // Insertion order: the queued entry first, the running one (lower ordinal) second
+            {
+                id: 2,
+                ordinal: 9,
+                actionHrid: CHOP,
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 4,
+            },
+            {
+                id: 1,
+                ordinal: 1,
+                actionHrid: CHOP,
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                characterLoadoutID: 4,
+            },
+        ];
+
+        // Queued under the axe loadout: 10 x 10s; running (worn gear, whatever loadout it started with): 10 x 20s
+        expect(calculateQueueTimeSeconds(WOODCUTTING)).toBeCloseTo(100 + 200, 6);
+        expect(calls).toEqual([
+            { id: 4, running: false },
+            { id: 4, running: true },
+        ]);
+    });
+
+    test('a queued alchemy entry measures level efficiency from the alchemized item level', () => {
+        const ALCHEMY = '/action_types/alchemy';
+        game.actions['/actions/alchemy/coinify'] = { type: ALCHEMY, baseTimeCost: 20e9 };
+        game.initClientData.itemDetailMap['/items/egg'] = { name: 'Egg', itemLevel: 40 };
+        // Measured from level 1, an alchemist's whole level reads as efficiency (100%); from the egg's 40, none
+        parsers.stats = (details, { levelRequirementOverride }) => ({
+            actionTime: 20,
+            totalEfficiency: levelRequirementOverride === 40 ? 0 : 100,
+        });
+        game.currentActions = [
+            {
+                actionHrid: '/actions/alchemy/coinify',
+                hasMaxCount: true,
+                maxCount: 10,
+                currentCount: 0,
+                primaryItemHash: 'c1::/item_locations/inventory::/items/egg::0',
+            },
+        ];
+
+        expect(calculateQueueTimeSeconds(ALCHEMY)).toBeCloseTo(200, 6);
     });
 
     test('a finished or over-counted entry contributes nothing, never a negative', () => {

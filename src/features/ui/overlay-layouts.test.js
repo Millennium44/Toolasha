@@ -42,6 +42,7 @@ const {
     layoutNames,
     putLayout,
     removeLayout,
+    liveLayouts,
     mergeLayoutMaps,
     loadLayouts,
     saveLayout,
@@ -227,6 +228,46 @@ describe('the round trip', () => {
         });
         await deleteLayout('Dungeon');
         expect(layoutNames(store.data.get(LAYOUTS_KEY))).toEqual(['Market']);
+    });
+
+    test('a save and a read started together both keep the saved layout', async () => {
+        store.data.set(LAYOUTS_KEY, { Dungeon: { savedAt: 1, file: file(['dps']) } });
+        await loadLayouts();
+
+        // A guard: the picker's drift check reads the map while a Save runs
+        const saving = saveLayout('Market', file(['coins']));
+        const reading = loadLayouts();
+        const [saved, read] = await Promise.all([saving, reading]);
+        await flushLayoutWrites();
+
+        expect(layoutNames(store.data.get(LAYOUTS_KEY))).toEqual(['Dungeon', 'Market']);
+        expect(layoutNames(saved)).toEqual(['Dungeon', 'Market']);
+        expect(layoutNames(await loadLayouts())).toEqual(['Dungeon', 'Market']);
+        expect(layoutNames(read)).toContain('Dungeon');
+    });
+
+    test('two saves in a row keep both layouts', async () => {
+        const first = saveLayout('Dungeon', file(['dps']));
+        const second = saveLayout('Market', file(['coins']));
+        await Promise.all([first, second]);
+        await flushLayoutWrites();
+
+        expect(layoutNames(store.data.get(LAYOUTS_KEY))).toEqual(['Dungeon', 'Market']);
+    });
+
+    test('a delete with a read in flight sticks', async () => {
+        store.data.set(LAYOUTS_KEY, {
+            Dungeon: { savedAt: 1, file: file(['dps']) },
+            Market: { savedAt: 2, file: file(['coins']) },
+        });
+        await loadLayouts();
+
+        const deleting = deleteLayout('Dungeon');
+        const reading = loadLayouts();
+        await Promise.all([deleting, reading]);
+        await flushLayoutWrites();
+
+        expect(layoutNames(liveLayouts(store.data.get(LAYOUTS_KEY)))).toEqual(['Market']);
     });
 
     test('once storage is back, the next save lands', async () => {

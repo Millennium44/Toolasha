@@ -16,6 +16,7 @@ import {
     BASE_SUCCESS_RATES,
     calculateEnhancement,
     calculateSuccessMultiplier,
+    protectionKeepChance,
 } from '../../utils/enhancement-calculator.js';
 import { NO_PROTECTION, protectFromLevels } from '../../utils/enhancement-protect-sweep.js';
 
@@ -110,7 +111,9 @@ export function enhanceRunCost({ params, itemLevel, start, target, materialCost,
             materialCost,
             protectionPrice
         );
-        const protectedCost = materialCost + fail * (protectionPrice + fromBelow.cost);
+        // Conservation may keep the protection this failure would spend, as it does on every run the chain prices
+        const keep = protectionKeepChance(params.conservation, null);
+        const protectedCost = materialCost + fail * (protectionPrice * (1 - keep) + fromBelow.cost);
         if (protectedCost < cost) {
             cost = protectedCost;
             isProtected = true;
@@ -189,6 +192,8 @@ function runAtOrAboveTarget(params, itemLevel, start, target, cache) {
         let protections = 0;
         if (protectFrom > 0) {
             for (let j = protectFrom; j < n; j += 1) protections += visits[j] * fails[j];
+            // Conservation keeps a protection a failure would spend, as the calculator's own count does below target
+            protections *= 1 - protectionKeepChance(chain.conservation, null);
         }
         best = { attempts, protections, protectFrom };
     }
