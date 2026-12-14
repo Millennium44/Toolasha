@@ -4,6 +4,7 @@ const storageMock = vi.hoisted(() => ({
     stored: new Map(),
     tryGet: null,
     set: null,
+    update: null,
 }));
 storageMock.tryGet = vi.fn(async (key) =>
     storageMock.stored.has(key) ? { found: true, value: storageMock.stored.get(key) } : { found: false, value: null }
@@ -12,6 +13,13 @@ storageMock.set = vi.fn(async (key, value) => {
     storageMock.stored.set(key, structuredClone(value));
     return true;
 });
+const realUpdate = async (key, mutate) => {
+    const found = storageMock.stored.has(key);
+    const value = mutate(found ? structuredClone(storageMock.stored.get(key)) : undefined, found);
+    storageMock.stored.set(key, structuredClone(value));
+    return { written: true, value };
+};
+storageMock.update = vi.fn(realUpdate);
 vi.mock('../core/storage.js', () => ({ default: storageMock }));
 
 import {
@@ -250,6 +258,64 @@ describe('a clear on a device whose clock runs fast (server clock)', () => {
         const late = fold(early, remote);
         expect(late.entries.map((e) => e.id)).toEqual(['after']);
         expect(late.clearedAt).toBe(NOW);
+    });
+
+    test('two tabs each clamping an epoch keep both: a reloaded tab still finds its own', async () => {
+        const instance = async () => {
+            vi.resetModules();
+            const clock = await import('../core/server-clock.js');
+            const cleared = await import('./cleared-record.js');
+            clock.noteServerStamp(Date.now(), Date.now());
+            await cleared.loadClearClamps();
+            return { ...cleared, fold: cleared.mergeClearable(union, (entry) => entry?.at, { label: 'test' }) };
+        };
+        const tabA = await instance();
+        const tabB = await instance();
+        const X = NOW + HOUR;
+        const Y = NOW + 2 * HOUR;
+        // Both tabs have read the (empty) map; A clamps X at 12:00, then B clamps Y a minute later
+        tabA.fold([], clearedRecord([], X));
+        await flush();
+        vi.setSystemTime(new Date(NOW + 60_000));
+        tabB.fold([], clearedRecord([], Y));
+        await flush();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [X]: NOW, [Y]: NOW + 60_000 });
+        // A reloads after X has passed: its clamp is still found, so an entry from 12:00:30 stays
+        vi.setSystemTime(new Date(NOW + 3 * HOUR));
+        const reloaded = await instance();
+        const out = reloaded.fold([at('after', NOW + 30_000)], clearedRecord([], X));
+        expect(out.entries.map((e) => e.id)).toEqual(['after']);
+        expect(out.clearedAt).toBe(NOW);
+        vi.resetModules();
+    });
+
+    test('a clamp both tabs made keeps the earlier instant, which drops the least', async () => {
+        noteServerStamp(NOW, NOW);
+        const X = NOW + HOUR;
+        storageMock.stored.set(CLEAR_CLAMP_KEY, { [X]: NOW - 120_000 });
+        // This tab read the map before the other tab stored its clamp, and clamps X itself, later
+        fold([], clearedRecord([], X));
+        await flush();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [X]: NOW - 120_000 });
+        // And takes the earlier instant itself, once the merge lands
+        expect(fold([at('kept', NOW - 60_000)], clearedRecord([], X)).entries.map((e) => e.id)).toEqual(['kept']);
+    });
+
+    test('a clamp whose merge fails is kept in memory and merged again later', async () => {
+        noteServerStamp(NOW, NOW);
+        const X = NOW + HOUR;
+        storageMock.update.mockImplementationOnce(async () => null);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        fold([], clearedRecord([], X));
+        await flush();
+        expect(storageMock.stored.has(CLEAR_CLAMP_KEY)).toBe(false);
+        // Memory still holds it: a later entry survives
+        vi.setSystemTime(new Date(NOW + 60_000));
+        expect(fold([at('after', NOW + 30_000)], clearedRecord([], X)).clearedAt).toBe(NOW);
+        await vi.advanceTimersByTimeAsync(5000);
+        await flush();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [X]: NOW });
+        warn.mockRestore();
     });
 
     test('a past epoch never clamped applies as it is once the clamps are read', async () => {

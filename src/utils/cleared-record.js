@@ -46,6 +46,99 @@ export const CLEAR_CLAMP_CAP = 8;
 const clearClamps = new Map();
 let clampsLoaded = false;
 let clampsLoading = null;
+/** Clamps made here and not yet merged into the stored map; kept until a merge lands */
+const unsavedClamps = new Map();
+let clampsPersisting = false;
+let clampRetryTimer = null;
+/** How long a failed merge of the clamps waits before it is tried again */
+const CLAMP_RETRY_MS = 5000;
+
+/**
+ * Put one clamp into a map; for an epoch already there the earlier instant stays. The clamp is the moment the epoch
+ * is treated as, and a fold drops every entry up to it: the earlier of two keeps everything either tab kept, so a
+ * merge can never be what deletes an entry another tab still shows.
+ * @param {Map<number, number>} map
+ * @param {number} raw - The epoch as stamped
+ * @param {number} clamped - The instant it is treated as
+ */
+function mergeClamp(map, raw, clamped) {
+    if (!(raw > 0) || !(clamped > 0)) return;
+    const held = map.get(raw);
+    if (held === undefined || clamped < held) map.set(raw, clamped);
+}
+
+/**
+ * The newest {@link CLEAR_CLAMP_CAP} clamps of a map, by the instant they were made.
+ * @param {Map<number, number>} map
+ * @returns {Map<number, number>}
+ */
+function capClamps(map) {
+    if (map.size <= CLEAR_CLAMP_CAP) return map;
+    return new Map([...map].sort((a, b) => b[1] - a[1]).slice(0, CLEAR_CLAMP_CAP));
+}
+
+/** Fold a stored clamp map (any shape) into `into` */
+function mergeStoredClamps(into, stored) {
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return;
+    for (const [raw, clamped] of Object.entries(stored)) mergeClamp(into, Number(raw), Number(clamped));
+}
+
+/** Replace the in-memory clamps with a capped copy of themselves */
+function capMemory() {
+    const capped = capClamps(clearClamps);
+    if (capped === clearClamps) return;
+    clearClamps.clear();
+    for (const [raw, clamped] of capped) clearClamps.set(raw, clamped);
+}
+
+/**
+ * Merge the clamps made here into the stored map in one transaction: another tab's clamps already there stay, and the
+ * stored map is folded back into memory. Never this tab's snapshot over the stored map, which erased the clamps
+ * another tab had made since this one read them. A merge that fails keeps the clamps in memory and is tried again.
+ */
+function persistClamps() {
+    if (clampsPersisting || unsavedClamps.size === 0) return;
+    clampsPersisting = true;
+    const adding = new Map(unsavedClamps);
+    let merged = null;
+    const finish = (landed) => {
+        clampsPersisting = false;
+        if (landed) {
+            for (const [raw, clamped] of adding) if (unsavedClamps.get(raw) === clamped) unsavedClamps.delete(raw);
+            for (const [raw, clamped] of merged) mergeClamp(clearClamps, raw, clamped);
+            capMemory();
+            persistClamps();
+        } else if (!clampRetryTimer) {
+            clampRetryTimer = setTimeout(() => {
+                clampRetryTimer = null;
+                persistClamps();
+            }, CLAMP_RETRY_MS);
+        }
+    };
+    Promise.resolve()
+        .then(() => {
+            if (typeof storage.update !== 'function') return null;
+            return storage.update(
+                CLEAR_CLAMP_KEY,
+                (current) => {
+                    const next = new Map();
+                    mergeStoredClamps(next, current);
+                    for (const [raw, clamped] of adding) mergeClamp(next, raw, clamped);
+                    merged = capClamps(next);
+                    return Object.fromEntries(merged);
+                },
+                'settings'
+            );
+        })
+        .then((result) => {
+            if (!result || !merged) console.warn('[ClearedRecord] Could not keep the epoch clamp; trying again');
+            finish(Boolean(result && merged));
+        })
+        .catch((error) => {
+            console.warn('[ClearedRecord] Could not keep the epoch clamp:', error);
+            finish(false);
+        });
+}
 
 /**
  * Load the remembered clamps from this device, once per page. Started at module load, and awaited before every
@@ -65,13 +158,8 @@ export function loadClearClamps() {
                 clampsLoading = null;
                 return;
             }
-            const stored = probe.found ? probe.value : null;
-            if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-                for (const [raw, clamped] of Object.entries(stored)) {
-                    if (Number(clamped) > 0 && !clearClamps.has(Number(raw)))
-                        clearClamps.set(Number(raw), Number(clamped));
-                }
-            }
+            mergeStoredClamps(clearClamps, probe.found ? probe.value : null);
+            capMemory();
             clampsLoaded = true;
         } catch (error) {
             console.warn('[ClearedRecord] Could not read the remembered epoch clamps:', error);
@@ -87,6 +175,10 @@ export function loadClearClamps() {
  */
 export function resetClearClamps({ loaded = true } = {}) {
     clearClamps.clear();
+    unsavedClamps.clear();
+    clearTimeout(clampRetryTimer);
+    clampRetryTimer = null;
+    clampsPersisting = false;
     clampsLoaded = loaded;
     clampsLoading = loaded ? Promise.resolve() : null;
 }
@@ -142,11 +234,9 @@ export function clampClearEpoch(value) {
     const now = serverNow();
     if (epoch <= now + CLEAR_FUTURE_TOLERANCE_MS) return epoch;
     clearClamps.set(epoch, now);
-    while (clearClamps.size > CLEAR_CLAMP_CAP) clearClamps.delete(clearClamps.keys().next().value);
-    const snapshot = Object.fromEntries(clearClamps);
-    Promise.resolve()
-        .then(() => storage.set(CLEAR_CLAMP_KEY, snapshot, 'settings'))
-        .catch((error) => console.warn('[ClearedRecord] Could not keep the epoch clamp:', error));
+    capMemory();
+    unsavedClamps.set(epoch, now);
+    persistClamps();
     return now;
 }
 
