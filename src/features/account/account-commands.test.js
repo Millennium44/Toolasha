@@ -35,6 +35,9 @@ vi.mock('./account-data.js', () => ({
     rememberCurrentCharacter: vi.fn(async () => {}),
 }));
 
+const recordMode = vi.hoisted(() => vi.fn(async () => null));
+vi.mock('./account-modes.js', () => ({ recordCurrentCharacterMode: recordMode }));
+
 const { default: accountFeature } = await import('./index.js');
 const { registeredCommands, resetCommands } = await import('../../utils/command-registry.js');
 
@@ -46,6 +49,14 @@ beforeEach(() => {
     account.written = true;
     account.snapshotCalls = 0;
     account.rowRegistrations = 0;
+});
+
+describe('recording the game mode', () => {
+    test('each initialize (a login or a character switch) records the played character’s mode', async () => {
+        recordMode.mockClear();
+        await accountFeature.initialize();
+        expect(recordMode).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('the snapshot verb', () => {

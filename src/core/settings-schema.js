@@ -4638,7 +4638,8 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'One panel for the whole account: combined net worth with each character’s share, plus per-character ' +
+                    'One panel for the whole account: net worth totaled per game mode (Standard and Iron Cow kept apart) ' +
+                    'with each character’s share, plus per-character ' +
                     'status (current action, time left, whether anything is idle). A character shows up once it has been ' +
                     'played with Toollennium running.',
             },

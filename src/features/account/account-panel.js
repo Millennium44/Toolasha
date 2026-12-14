@@ -18,7 +18,8 @@ import { row, blank, ROW_COLORS, shortDuration } from '../../utils/overlay-forma
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { accountBriefings, nextAttentionText, rankAttention } from './account-briefing.js';
-import { accountReadFailure, cachedAccount, comparableSegment, refreshAccount, windowChange } from './account-data.js';
+import { accountReadFailure, cachedAccount, refreshAccount } from './account-data.js';
+import { MODE_IRONCOW, MODE_STANDARD, MODE_UNKNOWN } from './account-modes.js';
 import { hideCharacter, showAllCharacters } from '../../utils/hidden-characters.js';
 
 const ACCENT = '#c9a0ff';
@@ -218,48 +219,81 @@ function sparkline(points) {
 }
 
 /**
- * The account total, its trend, and who makes it up.
- * @param {HTMLElement} body - Where it goes
- * @param {Object} data - The account
+ * One game mode's total, its trend, and who makes it up.
+ * @param {HTMLElement} card - Where it goes
+ * @param {Object} group - From `groupByMode`
+ * @param {Array<Object>} members - The group's characters
+ * @param {number} at - When the account was read
  */
-function drawNetworth(body, data) {
-    const counted = data.characters.filter((character) => Number.isFinite(character.networth));
-    const total = counted.reduce((sum, character) => sum + character.networth, 0);
-
-    const card = panelCard(body, 'Combined networth');
-    card.appendChild(
-        panelLine(
-            `Total (${counted.length} of ${data.characters.length} characters${
-                data.hiddenCount > 0 ? `, ${data.hiddenCount} hidden` : ''
-            })`,
-            coins(total),
-            ROW_COLORS.gold,
-            'The sum of each character’s last recorded networth. A character with no networth history is not counted.'
-        )
+function drawModeGroup(card, group, members, at) {
+    const counted = members.filter((character) => Number.isFinite(character.networth));
+    const heading = panelLine(
+        `${group.label} (${counted.length} of ${members.length} character${members.length === 1 ? '' : 's'})`,
+        coins(group.total),
+        ROW_COLORS.gold,
+        'The sum of the last recorded networth of this mode’s characters. A character with no networth history ' +
+            'is not counted, and no total adds two game modes together.'
     );
+    heading.dataset.accountModeGroup = group.group;
+    card.appendChild(heading);
 
-    // Read off the full series by `readAccount`; the thinned chart series is only a fallback
-    const dayChange = data.changes ? data.changes.day : windowChange(data.combined, DAY_MS, data.at);
-    const weekChange = data.changes ? data.changes.week : windowChange(data.combined, 7 * DAY_MS, data.at);
-    const day = changeText(dayChange);
-    const week = changeText(weekChange);
-    card.appendChild(panelLine(changeLabel('Last 24h', dayChange, DAY_MS), day.text, day.color));
-    card.appendChild(panelLine(changeLabel('Last 7d', weekChange, 7 * DAY_MS), week.text, week.color));
+    const day = changeText(group.changes?.day ?? null);
+    const week = changeText(group.changes?.week ?? null);
+    card.appendChild(panelLine(changeLabel('Last 24h', group.changes?.day ?? null, DAY_MS), day.text, day.color));
+    card.appendChild(panelLine(changeLabel('Last 7d', group.changes?.week ?? null, 7 * DAY_MS), week.text, week.color));
 
-    const trend = sparkline(data.trend ?? comparableSegment(data.combined));
+    const trend = sparkline(group.trend);
     if (trend) card.appendChild(trend);
     else card.appendChild(panelNote('Not enough history for a trend yet.'));
 
     for (const character of counted) {
-        const share = total > 0 ? ` · ${((character.networth / total) * 100).toFixed(0)}%` : '';
+        const share = group.total > 0 ? ` · ${((character.networth / group.total) * 100).toFixed(0)}%` : '';
         card.appendChild(
             panelLine(
                 character.isCurrent ? `${character.name} (here)` : character.name,
                 `${coins(character.networth)}${share}`,
                 character.isCurrent ? ROW_COLORS.accent : ROW_COLORS.neutral,
-                character.networthAt ? `Recorded ${formatRelativeTime(data.at - character.networthAt)} ago` : ''
+                character.networthAt ? `Recorded ${formatRelativeTime(at - character.networthAt)} ago` : ''
             )
         );
+    }
+}
+
+/**
+ * Characters whose game mode is not recorded yet: listed one by one, never summed, since they could be either.
+ * @param {HTMLElement} card - Where it goes
+ * @param {Array<Object>} members - The characters
+ */
+function drawUnknownMode(card, members) {
+    const heading = panelLine(
+        `Mode unknown (${members.length} character${members.length === 1 ? '' : 's'})`,
+        'not added',
+        ROW_COLORS.dim,
+        'Their game mode has not been recorded yet, so they are left out of every total. Log in on each once.'
+    );
+    heading.dataset.accountModeGroup = MODE_UNKNOWN;
+    card.appendChild(heading);
+    for (const character of members) {
+        card.appendChild(panelLine(character.name, coins(character.networth), ROW_COLORS.dim));
+    }
+    card.appendChild(panelNote('Play each of these once to record its game mode.'));
+}
+
+/**
+ * The account's networth, one total per game mode.
+ * @param {HTMLElement} body - Where it goes
+ * @param {Object} data - The account
+ */
+function drawNetworth(body, data) {
+    const card = panelCard(body, 'Networth by game mode');
+    if (data.hiddenCount > 0) card.appendChild(panelNote(`${data.hiddenCount} hidden, not counted.`));
+
+    const byId = new Map(data.characters.map((character) => [character.id, character]));
+    for (const group of data.modeGroups || []) {
+        const members = group.ids.map((id) => byId.get(id)).filter(Boolean);
+        if (!members.length) continue;
+        if (group.group === MODE_UNKNOWN) drawUnknownMode(card, members);
+        else drawModeGroup(card, group, members, data.at);
     }
 }
 
@@ -457,6 +491,17 @@ export const accountPanel = createPanel({
 });
 
 /**
+ * A game mode's name, short enough for the overlay tile.
+ * @param {Object} group - From `groupByMode`
+ * @returns {string}
+ */
+function shortModeLabel(group) {
+    if (group.group === MODE_STANDARD) return 'Std';
+    if (group.group === MODE_IRONCOW) return 'IC';
+    return group.label;
+}
+
+/**
  * The overlay tile: the account total, and whoever has stopped.
  *
  * Registered from the feature's `initialize` rather than at module scope so a
@@ -473,17 +518,26 @@ export function registerAccountRow() {
             const data = account();
             if (!data?.characters.length) return blank(container);
 
-            const counted = data.characters.filter((character) => Number.isFinite(character.networth));
-            if (!counted.length) return blank(container);
+            // One figure per game mode: Standard and Iron Cow are never added together
+            const priced = (data.modeGroups || []).filter(
+                (group) => group.group !== MODE_UNKNOWN && Number.isFinite(group.total)
+            );
+            const unknown = (data.modeGroups || []).find((group) => group.group === MODE_UNKNOWN);
+            // Nothing with a networth anywhere is blank, as before modes, rather than a row of counts
+            if (!priced.length && !(unknown && unknown.total !== null)) return blank(container);
 
-            const total = counted.reduce((sum, character) => sum + character.networth, 0);
             const idle = data.characters.filter(
                 (character) => !character.isCurrent && character.queue.state === 'idle' && !character.queue.stale
             );
 
             row(container, [
                 { text: `${data.characters.length}×`, color: ROW_COLORS.dim },
-                { text: coins(total), color: ROW_COLORS.gold, bold: true },
+                ...priced.map((group) => ({
+                    text: `${shortModeLabel(group)} ${coins(group.total)}`,
+                    color: ROW_COLORS.gold,
+                    bold: true,
+                })),
+                ...(unknown ? [{ text: `${unknown.ids.length}?`, color: ROW_COLORS.dim }] : []),
                 {
                     text: idle.length ? `${idle.length} idle` : 'all busy',
                     color: idle.length ? ROW_COLORS.bad : ROW_COLORS.good,
@@ -492,7 +546,8 @@ export function registerAccountRow() {
             ]);
 
             container.title =
-                `Last known networth across ${counted.length} character(s).` +
+                priced.map((group) => `${group.label}: ${coins(group.total)} (${group.counted} counted)`).join('\n') +
+                (unknown ? `\nMode unknown, not added: ${unknown.ids.length} character(s)` : '') +
                 (data.hiddenCount > 0 ? `\n${data.hiddenCount} hidden` : '') +
                 (idle.length ? `\nIdle: ${idle.map((character) => character.name).join(', ')}` : '') +
                 '\nDouble-click for the whole account.';

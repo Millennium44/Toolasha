@@ -30,6 +30,14 @@ import { recordReloadPrompt } from '../../core/reload-log.js';
 import { idsFromRecordKeys, recordKeysFor } from '../../utils/chunked-history.js';
 import { readHiddenCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 import { offlineCapTrusted } from '../queue-monitor/queue-cap-trust.js';
+import {
+    MODE_IRONCOW,
+    MODE_STANDARD,
+    MODE_UNKNOWN,
+    modeGroup,
+    modeGroupLabel,
+    readAccountModes,
+} from './account-modes.js';
 
 /** Where each recorder puts its per-character keys */
 export const NETWORTH_STORE = 'networthHistory';
@@ -305,17 +313,19 @@ export function queueState(snapshot, now = Date.now(), seenAt = 0, capTrusted = 
  * @param {Object<string, Array<Object>>} input.seriesById - Networth series per character
  * @param {Object<string, Object>} input.snapshotsById - Queue snapshots per character
  * @param {Object<string, string>} input.namesById - Known names
+ * @param {Object<string, string>} [input.modesById] - Known game modes
  * @param {string|null} input.currentId - Who is logged in
  * @param {Object<string, number>} [input.seenById] - This device's last look at each queue (`queueSeen_<id>`)
  * @param {boolean} [input.capTrusted] - Whether the offline cap may be applied (`offlineCapTrusted`)
  * @param {number} [input.now] - Clock, injectable for tests
- * @returns {Array<Object>} Rows with id, name, networth, lastSeen, queue, isCurrent
+ * @returns {Array<Object>} Rows with id, name, mode, modeGroup, networth, lastSeen, queue, isCurrent
  */
 export function summarizeCharacters({
     ids,
     seriesById,
     snapshotsById,
     namesById,
+    modesById,
     currentId,
     seenById = {},
     capTrusted = false,
@@ -332,6 +342,8 @@ export function summarizeCharacters({
             id,
             name: namesById?.[id] || snapshot?.characterName || `Character ${id}`,
             named: Boolean(namesById?.[id] || snapshot?.characterName),
+            mode: modesById?.[id] || null,
+            modeGroup: modeGroup(modesById?.[id]),
             networth: last ? last.total : null,
             networthAt: last ? last.t : null,
             lastSeen: seenAt,
@@ -345,6 +357,47 @@ export function summarizeCharacters({
     // reader can check against the game itself
     rows.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || (b.networth ?? -1) - (a.networth ?? -1));
     return rows;
+}
+
+/**
+ * The account's networth split by game mode.
+ *
+ * Standard and Iron Cow economies do not mix, so no total, trend or change is
+ * ever taken across two modes. A character whose mode is not recorded yet is a
+ * group of its own (`unknown`), last, and is never guessed into either side.
+ *
+ * @param {Array<Object>} characters - From `summarizeCharacters`
+ * @param {Object<string, Array<Object>>} seriesById - Networth series per shown character
+ * @param {number} now - Clock
+ * @returns {Array<Object>} `{group, label, ids, total, counted, combined, trend, changes}` per group; `total` is
+ *   null when no character in the group has a networth history
+ */
+export function groupByMode(characters, seriesById, now) {
+    const order = new Map();
+    for (const character of characters) {
+        const group = character.modeGroup || MODE_UNKNOWN;
+        if (!order.has(group)) order.set(group, []);
+        order.get(group).push(character);
+    }
+    const rank = (group) => (group === MODE_STANDARD ? 0 : group === MODE_IRONCOW ? 1 : group === MODE_UNKNOWN ? 3 : 2);
+    return [...order.entries()]
+        .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+        .map(([group, members]) => {
+            const counted = members.filter((character) => Number.isFinite(character.networth));
+            const groupSeries = {};
+            for (const character of members) groupSeries[character.id] = seriesById?.[character.id] || [];
+            const full = combineSeries(groupSeries, { maxPoints: Infinity });
+            return {
+                group,
+                label: modeGroupLabel(group),
+                ids: members.map((character) => character.id),
+                counted: counted.length,
+                total: counted.length ? counted.reduce((sum, character) => sum + character.networth, 0) : null,
+                combined: downsample(full, MAX_COMBINED_POINTS),
+                trend: downsample(comparableSegment(full), MAX_COMBINED_POINTS),
+                changes: { day: windowChange(full, DAY_MS, now), week: windowChange(full, 7 * DAY_MS, now) },
+            };
+        });
 }
 
 /** The gathered account, and when it was gathered */
@@ -445,8 +498,8 @@ export async function rememberCurrentCharacter() {
  * Read every character's residue out of storage.
  *
  * @param {number} [now] - Clock, injectable for tests
- * @returns {Promise<Object>} `{at, currentId, characters, combined, trend, changes, briefings, hiddenCount}`; hidden
- *   characters are in none of them
+ * @returns {Promise<Object>} `{at, currentId, characters, modeGroups, briefings, hiddenCount}`; hidden characters
+ *   are in none of them
  */
 export async function readAccount(now = Date.now()) {
     // The game sends the character id as a number; every key in storage carries it as text. Left as it
@@ -480,6 +533,11 @@ export async function readAccount(now = Date.now()) {
     }
 
     const namesById = (await storage.get(NAMES_KEY, SETTINGS_STORE, {})) || {};
+
+    // The logged-in character's mode is the game's own word, whatever is stored for it
+    const modesById = await readAccountModes();
+    const liveMode = dataManager.getCurrentCharacterGameMode?.();
+    if (currentId && typeof liveMode === 'string' && liveMode) modesById[currentId] = liveMode;
 
     const allSeries = {};
     for (const id of ids) {
@@ -515,24 +573,20 @@ export async function readAccount(now = Date.now()) {
         seriesById,
         snapshotsById,
         namesById,
+        modesById,
         currentId,
         seenById,
         capTrusted: offlineCapTrusted(),
         now,
     });
 
-    // The day/week figures are read off the full series: thinning it for the
-    // chart drops the point just before the window opens, and the change then
-    // quietly covers a longer span than its label says
-    const full = combineSeries(seriesById, { maxPoints: Infinity });
-
     return {
         at: now,
         currentId,
         characters,
-        combined: downsample(full, MAX_COMBINED_POINTS),
-        trend: downsample(comparableSegment(full), MAX_COMBINED_POINTS),
-        changes: { day: windowChange(full, DAY_MS, now), week: windowChange(full, 7 * DAY_MS, now) },
+        // Totals, trends and changes per game mode, never across two. The day/week figures are read off the
+        // full series: thinning it for the chart drops the point just before the window opens
+        modeGroups: groupByMode(characters, seriesById, now),
         // Read off the key list already in hand rather than with a scan of its
         // own — a snapshot lives in the settings store beside everything else
         // keyed per character
