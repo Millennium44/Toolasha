@@ -204,6 +204,19 @@ function combatEnded(data) {
     // A guild trial's unit sheet is flagged `isGuildBattle` and says nothing
     // about the player's own fight
     if (data?.isGuildBattle) return;
+    // The same message is the stat sheet the game sends when a unit is clicked
+    // mid-fight, which carries no session totals, and another player's sheet
+    // opened from their profile, which carries theirs. Neither ends this
+    // character's fight; read as an end, one click restarted the session clock
+    // at the next battle. Same rule as `combat-summary.js`'s `isSessionSummary`,
+    // kept inline because that module lives in another bundle.
+    const unit = data?.unit;
+    if (unit) {
+        if (!unit.totalLootMap && !unit.totalSkillExperienceMap) return;
+        const owner = unit.character?.id;
+        const self = dataManager.getCurrentCharacterId?.();
+        if (owner != null && self != null && String(owner) !== String(self)) return;
+    }
     inCombat = false;
 }
 
