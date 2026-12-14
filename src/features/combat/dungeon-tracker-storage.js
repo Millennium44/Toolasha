@@ -2247,7 +2247,7 @@ class DungeonTrackerStorage {
      * tier is known is judged against runs of that same known tier only, with the
      * same five needed to judge it. Runs with no tier recorded could be any tier, so
      * they are no evidence about this one and are left out of the comparison; one is
-     * not itself given this second look (see `_exemptFromScrub` for the chat ones).
+     * not itself given this second look (see `_exemptFromScrub`).
      *
      * @param {Object} run - The run in question
      * @param {Array<{run: Object}>} entries - Its dungeon+team group
@@ -2267,19 +2267,20 @@ class DungeonTrackerStorage {
     }
 
     /**
-     * Whether a run is never scrubbed: one rebuilt from party chat with no tier. The chat line names no tier,
-     * so it could be any, and a slow one is as likely a higher tier's honest clear as a bad record. Runs the
-     * tracker timed itself keep the whole-group check, tier or not.
+     * Whether a run is never scrubbed: any run with no tier, whether rebuilt from party chat or timed by the
+     * tracker. With no tier it could be any, so a slow one is as likely a higher tier's honest clear as a bad
+     * record, and the whole-group median (mostly lower tiers) is no fair judge of it. Tiered runs are judged
+     * within their own tier only.
      * @param {Object} run - The run in question
      * @returns {boolean} True when the run must be kept
      */
     _exemptFromScrub(run) {
-        return run?.source === 'chat' && !Number.isInteger(run.tier);
+        return !Number.isInteger(run?.tier);
     }
 
     /**
      * Remove runs whose duration is more than 3× the median for their dungeon+team group, and still
-     * is with other tiers' runs left out where the run's tier is known.
+     * is with other tiers' runs left out. Runs with no tier are never removed.
      * Only scrubs groups with at least 5 runs (not enough data below that to be confident).
      * @returns {Promise<number>} Number of runs removed
      */
