@@ -211,6 +211,8 @@ vi.mock('../../utils/panel-z-index.js', () => ({
 // it, and hands it back what a drag or a resize produced — so the mock applies a
 // geometry the way the real one does and records what it is told.
 vi.mock('../../utils/panel-geometry.js', () => ({
+    // Happy-dom lays nothing out, so there is nothing to hold inside the window
+    clampPanelToViewport: () => null,
     saveCollapsed: async () => {},
     wasCollapsed: async () => false,
     savedSize: async () => null,
