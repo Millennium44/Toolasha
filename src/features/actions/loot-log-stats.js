@@ -1009,7 +1009,8 @@ class LootLogStats {
      * @param {boolean} [options.fullChests=false] - Value chests at their full expected value, guessed contents
      *   included, instead of the firm figure. For a caller that compares this profit with a forecast, whose
      *   bonus-drop revenue uses the full value: a firm actual would read as a forecast that runs high
-     * @returns {{askProfit: number, bidProfit: number, inputs: Array<Object>, minimum: boolean, guess: boolean}|null}
+     * @returns {{askProfit: number, bidProfit: number, askRevenue: number, bidRevenue: number, askCost: number,
+     *   bidCost: number, inputs: Array<Object>, minimum: boolean, guess: boolean}|null}
      *   Null when not computable. `minimum` and `guess` as for {@link calculateTotalValue}: the revenue side is a
      *   floor, so the profit is too
      */
@@ -1065,6 +1066,11 @@ class LootLogStats {
         return {
             askProfit: askRevenue - inputCost.askCost,
             bidProfit: bidRevenue - inputCost.bidCost,
+            // The two halves of each profit, for a caller that prices revenue and inputs on different sides
+            askRevenue,
+            bidRevenue,
+            askCost: inputCost.askCost,
+            bidCost: inputCost.bidCost,
             inputs: inputCost.inputs,
             minimum,
             guess,

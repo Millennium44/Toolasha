@@ -299,7 +299,20 @@ describe('the ask/bid spread line', () => {
 
         expect(text()).not.toContain('could not be drawn');
         expect(text()).toContain('Ask vs bid');
-        expect(text()).toContain('30% of this forecast depends on selling into the ask');
+        expect(text()).toContain('30% of the ask-priced profit depends on selling into the ask');
+    });
+
+    test('a pair priced on the player sides shows that figure, an old pair its ask figure', () => {
+        store.records = [
+            { ...pair('milking', 1_000_000, 800_000, 1), id: 'old' },
+            { ...pair('milking', 1_000_000, 800_000, 2), id: 'new', actualOnSides: 1_000_000 },
+        ];
+
+        calibrationPanel.show({ remember: false });
+
+        expect(text()).not.toContain('could not be drawn');
+        expect(text()).toContain('1.0M/h → 1.0M/h  +0.0%');
+        expect(text()).toContain('1.0M/h → 800.0K/h  -20.0%');
     });
 
     test('refuses rather than reading a missing bid figure as no spread', () => {

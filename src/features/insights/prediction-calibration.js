@@ -28,7 +28,33 @@
  * `calculateProductionProfit` the action panels display, and the actual side
  * uses the loot log's own profit arithmetic. Reimplementing either would mean
  * this feature could disagree with the panels and still call itself calibrated.
+ *
+ * ## Which sides the actual is priced on
+ *
+ * The forecast prices inputs on the player's Buy side and output on their Sell
+ * side (`profitCalc_pricingMode`). A pair carries `actualOnSides`, the run
+ * priced on those same sides, and `pricingMode`, the mode it was read under.
+ * `actual` stays the run at the ask on both sides and `actualBid` at the bid on
+ * both, the meaning they have always had: pairs written before `actualOnSides`
+ * existed have only those, and {@link actualOf} (calibration-math.js) reads such
+ * a pair's `actual` exactly as it was recorded. No stored pair is rewritten.
  */
+
+/**
+ * The run's profit priced on one pricing mode's sides: revenue on its Sell side, inputs on its Buy side.
+ * @param {Object} profit - From `LootLogStats.calculateProfit`
+ * @param {string} mode - A `profitCalc_pricingMode` value
+ * @returns {number|null} Null when the halves are missing, or the Buy side leaves an input unpriced
+ *   (a cost of nothing would overstate the run)
+ */
+export function profitOnSides(profit, mode) {
+    if (!profit || !mode) return null;
+    const { askRevenue, bidRevenue, askCost, bidCost } = profit;
+    if (![askRevenue, bidRevenue, askCost, bidCost].every(Number.isFinite)) return null;
+    const { buy, sell } = sidesOfPricingMode(mode);
+    if (buy === 'ask' ? profit.unpricedAsk : profit.unpricedBid) return null;
+    return (sell === 'ask' ? askRevenue : bidRevenue) - (buy === 'ask' ? askCost : bidCost);
+}
 
 import config from '../../core/config.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
@@ -43,6 +69,7 @@ import itemFlowRecorder from '../networth/item-flow-recorder.js';
 import { GATHERING_TYPES, PRODUCTION_TYPES } from '../../utils/profit-constants.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { scriptVersion } from '../../utils/script-version.js';
+import { sidesOfPricingMode } from '../../utils/pricing-side-select.js';
 
 /** Shares the loot log's store; the key is this feature's own */
 const STORE_NAME = 'lootLogHistory';
@@ -122,6 +149,37 @@ export const LIVE_FALLBACK_GRACE_MS = 5000;
 export function actionTypeOf(actionHrid) {
     const parts = (actionHrid || '').split('/');
     return parts.length >= 3 ? parts[2] : 'unknown';
+}
+
+/**
+ * The pricing mode profit figures are being read under right now.
+ * @returns {string}
+ */
+function currentPricingMode() {
+    return config.getSettingValue('profitCalc_pricingMode', 'hybrid') || 'hybrid';
+}
+
+/**
+ * A finished run's profit as the rates a pair stores, each net of the drinks the forecast charged.
+ * @param {Object|null} profit - From `LootLogStats.calculateProfit`
+ * @param {number} durationSec - How long the run took
+ * @param {number} drinkCostPerHour - The drink bill the forecast charged
+ * @param {string} pricingMode - The mode the forecast was read under
+ * @returns {{perHour: number, perHourBid: number, perHourOnSides: number}|null} Null when the run
+ *   cannot be priced on the forecast's own sides
+ */
+function perHourFigures(profit, durationSec, drinkCostPerHour, pricingMode) {
+    if (!profit || !Number.isFinite(profit.askProfit)) return null;
+    const hours = durationSec / 3600;
+    if (!(hours > 0)) return null;
+    const onSides = profitOnSides(profit, pricingMode);
+    if (onSides === null) return null;
+    const drinks = Number(drinkCostPerHour) || 0;
+    return {
+        perHour: profit.askProfit / hours - drinks,
+        perHourBid: profit.bidProfit / hours - drinks,
+        perHourOnSides: onSides / hours - drinks,
+    };
 }
 
 class PredictionCalibration {
@@ -349,7 +407,13 @@ class PredictionCalibration {
         const durationSec = (new Date(entry.endTime) - new Date(entry.startTime)) / 1000;
         if (!Number.isFinite(durationSec) || durationSec < MIN_DURATION_SEC) return false;
 
-        const actual = this._actual(entry, durationSec, forecast.artisanBonus, forecast.drinkCostPerHour);
+        const actual = this._actual(
+            entry,
+            durationSec,
+            forecast.artisanBonus,
+            forecast.drinkCostPerHour,
+            forecast.pricingMode
+        );
         if (actual === null) return false;
 
         this.records.push({
@@ -362,6 +426,8 @@ class PredictionCalibration {
             predicted: forecast.predicted,
             actual: actual.perHour,
             actualBid: actual.perHourBid,
+            actualOnSides: actual.perHourOnSides,
+            pricingMode: forecast.pricingMode,
             // The cohort marker: which script's calculators made the forecast.
             // Without it an engine fix mid-ledger reads as prediction drift.
             v: scriptVersion(),
@@ -387,13 +453,20 @@ class PredictionCalibration {
      * came out, so the actual side has to be charged the same drinks per hour
      * or every pair reads the tea bill as the forecast running low.
      *
+     * The pricing mode rides along too, read before the calculators run and
+     * checked again after: they are async, so the mode cannot be pinned around
+     * them, and a forecast taken across a change of mode has no one set of sides
+     * to price the actual on.
+     *
      * @param {string} actionHrid - Action HRID
-     * @returns {Promise<{predicted: number, artisanBonus: number, drinkCostPerHour: number}|null>}
-     *   Profit per hour, the artisan reduction and drink cost per hour behind it, or null when
-     *   not forecastable
+     * @returns {Promise<{predicted: number, artisanBonus: number, drinkCostPerHour: number,
+     *   pricingMode: string}|null>}
+     *   Profit per hour, the artisan reduction, drink cost per hour and pricing mode behind it, or
+     *   null when not forecastable
      */
     async _predict(actionHrid) {
         try {
+            const pricingMode = currentPricingMode();
             const type = dataManager.getActionDetails(actionHrid)?.type;
             let data = null;
             if (GATHERING_TYPES.includes(type)) {
@@ -407,9 +480,15 @@ class PredictionCalibration {
             // combat-calibration.js and enhancement-calibration.js — pair them.
             if (!data || data.hasMissingPrices) return null;
             if (!Number.isFinite(data.profitPerHour)) return null;
+            if (currentPricingMode() !== pricingMode) return null;
             // gathering-profit.js names it drinkCostPerHour, profit-calculator.js totalTeaCostPerHour
             const drinkCostPerHour = Number(data.drinkCostPerHour ?? data.totalTeaCostPerHour) || 0;
-            return { predicted: data.profitPerHour, artisanBonus: Number(data.artisanBonus) || 0, drinkCostPerHour };
+            return {
+                predicted: data.profitPerHour,
+                artisanBonus: Number(data.artisanBonus) || 0,
+                drinkCostPerHour,
+                pricingMode,
+            };
         } catch (error) {
             console.error('[PredictionCalibration] Prediction failed:', error);
             return null;
@@ -422,17 +501,14 @@ class PredictionCalibration {
      * @param {number} durationSec - How long the run took
      * @param {number} [artisanBonus=0] - The artisan reduction the forecast assumed
      * @param {number} [drinkCostPerHour=0] - The drink bill the forecast charged
-     * @returns {{perHour: number, perHourBid: number}|null}
+     * @param {string} [pricingMode] - The pricing mode the forecast was read under
+     * @returns {{perHour: number, perHourBid: number, perHourOnSides: number}|null}
      */
-    _actual(entry, durationSec, artisanBonus = 0, drinkCostPerHour = 0) {
+    _actual(entry, durationSec, artisanBonus = 0, drinkCostPerHour = 0, pricingMode) {
         try {
             if (!this.lootLogMath) this.lootLogMath = new LootLogStats();
             const profit = this.lootLogMath.calculateProfit(entry, { artisanBonus, fullChests: true });
-            if (!profit || !Number.isFinite(profit.askProfit)) return null;
-            const hours = durationSec / 3600;
-            if (hours <= 0) return null;
-            const drinks = Number(drinkCostPerHour) || 0;
-            return { perHour: profit.askProfit / hours - drinks, perHourBid: profit.bidProfit / hours - drinks };
+            return perHourFigures(profit, durationSec, drinkCostPerHour, pricingMode);
         } catch (error) {
             console.error('[PredictionCalibration] Actual profit failed:', error);
             return null;
@@ -549,9 +625,8 @@ class PredictionCalibration {
             { actionHrid, actionCount, drops: totals.gained },
             { fullChests: true }
         );
-        if (!profit || !Number.isFinite(profit.askProfit)) return false;
-        const hours = durationSec / 3600;
-        if (hours <= 0) return false;
+        const actual = perHourFigures(profit, durationSec, forecast.drinkCostPerHour, forecast.pricingMode);
+        if (actual === null) return false;
 
         // A standalone write, like addRecord() rather than _record(): it must
         // notice a character switch and persist itself, there being no batch
@@ -571,8 +646,10 @@ class PredictionCalibration {
             durationSec,
             actionCount,
             predicted: forecast.predicted,
-            actual: profit.askProfit / hours - (Number(forecast.drinkCostPerHour) || 0),
-            actualBid: profit.bidProfit / hours - (Number(forecast.drinkCostPerHour) || 0),
+            actual: actual.perHour,
+            actualBid: actual.perHourBid,
+            actualOnSides: actual.perHourOnSides,
+            pricingMode: forecast.pricingMode,
             v: scriptVersion(),
         });
         this.recorded.add(id);

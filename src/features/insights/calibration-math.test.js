@@ -20,6 +20,7 @@ import {
     actionSplit,
     bidSpread,
     versionSplit,
+    actualOf,
     OLDER_COHORT,
     DEFAULT_GAP_PERCENT,
 } from './calibration-math.js';
@@ -35,6 +36,44 @@ const HOUR = 3600_000;
  * @returns {Object}
  */
 const record = (actionType, predicted, actual, t = Date.now()) => ({ actionType, predicted, actual, t });
+
+describe('actualOf and the pairs it reads', () => {
+    // A pair from before the sided figure existed: the run at the ask on both sides, forecast 1M
+    const old = { actionType: 'milking', predicted: 1_000_000, actual: 800_000, actualBid: 600_000, t: 1 };
+    // A new pair: the same fields, plus the run on the forecast's own sides
+    const sided = { ...old, actualOnSides: 1_000_000, pricingMode: 'conservative', t: 2 };
+
+    test('an old pair reads as it was recorded; a new one reads its sided figure', () => {
+        expect(actualOf(old)).toBe(800_000);
+        expect(actualOf(sided)).toBe(1_000_000);
+        // A pair from another recorder (combat) carries only actual
+        expect(actualOf({ predicted: 5, actual: 4 })).toBe(4);
+        expect(actualOf({ ...old, actualOnSides: null })).toBe(800_000);
+        expect(actualOf(null)).toBeUndefined();
+    });
+
+    test('every deviation reader measures a new pair on its sides and an old pair unchanged', () => {
+        const summary = summarizeCalibration([old, sided]);
+        expect(summary.overall.actualMean).toBe(900_000);
+        expect(summary.overall.medianDeviation).toBeCloseTo(-10);
+        const days = dailySeries([{ ...sided, t: Date.now() }], { now: Date.now() });
+        expect(days[0].actualMean).toBe(1_000_000);
+        expect(days[0].deviation).toBe(0);
+        const pairs = Array.from({ length: 5 }, (_, i) => ({ ...sided, id: i, actionHrid: '/actions/milking/cow' }));
+        expect(actionSplit(pairs).actions[0].medianDeviation).toBe(0);
+    });
+
+    test('the version split headline is sided, while its ask series stays at the ask', () => {
+        const pairs = (v, onSides) =>
+            Array.from({ length: 5 }, (_, i) => ({ ...old, v, id: `${v}-${i}`, actualOnSides: onSides }));
+        const split = versionSplit([...pairs('3.32', undefined), ...pairs('3.33', 1_000_000)]);
+        expect(split.cohorts.map((c) => c.medianDeviation)).toEqual([-20, 0]);
+        // Same runs at the ask in both cohorts: the ask series did not move
+        expect(split.movement.askMove).toBe(0);
+        expect(split.movement.bidMove).toBe(0);
+        expect(split.movement.verdict).toBe('steady');
+    });
+});
 
 describe('deviationPercent', () => {
     test('is negative when the run paid less than promised', () => {
@@ -460,7 +499,7 @@ describe('bidSpread', () => {
         expect(spread.rated).toBe(6);
         expect(spread.askShare).toBeCloseTo(30);
         expect(spread.verdict).toBe('ask_dependent');
-        expect(spread.text).toBe('30% of this forecast depends on selling into the ask');
+        expect(spread.text).toBe('30% of the ask-priced profit depends on selling into the ask');
     });
 
     test('excludes pairs with no bid figure and counts them', () => {
@@ -494,7 +533,13 @@ describe('bidSpread', () => {
     test('says so the other way round when the bid figure is the higher one', () => {
         const spread = bidSpread(priced(6, -12));
         expect(spread.verdict).toBe('bid_favoured');
-        expect(spread.text).toBe('12% more than the forecast if sold at the bid');
+        expect(spread.text).toBe('12% more than the ask-priced profit if sold at the bid');
+    });
+
+    test('compares the raw ask and bid figures, never the one priced on the player sides', () => {
+        // Priced on Buy ask / Sell bid, the run reads the same as the bid figure: the spread is still 30%
+        const spread = bidSpread(priced(6, 30).map((r) => ({ ...r, actualOnSides: r.actualBid })));
+        expect(spread.askShare).toBeCloseTo(30);
     });
 
     test('nothing at all is a refusal, not a crash', () => {
@@ -578,7 +623,7 @@ describe('versionSplit', () => {
         test('only the ask series moving is the selling assumption drifting', () => {
             const split = versionSplit([...cohort('3.32', 6, 0, -2), ...cohort('3.33', 6, -30, -4)]);
             expect(split.movement.verdict).toBe('ask_assumption');
-            expect(split.movement.text).toContain('selling assumption drifted');
+            expect(split.movement.text).toContain('the spread moved, not the goods');
         });
 
         test('says a move happened AT a boundary, never because of the release', () => {
