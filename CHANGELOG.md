@@ -6,6 +6,52 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 50: loadouts, market and tasks
+
+- The build score rescores when abilities change, and the Combat Sim loadout picker keeps your pick by loadout, not by position.
+- Lab skilling rows skip combat loadouts, and a live loadout edit keeps every other loadout's enhancement levels.
+- An emptied order-book price level is blanked instead of showing the old quantity; patient sell never undercuts below 2.
+- The task reroll walk replans when your currency changes, and task speed is applied before the game's 3-second floor.
+
+### Audit round 51: net worth, chat, alchemy
+
+- Net worth says it is a floor when shrine costs or a tradable item have no price; coin, token and seal tiles stop reading as unpriced.
+- The pop-out chat hides a blocked player by character id, so a renamed player stays hidden.
+- The combat level panel never routes through a capped skill; turning off skill XP percentage restores the sidebar.
+- Alchemy calibration drops a prediction when the catalyst changes mid-run.
+
+### Dungeon history keeps untiered slow runs
+
+The time-outlier cleanup no longer deletes runs with no recorded tier; tiered runs are still checked only against their own tier.
+
+### Presets leave hidden settings alone
+
+Defaults, All Off, combinations and Restore no longer change settings the menu hides, or "New settings start turned off".
+
+### One tab announces an idle alert
+
+With several tabs open, an idle-queue alert is announced once, by the tab you are looking at when there is one.
+
+### Trial abilities and roster kept per character
+
+The guild trial ability checker's session and fight roster are saved per character, so alts in the same guild no longer overwrite each other.
+
+### Market buttons hide on characters that cannot trade
+
+Buy-supplies, Missing Mats, protection and chest-key marketplace buttons, and other buy advice, hide on characters whose game mode cannot use the marketplace.
+
+### Alerts pause while disconnected
+
+Price, listing, buff, task-slot, labyrinth-entry and level-target alerts and the notification digest stay quiet while the game is disconnected, and fire once on reconnect if still true.
+
+### My Listings rows match by listing id
+
+Two identical listings (same item, price and quantity) now each show their own Collect, Listed and marker values.
+
+### Tea optimizer ranks unpriced combos last
+
+A tea combination whose gold figure depends on an item with no price is marked "missing prices" and sorts after every fully priced one.
+
 ### Tab editor buttons act on the right row
 
 When a sync or loadout change edits a tab while its editor is open, the remove and move buttons now act on their own row instead of a neighbor, and two overlay layout saves in quick succession both keep.
