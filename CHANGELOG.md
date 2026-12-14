@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Buy form shows what fills at each price
 
-- The New Buy Listing form shows how a buy fills through the visible sell offers, cheapest first: units at each price, the total and average, and the coins that come back to collect.
+- The New Buy Listing form shows the average price a buy really pays through the visible sell offers, cheapest first, and the coins that come back to collect; hover it for the units at each price.
 - My Listings shows a filled buy at what it really cost, the refund for cheaper fills taken off, instead of every unit at your limit price.
 
 ### Less stutter in combat and guild trials
