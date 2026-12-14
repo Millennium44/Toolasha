@@ -1704,3 +1704,73 @@ describe('a curated record’s departing save', () => {
         expect(settings.get('sort')).toEqual({ a: 1, b: 2, c: 3, d: 4 });
     });
 });
+
+describe('a curated record that needs prepare', () => {
+    test('still stands its departing save down when it names no mergeAfterReset', async () => {
+        const settings = storageMock.storeFor('settings');
+        settings.set('prep', { a: 1 });
+        const record = createCuratedRecord({
+            base: 'prep',
+            scoped: false,
+            empty: () => ({}),
+            prepare: async () => true,
+            label: 'T',
+        });
+        await record.load();
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return realSet(...args);
+        });
+        record.set({ ...record.get(), b: 2 });
+        const first = record.save();
+        await new Promise((r) => setTimeout(r, 0));
+        record.set({ ...record.get(), c: 3 });
+        const second = record.save();
+        record.reset();
+        release();
+        await first;
+        expect(await second).toBe(false);
+        expect(settings.get('prep')).toEqual({ a: 1, b: 2 });
+    });
+});
+
+describe('a scoped curated record switched A to B and back to A within the hold', () => {
+    test('A’s departing save folds into what another tab stored for A meanwhile', async () => {
+        const settings = storageMock.storeFor('settings');
+        dataManagerMock.characterId = 'char1';
+        settings.set('sorts_char1', { a: 1 });
+        settings.set('sorts_char2', { z: 1 });
+        const record = createCuratedRecord({ base: 'sorts', empty: () => ({}), label: 'T' });
+        await record.load();
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return realSet(...args);
+        });
+        record.set({ ...record.get(), b: 2 });
+        const first = record.save();
+        await new Promise((r) => setTimeout(r, 0));
+        record.set({ ...record.get(), c: 3 });
+        const second = record.save();
+        dataManagerMock.characterId = 'char2';
+        record.reset();
+        await record.load();
+        dataManagerMock.characterId = 'char1';
+        record.reset();
+        await record.load();
+        // Another tab adds to A before the departing write lands
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            settings.set('sorts_char1', { ...settings.get('sorts_char1'), d: 4 });
+            return realSet(...args);
+        });
+        release();
+        await Promise.all([first, second]);
+        expect(settings.get('sorts_char1')).toEqual({ a: 1, b: 2, c: 3, d: 4 });
+        expect(settings.get('sorts_char2')).toEqual({ z: 1 });
+    });
+});

@@ -1085,8 +1085,10 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
         merge: (stored, memory) => (trustMemory && !keepMerging ? memory : merge(stored, memory)),
         // A departing write (a switch overtook it) never trusts memory: `trustMemory` speaks for the arriving
         // load, and the departing copy written whole would drop what another tab stored since. A removal it
-        // made can come back instead, which is the mild side
-        mergeAfterReset: options.mergeAfterReset || ((stored, memory) => merge(stored, memory)),
+        // made can come back instead, which is the mild side. A record whose merge needs `prepare` keeps standing
+        // down unless it names its own: an untrusting fold without that read is not one it can rely on
+        mergeAfterReset:
+            options.mergeAfterReset || (options.prepare ? null : (stored, memory) => merge(stored, memory)),
     });
     const { load, reset } = record;
     record.load = async (options) => {
