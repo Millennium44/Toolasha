@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
     characterId: 'character-a',
+    connected: true,
     projection: null,
     listeners: new Map(),
     saveRecord: vi.fn(),
@@ -20,6 +21,10 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         off: (event, handler) => state.listeners.get(event)?.delete(handler),
     },
+}));
+
+vi.mock('../../core/connection-state.js', () => ({
+    default: { isConnected: () => state.connected },
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -46,6 +51,7 @@ async function emit(event, payload) {
 
 beforeEach(() => {
     state.characterId = 'character-a';
+    state.connected = true;
     state.projection = { segments: [], terminalCause: 'idle', terminalAt: 1000, certainty: 'trustworthy' };
     state.saveRecord.mockReset().mockResolvedValue(true);
     state.savePreferences.mockReset().mockResolvedValue(true);
@@ -140,6 +146,26 @@ describe('character activity collector session lifecycle', () => {
             'character-b',
             expect.objectContaining({ characterId: 'character-b' }),
             false
+        );
+    });
+
+    test('leaving a page whose socket is gone (a takeover) does not restamp its old queue as fresh', async () => {
+        await collector.initialize();
+        const beforeUnload = window.addEventListener.mock.calls.find(([event]) => event === 'beforeunload')[1];
+        state.saveRecord.mockClear();
+
+        state.connected = false;
+        beforeUnload();
+        await Promise.resolve();
+        expect(state.saveRecord).not.toHaveBeenCalled();
+
+        state.connected = true;
+        beforeUnload();
+        await Promise.resolve();
+        expect(state.saveRecord).toHaveBeenCalledExactlyOnceWith(
+            'character-a',
+            expect.objectContaining({ characterId: 'character-a' }),
+            true
         );
     });
 });
