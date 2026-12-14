@@ -85,9 +85,13 @@ export const TRIAL_START_GRACE_MS = 5 * 60 * 1000;
 const SOURCE_STAMP_TOLERANCE_MS = 2000;
 
 /**
- * Storage key for a guild's capture session.
+ * Storage key for a character's capture session in a guild.
  *
- * Falls back to the character rather than to one shared bucket, for the reason
+ * One key per guild AND character: two alts in one guild used to share `guildTrialAbilities_<guild>`, and a new
+ * trial for one (a blank session written whole) wiped the other's captures. A guild with no character id yet gets
+ * the shared key of builds before this one ({@link legacySessionStorageKey}).
+ *
+ * Before the guild's name is known it falls back to the character rather than to one shared bucket, for the reason
  * `guildTrialsStorageKey` spells out and `trialSessionStorageKey` mirrors: this
  * module initialises before the guild's name is knowable, so every session
  * collected in that window went to `guildTrialAbilities_default` — one bucket
@@ -95,14 +99,31 @@ const SOURCE_STAMP_TOLERANCE_MS = 2000;
  * captures for a trial it was never in.
  *
  * @param {string|null} guildName - Guild name, or null before it is known
- * @param {string|number|null} [characterId] - The viewing character, for the fallback key
+ * @param {string|number|null} [characterId] - The viewing character
  * @returns {string} Storage key
  */
 export function sessionStorageKey(guildName, characterId = null) {
-    if (guildName) return `${SESSION_KEY_PREFIX}_${guildName}`;
-    return characterId === null || characterId === undefined
-        ? `${SESSION_KEY_PREFIX}_default`
-        : `${SESSION_KEY_PREFIX}_char_${characterId}`;
+    const hasCharacter = characterId !== null && characterId !== undefined;
+    if (guildName) {
+        return hasCharacter
+            ? `${SESSION_KEY_PREFIX}_${guildName}__${characterId}`
+            : `${SESSION_KEY_PREFIX}_${guildName}`;
+    }
+    return hasCharacter ? `${SESSION_KEY_PREFIX}_char_${characterId}` : `${SESSION_KEY_PREFIX}_default`;
+}
+
+/**
+ * The one key per guild every alt shared before sessions were kept per character. An older build still reads and
+ * writes only this key; a newer one reads it once, for a character with nothing under its own key yet, and never
+ * writes or deletes it.
+ *
+ * @param {string|null} guildName - Guild name
+ * @param {string|number|null} [characterId] - The viewing character
+ * @returns {string|null} The shared key, or null when it is also the character's own key (no guild or no id)
+ */
+export function legacySessionStorageKey(guildName, characterId = null) {
+    if (!guildName || characterId === null || characterId === undefined) return null;
+    return `${SESSION_KEY_PREFIX}_${guildName}`;
 }
 
 /**
@@ -519,7 +540,8 @@ export function mergeStoredSessions(local, incoming) {
  */
 registerSyncMerge({
     store: SESSION_STORE,
-    // `guildTrialAbilities_<guild>`, `_default`, and the `_char_<id>` fallback.
+    // `guildTrialAbilities_<guild>__<id>` (and the shared `_<guild>` of older builds), `_default`, and the
+    // `_char_<id>` fallback.
     // Neither `guildTrials_` (the trial record) nor `guildTrialAbilityPlan_`
     // (the plan) starts with this prefix, so the three stay disjoint.
     prefix: `${SESSION_KEY_PREFIX}_`,
@@ -665,7 +687,7 @@ class GuildTrialAbilities {
         if (guildName) this.guildName = guildName;
         const characterId = dataManager.getCurrentCharacterId?.() ?? null;
         if (characterId !== this.characterId) this.liveTrialKey = null;
-        this.characterId = characterId;
+        this._adoptCharacter(characterId);
         this.initialized = true;
         // The session's read is issued first and in this same tick: a capture
         // landing while it is in flight is merged into it, while one landing
@@ -673,6 +695,25 @@ class GuildTrialAbilities {
         const restored = this._restore();
         await guildTrialPlan.initialize(this.guildName);
         await restored;
+    }
+
+    /**
+     * Take on the viewing character. Another character's session, roster and casts are dropped first: the session
+     * is kept per character, and one still held from the departing character would otherwise be merged into the
+     * arriving one's key by the next restore. A character becoming known (none before) keeps what was collected.
+     * @param {string|number|null} characterId - The viewing character
+     */
+    _adoptCharacter(characterId) {
+        const previous = this.characterId;
+        const known = (id) => id !== null && id !== undefined;
+        if (known(previous) && known(characterId) && String(previous) !== String(characterId)) {
+            this.session = null;
+            this.roster = [];
+            this.casts = {};
+            // A fold still in flight for the departing character's session must not adopt into the arriving one's
+            this._sessionGeneration = (this._sessionGeneration || 0) + 1;
+        }
+        this.characterId = characterId;
     }
 
     cleanup() {
@@ -697,7 +738,7 @@ class GuildTrialAbilities {
     async _restore() {
         const key = sessionStorageKey(this.guildName, this.characterId);
         try {
-            const stored = await storage.get(key, SESSION_STORE, null);
+            const stored = await this._readStoredSession(this.guildName, this.characterId);
             // The key moved while the read was in flight — this answer is the
             // old key's and says nothing about the new one
             if (key !== sessionStorageKey(this.guildName, this.characterId)) return;
@@ -730,6 +771,33 @@ class GuildTrialAbilities {
     }
 
     /**
+     * What the character's own key holds. A character with nothing there yet (nothing written since sessions went
+     * per character) is answered from the guild's old shared key instead, when that session is this guild's. The
+     * stored session names no character, so each alt of the guild may take the shared copy in once; it is written
+     * under the character's own key by the `_persist` that follows a restore, and the shared key itself is only
+     * read, left as it is for an older build.
+     *
+     * A shared copy is handled exactly as an own-key answer is, whatever started meanwhile: on a first load
+     * mid-trial the live session is in the shared key, and a new-trial signal during the read writes a blank to
+     * the own key, so dropping the copy then would strand the captures where the fallback never looks again.
+     * The caller re-checks the key and merges, and the new trial's fold decides what is the same trial.
+     *
+     * @param {string|null} guildName - Guild whose key to read, fixed before any await
+     * @param {string|number|null} characterId - Character whose key to read, fixed likewise
+     * @returns {Promise<*>} What the own key holds, else the shared copy when it may be taken, else null
+     */
+    async _readStoredSession(guildName, characterId) {
+        const stored = await storage.get(sessionStorageKey(guildName, characterId), SESSION_STORE, null);
+        if (stored !== null && stored !== undefined) return stored;
+        const legacyKey = legacySessionStorageKey(guildName, characterId);
+        if (!legacyKey) return stored;
+        const shared = await storage.get(legacyKey, SESSION_STORE, null);
+        if (!Number.isFinite(shared?.startedAt)) return null;
+        if (shared.guildName && shared.guildName !== guildName) return null;
+        return shared;
+    }
+
+    /**
      * The guild changed, or became known.
      *
      * A session recorded under a *different* guild is dropped outright —
@@ -758,7 +826,7 @@ class GuildTrialAbilities {
         // Re-read here as the recorder does: the name usually arrives long
         // after `initialize`, and the fallback key is only right while this is
         // the character the tab is actually showing
-        this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
+        this._adoptCharacter(dataManager.getCurrentCharacterId?.() ?? null);
         // Only a real name is stamped: forgetting the name must not also
         // forget which guild the session in hand was collected in, which is
         // what the check above reads on the next name to arrive

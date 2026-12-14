@@ -111,6 +111,7 @@ const {
     scrubWaveObservations,
     loadTrialRoster,
     saveTrialRoster,
+    trialRosterStorageKey,
     loadTrialStats,
     saveTrialStats,
     trialStatsStorageKey,
@@ -1885,6 +1886,57 @@ describe('the record cannot be wiped by a failed read or a stale copy', () => {
         expect(await saveTrialRoster({ battleId: 3, roster: {}, at: 3 })).toBe(false);
         expect(game.store.guildTrialsWorkBases.milking.baseWork).toBe(30_000);
         expect(game.store.guildTrialsRoster.battleId).toBe(2);
+    });
+});
+
+describe('the fight roster is kept per guild and character', () => {
+    const entry = (ownerId, guildName, name, at = 10) => ({
+        battleId: 1,
+        tier: 2,
+        roster: { 0: name },
+        slotIds: { 0: ownerId },
+        ownerId,
+        guildName,
+        at,
+    });
+
+    test('two alts in one guild keep their own roster', async () => {
+        await saveTrialRoster(entry(111, 'Milky Way', 'Ada'));
+        await saveTrialRoster(entry(222, 'Milky Way', 'Bea'));
+        expect((await loadTrialRoster('Milky Way', 111)).roster).toEqual({ 0: 'Ada' });
+        expect((await loadTrialRoster('Milky Way', 222)).roster).toEqual({ 0: 'Bea' });
+        expect(trialRosterStorageKey('Milky Way', 111)).toBe('guildTrialsRoster_Milky Way__111');
+        // Nothing is written to the shared key an older build reads
+        expect('guildTrialsRoster' in game.store).toBe(false);
+    });
+
+    test('the shared key of an older build is taken in once for its writer, and left in place', async () => {
+        game.store.guildTrialsRoster = entry(111, 'Milky Way', 'Ada');
+        expect((await loadTrialRoster('Milky Way', 111)).roster).toEqual({ 0: 'Ada' });
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(game.store['guildTrialsRoster_Milky Way__111'].roster).toEqual({ 0: 'Ada' });
+        expect(game.store.guildTrialsRoster.roster).toEqual({ 0: 'Ada' });
+        // Once its own key holds a roster, a later shared write is not read
+        game.store.guildTrialsRoster = entry(111, 'Milky Way', 'Zed', 20);
+        expect((await loadTrialRoster('Milky Way', 111)).roster).toEqual({ 0: 'Ada' });
+    });
+
+    test('another alt, another guild, or an unowned entry is refused from the shared key', async () => {
+        game.store.guildTrialsRoster = entry(111, 'Milky Way', 'Ada');
+        expect(await loadTrialRoster('Milky Way', 222)).toBeNull();
+        expect(await loadTrialRoster('Andromeda', 111)).toBeNull();
+        game.store.guildTrialsRoster = { battleId: 1, roster: { 0: 'Ada' }, at: 1 };
+        expect(await loadTrialRoster('Milky Way', 111)).toBeNull();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(Object.keys(game.store).filter((key) => key.startsWith('guildTrialsRoster_'))).toEqual([]);
+    });
+
+    test('a roster written before the guild was known is found once it is', async () => {
+        await saveTrialRoster(entry(111, null, 'Ada'));
+        expect('guildTrialsRoster_char_111' in game.store).toBe(true);
+        expect((await loadTrialRoster('Milky Way', 111)).roster).toEqual({ 0: 'Ada' });
+        expect(await loadTrialRoster('Milky Way', 222)).toBeNull();
     });
 });
 

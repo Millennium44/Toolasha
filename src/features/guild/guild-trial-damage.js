@@ -961,6 +961,20 @@ function slotIdsFromBattle(data) {
     return slotIds;
 }
 
+/**
+ * Whether a roster entry was written by this character in this guild (a guild on one side only is no mismatch).
+ * @param {Object|null} entry - A `{battleId, roster, ownerId, guildName, at}` entry
+ * @param {string|null} guildName - The guild
+ * @param {string|number|null} characterId - The character
+ * @returns {boolean} True when the entry is that scope's
+ */
+function rosterBelongsTo(entry, guildName, characterId) {
+    if (!entry || typeof entry !== 'object') return false;
+    if (String(entry.ownerId ?? '') !== String(characterId ?? '')) return false;
+    const held = entry.guildName ?? null;
+    return !held || !guildName || held === guildName;
+}
+
 class GuildTrialDamage {
     constructor() {
         this.initialized = false;
@@ -1244,16 +1258,17 @@ class GuildTrialDamage {
         if (this.initialized) return;
         this.initialized = true;
 
-        // Read back the roster a previous page-load wrote down, so a refresh
-        // mid-tier does not lose every name until the next tier restates them
-        this._restoreStoredRoster();
-        // …and the week's measured-vs-reported comparisons, so a refresh after a
+        // The week's measured-vs-reported comparisons, so a refresh after a
         // trial ended still has last fight's figures to show against the game's.
         // The character is known from login; the guild arrives by `setGuildName`
         this.statsScope = {
             guildName: this.statsScope.guildName,
             characterId: dataManager.getCurrentCharacterId?.() ?? null,
         };
+        // …and the roster a previous page-load wrote down, so a refresh mid-tier
+        // does not lose every name until the next tier restates them. Kept per
+        // guild and character, so read again by `setGuildName` once either moves
+        this._restoreStoredRoster();
         this.storedStats = {};
         this.savedFights = {};
         this.withdrawnFights = new Set();
@@ -1379,6 +1394,8 @@ class GuildTrialDamage {
                 ? { ...this.savedFights }
                 : null;
         this.statsScope = next;
+        // The roster in hand is kept only while it is the arriving scope's; the scope's own is read below
+        if (!rosterBelongsTo(this.storedRoster, next.guildName, next.characterId)) this.storedRoster = null;
         this.storedStats = {};
         this.savedFights = carryFights || {};
         this.withdrawnFights = new Set();
@@ -1395,6 +1412,7 @@ class GuildTrialDamage {
         }
         if (carry || carryFights) this._persistStats(carry, { fights: carryFights }).catch(() => {});
         else this._restoreStats().catch(() => {});
+        this._restoreStoredRoster();
     }
 
     /**
@@ -2843,9 +2861,21 @@ class GuildTrialDamage {
      * next one.
      */
     async _restoreStoredRoster() {
+        // Whose roster this read is for, fixed before the await: the key is per guild and character
+        const guildName = this._guildName();
+        const characterId = this.statsScope.characterId ?? dataManager.getCurrentCharacterId?.() ?? null;
+        this._rosterReads = (this._rosterReads || 0) + 1;
+        const read = this._rosterReads;
         try {
-            const held = await loadTrialRoster();
-            if (held) this.storedRoster = held;
+            const held = await loadTrialRoster(guildName, characterId);
+            // Overtaken: a later read, a teardown, or another character or guild by the time it landed
+            if (read !== this._rosterReads || !this.initialized || !held) return;
+            const nowCharacter = this.statsScope.characterId ?? dataManager.getCurrentCharacterId?.() ?? null;
+            if (String(nowCharacter ?? '') !== String(characterId ?? '') || this._guildName() !== guildName) return;
+            // A roster this page wrote meanwhile (a tier began) is the fight on screen, and outranks an older one
+            const inHand = this.storedRoster;
+            if (rosterBelongsTo(inHand, guildName, characterId) && (inHand.at ?? 0) >= (held.at ?? 0)) return;
+            this.storedRoster = held;
         } catch (error) {
             console.error('[GuildTrialDamage] Restoring the trial roster failed:', error);
         }

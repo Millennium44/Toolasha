@@ -18,7 +18,7 @@ import { memberSkillsStorageKey } from '../guild/guild-member-skills.js';
 import { sessionStorageKey } from '../guild/guild-trial-abilities.js';
 import { planStorageKey } from '../guild/guild-trial-plan.js';
 import { trialSessionStorageKey } from '../guild/guild-trial-recorder.js';
-import { guildTrialsStorageKey, trialStatsStorageKey } from '../guild/guild-trials-store.js';
+import { guildTrialsStorageKey, trialRosterStorageKey, trialStatsStorageKey } from '../guild/guild-trials-store.js';
 import { ledgerCycleKey, ledgerScope } from '../guild/guild-trial-ledger.js';
 import { guildLoadoutsStorageKey } from '../guild/guild-loadouts.js';
 
@@ -133,6 +133,7 @@ describe('the pull report', () => {
             trialSessionStorageKey(guild, 5),
             guildTrialsStorageKey(guild, 5),
             trialStatsStorageKey(guild, 5),
+            trialRosterStorageKey(guild, 5),
             ledgerCycleKey(ledgerScope(guild, 5), 1760000000000),
             guildLoadoutsStorageKey(30404, guild),
             `guildXP_${guild}`,
@@ -157,6 +158,15 @@ describe('the pull report', () => {
         );
         expect(redactSyncKey('guildTrialSession_Quiet Cows 7')).toBe('guildTrialSession_<guild>');
         expect(redactSyncKey('guildTrialSession_char_30404')).toBe('guildTrialSession_char_30404');
+        // …and so do the ability session and the fight roster, kept per character the same way
+        expect(redactSyncKey(sessionStorageKey('Quiet Cows 7', 30404))).toBe(
+            'guildTrialAbilities_<guild>__<character>'
+        );
+        expect(redactSyncKey(trialRosterStorageKey('Quiet Cows 7', 30404))).toBe(
+            'guildTrialsRoster_<guild>__<character>'
+        );
+        expect(redactSyncKey('guildTrialsRoster')).toBe('guildTrialsRoster');
+        expect(redactSyncKey(trialRosterStorageKey(null, 30404))).toBe('guildTrialsRoster_char_30404');
         expect(redactSyncKey('guildLoadouts_30404')).toBe('guildLoadouts_30404');
         expect(redactSyncKey('guildTrials_char_5')).toBe('guildTrials_char_5');
         expect(redactSyncKey('guildMemberSkills_default')).toBe('guildMemberSkills_default');

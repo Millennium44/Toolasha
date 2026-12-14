@@ -199,8 +199,9 @@ describe('the key before the guild name is known', () => {
         // everything collected before the name arrives went to
         // `guildTrialAbilities_default`, which both characters read back
         expect(sessionStorageKey(null, 30404)).not.toBe(sessionStorageKey(null, 99));
-        // And a guild's own key is still shared, which is the point of it
-        expect(sessionStorageKey('Milky Way', 30404)).toBe(sessionStorageKey('Milky Way', 99));
+        // A guild's key is per character too: two alts in one guild keep their own sessions
+        expect(sessionStorageKey('Milky Way', 30404)).not.toBe(sessionStorageKey('Milky Way', 99));
+        expect(sessionStorageKey('Milky Way', 30404)).toBe('guildTrialAbilities_Milky Way__30404');
         // No character known at all is still the old shared bucket
         expect(sessionStorageKey(null)).toBe('guildTrialAbilities_default');
     });
@@ -223,6 +224,109 @@ describe('the key before the guild name is known', () => {
         const again = new GuildTrialAbilities();
         await again.initialize(null);
         expect(Object.keys(again.session?.players || {})).toEqual(['id:1']);
+    });
+});
+
+describe('alts of one guild keep their own session', () => {
+    const SHARED = 'guildTrialAbilities_Cats';
+
+    async function load(characterId) {
+        game.characterId = characterId;
+        const s = new GuildTrialAbilities();
+        await s.initialize('Cats');
+        return s;
+    }
+
+    test('each alt reads back its own captures after a reload, and a new trial for one leaves the other’s', async () => {
+        const a = await load(30404);
+        a.setRoster(['Alice', 'Bob']);
+        a.recordCapture(snap('Alice', 1, ['/abilities/fierce_aura']), { at: NOW });
+
+        const b = await load(99);
+        b.setRoster(['Carol']);
+        b.recordCapture(snap('Carol', 3, ['/abilities/aqua_aura']), { at: NOW });
+
+        // A new trial for A writes a blank session whole
+        a.noteTrialStart(NOW + SESSION_MAX_AGE_MS + 60_000);
+
+        const reloadedB = await load(99);
+        expect(Object.values(reloadedB.session.players).map((p) => p.name)).toEqual(['Carol']);
+        const reloadedA = await load(30404);
+        expect(reloadedA.session.players).toEqual({});
+        // Neither wrote the shared key an older build reads
+        expect(SHARED in disk.keys).toBe(false);
+    });
+
+    test('a character switch in the same guild never carries the departing alt’s session into the arriving one', async () => {
+        const s = await load(30404);
+        s.setRoster(['Alice', 'Bob']);
+        s.recordCapture(snap('Alice', 1, ['/abilities/fierce_aura']), { at: NOW });
+
+        // The switch as guild-trials.js runs it: the name is forgotten while the game still answers with the
+        // departing character, then the guild's name arrives for the new one
+        s.setGuildName(null);
+        game.characterId = 99;
+        await s.setGuildName('Cats');
+
+        expect(s.session).toBeNull();
+        expect(sessionStorageKey('Cats', 99) in disk.keys).toBe(false);
+        expect(Object.keys(disk.keys[sessionStorageKey('Cats', 30404)].players)).toEqual(['id:1']);
+    });
+
+    test('the shared key of an older build is taken in once, under the alt’s own key, and left in place', async () => {
+        disk.keys[SHARED] = {
+            startedAt: NOW,
+            lastActivityAt: NOW,
+            guildName: 'Cats',
+            captureTier: null,
+            capturedTiers: [],
+            completedAt: null,
+            players: { 'id:1': { ...snap('Alice', 1, ['/abilities/fierce_aura']), capturedAt: NOW } },
+            roster: [{ characterId: 1, name: 'Alice' }],
+        };
+        const before = JSON.stringify(disk.keys[SHARED]);
+
+        const a = await load(30404);
+        expect(Object.keys(a.session.players)).toEqual(['id:1']);
+        expect(Object.keys(disk.keys[sessionStorageKey('Cats', 30404)].players)).toEqual(['id:1']);
+        expect(JSON.stringify(disk.keys[SHARED])).toBe(before);
+
+        // Once adopted, the alt's own key answers: a later change to the shared key is not read again
+        disk.keys[SHARED] = { ...disk.keys[SHARED], players: {} };
+        const again = await load(30404);
+        expect(Object.keys(again.session.players)).toEqual(['id:1']);
+    });
+
+    test('a shared session of another guild is refused', async () => {
+        disk.keys[SHARED] = {
+            startedAt: NOW,
+            guildName: 'Dogs',
+            players: { 'id:1': { ...snap('Alice', 1, []), capturedAt: NOW } },
+        };
+        const a = await load(30404);
+        expect(a.session).toBeNull();
+        expect(sessionStorageKey('Cats', 30404) in disk.keys).toBe(false);
+    });
+
+    test('a first load mid-trial keeps the live captures from the shared key when a trial-start signal lands', async () => {
+        const now = NOW + 20 * 60_000;
+        disk.keys[SHARED] = {
+            startedAt: NOW,
+            lastActivityAt: now - 5000,
+            guildName: 'Cats',
+            captureTier: null,
+            capturedTiers: [],
+            completedAt: null,
+            players: { 'id:1': { ...snap('Alice', 1, ['/abilities/fierce_aura']), capturedAt: NOW } },
+            roster: [{ characterId: 1, name: 'Alice' }],
+        };
+        game.characterId = 30404;
+        const a = new GuildTrialAbilities();
+        const loading = a.initialize('Cats');
+        a.noteTrialStart(now);
+        await loading;
+        expect(Object.keys(a.session.players)).toEqual(['id:1']);
+        expect(Object.keys(disk.keys[sessionStorageKey('Cats', 30404)].players)).toEqual(['id:1']);
     });
 });
 

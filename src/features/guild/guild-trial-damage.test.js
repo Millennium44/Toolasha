@@ -35,6 +35,9 @@ const game = vi.hoisted(() => ({
     // Null means "answer with `ownId`", which is every other test.
     readOwnId: null,
     storedRoster: null,
+    // Set by a test that keeps rosters per `<guild>|<character>` as the store does; null answers every read with
+    // `storedRoster`, which is every other test
+    rosterKeys: null,
     storedStats: null,
     loadStats: null,
     statsSaves: [],
@@ -65,9 +68,13 @@ vi.mock('./guild-trials-store.js', () => ({
     loadTrialClearedAt: async () => 0,
     archiveEarlierCycles: (record) => record,
     archiveFinishedCycle: (record) => record,
-    loadTrialRoster: async () => game.storedRoster,
+    loadTrialRoster: async (guildName, characterId) => {
+        if (!game.rosterKeys) return game.storedRoster;
+        return game.rosterKeys[`${guildName ?? ''}|${characterId ?? ''}`] ?? null;
+    },
     saveTrialRoster: async (entry) => {
         game.storedRoster = entry;
+        if (game.rosterKeys) game.rosterKeys[`${entry.guildName ?? ''}|${entry.ownerId ?? ''}`] = entry;
         return true;
     },
     // `loadStats`, when a test sets it, answers per scope (and may hold the read
@@ -2022,6 +2029,96 @@ describe('the tier-opening message', () => {
         expect((await refresh()).name).toBe('SomebodyElse');
         guildTrialDamage.setGuildName(null, null);
         game.ownId = null;
+    });
+
+    test('two alts of one guild each read back their own roster, never the other’s', async () => {
+        game.rosterKeys = {};
+        try {
+            game.ownId = 888;
+            guildTrialDamage.setGuildName('Milky Way', 888);
+            game.wsHandlers.new_guild_battle(NEW_GUILD_BATTLE);
+            expect(game.rosterKeys['Milky Way|888']).toMatchObject({ battleId: 1, ownerId: 888 });
+
+            // The alt arrives: the main's roster in hand is dropped, and the alt's own scope (empty) is read
+            game.ownId = 999;
+            guildTrialDamage.setGuildName('Milky Way', 999);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(guildTrialDamage.storedRoster).toBeNull();
+            guildTrialDamage.cleanup();
+            guildTrialDamage.initialize();
+            await vi.advanceTimersByTimeAsync(0);
+            game.wsHandlers[GUILD_BATTLE_MESSAGE](GUILD_BATTLE_TICKS[2]);
+            expect(guildTrialDamage.breakdown().names['19'].source).toBe('placeholder');
+
+            // Back on the main, a refresh still finds its names
+            game.ownId = 888;
+            guildTrialDamage.setGuildName('Milky Way', 888);
+            guildTrialDamage.cleanup();
+            guildTrialDamage.storedRoster = null;
+            guildTrialDamage.initialize();
+            await vi.advanceTimersByTimeAsync(0);
+            game.wsHandlers[GUILD_BATTLE_MESSAGE](GUILD_BATTLE_TICKS[2]);
+            expect(guildTrialDamage.breakdown().names['19']).toMatchObject({ name: 'Player20', source: 'roster' });
+        } finally {
+            game.rosterKeys = null;
+            guildTrialDamage.setGuildName(null, null);
+            game.ownId = null;
+        }
+    });
+
+    test('a refresh reads the roster back once the guild’s name arrives after start-up', async () => {
+        game.rosterKeys = {};
+        try {
+            game.ownId = 888;
+            guildTrialDamage.setGuildName('Milky Way', 888);
+            game.wsHandlers.new_guild_battle(NEW_GUILD_BATTLE);
+
+            // The refresh: start-up knows the character but not yet the guild
+            guildTrialDamage.cleanup();
+            guildTrialDamage.setGuildName(null, 888);
+            guildTrialDamage.storedRoster = null;
+            guildTrialDamage.initialize();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(guildTrialDamage.storedRoster).toBeNull();
+            guildTrialDamage.setGuildName('Milky Way', 888);
+            await vi.advanceTimersByTimeAsync(0);
+
+            game.wsHandlers[GUILD_BATTLE_MESSAGE](GUILD_BATTLE_TICKS[2]);
+            expect(guildTrialDamage.breakdown().names['19']).toMatchObject({ name: 'Player20', source: 'roster' });
+        } finally {
+            game.rosterKeys = null;
+            guildTrialDamage.setGuildName(null, null);
+            game.ownId = null;
+        }
+    });
+
+    test('a roster read that lands after a tier began does not replace the newer one', async () => {
+        game.rosterKeys = {};
+        try {
+            game.ownId = 888;
+            guildTrialDamage.setGuildName('Milky Way', 888);
+            const older = {
+                battleId: 1,
+                tier: 1,
+                roster: {},
+                slotIds: {},
+                ownerId: 888,
+                guildName: 'Milky Way',
+                at: 1,
+            };
+            game.rosterKeys['Milky Way|888'] = older;
+            // …and under the unscoped read a build before per-character keys made
+            game.rosterKeys['|'] = older;
+            const reading = guildTrialDamage._restoreStoredRoster();
+            game.wsHandlers.new_guild_battle(NEW_GUILD_BATTLE);
+            const fresh = guildTrialDamage.storedRoster;
+            await reading;
+            expect(guildTrialDamage.storedRoster).toBe(fresh);
+        } finally {
+            game.rosterKeys = null;
+            guildTrialDamage.setGuildName(null, null);
+            game.ownId = null;
+        }
     });
 
     test('a stored duplicate of the watcher’s name heals on the next tick', () => {

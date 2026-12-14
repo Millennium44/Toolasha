@@ -39,12 +39,15 @@ export function stripCharacterSuffix(key) {
  * Key families whose key embeds a guild's name, found by reading every storage-key builder under `src/`:
  *
  * - `guildMemberSkills_<guild>`            (guild-member-skills.js `memberSkillsStorageKey`)
- * - `guildTrialAbilities_<guild>`          (guild-trial-abilities.js `sessionStorageKey`)
+ * - `guildTrialAbilities_<guild>__<characterId>` (guild-trial-abilities.js `sessionStorageKey`; before 2026-12-13
+ *   builds shared `guildTrialAbilities_<guild>`)
  * - `guildTrialAbilityPlan_<guild>`        (guild-trial-plan.js `planStorageKey`)
  * - `guildTrialSession_<guild>__<characterId>` (guild-trial-recorder.js `trialSessionStorageKey`; before 2026-12-13
  *   builds shared `guildTrialSession_<guild>`)
  * - `guildTrials_<guild>`                  (guild-trials-store.js `guildTrialsStorageKey`)
  * - `guildTrialsStats_<guild>`             (guild-trials-store.js `trialStatsStorageKey`)
+ * - `guildTrialsRoster_<guild>__<characterId>` (guild-trials-store.js `trialRosterStorageKey`; before 2026-12-13
+ *   builds shared `guildTrialsRoster`, which names no guild)
  * - `guildTrialLedger_<guild>__<weekStart>` (guild-trial-ledger.js `ledgerCycleKey`)
  * - `guildXP_<guild>`                      (guild-xp-tracker.js, inline)
  * - `guildLoadouts_<characterId>_<guild>`  (guild-loadouts.js `guildLoadoutsStorageKey`)
@@ -59,9 +62,13 @@ const GUILD_KEY_PREFIXES = [
     'guildTrialSession',
     'guildTrials',
     'guildTrialsStats',
+    'guildTrialsRoster',
     'guildTrialLedger',
     'guildXP',
 ];
+
+/** Families whose guild-scoped key ends in `__<characterId>`, which is not printed either */
+const CHARACTER_SCOPED_PREFIXES = new Set(['guildTrialSession', 'guildTrialAbilities', 'guildTrialsRoster']);
 
 /** What replaces a guild's name in a printed key */
 export const GUILD_PLACEHOLDER = '<guild>';
@@ -83,7 +90,7 @@ export function redactSyncKey(key) {
             const cycle = /^(.*?)(__[0-9]+)?$/.exec(scope);
             scope = cycle[1];
             tail = cycle[2] || '';
-        } else if (prefix === 'guildTrialSession') {
+        } else if (CHARACTER_SCOPED_PREFIXES.has(prefix)) {
             // `<guild>__<characterId>`: the character id is not printed either
             const owner = /^(.*?)(__[0-9]+)?$/.exec(scope);
             scope = owner[1];
