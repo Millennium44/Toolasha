@@ -380,6 +380,29 @@ describe('rates, once there is a window to measure over', () => {
         expect(next.seconds).toBeCloseTo(secondsForLevels('melee', 2, 200000 * 60), -1);
     });
 
+    test('a skill at the level cap is never named the route to the next combat level', () => {
+        character();
+        // Melee carries the doubled term and sits on the table's last row
+        const melee = game.skills.find((entry) => entry.skillHrid === '/skills/melee');
+        melee.level = game.table.length - 1;
+        melee.experience = game.table[melee.level];
+        // Stamina 101 puts the combat level on a whole 165.0, so two levels of Melee would be the
+        // shortest route against ten of anything else, were any left
+        const stamina = game.skills.find((entry) => entry.skillHrid === '/skills/stamina');
+        stamina.level = 101;
+        stamina.experience = game.table[101];
+
+        const state = combatSkillState();
+        expect(state.skills.find((entry) => entry.name === 'melee').atCap).toBe(true);
+        const next = nextCombatLevel(state);
+        expect(next).not.toBeNull();
+        expect(next.skill).not.toBe('melee');
+        expect(next.levels).toBe(10);
+
+        combatLevelPanel.show();
+        expect(text()).not.toContain(FAILED);
+    });
+
     /**
      * @param {string} name - Skill
      * @param {number} levels - How many

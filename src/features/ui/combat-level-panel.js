@@ -496,6 +496,16 @@ function sessionFor(skills) {
 }
 
 /**
+ * The highest level a skill can reach: the experience table's last row.
+ *
+ * @param {Object} state - From `combatSkillState`
+ * @returns {number} The cap, or Infinity without a table
+ */
+function levelCap(state) {
+    return Array.isArray(state?.table) && state.table.length > 1 ? state.table.length - 1 : Infinity;
+}
+
+/**
  * The combat level as a continuous figure, from part-finished levels.
  *
  * @param {Object} state - From `combatSkillState`
@@ -519,7 +529,7 @@ export function combatProgress(state) {
  * @returns {{skill: string, levels: number, seconds: number|null}|null}
  */
 export function nextCombatLevel(state) {
-    const route = cheapestRouteToNextCombat(state.levels);
+    const route = cheapestRouteToNextCombat(state.levels, levelCap(state));
     if (!route) return null;
 
     const skill = state.skills.find((entry) => entry.name === route.skill);
@@ -1314,13 +1324,15 @@ class CombatLevelPanel {
         }
 
         // What a level of this is worth, and how many of them are needed
-        const needed = levelsToNextCombat(state.levels, skill.name);
-        const worth = combatValueOf(state.levels, skill.name);
+        const needed = levelsToNextCombat(state.levels, skill.name, undefined, levelCap(state));
+        const worth = combatValueOf(state.levels, skill.name, levelCap(state));
         const toCombat = this._cell(needed === null ? '—' : `${needed} × ${worth.toFixed(1)}`);
         toCombat.style.color = needed === null ? COLORS.textDim : ROW_COLORS.gold;
         toCombat.title =
             needed === null
-                ? 'More levels than the search looks ahead, so no honest number to give.'
+                ? skill.atCap
+                    ? 'At the level cap, so no more levels of it to gain.'
+                    : 'More levels than the search looks ahead, so no honest number to give.'
                 : `Each level is worth ${worth.toFixed(1)} combat levels right now.`;
 
         const time = this._cell('');

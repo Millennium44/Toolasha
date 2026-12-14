@@ -142,12 +142,16 @@ export function combatLevel(levels) {
  * gets the awkward cases right for free — a skill one level below the leader is
  * worth 0.1 for that level and 0.6 for the next, which no fixed table says.
  *
+ * A skill at the level cap is worth nothing: there is no next level of it.
+ *
  * @param {Object} levels - Skill name → level
  * @param {string} skill - Which skill
+ * @param {number} [cap] - The highest level a skill can reach (the experience table's last row)
  * @returns {number} Combat levels gained by one level of it
  */
-export function combatValueOf(levels, skill) {
+export function combatValueOf(levels, skill, cap = Infinity) {
     if (!COMBAT_SKILLS.includes(skill)) return 0;
+    if (levelOf(levels, skill) >= cap) return 0;
 
     const before = combatLevel(levels).exact;
     const after = combatLevel({ ...levels, [skill]: levelOf(levels, skill) + 1 }).exact;
@@ -163,18 +167,22 @@ export function combatValueOf(levels, skill) {
  * dividing by today's rate would report a number that is wrong in both
  * directions at once.
  *
+ * Never past the level cap: a skill that would have to climb beyond it cannot
+ * get there, however few levels the formula asks for.
+ *
  * @param {Object} levels - Skill name → level
  * @param {string} skill - Which skill to raise
  * @param {number} [limit] - Give up past this many levels
- * @returns {number|null} Levels needed, or null when it would take more than the limit
+ * @param {number} [cap] - The highest level a skill can reach (the experience table's last row)
+ * @returns {number|null} Levels needed, or null when it would take more than the limit or the cap allows
  */
-export function levelsToNextCombat(levels, skill, limit = 200) {
+export function levelsToNextCombat(levels, skill, limit = 200, cap = Infinity) {
     if (!COMBAT_SKILLS.includes(skill)) return null;
 
     const target = Math.floor(combatLevel(levels).exact) + 1;
     const start = levelOf(levels, skill);
 
-    for (let added = 1; added <= limit; added++) {
+    for (let added = 1; added <= limit && start + added <= cap; added++) {
         if (combatLevel({ ...levels, [skill]: start + added }).exact >= target) return added;
     }
     return null;
@@ -187,12 +195,13 @@ export function levelsToNextCombat(levels, skill, limit = 200) {
  * experience rates, which this module deliberately knows nothing about.
  *
  * @param {Object} levels - Skill name → level
+ * @param {number} [cap] - The highest level a skill can reach (the experience table's last row)
  * @returns {{skill: string, levels: number}|null}
  */
-export function cheapestRouteToNextCombat(levels) {
+export function cheapestRouteToNextCombat(levels, cap = Infinity) {
     let best = null;
     for (const skill of COMBAT_SKILLS) {
-        const needed = levelsToNextCombat(levels, skill);
+        const needed = levelsToNextCombat(levels, skill, undefined, cap);
         if (needed === null) continue;
         if (!best || needed < best.levels) best = { skill, levels: needed };
     }
