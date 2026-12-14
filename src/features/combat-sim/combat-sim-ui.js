@@ -2111,6 +2111,53 @@ export function unpricedFloorMark(itemHrids) {
 }
 
 /**
+ * Item names for a mark's tooltip.
+ * @param {string[]} itemHrids
+ * @returns {string} "Donut, Gourmet Tea"
+ */
+function gapItemNames(itemHrids) {
+    return itemHrids.map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid).split('/').pop()).join(', ');
+}
+
+/**
+ * The "at least" mark for a cost total that counted a consumable or dungeon key nothing could price as free.
+ * @param {string[]} itemHrids - The unpriced running costs
+ * @returns {string} HTML, '' when every running cost was priced
+ */
+export function unpricedCostFloorMark(itemHrids) {
+    if (!itemHrids?.length) return '';
+    const title = `A floor: no price for ${gapItemNames(itemHrids)}, counted as free. The real cost is higher.`;
+    return `<span data-unpriced-cost title="${escapeAttribute(title)}" style="color:#ff9800;">≥&nbsp;</span>`;
+}
+
+/**
+ * The mark in front of a profit figure that left something out: "≥" when a drop nothing prices counted as 0 (a
+ * floor), "≤" when a running cost nothing prices counted as free (a ceiling), "?" when both did (neither), else
+ * "~" when a running cost rests on the game's market value. One mark, the strongest.
+ * @param {Object} gaps
+ * @param {string[]} [gaps.unpricedDrops] - Drops counted as 0
+ * @param {string[]} [gaps.unpricedCosts] - Consumables and dungeon keys counted as free
+ * @param {string[]} [gaps.estimated] - Running costs priced from the game's market value
+ * @returns {string} HTML, '' for a figure with nothing left out
+ */
+export function profitGapMark({ unpricedDrops = [], unpricedCosts = [], estimated = [] } = {}) {
+    const drops = unpricedDrops || [];
+    const costs = unpricedCosts || [];
+    if (drops.length && costs.length) {
+        const title =
+            `Not a floor or a ceiling: no real price for ${gapItemNames(drops)} (drops counted as 0) ` +
+            `or for ${gapItemNames(costs)} (running costs counted as free).`;
+        return `<span data-unpriced-profit title="${escapeAttribute(title)}" style="color:#ff9800;">?&nbsp;</span>`;
+    }
+    if (drops.length) return unpricedFloorMark(drops);
+    if (costs.length) {
+        const title = `A ceiling: no price for ${gapItemNames(costs)}, a running cost counted as free.`;
+        return `<span data-unpriced-ceiling title="${escapeAttribute(title)}" style="color:#ff9800;">≤&nbsp;</span>`;
+    }
+    return estimatedFigureMark(estimated);
+}
+
+/**
  * The mark in front of a run's profit figure: "≥" when a drop nothing prices counted as 0, else "~" when a running
  * cost rests on the game's market value. The unpriced mark outranks the estimate.
  * @param {{unpricedDrops?: string[], estimatedConsumables?: string[]}} metrics - A run's stored metrics
@@ -6387,7 +6434,7 @@ class CombatSimUI {
         if (best.profit) {
             parts.push(
                 `<span style="color:#4caf50;">Best profit</span> <span style="color:#e0e0e0;">${name(best.profit)}</span>` +
-                    ` <span style="color:#888;">${estimatedFigureMark(best.profit._costEstimated)}${formatKMB(Math.round(best.profit.profitDay))}/day</span>`
+                    ` <span style="color:#888;">${profitGapMark({ unpricedDrops: best.profit._unpricedDrops, unpricedCosts: best.profit._unpricedCosts, estimated: best.profit._costEstimated })}${formatKMB(Math.round(best.profit.profitDay))}/day</span>`
             );
         }
         if (!parts.length) return '';
@@ -6631,6 +6678,15 @@ class CombatSimUI {
                     // Not in the saved snapshot, so a restored table shows no mark
                     _costEstimated: r.revenue?.estimatedConsumables || [],
                     costEstimated: (r.revenue?.estimatedConsumables || []).join('; '),
+                    // Counted as 0 in the figures above: drops nothing prices (revenue and profit are a floor) and
+                    // consumables or dungeon keys nothing prices (the cost is a floor, the profit a ceiling). In
+                    // memory only, like the estimates: a restored table shows no mark
+                    _unpricedDrops: r.revenue?.unpricedDrops || [],
+                    unpricedDrops: (r.revenue?.unpricedDrops || []).join('; '),
+                    _unpricedCosts: [...(r.revenue?.unpricedConsumables || []), ...(r.revenue?.unpricedKeys || [])],
+                    unpricedCosts: [...(r.revenue?.unpricedConsumables || []), ...(r.revenue?.unpricedKeys || [])].join(
+                        '; '
+                    ),
                     _sells: (r.revenue?.dropEntries || [])
                         .filter((entry) => entry?.itemHrid && Number(entry.countPerHour) > 0)
                         .map((entry) => ({
@@ -6996,9 +7052,21 @@ class CombatSimUI {
                             style += ' text-align:right; font-variant-numeric:tabular-nums;';
 
                             // A figure resting on a running cost priced from the game's market value is marked, never
-                            // left out or re-ranked
-                            if (col.key === 'expenses' || col.key === 'profitDay' || col.key === 'profit') {
-                                display = estimatedFigureMark(row._costEstimated) + display;
+                            // left out or re-ranked,
+                            // and so is one that counted a drop, a consumable or a dungeon key nothing prices as 0
+                            if (col.key === 'revenue') {
+                                display = unpricedFloorMark(row._unpricedDrops) + display;
+                            } else if (col.key === 'expenses') {
+                                display =
+                                    (unpricedCostFloorMark(row._unpricedCosts) ||
+                                        estimatedFigureMark(row._costEstimated)) + display;
+                            } else if (col.key === 'profitDay' || col.key === 'profit') {
+                                display =
+                                    profitGapMark({
+                                        unpricedDrops: row._unpricedDrops,
+                                        unpricedCosts: row._unpricedCosts,
+                                        estimated: row._costEstimated,
+                                    }) + display;
                             }
 
                             // A volume-bounded figure is never shown silently
@@ -7103,6 +7171,8 @@ class CombatSimUI {
                 { key: 'profit', label: 'Profit/hr' },
                 { key: 'profitDay', label: 'Profit/day' },
                 { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
+                { key: 'unpricedDrops', label: 'Unpriced drops (revenue and profit are a floor)' },
+                { key: 'unpricedCosts', label: 'Unpriced running costs (counted as free)' },
                 ...(bestiaryOn ? [{ key: 'bestiary', label: 'Bestiary pts/day' }] : []),
             ],
             rows,
