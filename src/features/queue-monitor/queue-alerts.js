@@ -30,6 +30,7 @@ import config from '../../core/config.js';
 import notificationService from '../notifications/notification-service.js';
 import { newlyIdleCharacters } from '../notifications/notification-predicates.js';
 import queueSnapshot from './queue-snapshot.js';
+import { offlineCapTrusted } from './queue-cap-trust.js';
 import { claimAlertWithToken, releaseAlert } from '../../utils/alert-claims.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
@@ -101,7 +102,8 @@ class QueueAlerts {
                 queueSnapshot.getOtherCharacterSnapshots(),
                 Date.now(),
                 this.announced,
-                seenAtOf
+                seenAtOf,
+                offlineCapTrusted()
             );
             const mine = idle.filter((c) => this.claiming.get(c.characterId) !== c.idleSince);
             // Held while the claim is pending so an overlapping pass cannot claim the same spell twice.
@@ -171,7 +173,8 @@ class QueueAlerts {
             queueSnapshot.getOtherCharacterSnapshots(),
             Date.now(),
             this.announced,
-            seenAtOf
+            seenAtOf,
+            offlineCapTrusted()
         );
         return due.some((c) => c.characterId === characterId && c.idleSince === idleSince);
     }

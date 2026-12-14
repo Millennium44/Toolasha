@@ -85,6 +85,9 @@ vi.mock('../../utils/action-context.js', () => ({
     },
 }));
 
+// The cap is trusted (queue snapshots sync) unless a test says otherwise
+vi.mock('./queue-cap-trust.js', () => ({ offlineCapTrusted: () => game.capTrusted !== false }));
+
 const { default: queueSnapshot, mergeQueueSnapshots } = await import('./queue-snapshot.js');
 const { mergeForKey, isLiveSafeKey } = await import('../../utils/sync-merge-registry.js');
 
@@ -802,6 +805,20 @@ describe('queue snapshot', () => {
                 await flush();
                 await vi.advanceTimersByTimeAsync(60_000);
                 expect(game.stored.queueSnapshot_char1.timestamp).toBe(savedAt + 40 * 60_000 + 20 * HOUR);
+            });
+
+            test('without queue snapshot sync a long queue found empty keeps the uncapped end', async () => {
+                vi.setSystemTime(100 * HOUR);
+                const savedAt = 100 * HOUR - 31 * HOUR;
+                game.stored.queueSnapshot_char1 = longQueue(savedAt);
+                game.storedKeys = ['queueSnapshot_char1'];
+                game.actions = [];
+                game.capTrusted = false;
+                queueSnapshot.initialize();
+                await flush();
+                await vi.advanceTimersByTimeAsync(60_000);
+                game.capTrusted = undefined;
+                expect(game.stored.queueSnapshot_char1.timestamp).toBe(savedAt + 30 * HOUR);
             });
 
             test("without the field a long queue found empty keeps today's uncapped end", async () => {

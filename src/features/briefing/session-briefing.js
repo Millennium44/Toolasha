@@ -78,6 +78,7 @@ import { computeAwayDiff, markAwayDiffSeen } from './away-diff.js';
 import { queueTimeLeft } from '../queue-monitor/queue-time-row.js';
 import queueSnapshot from '../queue-monitor/queue-snapshot.js';
 import { projectedQueueEnd } from '../queue-monitor/queue-projection.js';
+import { offlineCapTrusted } from '../queue-monitor/queue-cap-trust.js';
 import { forecastTaskSlots, countActiveTasks } from '../tasks/task-slot-forecast.js';
 import { readFreeRerollOffer } from '../tasks/task-reroll-options.js';
 import { soonestCombatConsumable } from '../notifications/combat-consumable-alerts.js';
@@ -371,7 +372,11 @@ function queueEmptySince(characterId, now) {
     const snapshot = queueSnapshot.getSnapshot?.(characterId);
     if (!queueSnapshotUsable) return null;
     // The shared end (offline hour cap included), so the briefing dates the spell the idle alert announced
-    const emptiedAt = projectedQueueEnd(snapshot, queueSnapshot.getSeenAt?.(characterId) || 0)?.end;
+    const emptiedAt = projectedQueueEnd(
+        snapshot,
+        queueSnapshot.getSeenAt?.(characterId) || 0,
+        offlineCapTrusted()
+    )?.end;
     return Number.isFinite(emptiedAt) && emptiedAt <= now ? emptiedAt : null;
 }
 
@@ -560,7 +565,8 @@ export function collectFacts(now = Date.now()) {
                 queueSnapshot.getOtherCharacterSnapshots?.() || [],
                 now,
                 new Map(),
-                (id) => queueSnapshot.getSeenAt?.(id) || 0
+                (id) => queueSnapshot.getSeenAt?.(id) || 0,
+                offlineCapTrusted()
             )
         ),
         notices: attempt('the notice log', () => unreadNoticeCount()) || 0,

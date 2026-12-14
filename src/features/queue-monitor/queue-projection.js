@@ -28,18 +28,21 @@ export function offlineCapEnd(snapshot, seenAt = 0) {
  * briefing, the re-dated empty reading), so one idle spell has one date. Null when no end can be said: an
  * endless action, untimed counted work, or no timestamp. An empty reading (an empty `actions` list) ended at its
  * own timestamp.
+ * The cap is applied only when `capTrusted` (see `offlineCapTrusted` in queue-cap-trust.js): without queue
+ * snapshot sync a character played on another device would read as stopped at the cap while it runs.
  * @param {Object} snapshot - From queue-snapshot.js
  * @param {number} [seenAt] - Epoch ms of this device's last look at the queue (0 when never)
+ * @param {boolean} [capTrusted] - Whether the offline cap may be applied (false: uncapped)
  * @returns {{end: number, offlineCap: boolean}|null} `offlineCap` is true when the cap, not the work, ends it
  */
-export function projectedQueueEnd(snapshot, seenAt = 0) {
+export function projectedQueueEnd(snapshot, seenAt = 0, capTrusted = false) {
     if (!snapshot || snapshot.hasInfiniteAction || snapshot.hasUnknownAction) return null;
     if (!snapshot.timestamp) return null;
     if (Array.isArray(snapshot.actions) && snapshot.actions.length === 0) {
         return { end: snapshot.timestamp, offlineCap: false };
     }
     const workEnd = snapshot.timestamp + (Number(snapshot.totalQueueSeconds) || 0) * 1000;
-    const capEnd = offlineCapEnd(snapshot, seenAt);
+    const capEnd = capTrusted ? offlineCapEnd(snapshot, seenAt) : null;
     if (capEnd !== null && capEnd < workEnd) return { end: capEnd, offlineCap: true };
     return { end: workEnd, offlineCap: false };
 }
@@ -60,11 +63,12 @@ export function projectedQueueEnd(snapshot, seenAt = 0) {
  * @param {Object} snapshot - From queue-snapshot.js
  * @param {number} elapsedSeconds - Seconds since the snapshot was taken
  * @param {number} [seenAt] - Epoch ms of this device's last look at the queue (0 when never)
+ * @param {boolean} [capTrusted] - Whether the offline cap may be applied (false: uncapped)
  * @returns {{seconds: number, isLowerBound: boolean, offlineStopSeconds?: number}} Counted seconds left (never
  *   negative), whether untimed work means the real time left is at least that long, and, only when the offline
  *   cap ends the queue, the seconds after the snapshot at which it does
  */
-export function queueTimeLeft(snapshot, elapsedSeconds, seenAt = 0) {
+export function queueTimeLeft(snapshot, elapsedSeconds, seenAt = 0, capTrusted = false) {
     const total = Math.max(0, Number(snapshot?.totalQueueSeconds) || 0);
     const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
     const actions = Array.isArray(snapshot?.actions) ? snapshot.actions : [];
@@ -80,7 +84,7 @@ export function queueTimeLeft(snapshot, elapsedSeconds, seenAt = 0) {
 
     const isLowerBound = untimedRow || Boolean(snapshot?.hasUnknownAction);
     if (!isLowerBound && !snapshot?.hasInfiniteAction) {
-        const projected = projectedQueueEnd(snapshot, seenAt);
+        const projected = projectedQueueEnd(snapshot, seenAt, capTrusted);
         if (projected?.offlineCap) {
             const offlineStopSeconds = Math.max(0, (projected.end - snapshot.timestamp) / 1000);
             return { seconds: Math.max(0, offlineStopSeconds - elapsed), isLowerBound, offlineStopSeconds };

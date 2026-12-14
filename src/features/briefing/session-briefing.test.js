@@ -130,6 +130,9 @@ vi.mock('../queue-monitor/queue-snapshot.js', () => ({
     },
 }));
 
+// The cap is trusted (queue snapshots sync) unless a test says otherwise
+vi.mock('../queue-monitor/queue-cap-trust.js', () => ({ offlineCapTrusted: () => game.capTrusted !== false }));
+
 vi.mock('../tasks/task-reroll-options.js', () => ({ readFreeRerollOffer: () => game.rerolls }));
 
 vi.mock('../notifications/combat-consumable-alerts.js', () => ({ soonestCombatConsumable: () => game.consumable }));

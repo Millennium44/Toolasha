@@ -83,33 +83,33 @@ describe('the offline hour cap', () => {
 
     test('a queue longer than the cap counts down to the cap, then reads zero with the stop point', () => {
         const snap = { ...base, offlineHourCap: 20 };
-        expect(queueTimeLeft(snap, HOUR)).toEqual({
+        expect(queueTimeLeft(snap, HOUR, 0, true)).toEqual({
             seconds: 19 * HOUR,
             isLowerBound: false,
             offlineStopSeconds: 20 * HOUR,
         });
-        expect(queueTimeLeft(snap, 25 * HOUR).seconds).toBe(0);
-        expect(projectedQueueEnd(snap)).toEqual({ end: 1_000_000 + 20 * HOUR * 1000, offlineCap: true });
+        expect(queueTimeLeft(snap, 25 * HOUR, 0, true).seconds).toBe(0);
+        expect(projectedQueueEnd(snap, 0, true)).toEqual({ end: 1_000_000 + 20 * HOUR * 1000, offlineCap: true });
     });
 
     test("the cap counts from the later of the snapshot and this device's look", () => {
         const snap = { ...base, offlineHourCap: 20 };
         const seenAt = 1_000_000 + 1800 * 1000;
         expect(offlineCapEnd(snap, seenAt)).toBe(seenAt + 20 * HOUR * 1000);
-        expect(queueTimeLeft(snap, HOUR, seenAt).offlineStopSeconds).toBe(20 * HOUR + 1800);
+        expect(queueTimeLeft(snap, HOUR, seenAt, true).offlineStopSeconds).toBe(20 * HOUR + 1800);
         expect(offlineCapEnd(snap, 5)).toBe(1_000_000 + 20 * HOUR * 1000);
     });
 
     test('a cap longer than the queue changes nothing', () => {
         const snap = { ...base, totalQueueSeconds: 5 * HOUR, actions: [timed(5 * HOUR)], offlineHourCap: 20 };
-        expect(queueTimeLeft(snap, HOUR)).toEqual({ seconds: 4 * HOUR, isLowerBound: false });
-        expect(projectedQueueEnd(snap)).toEqual({ end: 1_000_000 + 5 * HOUR * 1000, offlineCap: false });
+        expect(queueTimeLeft(snap, HOUR, 0, true)).toEqual({ seconds: 4 * HOUR, isLowerBound: false });
+        expect(projectedQueueEnd(snap, 0, true)).toEqual({ end: 1_000_000 + 5 * HOUR * 1000, offlineCap: false });
     });
 
     test('no field: uncapped, exactly as before', () => {
-        expect(queueTimeLeft(base, HOUR)).toEqual({ seconds: 29 * HOUR, isLowerBound: false });
+        expect(queueTimeLeft(base, HOUR, 0, true)).toEqual({ seconds: 29 * HOUR, isLowerBound: false });
         expect(offlineCapEnd(base)).toBeNull();
-        expect(projectedQueueEnd(base)).toEqual({ end: 1_000_000 + 30 * HOUR * 1000, offlineCap: false });
+        expect(projectedQueueEnd(base, 0, true)).toEqual({ end: 1_000_000 + 30 * HOUR * 1000, offlineCap: false });
     });
 
     test('an endless or untimed queue keeps its reading (the cap is not applied to it)', () => {
@@ -119,14 +119,20 @@ describe('the offline hour cap', () => {
             hasInfiniteAction: true,
             actions: [timed(30 * HOUR), endless],
         };
-        expect(queueTimeLeft(endlessTail, HOUR)).toEqual({ seconds: 29 * HOUR, isLowerBound: false });
+        expect(queueTimeLeft(endlessTail, HOUR, 0, true)).toEqual({ seconds: 29 * HOUR, isLowerBound: false });
         const untimedRow = { ...base, offlineHourCap: 1, actions: [untimed] };
-        expect(queueTimeLeft(untimedRow, HOUR)).toEqual({ seconds: 29 * HOUR, isLowerBound: true });
-        expect(projectedQueueEnd({ ...base, hasUnknownAction: true, offlineHourCap: 1 })).toBeNull();
+        expect(queueTimeLeft(untimedRow, HOUR, 0, true)).toEqual({ seconds: 29 * HOUR, isLowerBound: true });
+        expect(projectedQueueEnd({ ...base, hasUnknownAction: true, offlineHourCap: 1 }, 0, true)).toBeNull();
+    });
+
+    test('an untrusted cap (queue snapshots not syncing) is not applied at all', () => {
+        const snap = { ...base, offlineHourCap: 20 };
+        expect(queueTimeLeft(snap, HOUR)).toEqual({ seconds: 29 * HOUR, isLowerBound: false });
+        expect(projectedQueueEnd(snap)).toEqual({ end: 1_000_000 + 30 * HOUR * 1000, offlineCap: false });
     });
 
     test('an empty reading ends at its own timestamp', () => {
-        expect(projectedQueueEnd({ timestamp: 5, actions: [], offlineHourCap: 20 })).toEqual({
+        expect(projectedQueueEnd({ timestamp: 5, actions: [], offlineHourCap: 20 }, 0, true)).toEqual({
             end: 5,
             offlineCap: false,
         });

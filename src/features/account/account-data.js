@@ -29,6 +29,7 @@ import { showToast } from '../../utils/toast.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
 import { idsFromRecordKeys, recordKeysFor } from '../../utils/chunked-history.js';
 import { readHiddenCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
+import { offlineCapTrusted } from '../queue-monitor/queue-cap-trust.js';
 
 /** Where each recorder puts its per-character keys */
 export const NETWORTH_STORE = 'networthHistory';
@@ -267,18 +268,23 @@ export function windowChange(points, windowMs, now = Date.now()) {
  * @param {Object|null} snapshot - A `queueSnapshot_<id>` value
  * @param {number} [now] - Clock, injectable for tests
  * @param {number} [seenAt] - This device's last look at the queue, which dates the offline hour cap
+ * @param {boolean} [capTrusted] - Whether the offline cap may be applied (`offlineCapTrusted`)
  * @returns {{state: string, remainingSeconds: number|null, stale: boolean, ageMs: number|null, atLeast?: boolean,
  *   offlineCap?: boolean}} State is `unknown`, `idle`, `busy`, `endless` or `untimed` (counted work with no time
  *   estimate); `offlineCap` marks a queue the offline hour cap ends (an `idle` one stopped there, not finished)
  */
-export function queueState(snapshot, now = Date.now(), seenAt = 0) {
+export function queueState(snapshot, now = Date.now(), seenAt = 0, capTrusted = false) {
     if (!snapshot || !Number.isFinite(snapshot.timestamp)) {
         return { state: 'unknown', remainingSeconds: null, stale: false, ageMs: null };
     }
 
     const ageMs = now - snapshot.timestamp;
     const stale = ageMs > STALE_SNAPSHOT_MS;
-    const { seconds: remaining, isLowerBound, offlineStopSeconds } = queueTimeLeft(snapshot, ageMs / 1000, seenAt);
+    const {
+        seconds: remaining,
+        isLowerBound,
+        offlineStopSeconds,
+    } = queueTimeLeft(snapshot, ageMs / 1000, seenAt, capTrusted);
     const capped = offlineStopSeconds !== undefined ? { offlineCap: true } : {};
 
     // Untimed work (a counted fight) makes the timed total a lower bound: `atLeast`
@@ -301,6 +307,7 @@ export function queueState(snapshot, now = Date.now(), seenAt = 0) {
  * @param {Object<string, string>} input.namesById - Known names
  * @param {string|null} input.currentId - Who is logged in
  * @param {Object<string, number>} [input.seenById] - This device's last look at each queue (`queueSeen_<id>`)
+ * @param {boolean} [input.capTrusted] - Whether the offline cap may be applied (`offlineCapTrusted`)
  * @param {number} [input.now] - Clock, injectable for tests
  * @returns {Array<Object>} Rows with id, name, networth, lastSeen, queue, isCurrent
  */
@@ -311,6 +318,7 @@ export function summarizeCharacters({
     namesById,
     currentId,
     seenById = {},
+    capTrusted = false,
     now = Date.now(),
 }) {
     const rows = ids.map((id) => {
@@ -328,7 +336,7 @@ export function summarizeCharacters({
             networthAt: last ? last.t : null,
             lastSeen: seenAt,
             points: series.length,
-            queue: queueState(snapshot, now, Number(seenById?.[id]) || 0),
+            queue: queueState(snapshot, now, Number(seenById?.[id]) || 0, capTrusted),
             isCurrent: id === currentId,
         };
     });
@@ -509,6 +517,7 @@ export async function readAccount(now = Date.now()) {
         namesById,
         currentId,
         seenById,
+        capTrusted: offlineCapTrusted(),
         now,
     });
 

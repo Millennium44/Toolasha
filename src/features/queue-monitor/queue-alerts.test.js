@@ -61,6 +61,9 @@ vi.mock('./queue-snapshot.js', () => ({
     },
 }));
 
+// The cap is trusted (queue snapshots sync) unless a test says otherwise
+vi.mock('./queue-cap-trust.js', () => ({ offlineCapTrusted: () => game.capTrusted !== false }));
+
 const { default: queueAlerts, HIDDEN_CLAIM_DELAY_MS } = await import('./queue-alerts.js');
 
 /** The test page's visibility: tabs read `document.hidden` when they run */
@@ -146,6 +149,14 @@ describe('queue alerts', () => {
             game.seen = { Alt: Date.now() - 60_000 };
             await queueAlerts.check();
             game.seen = undefined;
+            expect(game.notified).toHaveLength(0);
+        });
+
+        test('without queue snapshot sync a character played on another device is not announced at the cap', async () => {
+            game.snapshots = [longQueue()];
+            game.capTrusted = false;
+            await queueAlerts.check();
+            game.capTrusted = undefined;
             expect(game.notified).toHaveLength(0);
         });
 

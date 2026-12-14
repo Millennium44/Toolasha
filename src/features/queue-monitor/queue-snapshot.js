@@ -15,6 +15,7 @@ import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeLegacySnapshot } from './queue-snapshot-legacy.js';
 import { projectedQueueEnd } from './queue-projection.js';
+import { offlineCapTrusted } from './queue-cap-trust.js';
 
 const STORE_NAME = 'queueSnapshots';
 
@@ -112,7 +113,7 @@ function restartedSince(held, snapshot) {
  */
 function emptiedAtProjectedEnd(snapshot, held, seenAt = 0) {
     if (snapshot.actions.length !== 0 || !held?.actions?.length) return snapshot;
-    const end = projectedQueueEnd(held, seenAt)?.end;
+    const end = projectedQueueEnd(held, seenAt, offlineCapTrusted())?.end;
     if (!(end > held.timestamp) || !(end < snapshot.timestamp)) return snapshot;
     return { ...snapshot, timestamp: end };
 }

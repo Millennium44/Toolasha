@@ -16,6 +16,7 @@ import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownershi
 import { readHiddenCharacters, hideCharacter, showAllCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 import queueSnapshot from './queue-snapshot.js';
 import { queueTimeLeft } from './queue-projection.js';
+import { offlineCapTrusted } from './queue-cap-trust.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
 const PANEL_ID = 'toolasha-queue-monitor';
@@ -411,6 +412,7 @@ class QueueMonitorUI {
         // Sort by character name
         snapshots.sort((a, b) => a.characterName.localeCompare(b.characterName));
 
+        const capTrusted = offlineCapTrusted();
         let html = '';
         for (const snap of snapshots) {
             const elapsed = (Date.now() - snap.timestamp) / 1000;
@@ -420,7 +422,11 @@ class QueueMonitorUI {
             const lastSeen = Math.max(snap.timestamp, seenAt);
             const ageMs = Math.max(0, Date.now() - lastSeen);
             // A queue that outlasts the offline hour cap counts down to the cap, where the game stops it
-            const { seconds: remaining, isLowerBound, offlineStopSeconds } = queueTimeLeft(snap, elapsed, seenAt);
+            const {
+                seconds: remaining,
+                isLowerBound,
+                offlineStopSeconds,
+            } = queueTimeLeft(snap, elapsed, seenAt, capTrusted);
             const stopsAtOfflineCap = offlineStopSeconds !== undefined;
             const isStale = ageMs > STALE_THRESHOLD;
             const isExpanded = this._expandedChars.has(String(snap.characterId));

@@ -83,12 +83,13 @@ export function thresholdCrossing({ armed, secondsLeft, thresholdSeconds }) {
  * @param {Object} snapshot - From queue-snapshot.js
  * @param {number} now - Epoch ms
  * @param {number} [seenAt] - This device's last look at the queue (epoch ms, 0 when never)
+ * @param {boolean} [capTrusted] - Whether the offline cap may be applied (`offlineCapTrusted`)
  * @returns {boolean} True when the queue is projected to be exhausted
  */
-export function isQueueExhausted(snapshot, now, seenAt = 0) {
+export function isQueueExhausted(snapshot, now, seenAt = 0, capTrusted = false) {
     // Untimed counted work (a counted fight) leaves the total a lower bound, so the queue may well
     // still be running when it has elapsed; an endless action never ends. Both answer null
-    const projected = projectedQueueEnd(snapshot, seenAt);
+    const projected = projectedQueueEnd(snapshot, seenAt, capTrusted);
     if (!projected) return false;
     const actions = Array.isArray(snapshot.actions) ? snapshot.actions : [];
     if (!actions.length) return true;
@@ -320,17 +321,18 @@ export function newDeaths(previous, current) {
  * @param {number} now - Epoch ms
  * @param {Map<string, number>} announced - characterId → the `idleSince` already announced
  * @param {(characterId: string) => number} [seenAtOf] - This device's last look at a character's queue
+ * @param {boolean} [capTrusted] - Whether the offline cap may be applied (`offlineCapTrusted`)
  * @returns {Array<{characterId: string, characterName: string, timestamp: number, idleSince: number,
  *   offlineCap: boolean}>} Newly idle
  */
-export function newlyIdleCharacters(snapshots, now, announced, seenAtOf = null) {
+export function newlyIdleCharacters(snapshots, now, announced, seenAtOf = null, capTrusted = false) {
     const results = [];
 
     for (const snapshot of snapshots || []) {
         if (!snapshot?.characterId) continue;
         const seenAt = (seenAtOf && Number(seenAtOf(snapshot.characterId))) || 0;
-        if (!isQueueExhausted(snapshot, now, seenAt)) continue;
-        const projected = projectedQueueEnd(snapshot, seenAt);
+        if (!isQueueExhausted(snapshot, now, seenAt, capTrusted)) continue;
+        const projected = projectedQueueEnd(snapshot, seenAt, capTrusted);
         const queued = Array.isArray(snapshot.actions) && snapshot.actions.length > 0;
         const idleSince = queued ? projected.end : snapshot.timestamp;
         if (announced?.get(snapshot.characterId) === idleSince) continue;

@@ -292,22 +292,27 @@ describe('what a queue snapshot still implies', () => {
         });
 
         test('a queue past the cap is idle and marked as stopped by it', () => {
-            expect(queueState(long(25), now)).toMatchObject({ state: 'idle', offlineCap: true, remainingSeconds: 0 });
+            expect(queueState(long(25), now, 0, true)).toMatchObject({
+                state: 'idle',
+                offlineCap: true,
+                remainingSeconds: 0,
+            });
         });
 
         test('before the cap it is busy until the cap, not the end of the work', () => {
-            const state = queueState(long(18), now);
+            const state = queueState(long(18), now, 0, true);
             expect(state).toMatchObject({ state: 'busy', offlineCap: true });
             expect(state.remainingSeconds).toBeCloseTo((2 * HOUR) / 1000);
         });
 
         test("this device's later look moves the cap", () => {
-            expect(queueState(long(25), now, now - 10 * HOUR).state).toBe('busy');
+            expect(queueState(long(25), now, now - 10 * HOUR, true).state).toBe('busy');
             const [row] = summarizeCharacters({
                 ids: ['a'],
                 snapshotsById: { a: long(25) },
                 seenById: { a: now - 10 * HOUR },
                 currentId: null,
+                capTrusted: true,
                 now,
             });
             expect(row.queue.state).toBe('busy');
@@ -317,6 +322,11 @@ describe('what a queue snapshot still implies', () => {
             const state = queueState(long(25, { offlineHourCap: undefined }), now);
             expect(state.state).toBe('busy');
             expect(state).not.toHaveProperty('offlineCap');
+        });
+
+        test('without queue snapshot sync the cap is not applied', () => {
+            expect(queueState(long(25), now)).toMatchObject({ state: 'busy' });
+            expect(queueState(long(25), now)).not.toHaveProperty('offlineCap');
         });
     });
 
