@@ -83,6 +83,7 @@ vi.mock('../../utils/timer-registry.js', () => ({
 vi.mock('./guild-xp-tracker.js', () => ({
     guildXPTracker: {
         getMemberList: () => game.members,
+        getMemberListAt: () => game.membersAt ?? null,
         getMemberMeta: (id) => game.meta[id] || null,
         getCurrentWeekStartAt: () => game.currentWeek,
         getOwnGuildName: () => 'Milky Way',
@@ -173,6 +174,7 @@ beforeEach(async () => {
     game.observers = {};
     game.wsHandlers = {};
     game.members = [];
+    game.membersAt = null;
     game.meta = {};
     game.stored = {};
     game.guildStats = { lastHourXPH: 0, lastXPH: 0, lastDayXPH: 0, chart: [] };
@@ -456,6 +458,22 @@ describe('guildXPDisplay decoupled from guildIdleDisplay and the member columns'
         expect(grid.textContent).toContain('Ada');
         expect(grid.textContent).not.toContain('XP/h');
         expect(grid.querySelector(`.${'mwi-guild-xp'}__bar`)).toBeNull();
+    });
+
+    test('the idle list says when the game last sent the roster (E63)', () => {
+        game.settings = { guildXPDisplay: false, guildIdleDisplay: true };
+        game.members = [{ characterID: 'ada', name: 'Ada', actionType: '', isOnline: true }];
+        const at = new Date(2026, 11, 13, 9, 7).getTime();
+        game.membersAt = at;
+        guildXPDisplay.initialize();
+
+        const grid = buildOverviewGrid();
+        game.observers['GuildPanel_dataGrid'](grid);
+
+        const asOf = grid.querySelector('[data-idle-as-of]');
+        expect(asOf?.textContent).toContain('as of');
+        expect(asOf.textContent).toContain(new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+        game.membersAt = null;
     });
 
     test('with guildXPDisplay off the idle list is gone too once its own setting is off', () => {

@@ -65,6 +65,23 @@ function foldHeaderHTML(key, labelHTML, summary = '') {
 // ─── Formatting helpers ─────────────────────────────────────────────────────
 
 /**
+ * " · as of 14:05" for the idle list's header: guildmates' actions arrive with the login snapshot and roster
+ * refreshes, not as they change, so the list is only as fresh as the last roster. The date is added when the
+ * roster is from another day.
+ * @param {number|null|undefined} at - When the roster was sent (epoch ms)
+ * @param {number} [now] - Clock
+ * @returns {string} HTML, or '' when no time is known
+ */
+export function rosterAsOfHTML(at, now = Date.now()) {
+    if (!Number.isFinite(at) || at <= 0) return '';
+    const when = new Date(at);
+    const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const sameDay = when.toDateString() === new Date(now).toDateString();
+    const label = sameDay ? time : `${when.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+    return `<span data-idle-as-of style="font-weight: normal; color: var(--color-space-300);" title="Members' actions as the game last sent them (at login or a roster refresh); the game does not send them as they change."> · as of ${label}</span>`;
+}
+
+/**
  * Format a duration in ms to a human-readable string.
  * @param {number} rawMs
  * @returns {string}
@@ -631,7 +648,7 @@ class GuildXPDisplay {
         return `
             <div class="GuildPanel_dataBlockGroup__1d2rR ${CSS_PREFIX}" style="grid-column: 1 / 3; max-width: none;">
                 <div class="GuildPanel_dataBlock__3qVhK" style="padding: 8px 12px; height: auto; min-height: 0;">
-                    ${foldHeaderHTML('idle', `Idle members (${idleMembers.length})`)}
+                    ${foldHeaderHTML('idle', `Idle members (${idleMembers.length})${rosterAsOfHTML(guildXPTracker.getMemberListAt?.())}`)}
                     <div data-fold-body="idle">
                     <div style="font-size: 13px; line-height: 1.6; max-height: 120px; overflow-y: auto;">${namesStr}</div>
                     ${idleWeekEnabled() ? '<div data-idle-week style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--color-space-300); overflow-wrap: anywhere; max-height: 240px; overflow-y: auto;"></div>' : ''}
