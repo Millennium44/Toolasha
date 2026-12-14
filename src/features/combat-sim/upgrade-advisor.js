@@ -12677,10 +12677,13 @@ function combinedSkillingCandidate(group, level, context) {
  * @param {Array<{item: Object, skills: string[], reserved: boolean}>} entries - Distinct by
  *   item and level. `reserved` pieces are kept (the copy being enhanced) and take an owned copy first.
  * @param {Object} gameData - For item names in the notes
+ * @param {boolean} [isSelf=true] - Whether the pieces are the live character's; anyone else's are not matched
+ *   against the live inventory
  * @returns {{items: Array<Object>, notes: string[]}} The pieces to credit, and a note per disagreement
  */
-function capCreditsToOwnedCopies(entries, gameData) {
-    const inventory = dataManager.getInventory?.();
+function capCreditsToOwnedCopies(entries, gameData, isSelf = true) {
+    // The inventory is the live character's: another player's pieces are credited as their kits report them
+    const inventory = isSelf ? dataManager.getInventory?.() : null;
     const notes = [];
     if (!Array.isArray(inventory)) {
         return { items: entries.filter((e) => !e.reserved).map((e) => e.item), notes };
@@ -12748,12 +12751,13 @@ function capCreditsToOwnedCopies(entries, gameData) {
  * @param {Array<{candidate: Object, cost: number|null, costDetail: Object|null}>} members - The parts,
  *   all at the level being quoted; `cost` is only read for enhancement parts
  * @param {Object} gameData
- * @param {Object} [pricing] - `{ price, explain }`, defaulting to `calculateUpgradeCost` and
- *   `explainUpgradeCost`; a caller in another module passes its own imports of them
+ * @param {Object} [pricing] - `{ price, explain, isSelf }`, defaulting to `calculateUpgradeCost` and
+ *   `explainUpgradeCost` (and the live character); a caller in another module passes its own imports of them.
+ *   `isSelf` false keeps the live inventory out of the resale cap
  * @returns {{cost: number|null, costDetail: Object|null}}
  */
 export function priceMergedAcquisition(members, gameData, pricing = {}) {
-    const { price = calculateUpgradeCost, explain = explainUpgradeCost } = pricing;
+    const { price = calculateUpgradeCost, explain = explainUpgradeCost, isSelf = true } = pricing;
     const first = members[0].candidate;
     // Several kits sharing one purchase have no shared-route allocation yet: every figure below, the
     // members' own included, stays on the advisor's model so the routes it weighs are never mixed
@@ -12779,7 +12783,7 @@ export function priceMergedAcquisition(members, gameData, pricing = {}) {
         };
         for (const item of except) add(item, null, true);
         for (const c of candidates) for (const item of displacedBy(c)) add(item, c.skillKey, false);
-        const capped = capCreditsToOwnedCopies(entries, gameData);
+        const capped = capCreditsToOwnedCopies(entries, gameData, isSelf);
         for (const note of capped.notes) if (!notes.includes(note)) notes.push(note);
         return capped.items;
     };
@@ -13174,6 +13178,7 @@ export async function runSkillingUpgradeAnalysis(params, onProgress, options = {
                 isSelf
                     ? {}
                     : {
+                          isSelf: false,
                           price: (c, data) => calculateUpgradeCost(c, data, false),
                           explain: (c, data) => explainUpgradeCost(c, data, false),
                       }

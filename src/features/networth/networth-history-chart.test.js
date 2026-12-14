@@ -164,6 +164,33 @@ describe('Guild Shrines chart series', () => {
     });
 });
 
+describe('Guild Shrines summary stat', () => {
+    const stat = () =>
+        [...document.querySelectorAll('#mwi-nw-chart-stats span')].find((s) =>
+            s.textContent.startsWith('Guild Shrines')
+        );
+
+    test('runs from the first reading that recorded the field, never from a fabricated zero', async () => {
+        getHistory.mockReturnValue([
+            oldSnapshot(),
+            newSnapshot(),
+            { ...newSnapshot(), t: NEW_T + 2 * 3_600_000, guildShrines: 130 },
+        ]);
+        networthHistoryChart.categoryVisibility.guildShrines = true;
+        await networthHistoryChart.openModal();
+        // 100 -> 130 is +30; read from the old point's missing field as 0 it was +130 of "growth"
+        expect(stat().textContent).toContain('+30');
+        expect(stat().textContent).not.toContain('+130');
+    });
+
+    test('is left out when no earlier reading carries the field to compare against', async () => {
+        getHistory.mockReturnValue([oldSnapshot(), newSnapshot()]);
+        networthHistoryChart.categoryVisibility.guildShrines = true;
+        await networthHistoryChart.openModal();
+        expect(stat()).toBeUndefined();
+    });
+});
+
 describe('Guild Shrines legend / toggle chip', () => {
     test('renders a chip in the category row alongside the other categories', async () => {
         getHistory.mockReturnValue([newSnapshot()]);

@@ -40,7 +40,13 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     saveOpenState: async () => {},
     reopenIfLeftOpen: async () => {},
 }));
-vi.mock('../../utils/overlay-rows.js', () => ({ registerRow: (definition) => tracker.rows.push(definition) }));
+vi.mock('../../utils/overlay-rows.js', () => ({
+    registerRow: (definition) => tracker.rows.push(definition),
+    unregisterRow: (key) => {
+        const at = tracker.rows.findIndex((row) => row.key === key);
+        if (at >= 0) tracker.rows.splice(at, 1);
+    },
+}));
 vi.mock('./guild-member-skills.js', () => ({
     default: {
         get initialized() {
@@ -772,6 +778,17 @@ describe('a captured loadout redraws the panel at once', () => {
 
         guildRosterFeature.cleanup();
         expect(tracker.capturedListeners).toHaveLength(0);
+    });
+
+    test('cleanup takes the overlay tile with it, and initialize puts it back', async () => {
+        await guildRosterFeature.initialize();
+        expect(tracker.rows.map((row) => row.key)).toEqual(['guildRoster']);
+
+        guildRosterFeature.cleanup();
+        expect(tracker.rows).toHaveLength(0);
+
+        await guildRosterFeature.initialize();
+        expect(tracker.rows.map((row) => row.key)).toEqual(['guildRoster']);
     });
 });
 

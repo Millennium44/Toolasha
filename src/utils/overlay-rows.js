@@ -120,6 +120,24 @@ export function registerRow({
 }
 
 /**
+ * Take a row out of the overlay, by key.
+ *
+ * The other half of registering from `initialize()`: a feature that offers its tile only while it is on
+ * withdraws it from `cleanup()`, or the tile goes on drawing (and the command palette on listing it) after
+ * the feature is switched off or the character changes. Saved order, spans and visibility are keyed by row
+ * and are left alone, so the tile comes back where it was when the feature registers again.
+ *
+ * @param {string} key - As registered
+ * @returns {boolean} Whether there was one to withdraw
+ */
+export function unregisterRow(key) {
+    const at = rows.findIndex((row) => row.key === key);
+    if (at < 0) return false;
+    rows.splice(at, 1);
+    return true;
+}
+
+/**
  * The registered rows, in the order they should be offered.
  * Exported for tests and for anything that wants to know what is available.
  * @returns {Array<Object>} Row definitions

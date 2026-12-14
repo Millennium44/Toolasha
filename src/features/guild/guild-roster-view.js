@@ -36,7 +36,7 @@ import { formatKMB } from '../../utils/formatters.js';
 import { row, blank, ROW_COLORS } from '../../utils/overlay-format.js';
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
-import { registerRow } from '../../utils/overlay-rows.js';
+import { registerRow, unregisterRow } from '../../utils/overlay-rows.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import guildLoadoutCapture from './guild-loadout-capture.js';
 import guildMemberSkills from './guild-member-skills.js';
@@ -962,6 +962,7 @@ export default {
     },
     cleanup: () => {
         unregisterCommand('Guild Roster');
+        unregisterRow('guildRoster');
         offCaptured?.();
         offCaptured = null;
         // Give the owner back, once. `cleanup()` on the capture decrements and

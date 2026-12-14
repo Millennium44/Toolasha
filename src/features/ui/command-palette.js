@@ -743,8 +743,10 @@ class CommandPalette {
         this._render('');
 
         // Saved layouts are a storage read and the palette is not going to wait
-        // for one before drawing; they join the list a moment later
-        this._addLayoutCommands().catch((error) => {
+        // for one before drawing; they join the list a moment later. The list they join is this opening's:
+        // a read that lands after a close and a reopen must not add them to the reopened list a second time
+        const list = this.commands;
+        this._addLayoutCommands(list).catch((error) => {
             console.error('[CommandPalette] Reading the saved layouts failed:', error);
         });
     }
@@ -824,11 +826,12 @@ class CommandPalette {
 
     /**
      * Add the saved overlay layouts, once storage has answered.
+     * @param {Array<Object>} forList - The command list of the opening that asked; another opening's is left alone
      * @returns {Promise<void>}
      */
-    async _addLayoutCommands() {
+    async _addLayoutCommands(forList = this.commands) {
         const names = await overlayPanel.listLayouts();
-        if (!this.isOpen || !names.length) return;
+        if (!this.isOpen || this.commands !== forList || !names.length) return;
 
         // Ahead of the settings, which are the long tail — a palette is judged
         // by what it offers before you have typed anything

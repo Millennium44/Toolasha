@@ -10,6 +10,21 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The collection's D5 filter stays hidden until the game has the Constellation Temple, and the Temple's entry and chest keys show the D5 label on item icons like the other dungeon keys.
 
+### Overlay tiles leave with their feature
+
+The Guild Roster, Trial Ledger and Prediction Calibration overlay tiles, and their Ctrl+K entries, go away when the feature is turned off and come back to the same place when it is turned on, instead of refreshing on for a feature that is off.
+
+### Combat Sim and Lab fixes
+
+- Combat Sim results no longer show a player's deaths, DPS, XP or profit as a change from a different player who held the same party slot in the baseline run.
+- The skilling upgrade cost for a teammate or imported profile no longer matches their freed gear against your own inventory, which could overstate it.
+- A Lab Sim baseline pin is saved even when the runs saved beside it hit a write error, instead of being lost if the page closes first.
+
+### Command palette and chart fixes
+
+- Ctrl+K no longer lists each saved overlay layout twice after a quick close and reopen.
+- The net worth chart's per-category change (such as Guild Shrines) is measured from the first point in the range that records it, instead of counting its whole value as growth.
+
 ### Seen loadouts keep the whole party
 
 Guild loadout capture no longer drops teammates seen while it is still loading after a character switch, and ignores late messages from a connection the game has replaced.

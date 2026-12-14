@@ -1140,16 +1140,21 @@ class NetworthHistoryChart {
         // Per-category rate stats for each visible category line
         for (const cat of CATEGORIES) {
             if (!this.categoryVisibility[cat.key]) continue;
-            let firstVal = first[cat.key] ?? 0;
-            let lastVal = last[cat.key] ?? 0;
+            // A category the older readings never recorded (Guild Shrines was added later) has no baseline there:
+            // read as 0 its whole value would show as growth. The line draws those as a gap, and so does this:
+            // the change runs from the first reading in the range that carries the field
+            const base = filtered.find((p) => Number.isFinite(p[cat.key]));
+            if (!base || !Number.isFinite(last[cat.key]) || base === last) continue;
+            let firstVal = base[cat.key];
+            let lastVal = last[cat.key];
             if (cat.key === 'inventory') {
-                firstVal -= first.gold ?? 0;
+                firstVal -= base.gold ?? 0;
                 lastVal -= last.gold ?? 0;
             }
             const catStep =
-                cat.key === 'inventory' ? stepsAfter(networthHistory.getHistory(), first.t, last.t).stepCounted : 0;
+                cat.key === 'inventory' ? stepsAfter(networthHistory.getHistory(), base.t, last.t).stepCounted : 0;
             const catChange = lastVal - firstVal - catStep;
-            const catHours = hoursBetween(first.t, last.t);
+            const catHours = hoursBetween(base.t, last.t);
             // Category figures come from the last recorded reading, so they divide by first-to-last span
             const rate = catHours > 0 ? catChange / catHours : 0;
             const rateColor = rate >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;

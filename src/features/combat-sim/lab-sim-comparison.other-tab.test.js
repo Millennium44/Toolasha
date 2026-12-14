@@ -18,6 +18,10 @@ vi.mock('../../core/storage.js', () => ({
         },
         set: async (key, value, _store, _immediate, options = {}) => {
             if (db.refuse) return false;
+            if (db.refuseQueued) {
+                db.refuseQueued.set(key, { value, options });
+                return false;
+            }
             // An older save's flush answering for this one, whose own fold has not run
             if (db.queued && options.fold) return true;
             if (db.holdPin && key.includes('aseline')) await db.holdPin;
@@ -56,6 +60,7 @@ beforeEach(() => {
     db.unreadable = false;
     db.holdPin = null;
     db.queued = false;
+    db.refuseQueued = null;
 });
 
 describe('recorded runs saved while another tab saves too', () => {
@@ -169,6 +174,28 @@ describe('recorded runs saved while another tab saves too', () => {
 
         await store.add(run(120, 3000));
         expect(db.values.get(BASELINE)).toBe(third.id);
+    });
+
+    test('a baseline chosen while the runs write fails is queued beside it, not lost with the page', async () => {
+        const [first, second] = [run(100, 1000), run(105, 1500)];
+        db.values.set(RUNS, [first, second]);
+        db.values.set(BASELINE, first.id);
+        const store = new LabComparisonStore();
+        await store.load();
+
+        // Storage refuses the debounced runs write and keeps it queued for its next flush, as it does live
+        const queue = new Map();
+        db.refuseQueued = queue;
+        await store.setBaseline(second.id);
+        db.refuseQueued = null;
+        // The next flush (a hidden tab, a closing page) lands whatever is queued
+        for (const [key, { value, options }] of queue) {
+            const stored = db.values.has(key) ? structuredClone(db.values.get(key)) : undefined;
+            const next = options.fold ? options.fold(stored, value) : value;
+            db.values.set(key, structuredClone(next ?? value));
+        }
+
+        expect(db.values.get(BASELINE)).toBe(second.id);
     });
 
     test('a baseline is saved even when an older save answers for the runs', async () => {

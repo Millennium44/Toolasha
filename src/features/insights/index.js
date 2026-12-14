@@ -18,6 +18,7 @@ import { combatCalibration } from './combat-calibration.js';
 import { enhancementCalibration } from './enhancement-calibration.js';
 import { calibrationPanel, registerCalibrationRow, forgetAlchemySessions } from './calibration-panel.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { unregisterRow } from '../../utils/overlay-rows.js';
 
 export { calibrationPanel, predictionCalibration, combatCalibration, enhancementCalibration };
 
@@ -45,6 +46,7 @@ export default {
     },
     cleanup: () => {
         unregisterCommand('Prediction Calibration');
+        unregisterRow('predictionCalibration');
         combatCalibration.disable();
         predictionCalibration.disable();
         enhancementCalibration.disable();

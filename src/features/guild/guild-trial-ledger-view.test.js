@@ -57,7 +57,13 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     },
     markPanelInteracted: () => {},
 }));
-vi.mock('../../utils/overlay-rows.js', () => ({ registerRow: (definition) => world.rows.push(definition) }));
+vi.mock('../../utils/overlay-rows.js', () => ({
+    registerRow: (definition) => world.rows.push(definition),
+    unregisterRow: (key) => {
+        const at = world.rows.findIndex((row) => row.key === key);
+        if (at >= 0) world.rows.splice(at, 1);
+    },
+}));
 vi.mock('./guild-xp-tracker.js', () => ({
     guildXPTracker: {
         getOwnGuildName: () => world.guildName,
@@ -642,6 +648,15 @@ describe('the panel', () => {
 
         feature.cleanup();
         expect(world.guildListeners).toHaveLength(0);
+    });
+
+    test('cleanup takes the overlay tile with it', async () => {
+        const { default: feature } = await import('./guild-trial-ledger-view.js');
+        await feature.initialize();
+        expect(world.rows.map((row) => row.key)).toEqual(['guildTrialLedger']);
+
+        feature.cleanup();
+        expect(world.rows).toHaveLength(0);
     });
 
     test('the composition box starts from the last recorded cycle', async () => {

@@ -570,6 +570,24 @@ describe('the palette in the page', () => {
         expect(palette.isOpen).toBe(false);
     });
 
+    test('a layouts read that lands after a close and a reopen lists each layout once', async () => {
+        const reads = [];
+        overlay.listLayouts.mockImplementation(() => new Promise((resolve) => reads.push(resolve)));
+
+        palette.initialize();
+        palette.open();
+        palette.close();
+        palette.open();
+        expect(reads).toHaveLength(2);
+
+        reads[0](['Dungeon']);
+        reads[1](['Dungeon']);
+        await vi.waitFor(() => expect(drawnLabels()).toContain('Layout: Dungeon'));
+        await Promise.resolve();
+
+        expect(palette.commands.filter((command) => command.label === 'Layout: Dungeon')).toHaveLength(1);
+    });
+
     test('arrows move the selection and Enter runs it', async () => {
         palette.initialize();
         palette.open();
