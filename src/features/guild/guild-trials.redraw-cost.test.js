@@ -8,9 +8,9 @@
  * invalidates the block's style, and the next layout read on the page pays for it.
  */
 
-import { describe, test, expect, afterEach } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
 
-const { guildTrials } = await import('./guild-trials.js');
+const { guildTrials, restoreFightGrids } = await import('./guild-trials.js');
 
 /**
  * Count writes to a block's inline style through `cssText`.
@@ -82,5 +82,20 @@ describe('_placeBlock on a pass that changed nothing', () => {
         guildTrials._placeBlock(root, 'tile:reset-test', { html: '<div>a</div>', style: STYLE, place });
         expect(block.style.width).toBe('');
         expect(block.style.cssText).toBe(read);
+    });
+});
+
+describe('putting the game’s fight panel back, every pass', () => {
+    test('needs no search of the page for its own marks', () => {
+        // `_reapBlocks` runs this over the whole document on every render pass, and a bare attribute search is a
+        // walk of every node; the marks are this file's own, so it knows where they are
+        document.body.innerHTML = '<div class="GuildPanel_trialsContent__a"><div>card</div></div>';
+        const searches = vi.spyOn(document, 'querySelectorAll');
+        try {
+            restoreFightGrids(document);
+            expect(searches.mock.calls.filter(([selector]) => selector.includes('data-mwi-'))).toEqual([]);
+        } finally {
+            searches.mockRestore();
+        }
     });
 });

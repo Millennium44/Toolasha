@@ -2568,6 +2568,33 @@ function fightBattleArea(grid) {
 }
 
 /**
+ * The game elements this file has marked (`data-mwi-phone`, `data-mwi-stacked`) and not yet put back.
+ *
+ * Kept here rather than found by an attribute search: the restores run on every render pass over the whole
+ * document, and a search for a bare attribute is a walk of every node on the page that no index answers. Only
+ * this file writes the marks, and each is added here as it is written and dropped as it is removed.
+ */
+const phoneMarked = new Set();
+const stackedRows = new Set();
+
+/**
+ * The marked elements inside a scope, in document order — what `scope.querySelectorAll` of the mark answered.
+ * An element the game has since torn down is dropped: it is nobody's to restore.
+ * @param {Set<Element>} marked - One of the sets above
+ * @param {ParentNode|null} scope - Where to look
+ * @returns {Element[]}
+ */
+function markedIn(marked, scope) {
+    if (!scope?.contains) return [];
+    const found = [];
+    for (const el of marked) {
+        if (!el.isConnected) marked.delete(el);
+        else if (scope !== el && scope.contains(el)) found.push(el);
+    }
+    return found.sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+}
+
+/**
  * Whether the fight is a guild trial on a phone-sized area, where the readout leaves the boss grid.
  * @param {Element} grid - The fight's unit grid
  * @returns {boolean}
@@ -2588,6 +2615,7 @@ function applyPhoneFight(grid) {
         for (const el of panel.querySelectorAll(selector)) {
             const wanted = styles(el);
             if (el.dataset.mwiPhone === undefined) {
+                phoneMarked.add(el);
                 el.dataset.mwiPhone = JSON.stringify(
                     Object.fromEntries(Object.keys(wanted).map((k) => [k, el.style[k] || '']))
                 );
@@ -2604,7 +2632,7 @@ function applyPhoneFight(grid) {
  * @param {ParentNode} scope - Where to look
  */
 function restorePhoneFight(scope) {
-    const marked = scope?.querySelectorAll?.('[data-mwi-phone]') || [];
+    const marked = markedIn(phoneMarked, scope);
     if (!marked.length) return;
     if (scope.querySelector(`.${CSS_CLASS}[data-mwi-placement="fight-phone"]`)) return;
     for (const el of marked) {
@@ -2614,6 +2642,7 @@ function restorePhoneFight(scope) {
             /* a mark that cannot be read leaves the styles as the game has them */
         }
         delete el.dataset.mwiPhone;
+        phoneMarked.delete(el);
     }
 }
 
@@ -2667,6 +2696,7 @@ function unstackRow(row) {
         delete text.dataset.mwiStackedWs;
     }
     delete row.dataset.mwiStacked;
+    stackedRows.delete(row);
     delete row.dataset.mwiStackedDirection;
     delete row.dataset.mwiStackedJustify;
     delete row.dataset.mwiStackedPadTop;
@@ -2679,7 +2709,7 @@ function unstackRow(row) {
  * @param {ParentNode} scope - Where to look
  */
 function restoreStackedRows(scope) {
-    for (const row of scope?.querySelectorAll?.('[data-mwi-stacked]') || []) {
+    for (const row of markedIn(stackedRows, scope)) {
         if (!row.querySelector(`.${CSS_CLASS}[data-mwi-block^="tile:"]`)) unstackRow(row);
     }
 }
@@ -2742,6 +2772,7 @@ export function placeTrialBlock(root, card, block, name = '') {
     if (challengeRow && root?.contains?.(challengeRow)) {
         card.style.flexShrink = '0';
         if (challengeRow.dataset.mwiStacked !== '1') {
+            stackedRows.add(challengeRow);
             challengeRow.dataset.mwiStacked = '1';
             challengeRow.dataset.mwiStackedDirection = challengeRow.style.flexDirection || '';
             challengeRow.dataset.mwiStackedJustify = challengeRow.style.justifyContent || '';
