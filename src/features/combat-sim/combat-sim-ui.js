@@ -10030,7 +10030,8 @@ class CombatSimUI {
         const compHours = compEntry?.hours;
         // A player who was not in the baseline run has no baseline figures: its metrics would be read off
         // drops the run never rolled for them and consumables they never used
-        const compMetrics = compEntry && this._baselineHasPlayer(compEntry, activeTab) ? compEntry.metrics : null;
+        const compMetrics =
+            compEntry && this._baselineHasPlayer(compEntry, activeTab, playerInfo) ? compEntry.metrics : null;
         const hasPrev = compResult && compHours;
         const prevEncPerHr = hasPrev ? compResult.encounters / compHours : null;
         // Gated on the active player actually appearing in the baseline run
@@ -10038,8 +10039,11 @@ class CombatSimUI {
         // a player who wasn't in the comparison run coalesced to 0 deaths
         // rather than "no data", drawing a real delta badge off a fabricated
         // baseline whenever the party changed between the two runs.
+        const baselineHasActive = Boolean(hasPrev) && this._baselineHasPlayer(compEntry, activeTab, playerInfo);
         const prevDeathsPerHr =
-            hasPrev && compResult.deaths?.[activeTab] !== undefined ? compResult.deaths[activeTab] / compHours : null;
+            baselineHasActive && compResult.deaths?.[activeTab] !== undefined
+                ? compResult.deaths[activeTab] / compHours
+                : null;
 
         // Overview: encounters/hr (party-wide) + deaths/hr (per active player)
         const encountersPerHr = simResult.encounters / hours;
@@ -10151,7 +10155,12 @@ class CombatSimUI {
                 for (const { hrid, name } of playerInfo) {
                     const playerDps = (simResult.totalDamageDealt[hrid] || 0) / simSeconds;
                     let prevPlayerDps = null;
-                    if (hasPrev && compResult.totalDamageDealt?.[hrid] !== undefined && compResult.simulatedTime > 0) {
+                    if (
+                        hasPrev &&
+                        this._baselineHasPlayer(compEntry, hrid, playerInfo) &&
+                        compResult.totalDamageDealt?.[hrid] !== undefined &&
+                        compResult.simulatedTime > 0
+                    ) {
                         prevPlayerDps = compResult.totalDamageDealt[hrid] / (compResult.simulatedTime / 1e9);
                     }
                     html += `<div style="${rowStyle}">`;
@@ -10187,7 +10196,7 @@ class CombatSimUI {
 
         // Build previous XP map for delta comparison
         const prevXpPerHr = {};
-        if (hasPrev && compResult.experienceGained?.[activeTab]) {
+        if (baselineHasActive && compResult.experienceGained?.[activeTab]) {
             for (const [skill, amount] of Object.entries(compResult.experienceGained[activeTab])) {
                 prevXpPerHr[skill] = Math.round(amount / compHours);
             }
@@ -11121,6 +11130,8 @@ class CombatSimUI {
         const compResult = hasPrev ? compEntry.simResult : null;
         const compHours = hasPrev ? compEntry.hours : null;
         const columns = playerColumnLabels(playerInfo);
+        // A slot now holding another player than in the baseline run has nothing to be compared with
+        const inBaseline = (hrid) => hasPrev && this._baselineHasPlayer(compEntry, hrid, playerInfo);
         const NONE = '<span style="color:#555;">—</span>';
         const num = (value) => `<span style="${valueStyle}"${exactTitleAttr(value)}>${shortCount(value)}</span>`;
 
@@ -11153,7 +11164,9 @@ class CombatSimUI {
             cells: hrids.map((hrid) => {
                 const perHr = (simResult.deaths?.[hrid] || 0) / hours;
                 const prev =
-                    hasPrev && compResult.deaths?.[hrid] !== undefined ? compResult.deaths[hrid] / compHours : null;
+                    hasPrev && inBaseline(hrid) && compResult.deaths?.[hrid] !== undefined
+                        ? compResult.deaths[hrid] / compHours
+                        : null;
                 return `<span style="${valueStyle}">${this._formatDeathsPerHour(perHr)}${this._formatDelta(perHr, prev, false, false, DEATHS_DECIMALS)}</span>`;
             }),
         });
@@ -11163,7 +11176,10 @@ class CombatSimUI {
                 cells: hrids.map((hrid) => {
                     const dps = (simResult.totalDamageDealt[hrid] || 0) / simSeconds;
                     const prev =
-                        hasPrev && compResult.totalDamageDealt?.[hrid] !== undefined && compResult.simulatedTime > 0
+                        hasPrev &&
+                        inBaseline(hrid) &&
+                        compResult.totalDamageDealt?.[hrid] !== undefined &&
+                        compResult.simulatedTime > 0
                             ? compResult.totalDamageDealt[hrid] / (compResult.simulatedTime / 1e9)
                             : null;
                     return `<span style="${valueStyle}"${exactTitleAttr(dps)}>${shortCount(dps)}${this._formatDelta(dps, prev)}</span>`;
@@ -11288,7 +11304,7 @@ class CombatSimUI {
             const combined = (skill) => xpBySkill.reduce((sum, bySkill) => sum + (bySkill[skill] || 0), 0);
             skills.sort((a, b) => combined(b) - combined(a));
             // A player who was not in the baseline run has nothing to be compared with
-            const inBaseline = (hrid) => hasPrev && compResult.experienceGained?.[hrid] !== undefined;
+            const inXpBaseline = (hrid) => inBaseline(hrid) && compResult.experienceGained?.[hrid] !== undefined;
             for (const skill of skills) {
                 const skillLabel = skill.charAt(0).toUpperCase() + skill.slice(1);
                 rows.push({
@@ -11296,7 +11312,7 @@ class CombatSimUI {
                     cells: hrids.map((hrid, i) => {
                         if (!xpBySkill[i][skill]) return NONE;
                         const perHr = Math.round(xpBySkill[i][skill] / hours);
-                        const prevRaw = inBaseline(hrid) ? xpOf(compResult, hrid)[skill] : undefined;
+                        const prevRaw = inXpBaseline(hrid) ? xpOf(compResult, hrid)[skill] : undefined;
                         const prev = prevRaw !== undefined ? Math.round(prevRaw / compHours) || null : null;
                         return `<span style="${valueStyle}"${exactTitleAttr(perHr)}>${shortCount(perHr)}${this._formatDelta(perHr, prev)}</span>`;
                     }),
@@ -11313,7 +11329,7 @@ class CombatSimUI {
                     // As the single view's Total: any baseline gives a previous figure (0 for a player who was
                     // not in it)
                     const prev = hasPrev
-                        ? Object.values(xpOf(compResult, hrid)).reduce(
+                        ? Object.values(inBaseline(hrid) ? xpOf(compResult, hrid) : {}).reduce(
                               (sum, amount) => sum + Math.round(amount / compHours),
                               0
                           )
@@ -11352,7 +11368,7 @@ class CombatSimUI {
             };
             const now = hrids.map((hrid) => metricsFor(simResult, hours, gameData, hrid));
             const before = hrids.map((hrid) =>
-                hasPrev && this._baselineHasPlayer(compEntry, hrid)
+                hasPrev && this._baselineHasPlayer(compEntry, hrid, playerInfo)
                     ? metricsFor(compResult, compHours, compEntry.gameData, hrid)
                     : null
             );
@@ -11466,12 +11482,19 @@ class CombatSimUI {
      * Whether a history entry's run had this player in it.
      * @param {Object} entry - A sim history entry
      * @param {string} hrid - The player
+     * @param {Array<{hrid: string, name: string}>|null} [roster] - The roster now on screen: a slot whose player
+     *   there has another name than in the entry is not the same player
      * @returns {boolean}
      * @private
      */
-    _baselineHasPlayer(entry, hrid) {
+    _baselineHasPlayer(entry, hrid, roster = null) {
         if (Array.isArray(entry?.playerInfo) && entry.playerInfo.length > 0) {
-            return entry.playerInfo.some((player) => player.hrid === hrid);
+            const then = entry.playerInfo.find((player) => player.hrid === hrid);
+            if (!then) return false;
+            // A sim hrid is a slot (`player2`), kept when the player in it is replaced: the same slot under another
+            // name is another player, whose figures a delta must not be taken against
+            const now = Array.isArray(roster) ? roster.find((player) => player.hrid === hrid) : null;
+            return !(now?.name && then.name && now.name !== then.name);
         }
         return entry?.simResult?.experienceGained?.[hrid] !== undefined;
     }

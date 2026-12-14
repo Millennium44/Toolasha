@@ -8416,6 +8416,71 @@ describe('the summary at the top of the Results tab', () => {
         spy.mockRestore();
     });
 
+    test('a slot now holding another player than the baseline run draws no per-player delta', () => {
+        // A sim hrid is a slot (`player2`) kept when the player in it is replaced: Bob's baseline figures are not
+        // Alice's, and a delta against them reads as a change in one build
+        const baseline = oneHourFight({
+            deaths: { player1: 0, player2: 1 },
+            experienceGained: { player1: { attack: 1000 }, player2: { attack: 9000 } },
+            totalDamageDealt: { player1: 3600 * 500, player2: 3600 * 100 },
+            numberOfPlayers: 2,
+        });
+        pushHistory('Party with Bob', baseline, 1, {
+            partySize: 2,
+            playerInfo: [
+                { hrid: 'player1', name: 'Me' },
+                { hrid: 'player2', name: 'Bob' },
+            ],
+        });
+        ui._comparisonBaseline = 0;
+        ui._activeDetailIndex = null;
+        const now = oneHourFight({
+            deaths: { player1: 0, player2: 0.5 },
+            experienceGained: { player1: { attack: 1000 }, player2: { attack: 2000 } },
+            totalDamageDealt: { player1: 3600 * 500, player2: 3600 * 400 },
+            numberOfPlayers: 2,
+        });
+        ui._playerInfo = [
+            { hrid: 'player1', name: 'Me' },
+            { hrid: 'player2', name: 'Alice' },
+        ];
+        ui._activePlayerTab = 'player2';
+
+        const spy = vi.spyOn(ui, '_formatDelta');
+        ui._displayResults(now, 1, { itemDetailMap: {} });
+        const deathsCall = spy.mock.calls.find((args) => args[0] === 0.5 && args[2] === false);
+        expect(deathsCall?.[1]).toBeNull();
+        const dpsCall = spy.mock.calls.find((args) => args[0] === 400);
+        expect(dpsCall?.[1]).toBeNull();
+        const xpCall = spy.mock.calls.find((args) => args[0] === 2000);
+        expect(xpCall?.[1] ?? null).toBeNull();
+        spy.mockRestore();
+    });
+
+    test('the same name in the slot keeps its per-player delta', () => {
+        pushHistory('Party with Bob', oneHourFight({ deaths: { player1: 0, player2: 1 }, numberOfPlayers: 2 }), 1, {
+            partySize: 2,
+            playerInfo: [
+                { hrid: 'player1', name: 'Me' },
+                { hrid: 'player2', name: 'Bob' },
+            ],
+        });
+        ui._comparisonBaseline = 0;
+        ui._activeDetailIndex = null;
+        ui._playerInfo = [
+            { hrid: 'player1', name: 'Me' },
+            { hrid: 'player2', name: 'Bob' },
+        ];
+        ui._activePlayerTab = 'player2';
+        const spy = vi.spyOn(ui, '_formatDelta');
+        ui._displayResults(oneHourFight({ deaths: { player1: 0, player2: 0.5 }, numberOfPlayers: 2 }), 1, {
+            itemDetailMap: {},
+        });
+        const deathsCall = spy.mock.calls.find((args) => args[0] === 0.5 && args[2] === false);
+        expect(deathsCall?.[1]).toBe(1);
+        spy.mockRestore();
+    });
+
     test('party lint warnings render in amber directly under the summary', () => {
         ui._lastPartyWarnings = ['Player11 has skilling gear equipped: Foraging Shears'];
         const shown = showFight().textContent;
