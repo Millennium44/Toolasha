@@ -1,4 +1,4 @@
-import { patchRulesActive } from './patch-gate.js';
+import { patchRulesActive, talismansActive } from './patch-gate.js';
 
 /**
  * The running script's version, for stamping stored records.
@@ -29,11 +29,12 @@ export function scriptVersion() {
  * no new script version (live starts carrying the patch). Null when the version is unknown, as
  * {@link scriptVersion} is.
  *
- * @returns {string|null} The `@version`, with `+patch` appended while the patch rules apply
+ * @returns {string|null} The `@version`, with `+patch` while the patch rules apply and `+tal` while talismans do
  */
 export function simBuild() {
     const version = scriptVersion();
-    return version === null || !patchRulesActive() ? version : `${version}+patch`;
+    if (version === null) return null;
+    return `${version}${patchRulesActive() ? '+patch' : ''}${talismansActive() ? '+tal' : ''}`;
 }
 
 /**

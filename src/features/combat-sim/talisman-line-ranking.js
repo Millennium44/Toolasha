@@ -20,7 +20,7 @@
  * belt on the build being measured, so the belt's power is never a separate input here.
  */
 
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { getBeltSlotCount, getTalismanPower, talismanStatName } from '../../utils/talisman-bonuses.js';
 import {
     COMBAT_TALISMAN_TYPE,
@@ -289,7 +289,7 @@ export function checkCombatLines(lines, belt, gameData, grade) {
  * @returns {{ok: boolean, reason?: string, message?: string, belt?: Object, slots?: number, power?: number}}
  */
 export function combatRankingReadiness({ gameData, playerDTO, zoneHrid }) {
-    if (!isTestServer() || !gameData?.talismansEnabled) {
+    if (!talismansActive() || !gameData?.talismansEnabled) {
         return { ok: false, reason: 'live', message: 'Talismans exist on the test server only.' };
     }
     if (

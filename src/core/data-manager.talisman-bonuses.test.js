@@ -92,6 +92,8 @@ describe('getEquipment() and the live talismans', () => {
     test('off the test server nothing rides on it, however many talismans the list holds', async () => {
         await login([talisman(1, 1, [['milking_speed', 2]])]);
         server.test = false;
+        // live before the patch: no talisman line table
+        dataManager.initClientData = { ...dataManager.initClientData, talismanModifierDetailMap: {} };
         expect(talismanStat(dataManager.getEquipment(), 'milkingSpeed')).toBe(0);
     });
 

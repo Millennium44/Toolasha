@@ -49,7 +49,7 @@ vi.mock('../../utils/game-server.js', async (importOriginal) => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => gameData(),
+        getInitClientData: () => (mocks.test ? gameData() : { ...gameData(), talismanModifierDetailMap: undefined }),
         getCurrentCharacterId: () => mocks.characterId,
         getCharacterTalismans: () => mocks.owned,
         on: (event, handler) => {

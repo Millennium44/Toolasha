@@ -34,7 +34,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCharacterTalismans: () => game.talismans,
         getInitClientData: () => ({
             talismanInfo: TALISMAN_INFO,
-            talismanModifierDetailMap: REROLL_MODIFIERS,
+            talismanModifierDetailMap: game.server ? REROLL_MODIFIERS : undefined,
             itemDetailMap: ORB_ITEMS,
         }),
         on: (event, handler) => game.handlers.set(event, handler),

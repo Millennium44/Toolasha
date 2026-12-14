@@ -36,7 +36,7 @@ import {
     rerollReady,
     scanControls,
 } from './talisman-step-controls.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { referenceOrb } from '../../utils/talisman-orb-costs.js';
 import { coinCost, corePrices, orbWeights, roundWeights } from '../../utils/talisman-orb-weights.js';
 import {
@@ -330,7 +330,7 @@ class TalismanRerollAdvisor {
 
     initialize() {
         if (this.initialized) return;
-        if (!isTestServer()) return;
+        if (!talismansActive()) return;
         if (!config.getSetting('talismanRerollAdvisor')) return;
 
         this._handlers = {

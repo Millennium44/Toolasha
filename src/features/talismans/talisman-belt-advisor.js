@@ -18,7 +18,7 @@
  * Stateless: everything a run needs is passed in or read live on each call.
  */
 
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { testerShopEnabled } from '../../utils/tester-shop.js';
@@ -356,7 +356,7 @@ export function scaleBonuses(bonuses, fromPower, toPower) {
 export async function runSkillingBeltAdvisor(params, deps, options = {}) {
     const { actionHrid, metricKey } = params;
     const stopped = () => Boolean(options.abortSignal?.());
-    if (!isTestServer()) {
+    if (!talismansActive()) {
         return { status: 'refused', reason: 'live', message: 'Talismans exist on the test server only.' };
     }
     const gameData = deps.getGameData();

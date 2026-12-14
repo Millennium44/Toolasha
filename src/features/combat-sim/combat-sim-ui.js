@@ -8,7 +8,7 @@ import marketAPI from '../../api/marketplace.js';
 import dataManager from '../../core/data-manager.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { getItemPrice, isPriceEstimated } from '../../utils/market-data.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import {
     missingMaterialsButton,
     dungeonTrackerStorage,
@@ -5263,7 +5263,7 @@ class CombatSimUI {
 
         upgradeContent.appendChild(triggerBar);
         // The Talisman lines section (test server only, filled while its setting is on): see `_syncTalismanRanking`
-        if (isTestServer()) {
+        if (talismansActive()) {
             const talismanRankBox = document.createElement('div');
             talismanRankBox.id = 'mwi-csim-talisman-rank-box';
             talismanRankBox.style.cssText = 'flex-shrink:0;';

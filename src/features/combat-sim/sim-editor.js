@@ -63,7 +63,7 @@ import {
 } from '../../utils/talisman-bonuses.js';
 import { getItemDetailResolved, resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits, talismanLines } from '../../utils/talisman-line-sets.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import {
     addTalismanLine,
     removeTalismanLine,
@@ -3383,7 +3383,7 @@ export class SimEditor {
      */
     _renderTalismanRows(dto, gameData, belt) {
         const modifierDetailMap = gameData?.talismanModifierDetailMap;
-        if (!isTestServer() || !modifierDetailMap || !belt?.hrid) return '';
+        if (!talismansActive() || !modifierDetailMap || !belt?.hrid) return '';
         const itemDetailMap = gameData.itemDetailMap || {};
         const beltRef = { itemHrid: belt.hrid, enhancementLevel: belt.enhancementLevel || 0 };
         const slots = getBeltSlotCount(beltRef, itemDetailMap);

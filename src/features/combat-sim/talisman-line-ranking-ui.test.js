@@ -82,7 +82,7 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => gameData(),
+        getInitClientData: () => (mocks.test ? gameData() : { ...gameData(), talismanModifierDetailMap: undefined }),
         getCurrentCharacterId: () => mocks.characterId,
         getSkills: () => [{ skillHrid: '/skills/milking', level: 100 }],
         getCharacterTalismans: () => mocks.owned,

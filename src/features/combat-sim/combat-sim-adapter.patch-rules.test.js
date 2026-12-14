@@ -45,6 +45,14 @@ beforeEach(() => {
     mocks.clientData = { actionDetailMap: {} };
 });
 
+describe('talismans follow their own game data', () => {
+    test('live without the line table: off; with it: on', () => {
+        expect(buildGameDataPayload().talismansEnabled).toBe(false);
+        mocks.clientData = { actionDetailMap: {}, talismanModifierDetailMap: { '/talisman_modifiers/armor': {} } };
+        expect(buildGameDataPayload().talismansEnabled).toBe(true);
+    });
+});
+
 describe('the patch flag follows the game data', () => {
     test('pre-patch data on live: old rules', () => {
         expect(buildGameDataPayload().dragonPlanetRules).toBe(false);

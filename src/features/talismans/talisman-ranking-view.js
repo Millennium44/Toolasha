@@ -17,7 +17,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { escapeHtml } from '../../utils/html-escape.js';
 import { beltLabel } from '../../utils/talisman-belt-aliases.js';
@@ -297,7 +297,7 @@ async function evaluateSkillingOutcome(actionHrid, actionContext) {
  * @returns {boolean}
  */
 export function talismanRankingAvailableFor(typeHrid) {
-    if (!isTestServer()) return false;
+    if (!talismansActive()) return false;
     const map = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
     return talismanLines(map, typeHrid).length > 0;
 }

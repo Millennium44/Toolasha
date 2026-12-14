@@ -129,6 +129,7 @@ describe('game data payload', () => {
     test('says talismans exist on the test server and not elsewhere', () => {
         expect(buildGameDataPayload().talismansEnabled).toBe(true);
         mocks.testServer = false;
+        mocks.clientData = { ...mocks.clientData, talismanModifierDetailMap: undefined }; // live, pre-patch
         expect(buildGameDataPayload().talismansEnabled).toBe(false);
     });
 });
@@ -149,6 +150,7 @@ describe('the local player', () => {
         mocks.slotted = [ARMOR(6, 1)];
         const dto = buildPlayerDTO();
         mocks.testServer = false;
+        mocks.clientData = { ...mocks.clientData, talismanModifierDetailMap: undefined }; // live, pre-patch
         expect(armorOf(dto)).toBe(10);
     });
 
@@ -179,6 +181,7 @@ describe('the local player', () => {
         }
 
         mocks.testServer = false;
+        mocks.clientData = { ...mocks.clientData, talismanModifierDetailMap: undefined }; // live, pre-patch
         setGameData(buildGameDataPayload());
         const live = Player.createFromDTO({ ...dto, food: dto.food || [], drinks: dto.drinks || [] });
         live.updateCombatDetails();

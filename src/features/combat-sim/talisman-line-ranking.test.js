@@ -753,9 +753,10 @@ describe('runSkillingLineRanking', () => {
         );
         expect(alchemy.reason).toBe('unsupported');
         server.test = false;
+        // live before the patch: the game data carries no talisman line table
         const live = await runSkillingLineRanking(
             { actionHrid: '/actions/milking/cow', grade: 6, metricKey: 'profit' },
-            deps(equipment)
+            { ...deps(equipment), getGameData: () => ({ ...gameData(), talismanModifierDetailMap: undefined }) }
         );
         expect(live.reason).toBe('live');
     });

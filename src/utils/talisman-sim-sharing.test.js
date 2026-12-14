@@ -51,7 +51,12 @@ describe('describeSimTalismans', () => {
     test('nothing without a belt or off the test server', () => {
         expect(describe_(null)).toEqual([]);
         host.testServer = false;
-        expect(describe_({ itemHrid: '/items/large_talisman_belt' })).toEqual([]);
+        // live before the patch: no talisman line table in the game data
+        expect(describeSimTalismans(talismans, { itemHrid: '/items/large_talisman_belt' }, BELT_ITEMS, {}, [])).toEqual(
+            []
+        );
+        // live once the patch data carries the table
+        expect(describe_({ itemHrid: '/items/large_talisman_belt' }).length).toBeGreaterThan(0);
         host.testServer = true;
     });
 });

@@ -5,7 +5,8 @@ const mocks = vi.hoisted(() => ({ clientData: null, testServer: false }));
 vi.mock('../core/data-manager.js', () => ({ default: { getInitClientData: () => mocks.clientData } }));
 vi.mock('./game-server.js', () => ({ isTestServer: () => mocks.testServer }));
 
-const { patchRulesActive, hasPatchGameData } = await import('./patch-gate.js');
+const { patchRulesActive, hasPatchGameData, talismansActive } = await import('./patch-gate.js');
+const { computeTalismanBonuses } = await import('./talisman-bonuses.js');
 const { scaledDropRate } = await import('./combat-drop-model.js');
 const { multipliesActionExperience } = await import('./action-experience.js');
 const { skillingChallengeBaseRate, challengeSuccessFromTotals } = await import('./skilling-success.js');
@@ -13,6 +14,7 @@ const { simBuild, fromCurrentBuild } = await import('./script-version.js');
 
 const TEMPLE = '/actions/combat/constellation_temple';
 const patched = { actionDetailMap: { [TEMPLE]: {} } };
+const LINES = { '/talisman_modifiers/armor': { hrid: '/talisman_modifiers/armor' } };
 const old = { actionDetailMap: { '/actions/combat/chimerical_den': {} } };
 
 beforeEach(() => {
@@ -65,6 +67,9 @@ describe('stored sim output is stamped with the rules it ran under', () => {
         expect(fromCurrentBuild(record)).toBe(true);
         mocks.clientData = patched;
         expect(simBuild()).toBe('4.0.0+patch');
+        mocks.clientData = { ...patched, talismanModifierDetailMap: LINES };
+        expect(simBuild()).toBe('4.0.0+patch+tal');
+        mocks.clientData = patched;
         expect(fromCurrentBuild(record)).toBe(false);
         expect(fromCurrentBuild({ scriptVersion: simBuild() })).toBe(true);
     });
@@ -72,5 +77,34 @@ describe('stored sim output is stamped with the rules it ran under', () => {
     test('an unknown version stays unknown', () => {
         mocks.clientData = patched;
         expect(simBuild()).toBeNull();
+    });
+});
+
+describe('talismans follow their own data', () => {
+    test('off on live without the line table, on with it or on the test server', () => {
+        expect(talismansActive()).toBe(false);
+        mocks.clientData = { ...old, talismanModifierDetailMap: {} };
+        expect(talismansActive()).toBe(false);
+        mocks.clientData = { ...old, talismanModifierDetailMap: LINES };
+        expect(talismansActive()).toBe(true);
+        mocks.clientData = old;
+        mocks.testServer = true;
+        expect(talismansActive()).toBe(true);
+    });
+
+    test('the bonus calculator runs on live data carrying talismans, not without them', () => {
+        const belt = { itemHrid: '/items/talisman_belt', enhancementLevel: 0 };
+        const talismans = [{ slotIndex: 0, talismanTypeHrid: '/talisman_types/combat', modifiers: [] }];
+        const run = (map) =>
+            computeTalismanBonuses({
+                talismans,
+                belt,
+                itemDetailMap: {},
+                modifierDetailMap: map,
+                enhancementTable: [],
+            });
+        // gated off: returns the empty result before reading anything
+        expect(run({})).toEqual(run(undefined));
+        expect(() => run(LINES)).not.toThrow();
     });
 });

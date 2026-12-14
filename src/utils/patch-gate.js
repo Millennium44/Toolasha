@@ -10,7 +10,8 @@
  */
 
 import dataManager from '../core/data-manager.js';
-import { isTestServer } from './server-gate.js';
+import { isTestServer } from './game-server.js';
+import { hasTalismanData } from './patch-markers.js';
 
 const PATCH_MARKER_ACTION = '/actions/combat/constellation_temple';
 
@@ -21,6 +22,14 @@ const PATCH_MARKER_ACTION = '/actions/combat/constellation_temple';
  */
 export function hasPatchGameData(clientData) {
     return Boolean(clientData?.actionDetailMap?.[PATCH_MARKER_ACTION]);
+}
+
+/**
+ * Whether talismans and belts exist: the test server, or live game data carrying the talisman line table.
+ * @returns {boolean}
+ */
+export function talismansActive() {
+    return isTestServer() || hasTalismanData(dataManager.getInitClientData?.()?.talismanModifierDetailMap);
 }
 
 /**

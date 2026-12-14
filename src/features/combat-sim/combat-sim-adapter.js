@@ -35,6 +35,7 @@ import {
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { hasPatchGameData } from '../../utils/patch-gate.js';
+import { hasTalismanData } from '../../utils/patch-markers.js';
 import { maxEnhancementLevel, maxHouseRoomLevel, maxLevel } from '../../utils/game-maximums.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits } from '../../utils/talisman-line-sets.js';
 import { clampGrade } from './sim-talisman-edit.js';
@@ -86,7 +87,7 @@ export function buildGameDataPayload() {
         talismanInfo: clientData.talismanInfo,
         // Talismans exist on the test server only. The engine runs in a worker, where the host is not visible, so
         // it takes the answer from here: a build saved on the test server fights without talismans on the live one.
-        talismansEnabled: isTestServer(),
+        talismansEnabled: isTestServer() || hasTalismanData(clientData.talismanModifierDetailMap),
         // The 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use) rides with the
         // 12-13 Constellation patch: the test server has it now, and live has it from the moment its game data
         // carries the Constellation Temple. Same worker-cannot-see-the-host reason as above. Game data is read
