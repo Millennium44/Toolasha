@@ -26,6 +26,15 @@ import dataManager from '../../core/data-manager.js';
 import { clickThroughReact, fiberFor } from '../../utils/react-click.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
+import {
+    MODAL_SELECTOR,
+    isButtonDisabled,
+    modalQuantity,
+    buyFormKind,
+    findBuyConfirmButton,
+    buyModalIdentityProblem,
+} from '../../utils/market-modal.js';
+import { buyStrategy, ownBuyOrders } from '../../utils/consumable-forecast.js';
 
 export const EXCHANGE_MODAL_SELECTOR = '[class*="GuildPanel_exchangeModalContent"]';
 const INVENTORY = '/item_locations/inventory';
@@ -37,6 +46,17 @@ const WAIT_STEP_MS = 40;
 export const CONFIRM_TIMEOUT_MS = 10000;
 /** Done lines kept on screen */
 const LOG_LIMIT = 12;
+
+// The buy press: the Consumables panel's Buy all walk timings (consumables-panel.js, BUY_*), kept the same
+/** The button stays disabled this long after it turns into the confirm, so a double press cannot open and buy */
+export const BUY_ARM_MS = 500;
+const BUY_STEP_POLL_MS = 200;
+/** How long the buy form has to open */
+export const BUY_FORM_WAIT_MS = 8000;
+/** How long after a confirm a refusal, a purchase or a posted order is looked for */
+export const BUY_RESULT_WINDOW_MS = 10000;
+/** The navigation's beat before the item page's Buy / New Buy Listing button is looked for */
+export const BUY_OPEN_DELAY_MS = 400;
 
 /**
  * Units of an item held at +0 in the inventory. Unlike `heldInInventory`, enhanced copies are left out: the
@@ -544,8 +564,19 @@ export class ShrineWalker {
      * @param {Function} [options.isAllowed] - Whether the feature may act at all (its settings), asked at every
      *   press and again after every await of one
      */
-    constructor({ isAllowed = () => true } = {}) {
+    constructor({ isAllowed = () => true, market = null, onBuyOpen = null } = {}) {
         this.isAllowed = isAllowed;
+        /**
+         * The marketplace side of a buy step, from the caller (null: buys only open the shopping list):
+         * {available(), pressAllowed(), shortcuts(), navigate(itemHrid), autofill, prices(itemHrid),
+         *  settingValue(key, fallback), fillSeconds(itemHrid, count), listings(), onNotice(handler) → unsubscribe,
+         *  refusalKeys}
+         */
+        this.market = market;
+        /** Called with the pressed slot when a buy form is opened (the window's copy goes when the marketplace opens) */
+        this.onBuyOpen = onBuyOpen;
+        /** The buy form a press opened: opening → ready (the confirm) → sent */
+        this.buyStep = null;
         /** slot → {el, plan} — where the walker is drawn and the plan each copy last drew */
         this.mounts = new Map();
         this.generation = 0;
@@ -567,6 +598,8 @@ export class ShrineWalker {
 
     /** Forget everything: a character switch, the feature turned off */
     reset() {
+        this._stopBuyWatch(this.buyStep);
+        this.buyStep = null;
         this.generation++;
         this._disarm();
         this.busy = false;
@@ -639,6 +672,7 @@ export class ShrineWalker {
         const context = openExchangeColor(plan.itemDetailMap);
         let tiles = null;
         const steps = buildWalkSteps(plan, inventory).map((step) => {
+            if (step.kind === 'buy') return this._netOrders(step);
             if (step.blocked) return step;
             const block = contextBlock(step, context, plan.itemDetailMap);
             if (!block) return step;
@@ -658,6 +692,8 @@ export class ShrineWalker {
 
     _noteBuys(steps) {
         if (!this.pendingBuy) return;
+        // A buy form of the walker's own is standing for it: that step credits what it buys
+        if (this.buyStep?.itemHrid === this.pendingBuy.itemHrid) return;
         const stillShort = steps.find((s) => s.kind === 'buy' && s.itemHrid === this.pendingBuy.itemHrid);
         if (stillShort) return;
         const held = heldAtLevelZero(dataManager.getInventory?.() || [], this.pendingBuy.itemHrid);
@@ -712,17 +748,28 @@ export class ShrineWalker {
         button.type = 'button';
         button.className = 'mwi-shrine-walk-next';
         button.textContent = 'Next step';
-        const enabled = !!next && !this.busy && !this.pending;
+        const buy = this.buyStep;
+        let enabled = !!next && !this.busy && !this.pending;
+        if (buy) {
+            const verb = (buy.kind || buy.mode) === 'order' ? 'Post buy order' : 'Buy';
+            if (buy.phase === 'opening') button.textContent = `Opening ${buy.name}…`;
+            else if (buy.phase === 'sent') button.textContent = buy.mode === 'order' ? 'Order sent…' : 'Sent…';
+            else button.textContent = `${verb} ${buy.name} ×${buy.count.toLocaleString()}`;
+            enabled = buy.phase === 'ready' && !buy.pressed && Date.now() >= buy.armedAt;
+        }
         button.disabled = !enabled;
         button.style.cssText =
             'padding:3px 10px; border-radius:4px; font-size:11px; font-weight:600; ' +
             `cursor:${enabled ? 'pointer' : 'not-allowed'}; color:${enabled ? '#fff' : '#6b7280'}; ` +
             `background:${enabled ? 'rgba(74,222,128,0.25)' : 'rgba(255,255,255,0.05)'}; ` +
             `border:1px solid ${enabled ? 'rgba(74,222,128,0.5)' : 'rgba(255,255,255,0.1)'};`;
-        button.title = next
-            ? 'One press, one step: the marked step below. Buys open the marketplace; exchanges press the ' +
-              "game's Exchange button once."
-            : 'Nothing can be pressed right now; the status line says why.';
+        button.title = buy
+            ? "Press the game's own confirm for you, once. Refuses unless the open form is for exactly this item, " +
+              '+0 and this quantity.'
+            : next
+              ? 'One press, one step: the marked step below. Buys open the marketplace; exchanges press the ' +
+                "game's Exchange button once."
+              : 'Nothing can be pressed right now; the status line says why.';
         button.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -737,7 +784,21 @@ export class ShrineWalker {
         status.style.cssText = 'margin-bottom:4px;';
         let statusText;
         let tone = '#9ca3af';
-        if (this.busy) statusText = 'Working… (selecting and filling in the exchange)';
+        if (buy) {
+            const form = (buy.kind || buy.mode) === 'order' ? 'buy order' : 'Buy Now';
+            const qty = buy.count.toLocaleString();
+            if (buy.phase === 'opening') statusText = `Opening the ${form} form for ${qty} ${buy.name}…`;
+            else if (buy.phase === 'sent') statusText = `Confirm sent for ${qty} ${buy.name}: waiting for the game…`;
+            else {
+                statusText =
+                    `The ${form} form for ${qty} ${buy.name} is open: press the button to confirm it, or close the ` +
+                    'form to skip.';
+                if (buy.note) {
+                    statusText = `Can't confirm: ${buy.note}.`;
+                    tone = '#fbbf24';
+                } else tone = '#e0e0e0';
+            }
+        } else if (this.busy) statusText = 'Working… (selecting and filling in the exchange)';
         else if (this.pending) {
             statusText = `Exchange sent: waiting for ${this.pending.label} to reach your inventory…`;
         } else if (this.message) {
@@ -784,6 +845,7 @@ export class ShrineWalker {
             row.style.cssText = `color:${color}; padding:1px 0;`;
             let text = `${marker} ${openerText(step)}${describeStep(step)}`;
             if (step.blocked) text += ` (${step.blocked.text})`;
+            else if (step.onOrder > 0) text += ` (${step.onOrder.toLocaleString()} more on your buy orders)`;
             if (step.kind === 'buy' && this.pendingBuy?.itemHrid === step.itemHrid) {
                 const held = heldAtLevelZero(dataManager.getInventory?.() || [], step.itemHrid);
                 const bought = Math.max(0, held - this.pendingBuy.heldBefore);
@@ -795,18 +857,18 @@ export class ShrineWalker {
         }
 
         // A part-filled buy the plan no longer lists (it re-planned onto another material): still said
-        const buy = this.pendingBuy;
-        if (buy && !steps.some((s) => s.kind === 'buy' && s.itemHrid === buy.itemHrid)) {
-            const held = heldAtLevelZero(dataManager.getInventory?.() || [], buy.itemHrid);
-            const bought = Math.max(0, held - buy.heldBefore);
+        const partBuy = this.pendingBuy;
+        if (partBuy && !steps.some((s) => s.kind === 'buy' && s.itemHrid === partBuy.itemHrid)) {
+            const held = heldAtLevelZero(dataManager.getInventory?.() || [], partBuy.itemHrid);
+            const bought = Math.max(0, held - partBuy.heldBefore);
             const row = document.createElement('div');
             row.className = 'mwi-shrine-walk-step';
-            row.dataset.stepId = `bought:${buy.itemHrid}`;
+            row.dataset.stepId = `bought:${partBuy.itemHrid}`;
             row.dataset.state = 'note';
             row.style.cssText = 'color:#fbbf24; padding:1px 0;';
             row.textContent =
-                `⏸ ${buy.itemName}: bought ${bought.toLocaleString()} of ${buy.wanted.toLocaleString()} so far, ` +
-                `${(buy.wanted - bought).toLocaleString()} still short (the plan now covers the rest another way)`;
+                `⏸ ${partBuy.itemName}: bought ${bought.toLocaleString()} of ${partBuy.wanted.toLocaleString()} so far, ` +
+                `${(partBuy.wanted - bought).toLocaleString()} still short (the plan now covers the rest another way)`;
             listEl.appendChild(row);
         }
     }
@@ -832,7 +894,17 @@ export class ShrineWalker {
     async pressNext(slot) {
         if (this.busy || this.pending) return 'busy';
         if (!this.isAllowed()) return 'aborted';
+        // A buy form opened for another character (or before the feature was turned off) is never confirmed, and
+        // this press does nothing else either
+        if (this.buyStep && !this._stillOurs(this.buyStep.gen, this.buyStep.characterId)) {
+            this._endBuyStep(this.buyStep, null);
+            this._checkCharacter();
+            this.rerender();
+            return 'aborted';
+        }
         this._checkCharacter();
+        // A buy form is standing: the button is its confirm, or waits
+        if (this.buyStep) return this._pressBuyConfirm();
         const { next, plan } = this.current(slot);
         if (!next || !plan) {
             this.rerender();
@@ -843,6 +915,7 @@ export class ShrineWalker {
         if (next.kind === 'buy') {
             const heldBefore = heldAtLevelZero(dataManager.getInventory?.() || [], next.itemHrid);
             this.pendingBuy = { itemHrid: next.itemHrid, itemName: next.itemName, heldBefore, wanted: next.count };
+            if (this.market?.available?.()) return this._openBuyForm(next, slot, heldBefore);
             openShoppingList([{ itemHrid: next.itemHrid, name: next.itemName, count: next.count }], {
                 heading: 'Shrine plan',
             });
@@ -1007,6 +1080,364 @@ export class ShrineWalker {
             this.busy = false;
             this.rerender();
         }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // The buy press. A copy of the Consumables panel's Buy all walk (consumables-panel.js: _beginBuyStep,
+    // _openRecommendedForm, _pollBuyStep, _buyConfirmTarget, _onBuyConfirmClick, _watchNativeBuyConfirm,
+    // _watchBuyRefusal), whose state lives on that panel; a rule changed in one belongs in the other. Its rules:
+    // one press opens one form (Buy Now or a buy order, as buyStrategy says, with the quantity filled in); the next
+    // press confirms it once, only for exactly this item at +0, this form kind and this quantity, with the game's
+    // confirm enabled; the button is disabled for a moment after it turns into the confirm; the player's own
+    // confirm counts as the press; a refusal ends the step with its text; a closed form ends it unbought.
+
+    /** Own buy orders' units for an item: open (unfilled) plus bought and waiting to be collected */
+    _ordersOf(itemHrid) {
+        const listings = this.market?.listings?.();
+        if (!listings) return { open: 0, unclaimed: 0 };
+        return ownBuyOrders(listings, itemHrid);
+    }
+
+    /**
+     * A buy step net of the player's own buy orders for the item, so a posted order is never offered again.
+     * @param {Object} step - A buy step
+     * @returns {Object}
+     */
+    _netOrders(step) {
+        const { open, unclaimed } = this._ordersOf(step.itemHrid);
+        const onOrder = open + unclaimed;
+        if (!(onOrder > 0)) return step;
+        if (onOrder >= step.count) {
+            const parts = [];
+            if (open > 0) parts.push(`${open.toLocaleString()} on a buy order`);
+            if (unclaimed > 0) parts.push(`${unclaimed.toLocaleString()} bought, to collect from My Listings`);
+            return { ...step, blocked: { code: 'ordered', text: parts.join('; ') } };
+        }
+        return { ...step, count: step.count - onOrder, onOrder };
+    }
+
+    _openBuyForm(next, slot, heldBefore) {
+        const market = this.market;
+        const prices = market.prices?.(next.itemHrid) || {};
+        const ask = Number(prices.ask) > 0 ? Number(prices.ask) : null;
+        const bid = Number(prices.bid) > 0 ? Number(prices.bid) : null;
+        const number = (key, fallback) => {
+            const raw = Number(market.settingValue?.(key, fallback) ?? fallback);
+            return Number.isFinite(raw) && raw >= 0 ? raw : fallback;
+        };
+        const fillSeconds = market.fillSeconds?.(next.itemHrid, next.count);
+        const strategy = buyStrategy({
+            count: next.count,
+            ask,
+            bid,
+            // The shrine has no running-out clock
+            secondsLeft: Infinity,
+            fillSeconds: Number.isFinite(fillSeconds) ? fillSeconds : null,
+            maxSpreadPct: number('market_consumableBuyMaxSpreadPct', 2),
+            minSavingCoins: number('market_consumableBuyMinSaving', 0),
+            minOrderValue: number('market_consumableBuyMinOrderValue', 0),
+            instantWithinHours: number('market_consumableBuyInstantWithinHours', 24),
+        });
+        const orders = this._ordersOf(next.itemHrid);
+        const step = {
+            itemHrid: next.itemHrid,
+            name: next.itemName,
+            count: next.count,
+            mode: strategy.mode === 'instant' ? 'instant' : 'order',
+            phase: 'opening',
+            pressed: false,
+            seen: false,
+            seenAt: 0,
+            armedAt: Infinity,
+            sentAt: 0,
+            kind: null,
+            note: '',
+            gen: this.generation,
+            characterId: dataManager.getCurrentCharacterId?.() ?? null,
+            heldBefore,
+            ordersBefore: orders.open + orders.unclaimed,
+            deadline: 0,
+            poll: null,
+            openTimer: null,
+            armTimer: null,
+            nativeStop: null,
+            refusalUnsub: null,
+        };
+        this.buyStep = step;
+        this.message = null;
+        // The marketplace takes the exchange window, and the window's copy of the walker, away: the pop-out stays
+        this.onBuyOpen?.(slot);
+        market.autofill?.setQuantity?.(next.count, { itemHrid: next.itemHrid });
+        market.navigate(next.itemHrid);
+        step.openTimer = setTimeout(() => this._clickFormButton(step), BUY_OPEN_DELAY_MS);
+        this.rerender();
+        return 'buy';
+    }
+
+    async _clickFormButton(step) {
+        step.openTimer = null;
+        const isCancelled = () => this.buyStep !== step || !this._stillOurs(step.gen, step.characterId);
+        if (isCancelled()) return;
+        const shortcuts = this.market.shortcuts?.();
+        const openListing = async () => {
+            if (typeof shortcuts?.clickListingButton !== 'function') throw new Error('No listing shortcut');
+            await shortcuts.clickListingButton('+ New Buy Listing', 'Button_buy', 3000, isCancelled);
+        };
+        try {
+            if (step.mode === 'instant') {
+                try {
+                    if (typeof shortcuts?.clickInstantActionButton !== 'function') throw new Error('No Buy shortcut');
+                    await shortcuts.clickInstantActionButton('Buy', 3000, isCancelled);
+                } catch (error) {
+                    if (error?.message === 'Cancelled') throw error;
+                    // An empty book has no Buy Now: a buy order instead. The step reads the kind from what opens
+                    if (isCancelled()) return;
+                    await openListing();
+                }
+            } else {
+                await openListing();
+            }
+        } catch (error) {
+            if (isCancelled()) return;
+            if (error?.message === 'Cancelled') {
+                this._endBuyStep(step, null);
+                return;
+            }
+            this._endBuyStep(step, {
+                text: `Could not open the buy form for ${step.name}; buy ${step.count.toLocaleString()} by hand.`,
+                tone: 'warn',
+            });
+            return;
+        }
+        if (isCancelled()) return;
+        step.deadline = Date.now() + BUY_FORM_WAIT_MS;
+        step.poll = setInterval(() => this._pollBuyStep(step), BUY_STEP_POLL_MS);
+        this._pollBuyStep(step);
+    }
+
+    _pollBuyStep(step) {
+        if (this.buyStep !== step) {
+            this._stopBuyWatch(step);
+            return;
+        }
+        if (!this._stillOurs(step.gen, step.characterId)) {
+            this._endBuyStep(step, null);
+            return;
+        }
+        if (step.pressed) {
+            this._checkBuyResult(step);
+            return;
+        }
+        const modal = document.querySelector(MODAL_SELECTOR);
+        const problem = buyModalIdentityProblem(modal, step.itemHrid, step.name);
+        if (!problem) {
+            if (!step.seen) {
+                step.seen = true;
+                step.seenAt = Date.now();
+                step.kind = buyFormKind(modal);
+                if (step.kind) step.mode = step.kind;
+                this._watchNativeBuyConfirm(step);
+            }
+            // Ready once the quantity is in (or a moment has passed, so a form being edited gets the press-time reason)
+            if (step.phase === 'opening' && (modalQuantity(modal) === step.count || Date.now() - step.seenAt > 1500)) {
+                step.phase = 'ready';
+                step.armedAt = Date.now() + BUY_ARM_MS;
+                this.rerender();
+                step.armTimer = setTimeout(() => {
+                    if (this.buyStep === step && step.phase === 'ready') this.rerender();
+                }, BUY_ARM_MS + 10);
+            }
+            return;
+        }
+        if (step.seen) {
+            this._endBuyStep(step, { text: `The ${step.name} form was closed without buying.`, tone: 'warn' });
+            return;
+        }
+        if (Date.now() > step.deadline) {
+            this._endBuyStep(step, {
+                text: `The buy form for ${step.name} did not open; buy ${step.count.toLocaleString()} by hand.`,
+                tone: 'warn',
+            });
+        }
+    }
+
+    /** After a confirm: a rise in what is held is a purchase, a new or grown buy order is an order */
+    _checkBuyResult(step) {
+        const held = heldAtLevelZero(dataManager.getInventory?.() || [], step.itemHrid);
+        const bought = held - step.heldBefore;
+        if (bought > 0) {
+            this._done(`Bought ${bought.toLocaleString()} ${step.name}`);
+            // The plan's buy line goes on from here: what is left of it is still owed, and ticked when bought
+            if (this.pendingBuy?.itemHrid === step.itemHrid) {
+                this.pendingBuy.heldBefore += bought;
+                this.pendingBuy.wanted -= bought;
+                if (this.pendingBuy.wanted <= 0) this.pendingBuy = null;
+            }
+            this._endBuyStep(step, null);
+            return;
+        }
+        const orders = this._ordersOf(step.itemHrid);
+        const posted = orders.open + orders.unclaimed - step.ordersBefore;
+        if (posted > 0) {
+            this._done(`Posted a buy order for ${posted.toLocaleString()} ${step.name}`);
+            this._endBuyStep(step, null);
+            return;
+        }
+        if (Date.now() - step.sentAt > BUY_RESULT_WINDOW_MS) {
+            this._endBuyStep(step, {
+                text: `No purchase or order seen for ${step.name}; check My Listings and your inventory.`,
+                tone: 'warn',
+            });
+        }
+    }
+
+    /**
+     * The game's confirm for this step, or why it may not be pressed (a copy of `_buyConfirmTarget` in
+     * consumables-panel.js).
+     * @returns {{button: HTMLButtonElement}|{why: string}}
+     */
+    _buyConfirmTarget(step) {
+        const modal = document.querySelector(MODAL_SELECTOR);
+        const wrong = buyModalIdentityProblem(modal, step.itemHrid, step.name);
+        if (wrong) return { why: wrong };
+        if (step.kind && buyFormKind(modal) !== step.kind) return { why: 'the buy form changed kind' };
+        const quantity = modalQuantity(modal);
+        if (quantity === null) return { why: 'the form quantity cannot be read' };
+        if (quantity !== step.count) return { why: `the form says ${quantity}, not ${step.count}` };
+        const button = findBuyConfirmButton(modal);
+        if (!button) return { why: "the form's own confirm button was not found" };
+        if (isButtonDisabled(button)) {
+            return { why: "the game's confirm is disabled (not enough coins, or nothing for sale at this price)" };
+        }
+        return { button };
+    }
+
+    _refuseBuy(step, why) {
+        step.note = why;
+        this.rerender();
+        return 'blocked';
+    }
+
+    _markBuySent(step) {
+        step.pressed = true;
+        step.phase = 'sent';
+        step.sentAt = Date.now();
+        step.note = '';
+        this._watchBuyRefusal(step);
+        this.rerender();
+    }
+
+    async _pressBuyConfirm() {
+        const step = this.buyStep;
+        if (step.phase !== 'ready' || step.pressed) return 'busy';
+        if (!this._stillOurs(step.gen, step.characterId)) {
+            this._endBuyStep(step, null);
+            return 'aborted';
+        }
+        // Inside the arm delay: an impatient second press of the button that was Next step a moment ago
+        if (Date.now() < step.armedAt) return 'busy';
+        if (!this.market?.pressAllowed?.()) {
+            return this._refuseBuy(step, 'the "open the recommended buy form" setting is off, or this is an Iron Cow');
+        }
+        const target = this._buyConfirmTarget(step);
+        if (target.why) return this._refuseBuy(step, target.why);
+        // Marked before anything is pressed: a second click lands on a step that is already sent
+        this._markBuySent(step);
+        // After Toolasha's own click handler has returned, on the live button re-found and checked again
+        await nextTask();
+        if (this.buyStep !== step || !step.pressed) return 'aborted';
+        const again =
+            this._stillOurs(step.gen, step.characterId) && this.market?.pressAllowed?.()
+                ? this._buyConfirmTarget(step)
+                : { why: 'the setting was turned off, or the character changed' };
+        const undo = (why) => {
+            step.pressed = false;
+            step.phase = 'ready';
+            this._stopBuyRefusal(step);
+            return this._refuseBuy(step, why);
+        };
+        if (again.why) return undo(again.why);
+        const how = clickThroughReact(again.button, { reactFirst: true });
+        if (how === 'none') {
+            undo("the game's confirm could not be pressed; press it yourself");
+            return 'failed';
+        }
+        return 'sent';
+    }
+
+    /** The player's own press of the game's confirm is this step's purchase too: never followed by ours */
+    _watchNativeBuyConfirm(step) {
+        step.nativeStop?.();
+        const submitsHere = (modal, button) => {
+            if (!button || button !== findBuyConfirmButton(modal) || isButtonDisabled(button)) return false;
+            if (buyModalIdentityProblem(modal, step.itemHrid, step.name)) return false;
+            const quantity = modalQuantity(modal);
+            return !(quantity !== null && quantity <= 0);
+        };
+        const onClick = (event) => {
+            if (this.buyStep !== step || step.pressed) return;
+            const modal = event.target?.closest?.(MODAL_SELECTOR);
+            if (modal && submitsHere(modal, event.target.closest('button'))) this._markBuySent(step);
+        };
+        const onKey = (event) => {
+            if (event.key !== 'Enter' || this.buyStep !== step || step.pressed) return;
+            const modal = event.target?.closest?.(MODAL_SELECTOR);
+            if (modal && submitsHere(modal, findBuyConfirmButton(modal))) this._markBuySent(step);
+        };
+        document.addEventListener('click', onClick, true);
+        document.addEventListener('keydown', onKey, true);
+        step.nativeStop = () => {
+            document.removeEventListener('click', onClick, true);
+            document.removeEventListener('keydown', onKey, true);
+        };
+    }
+
+    /** A server refusal after the confirm ends the step with its text; never re-armed */
+    _watchBuyRefusal(step) {
+        this._stopBuyRefusal(step);
+        const keys = this.market?.refusalKeys || [];
+        step.refusalUnsub =
+            this.market?.onNotice?.((notice) => {
+                if (this.buyStep !== step || !step.pressed) return;
+                if (notice?.level !== 'error' || !keys.includes(notice.key)) return;
+                this._endBuyStep(step, {
+                    text:
+                        `The game answered ${step.name} with an error (${notice.key.replace('errorNotification.', '')}). ` +
+                        'Check My Listings and your inventory, and finish by hand if needed.',
+                    tone: 'warn',
+                });
+            }) || null;
+    }
+
+    _stopBuyRefusal(step) {
+        step.refusalUnsub?.();
+        step.refusalUnsub = null;
+    }
+
+    _stopBuyWatch(step) {
+        if (!step) return;
+        clearInterval(step.poll);
+        step.poll = null;
+        clearTimeout(step.openTimer);
+        step.openTimer = null;
+        clearTimeout(step.armTimer);
+        step.armTimer = null;
+        step.nativeStop?.();
+        step.nativeStop = null;
+        this._stopBuyRefusal(step);
+    }
+
+    /**
+     * End a buy step; the button goes back to Next step.
+     * @param {Object} step
+     * @param {{text: string, tone: string}|null} message - The outcome to show, or null to leave the status alone
+     */
+    _endBuyStep(step, message) {
+        this._stopBuyWatch(step);
+        if (this.buyStep !== step) return;
+        this.buyStep = null;
+        if (message) this.message = message;
+        this.rerender();
     }
 
     _arm() {

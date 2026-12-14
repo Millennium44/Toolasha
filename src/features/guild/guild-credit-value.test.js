@@ -150,6 +150,8 @@ vi.mock('../../core/dom-observer.js', () => ({
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    // The walker's buy press reads both sides at once
+    getItemPrices: (itemHrid) => game.prices[itemHrid] || null,
     // `game.prices` holds the level-0 price under the bare hrid, the way every
     // pre-existing test already sets it up. A level > 0 looks under
     // `${itemHrid}:${enhancementLevel}` instead of falling back to the base

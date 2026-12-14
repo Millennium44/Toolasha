@@ -44,6 +44,10 @@ const {
     exchangeStackFor,
     describeStep,
     MAX_EXCHANGE_BATCHES,
+    BUY_ARM_MS,
+    BUY_OPEN_DELAY_MS,
+    BUY_FORM_WAIT_MS,
+    BUY_RESULT_WINDOW_MS,
 } = await import('./guild-shrine-walk.js');
 
 const BLUE = '/items/blue_guild_credit';
@@ -740,5 +744,255 @@ describe('ShrineWalker', () => {
         expect(controls.giveInput).toBe(win.input);
         expect(exchangeStackFor(win.instance, CHEESE)).toEqual({ hash: 'real-hash', count: 3 });
         expect(exchangeStackFor(win.instance, MILK)).toBeNull();
+    });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// The buy press: the game's marketplace buy form (Buy Now or New Buy Listing), opened through the market bundle's
+// shortcuts and confirmed through its own button's React handler
+
+describe('ShrineWalker buy press', () => {
+    let walker;
+    let market;
+    let form;
+
+    /** The game's buy form for `itemSlug`, its confirm button a React host whose onClick is the game's handler */
+    function buyForm(kind, itemSlug, quantity) {
+        document.querySelector('[class*="Modal_modalContainer"]')?.remove();
+        const modal = document.createElement('div');
+        modal.className = 'Modal_modalContainer__x';
+        modal.innerHTML =
+            `<div class="MarketplacePanel_header__x">${kind === 'order' ? 'New Buy Listing' : 'Buy Now'}</div>` +
+            `<svg><use href="/sprites/items.svg#${itemSlug}"></use></svg>` +
+            `<div class="MarketplacePanel_quantityInputs__x"><input value="${quantity}"></div>` +
+            `<button class="Button_button__x Button_success__x">${kind === 'order' ? 'Post Buy Listing' : 'Buy Now'}</button>`;
+        document.body.appendChild(modal);
+        const button = modal.querySelector('button');
+        const state = { presses: 0, modal, button, kind };
+        const root = document.getElementById('root');
+        root._reactRootContainer = {
+            current: link(fiber(null), [
+                fiber(button, {
+                    onClick: () => {
+                        state.presses += 1;
+                        form.onConfirm?.(state);
+                    },
+                }),
+            ]),
+        };
+        return state;
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        game.inventory = [stack(CHEESE, 150)];
+        game.charId = 'char1';
+        game.listeners = {};
+        game.clientData = { itemDetailMap: ITEMS };
+        shopping.calls = [];
+        document.body.innerHTML = '<div id="root"></div>';
+        form = { current: null, onConfirm: null, quantity: null, notices: [], listings: [] };
+        market = {
+            allowed: true,
+            available: () => market.allowed,
+            pressAllowed: () => market.allowed,
+            navigations: [],
+            navigate: (itemHrid) => market.navigations.push(itemHrid),
+            autofill: { setQuantity: (n) => (form.quantity = n) },
+            prices: () => ({ ask: 100, bid: 99 }),
+            settingValue: (key, fallback) => fallback,
+            fillSeconds: () => 60,
+            listings: () => form.listings,
+            onNotice: (handler) => {
+                form.notices.push(handler);
+                return () => (form.notices = form.notices.filter((fn) => fn !== handler));
+            },
+            refusalKeys: ['errorNotification.orderNotFulfilled'],
+            shortcuts: () => ({
+                clickInstantActionButton: async () => {
+                    form.current = buyForm('instant', 'cheese', form.quantity);
+                },
+                clickListingButton: async () => {
+                    form.current = buyForm('order', 'cheese', form.quantity);
+                },
+            }),
+        };
+        walker = new ShrineWalker({ market, onBuyOpen: (slot) => (market.opened = slot) });
+    });
+    afterEach(() => {
+        walker.reset();
+        vi.useRealTimers();
+    });
+
+    /** Press Next step, letting its next-task hop run under the fake clock */
+    async function press(slot = 'popout') {
+        const pressed = walker.pressNext(slot);
+        await vi.advanceTimersByTimeAsync(1);
+        return pressed;
+    }
+
+    /** Press Next step and let the form open and arm */
+    async function openForm(el, slot = 'popout') {
+        walker.mount(slot, el, plan());
+        expect(await walker.pressNext(slot)).toBe('buy');
+        await vi.advanceTimersByTimeAsync(BUY_OPEN_DELAY_MS + 250);
+    }
+
+    test('press one opens the Buy Now form with the count; press two confirms it once; the ✓ line is what arrived', async () => {
+        const el = host();
+        await openForm(el);
+        expect(market.navigations).toEqual([CHEESE]);
+        expect(form.quantity).toBe(150);
+        expect(shopping.calls).toEqual([]);
+        expect(nextButton(el).textContent).toBe('Buy Cheese ×150');
+        // Inside the arm delay the button is still off, and a press does nothing
+        expect(nextButton(el).disabled).toBe(true);
+        expect(await walker.pressNext('popout')).toBe('busy');
+        expect(form.current.presses).toBe(0);
+
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        expect(nextButton(el).disabled).toBe(false);
+        form.onConfirm = () => {
+            // The game bought 140 of the 150 (the rest was not for sale at the price)
+            game.inventory = [stack(CHEESE, 290)];
+        };
+        expect(await press()).toBe('sent');
+        expect(form.current.presses).toBe(1);
+        // A second press after the confirm presses nothing
+        expect(await walker.pressNext('popout')).toBe('busy');
+        await vi.advanceTimersByTimeAsync(250);
+        expect(form.current.presses).toBe(1);
+        expect(walker.buyStep).toBeNull();
+        expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe('✓ Bought 140 Cheese');
+    });
+
+    test('the form says another quantity: refused with the reason, nothing pressed', async () => {
+        const el = host();
+        await openForm(el);
+        form.current.modal.querySelector('input').value = '15';
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(form.current.presses).toBe(0);
+        expect(statusOf(el)).toContain('the form says 15, not 150');
+    });
+
+    test('a form for another item, or a disabled confirm: refused', async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        form.current.button.disabled = true;
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(statusOf(el)).toContain("the game's confirm is disabled");
+        form.current.button.disabled = false;
+        form.current.modal.querySelector('use').setAttribute('href', '#milk');
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(statusOf(el)).toContain('the modal is buying milk, not Cheese');
+        expect(form.current.presses).toBe(0);
+    });
+
+    test('the setting turned off, or another character, between the two presses: nothing pressed', async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        market.allowed = false;
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(statusOf(el)).toContain('setting is off');
+        market.allowed = true;
+        game.charId = 'char2';
+        expect(await walker.pressNext('popout')).toBe('aborted');
+        expect(form.current.presses).toBe(0);
+        expect(walker.buyStep).toBeNull();
+    });
+
+    test('the form closed without buying ends the step and says so', async () => {
+        const el = host();
+        await openForm(el);
+        form.current.modal.remove();
+        await vi.advanceTimersByTimeAsync(250);
+        expect(walker.buyStep).toBeNull();
+        expect(statusOf(el)).toBe('The Cheese form was closed without buying.');
+        expect(nextButton(el).textContent).toBe('Next step');
+    });
+
+    test('a form that never opens times out with a message', async () => {
+        const el = host();
+        market.shortcuts = () => ({ clickInstantActionButton: async () => {}, clickListingButton: async () => {} });
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_FORM_WAIT_MS + 300);
+        expect(walker.buyStep).toBeNull();
+        expect(statusOf(el)).toContain('The buy form for Cheese did not open');
+    });
+
+    test("the game's refusal ends the step with its text", async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        expect(await press()).toBe('sent');
+        for (const handler of [...form.notices])
+            handler({ level: 'error', key: 'errorNotification.orderNotFulfilled' });
+        expect(walker.buyStep).toBeNull();
+        expect(statusOf(el)).toContain('answered Cheese with an error (orderNotFulfilled)');
+        expect(form.notices).toEqual([]);
+    });
+
+    test('nothing seen within the window: says to check, rather than waiting forever', async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        await press();
+        await vi.advanceTimersByTimeAsync(BUY_RESULT_WINDOW_MS + 300);
+        expect(walker.buyStep).toBeNull();
+        expect(statusOf(el)).toContain('No purchase or order seen for Cheese');
+    });
+
+    test('a wide spread posts a buy order; the order is credited, and the buy is not offered again', async () => {
+        market.prices = () => ({ ask: 20, bid: 10 });
+        const el = host();
+        await openForm(el);
+        expect(nextButton(el).textContent).toBe('Post buy order Cheese ×150');
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        form.onConfirm = () => {
+            form.listings = [
+                {
+                    itemHrid: CHEESE,
+                    isSell: false,
+                    enhancementLevel: 0,
+                    status: '/market_listing_status/active',
+                    orderQuantity: 150,
+                    filledQuantity: 0,
+                },
+            ];
+        };
+        expect(await press()).toBe('sent');
+        await vi.advanceTimersByTimeAsync(250);
+        expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe('✓ Posted a buy order for 150 Cheese');
+        const buyRow = el.querySelector(`[data-step-id="buy:${CHEESE}"]`);
+        expect(buyRow.dataset.state).toBe('blocked');
+        expect(buyRow.textContent).toContain('150 on a buy order');
+        expect(el.querySelector('[data-state="next"]')?.dataset.stepId).not.toBe(`buy:${CHEESE}`);
+    });
+
+    test("the player's own confirm counts as the press: ours never follows", async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        form.current.button.click();
+        expect(walker.buyStep.phase).toBe('sent');
+        expect(await walker.pressNext('popout')).toBe('busy');
+        expect(form.current.presses).toBe(0);
+    });
+
+    test('pressed from the exchange window: the pop-out is asked for, since the marketplace closes the window', async () => {
+        await openForm(host(), 'modal');
+        expect(market.opened).toBe('modal');
+    });
+
+    test('with the buy press unavailable (setting off, Iron Cow, no market bundle): the shopping list, as before', async () => {
+        market.allowed = false;
+        const el = host();
+        walker.mount('popout', el, plan());
+        expect(await walker.pressNext('popout')).toBe('buy');
+        expect(shopping.calls).toHaveLength(1);
+        expect(walker.buyStep).toBeNull();
     });
 });

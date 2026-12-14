@@ -10,7 +10,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
-import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
+import { getItemPrice, getItemPriceInfo, getItemPrices } from '../../utils/market-data.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
@@ -44,8 +44,9 @@ import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js'
 import { heldInInventory } from '../../utils/dungeon-key-forecast.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { parseItemCount } from '../../utils/number-parser.js';
-import { walkForQuantity, walkForBudget } from '../../utils/order-book.js';
-import { estimatedListingAge } from '../../utils/bundle-bridge.js';
+import { walkForQuantity, walkForBudget, estimateFillSeconds } from '../../utils/order-book.js';
+import { estimatedListingAge, queueLengthEstimator } from '../../utils/bundle-bridge.js';
+import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 import { renderTierBadge, TIER_BADGE_CLASS } from './guild-trial-tier-badge.js';
 import { maxGuildShrineLevel } from '../../utils/game-maximums.js';
 import {
@@ -1478,6 +1479,12 @@ class GuildCreditValue {
             isAllowed: () =>
                 Boolean(config.getSetting('guildCreditValue', true)) &&
                 Boolean(config.getSetting('guildShrineUpgradePlanner', true)),
+            market: this._walkerMarket(),
+            // Opening the marketplace closes the exchange window and its copy of the walker; the pop-out stays up
+            // for the confirm press
+            onBuyOpen: (slot) => {
+                if (slot !== 'popout') this.openPlannerPopout();
+            },
         });
         /** The pop-out panel's handle, while it is open */
         this._popout = null;
@@ -1911,6 +1918,39 @@ class GuildCreditValue {
      * Open the planner in its own panel (or raise it). The copy in the exchange window stays.
      * @returns {void}
      */
+    /**
+     * The marketplace side of the walker's buy press, with the Consumables panel's Buy all rules: offered when the
+     * "open the recommended buy form" setting is on, the market bundle's shortcuts are loaded and the character is
+     * not an Iron Cow; the same market_consumableBuy* settings decide Buy Now or a buy order.
+     * @returns {Object}
+     */
+    _walkerMarket() {
+        const pressAllowed = () =>
+            Boolean(config.getSetting('market_consumableBuyOpenRecommended')) && !isIronCowCharacter();
+        return {
+            pressAllowed,
+            available: () => pressAllowed() && Boolean(window.Toolasha?.Market?.marketplaceShortcuts),
+            shortcuts: () => window.Toolasha?.Market?.marketplaceShortcuts || null,
+            navigate: (itemHrid) => navigateToMarketplace(itemHrid, 0),
+            autofill: this.autofillManager,
+            prices: (itemHrid) => getItemPrices(itemHrid),
+            settingValue: (key, fallback) => config.getSettingValue(key, fallback),
+            fillSeconds: (itemHrid, count) => {
+                try {
+                    const cached = queueLengthEstimator()?.orderBooksCache?.[itemHrid];
+                    // A buy order joins the bid side, so that is the queue it waits in
+                    return estimateFillSeconds((cached?.data || cached)?.orderBooks?.[0]?.bids, count);
+                } catch (error) {
+                    console.error('[Guild Credit Value] Reading the order book failed:', error);
+                    return null;
+                }
+            },
+            listings: () => dataManager.getMarketListings?.() || null,
+            onNotice: (handler) => onServerNotice(handler),
+            refusalKeys: SALE_REFUSAL_KEYS,
+        };
+    }
+
     /**
      * Put the "⧉ Shrine planner" button right of the Guild Shop's Guild Credits heading. The heading is the section
      * header of the tile grid holding the credit tiles (found by their React keys, the credit hrids), or of the
