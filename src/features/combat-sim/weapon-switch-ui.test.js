@@ -156,6 +156,16 @@ describe('Switch weapon panel', () => {
         expect(call.kits[1].dto.equipment[TWO].hrid).toBe('/items/cursed_bow');
     });
 
+    test('Held, else +0 shows the bought weapon at +0 like the other modes', async () => {
+        panel.open('player1');
+        mount.querySelector('[data-switch-match]').value = 'held';
+        mount.querySelector('[data-switch-match]').dispatchEvent(new Event('change', { bubbles: true }));
+        pick('/items/furious_spear');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-compare]').textContent).toContain('Furious Spear +0 (bought)');
+    });
+
     test('each Match mode is its own result, shown on the row', async () => {
         panel.open('player1');
         pick('/items/cursed_bow');

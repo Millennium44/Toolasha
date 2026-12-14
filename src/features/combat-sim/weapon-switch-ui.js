@@ -48,13 +48,13 @@ function esc(text) {
 }
 
 /** @returns {string} An item's name with its level */
-function itemName(gameData, hrid, level) {
+function itemName(gameData, hrid, level, always = false) {
     const name =
         gameData?.itemDetailMap?.[hrid]?.name ||
         String(hrid || '')
             .split('/')
             .pop();
-    return level ? `${name} +${level}` : name;
+    return level || always ? `${name} +${level || 0}` : name;
 }
 
 /** @returns {string} An ability's name */
@@ -241,16 +241,17 @@ function kitCells(gameData, dto, kit) {
         gear = kit.gear
             .map((g) =>
                 g.to
-                    ? `${itemName(gameData, g.from.hrid, g.from.level)} → ${itemName(gameData, g.to.hrid, g.to.level)}${g.to.held ? ' (held)' : ''}`
+                    ? `${itemName(gameData, g.from.hrid, g.from.level)} → ${itemName(gameData, g.to.hrid, g.to.level, true)}${g.to.held ? ' (held)' : ''}`
                     : `${itemName(gameData, g.from.hrid, g.from.level)} kept`
             )
             .join('<br>');
     }
-    let offText = off?.hrid ? esc(itemName(gameData, off.hrid, off.enhancementLevel)) : '—';
+    let offText = off?.hrid ? esc(itemName(gameData, off.hrid, off.enhancementLevel, true)) : '—';
     if (kit?.offHand?.action === 'dropped') offText = `— (${esc(itemName(gameData, kit.offHand.hrid))} dropped)`;
     if (kit?.offHand?.action === 'none' && kit.weapon.slot === '/equipment_types/two_hand')
         offText = '— (none to drop)';
-    const weaponText = weapon ? esc(itemName(gameData, weapon.hrid, weapon.enhancementLevel)) : 'None';
+    // A weapon and off hand always show their level, +0 included, whichever Match built them
+    const weaponText = weapon ? esc(itemName(gameData, weapon.hrid, weapon.enhancementLevel, true)) : 'None';
     return {
         weapon: kit ? `${weaponText}${kit.weapon.held ? ' (held)' : ' (bought)'}` : weaponText,
         off: offText,
@@ -777,7 +778,7 @@ export class WeaponSwitchPanel {
             rows.push({
                 key: style,
                 styleLabel: styleLabel(style),
-                weaponName: itemName(ctx.gameData, built.kit.weapon.hrid, built.kit.weapon.level),
+                weaponName: itemName(ctx.gameData, built.kit.weapon.hrid, built.kit.weapon.level, true),
                 kit: built.kit,
                 cost: built.cost,
                 budget: built.budget || null,
