@@ -93,6 +93,14 @@ describe('equipment level display — href-only item swaps', () => {
         expect(overlay?.textContent).toBe('5');
     });
 
+    test('shows the level for an icon that carries only xlink:href', async () => {
+        const use = container.querySelector('use');
+        use.removeAttribute('href');
+        use.setAttribute('xlink:href', '#sword_advanced');
+        equipmentLevelDisplay.addItemLevels();
+        expect(container.querySelector('.script_itemLevel')?.textContent).toBe('40');
+    });
+
     test('updates the overlay when only the SVG href changes (no childList mutation)', async () => {
         const use = container.querySelector('use');
 

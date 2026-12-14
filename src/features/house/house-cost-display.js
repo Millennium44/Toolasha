@@ -625,7 +625,7 @@ class HouseCostDisplay {
 
             // Extract item name from href (e.g., #lumber -> lumber)
             const useElement = svg.querySelector('use');
-            const hrefValue = useElement?.getAttribute('href') || '';
+            const hrefValue = useElement?.getAttribute('href') || useElement?.getAttribute('xlink:href') || '';
             const itemName = hrefValue.split('#')[1];
             if (!itemName) continue;
 
