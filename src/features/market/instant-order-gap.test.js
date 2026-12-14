@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     listeners: {},
     modalItem: '/items/x',
     lastBooks: null,
+    lastBooksAt: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -18,6 +19,7 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         off: (event, handler) => mocks.listeners[event]?.delete(handler),
         getLastOrderBooks: () => mocks.lastBooks,
+        getLastOrderBooksAt: () => mocks.lastBooksAt,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
@@ -259,25 +261,26 @@ describe('walkAsks and fillText', () => {
             { price: 48400000, quantity: 3 },
             { price: 59200000, quantity: 2 },
         ]);
-        expect(fillText(walk, 59200000)).toBe(
-            'Fills now: 3 @ 48.4M, 2 @ 59.2M - 263.6M (avg 52.72M); 32.4M comes back to collect'
-        );
+        expect(fillText(walk, 59200000)).toEqual({
+            text: 'Avg 52.72M \u00b7 32.4M back',
+            title: '3 @ 48.4M, 2 @ 59.2M; total 263.6M',
+        });
     });
 
     test('part fill: units past the asks wait as a buy order when a dearer ask is visible', () => {
         const walk = walkAsks(LIVE_ASKS, 50000000, 5);
         expect(walk).toMatchObject({ filled: 3, cost: 145200000, refund: 4800000, rest: 2, askAbove: true });
-        expect(fillText(walk, 50000000)).toContain('. 2 more wait as a buy order at 50M');
+        expect(fillText(walk, 50000000).title).toContain('; 2 more wait as a buy order at 50M');
     });
 
     test('every visible ask taken and units left: not claimed to rest as an order', () => {
         const walk = walkAsks(LIVE_ASKS, 60000000, 10);
         expect(walk.rest).toBe(4);
-        expect(fillText(walk, 60000000)).toContain('4 more are past the visible sell offers');
+        expect(fillText(walk, 60000000).title).toContain('4 more past the visible sell offers');
     });
 
     test('no ask at or below the price fills nothing; unsorted, duplicate-priced and empty asks are safe', () => {
-        expect(fillText(walkAsks(LIVE_ASKS, 40000000, 5), 40000000)).toBe('None fill now');
+        expect(fillText(walkAsks(LIVE_ASKS, 40000000, 5), 40000000).text).toBe('None fill now');
         expect(walkAsks([], 100, 5).filled).toBe(0);
         expect(walkAsks(undefined, 100, 5).filled).toBe(0);
         const walk = walkAsks(
@@ -298,9 +301,7 @@ describe('walkAsks and fillText', () => {
     });
 
     test('a buy at exactly the ask pays no refund and says nothing about one', () => {
-        expect(fillText(walkAsks([{ price: 574, quantity: 4 }], 574, 4), 574)).toBe(
-            'Fills now: 4 @ 574 - 2,296 (avg 574)'
-        );
+        expect(fillText(walkAsks([{ price: 574, quantity: 4 }], 574, 4), 574).text).toBe('Avg 574');
     });
 });
 
@@ -349,11 +350,10 @@ describe('New Buy Listing fill line', () => {
         deliverBook(book());
         const modal = openForm();
         expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
-        expect(fill(modal).textContent).toBe(
-            'Fills now: 3 @ 48.4M, 2 @ 59.2M - 263.6M (avg 52.72M); 32.4M comes back to collect'
-        );
+        expect(fill(modal).textContent).toBe('Avg 52.72M \u00b7 32.4M back');
+        expect(fill(modal).title).toBe('3 @ 48.4M, 2 @ 59.2M; total 263.6M');
         type(modal, '[class*="quantityInputs"] input', '2');
-        expect(fill(modal).textContent).toBe('Fills now: 2 @ 48.4M - 96.8M (avg 48.4M); 21.6M comes back to collect');
+        expect(fill(modal).textContent).toBe('Avg 48.4M \u00b7 21.6M back');
         await setPrice(modal, '40,000,000');
         expect(fill(modal).textContent).toBe('None fill now');
     });
@@ -370,9 +370,19 @@ describe('New Buy Listing fill line', () => {
     });
 
     test("a form opened after the book arrived, with the module holding no copy, reads the game's last book", () => {
+        mocks.lastBooksAt = Date.now();
         mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/x', orderBooks: book() } };
-        expect(fill(openForm()).textContent).toContain('Fills now: 3 @ 48.4M, 2 @ 59.2M');
+        expect(fill(openForm()).title).toContain('3 @ 48.4M, 2 @ 59.2M');
         mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/other', orderBooks: book() } };
+        expect(fill(openForm())).toBeNull();
+        mocks.lastBooks = null;
+    });
+
+    test("the game's last book is not used once it is older than the Buy Now limit, or has no arrival time", () => {
+        mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/x', orderBooks: book() } };
+        mocks.lastBooksAt = Date.now() - 6 * 60 * 1000;
+        expect(fill(openForm())).toBeNull();
+        mocks.lastBooksAt = 0;
         expect(fill(openForm())).toBeNull();
         mocks.lastBooks = null;
     });
@@ -385,7 +395,7 @@ describe('New Buy Listing fill line', () => {
     test('an enhanced item walks the book of the form level', () => {
         deliverBook(book({ 5: { asks: [{ quantity: 1, price: 70000000 }], bids: [] } }));
         const modal = openForm({ enhancement: 5, quantity: '1', price: '70000000' });
-        expect(fill(modal).textContent).toBe('Fills now: 1 @ 70M - 70M (avg 70M)');
+        expect(fill(modal).textContent).toBe('Avg 70M');
     });
 
     test('a Sell Listing form gets nothing, and turning the feature off removes the line', () => {

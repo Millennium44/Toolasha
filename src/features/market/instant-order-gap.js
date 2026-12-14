@@ -160,26 +160,27 @@ function coinText(value) {
 }
 
 /**
- * The text of the New Buy Listing fill line.
+ * The New Buy Listing fill line: short text on screen, the breakdown in the hover.
  * @param {ReturnType<typeof walkAsks>} walk
  * @param {number} limit - The buy order's price
- * @returns {string} Empty when there is nothing to say
+ * @returns {{text: string, title: string}}
  */
 export function fillText(walk, limit) {
-    if (walk.filled <= 0) return 'None fill now';
+    if (walk.filled <= 0) return { text: 'None fill now', title: '' };
+    let text = `Avg ${coinText(walk.cost / walk.filled)}`;
+    if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
     const shown = walk.levels
         .slice(0, MAX_LEVELS_SHOWN)
         .map((l) => `${formatWithSeparator(l.quantity)} @ ${coinText(l.price)}`);
     const hidden = walk.levels.length - shown.length;
     if (hidden > 0) shown.push(`+${hidden} more price${hidden === 1 ? '' : 's'}`);
-    let text = `Fills now: ${shown.join(', ')} - ${coinText(walk.cost)} (avg ${coinText(walk.cost / walk.filled)})`;
-    if (walk.refund > 0) text += `; ${coinText(walk.refund)} comes back to collect`;
+    let title = `${shown.join(', ')}; total ${coinText(walk.cost)}`;
     if (walk.rest > 0) {
-        text += walk.askAbove
-            ? `. ${formatWithSeparator(walk.rest)} more wait as a buy order at ${coinText(limit)}`
-            : `. ${formatWithSeparator(walk.rest)} more are past the visible sell offers`;
+        title += walk.askAbove
+            ? `; ${formatWithSeparator(walk.rest)} more wait as a buy order at ${coinText(limit)}`
+            : `; ${formatWithSeparator(walk.rest)} more past the visible sell offers`;
     }
-    return text;
+    return { text, title };
 }
 
 /**
@@ -205,6 +206,9 @@ function modalPrice(modal) {
  * @returns {Object|null} That message's `marketItemOrderBooks`
  */
 function lastBookFor(itemHrid) {
+    const arrivedAt = dataManager.getLastOrderBooksAt?.();
+    // An unknown arrival time counts as too old
+    if (!(arrivedAt > 0) || Date.now() - arrivedAt > MAX_BOOK_AGE_MS) return null;
     const books = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
     return books && itemHrid && books.itemHrid === itemHrid ? books : null;
 }
@@ -386,7 +390,9 @@ class InstantOrderGap {
             if (anchor) anchor.insertAdjacentElement('afterend', el);
             else modal.appendChild(el);
         }
-        el.textContent = fillText(walkAsks(book.asks, limit, quantity), limit);
+        const { text, title } = fillText(walkAsks(book.asks, limit, quantity), limit);
+        el.textContent = text;
+        el.title = title;
     }
 
     disable() {
