@@ -10,6 +10,7 @@ import { sessionKey, archiveSession } from './combat-session-history.js';
 import { characterKey, readScoped, readScopedFrom, writeScoped } from '../../utils/character-key.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
+import { isLabyrinthFightActive } from '../combat/labyrinth-activity.js';
 import {
     reconcileSnapshot,
     wavesElapsed,
@@ -211,6 +212,12 @@ class CombatStatsDataCollector {
         /** The character the session's battles were fought as; the owner of the snapshot a close marks */
         this.sessionOwner = null;
         this.latestCombatData = null;
+        /**
+         * Whether `latestCombatData` came off a labyrinth room's `new_battle`. Every room states its own
+         * `combatStartTime`, so each one reads as a finished run when the next arrives; this keeps them
+         * out of the session archive. In memory only: a room restored from storage reads as false.
+         */
+        this.latestIsLabyrinth = false;
         this.currentBattleId = null;
         /** Which run the snapshot belongs to; a change means the last one ended */
         this.sessionKey = null;
@@ -330,6 +337,7 @@ class CombatStatsDataCollector {
     onCharacterSwitching() {
         this._resetTrackersInMemory();
         this.latestCombatData = null;
+        this.latestIsLabyrinth = false;
         this.currentBattleId = null;
         this.sessionKey = null;
         // The departing socket's close, whenever it lands, is no gap in the
@@ -1418,8 +1426,12 @@ class CombatStatsDataCollector {
             // Archived before the snapshot is replaced, so what goes into the
             // history is that session's final state.
             const key = sessionKey(combatData);
+            const labyrinthFight = isLabyrinthFightActive();
             if (this.sessionKey && key && key !== this.sessionKey) {
-                if (this.latestCombatData) archiveSession(this.latestCombatData);
+                // A labyrinth room is not a run: archived, every room of a floor took a slot of the
+                // capped list and pushed the zone runs out of it. The zone run before the labyrinth is
+                // still archived, by the first room's arrival.
+                if (this.latestCombatData && !this.latestIsLabyrinth) archiveSession(this.latestCombatData);
                 // An interruption belonged to the session that just ended
                 this.connectionInterrupted = false;
             }
@@ -1428,6 +1440,7 @@ class CombatStatsDataCollector {
 
             // Store in memory
             this.latestCombatData = combatData;
+            this.latestIsLabyrinth = labyrinthFight;
 
             // Store in IndexedDB — unless storage cannot be read, in which
             // case the stored run stays and memory carries this one
@@ -1557,6 +1570,7 @@ class CombatStatsDataCollector {
             // than off the wire, and can stop offering it once it stops being
             // true. Live data is never withheld.
             this.latestCombatData = { ...data, restored: true };
+            this.latestIsLabyrinth = false;
 
             // Without this, a run that finished while the tab was closed (or
             // between one page load and the next) is never archived: the first
@@ -1603,6 +1617,7 @@ class CombatStatsDataCollector {
 
         this.isInitialized = false;
         this.latestCombatData = null;
+        this.latestIsLabyrinth = false;
         this.currentBattleId = null;
         // Note: Don't reset consumableTracker here - it's persisted
     }

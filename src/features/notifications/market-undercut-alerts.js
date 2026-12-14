@@ -73,6 +73,12 @@ const ACTIVE_STATUS = '/market_listing_status/active';
 const MOOKET_CONCURRENCY = 4;
 
 /**
+ * How long a listing of yours that left the board is remembered. A market figure read before it left can show
+ * it as the best price; the overbid table reads such figures for up to an hour or so past the alert's window.
+ */
+const DEPARTED_KEEP_MS = 2 * 60 * 60 * 1000;
+
+/**
  * The band clamp `marketAPI.getPrice` puts the game's figures through, so a listing's raw price can be compared
  * with them.
  * @param {number} price - A raw listing price
@@ -86,8 +92,10 @@ function bandClamp(price, itemHrid, enhancementLevel) {
 
 class MarketUndercutAlerts {
     constructor() {
-        /** listingId → {armed, price}; price so an edit is seen as a fresh start */
+        /** listingId → {armed, price, generation, itemHrid, level, isSell}; price so an edit is a fresh start */
         this.listingStates = new Map();
+        /** `listingId@price` → {itemHrid, level, isSell, price, at}: your prices that left the board, and when */
+        this.departedListings = new Map();
         /** `itemHrid:level` → {ask, bid, timestamp}; the newest Mooket sighting held */
         this.mooketObservations = new Map();
         this.unregisterHandlers = [];
@@ -284,8 +292,22 @@ class MarketUndercutAlerts {
             }
         }
 
-        if (!candidates.length) return null;
-        return candidates.reduce((freshest, candidate) =>
+        // A figure read before one of your listings left the board, at that listing's price, is that listing
+        const level = enhancementLevel || 0;
+        const ownBeforeLeaving = (candidate) =>
+            [...this.departedListings.values()].some(
+                (gone) =>
+                    gone.itemHrid === itemHrid &&
+                    gone.level === level &&
+                    gone.isSell === isSell &&
+                    candidate.timestamp < gone.at &&
+                    (gone.price === candidate.price ||
+                        (candidate.clamped && bandClamp(gone.price, itemHrid, level) === candidate.price))
+            );
+        const usable = this.departedListings.size ? candidates.filter((c) => !ownBeforeLeaving(c)) : candidates;
+
+        if (!usable.length) return null;
+        return usable.reduce((freshest, candidate) =>
             candidate.timestamp > freshest.timestamp ? candidate : freshest
         );
     }
@@ -297,19 +319,36 @@ class MarketUndercutAlerts {
      */
     check() {
         const listings = dataManager.getMarketListings().filter((listing) => listing?.status === ACTIVE_STATUS);
-        const seen = new Set();
-
+        const current = new Map();
         for (const listing of listings) {
             if (listing.id === undefined || listing.id === null) continue;
-            seen.add(listing.id);
-            this.evaluateListing(listing, listings);
+            current.set(listing.id, listing);
         }
 
-        // A listing that left the board — filled, cancelled, expired — takes
-        // its state with it; the id will never be seen again
-        for (const id of this.listingStates.keys()) {
-            if (!seen.has(id)) this.listingStates.delete(id);
+        // Before anything is judged: a listing that left the board (filled, cancelled, expired) takes its state
+        // with it, since the id will never be seen again, and a repriced one leaves its old price behind. Either
+        // price is kept a while, because a market figure read before the change can still show it, and that is
+        // your own order, not a rival's
+        const now = Date.now();
+        for (const [id, state] of this.listingStates) {
+            const still = current.get(id);
+            if (still && still.price === state.price) continue;
+            if (!still) this.listingStates.delete(id);
+            if (state.itemHrid && Number.isFinite(state.price)) {
+                this.departedListings.set(`${id}@${state.price}`, {
+                    itemHrid: state.itemHrid,
+                    level: state.level,
+                    isSell: state.isSell,
+                    price: state.price,
+                    at: now,
+                });
+            }
         }
+        for (const [key, gone] of this.departedListings) {
+            if (now - gone.at > DEPARTED_KEEP_MS) this.departedListings.delete(key);
+        }
+
+        for (const listing of current.values()) this.evaluateListing(listing, listings);
     }
 
     /**
@@ -330,7 +369,14 @@ class MarketUndercutAlerts {
             // unchanged listing id to eat the very notification `armed` was
             // just reset to allow.
             const generation = (state?.generation || 0) + 1;
-            state = { armed: true, price: listing.price, generation };
+            state = {
+                armed: true,
+                price: listing.price,
+                generation,
+                itemHrid: listing.itemHrid,
+                level: listing.enhancementLevel || 0,
+                isSell: listing.isSell === true,
+            };
             this.listingStates.set(listing.id, state);
         }
 
@@ -444,6 +490,7 @@ class MarketUndercutAlerts {
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
         this.listingStates.clear();
+        this.departedListings.clear();
         this.mooketObservations.clear();
         this.timers.clearAll();
         this.mooketRefreshInFlight = false;

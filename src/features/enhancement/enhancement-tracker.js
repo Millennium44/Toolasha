@@ -39,6 +39,20 @@ import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 
 /**
+ * When a session last moved: its end, last attempt, last scored update or start.
+ * @param {Object} session
+ * @returns {number} Epoch ms
+ */
+function sessionActivity(session) {
+    return Math.max(
+        session?.endTime || 0,
+        session?.lastAttempt?.timestamp || 0,
+        session?.lastUpdateTime || 0,
+        session?.startTime || 0
+    );
+}
+
+/**
  * EnhancementTracker class manages enhancement tracking sessions
  */
 class EnhancementTracker {
@@ -147,13 +161,16 @@ class EnhancementTracker {
      * @returns {string|null} Session ID if found, null otherwise
      */
     findExtendableSession(itemHrid, currentLevel, action = null) {
+        // The most recently active match, not the first one stored: the map keeps the oldest
+        // sessions first, so an item climbed to the same level weeks ago took the new run
+        // instead of the session it actually continues
+        let found = null;
         for (const [sessionId, session] of Object.entries(this.sessions)) {
-            if (canExtendSession(session, itemHrid, currentLevel, action)) {
-                return sessionId;
-            }
+            if (!canExtendSession(session, itemHrid, currentLevel, action)) continue;
+            if (!found || sessionActivity(session) > sessionActivity(found.session)) found = { sessionId, session };
         }
 
-        return null;
+        return found ? found.sessionId : null;
     }
 
     /**
@@ -198,11 +215,9 @@ class EnhancementTracker {
      * @returns {Object|null}
      */
     getMostRecentSession() {
-        const activity = (s) =>
-            Math.max(s?.endTime || 0, s?.lastAttempt?.timestamp || 0, s?.lastUpdateTime || 0, s?.startTime || 0);
         let latest = null;
         for (const session of Object.values(this.sessions)) {
-            if (session && (!latest || activity(session) > activity(latest))) latest = session;
+            if (session && (!latest || sessionActivity(session) > sessionActivity(latest))) latest = session;
         }
         return latest;
     }
