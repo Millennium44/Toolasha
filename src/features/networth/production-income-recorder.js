@@ -96,6 +96,9 @@ const rowChunkId = (row) => timeChunkId(dayStart(row?.d), 'month');
  * @property {Object<string, number>} [offlineSessions] - Each Welcome Back session's net income, keyed
  *   by the offline window it covered, so two copies of a day union exactly
  * @property {number} [offlineBase] - Offline income recorded before sessions were kept apart
+ * @property {Object<string, boolean>} [offlinePartial] - Ids of `offlineSessions` whose figure left an
+ *   unpriced item out (`isPartial` from the offline economics). Absent means every session was whole, which
+ *   is how an older record reads; an older build ignores it and copies it along with the row
  * @property {number} [unpricedActions] - Actions left out because an input or
  *   output had no market price; the day's production figure is short by these
  */
@@ -116,6 +119,15 @@ function sessionsOf(row) {
 }
 
 /**
+ * @param {ProductionDay} row - A day row
+ * @returns {Object<string, boolean>} The flagged session ids, empty when none
+ */
+export function partialSessionsOf(row) {
+    const flags = row?.offlinePartial;
+    return flags && typeof flags === 'object' ? flags : {};
+}
+
+/**
  * A row's offline income split into its base and kept-apart sessions. A row with
  * no sessions is all base.
  * @param {ProductionDay} row - A day row
@@ -133,27 +145,31 @@ function offlineParts(row) {
  * The offline income of two copies of one day.
  * @param {ProductionDay} a - One copy
  * @param {ProductionDay} b - The other
- * @returns {{profit: number, base: number, sessions: Object<string, number>|null}} The merged income;
- *   `sessions` is null when neither copy keeps sessions apart
+ * @returns {{profit: number, base: number, sessions: Object<string, number>|null,
+ *   partial: Object<string, boolean>}} The merged income; `sessions` is null when neither copy keeps sessions
+ *   apart; `partial` is the union of both copies' flags (a session short on one copy is short)
  */
 function mergeOffline(a, b) {
     const pa = offlineParts(a);
     const pb = offlineParts(b);
+    const partial = { ...partialSessionsOf(b), ...partialSessionsOf(a) };
     const base = Math.abs(pb.base) > Math.abs(pa.base) ? pb.base : pa.base;
-    if (!pa.sessions && !pb.sessions) return { profit: base, base, sessions: null };
+    if (!pa.sessions && !pb.sessions) return { profit: base, base, sessions: null, partial };
     const sessions = { ...(pb.sessions || {}), ...(pa.sessions || {}) };
     let profit = base;
     for (const value of Object.values(sessions)) profit += num(value);
-    return { profit, base, sessions };
+    return { profit, base, sessions, partial };
 }
 
 /**
  * @param {ProductionDay} row - A day row
- * @param {{profit: number, sessions: Object<string, number>|null}} merged - Merged offline income
+ * @param {{profit: number, sessions: Object<string, number>|null, partial: Object<string, boolean>}} merged - Merged offline income
  * @returns {boolean} Whether the row already is that offline income, so it can be returned as is
  */
 function sameOffline(row, merged) {
     const sessions = sessionsOf(row);
+    const flags = Object.keys(partialSessionsOf(row));
+    if (flags.length !== Object.keys(merged.partial).length || !flags.every((k) => k in merged.partial)) return false;
     if (!merged.sessions) return !sessions && num(row.offlineProfit) === merged.profit;
     if (!sessions || num(row.offlineProfit) !== merged.profit) return false;
     const keys = Object.keys(merged.sessions);
@@ -213,6 +229,8 @@ export function mergeProductionDays(a, b) {
     };
     delete out.offlineSessions;
     delete out.offlineBase;
+    delete out.offlinePartial;
+    if (Object.keys(offline.partial).length > 0) out.offlinePartial = offline.partial;
     if (offline.sessions) {
         out.offlineSessions = offline.sessions;
         out.offlineBase = offline.base;
@@ -700,6 +718,9 @@ class ProductionIncomeRecorder {
                 }
                 if (id in row.offlineSessions) return;
                 row.offlineSessions[id] = economics.profit;
+                // Flagged beside the figure, never in it: an unpriced item counted as 0, so the profit is a
+                // best reading and the panel says so
+                if (economics.isPartial) row.offlinePartial = { ...partialSessionsOf(row), [id]: true };
                 row.offlineProfit = num(row.offlineBase) + sumOf(row.offlineSessions);
                 this._save();
             };

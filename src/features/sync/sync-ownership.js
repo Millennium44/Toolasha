@@ -197,6 +197,8 @@ export const OWNED_KEY_PREFIXES = [
     'settings_changedAt_',
     'known_character_ids',
     'accountCharacterNames',
+    // id → {mode, at}: each character's game mode, which the Account panel splits its totals by
+    'accountCharacterModes',
     'adoptionTargetCharacterId',
     'toolasha_settingsFingerprint_',
     'toolasha_collapsedGroups',

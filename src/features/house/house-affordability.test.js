@@ -109,6 +109,7 @@ vi.mock('../../core/storage.js', () => ({
 
 const {
     housesPanel,
+    cheapestPricedRoom,
     nextLevelCost,
     affordableUpgrades,
     roomUpgrades,
@@ -224,6 +225,43 @@ describe('a room whose next level has a material with no price', () => {
             affordable: true,
         });
         expect(affordableUpgrades(rooms, 5000)).toMatchObject({ affordable: 2, total: 2 });
+    });
+});
+
+describe('the cheapest room needs a fully priced cost', () => {
+    const rooms = { '/house_rooms/dojo': { level: 3 }, '/house_rooms/gym': { level: 2 } };
+    const withMaterials = (dojo, gym) => {
+        roomDetails['/house_rooms/dojo'].upgradeCostsMap = { 4: dojo };
+        roomDetails['/house_rooms/gym'].upgradeCostsMap = { 3: gym };
+    };
+
+    afterEach(() => {
+        delete roomDetails['/house_rooms/dojo'].upgradeCostsMap;
+        delete roomDetails['/house_rooms/gym'].upgradeCostsMap;
+        game.noPrice.clear();
+    });
+
+    test('a room with an unpriced material is skipped for the next cheapest', () => {
+        withMaterials([{ itemHrid: '/items/mystery', count: 2 }], [{ itemHrid: '/items/cheese', count: 2 }]);
+        game.noPrice.add('/items/mystery');
+        // The dojo is the cheaper by its figure, but that figure leaves the mystery item out
+        expect(affordableUpgrades(rooms, 0).cheapest).toEqual({ name: 'Gym', cost: 1000 });
+        expect(cheapestPricedRoom(roomUpgrades(rooms, 0))).toMatchObject({ name: 'Gym' });
+        // Still counted as an upgrade
+        expect(affordableUpgrades(rooms, 0).total).toBe(2);
+    });
+
+    test('coins are not a material to price', () => {
+        withMaterials([{ itemHrid: '/items/coin', count: 100 }], [{ itemHrid: '/items/cheese', count: 2 }]);
+        game.noPrice.add('/items/coin');
+        expect(affordableUpgrades(rooms, 0).cheapest).toEqual({ name: 'Dojo', cost: 100 });
+    });
+
+    test('when every room has an unpriced material nothing is named', () => {
+        withMaterials([{ itemHrid: '/items/mystery', count: 2 }], [{ itemHrid: '/items/mystery', count: 1 }]);
+        game.noPrice.add('/items/mystery');
+        expect(affordableUpgrades(rooms, 0).cheapest).toBeNull();
+        expect(cheapestPricedRoom(roomUpgrades(rooms, 0))).toBeNull();
     });
 });
 

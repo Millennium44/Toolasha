@@ -4638,7 +4638,8 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help:
-                    'One panel for the whole account: combined net worth with each character’s share, plus per-character ' +
+                    'One panel for the whole account: net worth totaled per game mode (Standard and Iron Cow kept apart) ' +
+                    'with each character’s share, plus per-character ' +
                     'status (current action, time left, whether anything is idle). A character shows up once it has been ' +
                     'played with Toollennium running.',
             },
@@ -5510,7 +5511,7 @@ export const settingsGroups = {
                 label: 'Notify when another character has run out of queue',
                 type: 'checkbox',
                 default: false,
-                help: "Projected, not observed: each other character's queue is captured when you switch away from it, and this fires when that much time has passed. Characters with an unbounded action are skipped, and queues changed from elsewhere are invisible. Announced again only after you next switch away.",
+                help: "Projected, not observed: each other character's queue is captured when you switch away, and this fires when that much time has passed, or at its offline limit if sooner (needs automatic sync of everything). Unbounded actions are skipped; changes elsewhere are unseen. Repeats after your next switch.",
             },
             notifications_labyrinthRunFinished: {
                 id: 'notifications_labyrinthRunFinished',

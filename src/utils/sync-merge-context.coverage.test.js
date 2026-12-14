@@ -228,6 +228,12 @@ const FIXTURES = {
         listing(190000000 + n, t)
     ),
 
+    'Account character modes': {
+        store: 'settings',
+        key: 'accountCharacterModes',
+        a: { [CHAR]: { mode: 'standard', at: EARLIER }, other: { mode: 'ironcow', at: EARLIER } },
+        b: { [CHAR]: { mode: 'standard', at: LATER } },
+    },
     'Character activity': {
         store: 'characterActivityStatus',
         key: `character_${CHAR}`,

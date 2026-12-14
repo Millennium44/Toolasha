@@ -207,7 +207,8 @@ describe('the Houses panel header counts the rooms the tile counts', () => {
 
         // Every room switched off: nothing is counted, so the header names no cheapest
         trackBox('Library').click();
-        await title('Houses — 0 affordable · cheapest Dojo 1000');
+        // The Dojo's cost has an unpriced material here, so it is never named the cheapest
+        await title('Houses — 0 affordable');
         trackBox('Dojo').click();
         await title('Houses');
 
@@ -215,6 +216,18 @@ describe('the Houses panel header counts the rooms the tile counts', () => {
         trackBox('Gym').click();
         await title('Houses — 1 affordable · cheapest Gym 500');
         expect(trackBox('Gym').checked).toBe(true);
+    });
+
+    test('a room whose cost has an unpriced material is never named the cheapest', async () => {
+        // The Dojo (300) is cheaper than the Gym (500) by its figure, but its goo has no price
+        game.buildCost['/house_rooms/dojo'] = 300;
+        detailText([{ itemHrid: '/items/coin', count: 800 }]);
+        expect(housesPanel.titleEl.textContent).toBe('Houses — 2 affordable · cheapest Gym 500');
+        // With the only fully priced rooms switched off, no room is named
+        trackBox('Gym').click();
+        await title('Houses — 1 affordable · cheapest Library 700');
+        trackBox('Library').click();
+        await title('Houses — 0 affordable');
     });
 
     test('the detail pane opens on the cheapest counted room, not a cheaper one switched off', async () => {

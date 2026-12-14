@@ -130,6 +130,9 @@ vi.mock('../queue-monitor/queue-snapshot.js', () => ({
     },
 }));
 
+// The cap is trusted (queue snapshots sync) unless a test says otherwise
+vi.mock('../queue-monitor/queue-cap-trust.js', () => ({ offlineCapTrusted: () => game.capTrusted !== false }));
+
 vi.mock('../tasks/task-reroll-options.js', () => ({ readFreeRerollOffer: () => game.rerolls }));
 
 vi.mock('../notifications/combat-consumable-alerts.js', () => ({ soonestCombatConsumable: () => game.consumable }));
@@ -297,6 +300,21 @@ describe('collectFacts', () => {
         game.ownSnapshot = { timestamp: 1_000, totalQueueSeconds: 60, hasInfiniteAction: false };
         game.queue = { queued: 0, seconds: 0 };
         expect(collectFacts(100_000).queue.emptySince).toBe(61_000);
+    });
+
+    test('a queue longer than the offline hour cap is dated at the cap, the end the idle alert used', () => {
+        game.ownSnapshot = {
+            timestamp: 1_000,
+            totalQueueSeconds: 30 * 3600,
+            hasInfiniteAction: false,
+            actions: [{ estimatedSeconds: 30 * 3600 }],
+            offlineHourCap: 20,
+        };
+        game.queue = { queued: 0, seconds: 0 };
+        expect(collectFacts(25 * 3_600_000).queue.emptySince).toBe(1_000 + 20 * 3_600_000);
+        // Without the field: today's uncapped end, not yet reached
+        delete game.ownSnapshot.offlineHourCap;
+        expect(collectFacts(25 * 3_600_000).queue.emptySince).toBeNull();
     });
 
     test('a snapshot with untimed counted work cannot say when the queue emptied', () => {

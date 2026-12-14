@@ -77,6 +77,8 @@ import { buildBriefingLines } from './briefing-lines.js';
 import { computeAwayDiff, markAwayDiffSeen } from './away-diff.js';
 import { queueTimeLeft } from '../queue-monitor/queue-time-row.js';
 import queueSnapshot from '../queue-monitor/queue-snapshot.js';
+import { projectedQueueEnd } from '../queue-monitor/queue-projection.js';
+import { offlineCapTrusted } from '../queue-monitor/queue-cap-trust.js';
 import { forecastTaskSlots, countActiveTasks } from '../tasks/task-slot-forecast.js';
 import { readFreeRerollOffer } from '../tasks/task-reroll-options.js';
 import { soonestCombatConsumable } from '../notifications/combat-consumable-alerts.js';
@@ -369,10 +371,13 @@ function queueEmptySince(characterId, now) {
     if (!characterId) return null;
     const snapshot = queueSnapshot.getSnapshot?.(characterId);
     if (!queueSnapshotUsable) return null;
-    if (!snapshot || snapshot.hasInfiniteAction || snapshot.hasUnknownAction || !snapshot.timestamp) return null;
-
-    const emptiedAt = snapshot.timestamp + (Number(snapshot.totalQueueSeconds) || 0) * 1000;
-    return emptiedAt <= now ? emptiedAt : null;
+    // The shared end (offline hour cap included), so the briefing dates the spell the idle alert announced
+    const emptiedAt = projectedQueueEnd(
+        snapshot,
+        queueSnapshot.getSeenAt?.(characterId) || 0,
+        offlineCapTrusted()
+    )?.end;
+    return Number.isFinite(emptiedAt) && emptiedAt <= now ? emptiedAt : null;
 }
 
 /**
@@ -556,7 +561,13 @@ export function collectFacts(now = Date.now()) {
             labyrinthFact(forecastLabyrinthEntries({ characterInfo, now }))
         ),
         idle: attempt('the other characters', () =>
-            newlyIdleCharacters(queueSnapshot.getOtherCharacterSnapshots?.() || [], now, new Map())
+            newlyIdleCharacters(
+                queueSnapshot.getOtherCharacterSnapshots?.() || [],
+                now,
+                new Map(),
+                (id) => queueSnapshot.getSeenAt?.(id) || 0,
+                offlineCapTrusted()
+            )
         ),
         notices: attempt('the notice log', () => unreadNoticeCount()) || 0,
     };
