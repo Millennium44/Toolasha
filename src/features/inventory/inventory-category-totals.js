@@ -124,7 +124,10 @@ class InventoryCategoryTotals {
         // schedules the totals off the freshly written attributes.
         this.itemsUpdatedHandler = () => {
             clearTimeout(this.itemsUpdatedDebounceTimer);
-            this.itemsUpdatedDebounceTimer = setTimeout(() => this.repriceAndSchedule(), ITEMS_UPDATED_DEBOUNCE_MS);
+            this.itemsUpdatedDebounceTimer = setTimeout(
+                () => this.repriceAndSchedule({ itemsOnly: true }),
+                ITEMS_UPDATED_DEBOUNCE_MS
+            );
         };
         dataManager.on('items_updated', this.itemsUpdatedHandler);
 
@@ -172,8 +175,11 @@ class InventoryCategoryTotals {
     /**
      * Re-price every tile, then total. The render writes the values the totals sum.
      */
-    repriceAndSchedule() {
-        inventoryBadgeManager.invalidateCache();
+    repriceAndSchedule({ itemsOnly = false } = {}) {
+        // An items_updated needs the lookup only: a tile whose stack changed is repriced and redrawn by
+        // the pass itself. Every other caller (a market move, a tab switch) drops the processed tracking too
+        if (itemsOnly) inventoryBadgeManager.invalidateInventoryLookup();
+        else inventoryBadgeManager.invalidateCache();
         Promise.resolve(inventoryBadgeManager.renderAllBadges?.()).catch((error) =>
             console.error('[Inventory Category Totals] Re-pricing after an inventory change failed:', error)
         );

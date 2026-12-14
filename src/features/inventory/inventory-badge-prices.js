@@ -107,7 +107,7 @@ class InventoryBadgePrices {
             clearTimeout(this.itemsUpdatedDebounceTimer);
             this.itemsUpdatedDebounceTimer = setTimeout(() => {
                 if (this.currentInventoryElem) {
-                    inventoryBadgeManager.invalidateCache();
+                    inventoryBadgeManager.invalidateInventoryLookup();
                     this.updateBadges();
                 }
             }, this.DEBOUNCE_DELAY);

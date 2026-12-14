@@ -144,6 +144,7 @@ vi.mock('./inventory-badge-manager.js', () => ({
             badges.provider = null;
         },
         invalidateCache: () => {},
+        invalidateInventoryLookup: () => {},
     },
 }));
 

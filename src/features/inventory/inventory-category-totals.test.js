@@ -42,6 +42,7 @@ const badgeManagerMock = vi.hoisted(() => ({
     unregisterProvider: vi.fn(),
     clearProcessedTracking: vi.fn(),
     invalidateCache: vi.fn(),
+    invalidateInventoryLookup: vi.fn(),
     // The real one writes `dataset.askValue` on every item container from live
     // prices and inventory counts, then calls each registered provider. Nothing
     // else in the app writes those attributes, which is the whole point of the
@@ -139,7 +140,7 @@ describe('freshness against items_updated', () => {
         // Debounced, same 300ms window inventorySort/inventoryBadgePrices use
         vi.advanceTimersByTime(300);
 
-        expect(badgeManagerMock.invalidateCache).toHaveBeenCalledTimes(1);
+        expect(badgeManagerMock.invalidateInventoryLookup).toHaveBeenCalledTimes(1);
     });
 
     test('rapid repeated updates only invalidate once, after the debounce settles', () => {
@@ -152,7 +153,7 @@ describe('freshness against items_updated', () => {
         dm.emit('items_updated', {});
         vi.advanceTimersByTime(300);
 
-        expect(badgeManagerMock.invalidateCache).toHaveBeenCalledTimes(1);
+        expect(badgeManagerMock.invalidateInventoryLookup).toHaveBeenCalledTimes(1);
     });
 
     test('the label actually moves: the change is re-priced, not just re-added', async () => {
