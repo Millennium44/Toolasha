@@ -754,6 +754,33 @@ describe('guild scoping', () => {
             'tib',
         ]);
     });
+
+    test('a guild that arrives while a switch read is out keeps the old roster out of its record', async () => {
+        let release;
+        game.holds[guildLoadoutsStorageKey('char-2')] = new Promise((resolve) => (release = resolve));
+        game.store[guildLoadoutsStorageKey('char-2')] = {
+            players: { exguild: { name: 'ExGuild', rows: [], at: 1 } },
+            updatedAt: 1,
+        };
+        game.characterId = 'char-2';
+        game.wsHandlers.new_battle({
+            players: [{ character: { name: 'Tib' }, combatDetails: { maxHitpoints: 100, combatStats: {} } }],
+        });
+        // The guild key's read finishes first; the guild's prune then waits on the held character key too
+        const guildSet = guildLoadoutCapture.setGuildName('NowGuild');
+        await vi.advanceTimersByTimeAsync(0);
+        release();
+        await guildSet;
+        await vi.advanceTimersByTimeAsync(2000);
+        delete game.holds[guildLoadoutsStorageKey('char-2')];
+
+        const names = guildLoadoutCapture.seen().map((entry) => entry.name);
+        expect(names).toContain('Tib');
+        expect(names).not.toContain('ExGuild');
+        expect(Object.keys(game.store[guildLoadoutsStorageKey('char-2', 'NowGuild')]?.players || {})).not.toContain(
+            'exguild'
+        );
+    });
 });
 
 describe('monsters are never loadouts', () => {

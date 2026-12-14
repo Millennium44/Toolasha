@@ -567,8 +567,14 @@ class GuildLoadoutCapture {
             const record = await loadLoadouts(characterId);
             // Another switch may have happened while the read was in flight
             if (characterId !== this.characterId) return;
-            // Teammates of the same frame were noted while the read was out; they are in `this.record`
-            this.record = foldLoadout(mergeLoadoutRecords(record, this.record), loadout);
+            // A guild arrived while the read was out: `this.record` is now the guild record, and the
+            // character-only one (which may hold a former guild's roster) must not be merged into it
+            if (this.guildName !== null) {
+                this.record = foldLoadout(this.record, loadout);
+            } else {
+                // Teammates of the same frame were noted while the read was out; they are in `this.record`
+                this.record = foldLoadout(mergeLoadoutRecords(record, this.record), loadout);
+            }
             this._emitCaptured(loadout);
             this._queueSave();
         } catch (error) {
