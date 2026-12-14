@@ -241,6 +241,32 @@ describe('what holds it back', () => {
         expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 
+    test('a focused text box outside Toolasha holding unsent text delays it until it is sent or cleared', async () => {
+        const chat = document.createElement('input');
+        chat.type = 'text';
+        document.body.appendChild(chat);
+        chat.focus();
+        chat.value = 'selling 200 milk, pm me';
+        prompt();
+        await advance(40 * SEC);
+        expect(reloadSpy).not.toHaveBeenCalled();
+        expect(toastText()).toContain('text box');
+        chat.value = '';
+        await advance(RECHECK_MS + SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a focused number box outside Toolasha does not hold it off', async () => {
+        const quantity = document.createElement('input');
+        quantity.type = 'number';
+        document.body.appendChild(quantity);
+        quantity.focus();
+        quantity.value = '1';
+        prompt();
+        await advance(31 * SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
     test('a sync push or pull in flight delays it until the sync ends', async () => {
         prompt();
         state.syncBusy = true;

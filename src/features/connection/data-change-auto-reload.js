@@ -11,8 +11,9 @@
  * Safety rules:
  * - A visible countdown with Reload now and Cancel; the notice is checked again right before reloading.
  * - Any pointer, key, touch or wheel input after the prompt turns the automatic reload into an offer.
- * - A Combat Sim or Lab Sim run in progress, or a focused text box inside a Toolasha window, delays the
- *   reload; it is checked again every {@link RECHECK_MS}.
+ * - A Combat Sim or Lab Sim run in progress, a focused text box inside a Toolasha window, or a focused text
+ *   box anywhere holding unsent text (a chat message), delays the reload; it is checked again every
+ *   {@link RECHECK_MS}.
  * - Pending saves are written first; a write that does not finish turns the reload into an offer.
  * - Loop guard: {@link MAX_AUTO_RELOADS} automatic reloads within {@link GUARD_WINDOW_MS} (kept in
  *   `sessionStorage`, which survives the reload) stop it, and it says so. A record that cannot be read or
@@ -89,6 +90,30 @@ export function isToolashaInputFocused() {
         const editable = tag === 'input' || tag === 'textarea' || tag === 'select' || active.isContentEditable === true;
         if (!editable) return false;
         return Boolean(active.closest?.('[data-toolasha-surface], [class*="toolasha"], [id*="toolasha"]'));
+    } catch {
+        return false;
+    }
+}
+
+/** Input types whose value is words a player typed (chat, a note), not a number or a choice */
+const TEXT_INPUT_TYPES = new Set(['', 'text', 'search']);
+
+/**
+ * Whether a focused text box anywhere on the page holds unsent text, such as a chat message typed before the
+ * prompt appeared. A reload would throw it away. An empty one does not count: the game can keep its chat box
+ * focused for as long as the tab is open, and that must not hold the reload off for ever.
+ * @returns {boolean} True when one does
+ */
+export function isDraftFocused() {
+    try {
+        const active = document.activeElement;
+        if (!active || active === document.body) return false;
+        if (active.isContentEditable === true) return String(active.textContent || '').trim() !== '';
+        const tag = String(active.tagName || '').toLowerCase();
+        const isText =
+            tag === 'textarea' ||
+            (tag === 'input' && TEXT_INPUT_TYPES.has(String(active.getAttribute?.('type') || '').toLowerCase()));
+        return isText && String(active.value || '').trim() !== '';
     } catch {
         return false;
     }
@@ -234,7 +259,7 @@ class DataChangeAutoReload {
      */
     _blockedBy() {
         if (isSimRunning()) return 'sim';
-        if (isToolashaInputFocused()) return 'input';
+        if (isToolashaInputFocused() || isDraftFocused()) return 'input';
         if (storage.isRestoreInProgress?.()) return 'restore';
         if (syncManager.isOperationInFlight?.()) return 'sync';
         return null;
