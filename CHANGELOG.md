@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Saved changes kept when the database drops
+
+A change waiting to be saved is no longer lost when the browser's database fails a write, drops its connection during several tab hides or character switches, or two saves of one record meet.
+
 ### Audit round 52: enhancing and production profit
 
 - Craft & Enhance re-ranks when the base-item crafting cost setting changes.
