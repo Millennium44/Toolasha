@@ -932,12 +932,17 @@ export function createPersistedRecord({
              */
             const writeDeparting = async () => {
                 queuedSaves.delete(meta);
-                if (meta.snapshot === undefined || (prepare && !mergeAfterReset)) return false;
-                const fold = mergeAfterReset || merge;
+                const box = meta.snapshot;
+                if (box === undefined || (prepare && !mergeAfterReset)) return false;
                 handOff();
-                return await storage.set(meta.key, meta.snapshot, store, immediate, {
-                    fold: (stored, held) => (stored === undefined ? held : fold(stored, held)),
-                });
+                // Every save of the departing generation shares one copy per key, written once
+                if (!box.landing) {
+                    const fold = mergeAfterReset || merge;
+                    box.landing = storage.set(box.key, box.value, store, immediate, {
+                        fold: (stored, held) => (stored === undefined ? held : fold(stored, held)),
+                    });
+                }
+                return await box.landing;
             };
             const promise = saveChain.then(run, run);
             if (!overwrite) {
@@ -1001,10 +1006,15 @@ export function createPersistedRecord({
             }
             // A plain save asked for and not yet handed to storage keeps the departing record, as it stands now,
             // for its own key (`writeDeparting`): the switch must neither drop it nor file it under the arriving key
+            /** key -> the one copy of the departing record every queued save for that key writes */
+            const boxes = new Map();
             for (const meta of queuedSaves) {
                 if (meta.askedIn !== generation || meta.snapshot !== undefined) continue;
-                const copy = snapshotOf(memory);
-                meta.snapshot = copy ? copy.value : memory;
+                if (!boxes.has(meta.key)) {
+                    const copy = snapshotOf(memory);
+                    boxes.set(meta.key, { key: meta.key, value: copy ? copy.value : memory, landing: null });
+                }
+                meta.snapshot = boxes.get(meta.key);
             }
             memory = empty();
             memoryVersion += 1;
