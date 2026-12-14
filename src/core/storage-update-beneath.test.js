@@ -14,22 +14,25 @@ const { default: storage } = await import('./storage.js');
 
 /**
  * A fake IDBDatabase whose readwrite transactions run one at a time, in the order they were opened, as
- * IndexedDB runs them on one store. `failNext` makes the next transaction to run abort after its requests.
+ * IndexedDB runs them on one store. `failNext` makes the next transactions to run abort after their requests.
  * @param {Record<string, *>} seed - Initial `settings` contents
- * @returns {{db: object, disk: Map<string, *>, failNext: (count?: number) => void}}
+ * @returns {{db: object, disk: Map<string, *>, failNext: Function, failRun: Function}}
  */
 function createSerialDb(seed = {}) {
     const disk = new Map(Object.entries(seed));
     const queue = [];
     let running = false;
     let failures = 0;
+    let runs = 0;
+    const failRuns = new Set();
 
     const runNext = () => {
         if (running || queue.length === 0) return;
         running = true;
         const txn = queue.shift();
-        const abort = failures > 0;
-        if (abort) failures -= 1;
+        const abort = failures > 0 || failRuns.has(runs);
+        if (failures > 0) failures -= 1;
+        runs += 1;
         const staged = new Map(disk);
         queueMicrotask(() => {
             // Requests may queue more requests from their handlers (a read, then its put)
@@ -74,7 +77,13 @@ function createSerialDb(seed = {}) {
             return txn;
         },
     };
-    return { db, disk, failNext: (count = 1) => (failures += count) };
+    return {
+        db,
+        disk,
+        failNext: (count = 1) => (failures += count),
+        // Abort only the transaction `ahead` places after the next one to run (0 = the next)
+        failRun: (ahead) => failRuns.add(runs + ahead),
+    };
 }
 
 /** Let every queued microtask and zero-delay timer run. */
@@ -176,6 +185,32 @@ describe('Storage.update over a queued write a flush has already landed', () => 
         await settle();
 
         expect(disk.get('count')).toBe(60);
+    });
+
+    test('an update that aborts after the flush landed the entry does not tell its writer it rolled back', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { db, disk, failRun } = createSerialDb({ count: 1 });
+        storage.db = db;
+        const onLanded = vi.fn();
+        const onRolledBack = vi.fn();
+
+        storage.set('count', 5, 'settings', false, {
+            fold: (stored, value) => (stored || 0) + value,
+            onLanded,
+            onRolledBack,
+        });
+        // The flush's transaction runs first and commits; the update's is the next one, and aborts
+        failRun(1);
+        const flushing = storage.flushAll();
+        const updating = storage.update('count', (current) => current * 10, 'settings');
+        await flushing;
+        await expect(updating).resolves.toBeNull();
+        await settle();
+
+        expect(disk.get('count')).toBe(6);
+        expect(onLanded).toHaveBeenCalledTimes(1);
+        expect(onRolledBack).not.toHaveBeenCalled();
+        expect(storage.pendingWrites.size).toBe(0);
     });
 });
 

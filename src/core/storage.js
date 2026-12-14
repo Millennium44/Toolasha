@@ -2181,7 +2181,9 @@ class Storage {
                 };
                 transaction.onabort = () => {
                     console.error(`[Storage] Update transaction aborted for key ${key}:`, transaction.error);
-                    tellWriter((carried || queued)?.listeners, 'onRolledBack', key);
+                    // Not a queued write a flush already landed: its writer was told so, and this never carried it
+                    const rolledBack = carried || (queued && !queued.commit.landed ? queued : null);
+                    tellWriter(rolledBack?.listeners, 'onRolledBack', key);
                     tellWriter(listeners, 'onRolledBack', key);
                     settle(null, transaction.error);
                 };
