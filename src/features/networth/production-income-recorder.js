@@ -47,7 +47,9 @@ import { calculateOfflineEconomics } from '../../utils/offline-economics-calcula
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { parseItemHash } from '../../utils/item-hash.js';
-import { getDrinkConcentration, parseArtisanBonus, parseGourmetBonus } from '../../utils/tea-parser.js';
+import { getDrinkConcentration, parseGourmetBonus } from '../../utils/tea-parser.js';
+import { artisanBonusFor } from '../../utils/artisan-bonus.js';
+import { drinkEffectConcentration, drinkOutcomes, mixOutcomes } from '../../utils/talisman-bonuses.js';
 import { parseEquipmentTalismanBuff } from '../../utils/equipment-parser.js';
 import { PRODUCTION_TYPES } from '../../utils/profit-constants.js';
 import { localDayId, dayStart } from './gold-sources.js';
@@ -288,7 +290,11 @@ function wornContext(actionType) {
 
 /**
  * Artisan and Gourmet as they stand for an action type, from the drinks and gear
- * the character is actually wearing as the action completes.
+ * the character is actually wearing as the action completes. Invigoration (a
+ * talisman chance to double the drinks' effects on cooking and brewing) is
+ * weighted in as its two outcomes, as the forecasts do; both figures are expected
+ * values over the batch and linear in each, so the weighted mix is exact. The
+ * flat personal and talisman Gourmet buffs are not drink effects and stay outside it.
  * @param {string} actionType - e.g. `/action_types/cooking`
  * @returns {{artisan: number, gourmet: number}} Both as decimals
  */
@@ -296,10 +302,21 @@ function recipeBuffs(actionType) {
     try {
         const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap || {};
         const { equipment, drinks } = wornContext(actionType);
+        const artisan = artisanBonusFor({ equipment, drinks, itemDetailMap, actionType }) || 0;
         const concentration = getDrinkConcentration(equipment, itemDetailMap);
-        const artisan = parseArtisanBonus(drinks, itemDetailMap, concentration) || 0;
+        const drinkGourmet = mixOutcomes(
+            drinkOutcomes(equipment, actionType).map(({ outcome, weight }) => ({
+                weight,
+                value:
+                    parseGourmetBonus(
+                        drinks,
+                        itemDetailMap,
+                        drinkEffectConcentration(equipment, actionType, concentration, outcome)
+                    ) || 0,
+            }))
+        );
         const gourmet =
-            (parseGourmetBonus(drinks, itemDetailMap, concentration) || 0) +
+            drinkGourmet +
             (dataManager.getPersonalBuffFlatBoost?.(actionType, '/buff_types/gourmet') || 0) +
             parseEquipmentTalismanBuff(equipment, '/buff_types/gourmet');
         return { artisan: Math.min(Math.max(artisan, 0), 1), gourmet: Math.max(gourmet, 0) };

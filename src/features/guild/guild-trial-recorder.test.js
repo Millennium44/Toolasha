@@ -900,6 +900,101 @@ describe('a trial that has already ended', () => {
         expect(sessionContribution(game.accrued[0].session, game.accrued[0])).toBeNull();
     });
 
+    test('on the test server, yesterday’s fight left in memory is not folded into today’s skilling hour', () => {
+        // E61: the test server runs a cycle a day, so yesterday's fight is from this same trial week
+        game.testServer = true;
+        const yesterday = now - 22 * 3_600_000;
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: yesterday,
+            spectator: { lastAt: yesterday },
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+            fightSeenAt: yesterday - 3_600_000,
+            reported,
+        });
+        guildTrialRecorder.start('button');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        guildTrialRecorder.stop('button');
+
+        expect(game.accrued).toHaveLength(1);
+        expect(game.accrued[0]).toMatchObject({ encounter: null, roster: [], participants: null, cycleAt: null });
+        expect(game.accrued[0].session.snapshots).toEqual([]);
+        expect(sessionContribution(game.accrued[0].session, game.accrued[0])).toBeNull();
+    });
+
+    test('on the test server, today’s fight is folded by the game’s start time when Record opens 2 h after it', () => {
+        game.testServer = true;
+        // Combat hour 22:00 UTC; the fight ended 23:00 and the session opens at 01:30, after a reload with no cycleAt
+        const fightStart = Date.UTC(2026, 11, 8, 22, 0, 17);
+        const ended = fightStart + 3_600_000;
+        vi.setSystemTime(ended + 2.5 * 3_600_000);
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: ended,
+            spectator: { lastAt: ended },
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+            fightStartMs: fightStart,
+            fightSeenAt: fightStart,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: 'badger', roster: ['Tib', 'Moo'], participants: 2 });
+    });
+
+    test('on the test server, yesterday’s fight by the game’s start time is still refused', () => {
+        game.testServer = true;
+        const fightStart = Date.UTC(2026, 11, 7, 22, 0, 17);
+        const ended = fightStart + 3_600_000;
+        vi.setSystemTime(Date.UTC(2026, 11, 8, 21, 30));
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: ended,
+            spectator: { lastAt: ended },
+            roster: { 0: 'Tib' },
+            participants: 1,
+            fightStartMs: fightStart,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: null, roster: [], participants: null });
+    });
+
+    test('on the test server, a fight that ended just before Record was pressed is still the session’s own', () => {
+        game.testServer = true;
+        const justNow = now - 20 * 60_000;
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            endedAt: justNow,
+            spectator: { lastAt: justNow },
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: 'badger', roster: ['Tib', 'Moo'], participants: 2 });
+        expect(game.accrued[0].session.snapshots.length).toBeGreaterThan(0);
+    });
+
+    test('on live, a fight from earlier in the same trial week still folds as before', () => {
+        const yesterday = now - 22 * 3_600_000;
+        game.breakdown = breakdown({
+            active: false,
+            encounter: 'badger',
+            spectator: { lastAt: yesterday },
+            roster: { 0: 'Tib' },
+            participants: 1,
+        });
+        guildTrialRecorder.start('button');
+        guildTrialRecorder.stop('button');
+        expect(game.accrued[0]).toMatchObject({ encounter: 'badger', roster: ['Tib'], participants: 1 });
+    });
+
     test('a fight still running past the weekly rollover keeps being recorded', () => {
         const rollover = trialWeekStart(now) + 7 * 86_400_000;
         vi.setSystemTime(rollover - 10 * 60_000);
@@ -1348,6 +1443,32 @@ describe('a trial cut short by a reload keeps its history', () => {
             guildTrialRecorder.noteActivity('trial-fight', now + 20 * 60_000);
             expect(guildTrialRecorder.session.snapshots.length).toBeGreaterThan(1);
             expect(guildTrialRecorder.session.cycleAt).toBe(now);
+        });
+
+        test('on the test server, a session seeded across a late reload keeps the fight of its own cycle', async () => {
+            game.testServer = true;
+            await watchThenReload(now);
+
+            // The page comes back 80 minutes on, the damage module restores the same fight, last seen back then
+            const late = now + 80 * 60_000;
+            vi.setSystemTime(late);
+            game.breakdown = breakdown({
+                encounter: 'badger',
+                fightSeenAt: now,
+                spectator: { lastAt: now },
+                active: false,
+                endedAt: now,
+                roster: { 0: 'Tib', 1: 'Moo' },
+                participants: 2,
+            });
+            guildTrialRecorder.start('button', late);
+            guildTrialRecorder.stop('button', late);
+            expect(game.accrued.at(-1)).toMatchObject({
+                encounter: 'badger',
+                roster: ['Tib', 'Moo'],
+                participants: 2,
+                cycleAt: now,
+            });
         });
 
         test('on live, the encounter and week alone still decide it', async () => {

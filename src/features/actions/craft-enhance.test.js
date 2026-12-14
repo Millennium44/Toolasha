@@ -28,6 +28,8 @@ const game = vi.hoisted(() => ({
     drinks: [],
     drinkPrices: {},
     fpExtra: '',
+    /** What the enhancement input rule's pricingStamp() answers */
+    pricingStamp: 'rule0',
     chain: [],
     xp: {},
     detected: { enhancingLevel: 100, experienceBonus: 10, toolBonus: 5, speedBonus: 0, guzzlingBonus: 1, teas: {} },
@@ -92,6 +94,7 @@ vi.mock('../../utils/enhancement-pricing.js', () => ({
     getProductionChainActions: () => game.chain,
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getAutoDetectedParams: () => game.detected }));
+vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => game.pricingStamp }));
 vi.mock('../../utils/experience-calculator.js', () => ({
     calculateExpPerHour: (actionHrid) => (actionHrid in game.xp ? game.xp[actionHrid] : { modifiedXP: 100 }),
 }));
@@ -622,6 +625,19 @@ describe('the state key the window compares on every draw', () => {
         game.detected = { ...bench, toolBonus: 99 };
         expect(craftEnhanceStateKey()).not.toBe(key);
         game.detected = bench;
+    });
+
+    test('the enhancement input rule (base-item crafting cost, cape value, value map) moves the key', async () => {
+        // A copy of the item spent as protection is priced as its base, so the crafting-cost setting
+        // changes the enhancement quote of every row
+        game.pricingStamp = 'buy';
+        const key = craftEnhanceStateKey();
+        const rows = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        game.pricingStamp = 'craft';
+        expect(craftEnhanceStateKey()).not.toBe(key);
+        // The cached ranking priced on the old rule is not served for the new one
+        expect(await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' })).not.toBe(rows);
+        game.pricingStamp = 'rule0';
     });
 
     test('the patient-tick settings move every price the ranking reads, so they move the key', async () => {

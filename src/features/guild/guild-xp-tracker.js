@@ -599,6 +599,12 @@ class GuildXPTracker {
         this.leaderboardXPHistory = {};
         this.memberXPHistory = {}; // characterID → [{t, xp}]
         this.memberMeta = {}; // characterID → {name, gameMode, joinTime, invitedBy, ...}
+        /**
+         * When the game last sent the roster `memberMeta` holds (epoch ms), or null when none is held.
+         * Guildmates' actions arrive with the login snapshot and roster refreshes, not as they change, so the
+         * idle list is as of this moment; see {@link getMemberListAt}. Memory only, cleared with the roster.
+         */
+        this.memberMetaAt = null;
         this.unregisterHandlers = [];
         /** @type {Set<function(string|null): void>} Subscribers told when the own guild name changes */
         this.ownGuildListeners = new Set();
@@ -926,6 +932,9 @@ class GuildXPTracker {
 
         // Build member metadata
         this.memberMeta = {};
+        // The snapshot's own server time: initialize() replays a stored login payload, which is as old as it was taken
+        const rosterAt = Date.parse(data.currentTimestamp ?? '');
+        this.memberMetaAt = Number.isFinite(rosterAt) ? rosterAt : Date.now();
         for (const [charId, sharableData] of Object.entries(sharableMap)) {
             const guildChar = guildCharacterMap[charId];
             const inviterId = guildChar?.inviterCharacterID;
@@ -1110,6 +1119,7 @@ class GuildXPTracker {
         this.guildType = null;
         this.currentWeekStartAt = null;
         this.memberMeta = {};
+        this.memberMetaAt = null;
         this.rawSharableMap = {};
         setScheduleHourOffset(null);
         this._notifyOwnGuildChange(previous);
@@ -1142,6 +1152,7 @@ class GuildXPTracker {
         // history, but stop exposing the departed guild's roster under the arriving guild's name.
         if (guild.id != null && this.ownGuildID != null && String(guild.id) !== String(this.ownGuildID)) {
             this.memberMeta = {};
+            this.memberMetaAt = null;
             // The departed guild's schedule is not the arriving guild's. Once: `ownGuildID` stays the departed
             // guild's until the roster arrives, and a second message of the arriving guild may not state the offset
             if (String(guild.id) !== previousSnapshotID) setScheduleHourOffset(null);
@@ -1219,6 +1230,7 @@ class GuildXPTracker {
         const heldGuildID = this.ownGuildID ?? this.departedGuildID;
         if (newGuildID && heldGuildID && String(newGuildID) !== String(heldGuildID)) {
             this.memberMeta = {};
+            this.memberMetaAt = null;
             clearDepartedSchedule();
         }
         if (this._loadsPending > 0) await this.whenReady();
@@ -1228,6 +1240,7 @@ class GuildXPTracker {
         if (newGuildID && heldGuildID && newGuildID !== heldGuildID) {
             // Readers must not pair the arriving guild ID with the departed guild's signups while history loads.
             this.memberMeta = {};
+            this.memberMetaAt = null;
             clearDepartedSchedule();
             // Guild switched — drop the old guild's member data and load the new
             // guild's record. A read that fails here starts the new record empty
@@ -1267,6 +1280,11 @@ class GuildXPTracker {
         // be wrong harmlessly.
         const held = Object.keys(this.memberMeta).length;
         const carries = Object.keys(sharableMap).length;
+        // A roster refresh (or the first roster after a switch cleared it) restates everyone's action; a delta does not
+        if (carries > 0 && (!held || carries > held / 2)) {
+            const rosterAt = Date.parse(data.currentTimestamp ?? '');
+            this.memberMetaAt = Number.isFinite(rosterAt) ? rosterAt : Date.now();
+        }
         if (held && carries > held / 2) {
             const gone = Object.keys(this.memberMeta).filter((charId) => !sharableMap[charId]);
             for (const charId of gone) delete this.memberMeta[charId];
@@ -1576,6 +1594,15 @@ class GuildXPTracker {
     }
 
     /**
+     * When the game last sent the roster {@link getMemberList} reads, so a reader can say how old members'
+     * actions are. Guildmates' actions are not pushed as they change.
+     * @returns {number|null} Epoch ms, or null when no roster is held
+     */
+    getMemberListAt() {
+        return Object.keys(this.memberMeta).length ? this.memberMetaAt : null;
+    }
+
+    /**
      * Get the raw sharable-data entry for a guild member, for inspecting the
      * fields the game actually sends (console: Toolasha.guild.memberSample()).
      * @param {string} [name] - Member name; first member when omitted
@@ -1734,6 +1761,7 @@ class GuildXPTracker {
         this.leaderboardXPHistory = {};
         this.memberXPHistory = {};
         this.memberMeta = {};
+        this.memberMetaAt = null;
         // The next character's boards start their revisions afresh
         this.revisionGate.reset();
         setScheduleHourOffset(null);

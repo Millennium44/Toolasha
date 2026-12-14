@@ -526,6 +526,43 @@ describe('sellsFromProfitData — the three calculator shapes', () => {
         ]);
     });
 
+    test('gathering with Processing: the converted raw is not sold, the processed item is', () => {
+        // gathering-profit's shape: one conversion per drop row, both rows of the same milk
+        const sells = sellsFromProfitData({
+            baseOutputs: [
+                { itemHrid: '/items/milk', name: 'Milk', itemsPerHour: 300 },
+                { itemHrid: '/items/milk', name: 'Milk', itemsPerHour: 50 },
+                { itemHrid: '/items/egg', name: 'Egg', itemsPerHour: 20 },
+            ],
+            processingConversions: [
+                {
+                    rawItemHrid: '/items/milk',
+                    processedItemHrid: '/items/cheese',
+                    processedItem: 'Cheese',
+                    rawConsumedPerHour: 40,
+                    conversionsPerHour: 20,
+                },
+                {
+                    rawItemHrid: '/items/milk',
+                    processedItemHrid: '/items/cheese',
+                    processedItem: 'Cheese',
+                    rawConsumedPerHour: 10,
+                    conversionsPerHour: 5,
+                },
+            ],
+            bonusRevenue: {
+                bonusDrops: [{ itemHrid: '/items/essence', itemName: 'Essence', dropsPerHour: 2 }],
+            },
+        });
+
+        expect(sells).toEqual([
+            { itemHrid: '/items/milk', name: 'Milk', unitsPerHour: 300 },
+            { itemHrid: '/items/egg', name: 'Egg', unitsPerHour: 20 },
+            { itemHrid: '/items/cheese', name: 'Cheese', unitsPerHour: 25 },
+            { itemHrid: '/items/essence', name: 'Essence', unitsPerHour: 2 },
+        ]);
+    });
+
     test('alchemy: dropRevenues minus the self-returned copies, which are not sold', () => {
         const sells = sellsFromProfitData({
             dropRevenues: [

@@ -3576,6 +3576,45 @@ describe('the shrine cost block keeps up with the modal', () => {
         expect(missingButton(modal)).toBeUndefined();
     });
 
+    describe('guild tokens in the cost (E65)', () => {
+        const TOKEN = '/items/guild_token';
+        /** Add a token requirement row ahead of the credit row, as the game lists a level's token cost */
+        const withTokenRow = (modal, tokens) => {
+            const requirements = modal.querySelector('[class*="GuildPanel_itemRequirements"]');
+            requirements.insertAdjacentHTML(
+                'afterbegin',
+                `<div class="Item_itemContainer__x"><svg><use href="/sprite.svg#guild_token"></use></svg></div>
+                 <div class="GuildPanel_inputCount__x">${tokens}</div>`
+            );
+            return modal;
+        };
+        const holdTokens = (credits, tokens) => {
+            hold(credits);
+            game.inventory.push({ itemHrid: TOKEN, itemLocationHrid: '/item_locations/inventory', count: tokens });
+        };
+        const totalRow = (modal) => [...modal.querySelectorAll('.mwi-shrine-cost tr')].at(-1).textContent;
+
+        test('tokens still owed mark the totals and say they are left out', () => {
+            const modal = withTokenRow(buildShrineModal(300_000), 5_000);
+            holdTokens(100_000, 2_000);
+            game.observers['GuildPanel_guildModalContent'](modal);
+
+            expect(totalRow(modal)).toContain('†');
+            expect(modal.querySelector('.mwi-shrine-cost-tokens-note')?.textContent).toMatch(/tokens .*not included/);
+            // The credits are priced, so no unpriced-item mark
+            expect(totalRow(modal)).not.toContain('*');
+        });
+
+        test('tokens fully held leave the totals unmarked', () => {
+            const modal = withTokenRow(buildShrineModal(300_000), 5_000);
+            holdTokens(100_000, 5_000);
+            game.observers['GuildPanel_guildModalContent'](modal);
+
+            expect(totalRow(modal)).not.toContain('†');
+            expect(modal.querySelector('.mwi-shrine-cost-tokens-note')).toBeNull();
+        });
+    });
+
     test('its own injection does not send it round again', async () => {
         const modal = buildShrineModal(100_000);
         game.observers['GuildPanel_guildModalContent'](modal);

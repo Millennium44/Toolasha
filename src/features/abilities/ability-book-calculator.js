@@ -14,6 +14,7 @@ import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { booksToLevel } from '../../utils/ability-books.js';
 import { heldBookCount } from '../../utils/ability-cost-calculator.js';
+import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
@@ -219,8 +220,10 @@ class AbilityBookCalculator {
             ? null
             : this.calculateBooksNeeded(currentLevel, currentXp, targetLevel, xpPerBook, heldBooks);
 
-        // Get market prices
-        const prices = marketAPI.getPrice(itemHrid, 0);
+        // Get market prices. An Iron Cow valuing items at Vendor or Best cannot buy on the market, so its
+        // books are costed at that value, as the ability cost calculator (combat score, tooltip) costs them
+        const ironCow = ironCowBook(itemHrid);
+        const prices = ironCow ?? marketAPI.getPrice(itemHrid, 0);
         const marketAsk = prices?.ask || 0;
         const marketBid = prices?.bid || 0;
 
@@ -255,6 +258,8 @@ class AbilityBookCalculator {
             const askText = ask > 0 ? formatKMB(Math.ceil(books * ask)) : 'no quote';
             const bidText = bid > 0 ? formatKMB(Math.ceil(books * bid)) : 'no quote';
             if (askFloored && bidFloored) return `Cost: ${askText} (Tester shop)`;
+            // One value on both sides, named for what it is: not an order-book quote
+            if (ironCow) return `Cost: ${askText} (Iron Cow ${ironCow.source} value)`;
             const labels = `${askFloored ? 'shop' : ask > 0 ? 'ask' : 'no ask'} / ${bidFloored ? 'shop' : bid > 0 ? 'bid' : 'no bid'}`;
             return `Cost: ${askText} / ${bidText} (${labels})`;
         };

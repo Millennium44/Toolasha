@@ -20,6 +20,7 @@ import dataManager from '../../core/data-manager.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { escapeHtml } from '../../utils/html-escape.js';
+import { beltLabel } from '../../utils/talisman-belt-aliases.js';
 import { talismanBadgeHTML } from '../../utils/talisman-appearance.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
@@ -1504,7 +1505,7 @@ export class TalismanRankingSectionBase {
         const metric = rankingMetric(result.metricKey, this.metrics);
         const basis = this._q('belt-cost')?.value || DEFAULT_COST_BASIS;
         const basisInfo = COST_BASES.find((b) => b.key === basis) || COST_BASES[0];
-        const beltName = `${gameData.itemDetailMap?.[result.belt.hrid]?.name || 'Talisman Belt'} +${result.belt.enhancementLevel || 0}`;
+        const beltName = beltLabel(gameData.itemDetailMap, result.belt.hrid, result.belt.enhancementLevel);
         const parts = [
             `<div style="color:#bbb; font-size:11px; margin:2px 0 6px;">${escapeHtml(
                 `${result.context || result.actionName ? `${result.context || result.actionName} · ` : ''}Belts against ${beltName} (Talisman Power ${(result.power * 100).toFixed(1)}%, ${result.slots} slot${result.slots === 1 ? '' : 's'}), ` +

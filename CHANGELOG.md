@@ -10,6 +10,53 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A change waiting to be saved is no longer lost when the browser's database fails a write, drops its connection during several tab hides or character switches, or two saves of one record meet.
 
+### Audit round 52: enhancing and production profit
+
+- Craft & Enhance re-ranks when the base-item crafting cost setting changes.
+- The enhancing panel treats a protection priced from a partly unpriced recipe as unpriced, not as a cheap total.
+- The liquidity cap counts a Processing Tea run's processed output instead of the raw it consumed.
+- The production board re-ranks when a seal, achievement or guild buff changes.
+
+### Tea popup says when its gold figure is a guess
+
+The tea popup's Avg Gold/hr reads "n/a (estimated)" when the best result depends on an unpriced or estimated item, instead of showing a figure it cannot stand behind.
+
+### Inventory badges fill a one-sided price
+
+Items with only a buy or only a sell order badge at the game's estimated value for the empty side, and totals mark it as an estimate, instead of showing no market price.
+
+### Talisman results name renamed belts correctly
+
+A build saved under a belt's old name shows the belt's current name in talisman result headers, not "Talisman Belt".
+
+### Guild trial records on the test server
+
+A trial session no longer counts the previous day's fight that was still in memory, so each day's cycle records only its own fight.
+
+### Idle members list shows its age
+
+The Guild Overview's idle list says "as of HH:MM", since the game sends guildmates' actions only at login and on roster refreshes.
+
+### Shrine upgrade total marks missing tokens
+
+The shrine upgrade cost total carries a † with a note when guild tokens you still need are not included.
+
+### Production income counts Invigoration
+
+Recorded cooking and brewing income includes the Invigoration talisman's chance to double drink effects, matching the action panels.
+
+### Ability book cost for Iron Cow
+
+The book calculator costs an Iron Cow's books at its chosen valuation instead of market prices it cannot trade on.
+
+### Mirror line below Protect From
+
+With a Philosopher's Mirror loaded below Protect From, the action bar shows the real success rate and where the mirror starts.
+
+### Loot log protections and Conservation
+
+The enhancing run summary thins the spent protection cost by Conservation, the same way the expected cost is.
+
 ### Audit round 50: loadouts, market and tasks
 
 - The build score rescores when abilities change, and the Combat Sim loadout picker keeps your pick by loadout, not by position.

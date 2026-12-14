@@ -1023,6 +1023,33 @@ class InventoryBadgeManager {
             let askPrice = 0;
             let bidPrice = 0;
 
+            // An empty side of the order book is filled from the game's value map, as net worth does
+            // (reconcileBook). A filled side is an estimate, so the tile carries the partial mark and
+            // the totals read "at least". Iron Cow's own valuation is already complete and skipped.
+            const fillEmptySides = () => {
+                if (askPrice > 0 && bidPrice > 0) return;
+                if (ironCowBook(itemHrid, enhancementLevel)) return;
+                const book = reconcileBook(
+                    askPrice > 0 ? askPrice : null,
+                    bidPrice > 0 ? bidPrice : null,
+                    itemHrid,
+                    enhancementLevel,
+                    {
+                        foreign: marketAPI.liveSourced === true,
+                    }
+                );
+                let estimated = false;
+                if (askPrice === 0 && book.askSource === 'value' && book.ask > 0) {
+                    askPrice = book.ask;
+                    estimated = true;
+                }
+                if (bidPrice === 0 && book.bidSource === 'value' && book.bid > 0) {
+                    bidPrice = book.bid;
+                    estimated = true;
+                }
+                if (estimated) itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+            };
+
             // Official-value mode: the game's figure prices the item at every level, ahead of the cost
             // rule and the order book alike, exactly as net worth does. Null in order-book mode, for an
             // Iron Cow character, or when the game publishes no value, which leaves the chain below.
@@ -1047,6 +1074,7 @@ class InventoryBadgeManager {
                         askPrice = marketPrice.ask > 0 ? marketPrice.ask : 0;
                         bidPrice = marketPrice.bid > 0 ? marketPrice.bid : 0;
                     }
+                    fillEmptySides();
                 }
             } else {
                 // Use market price (for non-equipment or low enhancement levels)
@@ -1058,6 +1086,7 @@ class InventoryBadgeManager {
                     askPrice = marketPrice.ask > 0 ? marketPrice.ask : 0;
                     bidPrice = marketPrice.bid > 0 ? marketPrice.bid : 0;
                 }
+                fillEmptySides();
 
                 // For enhanced equipment, fill in missing prices with enhancement cost, as net worth
                 // does for a +N piece nothing lists (whatever the +N cost-rule setting says), so a

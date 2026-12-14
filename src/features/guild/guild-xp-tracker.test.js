@@ -1103,6 +1103,58 @@ describe('onMetaChanged — roster and sign-up subscribers', () => {
     });
 });
 
+describe('when the roster was sent (E63)', () => {
+    const LOGIN_AT = '2026-12-13T09:07:00.000Z';
+    const roster = (ids) => ({
+        guildCharacterMap: Object.fromEntries(ids.map((id) => [id, { guildID: 'g1', guildExperience: 5 }])),
+        guildSharableCharacterMap: Object.fromEntries(ids.map((id) => [id, { name: `M${id}`, actionType: '' }])),
+    });
+
+    beforeEach(() => {
+        storageMock.store.clear();
+        storageMock.unavailable = false;
+        guildXPTracker.disable();
+        guildXPTracker.ownGuildName = null;
+        guildXPTracker.ownGuildID = null;
+        guildXPTracker._loadsPending = 0;
+        guildXPTracker.ready = null;
+    });
+
+    test('is the login snapshot’s own server time, not when it was handled', async () => {
+        await guildXPTracker._onCharacterInit({
+            guild: { name: 'Milky', experience: 1, createdAt: 0 },
+            currentTimestamp: LOGIN_AT,
+            ...roster([101, 102, 103]),
+        });
+        expect(guildXPTracker.getMemberListAt()).toBe(Date.parse(LOGIN_AT));
+    });
+
+    test('a one-member delta does not freshen it; a roster refresh does', async () => {
+        await guildXPTracker._onCharacterInit({
+            guild: { name: 'Milky', experience: 1, createdAt: 0 },
+            currentTimestamp: LOGIN_AT,
+            ...roster([101, 102, 103]),
+        });
+        await guildXPTracker._onMembersUpdated({ currentTimestamp: '2026-12-13T10:00:00.000Z', ...roster([102]) });
+        expect(guildXPTracker.getMemberListAt()).toBe(Date.parse(LOGIN_AT));
+
+        const refreshAt = '2026-12-13T11:00:00.000Z';
+        await guildXPTracker._onMembersUpdated({ currentTimestamp: refreshAt, ...roster([101, 102, 103]) });
+        expect(guildXPTracker.getMemberListAt()).toBe(Date.parse(refreshAt));
+    });
+
+    test('is gone with the roster when the character leaves its guild', async () => {
+        await guildXPTracker._onCharacterInit({
+            guild: { name: 'Milky', experience: 1, createdAt: 0 },
+            currentTimestamp: LOGIN_AT,
+            ...roster([101, 102]),
+        });
+        await guildXPTracker._onGuildUpdated({ guild: null });
+        expect(guildXPTracker.getMemberListAt()).toBeNull();
+        expect(guildXPTracker.memberMetaAt).toBeNull();
+    });
+});
+
 describe('the sync folds of the guild XP records', () => {
     const WEEK_MIN = 7 * 24 * 60;
     const at = (minutes, xp) => ({ t: 1_790_000_000_000 + minutes * MIN, xp });

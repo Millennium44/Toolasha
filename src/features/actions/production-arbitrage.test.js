@@ -18,6 +18,9 @@ const game = vi.hoisted(() => ({
     equipment: new Map(),
     houseRooms: new Map(),
     communityBuffs: [],
+    personalBuffs: {},
+    achievementBuffs: {},
+    guildBuffs: {},
 }));
 
 const calculator = vi.hoisted(() => ({
@@ -68,8 +71,15 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => game.equipment,
         getBuffStateVersion: () => game.buffVersion,
         getHouseRooms: () => game.houseRooms,
+        get personalActionTypeBuffsMap() {
+            return game.personalBuffs;
+        },
         get characterData() {
-            return { communityBuffs: game.communityBuffs };
+            return {
+                communityBuffs: game.communityBuffs,
+                achievementActionTypeBuffsMap: game.achievementBuffs,
+                guildActionTypeBuffsMap: game.guildBuffs,
+            };
         },
     },
 }));
@@ -443,6 +453,25 @@ describe('stateFingerprint', () => {
         game.communityBuffs = [{ hrid: '/community_buff_types/production_efficiency', level: 13 }];
         expect(stateFingerprint(5)).not.toBe(before);
         game.communityBuffs = [];
+    });
+
+    test('moves with a seal, an achievement tier or a guild buff on a production skill', () => {
+        const cooking = '/action_types/cooking';
+        const before = stateFingerprint(5);
+        game.personalBuffs = { [cooking]: [{ typeHrid: '/buff_types/gourmet', flatBoost: 0.05 }] };
+        const sealed = stateFingerprint(5);
+        expect(sealed).not.toBe(before);
+        game.achievementBuffs = { [cooking]: [{ typeHrid: '/buff_types/efficiency', flatBoost: 0.02 }] };
+        const tiered = stateFingerprint(5);
+        expect(tiered).not.toBe(sealed);
+        game.guildBuffs = { [cooking]: [{ typeHrid: '/buff_types/action_speed', ratioBoost: 0.03 }] };
+        expect(stateFingerprint(5)).not.toBe(tiered);
+        // A buff on a skill the board does not rank moves nothing
+        game.personalBuffs = {};
+        game.achievementBuffs = {};
+        game.guildBuffs = { '/action_types/milking': [{ typeHrid: '/buff_types/efficiency', flatBoost: 0.1 }] };
+        expect(stateFingerprint(5)).toBe(before);
+        game.guildBuffs = {};
     });
 
     test('moves when an order book or a custom price moves a price between snapshots', () => {

@@ -3477,13 +3477,18 @@ class ActionTimeDisplay {
             protectionItemHrid = action.enhancingProtectionItemHrid;
         }
         const usesMirror = protectionItemHrid === PHILOSOPHERS_MIRROR_HRID;
+        // The game spends the mirror only from max(1, Protect From) up (measured 2026-12-12). Below that each step is
+        // an ordinary attempt with the mirror kept, and a failure there ends the run, so no expected count reaches
+        // the target: the line gives the climb if none fail and names where the mirror starts
+        const mirrorFrom = Math.max(1, protectFrom);
+        const mirrorNotYet = usesMirror && currentLevel < mirrorFrom;
 
         const effectiveAttempts = usesMirror ? targetLevel - currentLevel : expectedAttempts;
         const effectiveProtections = usesMirror ? 0 : expectedProtections;
 
         // Calculate current level success rate
         const baseRate = currentLevel < BASE_SUCCESS_RATES.length ? BASE_SUCCESS_RATES[currentLevel] : 30;
-        const actualSuccessRate = usesMirror ? 100 : Math.min(100, baseRate * successMultiplier);
+        const actualSuccessRate = usesMirror && !mirrorNotYet ? 100 : Math.min(100, baseRate * successMultiplier);
 
         // Determine the material limit. The count itself is not displayed — an enhancing
         // action is always Repeat ∞ in practice — only the time it buys.
@@ -3528,7 +3533,13 @@ class ActionTimeDisplay {
             statsToAppend.push(`${perActionTime.toFixed(2)}s/action`);
         }
         statsToAppend.push(`${actualSuccessRate.toFixed(1)}% success`);
-        statsToAppend.push(`~${formatWithSeparator(effectiveAttempts)} to target`);
+        statsToAppend.push(
+            mirrorNotYet
+                ? `${formatWithSeparator(effectiveAttempts)} to target if none fail · ${
+                      mirrorFrom >= targetLevel ? 'mirror never used' : `mirror from +${mirrorFrom}`
+                  }`
+                : `~${formatWithSeparator(effectiveAttempts)} to target`
+        );
 
         if (protectFrom > 0 && effectiveProtections > 0) {
             statsToAppend.push(`~${formatWithSeparator(effectiveProtections)} protections`);

@@ -59,7 +59,14 @@ import guildMemberSkills from './guild-member-skills.js';
 import { TRIAL_ACTIVE_MS, trialWeekStart } from './guild-trials-math.js';
 import { isPlaceholderName, isUnnamedRowName } from './guild-trial-units.js';
 import { loadTrialRecord } from './guild-trials-store.js';
-import { recordFinishedTrial, sameTrialCycle, signupParticipation, trialCycleAnchor } from './guild-trial-ledger.js';
+import {
+    recordFinishedTrial,
+    sameTrialCycle,
+    scheduledCycle,
+    signupParticipation,
+    TRIAL_CYCLE_SPAN_MS,
+    trialCycleAnchor,
+} from './guild-trial-ledger.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { scriptVersion } from '../../utils/script-version.js';
@@ -579,6 +586,56 @@ class GuildTrialRecorder {
     }
 
     /**
+     * Whether the fight the damage module holds is from an earlier test-server cycle than a session's.
+     *
+     * The test server runs a cycle a day, so yesterday's combat fight is still from this trial week and passes
+     * {@link _fromEarlierWeek}. One-sided on purpose: only a fight last seen well before the session opened (more
+     * than a cycle's span, see `TRIAL_CYCLE_SPAN_MS`) is refused, so a fight first seen late in a session opened in
+     * the skilling hour, or a session pressed open just after its fight ended, keeps its fight. Live runs one
+     * cycle a week, where the week check already answers.
+     *
+     * Where the game stated the fight's start (`fightStartMs`), the fight is refused only when it began before the
+     * start of the cycle the session opened in (`scheduledCycle`); the client-time rule below is the fallback.
+     *
+     * A session that already knows its cycle (`cycleAt`, seeded across a reload from the session the reload cut
+     * off) keeps a fight of that same cycle however late it restarted: that fight is the one it was watching.
+     * A stale fight never sets `cycleAt` itself, since {@link _foldContext} is gated on this check.
+     *
+     * @param {Object} breakdown - `guildTrialDamage.breakdown()`
+     * @param {Object} session - The session asking
+     * @returns {boolean} False off the test server, and when either side states no time
+     */
+    _fromEarlierCycle(breakdown, session) {
+        if (!isTestServer()) return false;
+        if (!Number.isFinite(session?.startedAt)) return false;
+        // The game's own fight start decides where it has one: this client's "last seen" time says only when the
+        // tab last looked, so a session opened hours after today's fight (reload, tab closed) read it as stale
+        const gameStart = breakdown?.fightStartMs;
+        if (Number.isFinite(gameStart) && gameStart > 0) {
+            return gameStart < scheduledCycle(session.startedAt, true).from;
+        }
+        const seen = this._fightSeenAt(breakdown);
+        if (seen === undefined) return false;
+        if (seen >= session.startedAt - TRIAL_CYCLE_SPAN_MS) return false;
+        const anchor = trialCycleAnchor(breakdown);
+        return !(
+            Number.isFinite(session.cycleAt) &&
+            Number.isFinite(anchor) &&
+            sameTrialCycle(session.cycleAt, anchor)
+        );
+    }
+
+    /**
+     * Whether the held fight is not the session's own: from an earlier week, or on the test server an earlier cycle.
+     * @param {Object} breakdown - `guildTrialDamage.breakdown()`
+     * @param {Object} session - The session asking
+     * @returns {boolean}
+     */
+    _staleFight(breakdown, session) {
+        return this._fromEarlierWeek(breakdown, session) || this._fromEarlierCycle(breakdown, session);
+    }
+
+    /**
      * When the held fight was last seen.
      * @param {Object} breakdown - `guildTrialDamage.breakdown()`
      * @returns {number|undefined} Epoch ms
@@ -615,7 +672,10 @@ class GuildTrialRecorder {
     _foldContext(breakdown, session) {
         const seen = this._fightSeenAt(breakdown);
         const thisWeek =
-            seen === undefined || !Number.isFinite(session?.weekStart) || trialWeekStart(seen) === session.weekStart;
+            (seen === undefined ||
+                !Number.isFinite(session?.weekStart) ||
+                trialWeekStart(seen) === session.weekStart) &&
+            !this._fromEarlierCycle(breakdown, session);
         return {
             encounter: thisWeek ? (breakdown?.encounter ?? null) : null,
             tier: breakdown?.tier ?? null,
@@ -654,8 +714,8 @@ class GuildTrialRecorder {
         }
         const encounter = breakdown?.encounter ?? null;
         if (pending.context.encounter && encounter !== pending.context.encounter) return false;
-        // A skilling session knows no encounter, and last week's totals are not its own
-        if (this._fromEarlierWeek(breakdown, pending.session)) return false;
+        // A skilling session knows no encounter, and last week's (or on the test server yesterday's) totals are not its own
+        if (this._staleFight(breakdown, pending.session)) return false;
 
         const snapshots = pending.session.snapshots || (pending.session.snapshots = []);
         const last = snapshots[snapshots.length - 1] || null;
@@ -1061,8 +1121,8 @@ class GuildTrialRecorder {
         }
 
         if (!breakdown?.players?.length) return;
-        // Last week's figures are not this week's trial
-        if (this._fromEarlierWeek(breakdown, this.session)) return;
+        // Last week's figures are not this week's trial, nor on the test server yesterday's this cycle's
+        if (this._staleFight(breakdown, this.session)) return;
 
         const snapshot = thinBreakdown(breakdown, at);
         const previous = this.session.snapshots[this.session.snapshots.length - 1];

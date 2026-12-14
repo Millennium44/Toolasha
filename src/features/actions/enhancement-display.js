@@ -477,8 +477,9 @@ function generateCostsByLevelTable(
             // so this table, the sweep's options and the tooltip read one number. No quote leaves the
             // protection unpriced - the vendor price is far below what one costs to buy, and a low
             // number there reads as a cheap run
+            // A partial craft bill is a lower bound, unpriced like a partial material
             const protectionPrice = usesAssumed
-                ? assumedProtection.price || 0
+                ? (!assumedProtection.partial && assumedProtection.price) || 0
                 : slotProtectionPrice(protectionItemHrid, itemDetails.hrid, slotLevel);
             protectionUnpriced = !(protectionPrice > 0);
 
@@ -1024,14 +1025,14 @@ function materialUnitPrice(itemHrid) {
 /**
  * Unit price of a protection item: the shared guarded profit price, except a copy of the item being
  * enhanced, which is priced as its base is (the crafting-cost choice included), as the tooltip prices it.
- * 0 is unpriced.
+ * 0 is unpriced, and so is a craft cost that skipped an unpriced input (a lower bound), as for a material.
  * @param {string} itemHrid - Protection item hrid
  * @param {string} [enhancedHrid] - The item being enhanced
  * @returns {number} Coins per unit
  */
 function protectionUnitPrice(itemHrid, enhancedHrid) {
-    if (enhancedHrid && itemHrid === enhancedHrid) return priceBase(itemHrid).price || 0;
-    return priceGuarded(itemHrid).price || 0;
+    const priced = enhancedHrid && itemHrid === enhancedHrid ? priceBase(itemHrid) : priceGuarded(itemHrid);
+    return priced.partial ? 0 : priced.price || 0;
 }
 
 /**

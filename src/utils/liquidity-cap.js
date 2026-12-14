@@ -98,9 +98,9 @@ export function liquidityCapEnabled() {
  * The three shapes the profit surfaces hold:
  *
  * - **gathering** (`calculateGatheringProfit`): `baseOutputs` is the drop table
- *   with per-hour unit rates. Gourmet copies and processed conversions carry no
- *   `itemHrid`, so they are left out — an undercount, which can only make the
- *   cap *less* aggressive, never invent one.
+ *   with per-hour unit rates. Processing Tea turns part of each raw stack into its
+ *   processed item (`processingConversions`): the raw it consumes is never sold,
+ *   so it comes off the raw item, and the processed item is sold in its place.
  * - **alchemy** (`alchemy-profit-calculator`): `dropRevenues`, minus the
  *   self-returned copies of the input, which are not sold.
  * - **production** (`profit-calculator`): one output item at `itemsPerHour`,
@@ -131,7 +131,24 @@ export function sellsFromProfitData(profitData) {
     };
 
     if (Array.isArray(profitData.baseOutputs)) {
-        for (const output of profitData.baseOutputs) add(output.itemHrid, output.name, output.itemsPerHour);
+        // Summed per item first, so the raw a conversion consumes comes off the whole gathered rate
+        const gathered = new Map();
+        for (const output of profitData.baseOutputs) {
+            if (!output?.itemHrid) continue;
+            const entry = gathered.get(output.itemHrid) || { name: output.name, units: 0 };
+            entry.units += Number(output.itemsPerHour) || 0;
+            entry.name = entry.name || output.name;
+            gathered.set(output.itemHrid, entry);
+        }
+        const conversions = Array.isArray(profitData.processingConversions) ? profitData.processingConversions : [];
+        for (const conversion of conversions) {
+            const entry = gathered.get(conversion?.rawItemHrid);
+            if (entry) entry.units -= Number(conversion.rawConsumedPerHour) || 0;
+        }
+        for (const [itemHrid, entry] of gathered) add(itemHrid, entry.name, entry.units);
+        for (const conversion of conversions) {
+            add(conversion?.processedItemHrid, conversion?.processedItem, conversion?.conversionsPerHour);
+        }
     } else if (Array.isArray(profitData.dropRevenues)) {
         for (const drop of profitData.dropRevenues) {
             if (drop?.isSelfReturn) continue;
