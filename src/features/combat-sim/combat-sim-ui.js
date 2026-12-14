@@ -10774,6 +10774,8 @@ class CombatSimUI {
             ],
             rows: this._simHistory.map((entry, idx) => {
                 const m = entry.metrics || {};
+                // The per-player figures of a run that did not have the player they were read for are left blank
+                const own = this._playerMetricsOf(entry) || {};
                 const isBase = idx === (this._comparisonBaseline ?? 0);
                 return {
                     // Full detail here, not the dropdown's truncated short form —
@@ -10783,14 +10785,14 @@ class CombatSimUI {
                     hours: entry.hours ?? null,
                     encountersPerHr: m.encountersPerHr ?? null,
                     dps: m.dps ?? null,
-                    totalXpPerHr: m.totalXpPerHr ?? null,
-                    revenuePerHr: m.revenuePerHr ?? null,
-                    expensesPerHr: m.expensesPerHr ?? null,
-                    consumableCostPerHr: m.consumableCostPerHr ?? null,
-                    keyCostPerHr: m.keyCostPerHr ?? null,
-                    profitPerHr: m.profitPerHr ?? null,
-                    unpricedDrops: (m.unpricedDrops || []).join('; '),
-                    costEstimated: (m.estimatedConsumables || []).join('; '),
+                    totalXpPerHr: own.totalXpPerHr ?? null,
+                    revenuePerHr: own.revenuePerHr ?? null,
+                    expensesPerHr: own.expensesPerHr ?? null,
+                    consumableCostPerHr: own.consumableCostPerHr ?? null,
+                    keyCostPerHr: own.keyCostPerHr ?? null,
+                    profitPerHr: own.profitPerHr ?? null,
+                    unpricedDrops: (own.unpricedDrops || []).join('; '),
+                    costEstimated: (own.estimatedConsumables || []).join('; '),
                     player: this._metricsOwnerLabel(entry),
                     successRate: m.successRate ?? null,
                     ranAt: entry.timestamp ? new Date(entry.timestamp).toISOString() : '',
@@ -11443,6 +11445,19 @@ class CombatSimUI {
     }
 
     /**
+     * A history entry's metrics as far as they are one player's (Profit, XP, revenue and costs): null when the run
+     * did not have the player they were computed for. The open pill is panel-wide, so a run of two read for the
+     * third player of a later run would otherwise show a made-up 0 and a delta against it.
+     * @param {Object} entry - A sim history entry, after `_ensureHistoryMetrics`
+     * @returns {Object|null}
+     * @private
+     */
+    _playerMetricsOf(entry) {
+        if (!entry?.metrics) return null;
+        return this._baselineHasPlayer(entry, entry.metricsTab) ? entry.metrics : null;
+    }
+
+    /**
      * The dungeon-only rows of the Overview: clears and fails per hour, totals, average clear times, deepest wave.
      * Party-wide, so the single-player view and the All view draw the same block.
      * @param {Object} simResult - The run shown
@@ -11927,6 +11942,8 @@ class CombatSimUI {
         const baseIdx = this._comparisonBaseline ?? 0;
         const baseEntry = history[baseIdx];
         const baseM = baseEntry?.metrics;
+        // Profit and XP are one player's: a run that did not have them has neither (encounters and DPS are the party's)
+        const baseOwn = this._playerMetricsOf(baseEntry);
 
         // Check if any sim is a dungeon
         const hasDungeon = history.some((e) => e.simResult?.isDungeon);
@@ -12008,7 +12025,7 @@ class CombatSimUI {
         html += '</tr>';
 
         // Baseline row
-        const baseProfitColor = baseM?.profitPerHr >= 0 ? '#7ec87e' : '#ff6b6b';
+        const baseProfitColor = !baseOwn ? '#e0e0e0' : baseOwn.profitPerHr >= 0 ? '#7ec87e' : '#ff6b6b';
         const baseLabel = this._historyEntryLabel(baseEntry);
         html += '<tr style="background:rgba(232,168,124,0.08); cursor:pointer;" data-history-idx="' + baseIdx + '">';
         html +=
@@ -12033,15 +12050,15 @@ class CombatSimUI {
             '<td style="text-align:right; padding:2px 4px; color:' +
             baseProfitColor +
             ';"' +
-            (baseM ? exactTitleAttr(baseM.profitPerHr) : '') +
+            (baseOwn ? exactTitleAttr(baseOwn.profitPerHr) : '') +
             '>' +
-            (baseM ? profitFigureMark(baseM) + formatKMB(Math.round(baseM.profitPerHr)) : '—') +
+            (baseOwn ? profitFigureMark(baseOwn) + formatKMB(Math.round(baseOwn.profitPerHr)) : '—') +
             '</td>';
         html +=
             '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;"' +
-            (baseM ? exactTitleAttr(baseM.totalXpPerHr) : '') +
+            (baseOwn ? exactTitleAttr(baseOwn.totalXpPerHr) : '') +
             '>' +
-            (baseM ? shortCount(baseM.totalXpPerHr) : '—') +
+            (baseOwn ? shortCount(baseOwn.totalXpPerHr) : '—') +
             '</td>';
         if (hasDungeon) {
             html +=
@@ -12061,12 +12078,14 @@ class CombatSimUI {
             if (idx === baseIdx || idx >= history.length) continue;
             const entry = history[idx];
             const m = entry.metrics;
-            const profitColor = m?.profitPerHr >= 0 ? '#7ec87e' : '#ff6b6b';
+            const own = this._playerMetricsOf(entry);
+            const profitColor = !own ? '#e0e0e0' : own.profitPerHr >= 0 ? '#7ec87e' : '#ff6b6b';
 
             const ephDelta = baseM && m ? this._formatDelta(m.encountersPerHr, baseM.encountersPerHr, true) : '';
             const dpsDelta = baseM && m ? this._formatDelta(m.dps, baseM.dps, true) : '';
-            const profitDelta = baseM && m ? this._formatDelta(m.profitPerHr, baseM.profitPerHr, true, true) : '';
-            const xpDelta = baseM && m ? this._formatDelta(m.totalXpPerHr, baseM.totalXpPerHr, true) : '';
+            const profitDelta =
+                baseOwn && own ? this._formatDelta(own.profitPerHr, baseOwn.profitPerHr, true, true) : '';
+            const xpDelta = baseOwn && own ? this._formatDelta(own.totalXpPerHr, baseOwn.totalXpPerHr, true) : '';
 
             const rowLabel = this._historyEntryLabel(entry);
             html += '<tr style="cursor:pointer;" data-history-idx="' + idx + '">';
@@ -12094,16 +12113,16 @@ class CombatSimUI {
                 '<td style="text-align:right; padding:2px 4px; color:' +
                 profitColor +
                 ';"' +
-                (m ? exactTitleAttr(m.profitPerHr) : '') +
+                (own ? exactTitleAttr(own.profitPerHr) : '') +
                 '>' +
-                (m ? profitFigureMark(m) + formatKMB(Math.round(m.profitPerHr)) : '—') +
+                (own ? profitFigureMark(own) + formatKMB(Math.round(own.profitPerHr)) : '—') +
                 profitDelta +
                 '</td>';
             html +=
                 '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;"' +
-                (m ? exactTitleAttr(m.totalXpPerHr) : '') +
+                (own ? exactTitleAttr(own.totalXpPerHr) : '') +
                 '>' +
-                (m ? shortCount(m.totalXpPerHr) : '—') +
+                (own ? shortCount(own.totalXpPerHr) : '—') +
                 xpDelta +
                 '</td>';
             if (hasDungeon) {

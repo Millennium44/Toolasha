@@ -957,3 +957,86 @@ describe('All Zones table: figures that counted an unpriced item as 0 are marked
         expect(headline.querySelector('[data-unpriced-floor]')).not.toBeNull();
     });
 });
+
+describe('Comparison table: a run that did not have the open player shows no figures for them', () => {
+    const HOUR_NS = 3600 * 1e9;
+    const run = (hrids, xp) => ({
+        simulatedTime: HOUR_NS,
+        encounters: 10,
+        numberOfPlayers: hrids.length,
+        deaths: Object.fromEntries(hrids.map((hrid) => [hrid, 0])),
+        totalDamageDealt: Object.fromEntries(hrids.map((hrid) => [hrid, 3600])),
+        experienceGained: Object.fromEntries(hrids.map((hrid) => [hrid, { defense: xp }])),
+        consumablesUsed: {},
+    });
+    const roster = (names) => names.map((name, i) => ({ hrid: `player${i + 1}`, name }));
+    const entryOf = (label, names, xp) => ({
+        label,
+        partySize: names.length,
+        playerHrid: 'player1',
+        playerInfo: roster(names),
+        simResult: run(
+            names.map((_, i) => `player${i + 1}`),
+            xp
+        ),
+        hours: 1,
+        gameData: { itemDetailMap: {} },
+        metrics: null,
+        timestamp: 1,
+    });
+    const rows = () =>
+        [...ui.panel.querySelectorAll('#mwi-csim-results tr[data-history-idx]')].map((tr) =>
+            [...tr.cells].map((td) => td.textContent)
+        );
+
+    beforeEach(() => {
+        ui.buildPanel();
+        // Two runs of the same duo, then one with a third player added; the third's pill is open
+        ui._simHistory = [
+            entryOf('Duo', ['Ann', 'Bob'], 900),
+            entryOf('Duo again', ['Ann', 'Bob'], 1200),
+            entryOf('Trio', ['Ann', 'Bob', 'Cid'], 600),
+        ];
+        ui._comparisonBaseline = 0;
+        ui._comparisonSlots = [1, 2];
+        ui._activeDetailIndex = 2;
+        ui._playerInfo = roster(['Ann', 'Bob', 'Cid']);
+    });
+
+    afterEach(() => {
+        ui._simHistory = [];
+        ui._comparisonSlots = [];
+        ui._comparisonBaseline = null;
+        ui._activeDetailIndex = null;
+        ui.destroy();
+    });
+
+    test("the third player's pill: the duo rows read a dash for Profit and XP, never 0, and get no delta", () => {
+        ui._activePlayerTab = 'player3';
+        const trio = ui._simHistory[2];
+        ui._displayResults(trio.simResult, trio.hours, trio.gameData);
+        const [base, again, third] = rows();
+        // Scenario, EPH, DPS, Profit/hr, XP/hr
+        expect(base[3]).toBe('—');
+        expect(base[4]).toBe('—');
+        expect(again[3]).toBe('—');
+        expect(again[4]).toBe('—');
+        // The party figures of those runs are still shown
+        expect(base[1]).not.toBe('—');
+        expect(base[2]).not.toBe('—');
+        // The run that had the player shows their figures, with no delta against a baseline that has none
+        expect(third[4]).toBe('600');
+    });
+
+    test('a player every run had keeps figures and deltas in every row', () => {
+        ui._activePlayerTab = 'player2';
+        const trio = ui._simHistory[2];
+        ui._displayResults(trio.simResult, trio.hours, trio.gameData);
+        const [base, again, third] = rows();
+        expect(base[4]).toBe('900');
+        expect(again[4]).toContain('1.2K');
+        expect(again[4]).toMatch(/\+/);
+        expect(third[4]).toContain('600');
+        expect(third[4]).toMatch(/[-−]/);
+    });
+});
