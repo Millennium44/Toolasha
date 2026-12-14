@@ -228,3 +228,51 @@ describe('calculateBonusRevenue', () => {
         });
     });
 });
+
+describe('calculateBonusRevenue partly priced crates', () => {
+    const crateAction = (table) => ({
+        type: '/action_types/milking',
+        [table]: [{ itemHrid: '/items/crate', dropRate: 0.5, minCount: 1, maxCount: 1 }],
+    });
+    const itemDetailMap = { '/items/crate': { name: 'Crate', isOpenable: true } };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        settings.values = { profitCalc_pricingMode: 'conservative' };
+        parseEssenceFindBonus.mockReturnValue(0);
+        parseRareFindBonus.mockReturnValue(0);
+        parseRareFindBreakdown.mockReturnValue([]);
+        calculateHouseRareFind.mockReturnValue(0);
+        expectedValueCalculator.getCachedValue.mockReturnValue(200);
+        expectedValueCalculator.calculateGrossContainerValue.mockReturnValue(300);
+        expectedValueCalculator.containerMissingCounts = new Map();
+        expectedValueCalculator.calculateContainerValue = vi.fn(() => ({ expectedValue: 300, isPartial: false }));
+    });
+
+    test.each(['essenceDropTable', 'rareDropTable'])(
+        '%s crate with one unpriced content is flagged partial',
+        (table) => {
+            expectedValueCalculator.containerMissingCounts.set('/items/crate', 1);
+            const result = calculateBonusRevenue(crateAction(table), 100, new Map(), itemDetailMap);
+            expect(result.hasMissingPrices).toBe(true);
+            expect(result.bonusDrops[0].partialPrice).toBe(true);
+            expect(result.bonusDrops[0].missingPrice).toBe(false);
+            expect(result.totalBonusRevenue).toBeGreaterThan(0);
+        }
+    );
+
+    test('a fully priced crate is unchanged', () => {
+        const result = calculateBonusRevenue(crateAction('rareDropTable'), 100, new Map(), itemDetailMap);
+        expect(result.hasMissingPrices).toBe(false);
+        expect(result.bonusDrops[0].partialPrice).toBe(false);
+    });
+
+    test('personal-use (gross) mode flags a partial crate from the fresh pass', () => {
+        expectedValueCalculator.calculateContainerValue.mockReturnValue({ expectedValue: 300, isPartial: true });
+        const result = calculateBonusRevenue(crateAction('rareDropTable'), 100, new Map(), itemDetailMap, {
+            grossContainers: true,
+        });
+        expect(result.hasMissingPrices).toBe(true);
+        expect(result.bonusDrops[0].priceEach).toBe(300);
+    });
+});
