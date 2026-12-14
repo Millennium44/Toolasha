@@ -37,6 +37,7 @@ import {
     stateFingerprint,
 } from './production-arbitrage.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 
 /** The setting that turns the board on */
 export const ARBITRAGE_BOARD_SETTING = 'actions_arbitrageBoard';
@@ -124,6 +125,8 @@ class ProductionArbitrageBoard {
         this.initialized = false;
         this.panel = null;
         this.unregisterTitleObserver = null;
+        /** Stops listening for the Iron Cow valuation setting */
+        this.offValuationChange = null;
         this.rows = null;
         /** The state the rows were (or are being) ranked for, and when that ranking started */
         this.rankedFor = null;
@@ -168,6 +171,9 @@ class ProductionArbitrageBoard {
             draw: (body) => this.draw(body),
         });
 
+        // Every input and output is repriced by it, and nothing else on screen moves when it does
+        this.offValuationChange = config.onSettingChange(IRONCOW_VALUATION_SETTING, () => this.onValuationChange());
+
         this.unregisterTitleObserver = domObserver.onClass(
             'ProductionArbitrage-Title',
             'GatheringProductionSkillPanel_title',
@@ -187,6 +193,8 @@ class ProductionArbitrageBoard {
             // about to be torn down, and a new one may be built for a
             // different character before that ranking's next callback fires.
             this.generation++;
+            this.offValuationChange?.();
+            this.offValuationChange = null;
             this.unregisterTitleObserver?.();
             this.unregisterTitleObserver = null;
             document.querySelectorAll(`.${OPEN_BUTTON_CLASS}`).forEach((button) => button.remove());
@@ -244,6 +252,22 @@ class ProductionArbitrageBoard {
         // Beside the other controls, not on the far side of the skill name
         const skillName = [...titleElement.children].find((child) => child.tagName === 'DIV');
         titleElement.insertBefore(button, skillName || null);
+    }
+
+    /**
+     * The Iron Cow valuation changed: an open board ranks again at once. A ranking in flight was costed at
+     * the old valuation, so it is superseded. A closed board ranks again when it is next opened, since its
+     * rows no longer match the state fingerprint.
+     */
+    onValuationChange() {
+        if (!this.panel?.isOpen?.()) return;
+        // Not an Iron Cow, or the same valuation: nothing the rows were costed at moved
+        if (this.rankedFor === stateFingerprint()) return;
+        if (this.computing) {
+            this.generation++;
+            this.computing = false;
+        }
+        this.ensureRows();
     }
 
     /** Show the board, computing the ranking if it is not already known or is out of date */
