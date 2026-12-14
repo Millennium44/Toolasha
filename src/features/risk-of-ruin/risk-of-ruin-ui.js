@@ -74,6 +74,18 @@ const CHEST_HRIDS = [
     '/items/constellation_refinement_chest',
 ];
 
+/**
+ * The chests this game build actually has. A chest the loaded item table lacks (the Constellation Temple's, on a
+ * server it has not reached) is left out rather than offered under its raw hrid; an empty or unloaded table
+ * leaves the whole list, since "not loaded" says nothing about any one chest.
+ * @returns {string[]} Chest hrids
+ */
+function availableChestHrids() {
+    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+    const loaded = itemDetailMap && Object.keys(itemDetailMap).length > 0;
+    return loaded ? CHEST_HRIDS.filter((hrid) => itemDetailMap[hrid]) : CHEST_HRIDS;
+}
+
 function getCoinBalance() {
     const coin = dataManager.getInventory()?.find((item) => item.itemHrid === '/items/coin');
     return coin?.count || 0;
@@ -588,10 +600,12 @@ class RiskOfRuinUI {
             '; border-radius:4px; padding:5px 8px; font-size:12px; box-sizing:border-box; margin-bottom:10px;';
 
         if (mode === 'chest') {
-            const options = CHEST_HRIDS.map((hrid) => {
-                const name = dataManager.getItemDetails(hrid)?.name || hrid;
-                return `<option value="${hrid}">${name}</option>`;
-            }).join('');
+            const options = availableChestHrids()
+                .map((hrid) => {
+                    const name = dataManager.getItemDetails(hrid)?.name || hrid;
+                    return `<option value="${hrid}">${name}</option>`;
+                })
+                .join('');
             container.innerHTML = `
                 <label style="${labelStyle}">Chest type</label>
                 <select class="toolasha-select" id="mwi-ror-chest" style="${inputStyle}">${options}</select>
