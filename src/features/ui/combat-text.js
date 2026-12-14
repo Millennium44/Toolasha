@@ -195,10 +195,56 @@ function onBattleUpdated(data) {
         if (!events.length) return;
 
         if (config.getSetting(SCROLLING_SETTING)) log.add(events, Date.now());
-        if (config.getSetting(FLOATING_SETTING)) drawFloating(events);
+        if (config.getSetting(FLOATING_SETTING)) queueFloating(events);
     } catch (error) {
         console.error('[CombatText] Reading a combat tick failed:', error);
     }
+}
+
+/**
+ * Ticks whose numbers wait for the next frame, oldest first, and that frame's handle.
+ *
+ * The drawing is not done inside the message handler. It reads layout (whether the panel is laid out at all)
+ * and writes nodes, and inside the socket dispatch that read forces a layout of the whole page on top of the one
+ * the next frame does anyway; in the frame the two are the same layout. The numbers show at the same paint.
+ */
+let pendingFloats = [];
+let floatFrame = null;
+
+/**
+ * Hold one tick's events for the next frame.
+ * @param {Array<Object>} events - One tick's events
+ */
+function queueFloating(events) {
+    // Nothing to see on a hidden tab, and the animation would not run anyway
+    if (document.hidden) return;
+    pendingFloats.push({ events, at: Date.now() });
+    if (floatFrame === null) floatFrame = requestAnimationFrame(flushFloating);
+}
+
+/** Draw every tick held since the last frame */
+function flushFloating() {
+    floatFrame = null;
+    const batches = pendingFloats;
+    pendingFloats = [];
+    const now = Date.now();
+    try {
+        for (const { events, at } of batches) {
+            // A frame delayed past the animation (the tab was hidden in between)
+            // would only flash numbers that are already over
+            if (now - at > FLOAT_MS) continue;
+            drawFloating(events);
+        }
+    } catch (error) {
+        console.error('[CombatText] Drawing combat numbers failed:', error);
+    }
+}
+
+/** Drop any numbers still waiting for a frame */
+function dropPendingFloats() {
+    if (floatFrame !== null) cancelAnimationFrame(floatFrame);
+    floatFrame = null;
+    pendingFloats = [];
 }
 
 /**
@@ -329,6 +375,7 @@ function applySettings() {
         handler = null;
         newBattleHandler = null;
         attribution = newAttributionState();
+        dropPendingFloats();
         document.querySelectorAll(`.${FLOAT_CLASS}`).forEach((text) => text.remove());
     }
 }
@@ -361,6 +408,7 @@ export default {
         handler = null;
         newBattleHandler = null;
         attribution = newAttributionState();
+        dropPendingFloats();
         document.querySelectorAll(`.${FLOAT_CLASS}`).forEach((text) => text.remove());
         log.clear();
     },

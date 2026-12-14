@@ -102,8 +102,33 @@ function tick(battleId = 'b1') {
     };
 }
 
+/** Animation frames, run by hand: the numbers are drawn in the frame after the tick */
+const frames = { queue: [], next: 1 };
+
+/** Run the frame callbacks queued so far (one frame; what they queue waits for the next) */
+function flushFrame() {
+    const due = frames.queue;
+    frames.queue = [];
+    for (const { callback } of due) callback(performance.now());
+}
+
+/** Deliver a tick and let the frame after it draw, as the page would */
+function battle(payload) {
+    hooks.battle(payload);
+    flushFrame();
+}
+
 beforeEach(() => {
     health = 1000;
+    frames.queue = [];
+    vi.stubGlobal('requestAnimationFrame', (callback) => {
+        const id = frames.next++;
+        frames.queue.push({ id, callback });
+        return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id) => {
+        frames.queue = frames.queue.filter((frame) => frame.id !== id);
+    });
     mountBattlePanel();
     vi.spyOn(document, 'querySelectorAll');
     combatText.initialize();
@@ -112,6 +137,7 @@ beforeEach(() => {
 afterEach(() => {
     combatText.cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     document.body.innerHTML = '';
     for (const key of Object.keys(settingListeners)) delete settingListeners[key];
 });
@@ -140,8 +166,8 @@ describe('cleanup unregisters the setting-change listeners it registered', () =>
 
     test('the health it last read is forgotten, so the fight it comes back to is not one huge hit', () => {
         // Two ticks of a fight, so there is a reading to compare against
-        hooks.battle(tick('b1'));
-        hooks.battle(tick('b1'));
+        battle(tick('b1'));
+        battle(tick('b1'));
 
         // The numbers are switched off, the fight runs on without being watched,
         // and they are switched back on — the same battle, so the new-battle
@@ -151,7 +177,7 @@ describe('cleanup unregisters the setting-change listeners it registered', () =>
         health = 100;
         combatText.initialize();
         clearFloats();
-        hooks.battle(tick('b1'));
+        battle(tick('b1'));
 
         // The first tick back only re-establishes the baseline
         expect(floatedUnits()).toEqual([]);
@@ -160,9 +186,9 @@ describe('cleanup unregisters the setting-change listeners it registered', () =>
 
 describe('the unit tiles are looked up once, not per tick', () => {
     test('a run of ticks costs one query for the tiles', () => {
-        hooks.battle(tick()); // establishes the health to compare against
+        battle(tick()); // establishes the health to compare against
         document.querySelectorAll.mockClear();
-        for (let i = 0; i < 5; i++) hooks.battle(tick());
+        for (let i = 0; i < 5; i++) battle(tick());
 
         const tileQueries = document.querySelectorAll.mock.calls.filter((call) =>
             String(call[0]).includes('BattlePanel_monster')
@@ -171,12 +197,12 @@ describe('the unit tiles are looked up once, not per tick', () => {
     });
 
     test('a new battle drops the held tiles', () => {
-        hooks.battle(tick('b1'));
-        hooks.battle(tick('b1'));
+        battle(tick('b1'));
+        battle(tick('b1'));
         document.querySelectorAll.mockClear();
 
-        hooks.battle(tick('b2'));
-        hooks.battle(tick('b2'));
+        battle(tick('b2'));
+        battle(tick('b2'));
 
         const tileQueries = document.querySelectorAll.mock.calls.filter((call) =>
             String(call[0]).includes('BattlePanel_monster')
@@ -185,13 +211,13 @@ describe('the unit tiles are looked up once, not per tick', () => {
     });
 
     test('the battle panel being rebuilt drops them too', () => {
-        hooks.battle(tick());
-        hooks.battle(tick());
+        battle(tick());
+        battle(tick());
         document.querySelectorAll.mockClear();
 
         mountBattlePanel();
         hooks.areaCallback(document.querySelector('[class*="BattlePanel_playersArea"]'));
-        hooks.battle(tick());
+        battle(tick());
 
         const tileQueries = document.querySelectorAll.mock.calls.filter((call) =>
             String(call[0]).includes('BattlePanel_monster')
@@ -202,11 +228,11 @@ describe('the unit tiles are looked up once, not per tick', () => {
 
 describe('a tab nobody is looking at', () => {
     test('draws nothing at all', () => {
-        hooks.battle(tick());
+        battle(tick());
         vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
         document.querySelectorAll.mockClear();
 
-        hooks.battle(tick());
+        battle(tick());
 
         const tileQueries = document.querySelectorAll.mock.calls.filter((call) =>
             String(call[0]).includes('BattlePanel_monster')
@@ -218,7 +244,7 @@ describe('a tab nobody is looking at', () => {
 describe('making a tile a positioning context', () => {
     test('asks the computed style once per tile, not once per tick', () => {
         const computed = vi.spyOn(window, 'getComputedStyle');
-        for (let i = 0; i < 5; i++) hooks.battle(tick());
+        for (let i = 0; i < 5; i++) battle(tick());
 
         // One tile took damage each tick; only the first pass may measure it
         expect(computed.mock.calls.length).toBeLessThanOrEqual(2);
@@ -235,16 +261,16 @@ describe('which unit a number lands on', () => {
         // pMap key 0 is the first *player*. With the two *Area wrappers in the
         // tile list the ally number landed on the monsters wrapper instead, and
         // the wrapper is not a unit, so nothing identified it as wrong.
-        hooks.battle(tick()); // establishes the baseline health
+        battle(tick()); // establishes the baseline health
         clearFloats();
-        hooks.battle(tick());
+        battle(tick());
 
         expect(floatedUnits().sort()).toEqual(['monster-0', 'player-0']);
     });
 
     test('a re-rendered panel is not drawn onto the detached tiles', () => {
-        hooks.battle(tick());
-        hooks.battle(tick());
+        battle(tick());
+        battle(tick());
         const stale = document.querySelector('[data-unit="player-0"]');
         const before = stale.childElementCount;
 
@@ -254,7 +280,7 @@ describe('which unit a number lands on', () => {
         document.querySelector('[class*="BattlePanel_playersArea"]').innerHTML =
             '<div class="CombatUnit_combatUnit__1m3XT" data-unit="player-0"></div>';
         clearFloats();
-        hooks.battle(tick());
+        battle(tick());
 
         expect(stale.childElementCount).toBe(before);
         expect(floatedUnits().sort()).toEqual(['monster-0', 'player-0']);
@@ -265,13 +291,60 @@ describe('two labyrinth rooms in a row, both battle 1', () => {
     test('a room’s first tick is not compared with the health the last room ended on', () => {
         const roomTick = (cHP) => ({ battleId: 1, mMap: {}, pMap: { 0: { cHP } } });
         hooks.newBattle({ battleId: 1, players: [] });
-        hooks.battle(roomTick(900));
-        hooks.battle(roomTick(800));
+        battle(roomTick(900));
+        battle(roomTick(800));
         const before = floatedUnits().length;
         expect(before).toBeGreaterThan(0);
 
         hooks.newBattle({ battleId: 1, players: [] });
-        hooks.battle(roomTick(300));
+        battle(roomTick(300));
         expect(floatedUnits()).toHaveLength(before);
+    });
+});
+
+describe('the tick handler leaves the drawing to the next frame', () => {
+    test('a tick reads no layout and adds no node until the frame runs', () => {
+        battle(tick()); // the baseline
+        clearFloats();
+        const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects');
+        document.querySelectorAll.mockClear();
+
+        hooks.battle(tick());
+        expect(rects).not.toHaveBeenCalled();
+        expect(document.querySelectorAll.mock.calls.filter(([sel]) => String(sel).includes('BattlePanel'))).toEqual([]);
+        expect(floatedUnits()).toEqual([]);
+
+        flushFrame();
+        expect(rects).toHaveBeenCalledTimes(1);
+        expect(floatedUnits().sort()).toEqual(['monster-0', 'player-0']);
+    });
+
+    test('two ticks before a frame draw both, in one frame', () => {
+        battle(tick());
+        clearFloats();
+        hooks.battle(tick());
+        hooks.battle(tick());
+        expect(frames.queue).toHaveLength(1);
+        flushFrame();
+        expect(floatedUnits()).toHaveLength(4);
+    });
+
+    test('a frame that comes after the animation would have ended draws nothing stale', () => {
+        battle(tick());
+        clearFloats();
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+        hooks.battle(tick());
+        now.mockReturnValue(1_000_000 + 5_000);
+        flushFrame();
+        expect(floatedUnits()).toEqual([]);
+    });
+
+    test('turning the numbers off drops a frame still waiting', () => {
+        battle(tick());
+        clearFloats();
+        hooks.battle(tick());
+        combatText.cleanup();
+        expect(frames.queue).toEqual([]);
+        combatText.initialize();
     });
 });
