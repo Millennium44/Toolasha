@@ -20,6 +20,9 @@ import {
     runSwitchSims,
     styleLabel,
     switchStyles,
+    TIER_MODES,
+    tierLabel,
+    weaponItemLevels,
     weaponsForStyle,
     workersPerRun,
     buildSlicer,
@@ -356,9 +359,11 @@ export function rankResultHtml(result) {
             unpriced
                 ? `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc(unpricedOf(r.cost).join(', '))}</div>`
                 : ''
-        }<div style="font-size:10px; color:${GAME_COLORS.textDim};">Match: ${esc(MATCH_LABELS[match])}</div></td>${METRICS.map(
-            (metric) => `<td style="${td}">${metricValueHtml(metric, m)}</td>`
-        ).join('')}<td style="${td}">${r.current ? '—' : costCellHtml(r.cost)}</td></tr>`;
+        }<div style="font-size:10px; color:${GAME_COLORS.textDim};">Match: ${esc(MATCH_LABELS[match])}${
+            r.current ? '' : ` · Tier: ${esc(tierLabel(result.tier ?? 'best'))}`
+        }</div></td>${METRICS.map((metric) => `<td style="${td}">${metricValueHtml(metric, m)}</td>`).join(
+            ''
+        )}<td style="${td}">${r.current ? '—' : costCellHtml(r.cost)}</td></tr>`;
     });
     for (const r of unrun) {
         html += `<tr data-switch-rank-row="${esc(r.key)}" style="opacity:0.6;"><td style="${td}">–</td><td style="${td}">${esc(
@@ -370,7 +375,7 @@ export function rankResultHtml(result) {
     for (const r of greyed) {
         html += `<tr data-switch-rank-row="${esc(r.key)}" data-unwearable style="opacity:0.45;"><td style="${td}">–</td><td style="${td}">${esc(
             r.styleLabel
-        )}</td><td style="${td}" colspan="5">Cannot be worn: ${esc(r.reason)}</td></tr>`;
+        )}</td><td style="${td}" colspan="5">${esc(r.reason)}</td></tr>`;
     }
     html += '</table>';
     if (!measured.length && !unrun.length && greyed.length) {
@@ -403,6 +408,8 @@ export class WeaponSwitchPanel {
         this._hrid = null;
         this._mode = 'compare';
         this._match = 'equivalent';
+        /** Rank's weapon tier: `best`, `worn` or an item level */
+        this._tier = 'best';
         this._picked = '';
         /** @type {Map<string, Object>} Results by player hrid, mode, Match and weapon */
         this._results = new Map();
@@ -422,7 +429,14 @@ export class WeaponSwitchPanel {
      * @returns {string}
      */
     _key(ctx, mode = this._mode) {
-        return [this._hrid, mode, this._match, mode === 'compare' ? this._picked : '', inputSignature(ctx)].join('|');
+        return [
+            this._hrid,
+            mode,
+            this._match,
+            this._tier,
+            mode === 'compare' ? this._picked : '',
+            inputSignature(ctx),
+        ].join('|');
     }
 
     /**
@@ -494,7 +508,19 @@ export class WeaponSwitchPanel {
             running ? 'disabled' : ''
         } style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${MATCH_MODES.map(
             (m) => `<option value="${m}" ${m === this._match ? 'selected' : ''}>${MATCH_LABELS[m]}</option>`
-        ).join('')}</select></label></div>`;
+        ).join('')}</select></label>`;
+        const tiers = [...TIER_MODES, ...weaponItemLevels(ctx.gameData)];
+        html += `<label style="color:${GAME_COLORS.textDim};">Tier <select data-switch-tier ${
+            running ? 'disabled' : ''
+        } style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${tiers
+            .map(
+                (t) =>
+                    `<option value="${esc(String(t))}" ${String(t) === String(this._tier) ? 'selected' : ''}>${esc(tierLabel(t))}</option>`
+            )
+            .join('')}</select></label></div>`;
+        if (this._mode === 'compare') {
+            html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px;">Tier picks each style's weapon for Rank; Compare uses the weapon you pick.</div>`;
+        }
 
         const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
         if (this._mode === 'compare') html += this._compareControls(ctx, dto, running);
@@ -586,6 +612,10 @@ export class WeaponSwitchPanel {
         const target = event.target;
         if (target.matches?.('[data-switch-match]')) {
             this._match = target.value;
+            this._status = '';
+            this.render();
+        } else if (target.matches?.('[data-switch-tier]')) {
+            this._tier = /^\d+$/.test(target.value) ? Number(target.value) : target.value;
             this._status = '';
             this.render();
         } else if (target.matches?.('[data-switch-weapon]')) {
@@ -680,6 +710,7 @@ export class WeaponSwitchPanel {
             !this._el ||
             this._hrid !== run.hrid ||
             this._match !== run.match ||
+            this._tier !== run.tier ||
             this._picked !== run.picked ||
             !ctx.stillOwner(ctx.ownerId)
         );
@@ -687,7 +718,7 @@ export class WeaponSwitchPanel {
 
     async _runCompare() {
         // Who and what this run is for, read before the first await
-        const run = { hrid: this._hrid, match: this._match, picked: this._picked };
+        const run = { hrid: this._hrid, match: this._match, tier: this._tier, picked: this._picked };
         const ctx = this._getContext(run.hrid);
         if (ctx?.error || !run.picked) {
             this._status = ctx?.error || '';
@@ -736,7 +767,7 @@ export class WeaponSwitchPanel {
     }
 
     async _runRank() {
-        const run = { hrid: this._hrid, match: this._match, picked: this._picked };
+        const run = { hrid: this._hrid, match: this._match, tier: this._tier, picked: this._picked };
         const ctx = this._getContext(run.hrid);
         if (ctx?.error) {
             this._status = ctx.error;
@@ -766,12 +797,16 @@ export class WeaponSwitchPanel {
             }
             const pick = weaponsForStyle(dto, ctx.gameData, style, {
                 match: run.match,
+                tier: run.tier,
                 makeHoldings,
                 buyPrice: pricing.buyPrice,
             });
             if (!pick.weapons.length) {
-                const reason = pick.unwearable.map((w) => `${w.name} needs ${w.unmet.join(', ')}`).join('; ');
-                rows.push({ key: style, styleLabel: styleLabel(style), kit: null, reason: reason || 'no weapon' });
+                const unwearable = pick.unwearable.map((w) => `${w.name} needs ${w.unmet.join(', ')}`).join('; ');
+                const reason = unwearable
+                    ? `Cannot be worn: ${unwearable}`
+                    : `Not offered: ${pick.reason || 'no weapon'}`;
+                rows.push({ key: style, styleLabel: styleLabel(style), kit: null, reason });
                 continue;
             }
             const built = await buildKitForMatch(dto, pick.weapons, ctx.gameData, {
@@ -782,7 +817,12 @@ export class WeaponSwitchPanel {
             });
             if (this._stale(ctx, run)) return;
             if (!built.kit.ok) {
-                rows.push({ key: style, styleLabel: styleLabel(style), kit: null, reason: built.kit.reason });
+                rows.push({
+                    key: style,
+                    styleLabel: styleLabel(style),
+                    kit: null,
+                    reason: `Not offered: ${built.kit.reason}`,
+                });
                 continue;
             }
             rows.push({
@@ -800,6 +840,7 @@ export class WeaponSwitchPanel {
             gameData: ctx.gameData,
             rows,
             match: run.match,
+            tier: run.tier,
             metrics: new Map(),
             hours: Math.max(MIN_SWITCH_HOURS, ctx.hours || 0),
             stopped: false,

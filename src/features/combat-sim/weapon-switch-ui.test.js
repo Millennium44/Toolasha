@@ -532,3 +532,45 @@ describe('the switch cost in words', () => {
         expect(line(both)).toContain(': unknown');
     });
 });
+
+describe('Tier', () => {
+    const setTier = (value) => {
+        const select = mount.querySelector('[data-switch-tier]');
+        select.value = String(value);
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    test('offers Best you can wear (default), Same as worn and each weapon item level; Compare says it is not used', () => {
+        panel.open('player1');
+        const options = [...mount.querySelectorAll('[data-switch-tier] option')].map((o) => o.textContent);
+        expect(options).toEqual([
+            'Best you can wear',
+            'Same as worn',
+            'Item level 85',
+            'Item level 90',
+            'Item level 95',
+        ]);
+        expect(mount.querySelector('[data-switch-tier]').value).toBe('best');
+        expect(text()).toContain('Compare uses the weapon you pick');
+    });
+
+    test('a fixed item level ranks that tier, greys a style with none there, and is its own result', async () => {
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        setTier(85);
+        press('[data-switch-run="rank"]');
+        await flush();
+        const table = mount.querySelector('[data-switch-rank]');
+        expect(table.querySelector('[data-switch-rank-row="stab"]').textContent).toContain(
+            'Not offered: no weapon of this style at item level 85'
+        );
+        expect(table.querySelector('[data-switch-rank-row="ranged"]').textContent).toContain('Vampiric Bow');
+        expect(table.querySelector('[data-switch-rank-row="ranged"]').textContent).toContain('Tier: Item level 85');
+        // Best you can wear has no result yet; back to 85 shows the one run
+        setTier('best');
+        expect(mount.querySelector('[data-switch-rank]')).toBeNull();
+        setTier(85);
+        expect(mount.querySelector('[data-switch-rank]')).not.toBeNull();
+        expect(runs.calls).toHaveLength(1);
+    });
+});

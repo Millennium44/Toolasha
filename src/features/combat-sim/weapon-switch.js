@@ -1071,61 +1071,110 @@ export function priceSwitch(kit, options) {
     };
 }
 
+/** Tier choices for the ranking; a number is a fixed item level */
+export const TIER_MODES = ['best', 'worn'];
+export const TIER_LABELS = { best: 'Best you can wear', worn: 'Same as worn' };
+
 /**
- * The weapons that could stand for one style in the ranking, best first under a Match mode, and the ones the
- * character cannot wear.
+ * @param {string|number} tier
+ * @returns {string} How a Tier choice reads on a row
+ */
+export function tierLabel(tier) {
+    return TIER_LABELS[tier] || `Item level ${tier}`;
+}
+
+/**
+ * The distinct item levels of the weapons in game data, for the fixed-level Tier choices.
+ * @param {Object} gameData
+ * @returns {number[]} Ascending
+ */
+export function weaponItemLevels(gameData) {
+    const levels = new Set();
+    for (const [hrid, item] of Object.entries(gameData?.itemDetailMap || {})) {
+        const slot = item?.equipmentDetail?.type;
+        if ((slot !== MAIN_HAND && slot !== TWO_HAND) || !hasCombatStats(item)) continue;
+        if (weaponStyleKey(hrid, item) === 'unknown') continue;
+        levels.add(item.itemLevel || 0);
+    }
+    return [...levels].sort((a, b) => a - b);
+}
+
+/**
+ * The weapons that could stand for one style in the ranking, best first, and the ones the character cannot wear.
  *
- * - `held`: the best copy held (highest item level, then enhancement); else the cheapest of the highest tier not
- *   above the worn weapon's, ★ only for a worn ★.
- * - `equivalent`: the nearest item level to the worn weapon, ★ for ★ (plain when the style has no ★ there); a copy
- *   held at the worn level first, else the cheapest of that tier.
- * - `budget`: every wearable weapon, strongest first (item level, ★ before plain): the budget search takes the first
- *   it can afford.
+ * Tier picks the item level: the highest the character can wear ("Best you can wear"), the nearest to the worn
+ * weapon's ("Same as worn", the higher on a tie), or a fixed item level. ★ is kept only for a worn ★ (plain for
+ * plain), the other kind only when the tier has none of the chosen kind; under Held, a copy held at that item level
+ * is used whichever kind it is. Match then picks within that tier:
+ *
+ * - `held`: the best copy held at the tier, else the cheapest of the tier bought at +0.
+ * - `equivalent`: a copy held at the worn enhancement, else the cheapest of the tier at that enhancement.
+ * - `budget`: every weapon of the tier, ★ first: the budget search takes the first it can afford.
  *
  * @param {Object} dto
  * @param {Object} gameData
  * @param {string} styleKey
  * @param {Object} options
  * @param {string} options.match
+ * @param {string|number} [options.tier='best'] - One of {@link TIER_MODES}, or an item level
  * @param {Function} options.makeHoldings - () → a fresh {@link Holdings}
  * @param {Function} [options.buyPrice]
- * @returns {{weapons: string[], unwearable: Array<{hrid: string, name: string, unmet: string[]}>}}
+ * @returns {{weapons: string[], unwearable: Array<{hrid: string, name: string, unmet: string[]}>,
+ *   itemLevel?: number, reason?: string}} No weapons: `unwearable` (none can be worn) or `reason` (none at the tier)
  */
 export function weaponsForStyle(dto, gameData, styleKey, options) {
-    const { match, makeHoldings, buyPrice = defaultBuyPrice } = options;
+    const { match, tier = 'best', makeHoldings, buyPrice = defaultBuyPrice } = options;
     const all = listSwitchWeapons(dto, gameData).filter((w) => w.styleKey === styleKey && !w.isCurrent);
     const wearable = all.filter((w) => w.wearable);
-    if (!wearable.length) {
-        return { weapons: [], unwearable: all.map((w) => ({ hrid: w.hrid, name: w.name, unmet: w.unmet })) };
-    }
+    const unwearableOf = (list) => list.map((w) => ({ hrid: w.hrid, name: w.name, unmet: w.unmet }));
+    if (!wearable.length) return { weapons: [], unwearable: unwearableOf(all) };
     const details = gameData?.itemDetailMap || {};
     const current = currentWeapon(dto, gameData);
-    const hrids = wearable.map((w) => w.hrid);
-    if (match === 'budget') {
-        const order = [...wearable].sort((a, b) => b.itemLevel - a.itemLevel || Number(b.refined) - Number(a.refined));
-        return { weapons: order.map((w) => w.hrid), unwearable: [] };
-    }
-    const ref = current
-        ? { itemLevel: current.item?.itemLevel || 0, refined: current.hrid.endsWith('_refined') }
-        : null;
-    let pool = hrids;
-    if (match === 'held' && ref && !bestHeld(hrids, details, makeHoldings())) {
-        // Nothing held: no tier above the worn one; the lowest the character can wear when all are above it
-        const below = hrids.filter((hrid) => (details[hrid]?.itemLevel || 0) <= ref.itemLevel);
-        if (!below.length) {
-            const lowest = Math.min(...hrids.map((hrid) => details[hrid]?.itemLevel || 0));
-            pool = hrids.filter((hrid) => (details[hrid]?.itemLevel || 0) === lowest);
+
+    let itemLevel;
+    if (typeof tier === 'number' || /^\d+$/.test(String(tier))) {
+        itemLevel = Number(tier);
+        if (!wearable.some((w) => w.itemLevel === itemLevel)) {
+            const atLevel = all.filter((w) => w.itemLevel === itemLevel);
+            return atLevel.length
+                ? { weapons: [], unwearable: unwearableOf(atLevel), itemLevel }
+                : {
+                      weapons: [],
+                      unwearable: [],
+                      itemLevel,
+                      reason: `no weapon of this style at item level ${itemLevel}`,
+                  };
         }
+    } else if (tier === 'worn' && current) {
+        const target = current.item?.itemLevel || 0;
+        const distance = (w) => Math.abs(w.itemLevel - target);
+        const nearest = Math.min(...wearable.map(distance));
+        itemLevel = Math.max(...wearable.filter((w) => distance(w) === nearest).map((w) => w.itemLevel));
+    } else {
+        itemLevel = Math.max(...wearable.map((w) => w.itemLevel));
+    }
+    const atTier = wearable.filter((w) => w.itemLevel === itemLevel).map((w) => w.hrid);
+    const refined = Boolean(current?.hrid?.endsWith('_refined'));
+    const sameKind = atTier.filter((hrid) => hrid.endsWith('_refined') === refined);
+    const pool = sameKind.length ? sameKind : atTier;
+
+    if (match === 'budget') {
+        const order = [...pool].sort((a, b) => Number(b.endsWith('_refined')) - Number(a.endsWith('_refined')));
+        return { weapons: order, unwearable: [], itemLevel };
+    }
+    if (match === 'held') {
+        const held = bestHeld(atTier, details, makeHoldings());
+        if (held) return { weapons: [held.hrid], unwearable: [], itemLevel };
     }
     const pick = pickPiece(pool, {
-        match,
+        match: match === 'held' ? 'held' : 'equivalent',
         level: match === 'equivalent' ? current?.enhancementLevel || 0 : 0,
-        ref: match === 'held' && pool !== hrids ? null : ref,
+        ref: { itemLevel, refined },
         details,
         holdings: makeHoldings(),
         buyPrice,
     });
-    return { weapons: pick ? [pick.hrid] : [], unwearable: [] };
+    return { weapons: pick ? [pick.hrid] : [], unwearable: [], itemLevel };
 }
 
 /**

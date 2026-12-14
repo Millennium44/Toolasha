@@ -42,6 +42,7 @@ import {
     priceSwitch,
     runSwitchSims,
     switchStyles,
+    weaponItemLevels,
     weaponStyleKey,
     weaponsForStyle,
 } from './weapon-switch.js';
@@ -99,6 +100,63 @@ describe('styles', () => {
         expect(out.unwearable).toEqual([
             { hrid: '/items/blazing_trident', name: 'Blazing Trident', unmet: ['Magic 95 (has 50)'] },
         ]);
+    });
+});
+
+describe('Tier picks the item level, Match the copy', () => {
+    const none = (dto) => () => new Holdings({ dto, isSelf: true, items: [], abilities: [] });
+    const style = (dto, styleKey, match, tier, makeHoldings = none(dto)) =>
+        weaponsForStyle(dto, gameData(), styleKey, { match, tier, makeHoldings });
+
+    test('the weapon item levels in game data are the fixed Tier choices', () => {
+        expect(weaponItemLevels(gameData())).toEqual([85, 90, 95]);
+    });
+
+    test('Best you can wear (the default): the highest item level, plain for a plain worn weapon', () => {
+        const dto = slasher();
+        prices.buy['/items/cursed_bow|10'] = 6e6;
+        const out = weaponsForStyle(dto, gameData(), 'ranged', { match: 'equivalent', makeHoldings: none(dto) });
+        expect(out).toMatchObject({ weapons: ['/items/cursed_bow'], itemLevel: 95 });
+    });
+
+    test('★ only for a worn ★; Held uses a held copy at the tier whichever kind it is', () => {
+        const star = slasher({ refined: true });
+        expect(style(star, 'ranged', 'equivalent', 'best').weapons).toEqual(['/items/cursed_bow_refined']);
+        // Plain worn, but the ★ +10 is held at the tier
+        const dto = slasher();
+        expect(style(dto, 'ranged', 'held', 'best', self(dto)).weapons).toEqual(['/items/cursed_bow_refined']);
+        // Nothing held: the plain bow of the tier, bought at +0
+        expect(style(dto, 'ranged', 'held', 'best').weapons).toEqual(['/items/cursed_bow']);
+    });
+
+    test('Same as worn: the nearest item level to the worn weapon, the higher on a tie', () => {
+        // Taurus is 90: the 85 and 95 bows are both 5 away
+        expect(style(slasher(), 'ranged', 'held', 'worn')).toMatchObject({ itemLevel: 95 });
+    });
+
+    test('a fixed item level: that tier, or a greyed reason when the style has none there', () => {
+        const dto = slasher();
+        expect(style(dto, 'ranged', 'held', 85)).toMatchObject({ weapons: ['/items/vampiric_bow'], itemLevel: 85 });
+        expect(style(dto, 'ranged', 'held', '85').weapons).toEqual(['/items/vampiric_bow']);
+        expect(style(dto, 'stab', 'held', 85)).toEqual({
+            weapons: [],
+            unwearable: [],
+            itemLevel: 85,
+            reason: 'no weapon of this style at item level 85',
+        });
+        // The tier exists but cannot be worn: listed with why
+        // (Ranged 80: the 95 crossbow can be worn, the 85 bow cannot)
+        const lowRanged = { ...dto, rangedLevel: 80 };
+        expect(style(lowRanged, 'ranged', 'held', 85)).toMatchObject({
+            weapons: [],
+            unwearable: [{ hrid: '/items/vampiric_bow', unmet: ['Ranged 85 (has 80)'] }],
+        });
+    });
+
+    test('Same total cost searches the tier only, ★ first', () => {
+        const star = slasher({ refined: true });
+        expect(style(star, 'ranged', 'budget', 'best').weapons).toEqual(['/items/cursed_bow_refined']);
+        expect(style(slasher(), 'ranged', 'budget', 85).weapons).toEqual(['/items/vampiric_bow']);
     });
 });
 
@@ -226,18 +284,6 @@ describe('the switched kit', () => {
         const kit = buildSwitchedKit(dto, pick.weapons[0], gameData(), { holdings: self(dto)() });
         expect(kit.weapon).toMatchObject({ level: 10, held: true });
         expect(kit.buys.some((b) => b.role === 'weapon')).toBe(false);
-    });
-
-    test('held mode with nothing held of the style buys the cheapest at the worn tier, plain for plain', () => {
-        const dto = slasher();
-        prices.buy['/items/vampiric_bow|0'] = 4e6;
-        prices.buy['/items/cursed_bow|0'] = 6e6;
-        const pick = weaponsForStyle(dto, gameData(), 'ranged', {
-            match: 'held',
-            makeHoldings: () => new Holdings({ dto, isSelf: true, items: [], abilities: [] }),
-        });
-        // Taurus is item level 90: the 95 tier is above it, so the 85 bow
-        expect(pick.weapons).toEqual(['/items/vampiric_bow']);
     });
 
     test('two-hand to one-hand adds an off hand at the weapon level; one-hand to two-hand drops it', () => {
