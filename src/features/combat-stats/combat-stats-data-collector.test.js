@@ -427,6 +427,32 @@ describe('coming back to a run already in progress', () => {
 
         expect(archiveSession).not.toHaveBeenCalled();
     });
+
+    test('labyrinth rooms are not archived as runs, and the zone runs either side of them are', async () => {
+        // Every labyrinth room states its own combatStartTime, so each room
+        // read as a finished run when the next arrived and filled the capped
+        // archive with rooms
+        const battle = (combatStartTime, battleId = 1) =>
+            collector.onNewBattle({
+                battleId,
+                combatStartTime,
+                players: [{ character: { id: 'me', name: 'Millennium44' }, loot: {}, consumables: [] }],
+            });
+        await collector.initialize();
+
+        fighting(ZONE);
+        await battle('2026-08-03T01:00:00Z', 40);
+        fighting('/actions/labyrinth/explore');
+        await battle('2026-08-03T02:00:00Z');
+        await battle('2026-08-03T02:01:00Z');
+        await battle('2026-08-03T02:02:00Z');
+        fighting(ZONE);
+        await battle('2026-08-03T03:00:00Z');
+        await battle('2026-08-03T04:00:00Z');
+
+        const archived = archiveSession.mock.calls.map(([run]) => run.combatStartTime);
+        expect(archived).toEqual(['2026-08-03T01:00:00Z', '2026-08-03T03:00:00Z']);
+    });
 });
 
 describe('deciding whether a stored run still describes anything', () => {

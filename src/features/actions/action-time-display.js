@@ -787,6 +787,8 @@ class ActionTimeDisplay {
         this.unregisterActionNameObserver = null;
         this.characterInitHandler = null; // Handler for character switch
         this.buffsUpdatedHandler = null; // Repaints the bar when worn gear or drinks change mid-run
+        this.consumablesUpdatedHandler = null; // Repaints the bar when the drink slots change mid-run
+        this.actionCompletedHandler = null; // Repaints the bar as an endless action completes
         this.activeProfitCalculationId = null; // Track active profit calculation to prevent race conditions
         this.activeBarProfitId = null;
         this.waitForPanelTimeout = null;
@@ -2078,6 +2080,39 @@ class ActionTimeDisplay {
                 if (this.buffsUpdatedHandler) {
                     dataManager.off('buffs_updated', this.buffsUpdatedHandler);
                     this.buffsUpdatedHandler = null;
+                }
+            });
+        }
+
+        // The drinks the bar counts are read from the drink slots, which arrive in their own message. A tea
+        // swapped, or one whose last cup ran out, changes them with no promise the buff message comes after
+        if (!this.consumablesUpdatedHandler) {
+            this.consumablesUpdatedHandler = () => {
+                this.updateDisplay();
+            };
+            dataManager.on('consumables_updated', this.consumablesUpdatedHandler);
+            registry.registerCleanup(() => {
+                if (this.consumablesUpdatedHandler) {
+                    dataManager.off('consumables_updated', this.consumablesUpdatedHandler);
+                    this.consumablesUpdatedHandler = null;
+                }
+            });
+        }
+
+        // An endless action's header text never changes, so nothing above repaints the bar as the run goes on:
+        // a level gained mid-run raises its efficiency, and every completion spends the materials its limit
+        // and time are counted from. A counted action's header changes with each completion and repaints then.
+        if (!this.actionCompletedHandler) {
+            this.actionCompletedHandler = () => {
+                const running = runningAction(dataManager.getCurrentActions?.() || []);
+                if (!running || running.hasMaxCount || running.actionHrid?.includes('/combat/')) return;
+                this.updateDisplay();
+            };
+            dataManager.on('action_completed', this.actionCompletedHandler);
+            registry.registerCleanup(() => {
+                if (this.actionCompletedHandler) {
+                    dataManager.off('action_completed', this.actionCompletedHandler);
+                    this.actionCompletedHandler = null;
                 }
             });
         }

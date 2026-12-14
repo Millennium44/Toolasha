@@ -53,6 +53,7 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         emit: (event, data) => game.dm[event]?.(data),
         isFromActiveSocket: (context) => context?.socket === game.activeSocket,
+        getIsCharacterSwitching: () => game.switching === true,
     },
 }));
 vi.mock('../../core/websocket.js', () => ({
@@ -164,6 +165,7 @@ const fighting = (difficultyTier) => {
 describe('bestiary points alerts', () => {
     beforeEach(async () => {
         game.settings = { [MASTER_SETTING]: true };
+        game.switching = false;
         alerts.stoppedOn = null;
         game.monsters = null;
         game.characterId = 'char-a';
@@ -484,6 +486,43 @@ describe('bestiary points alerts', () => {
         game.stored.set(`${TARGET_KEY}_char-b`, 3);
         await alerts.initialize();
         expect(alerts.estimatedCounts()).toBeNull();
+    });
+
+    test('a character switch keeps the departing character’s reading for when they come back', async () => {
+        await reading({ fly: 9 }); // 1 point, target 3
+        await alerts.initialize();
+        expect(game.stored.get(`${BASELINE_KEY}_char-a`)).toEqual({ '/monsters/fly': 9 });
+
+        // A real switch: the data manager raises its flag, the registry empties the settings map (every
+        // per-character setting then reads as its default, so this one reads off), and the listeners run
+        game.switching = true;
+        game.settings = {};
+        game.dm.character_switching();
+        expect(game.stored.get(`${BASELINE_KEY}_char-a`)).toEqual({ '/monsters/fly': 9 });
+
+        // Over to another character and back; the game does not send the Bestiary again on a switch
+        game.characterId = 'char-b';
+        game.monsters = null;
+        game.switching = false;
+        game.settings = { [MASTER_SETTING]: true };
+        await alerts.initialize();
+        expect(alerts.estimatedCounts()).toBeNull();
+        game.switching = true;
+        game.settings = {};
+        game.dm.character_switching();
+
+        game.characterId = 'char-a';
+        game.switching = false;
+        game.settings = { [MASTER_SETTING]: true };
+        await alerts.initialize();
+        expect(alerts.estimatedCounts()).toEqual({ '/monsters/fly': 9 });
+
+        // And it goes on counting from there: the tenth fly is the target
+        fighting(0);
+        wave(['fly']);
+        await kill();
+        expect(game.notified).toHaveLength(1);
+        expect(game.notified[0].message).toContain('about 3 points');
     });
 
     test('guild trial monsters and fights with no combat action are not estimated', async () => {

@@ -12,6 +12,19 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The production board re-ranks when the Iron Cow valuation, game mode or a skill's saved loadout changes, and says when revenue rather than cost is understated.
 - Character Select no longer shows a taken-over tab's old queue as current, and an idle alert is not repeated when another tab opens that character.
 
+### Audit round 56: undercut alerts, enhancing, combat stats
+
+- Undercut alerts no longer treat your own filled, cancelled or repriced listing as the undercut.
+- The enhancement tracker extends the newest matching session after a reload, not an old finished one.
+- The combat level panel keeps its session when you click a monster mid-fight, and labyrinth rooms no longer fill the combat session history.
+
+### Audit round 55: tooltips, action bar, consumables, houses
+
+- Item tooltips mark craft profit as a bound when an input or drop has no price, and a reused collection tooltip clears the last item's lines.
+- The action bar repaints when drinks change or an endless action completes, and the activity line says when an upgrade item or coins ran out.
+- Consumables: the idle plan buys at the ask, restock totals name unpriced items, and a parked buy count no longer carries to the next character.
+- Houses: the header skips unticked rooms, and a failed read can no longer wipe the saved list. The bestiary alert keeps its reading across a character switch.
+
 ### Audit round 54: combat sim, guild, dungeons
 
 - Combat Sim results, All Zones and Compare zones mark figures that leave out an unpriced drop, drink or key instead of treating it as free.

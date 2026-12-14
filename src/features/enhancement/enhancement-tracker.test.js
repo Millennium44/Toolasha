@@ -517,3 +517,36 @@ describe('auto-resume predicts the resumed leg on its own', () => {
         expect(seven.predictions).toBeNull();
     });
 });
+
+describe('finding a completed session to extend', () => {
+    test('picks the most recently active match, not the oldest one stored', async () => {
+        // Two completed climbs of the same item to the same level: one weeks ago, one today
+        const old = createSession('/items/sword', 'Sword', 0, 5, 0);
+        old.id = 'session_old';
+        old.startTime = 1_000;
+        old.lastUpdateTime = 2_000;
+        old.endTime = 3_000;
+        old.currentLevel = 5;
+        old.state = SessionState.COMPLETED;
+        old.lastAttempt = { actionId: 'a-old', level: 5, timestamp: 2_000 };
+        const recent = createSession('/items/sword', 'Sword', 0, 5, 0);
+        recent.id = 'session_recent';
+        recent.startTime = 900_000;
+        recent.lastUpdateTime = 950_000;
+        recent.endTime = 960_000;
+        recent.currentLevel = 5;
+        recent.state = SessionState.COMPLETED;
+        recent.lastAttempt = { actionId: 'a-recent', level: 5, timestamp: 950_000 };
+        // A third, newer still, of another item at the same level is never a candidate
+        const other = createSession('/items/shield', 'Shield', 0, 5, 0);
+        other.id = 'session_other';
+        other.endTime = 990_000;
+        other.currentLevel = 5;
+        other.state = SessionState.COMPLETED;
+
+        enhancementTracker.sessions = { [old.id]: old, [recent.id]: recent, [other.id]: other };
+        // A new run to +8, picked up mid-run after a reload, with the sword at +5
+        const action = { id: 'a-new', enhancingMaxLevel: 8 };
+        expect(enhancementTracker.findExtendableSession('/items/sword', 5, action)).toBe('session_recent');
+    });
+});

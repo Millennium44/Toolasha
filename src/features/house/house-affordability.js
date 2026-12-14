@@ -31,7 +31,7 @@ import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { getItemPrice } from '../../utils/market-data.js';
-import { readScoped, writeScoped } from '../../utils/character-key.js';
+import { readScopedChecked, writeScoped } from '../../utils/character-key.js';
 import { roomSkill } from '../../utils/room-skills.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { maxHouseRoomLevel } from '../../utils/game-maximums.js';
@@ -107,6 +107,15 @@ export function materialsCost(materials, side) {
 let untracked = new Set();
 
 /**
+ * The character whose stored list `untracked` is known to match, or null.
+ *
+ * Null until a read has answered, and after one that failed: the set is then a guess (empty), and saving
+ * from it would put a near-empty list over a stored one nobody has seen. {@link setRoomTracked} refuses
+ * to write until a read works.
+ */
+let untrackedKnownFor = null;
+
+/**
  * @returns {Set<string>} Room hrids left out of the count
  */
 export function untrackedRooms() {
@@ -124,11 +133,20 @@ export function isRoomTracked(houseRoomHrid) {
 /**
  * Start or stop counting a room.
  *
+ * Refused while the stored list is unknown (its read failed, or has not answered for this character
+ * yet): nothing changes, and the read is tried again so a later press can go through.
+ *
  * @param {string} houseRoomHrid - The room
  * @param {boolean} tracked - Whether it should count
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} False when the change was refused
  */
 export async function setRoomTracked(houseRoomHrid, tracked) {
+    const charId = dataManager.getCurrentCharacterId();
+    if (!charId || untrackedKnownFor !== charId) {
+        console.warn('[Houses] Which rooms to count could not be read, so this change was not saved. Try again.');
+        loadUntrackedRooms();
+        return false;
+    }
     if (tracked) untracked.delete(houseRoomHrid);
     else untracked.add(houseRoomHrid);
 
@@ -137,6 +155,19 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
     } catch (error) {
         console.error('[Houses] Saving which rooms to count failed:', error);
     }
+    return true;
+}
+
+/**
+ * A read of the list failed. A set already known for this character is still right and stays; anything
+ * else (another character's, or none) is dropped, and writes are held until a read works.
+ * @param {string|null} charId - Who the read was for
+ */
+function unreadable(charId) {
+    if (charId && untrackedKnownFor === charId) return;
+    untracked = new Set();
+    untrackedKnownFor = null;
+    console.warn('[Houses] Which rooms to count could not be read; changes are held until it can be.');
 }
 
 /**
@@ -160,15 +191,23 @@ export async function loadUntrackedRooms() {
     // "Database not available" line in the console saying so.
     try {
         await storage.ready;
-        const saved = await readScoped(UNTRACKED_KEY, 'settings', null, { migrate: 'adopt' });
+        // A checked read: a database that could not be read is not "nothing switched off", and the next
+        // untick would save a list built from that guess over the stored one
+        const read = await readScopedChecked(UNTRACKED_KEY, 'settings', { migrate: 'adopt' });
         // The character has moved on since this read started — a slower call
         // for the departed character resolving after a faster call for the
         // new one would otherwise overwrite the new character's set with the
         // old one's, silently applying the wrong exclusions to the wrong house.
         if (dataManager.getCurrentCharacterId() !== charId) return untracked;
-        untracked = Array.isArray(saved) ? new Set(saved) : new Set();
+        if (read.ok) {
+            untracked = Array.isArray(read.value) ? new Set(read.value) : new Set();
+            untrackedKnownFor = charId ?? null;
+        } else {
+            unreadable(charId);
+        }
     } catch (error) {
         console.error('[Houses] Reading which rooms to count failed:', error);
+        if (dataManager.getCurrentCharacterId() === charId) unreadable(charId);
     }
     // Whatever is on screen was drawn against the wrong set
     housesPanel._render();
@@ -497,8 +536,11 @@ class HousesPanel {
 
         const coins = coinBalance();
         const rooms = roomUpgrades(dataManager.getCombinedData()?.characterHouseRoomMap, coins);
-        const buyable = rooms.filter((room) => room.affordable).length;
-        const cheapest = rooms.find((room) => !room.maxed && room.cost > 0);
+        // The header is the Houses tile's own headline, so it leaves out the rooms switched off the count:
+        // a room nobody is saving for is neither affordable nor the cheapest thing to buy next
+        const counted = rooms.filter((room) => isRoomTracked(room.hrid));
+        const buyable = counted.filter((room) => room.affordable).length;
+        const cheapest = counted.find((room) => !room.maxed && room.cost > 0);
 
         this.titleEl.textContent = cheapest
             ? `Houses — ${buyable} affordable · cheapest ${cheapest.name} ${formatLargeNumber(Math.round(cheapest.cost))}`

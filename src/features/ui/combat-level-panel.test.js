@@ -32,6 +32,7 @@ const bus = vi.hoisted(() => ({ handlers: {} }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getSkills: () => game.skills,
+        getCurrentCharacterId: () => 1,
         getInitClientData: () => ({ levelExperienceTable: game.table }),
         on: (event, handler) => {
             (bus.handlers[event] ||= []).push(handler);
@@ -947,6 +948,40 @@ describe('the session starts when combat does', () => {
 
         combatLevelPanel.show();
         expect(sessionText()).toContain('25m 00s');
+    });
+
+    test('clicking a unit mid-fight does not end the session', () => {
+        fire('new_battle');
+        grant('melee', 100_000);
+
+        vi.setSystemTime(new Date('2026-08-02T12:20:00Z'));
+        // A monster's stat sheet: resolved combat details, no session totals
+        fire('battle_unit_fetched', {
+            unit: { combatDetails: { currentHitpoints: 500 }, totalLootMap: null, totalSkillExperienceMap: null },
+        });
+        // Another player's sheet, opened from their profile, carries their own totals
+        fire('battle_unit_fetched', {
+            unit: { character: { id: 999 }, totalLootMap: {}, totalSkillExperienceMap: { '/skills/melee': 5 } },
+        });
+        vi.setSystemTime(new Date('2026-08-02T12:25:00Z'));
+        fire('new_battle');
+
+        combatLevelPanel.show();
+        expect(sessionText()).toContain('25m 00s');
+        expect(sessionText()).toContain('100,000');
+    });
+
+    test('the end-of-run summary ends the session', () => {
+        fire('new_battle');
+        grant('melee', 100_000);
+
+        vi.setSystemTime(new Date('2026-08-02T12:20:00Z'));
+        fire('battle_unit_fetched', { unit: { totalLootMap: {}, totalSkillExperienceMap: { '/skills/melee': 9 } } });
+        vi.setSystemTime(new Date('2026-08-02T12:25:00Z'));
+        fire('new_battle');
+
+        combatLevelPanel.show();
+        expect(sessionText()).toContain('Exp:0');
     });
 
     test('Reset starts the clock again, and the run does not restart it', () => {

@@ -93,7 +93,8 @@ function advance(creditsPerHour, counts, hours, snap) {
         const reached = gained > 0;
         monsters.push({
             monsterHrid: hrid,
-            from: Math.floor(from),
+            // The same allowance the points use: 9.99999999999998 is shown as the 10 it is paid as
+            from: Math.floor(from + 1e-9),
             count,
             // The highest threshold crossed, or the one still ahead
             to: reached ? nextPointCount(count) / 10 : nextAt,

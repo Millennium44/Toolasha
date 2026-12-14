@@ -212,6 +212,19 @@ function formatConsumableCostSide(amount, unpriced = 0, unknownRate = 0, estimat
 }
 
 /**
+ * A restock total with its unpriced items on its face, so a partial sum is never read as the whole bill.
+ * @param {number} cost - Coins for the items that have a price
+ * @param {number} [unpriced] - Items to buy that have no price; they are not in `cost`
+ * @param {number} [estimated] - Priced items whose price is a value-map stand-in
+ * @returns {string} e.g. `2K`, `~2K`, `2K (1 unpriced)`, or `— (2 unpriced)` when nothing was priced
+ */
+function formatRestockCost(cost, unpriced = 0, estimated = 0) {
+    const nothingPriced = unpriced > 0 && !(cost > 0);
+    const total = nothingPriced ? '—' : `${estimated ? '~' : ''}${formatLargeNumber(Math.round(cost))}`;
+    return unpriced ? `${total} (${unpriced} unpriced)` : total;
+}
+
+/**
  * The Buy-all walk's floating control — outside the panel, which hides itself to
  * go shopping, so the walk's next step and its rules stay reachable while the
  * marketplace is up.
@@ -1256,7 +1269,9 @@ class ConsumablesPanel {
                 // Entry keys have their own exact one-per-clear inventory
                 // coverage above. Their measured chest rate is only used for
                 // the consumables table and must not make known food unread.
-                forecasts: seen?.forecasts?.filter((entry) => entry.itemHrid !== keyHrid) || null,
+                // No key row is a supply here: this dungeon's keys are the card's own key line, and a row
+                // for another dungeon's key (the last battle was fought there) spends nothing in this one
+                forecasts: seen?.forecasts?.filter((entry) => entry.itemHrid !== keyHrid && !entry.isKey) || null,
                 runSeconds: runLength?.seconds ?? null,
                 measuredFrom: seen ? 'last measured battle' : null,
                 keysHeld: keyHrid ? heldKeys : null,
@@ -3449,8 +3464,9 @@ class ConsumablesPanel {
                       : 'food unrated — run a sim to rate it';
 
         const listings = dataManager.getMarketListings?.();
-        const forecasts = entries.map(({ itemHrid, perDay }) =>
-            withBuyOrders(
+        const forecasts = entries.map(({ itemHrid, perDay }) => {
+            const prices = getItemPrices(itemHrid);
+            return withBuyOrders(
                 forecast(
                     {
                         itemHrid,
@@ -3458,12 +3474,15 @@ class ConsumablesPanel {
                         inventoryAmount: heldInInventory(inventory, itemHrid),
                         consumptionRate: perDay === null ? null : perDay / 86400,
                         consumedPerDay: perDay === null ? null : Math.ceil(perDay),
+                        // The top ask, as the combat and skilling rows carry it: without it the Buy cell
+                        // weighs an order against no ask at all and reads every book as having nothing for sale
+                        pricePerItem: Number(prices?.ask) > 0 ? Number(prices.ask) : null,
                     },
-                    getItemPrices(itemHrid)
+                    prices
                 ),
                 listings
-            )
-        );
+            );
+        });
         const shortfall = forecasts
             .map((entry) => ({
                 ...refillFor(entry, this.target.seconds),
@@ -3769,7 +3788,7 @@ class ConsumablesPanel {
             const buyLine = document.createElement('div');
             Object.assign(buyLine.style, { textAlign: 'right', padding: '3px 0 1px', fontWeight: 'bold' });
             const buyAll = document.createElement('span');
-            buyAll.textContent = `Buy all ${formatLargeNumber(labTotal)} · ${formatLargeNumber(Math.round(labCost))}`;
+            buyAll.textContent = `Buy all ${formatLargeNumber(labTotal)} · ${formatRestockCost(labCost, labUnpriced)}`;
             Object.assign(buyAll.style, {
                 color: ROW_COLORS.gold,
                 cursor: 'pointer',
@@ -4632,7 +4651,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                 buy.textContent =
                     `Short ${formatLargeNumber(need.items)}` +
                     (need.unrated ? ` known · ${need.unrated} rate unknown` : '') +
-                    ` · ${need.estimated ? '~' : ''}${formatLargeNumber(Math.round(need.cost))}`;
+                    ` · ${formatRestockCost(need.cost, need.unpriced, need.estimated)}`;
                 buy.style.color = COLORS.textDim;
                 buy.title =
                     'What they are short of for this duration and what it would cost. Only they can buy it.' +
@@ -4654,7 +4673,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
             const buyText = need.items
                 ? `Buy all ${formatLargeNumber(need.items)}` +
                   (need.unrated ? ` known · ${need.unrated} rate unknown` : '') +
-                  ` · ${need.estimated ? '~' : ''}${formatLargeNumber(Math.round(need.cost))}`
+                  ` · ${formatRestockCost(need.cost, need.unpriced, need.estimated)}`
                 : '';
             // Keys on the craft route are not part of the count above: they are shopped as materials
             const craftText = craftCount ? `${buyText ? ' + ' : 'Craft '}${formatLargeNumber(craftCount)} keys ⚒` : '';
@@ -4798,6 +4817,9 @@ dataManager.on('character_switched', () => {
     // A walk is the departed character's shortfall and form: nothing of it may press anything for
     // the arriving one
     consumablesPanel._dropBuyWalk();
+    // Nor a quantity a Buy press parked and no buy form took yet: it is the departed character's
+    // shortfall, and the arriving one's next buy form for that item would be filled with it
+    consumablesPanel.autofill.clearQuantity?.();
     consumablesPanel.hide({ remember: false });
     consumablesPanel.reloadIdlePins();
     consumablesPanel.restore();

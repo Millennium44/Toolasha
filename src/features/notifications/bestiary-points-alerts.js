@@ -347,8 +347,11 @@ class BestiaryPointsAlerts {
      * Cleanup
      */
     disable() {
-        // Switched off, not a character switch: what is held now goes stale while kills go unseen
-        if (this.isInitialized && !config.getSetting(MASTER_SETTING)) {
+        // Switched off, not a character switch: what is held now goes stale while kills go unseen. The setting
+        // cannot say which during a switch: the registry empties the settings map before this runs, so it
+        // reads as its default (off), and the departing character's kept reading would be thrown away
+        const switching = dataManager.getIsCharacterSwitching?.() === true;
+        if (this.isInitialized && !switching && !config.getSetting(MASTER_SETTING)) {
             const who = dataManager.getCurrentCharacterId?.() ?? null;
             this.stoppedOn = { who, snapshot: dataManager.getCharacterMonsters?.() ?? null };
             if (who) writeScoped(BASELINE_KEY, null, 'settings').catch(() => {});
