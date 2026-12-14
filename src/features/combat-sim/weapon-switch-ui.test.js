@@ -3,7 +3,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const prices = vi.hoisted(() => ({ buy: {}, sell: {} }));
 /** How the mocked runs end */
-const runs = vi.hoisted(() => ({ calls: [], impl: null }));
+const runs = vi.hoisted(() => ({ calls: [], impl: null, build: null }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getInventory: () => null, getInitClientData: () => null, characterData: {} },
@@ -40,6 +40,7 @@ vi.mock('./weapon-switch.js', async (importOriginal) => {
     const actual = await importOriginal();
     return {
         ...actual,
+        buildKitForMatch: vi.fn((...args) => (runs.build ? runs.build(...args) : actual.buildKitForMatch(...args))),
         runSwitchSims: vi.fn((params) => {
             runs.calls.push(params);
             return runs.impl(params);
@@ -81,12 +82,16 @@ const pick = (hrid) => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
 };
 const press = (selector) => mount.querySelector(selector).click();
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Let the kits build (the page is given back between styles) and the mocked runs settle */
+const flush = async () => {
+    for (let i = 0; i < 30; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
 
 beforeEach(() => {
     prices.buy = {};
     prices.sell = {};
     runs.calls = [];
+    runs.build = null;
     runs.impl = async (params) => ({
         metrics: new Map(params.kits.map((kit, i) => [kit.key, metric(100 + i * 10)])),
         stopped: false,
@@ -301,5 +306,26 @@ describe('figures resting on something unpriced, and what a result is keyed by',
         buffs = { comExp: 1 };
         panel.render();
         expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+    });
+});
+
+describe('a failure while building kits', () => {
+    test('Compare and Rank show the error in the panel and can be run again', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        runs.build = () => {
+            throw new RangeError('Invalid array length');
+        };
+        panel.open('player1');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-status]').textContent).toBe('Compare failed: Invalid array length');
+        expect(mount.querySelector('[data-switch-run="compare"]').disabled).toBe(false);
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-status]').textContent).toBe('Rank failed: Invalid array length');
+        expect(runs.calls).toEqual([]);
+        errors.mockRestore();
     });
 });

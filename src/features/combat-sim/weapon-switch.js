@@ -52,6 +52,14 @@ export const TWO_HAND = '/equipment_types/two_hand';
 const CHARM = '/equipment_types/charm';
 const WEAPON_SLOTS = [TWO_HAND, MAIN_HAND];
 
+/** Kits the budget search builds before it hands the main thread back to the page */
+const BUILDS_PER_YIELD = 4;
+
+/** @returns {Promise<void>} Resolves on a later task, so the page can paint and take input */
+export function yieldToPage() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /** Every run this feature starts simulates at least this many hours (maintainer rule) */
 export const MIN_SWITCH_HOURS = 100;
 
@@ -255,6 +263,9 @@ export function listSwitchWeapons(dto, gameData) {
  * the build wears, and their learned abilities. Anyone else: only what their build wears and casts, since their
  * inventory and book bag are not known. Every copy can be taken once ({@link Holdings#take}), so one ring is never
  * put in two places and a stack of three is three copies.
+ *
+ * Only equipment is kept, and as a count per enhancement level, never one entry per unit: a character can hold coins
+ * and materials in the trillions (a stack of 12T once froze the tab for minutes pushing one entry per coin).
  */
 export class Holdings {
     /**
@@ -263,21 +274,24 @@ export class Holdings {
      * @param {boolean} options.isSelf - Whether it is the live character's
      * @param {Array<Object>|null} [options.items] - `characterItems` (the live character only)
      * @param {Array<Object>|null} [options.abilities] - `characterAbilities` (the live character only)
+     * @param {Object} [options.details] - `itemDetailMap`: an inventory row is kept only when it is equipment
      */
-    constructor({ dto, isSelf, items = null, abilities = null }) {
+    constructor({ dto, isSelf, items = null, abilities = null, details = null }) {
         this.known = Boolean(isSelf && Array.isArray(items));
-        /** @type {Map<string, number[]>} hrid → levels held, best first */
+        /** @type {Map<string, Map<number, number>>} hrid → enhancement level → copies held */
         this._copies = new Map();
         const add = (hrid, level, count = 1) => {
-            if (!hrid) return;
-            if (!this._copies.has(hrid)) this._copies.set(hrid, []);
-            const list = this._copies.get(hrid);
-            for (let i = 0; i < count; i++) list.push(Math.max(0, Math.floor(Number(level) || 0)));
+            if (!hrid || !(count > 0)) return;
+            if (!this._copies.has(hrid)) this._copies.set(hrid, new Map());
+            const byLevel = this._copies.get(hrid);
+            const at = Math.max(0, Math.floor(Number(level) || 0));
+            byLevel.set(at, (byLevel.get(at) || 0) + count);
         };
         if (this.known) {
             for (const row of items) {
                 if (!row?.itemHrid) continue;
                 if (row.itemLocationHrid === MARKETPLACE_LOCATION) continue;
+                if (details && !details[row.itemHrid]?.equipmentDetail) continue;
                 const count = row.count == null ? 1 : Math.floor(Number(row.count) || 0);
                 if (count > 0) add(row.itemHrid, row.enhancementLevel, count);
             }
@@ -286,10 +300,9 @@ export class Holdings {
         // loadout or an edit can wear a copy the read does not list): counted where the read has no copy at that level
         for (const worn of Object.values(dto?.equipment || {})) {
             if (!worn?.hrid) continue;
-            const listed = this._copies.get(worn.hrid) || [];
-            if (!listed.includes(worn.enhancementLevel || 0)) add(worn.hrid, worn.enhancementLevel || 0);
+            const level = worn.enhancementLevel || 0;
+            if (!this._copies.get(worn.hrid)?.get(level)) add(worn.hrid, level);
         }
-        for (const list of this._copies.values()) list.sort((a, b) => b - a);
 
         /** @type {Map<string, number>} ability hrid → level held */
         this._abilities = new Map();
@@ -307,12 +320,29 @@ export class Holdings {
     }
 
     /**
-     * Levels of an item still free to take, best first.
+     * The enhancement levels at which a copy of an item is still free to take, best first (each level once).
      * @param {string} hrid
      * @returns {number[]}
      */
     levels(hrid) {
-        return [...(this._copies.get(hrid) || [])];
+        const byLevel = this._copies.get(hrid);
+        if (!byLevel) return [];
+        return [...byLevel.entries()]
+            .filter(([, count]) => count > 0)
+            .map(([level]) => level)
+            .sort((a, b) => b - a);
+    }
+
+    /**
+     * A copy of these holdings, to build another kit from without the copies this one has taken.
+     * @returns {Holdings}
+     */
+    clone() {
+        const copy = Object.create(Holdings.prototype);
+        Object.assign(copy, this);
+        copy._copies = new Map([...this._copies].map(([hrid, byLevel]) => [hrid, new Map(byLevel)]));
+        copy._abilities = new Map(this._abilities);
+        return copy;
     }
 
     /**
@@ -322,11 +352,11 @@ export class Holdings {
      * @returns {number|null} The level taken, null when none is free
      */
     take(hrid, level) {
-        const list = this._copies.get(hrid);
-        if (!list?.length) return null;
-        const at = level == null ? 0 : list.indexOf(level);
-        if (at < 0) return null;
-        return list.splice(at, 1)[0];
+        const byLevel = this._copies.get(hrid);
+        const at = level == null ? this.levels(hrid)[0] : level;
+        if (at == null || !(byLevel?.get(at) > 0)) return null;
+        byLevel.set(at, byLevel.get(at) - 1);
+        return at;
     }
 
     /**
@@ -987,21 +1017,27 @@ export function weaponsForStyle(dto, gameData, styleKey, options) {
  * @param {Function} options.makeHoldings - () → a fresh {@link Holdings}
  * @param {Object} options.pricing - `priceSwitch` options without the kit (gameData, isSelf, taxRate, prices)
  * @param {number} [options.maxLevel] - Highest enhancement the budget search tries
- * @returns {{kit: Object, cost: Object, budget?: {value: number, partial: boolean, unpriced: string[],
- *   overBudget: boolean, level: number}}}
+ * @param {number} [options.yieldEvery] - Kits built between yields to the page
+ * @returns {Promise<{kit: Object, cost: Object, budget?: {value: number, partial: boolean, unpriced: string[],
+ *   overBudget: boolean, level: number}}>}
  */
-export function buildKitForMatch(dto, weapons, gameData, options) {
-    const { match, makeHoldings, pricing } = options;
+export async function buildKitForMatch(dto, weapons, gameData, options) {
+    const { match, makeHoldings, pricing, yieldEvery = BUILDS_PER_YIELD } = options;
     const buyPrice = pricing.buyPrice || defaultBuyPrice;
-    const build = (hrid, level) =>
-        buildSwitchedKit(dto, hrid, gameData, { holdings: makeHoldings(), match, level, buyPrice });
+    let builds = 0;
+    // The budget search builds up to weapons × levels kits: hand the main thread back every few
+    const build = async (hrid, level) => {
+        if (builds > 0 && builds % yieldEvery === 0) await yieldToPage();
+        builds++;
+        return buildSwitchedKit(dto, hrid, gameData, { holdings: makeHoldings(), match, level, buyPrice });
+    };
     if (match !== 'budget') {
-        const kit = build(weapons[0]);
+        const kit = await build(weapons[0]);
         return { kit, cost: kit.ok ? priceSwitch(kit, pricing) : null };
     }
     const top = Math.max(0, Math.floor(options.maxLevel ?? maxEnhancementLevel(gameData)));
     // The replaced pieces are the same at every level, so the budget is read off any build
-    const probe = build(weapons[0], 0);
+    const probe = await build(weapons[0], 0);
     if (!probe.ok) return { kit: probe, cost: null };
     const probeCost = priceSwitch(probe, pricing);
     const budget = {
@@ -1014,7 +1050,7 @@ export function buildKitForMatch(dto, weapons, gameData, options) {
     const ceiling = budget.value * (1 + BUDGET_TOLERANCE);
     for (const hrid of weapons) {
         for (let level = top; level >= 0; level--) {
-            const kit = build(hrid, level);
+            const kit = await build(hrid, level);
             if (!kit.ok) break;
             const cost = priceSwitch(kit, pricing);
             if (cost.unpricedBuys.length) continue;
@@ -1024,7 +1060,7 @@ export function buildKitForMatch(dto, weapons, gameData, options) {
     // Nothing fits: the cheapest kit at +0
     let best = null;
     for (const hrid of weapons) {
-        const kit = build(hrid, 0);
+        const kit = await build(hrid, 0);
         if (!kit.ok) continue;
         const cost = priceSwitch(kit, pricing);
         const spend = cost.unpricedBuys.length ? Infinity : cost.buy + cost.learn;

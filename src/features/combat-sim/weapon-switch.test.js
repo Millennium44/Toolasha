@@ -69,7 +69,7 @@ import {
 const self =
     (dto, items = inventory) =>
     () =>
-        new Holdings({ dto, isSelf: true, items, abilities: learned });
+        new Holdings({ dto, isSelf: true, items, abilities: learned, details: gameData().itemDetailMap });
 
 beforeEach(() => {
     prices.buy = {};
@@ -106,6 +106,61 @@ describe('styles', () => {
         expect(out.unwearable).toEqual([
             { hrid: '/items/blazing_trident', name: 'Blazing Trident', unmet: ['Magic 95 (has 50)'] },
         ]);
+    });
+});
+
+describe('what a player holds', () => {
+    const row = (itemHrid, count, enhancementLevel = 0) => ({
+        itemHrid,
+        enhancementLevel,
+        count,
+        itemLocationHrid: '/item_locations/inventory',
+    });
+
+    test('a stack counts as copies, each level listed once, each copy taken once', () => {
+        const dto = slasher();
+        const items = [row('/items/cursed_bow', 3, 7), row('/items/cursed_bow', 1, 3)];
+        const holdings = new Holdings({ dto, isSelf: true, items, details: gameData().itemDetailMap });
+        expect(holdings.levels('/items/cursed_bow')).toEqual([7, 3]);
+        expect([holdings.take('/items/cursed_bow'), holdings.take('/items/cursed_bow', 7)]).toEqual([7, 7]);
+        expect(holdings.take('/items/cursed_bow', 7)).toBe(7);
+        expect(holdings.levels('/items/cursed_bow')).toEqual([3]);
+        expect(holdings.take('/items/cursed_bow', 7)).toBeNull();
+        // A copy has its own count: taking from it leaves the original whole
+        const fresh = new Holdings({ dto, isSelf: true, items, details: gameData().itemDetailMap });
+        const copy = fresh.clone();
+        copy.take('/items/cursed_bow', 3);
+        expect(fresh.levels('/items/cursed_bow')).toEqual([7, 3]);
+        expect(copy.levels('/items/cursed_bow')).toEqual([7]);
+    });
+
+    test('only equipment is held: coins and materials are not kept', () => {
+        const dto = slasher();
+        const items = [row('/items/coin', 5), row('/items/cursed_bow', 1, 3)];
+        const holdings = new Holdings({ dto, isSelf: true, items, details: gameData().itemDetailMap });
+        expect(holdings.levels('/items/coin')).toEqual([]);
+        expect(holdings.levels('/items/cursed_bow')).toEqual([3]);
+    });
+
+    test('stacks in the trillions build at once (12T coins froze the tab for minutes, then threw)', async () => {
+        const dto = slasher();
+        const items = [
+            row('/items/coin', 5e12),
+            row('/items/cursed_bow', 1e13, 10),
+            row('/items/kraken_tunic', 1e13, 8),
+        ];
+        const details = gameData().itemDetailMap;
+        const started = Date.now();
+        const base = new Holdings({ dto, isSelf: true, items, abilities: learned, details });
+        expect(base.levels('/items/cursed_bow')).toEqual([10]);
+        const out = await buildKitForMatch(dto, ['/items/cursed_bow'], gameData(), {
+            match: 'equivalent',
+            makeHoldings: () => base.clone(),
+            pricing: { gameData: gameData(), isSelf: true, taxRate: 0.04 },
+        });
+        expect(out.kit.weapon).toMatchObject({ level: 10, held: true });
+        expect(out.kit.dto.equipment[BODY]).toEqual({ hrid: '/items/kraken_tunic', enhancementLevel: 8 });
+        expect(Date.now() - started).toBeLessThan(2000);
     });
 });
 
@@ -320,7 +375,7 @@ describe('the switch cost', () => {
 describe('same total cost', () => {
     const pricing = (data) => ({ gameData: data, isSelf: true, taxRate: 0.04 });
 
-    test('the highest level whose buys fit the old kit sold after tax, skipping a level nothing prices', () => {
+    test('the highest level whose buys fit the old kit sold after tax, skipping a level nothing prices', async () => {
         const dto = slasher();
         const data = gameData();
         prices.sell['/items/taurus_slasher|10'] = 10e6;
@@ -337,7 +392,7 @@ describe('same total cost', () => {
             prices.buy[`/items/expert_ranged_charm|${level}`] = charm;
         }
         // Level 10 is unpriced (skipped), 9 is over budget, 8 fits
-        const out = buildKitForMatch(dto, ['/items/cursed_bow'], data, {
+        const out = await buildKitForMatch(dto, ['/items/cursed_bow'], data, {
             match: 'budget',
             makeHoldings: () => new Holdings({ dto, isSelf: true, items: [], abilities: learned }),
             pricing: pricing(data),
@@ -349,12 +404,12 @@ describe('same total cost', () => {
         expect(out.kit.match).toBe('budget');
     });
 
-    test('nothing fits: the cheapest kit at +0, marked over budget', () => {
+    test('nothing fits: the cheapest kit at +0, marked over budget', async () => {
         const dto = slasher();
         const data = gameData();
         prices.sell['/items/taurus_slasher|10'] = 1;
         prices.buy['/items/cursed_bow|0'] = 5e6;
-        const out = buildKitForMatch(dto, ['/items/cursed_bow'], data, {
+        const out = await buildKitForMatch(dto, ['/items/cursed_bow'], data, {
             match: 'budget',
             makeHoldings: () => new Holdings({ dto, isSelf: true, items: [], abilities: learned }),
             pricing: pricing(data),
