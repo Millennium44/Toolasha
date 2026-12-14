@@ -24,9 +24,10 @@
  * clamped to the server's time the first time it is folded, as the dungeon run history does (`mergeClearEpochs`).
  * Otherwise a Clear made on a fast clock dropped every entry the other devices recorded until that time arrived,
  * and the later-wins fold could never lower it. Each device clamps a far-future epoch to the server time of its own
- * first sight of it, so two devices may hold the same Clear at slightly different instants. Until this device's
- * remembered clamps are read, a far-future epoch drops nothing: one already held here is kept as it is, one arriving
- * is left out of what the fold writes, so it is judged (with the mass-drop guard) by a later fold.
+ * first sight of it, so two devices may hold the same Clear at slightly different instants, and keeps that instant
+ * across reloads (a remembered clamp applies even once its raw epoch is in the past). Until this device's remembered
+ * clamps are read no epoch drops anything: one already held here is kept as it is, one arriving is left out of what
+ * the fold writes, so it is judged (with the mass-drop guard) by a later fold.
  */
 
 import storage from '../core/storage.js';
@@ -47,16 +48,20 @@ let clampsLoaded = false;
 let clampsLoading = null;
 
 /**
- * Load the remembered clamps from this device, once per page. Until they are read no clamp is made: a fold that
- * meets a far-future epoch first leaves it out (nothing extra is dropped), and the next fold takes it.
+ * Load the remembered clamps from this device, once per page. Started at module load, and awaited before every
+ * clearable record's load ({@link withClearClamps}). Until they are read no epoch is judged: an epoch clamped before
+ * a reload may have fallen behind the clock since, and read raw it would drop what was recorded after its clamp. So a
+ * fold before the load drops nothing, keeps its own epoch and leaves the incoming one out (see {@link mergeClearable}).
  * @returns {Promise<void>}
  */
 export function loadClearClamps() {
     if (clampsLoading) return clampsLoading;
     clampsLoading = (async () => {
         try {
-            const probe = await storage.tryGet(CLEAR_CLAMP_KEY, 'settings');
-            if (probe === null) {
+            // Before storage is initialized `get` answers its default, which would pass for "nothing remembered"
+            const probe =
+                typeof storage.tryGet === 'function' ? await storage.tryGet(CLEAR_CLAMP_KEY, 'settings') : null;
+            if (probe == null) {
                 clampsLoading = null;
                 return;
             }
@@ -87,6 +92,22 @@ export function resetClearClamps({ loaded = true } = {}) {
 }
 
 /**
+ * Have a clearable record read the remembered clamps before every load, so the folds its load and its saves run
+ * judge every epoch. A fold that still meets them unread (a sync pull first thing) is safe as well, only slower to
+ * take a Clear.
+ * @param {Object} record - From `createPersistedRecord`
+ * @returns {Object} The same record
+ */
+export function withClearClamps(record) {
+    const { load } = record;
+    record.load = async (...args) => {
+        if (!clampsLoaded) await loadClearClamps();
+        return load(...args);
+    };
+    return record;
+}
+
+/**
  * The moment to stamp a Clear with: the earlier of this device's clock and the server's. The entries a clear is
  * compared against carry their recording device's own `Date.now()`, so a Clear stamped ahead of this device's
  * clock (a slow device on the server's time) dropped its own entries until its clock caught up, and one stamped ahead
@@ -107,17 +128,19 @@ export function clearStamp() {
 export function clampClearEpoch(value) {
     const epoch = Number(value) || 0;
     if (epoch <= 0) return 0;
-    // Once clamped, always the same instant: re-clamping to a later "now" would walk the clear over entries
+    // Not yet read: any epoch may be one clamped before a reload, whose raw value is behind the clock by now
+    if (!clampsLoaded) {
+        loadClearClamps();
+        return 0;
+    }
+    // Once clamped, always the same instant, even after its raw time has passed: re-clamping to a later "now", or
+    // believing the raw value, would walk the clear over entries recorded since
     const seen = clearClamps.get(epoch);
     if (seen !== undefined) return seen;
     // Until the server's time is known a fast clock cannot be told from a recent clear: nothing is lowered
     if (clockOffsetMs() === null) return epoch;
     const now = serverNow();
     if (epoch <= now + CLEAR_FUTURE_TOLERANCE_MS) return epoch;
-    if (!clampsLoaded) {
-        loadClearClamps();
-        return 0;
-    }
     clearClamps.set(epoch, now);
     while (clearClamps.size > CLEAR_CLAMP_CAP) clearClamps.delete(clearClamps.keys().next().value);
     const snapshot = Object.fromEntries(clearClamps);
@@ -248,3 +271,6 @@ export function clearRecord(record, clearedAt = clearStamp(), shape = clearedRec
     record.set(shape([], clearedAt));
     return record.save({ overwrite: true });
 }
+
+// Read as early as possible, so a sync pull right after a reload finds them
+loadClearClamps();

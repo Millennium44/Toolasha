@@ -62,7 +62,14 @@
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { copyReplayInputs, replayBuildKey, legacyReplayBuildKey, replayBuildIdFor } from './labyrinth-replay-inputs.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+    withClearClamps,
+} from '../../utils/cleared-record.js';
 import { scriptVersion } from '../../utils/script-version.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { FINGERPRINT_SPEC, FINGERPRINT_VERSION, isCurrentFingerprintVersion } from './labyrinth-fingerprint.js';
@@ -454,28 +461,30 @@ export const mergeAttempts = (base, fresh) => {
     return storedRecord(internReplayBuilds(entriesOf(folded)), clearedAtOf(folded));
 };
 
-const record = createPersistedRecord({
-    base: KEY,
-    store: STORE,
-    empty: () => storedRecord([]),
-    merge: (stored, held) => {
-        // The second argument is this recorder's memory, not a remote peer.
-        // Its already-held Reset remains trusted even before its write lands:
-        // otherwise the mass-delete guard resurrects pools above 100 fights.
-        // Keep this local to persistence; sync still uses mergeAttempts below
-        // and must refuse an unaccepted remote clear of a large pool.
-        const heldClear = clearedAtOf(held);
-        const base =
-            heldClear > clearedAtOf(stored) &&
-            replayBuildFormatOf(stored) <= REPLAY_BUILD_FORMAT &&
-            replayBuildFormatOf(held) <= REPLAY_BUILD_FORMAT
-                ? { ...stored, entries: entriesOf(stored), clearedAt: heldClear }
-                : stored;
-        return mergeAttempts(base, held);
-    },
-    label: 'LabyrinthFightRecorder',
-    onPulled: () => refreshFromPull(),
-});
+const record = withClearClamps(
+    createPersistedRecord({
+        base: KEY,
+        store: STORE,
+        empty: () => storedRecord([]),
+        merge: (stored, held) => {
+            // The second argument is this recorder's memory, not a remote peer.
+            // Its already-held Reset remains trusted even before its write lands:
+            // otherwise the mass-delete guard resurrects pools above 100 fights.
+            // Keep this local to persistence; sync still uses mergeAttempts below
+            // and must refuse an unaccepted remote clear of a large pool.
+            const heldClear = clearedAtOf(held);
+            const base =
+                heldClear > clearedAtOf(stored) &&
+                replayBuildFormatOf(stored) <= REPLAY_BUILD_FORMAT &&
+                replayBuildFormatOf(held) <= REPLAY_BUILD_FORMAT
+                    ? { ...stored, entries: entriesOf(stored), clearedAt: heldClear }
+                    : stored;
+            return mergeAttempts(base, held);
+        },
+        label: 'LabyrinthFightRecorder',
+        onPulled: () => refreshFromPull(),
+    })
+);
 
 /*
  * Registered so a cross-device sync PULL combines this record instead of

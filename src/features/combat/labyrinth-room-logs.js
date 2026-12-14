@@ -53,7 +53,7 @@ import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { ROOM_TRAVEL_SECONDS } from './labyrinth-formulas.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearStamp, clearedAtOf, mergeClearable } from '../../utils/cleared-record.js';
+import { clearRecord, clearStamp, clearedAtOf, mergeClearable, withClearClamps } from '../../utils/cleared-record.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -274,14 +274,16 @@ class LabyrinthRoomLogs {
         // read that could not be made — or a second tab of this character —
         // cannot erase rooms already on record. Merged by room identity, newest
         // first, capped at the configured size.
-        this.record = createPersistedRecord({
-            base: STORAGE_KEY,
-            store: 'settings',
-            empty: () => ({ sessions: [] }),
-            merge: (stored, memory) => mergeRoomLogsCleared(stored, memory, this.logSize()),
-            label: 'LabyrinthRoomLogs',
-            onPulled: () => this._refreshFromPull(),
-        });
+        this.record = withClearClamps(
+            createPersistedRecord({
+                base: STORAGE_KEY,
+                store: 'settings',
+                empty: () => ({ sessions: [] }),
+                merge: (stored, memory) => mergeRoomLogsCleared(stored, memory, this.logSize()),
+                label: 'LabyrinthRoomLogs',
+                onPulled: () => this._refreshFromPull(),
+            })
+        );
         this.activeSession = null;
         this.labContext = null; // { runKey, roomKey, room }
         this.roomData = null;

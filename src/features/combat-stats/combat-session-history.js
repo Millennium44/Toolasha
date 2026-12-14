@@ -42,6 +42,7 @@ import {
     clearedRecord,
     entriesOf,
     mergeClearable,
+    withClearClamps,
 } from '../../utils/cleared-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
@@ -340,13 +341,15 @@ export function mergeSessionHistory(base, fresh) {
     return storedShape(folded.entries, folded.clearedAt);
 }
 
-const sessionRecord = createPersistedRecord({
-    base: STORE_KEY,
-    store: STORE_NAME,
-    empty: () => [],
-    merge: mergeSessionHistory,
-    label: 'CombatSessionHistory',
-});
+const sessionRecord = withClearClamps(
+    createPersistedRecord({
+        base: STORE_KEY,
+        store: STORE_NAME,
+        empty: () => [],
+        merge: mergeSessionHistory,
+        label: 'CombatSessionHistory',
+    })
+);
 
 /*
  * Registered so a cross-device sync PULL combines this record instead of

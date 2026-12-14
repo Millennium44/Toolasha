@@ -59,7 +59,14 @@ export function profitOnSides(profit, mode) {
 import config from '../../core/config.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+    withClearClamps,
+} from '../../utils/cleared-record.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import { calculateGatheringProfit } from '../actions/gathering-profit.js';
@@ -216,15 +223,17 @@ class PredictionCalibration {
         // read that could not be made keeps the pairs in memory rather than
         // blanking them, and a save folds in what another tab wrote rather
         // than overwriting it. Character-scoped under `calibration_<id>`.
-        this.store = createPersistedRecord({
-            base: 'calibration',
-            store: STORE_NAME,
-            empty: () => clearedRecord(),
-            merge: mergeCalibrationRecords,
-            migrate: 'discard',
-            label: 'PredictionCalibration',
-            onPulled: () => this.refreshFromPull(),
-        });
+        this.store = withClearClamps(
+            createPersistedRecord({
+                base: 'calibration',
+                store: STORE_NAME,
+                empty: () => clearedRecord(),
+                merge: mergeCalibrationRecords,
+                migrate: 'discard',
+                label: 'PredictionCalibration',
+                onPulled: () => this.refreshFromPull(),
+            })
+        );
         /** Whose pairs the record in memory holds; a change means forget them first */
         this.owner = null;
     }
