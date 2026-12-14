@@ -2437,6 +2437,21 @@ describe('settings change stamps, for the sync merge', () => {
         expect(stored.get(STAMPS).whatsNew_showPopup.at).toBe(NOW);
     });
 
+    test('once the server clock is known, a change over a stamp from a clock ahead still wins the next pull', async () => {
+        const clock = await import('./server-clock.js');
+        const { localStampWins } = await import('../features/sync/sync-payload.js');
+        clock.resetServerClock();
+        clock.noteServerStamp(NOW, NOW);
+        const ahead = { at: NOW + 3_600_000, seq: 2 };
+        stored.set('json:script_settingsMap_alice', { chatCommands: { isTrue: true } });
+        stored.set(STAMPS, { chatCommands: ahead });
+        await settingsStorage.saveSettings({ chatCommands: { isTrue: false } }, new Set(['chatCommands']));
+        clock.resetServerClock();
+        // A peer that pulled the hour-ahead stamp still holds it
+        expect(localStampWins(stored.get(STAMPS).chatCommands, ahead)).toBe(true);
+        expect(localStampWins(ahead, stored.get(STAMPS).chatCommands)).toBe(false);
+    });
+
     test('a save with no dirty tracking still stamps what it changed', async () => {
         stored.set('json:script_settingsMap_alice', { chatCommands: { isTrue: true } });
         await settingsStorage.saveSettings({ chatCommands: { isTrue: false } });

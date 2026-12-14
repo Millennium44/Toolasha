@@ -1939,3 +1939,21 @@ describe('the budget baskets sync fold', () => {
         expect(edited.at.nameB).toBe(ahead.at.nameB);
     });
 });
+
+describe('basket stamps once the server clock is known', () => {
+    test('an edit over a part stamped by a clock an hour ahead still wins the fold', async () => {
+        const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');
+        const clock = await import('../../core/server-clock.js');
+        clock.resetServerClock();
+        vi.setSystemTime(new Date(1_000_000_000));
+        clock.noteServerStamp(Date.now(), Date.now());
+        const ui = (await import('./combat-sim-ui.js')).default;
+        const save = (rec, parts, now) => ui.constructor._mergeBasketsRecord(rec, parts, now);
+        const ahead = save(null, { nameA: 'Old A' }, Date.now() + 3_600_000);
+        const edited = save(ahead, { nameA: 'New A' }, Date.now() + 60_000);
+        for (const out of [mergeBudgetBaskets(edited, ahead), mergeBudgetBaskets(ahead, edited)]) {
+            expect(out.names.A).toBe('New A');
+        }
+        clock.resetServerClock();
+    });
+});
