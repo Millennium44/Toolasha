@@ -305,6 +305,115 @@ describe('the Lookup tab', () => {
         expect(fakes.lookups.at(-1)).toEqual({ hrid: TARGET, want: 20 });
     });
 
+    describe('the tidied GET IT table', () => {
+        const verdict = () => q('[data-mwi-lookup-verdict]')?.textContent ?? '';
+        const sourceKeys = () => qa('[data-mwi-lookup-source]').map((r) => r.getAttribute('data-mwi-lookup-source'));
+
+        test('a winning option is named above GET IT with the ranking figure, and the columns are merged', async () => {
+            openLookup();
+            await pick('Provoke');
+            expect(panelText()).not.toContain('could not be drawn');
+            const best = bestItems.lookupPanel.result.getIt.rows[0];
+            expect(best.netSaved).toBeGreaterThan(0);
+            expect(verdict()).toMatch(/^Best: Transmute Elusiveness → saves ≥?[\d.]+K? vs buying at 10\.0K \(/);
+            expect(verdict()).toContain('5.0 runs');
+            // The verdict sits above the GET IT header
+            const host = q('[data-mwi-lookup-verdict]').parentElement;
+            expect(host.firstChild).toBe(q('[data-mwi-lookup-verdict]'));
+
+            const headers =
+                qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th').length &&
+                [...qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th')].map(
+                    (th) => th.textContent
+                );
+            expect(headers).toEqual([
+                '#',
+                'Source',
+                'Action',
+                'Cost/ea',
+                'Saves vs buying',
+                'Runs · time',
+                'Side outputs',
+            ]);
+            const row = qa('[data-mwi-lookup-source]')[0];
+            expect(row.children).toHaveLength(7);
+            expect(row.children[5].textContent).toMatch(/^5\.0 runs · /);
+            expect(row.children[4].textContent).toMatch(/^≥?\+/);
+            // The per-unit figure and the held discount are in the hover
+            expect(row.children[4].title).toContain('Per unit:');
+            expect([...row.closest('table').querySelectorAll('th')][6].title).toContain('other drops');
+        });
+
+        test('the long paragraph moved into the info tooltip, text kept', async () => {
+            fakes.held = { [BOOK]: 3 };
+            openLookup();
+            await pick('Provoke');
+            const info = q('[data-mwi-lookup-getit-info]');
+            expect(info.title).toContain('You hold 0');
+            expect(info.title).toContain('Buying cost is the best listing');
+            expect(panelText()).not.toContain('Buying cost is the best listing');
+        });
+
+        test('own stock is a small badge on the source, not text in the name', async () => {
+            fakes.held = { [BOOK_B]: 50 };
+            openLookup();
+            await pick('Provoke');
+            const row = qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Vampirism'));
+            expect(row.querySelector('[data-mwi-lookup-own]').textContent).toBe('own 50');
+            expect(row.textContent).not.toContain('(hold');
+            const other = qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Elusiveness'));
+            expect(other.querySelector('[data-mwi-lookup-own]')).toBeNull();
+        });
+
+        test('losing options fold under a toggle, collapsed by default, and the state outlives an item change', async () => {
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            await pick('Provoke');
+            const result = bestItems.lookupPanel.result.getIt;
+            expect(result.rows.filter((r) => r.netSaved < 0)).toHaveLength(1);
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`]);
+            const toggle = () => q('[data-mwi-lookup-worse-toggle]');
+            expect(toggle().textContent).toBe('▸ 1 worse option');
+
+            toggle().click();
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`, `transmute|${BOOK_B}`]);
+            expect(toggle().textContent).toBe('▾ 1 worse option');
+            const loser = qa('[data-mwi-lookup-source]')[1];
+            expect(loser.style.opacity).toBe('0.55');
+            expect(qa('[data-mwi-lookup-source]')[0].style.opacity).toBe('');
+            // A folded row still expands like any other
+            loser.click();
+            expect(q('[data-mwi-lookup-outputs]')).not.toBeNull();
+
+            // The fold stays open for the panel's session
+            await pick('Provoke');
+            expect(toggle().textContent).toBe('▾ 1 worse option');
+            toggle().click();
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`]);
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('no option beats buying: the verdict says to buy it, and the toggle counts every loser', async () => {
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            await pick('Provoke');
+            expect(verdict()).toBe('Best: buy it at 10.0K');
+            expect(sourceKeys()).toEqual([]);
+            expect(q('[data-mwi-lookup-worse-toggle]').textContent).toBe('▸ 2 worse options');
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('no real buy price: no verdict and no fold, the saving is a dash', async () => {
+            delete fakes.prices[TARGET];
+            openLookup();
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-verdict]')).toBeNull();
+            expect(q('[data-mwi-lookup-worse-toggle]')).toBeNull();
+            expect(qa('[data-mwi-lookup-source]')[0].children[4].textContent).toBe('—');
+        });
+    });
+
     test('Ignore and Keep, pressed on the real buttons, recompute the row and never write the keep list', async () => {
         openLookup();
         await pick('Provoke');
@@ -427,23 +536,23 @@ describe('the Lookup tab', () => {
         openLookup();
         await pick('Provoke');
         const bookRow = () => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Vampirism'));
-        expect(bookRow().textContent).not.toContain('(hold');
-        const before = bookRow().lastChild.textContent;
+        expect(bookRow().textContent).not.toContain('own ');
+        const before = bookRow().children[4].textContent;
 
         // The bag moves (items_updated), under the default Profit sort
         fakes.held[BOOK_B] = 50;
         for (const cb of fakes.inventoryListeners) cb();
         await new Promise((resolve) => setTimeout(resolve, 900));
         await settle();
-        expect(bookRow().textContent).toContain('(hold 50)');
-        expect(bookRow().lastChild.textContent).not.toBe(before);
+        expect(bookRow().textContent).toContain('own 50');
+        expect(bookRow().children[4].textContent).not.toBe(before);
 
         // A plan claims them (no items_updated)
         fakes.held[BOOK_B] = 0;
         for (const cb of fakes.reservationListeners) cb();
         await new Promise((resolve) => setTimeout(resolve, 900));
         await settle();
-        expect(bookRow().textContent).not.toContain('(hold');
+        expect(bookRow().textContent).not.toContain('own ');
         bestItems.unsubscribePricingChanges();
     });
 

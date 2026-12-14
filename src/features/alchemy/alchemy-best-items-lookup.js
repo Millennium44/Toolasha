@@ -129,6 +129,8 @@ export class AlchemyLookupPanel {
         /** The All rows choice every row starts from: 'best', 'sell', 'retransmute' or 'keep'. Never saved */
         this.allRows = 'best';
         this.expanded = new Set();
+        /** The worse-options fold under GET IT is open. Kept for the panel's session, not per item */
+        this.worseOpen = false;
         this.result = null;
         this.token = 0;
         this.timer = null;
@@ -528,6 +530,23 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * The one-line answer above GET IT, from the figure the ranking uses (`netSaved`).
+     * @param {Object} getIt
+     * @returns {string|null} Null when no real buy price or no costed source gives anything to say
+     */
+    verdictText(getIt) {
+        if (getIt.targetAsk === null || !getIt.rows?.length || getIt.buyCost === null) return null;
+        const best = getIt.rows[0];
+        const price = money(getIt.buyCost);
+        if (best.netSaved === null || !(best.netSaved > 0)) return `Best: buy it at ${price}`;
+        return (
+            `Best: ${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → saves ` +
+            `${best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)} vs buying at ${price} ` +
+            `(${qtyText(Math.ceil(best.runs))} runs · ${timeReadable(best.seconds)})`
+        );
+    }
+
+    /**
      * The GET IT part: every source of the item for the amount wanted.
      * @param {Object} result
      */
@@ -547,9 +566,9 @@ export class AlchemyLookupPanel {
                 ? `GET IT — ${qtyText(getIt.want)} ${itemName(target)}: no real buy price, so no saving can be shown`
                 : `GET IT — buying ${qtyText(getIt.want)} at your Buy price: ${money(getIt.targetAsk)} ea = ` +
                   `${money(getIt.buyCost)}`;
-        host.appendChild(head);
-        const notes = el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`);
-        notes.textContent =
+        const info = el('span', `cursor: help; margin-left: 6px; color: ${GAME_COLORS.textDim};`, 'ⓘ');
+        info.setAttribute('data-mwi-lookup-getit-info', 'true');
+        info.title =
             `You hold ${qtyText(held)}. Buying cost is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
@@ -559,7 +578,14 @@ export class AlchemyLookupPanel {
                 : result.goldPerHour > 0
                   ? ''
                   : ' Retransmute needs a gold rate.');
-        host.appendChild(notes);
+        head.appendChild(info);
+        const verdict = this.verdictText(getIt);
+        if (verdict) {
+            const line = el('div', `font-weight: 600; margin-bottom: 4px; color: ${GAME_COLORS.good};`, verdict);
+            line.setAttribute('data-mwi-lookup-verdict', 'true');
+            host.appendChild(line);
+        }
+        host.appendChild(head);
 
         if (getIt.rows.length === 0) {
             const empty = el('div', `color: ${GAME_COLORS.textDim};`);
@@ -594,42 +620,65 @@ export class AlchemyLookupPanel {
 
         const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
         const thead = el('tr', `color: ${GAME_COLORS.textDim};`);
-        for (const label of ['#', 'Source', 'Action', 'Cost/ea', 'Saved/ea', 'Runs', 'Time', 'Extras', 'Net saved']) {
+        for (const label of ['#', 'Source', 'Action', 'Cost/ea', 'Saves vs buying', 'Runs · time', 'Side outputs']) {
             const th = el('th', label === 'Source' || label === 'Action' ? CELL_LEFT : CELL, label);
             if (label === 'Cost/ea') th.title = 'Per unit, the source at its buy price, time at the gold rate';
-            if (label === 'Net saved') {
+            if (label === 'Saves vs buying') {
                 th.title =
                     'For the amount wanted, against buying it; copies of the source you hold are charged at ' +
-                    'their sell price after tax';
+                    'their sell price after tax. The list is ranked by this figure.';
+            }
+            if (label === 'Side outputs') {
+                th.title =
+                    'What the other drops of the runs are worth, already counted in the cost. Hover a figure ' +
+                    'for the part that would take over a day of market volume to sell.';
             }
             thead.appendChild(th);
         }
         table.appendChild(thead);
-        getIt.rows.forEach((row, index) => {
+        const worse = (row) => row.netSaved !== null && row.netSaved < 0;
+        const draw = (row, index, dim) => {
             const key = `${row.actionType}|${row.sourceHrid}`;
             const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');
+            if (dim) tr.style.opacity = '0.55';
             tr.setAttribute('data-mwi-lookup-source', key);
             tr.title = 'Show every output, the spend, and the Keep / Sell / Retransmute / Ignore choices';
             const bound = row.partlyUnpriced ? '≤' : '';
             const resale = row.lines.map((line) => this.resaleNote(line)).filter((note) => note?.flagged);
+            const sourceCell = el('td', CELL_LEFT, itemName(row.sourceHrid));
+            if (row.held > 0) {
+                const badge = el(
+                    'span',
+                    `margin-left: 6px; padding: 0 5px; border-radius: 8px; font-size: 0.68rem; ` +
+                        `color: ${GAME_COLORS.textDim}; border: 1px solid ${GAME_COLORS.textDim};`,
+                    `own ${qtyText(row.held)}`
+                );
+                badge.setAttribute('data-mwi-lookup-own', 'true');
+                sourceCell.appendChild(badge);
+            }
             const cells = [
                 [`${this.expanded.has(key) ? '▾' : '▸'} ${index + 1}`, CELL_LEFT],
-                [`${itemName(row.sourceHrid)}${row.held > 0 ? ` (hold ${qtyText(row.held)})` : ''}`, CELL_LEFT],
+                null,
                 [ACTION_LABELS[row.actionType] || row.actionType, CELL_LEFT],
                 [`${bound}${money(row.effectiveCost)}`, CELL],
-                [
-                    row.savingPerUnit === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.savingPerUnit)}`,
-                    CELL,
-                ],
-                [qtyText(Math.ceil(row.runs)), CELL],
-                [timeReadable(row.seconds), CELL],
-                [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
                 [row.netSaved === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.netSaved)}`, CELL],
+                [`${qtyText(Math.ceil(row.runs))} runs · ${timeReadable(row.seconds)}`, CELL],
+                [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
             ];
-            for (const [text, css] of cells) tr.appendChild(el('td', css, text));
-            const net = tr.lastChild;
+            for (const cell of cells) {
+                tr.appendChild(cell ? el('td', cell[1], cell[0]) : sourceCell);
+            }
+            const net = tr.children[4];
             if (row.netSaved !== null) net.style.color = row.netSaved > 0 ? GAME_COLORS.good : GAME_COLORS.bad;
-            if (resale.length) tr.children[7].title = 'Some extras would take over a day of market volume to sell';
+            net.title =
+                row.savingPerUnit === null
+                    ? 'No real buy price to compare with'
+                    : `Per unit: ${signed(row.savingPerUnit)}. ` +
+                      (row.heldDiscount > 0
+                          ? `Copies you hold are charged at their sell price: ${signed(row.heldDiscount)} more. `
+                          : '') +
+                      `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.`;
+            if (resale.length) tr.children[6].title = 'Some extras would take over a day of market volume to sell';
             tr.addEventListener('click', () => {
                 if (this.expanded.has(key)) this.expanded.delete(key);
                 else this.expanded.add(key);
@@ -639,12 +688,38 @@ export class AlchemyLookupPanel {
             if (this.expanded.has(key)) {
                 const detail = el('tr');
                 const td = el('td', 'padding: 4px 6px 8px 24px;');
-                td.colSpan = 9;
+                td.colSpan = 7;
                 td.appendChild(this.outputsTable(row, { forWant: true }));
                 detail.appendChild(td);
                 table.appendChild(detail);
             }
+        };
+        const losers = [];
+        getIt.rows.forEach((row, index) => {
+            if (worse(row)) losers.push([row, index]);
+            else draw(row, index, false);
         });
+        if (losers.length > 0) {
+            const toggle = el(
+                'tr',
+                `cursor: pointer; color: ${GAME_COLORS.textDim}; border-top: 1px solid rgba(255,255,255,0.06);`
+            );
+            toggle.setAttribute('data-mwi-lookup-worse-toggle', 'true');
+            const td = el(
+                'td',
+                CELL_LEFT,
+                `${this.worseOpen ? '▾' : '▸'} ${losers.length} worse option${losers.length === 1 ? '' : 's'}`
+            );
+            td.colSpan = 7;
+            toggle.appendChild(td);
+            toggle.title = 'Sources that cost more than buying it';
+            toggle.addEventListener('click', () => {
+                this.worseOpen = !this.worseOpen;
+                this.render();
+            });
+            table.appendChild(toggle);
+            if (this.worseOpen) for (const [row, index] of losers) draw(row, index, true);
+        }
         host.appendChild(table);
     }
 
