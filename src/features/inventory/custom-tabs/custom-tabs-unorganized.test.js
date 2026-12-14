@@ -283,3 +283,25 @@ describe('a collapsed category holding a belt a tab stores under its old hrid', 
         expect([...missing]).toEqual(['/item_categories/equipment']);
     });
 });
+
+describe('the tab editor with a belt the tab stores under its old hrid', () => {
+    test('the category button reads as added and removes the stored row', () => {
+        const ctx = {
+            _config: {
+                version: 1,
+                tabs: [{ id: 'belts', name: 'Belts', items: ['/items/large_talisman_belt'], children: [] }],
+            },
+            _getCategories: () => [{ hrid: '/item_categories/equipment', name: 'Equipment' }],
+            _getItemsInCategory: () => ['/items/orions_belt'],
+            _save: () => {},
+            _isActive: false,
+        };
+        ctx._renderCategoryButtons = CustomTabsUI.prototype._renderCategoryButtons;
+        const container = document.createElement('div');
+        ctx._renderCategoryButtons(container, 'belts');
+        const btn = container.querySelector('.toolasha-ct-cat-btn');
+        expect(btn.classList.contains('toolasha-ct-cat-btn--added')).toBe(true);
+        btn.click();
+        expect(ctx._config.tabs[0].items).toEqual([]);
+    });
+});

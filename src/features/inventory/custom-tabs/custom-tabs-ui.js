@@ -68,7 +68,7 @@ import {
     LINEBREAK_HRID,
 } from './custom-tabs-data.js';
 import { markToolashaSurface } from '../../../utils/surface-marker.js';
-import { otherBeltHrid, resolveStoredHrid } from '../../../utils/talisman-belt-aliases.js';
+import { otherBeltHrid, resolveStoredHrid, withBeltAliases } from '../../../utils/talisman-belt-aliases.js';
 
 /** Icon id (`<use href="…#inventory_all">`) of the native inventory's "All" tab */
 const NATIVE_ALL_TAB_ICON = 'inventory_all';
@@ -4030,7 +4030,8 @@ ${unpricedTitle(unpriced)}`;
 
         const lowerQuery = query ? query.toLowerCase() : '';
         const currentTab = findTab(this._config, tabId)?.tab;
-        const currentItems = new Set(currentTab?.items || []);
+        // A belt the tab holds under its old name counts as held under the name the game lists now
+        const currentItems = withBeltAliases(currentTab?.items || []);
         // Build map: baseHrid → Set<enhancementLevel> from current inventory
         const levelMap = new Map();
         for (const item of dataManager.getInventory() || []) {
@@ -4396,7 +4397,8 @@ ${unpricedTitle(unpriced)}`;
         container.innerHTML = '';
         const categories = this._getCategories();
         const currentTab = findTab(this._config, tabId)?.tab;
-        const currentItems = new Set(currentTab?.items || []);
+        // A belt the tab holds under its old name counts as held under the name the game lists now
+        const currentItems = withBeltAliases(currentTab?.items || []);
 
         for (const cat of categories) {
             const catItems = this._getItemsInCategory(cat.hrid);
@@ -4700,7 +4702,8 @@ ${unpricedTitle(unpriced)}`;
 
         const includeConsumables = config.getSetting('inventoryTabs_loadoutIncludeConsumables');
         const currentTab = findTab(this._config, tabId)?.tab;
-        const currentItems = new Set(currentTab?.items || []);
+        // A belt the tab holds under its old name counts as held under the name the game lists now
+        const currentItems = withBeltAliases(currentTab?.items || []);
 
         entries.sort((a, b) => a.name.localeCompare(b.name));
 

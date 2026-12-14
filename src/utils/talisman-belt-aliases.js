@@ -110,3 +110,19 @@ export function resolveStoredHrid(key, has) {
     const alias = other + (match[2] || '');
     return has(alias) ? alias : key;
 }
+
+/**
+ * A set of stored item hrids plus each belt's other name at the same `+N` level, so a membership check by the name
+ * the game lists now finds a row saved under the old one (and the reverse).
+ * @param {Iterable<string>} hrids - Stored hrids, possibly with a `+N` level
+ * @returns {Set<string>}
+ */
+export function withBeltAliases(hrids) {
+    const set = new Set(hrids || []);
+    for (const hrid of [...set]) {
+        const [, base, level = ''] = /^(.*?)(\+\d+)?$/.exec(String(hrid));
+        const other = otherBeltHrid(base);
+        if (other) set.add(other + level);
+    }
+    return set;
+}

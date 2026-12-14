@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { BELT_ITEMS, RENAMED_BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../__fixtures__/talisman-bonuses.js';
 import {
+    withBeltAliases,
     resolveBeltHrid,
     getItemDetailResolved,
     beltLabel,
@@ -105,5 +106,21 @@ describe('stores keyed by item hrid', () => {
         expect(resolveStoredHrid('/items/large_talisman_belt+2', has)).toBe('/items/large_talisman_belt+2');
         expect(resolveStoredHrid('/items/medium_talisman_belt', has)).toBe('/items/medium_talisman_belt');
         expect(resolveStoredHrid('/items/cheese', has)).toBe('/items/cheese');
+    });
+});
+
+describe('withBeltAliases', () => {
+    test("adds each stored belt's other name at the same level, and nothing for other items", () => {
+        const set = withBeltAliases(['/items/large_talisman_belt+3', '/items/cheese', '/items/dragon_belt']);
+        expect([...set].sort()).toEqual(
+            [
+                '/items/cheese',
+                '/items/dragon_belt',
+                '/items/large_talisman_belt+3',
+                '/items/medium_talisman_belt',
+                '/items/orions_belt+3',
+            ].sort()
+        );
+        expect([...withBeltAliases([])]).toEqual([]);
     });
 });
