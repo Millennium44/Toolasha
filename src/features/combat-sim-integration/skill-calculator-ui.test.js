@@ -117,4 +117,23 @@ describe('createCalculatorUI mode switching', () => {
         expect(second.skillInputs.melee.value).toBe('20');
         expect(second.resultsHeader.textContent).toBe('Melee to level 20 takes:');
     });
+
+    test('a rebuild for a higher-level player tab does not keep a target that player already passed', () => {
+        const first = build();
+        first.skillInputs.melee.value = '12';
+        first.skillInputs.melee.dispatchEvent(new Event('input'));
+        document.body.innerHTML = '';
+
+        const higher = [
+            { skillHrid: '/skills/attack', level: 30, experience: levelExpTable[30] },
+            { skillHrid: '/skills/melee', level: 30, experience: levelExpTable[30] },
+        ];
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const second = createCalculatorUI(container, higher, expRates, levelExpTable, first.getState());
+
+        expect(second.skillInputs.melee.value).toBe('31');
+        expect(second.resultsHeader.textContent).toBe('Melee to level 31 takes:');
+        expect(second.resultsContent.textContent).not.toContain('Already achieved');
+    });
 });
