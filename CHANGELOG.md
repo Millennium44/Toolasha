@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 59: XP tracker, profiles, shop badges
+
+- The XP tracker's rate is no longer about 11x low when switched on mid-session, and a skill at the level cap shows 100%.
+- A second profile shared into the open profile window no longer shows the previous player's score and abilities while it loads, and loadout cards score the shrine levels you hold now.
+- Shop token badges match a twice-sold item to the right line, transmute rates work on a translated client, and the Combat Sim skill calculator drops a kept target the new player already passed.
+
 ### Audit round 57: inventory, production board, idle alerts
 
 - Inventory badges, price badges and category totals follow a market price move, a +N stack is never priced at +0, and sorting works on a Chinese client.
