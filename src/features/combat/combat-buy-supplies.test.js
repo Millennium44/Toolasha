@@ -85,6 +85,31 @@ describe('combat buy supplies button', () => {
         expect(holder.nextElementSibling).toBe(slots);
     });
 
+    test('a block inside the guild trial view gets no button', () => {
+        const trial = document.createElement('div');
+        trial.className = 'GuildPanel_guildPanel__g';
+        document.body.appendChild(trial);
+        const { grid, label } = makeBlock();
+        trial.appendChild(grid);
+        injectButton(grid);
+        expect(document.querySelector('button')).toBeNull();
+        expect(label.style.display).toBe('');
+    });
+
+    test('a block that moves into the trial view loses its button and gets its heading back', () => {
+        const { grid, label } = makeBlock();
+        injectButton(grid);
+        expect(grid.querySelector('button')).not.toBeNull();
+        const trial = document.createElement('div');
+        trial.className = 'GuildPanel_guildPanel__g';
+        document.body.appendChild(trial);
+        trial.appendChild(grid);
+        injectButton(grid);
+        expect(grid.querySelector('button')).toBeNull();
+        expect(label.style.display).toBe('');
+        expect(label.hasAttribute('data-mwi-combat-supplies-label-hidden')).toBe(false);
+    });
+
     test('a heading is found by class, in any language', () => {
         const { grid } = makeBlock({ heading: '消耗品' });
         expect(findConsumablesHeading(grid)?.textContent).toBe('消耗品');
