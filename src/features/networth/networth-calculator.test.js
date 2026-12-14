@@ -8,6 +8,7 @@
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { buildPlacedListing, buildFilledBuyUncollected, buildCollectedBuy } from '../../__fixtures__/wire/market.js';
 
 const mocks = vi.hoisted(() => ({
     settings: {},
@@ -1446,6 +1447,118 @@ describe('a crafting bill with an unpriced input', () => {
         expect(plank.partial).toBe(true);
         expect(plank.value).toBeGreaterThan(0);
         expect(log.partial).toBe(false);
+    });
+});
+
+describe('a tradable item nothing prices', () => {
+    const RELIC = '/items/rare_relic';
+    const HELM = '/items/odd_helm';
+
+    beforeEach(() => {
+        mocks.settings.networth_pricingMode = 'ask';
+        mocks.itemPrices['/items/cheese'] = { ask: 100, bid: 90 };
+        mocks.initData = {
+            houseRoomDetailMap: {},
+            actionDetailMap: {},
+            itemDetailMap: {
+                [RELIC]: { name: 'Rare Relic', isTradable: true },
+                [HELM]: { name: 'Odd Helm', isTradable: true },
+                '/items/cheese': { name: 'Cheese', isTradable: true },
+                '/items/trainee_sword': { name: 'Trainee Sword', isTradable: false },
+            },
+        };
+    });
+
+    function sweep({ items = [], listings = [] }) {
+        mocks.combinedData = {
+            characterItems: items,
+            myMarketListings: listings,
+            characterHouseRoomMap: {},
+            characterAbilities: [],
+            abilityCombatTriggersMap: {},
+            itemDetailMap: mocks.initData.itemDetailMap,
+        };
+        return calculateNetworth();
+    }
+
+    const inInventory = (itemHrid, count) => ({
+        itemHrid,
+        itemLocationHrid: '/item_locations/inventory',
+        count,
+        enhancementLevel: 0,
+    });
+
+    test('held or worn, it is a missing price that makes the total a floor, not a worthless stack', async () => {
+        const result = await sweep({
+            items: [
+                inInventory(RELIC, 3),
+                inInventory('/items/cheese', 5),
+                { itemHrid: HELM, itemLocationHrid: '/item_locations/head', count: 1, enhancementLevel: 0 },
+            ],
+        });
+
+        expect(result.totalNetworth).toBe(500);
+        expect(result.partial.names.sort()).toEqual(['Odd Helm', 'Rare Relic']);
+        const relic = result.currentAssets.inventory.breakdown.find((i) => i.itemHrid === RELIC);
+        expect(relic).toMatchObject({ value: 0, unpriced: true });
+        const cheese = result.currentAssets.inventory.breakdown.find((i) => i.itemHrid === '/items/cheese');
+        expect(cheese.unpriced).toBe(false);
+        expect(result.currentAssets.equipped.breakdown[0]).toMatchObject({ value: 0, partial: false, unpriced: true });
+    });
+
+    test('an untradable item at 0 is worth nothing on purpose and leaves the total whole', async () => {
+        const result = await sweep({
+            items: [
+                inInventory('/items/trainee_sword', 1),
+                { itemHrid: '/items/trainee_sword', itemLocationHrid: '/item_locations/main_hand', count: 1 },
+            ],
+        });
+
+        expect(result.partial.count).toBe(0);
+    });
+
+    test('an excluded one leaves no floor behind', async () => {
+        mocks.excluded.add(`item:${RELIC}`);
+
+        const result = await sweep({ items: [inInventory(RELIC, 3)] });
+
+        expect(result.partial.count).toBe(0);
+    });
+
+    test('a seal its include setting leaves out is a 0 chosen on purpose, even if the game marks it tradable', async () => {
+        mocks.settings.networth_includeLabyrinthTokens = false;
+        mocks.initData.itemDetailMap['/items/seal_of_damage'] = { name: 'Seal of Damage', isTradable: true };
+
+        const result = await sweep({ items: [inInventory('/items/seal_of_damage', 2)] });
+
+        expect(result.currentAssets.inventory.breakdown[0]).toMatchObject({ value: 0, unpriced: false });
+        expect(result.partial.count).toBe(0);
+    });
+
+    test('on a sell listing still open, or bought and not yet collected, it is a floor too', async () => {
+        const result = await sweep({
+            listings: [
+                buildPlacedListing({ itemHrid: RELIC, orderQuantity: 2 }),
+                buildFilledBuyUncollected({ id: 900214, itemHrid: RELIC, unclaimedCoinCount: 0 }),
+            ],
+        });
+
+        expect(result.currentAssets.listings.breakdown.map((l) => [l.unpriced, l.partial])).toEqual([
+            [true, false],
+            [true, false],
+        ]);
+        expect(result.partial.count).toBe(1);
+    });
+
+    test('a listing with no units left to value is no floor', async () => {
+        const result = await sweep({
+            listings: [
+                buildCollectedBuy({ itemHrid: RELIC }),
+                buildPlacedListing({ itemHrid: RELIC, filledQuantity: 1 }),
+            ],
+        });
+
+        expect(result.partial.count).toBe(0);
     });
 });
 

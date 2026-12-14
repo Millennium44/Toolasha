@@ -1317,6 +1317,16 @@ export async function calculateNetworth() {
     // value stays in the total, and the display says it is a floor
     const partialItems = new Map();
 
+    // A tradable item nothing could price (no book, no game value, no recipe, no shop line) is counted at 0. That
+    // is not a worthless item: it is a missing price, and a total holding it is a floor. An untradable item at 0
+    // (trainee gear) is worth nothing on purpose and stays out of this. Tokens and seals are left to
+    // isUnpricedCurrency, which knows a 0 their include setting chose from one nothing could price
+    const unpricedTradable = (itemHrid, value, count) =>
+        value === 0 &&
+        count > 0 &&
+        tokenKind(itemHrid) === null &&
+        gameData.itemDetailMap?.[itemHrid]?.isTradable === true;
+
     // Calculate equipped items value using workers
     let equippedValue = 0;
     const equippedBreakdown = [];
@@ -1356,13 +1366,16 @@ export async function calculateNetworth() {
 
         equippedValue += value;
         const isPartial = equippedPartial.has(i);
-        if (isPartial) partialItems.set(`${item.itemHrid}:${item.enhancementLevel || 0}`, displayName);
+        // A missing price, not a partial bill: the row keeps its own flag (the mover rows read `partial`)
+        const unpriced = unpricedTradable(item.itemHrid, value, item.count ?? 1);
+        if (isPartial || unpriced) partialItems.set(`${item.itemHrid}:${item.enhancementLevel || 0}`, displayName);
         equippedBreakdown.push({
             name: displayName,
             value,
             itemHrid: item.itemHrid,
             enhancementLevel: item.enhancementLevel || 0,
             partial: isPartial,
+            unpriced,
         });
     }
 
@@ -1445,7 +1458,11 @@ export async function calculateNetworth() {
             isOpenable: itemDetails?.isOpenable === true,
             // A currency the shop cannot price yet contributes 0 — the same
             // situation the ability rows already distinguish from "worth nothing"
-            unpriced: value === 0 && isUnpricedCurrency(item.itemHrid, creditRates),
+            // A tradable item nothing prices is the same case: a missing figure, not a worthless stack
+            unpriced:
+                value === 0 &&
+                (isUnpricedCurrency(item.itemHrid, creditRates) ||
+                    unpricedTradable(item.itemHrid, value, item.count ?? 0)),
             // Valued on a crafting bill with an unpriced input: counted, but a floor
             partial: inventoryPartial.has(i),
         };
@@ -1575,7 +1592,8 @@ export async function calculateNetworth() {
                 count: ended ? listing.unclaimedItemCount || 0 : quantity,
                 value: listingValue,
                 // Units yet to value: an ended listing with none left has no figure to be a floor of
-                partial: listingPartial && (ended ? listing.unclaimedItemCount || 0 : quantity) > 0,
+                partial: listingPartial && listingUnits > 0,
+                unpriced: unpricedTradable(listing.itemHrid, value, listingUnits),
             });
         } else {
             // Buying: value is locked coins + unclaimed items
@@ -1603,6 +1621,7 @@ export async function calculateNetworth() {
                 count: quantity,
                 value: listingValue,
                 partial: unclaimedPartial && (listing.unclaimedItemCount || 0) > 0,
+                unpriced: unpricedTradable(listing.itemHrid, unclaimedValue, listing.unclaimedItemCount || 0),
             });
         }
     }
@@ -1617,7 +1636,8 @@ export async function calculateNetworth() {
         listingsValue = 0;
     } else {
         for (const listing of listingsBreakdown) {
-            if (listing.partial) partialItems.set(`${listing.itemHrid}:${listing.enhancementLevel || 0}`, listing.name);
+            if (listing.partial || listing.unpriced)
+                partialItems.set(`${listing.itemHrid}:${listing.enhancementLevel || 0}`, listing.name);
         }
     }
 
