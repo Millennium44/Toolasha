@@ -16,6 +16,7 @@
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
 import { createOwedScopes } from '../../utils/owed-edits.js';
+import { sameItemHrid } from '../../utils/talisman-belt-aliases.js';
 
 const STORAGE_KEY_PREFIX = 'networth_exclusions';
 
@@ -187,6 +188,8 @@ export function exclusionsStatus() {
  */
 export function isExcluded(type, value) {
     const list = getExclusions();
+    // An item excluded under a belt's other hrid (the 2026-12-13 rename) is the same item
+    if (type === 'item') return list.some((e) => e.type === type && sameItemHrid(e.value, value));
     return list.some((e) => e.type === type && e.value === value);
 }
 

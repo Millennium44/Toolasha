@@ -165,3 +165,55 @@ describe('_collectUnassignedTileEntries dedupe', () => {
         expect(total).toBe(2);
     });
 });
+
+describe('a belt kept in a tab under its old hrid', () => {
+    test('claims the tiles the inventory lists under the new hrid, base and +N alike; nothing is Unorganized', () => {
+        const plain = tile("Orion's Belt");
+        const enhanced = tile("Orion's Belt", 4);
+        const tileMap = new Map([
+            ['/items/orions_belt', [plain, enhanced]],
+            ['/items/orions_belt+4', [enhanced]],
+        ]);
+        const cfg = {
+            tabs: [
+                { id: 'belts', items: ['/items/large_talisman_belt+4'], children: [] },
+                { id: 'rest', items: ['/items/large_talisman_belt'], children: [] },
+            ],
+        };
+        const { claimed, unorganized } = layout(tileMap, cfg);
+        expect(claimed.get('belts')).toEqual([enhanced]);
+        expect(claimed.get('rest')).toEqual([plain]);
+        expect(unorganized).toEqual([]);
+        // The stored items are as they were
+        expect(cfg.tabs[0].items).toEqual(['/items/large_talisman_belt+4']);
+    });
+
+    test('a base tab met first leaves the +N tile its old-hrid level tab asked for', () => {
+        const plain = tile("Orion's Belt");
+        const enhanced = tile("Orion's Belt", 4);
+        const tileMap = new Map([
+            ['/items/orions_belt', [plain, enhanced]],
+            ['/items/orions_belt+4', [enhanced]],
+        ]);
+        const cfg = {
+            tabs: [
+                { id: 'rest', items: ['/items/orions_belt'], children: [] },
+                { id: 'belts', items: ['/items/large_talisman_belt+4'], children: [] },
+            ],
+        };
+        const { claimed } = layout(tileMap, cfg);
+        expect(claimed.get('rest')).toEqual([plain]);
+        expect(claimed.get('belts')).toEqual([enhanced]);
+    });
+
+    test('a tab holding both names: the one met first claims the tiles, the other finds none', () => {
+        const plain = tile("Orion's Belt");
+        const tileMap = new Map([['/items/orions_belt', [plain]]]);
+        const cfg = {
+            tabs: [{ id: 'belts', items: ['/items/large_talisman_belt', '/items/orions_belt'], children: [] }],
+        };
+        const { claimed, unorganized } = layout(tileMap, cfg);
+        expect(claimed.get('belts')).toEqual([plain]);
+        expect(unorganized).toEqual([]);
+    });
+});

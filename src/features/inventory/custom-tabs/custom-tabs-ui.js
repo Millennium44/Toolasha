@@ -68,6 +68,7 @@ import {
     LINEBREAK_HRID,
 } from './custom-tabs-data.js';
 import { markToolashaSurface } from '../../../utils/surface-marker.js';
+import { otherBeltHrid, resolveStoredHrid } from '../../../utils/talisman-belt-aliases.js';
 
 /** Icon id (`<use href="…#inventory_all">`) of the native inventory's "All" tab */
 const NATIVE_ALL_TAB_ICON = 'inventory_all';
@@ -2996,7 +2997,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {Map} tileMap
      * @returns {HTMLElement[]}
      */
-    _claimTilesForHrid(hrid, tileMap) {
+    _claimTilesForHrid(storedHrid, tileMap) {
+        // A belt kept in a tab under its other hrid (the 2026-12-13 rename) claims the tiles of the name the inventory
+        // has now. A tab holding both names: the one met first claims the tiles, the other finds none left
+        const hrid = resolveStoredHrid(storedHrid, (key) => tileMap.has(key));
         const entries = tileMap.get(hrid);
         if (!entries) return [];
         tileMap.delete(hrid);
@@ -3024,7 +3028,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const enhancedPrefix = hrid + '+';
             const reservedTiles = new Set();
             for (const [key, keyTiles] of tileMap) {
-                if (key.startsWith(enhancedPrefix) && this._assignedHrids?.has(key)) {
+                // A level asked for under a belt's other hrid reserves too
+                const asked = (k) => this._assignedHrids?.has(k);
+                const otherBase = otherBeltHrid(hrid);
+                const otherKey = otherBase ? otherBase + key.slice(hrid.length) : null;
+                if (key.startsWith(enhancedPrefix) && (asked(key) || (otherKey && asked(otherKey)))) {
                     for (const t of keyTiles) reservedTiles.add(t);
                 }
             }
@@ -3434,7 +3442,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const collect = (node) => {
             for (const hrid of node.items) {
                 if (hrid === LINEBREAK_HRID) continue;
-                const tiles = tileMap.get(hrid);
+                const tiles = tileMap.get(resolveStoredHrid(hrid, (key) => tileMap.has(key)));
                 if (tiles) {
                     for (const tile of tiles) {
                         if (seen.has(tile)) continue;

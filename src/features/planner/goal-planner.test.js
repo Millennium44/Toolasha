@@ -2289,3 +2289,23 @@ test('missing craft availability is warned without inventing a level-zero traini
     );
     expect(plan.steps.some((row) => row.kind === 'train')).toBe(false);
 });
+
+describe('a goal saved under a belt’s old hrid', () => {
+    test('is planned under the name the game lists now, and the goal keeps its own hrid', () => {
+        const asked = [];
+        const goal = { type: 'equipment', itemHrid: '/items/large_talisman_belt', enhancementLevel: 3 };
+        const plan = planGoal(
+            goal,
+            context({
+                liveItemHrid: (hrid) => (hrid === '/items/large_talisman_belt' ? '/items/orions_belt' : hrid),
+                ownedEnhancementLevel: (hrid) => {
+                    asked.push(hrid);
+                    return hrid === '/items/orions_belt' ? 5 : -1;
+                },
+            })
+        );
+        expect(asked).toEqual(['/items/orions_belt']);
+        expect(step(plan, 'own').done).toBe(true);
+        expect(goal.itemHrid).toBe('/items/large_talisman_belt');
+    });
+});

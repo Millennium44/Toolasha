@@ -58,3 +58,55 @@ export function beltLabel(itemDetailMap, hrid, enhancementLevel) {
     const name = getItemDetailResolved(itemDetailMap, hrid)?.name || 'Unknown belt';
     return `${name} +${enhancementLevel || 0}`;
 }
+
+/**
+ * A belt's other hrid (old for new, new for old), or null for any other item. For stores keyed by item hrid that
+ * are not looked up in an item map: a record saved under one name still matches the belt under the other.
+ * @param {string|null|undefined} hrid
+ * @returns {string|null}
+ */
+export function otherBeltHrid(hrid) {
+    if (!hrid) return null;
+    return OLD_TO_NEW[hrid] || NEW_TO_OLD[hrid] || null;
+}
+
+/**
+ * The hrids to look an item up under in a store keyed by item hrid, in order: the hrid asked with first, then a
+ * belt's other name. When a store holds both names for one belt, the entry under the hrid asked with wins (callers
+ * ask with the name the game lists now). Stored records are never rewritten; only the lookup is.
+ * @param {string|null|undefined} hrid
+ * @returns {string[]} Empty for no hrid
+ */
+export function storeHridsFor(hrid) {
+    if (!hrid) return [];
+    const other = otherBeltHrid(hrid);
+    return other ? [hrid, other] : [hrid];
+}
+
+/**
+ * Whether two item hrids name the same item (equal, or one belt under its old and new hrid).
+ * @param {string|null|undefined} a
+ * @param {string|null|undefined} b
+ * @returns {boolean}
+ */
+export function sameItemHrid(a, b) {
+    if (!a || !b) return false;
+    return a === b || otherBeltHrid(a) === b;
+}
+
+/**
+ * The key to look a stored item hrid up under in a live map keyed by item hrid (an inventory tile map, a count map):
+ * the hrid itself when the map has it, else a belt's other name when the map has that, else the hrid unchanged. A
+ * `+N` enhancement suffix is kept.
+ * @param {string|null|undefined} key - A stored hrid, possibly with `+N`
+ * @param {(key: string) => boolean} has - Whether the live map holds a key
+ * @returns {string|null|undefined}
+ */
+export function resolveStoredHrid(key, has) {
+    if (!key || has(key)) return key;
+    const match = /^(.*?)(\+\d+)?$/.exec(key);
+    const other = otherBeltHrid(match[1]);
+    if (!other) return key;
+    const alias = other + (match[2] || '');
+    return has(alias) ? alias : key;
+}

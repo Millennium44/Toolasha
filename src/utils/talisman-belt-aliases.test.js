@@ -1,6 +1,14 @@
 import { describe, test, expect } from 'vitest';
 import { BELT_ITEMS, RENAMED_BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../__fixtures__/talisman-bonuses.js';
-import { resolveBeltHrid, getItemDetailResolved, beltLabel } from './talisman-belt-aliases.js';
+import {
+    resolveBeltHrid,
+    getItemDetailResolved,
+    beltLabel,
+    otherBeltHrid,
+    storeHridsFor,
+    sameItemHrid,
+    resolveStoredHrid,
+} from './talisman-belt-aliases.js';
 import { getBeltSlotCount, getTalismanPower } from './talisman-bonuses.js';
 import { beltCandidates } from '../features/talismans/talisman-belt-advisor.js';
 
@@ -68,5 +76,34 @@ describe('belt readers across the rename', () => {
         expect(enhance.length).toBeGreaterThan(0);
         expect(enhance.every((c) => c.hrid === '/items/talisman_belt' && c.slots === 1)).toBe(true);
         expect(candidates.filter((c) => c.kind === 'larger').map((c) => c.hrid)).toContain(NEW);
+    });
+});
+
+describe('stores keyed by item hrid', () => {
+    test('a belt has its other name both ways; any other item has none', () => {
+        expect(otherBeltHrid('/items/large_talisman_belt')).toBe('/items/orions_belt');
+        expect(otherBeltHrid('/items/orions_belt_refined')).toBe('/items/large_talisman_belt_refined');
+        expect(otherBeltHrid('/items/cheese')).toBeNull();
+        expect(otherBeltHrid(null)).toBeNull();
+    });
+
+    test('lookups try the asked hrid first, then the other name', () => {
+        expect(storeHridsFor('/items/dragon_belt')).toEqual(['/items/dragon_belt', '/items/medium_talisman_belt']);
+        expect(storeHridsFor('/items/cheese')).toEqual(['/items/cheese']);
+        expect(storeHridsFor('')).toEqual([]);
+        expect(sameItemHrid('/items/small_talisman_belt', '/items/talisman_belt')).toBe(true);
+        expect(sameItemHrid('/items/small_talisman_belt', '/items/dragon_belt')).toBe(false);
+        expect(sameItemHrid(null, null)).toBe(false);
+    });
+
+    test('a stored key resolves to the name a live map holds, keeping +N; a miss stays a miss', () => {
+        const live = new Set(['/items/orions_belt', '/items/orions_belt+4', '/items/large_talisman_belt+2']);
+        const has = (k) => live.has(k);
+        expect(resolveStoredHrid('/items/large_talisman_belt', has)).toBe('/items/orions_belt');
+        expect(resolveStoredHrid('/items/large_talisman_belt+4', has)).toBe('/items/orions_belt+4');
+        // The map holds the stored name itself: that wins
+        expect(resolveStoredHrid('/items/large_talisman_belt+2', has)).toBe('/items/large_talisman_belt+2');
+        expect(resolveStoredHrid('/items/medium_talisman_belt', has)).toBe('/items/medium_talisman_belt');
+        expect(resolveStoredHrid('/items/cheese', has)).toBe('/items/cheese');
     });
 });

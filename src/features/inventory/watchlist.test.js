@@ -1314,3 +1314,27 @@ describe('a removal and a sync fold with an earlier copy of the list', () => {
         expect(fold().merge(after, before)).toEqual(after);
     });
 });
+
+describe('a belt watched under its old hrid', () => {
+    test('is counted, priced and dotted under its new hrid, and unwatching either name takes it off', () => {
+        game.data = {
+            ...game.data,
+            itemDetailMap: { ...itemDetailMap, '/items/orions_belt': { name: "Orion's Belt", sellPrice: 1000 } },
+        };
+        game.inventory = [{ itemHrid: '/items/orions_belt', count: 1, enhancementLevel: 0 }];
+        game.prices['/items/orions_belt'] = { ask: 5_000_000, bid: 4_000_000 };
+        watchItem('/items/large_talisman_belt', 'Large Talisman Belt');
+
+        const row = watchlistRows().find((r) => r.hrid === '/items/large_talisman_belt');
+        expect(row.held).toBe(1);
+        expect(row.ask).toBe(5_000_000);
+        expect(isWatched('/items/orions_belt')).toBe(true);
+        expect(isWatched('/items/orions_belt', 0)).toBe(true);
+        expect(isWatched('/items/dragon_belt')).toBe(false);
+
+        // The tile asks with the name the game lists now; the stored old-name row comes off
+        unwatchItem('/items/orions_belt');
+        expect(watchlistEntries().some((e) => e.hrid === '/items/large_talisman_belt')).toBe(false);
+        expect(isWatched('/items/orions_belt')).toBe(false);
+    });
+});

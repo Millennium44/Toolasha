@@ -67,6 +67,7 @@ import { RESERVATION_OWNER_PREFIX } from './goal-planner.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { getDrinkConcentration, parseActionLevelBonus, parseTeaSkillLevelBonus } from '../../utils/tea-parser.js';
+import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 
 const COIN_HRID = '/items/coin';
 const INVENTORY_LOCATION = '/item_locations/inventory';
@@ -1326,7 +1327,10 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
         // could have been picked — the panel offers the choice when there is one
         combatStatus: measured.combatStatus,
 
-        itemName: (itemHrid) => dataManager.getItemDetails(itemHrid)?.name || humanise(itemHrid),
+        itemName: (itemHrid) =>
+            dataManager.getItemDetails(resolveBeltHrid(itemHrid, gameData?.itemDetailMap))?.name || humanise(itemHrid),
+        // A stored hrid as the game lists it now (a belt saved under its old hrid)
+        liveItemHrid: (itemHrid) => resolveBeltHrid(itemHrid, gameData?.itemDetailMap),
         skillName: (skillHrid) => humanise(skillHrid),
         houseRoomName: (roomHrid) => gameData?.houseRoomDetailMap?.[roomHrid]?.name || humanise(roomHrid),
 

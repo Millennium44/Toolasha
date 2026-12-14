@@ -114,6 +114,28 @@ describe('custom price overrides', () => {
         expect(getCustomPrice('/items/milk', 1, 'sell')).toBeNull();
     });
 
+    test('a belt priced under its old hrid applies under the new one; with both stored, the asked name wins', async () => {
+        seed({
+            '/items/large_talisman_belt:5': { buy: 100, sell: 90 },
+            '/items/medium_talisman_belt:0': { buy: 7 },
+            '/items/dragon_belt:0': { buy: 8 },
+        });
+        await initCustomPriceOverrides();
+        expect(getCustomPrice('/items/orions_belt', 5, 'buy')).toBe(100);
+        expect(getCustomPrice('/items/orions_belt', 5, 'sell')).toBe(90);
+        expect(getCustomPrice('/items/orions_belt', 4, 'buy')).toBeNull();
+        // Both names stored: the hrid asked with wins, the other only fills a side it lacks
+        expect(getCustomPrice('/items/dragon_belt', 0, 'buy')).toBe(8);
+        expect(getCustomPrice('/items/medium_talisman_belt', 0, 'buy')).toBe(7);
+        expect(getCustomPrice('/items/dragon_belt', 0, 'sell')).toBeNull();
+        // Nothing rewritten
+        expect(Object.keys(stored())).toEqual([
+            '/items/large_talisman_belt:5',
+            '/items/medium_talisman_belt:0',
+            '/items/dragon_belt:0',
+        ]);
+    });
+
     test('the sync getter returns empty until loaded, then the map', async () => {
         seed({ '/items/milk:0': { sell: 12 } });
         expect(getCustomPriceOverrides()).toEqual({});
