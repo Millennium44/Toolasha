@@ -57,6 +57,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import marketAPI from '../../api/marketplace.js';
 import { watchedTargets, watchedAbilityGoals, watchedHouseGoals } from '../inventory/equipment-savings-row.js';
 import notificationService from './notification-service.js';
@@ -193,6 +194,10 @@ class SavingsGoalAlerts {
         marketAPI.on(handler);
         this.unregisterHandlers.push(() => marketAPI.off(handler));
 
+        // A goal that became affordable while offline is announced after the reconnect, on the character_initialized
+        // above: connection-state's 'reconnected' fires before data-manager installs the new inventory, so a check
+        // there would judge the goal on the coins held before the drop
+
         this.characterSwitchingHandler = () => {
             this.disable();
         };
@@ -245,6 +250,10 @@ class SavingsGoalAlerts {
             state.armed = armed;
             return;
         }
+
+        // Offline: the coins and prices behind the verdict are from before the drop. Nothing is announced and the
+        // armed bit stays up, so a goal still affordable after the reconnect fires once
+        if (!connectionState.isConnected()) return;
 
         const result = notificationService.notify(
             `${EVENT_KEY_PREFIX}:${reading.key}:${state.signature}:${state.generation}`,

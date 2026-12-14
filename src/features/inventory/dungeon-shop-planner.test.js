@@ -388,6 +388,21 @@ describe('the plan', () => {
     });
 });
 
+describe('the token picker on a server without the Constellation Temple', () => {
+    test('lists only tokens the loaded item table has', async () => {
+        await openPirate();
+        const options = Array.from(document.querySelectorAll('.toolasha-dungeon-plan-token option')).map(
+            (option) => option.value
+        );
+        expect(options).toEqual([
+            '/items/chimerical_token',
+            '/items/sinister_token',
+            '/items/enchanted_token',
+            '/items/pirate_token',
+        ]);
+    });
+});
+
 describe('the hold threshold', () => {
     test('the default holds an item far below the best gold/token, and says so', async () => {
         delete state.settings.dungeonShopPlanner_holdPercent; // fall back to the schema default (80)

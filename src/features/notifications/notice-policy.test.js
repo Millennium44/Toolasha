@@ -242,3 +242,12 @@ describe('digest summaries', () => {
         expect(message).toBe('Market: 1 undercut (Cheese), 2 filled listings');
     });
 });
+
+describe('kinds for alerts outside the notifications folder', () => {
+    test('philosophers-stone and character-idle have their own rows, and an idle alt is not critical', () => {
+        expect(kindForEventKey('philosophers-stone:1:2:3').noun.one).toBe('stone found');
+        expect(kindForEventKey('philosophers-stone:1:2:3').category).toBe('progress');
+        expect(kindForEventKey('character-idle:Alt').noun.many).toBe('characters idle');
+        expect(categoryForEventKey('character-idle:Alt')).toBe('other');
+    });
+});

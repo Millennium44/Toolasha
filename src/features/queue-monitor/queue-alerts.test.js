@@ -10,7 +10,14 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ snapshots: [], settings: {}, notified: [], store: new Map(), failStorage: false }));
+const game = vi.hoisted(() => ({
+    snapshots: [],
+    settings: {},
+    notified: [],
+    store: new Map(),
+    failStorage: false,
+    fired: true,
+}));
 
 // A fake storage with a real read-check-write fold, shared by every module instance in the test
 vi.mock('../../core/storage.js', () => ({
@@ -39,7 +46,7 @@ vi.mock('../notifications/notification-service.js', () => ({
     default: {
         notify: (eventKey, message) => {
             game.notified.push({ eventKey, message });
-            return { fired: true, channels: ['toast'] };
+            return { fired: game.fired, channels: game.fired ? ['toast'] : [] };
         },
     },
 }));
@@ -80,6 +87,7 @@ beforeEach(() => {
     game.notified = [];
     game.store.clear();
     game.failStorage = false;
+    game.fired = true;
     game.afterClaimWrite = null;
     game.settings = { notifications_otherCharacterIdle: true };
     queueAlerts.disable();
@@ -97,6 +105,22 @@ describe('queue alerts', () => {
         expect(game.notified).toHaveLength(1);
         expect(game.notified[0].eventKey).toBe('character-idle:Alt');
         expect(game.notified[0].message).toContain('Alt');
+    });
+
+    test('an announcement that reached no channel gives the claim back and is retried', async () => {
+        game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+
+        game.fired = false;
+        await queueAlerts.check();
+        expect(game.notified).toHaveLength(1);
+        expect(queueAlerts.announced.size).toBe(0);
+        expect(game.store.get('alertClaims') ?? [...game.store.values()][0] ?? {}).toEqual({});
+
+        game.fired = true;
+        await queueAlerts.check();
+        expect(game.notified).toHaveLength(2);
+        await queueAlerts.check();
+        expect(game.notified).toHaveLength(2);
     });
 
     test('says it once, however many times the poll runs', async () => {

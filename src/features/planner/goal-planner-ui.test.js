@@ -1347,7 +1347,7 @@ describe('the leveling route', () => {
         expect(text()).not.toContain('Out of date');
         plannerContext.coins = 1_000;
         goalPlannerPanel._render();
-        expect(text()).toContain('Out of date: your coins have changed since');
+        expect(text()).toContain('Out of date: the coins left for this goal have changed since');
     });
 
     test('pressed while the first pricing is under way, it waits for it rather than asking for Refresh', async () => {

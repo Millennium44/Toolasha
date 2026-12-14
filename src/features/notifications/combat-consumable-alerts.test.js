@@ -15,6 +15,10 @@ const game = vi.hoisted(() => ({
     dmHandlers: {},
     notified: [],
     fired: true,
+    online: true,
+}));
+vi.mock('../../core/connection-state.js', () => ({
+    default: { isConnected: () => game.online, on: () => {}, off: () => {} },
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -92,6 +96,7 @@ beforeEach(() => {
     game.dmHandlers = {};
     game.notified = [];
     game.fired = true;
+    game.online = true;
 });
 
 afterEach(() => {
@@ -243,6 +248,39 @@ describe('the crossing', () => {
         game.settings = { [MASTER_SETTING]: false };
         await alerts.initialize();
         expect(game.wsHandlers.battle_updated).toBeUndefined();
+    });
+});
+
+describe('offline', () => {
+    test('says nothing while the tab is offline and keeps the alert due for the reconnect', () => {
+        game.latest = {
+            durationSeconds: 100,
+            players: [{ isCurrentPlayer: true, breakdown: [eating('/items/yogurt', 'Yogurt', 60, 0.1)] }],
+        };
+        alerts.check();
+        expect(game.notified).toHaveLength(1);
+        alerts.disable();
+
+        game.online = false;
+        alerts.check();
+        expect(game.notified).toHaveLength(1);
+
+        game.online = true;
+        alerts.check();
+        expect(game.notified).toHaveLength(2);
+    });
+
+    test('offline from the start: nothing fires, then the first online check does', () => {
+        game.latest = {
+            durationSeconds: 100,
+            players: [{ isCurrentPlayer: true, breakdown: [eating('/items/yogurt', 'Yogurt', 60, 0.1)] }],
+        };
+        game.online = false;
+        alerts.check();
+        expect(game.notified).toHaveLength(0);
+        game.online = true;
+        alerts.check();
+        expect(game.notified).toHaveLength(1);
     });
 });
 

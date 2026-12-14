@@ -17,11 +17,13 @@
  * heavy-tailed spread has no honest "gap".
  */
 
+import config from '../../core/config.js';
 import { formatTailPercent, describeAttemptOutcome } from '../enhancement/attempt-percentile.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { row, blank, ROW_COLORS, signedPercent, shortDuration } from '../../utils/overlay-format.js';
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { registerRow } from '../../utils/overlay-rows.js';
+import { sidesOfPricingMode } from '../../utils/pricing-side-select.js';
 import { predictionCalibration } from './prediction-calibration.js';
 import { enhancementCalibration } from './enhancement-calibration.js';
 import transmuteHistoryTracker from '../alchemy/transmute-history-tracker.js';
@@ -43,6 +45,7 @@ import {
     bidSpread,
     versionSplit,
     actualOf,
+    mixesAskEraPairs,
     OLDER_COHORT,
     DEFAULT_GAP_PERCENT,
 } from './calibration-math.js';
@@ -507,6 +510,22 @@ function drawVersionSplit(card, group, groupRecords) {
         )
     );
     if (!open) return;
+
+    // Older pairs read the run at the ask; newer ones on your sides. Unless both sides are the ask, the two
+    // are different measurements, and the step between them is the pricing changing, not the forecast
+    const { buy, sell } = sidesOfPricingMode(config.getSettingValue?.('profitCalc_pricingMode', 'hybrid') || 'hybrid');
+    if ((buy !== 'ask' || sell !== 'ask') && mixesAskEraPairs(groupRecords)) {
+        card.appendChild(
+            panelLine(
+                '  Older versions',
+                'measured at ask prices',
+                ROW_COLORS.dim,
+                'Runs recorded before the calibration stored your Buy and Sell sides were measured at ask ' +
+                    'prices on both sides; later runs are priced on your sides. A step between those versions ' +
+                    'is that change of pricing, not the forecast moving.'
+            )
+        );
+    }
 
     for (const cohort of split.cohorts) {
         const gap = cohort.medianDeviation === null ? null : signedPercent(cohort.medianDeviation, DEFAULT_GAP_PERCENT);
