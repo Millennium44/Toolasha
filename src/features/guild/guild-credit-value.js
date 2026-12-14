@@ -1472,7 +1472,13 @@ class GuildCreditValue {
         // exchange window) and 'popout' (its own panel).
         this._plannerHooks = {};
         /** The planner's "Next step" walker, shared by both copies so a press outlives the window closing */
-        this._walker = new ShrineWalker();
+        // Asked at every press and after every await of one: the module keeps running with its setting off (the
+        // registry's customCheck), so the walker has to check both switches itself
+        this._walker = new ShrineWalker({
+            isAllowed: () =>
+                Boolean(config.getSetting('guildCreditValue', true)) &&
+                Boolean(config.getSetting('guildShrineUpgradePlanner', true)),
+        });
         /** The pop-out panel's handle, while it is open */
         this._popout = null;
         /** Debounces the redraw of the other planner copy after an edit in one */
@@ -1548,11 +1554,16 @@ class GuildCreditValue {
         });
         this.unregisterObservers.push(unregisterPicker);
 
-        // The pop-out outlives the exchange window, so turning the planner off has to close it here
-        const unregisterPlannerSetting = config.onSettingChange?.('guildShrineUpgradePlanner', (enabled) => {
-            if (!enabled) this.closePlannerPopout();
-        });
-        if (unregisterPlannerSetting) this.unregisterObservers.push(unregisterPlannerSetting);
+        // The pop-out outlives the exchange window, and the module keeps running with either switch off (its
+        // registry entry's customCheck), so turning either off closes the pop-out and stops a walk mid-press here
+        for (const key of ['guildCreditValue', 'guildShrineUpgradePlanner']) {
+            const unregister = config.onSettingChange?.(key, (enabled) => {
+                if (enabled) return;
+                this.closePlannerPopout();
+                this._walker.reset();
+            });
+            if (unregister) this.unregisterObservers.push(unregister);
+        }
 
         // The pop-out does not need the exchange window to show the plan or open the marketplace, only to exchange
         registerCommand({

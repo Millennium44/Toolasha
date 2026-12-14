@@ -514,6 +514,32 @@ describe('ShrineWalker', () => {
         expect(walker.pending).toBeNull();
     });
 
+    test('the setting turned off mid-press stands the press down', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        let allowed = true;
+        const guarded = new ShrineWalker({ isAllowed: () => allowed });
+        win.onSelect = () => {
+            allowed = false;
+        };
+        guarded.mount('modal', host(), plan({ missingMats: [] }));
+        expect(await guarded.pressNext('modal')).toBe('aborted');
+        expect(win.confirms).toEqual([]);
+        expect(guarded.pending).toBeNull();
+        guarded.reset();
+    });
+
+    test('with the setting off a press does nothing', async () => {
+        const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
+        game.inventory = [stack(CHEESE, 300)];
+        const guarded = new ShrineWalker({ isAllowed: () => false });
+        guarded.mount('modal', host(), plan({ missingMats: [] }));
+        expect(await guarded.pressNext('modal')).toBe('aborted');
+        expect(win.selects).toEqual([]);
+        expect(win.confirms).toEqual([]);
+        guarded.reset();
+    });
+
     test('a character switch clears the done lines and any pending exchange', async () => {
         const win = openWindow(BLUE, itemMap([['h0', { itemHrid: CHEESE, count: 300 }]]));
         game.inventory = [stack(CHEESE, 300)];

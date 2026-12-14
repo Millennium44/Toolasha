@@ -496,7 +496,13 @@ async function waitFor(condition, maxMs = WAIT_MAX_MS) {
  * of a press survives the window closing (which it does after every exchange).
  */
 export class ShrineWalker {
-    constructor() {
+    /**
+     * @param {Object} [options]
+     * @param {Function} [options.isAllowed] - Whether the feature may act at all (its settings), asked at every
+     *   press and again after every await of one
+     */
+    constructor({ isAllowed = () => true } = {}) {
+        this.isAllowed = isAllowed;
         /** slot → {el, plan} — where the walker is drawn and the plan each copy last drew */
         this.mounts = new Map();
         this.generation = 0;
@@ -757,7 +763,11 @@ export class ShrineWalker {
 
     /** Whether a press that started at `gen` for `characterId` may still act */
     _stillOurs(gen, characterId) {
-        return gen === this.generation && (dataManager.getCurrentCharacterId?.() ?? null) === characterId;
+        return (
+            gen === this.generation &&
+            (dataManager.getCurrentCharacterId?.() ?? null) === characterId &&
+            Boolean(this.isAllowed())
+        );
     }
 
     /**
@@ -767,6 +777,7 @@ export class ShrineWalker {
      */
     async pressNext(slot) {
         if (this.busy || this.pending) return 'busy';
+        if (!this.isAllowed()) return 'aborted';
         this._checkCharacter();
         const { next, plan } = this.current(slot);
         if (!next || !plan) {

@@ -480,6 +480,34 @@ describe('shrine planner walker and pop-out', () => {
         expect((game.listeners.items_updated || []).length).toBe(before);
     });
 
+    // The module keeps running with its switch off (the registry's customCheck), so the switch itself has to stop
+    // the pop-out and the walk. Turned off the way config.setSetting does: the value, then the key's listeners
+    const turnOff = (key) => {
+        game.settings[key] = false;
+        for (const callback of [...(game.settingCallbacks[key] || [])]) callback(false);
+    };
+
+    test('turning the credit table off closes the pop-out and stops the walk', () => {
+        const modal = openModal();
+        setTarget(modal, FORCE, 3);
+        modal.querySelector('.mwi-shrine-popout-btn').click();
+        expect(popout()).not.toBeNull();
+
+        turnOff('guildCreditValue');
+        expect(popout()).toBeNull();
+        expect(barOf(modal).querySelector('.mwi-shrine-walk-next')).toBeNull();
+    });
+
+    test('with the credit table off, a press on a copy still drawn does nothing', async () => {
+        const modal = openModal();
+        setTarget(modal, FORCE, 3);
+        const next = barOf(modal).querySelector('.mwi-shrine-walk-next');
+        turnOff('guildCreditValue');
+        next.click();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(shopping.calls).toEqual([]);
+    });
+
     test('a buy that leaves the plan without a purchase is not ticked as bought', () => {
         // Trade credits at one token each, and tokens enough to cover them
         game.rates = { [TRADE]: { creditItemHrid: TRADE, tokensPerExchange: 1, creditsPerExchange: 1 } };
