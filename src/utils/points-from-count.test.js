@@ -27,6 +27,22 @@ describe('pointsFromCount', () => {
         expect(nextPointCount(331)).toBe(1000);
     });
 
+    test('a count a float sum left a hair under a rung is past it for both functions', () => {
+        // A tenth of a credit a hundred times: 9.99999999999998, which the points already count as 10
+        let tenths = 0;
+        for (let i = 0; i < 100; i += 1) tenths += 0.1;
+        expect(tenths).toBeLessThan(10);
+        expect(pointsFromCount(tenths)).toBe(3);
+        expect(nextPointCount(tenths)).toBe(100);
+        // The points at the next rung are more than the points now, for every such count
+        for (const count of [0.9999999999999999, tenths, 99.99999999999999, 999.9999999999999]) {
+            expect(pointsFromCount(nextPointCount(count))).toBeGreaterThan(pointsFromCount(count));
+        }
+        // A count plainly short of the rung still names it
+        expect(nextPointCount(9.5)).toBe(10);
+        expect(nextPointCount(0.5)).toBe(1);
+    });
+
     test('bestiary.js still exports the same functions', () => {
         expect(bestiary.pointsFromCount).toBe(pointsFromCount);
         expect(bestiary.nextPointCount).toBe(nextPointCount);
