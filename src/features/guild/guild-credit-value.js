@@ -2095,8 +2095,11 @@ class GuildCreditValue {
         // `overflow-x:hidden` is the backstop, not the mechanism: every row inside
         // wraps rather than extends, and this is here so a row that one day forgets
         // to still cannot put a horizontal scrollbar on the modal.
+        // In the pop-out the panel body is the scroller: this one stays overflow:visible, since any other overflow
+        // (overflow-x:hidden included) would make it the sticky walker bar's scroll container and the bar would
+        // scroll away with it
         body.style.cssText = host
-            ? 'display:block; overflow-x:hidden; width:100%; box-sizing:border-box;'
+            ? 'display:block; overflow:visible; width:100%; box-sizing:border-box;'
             : 'display:none; max-height:260px; overflow-y:auto; overflow-x:hidden; width:100%; box-sizing:border-box;';
         wrapper.appendChild(body);
 

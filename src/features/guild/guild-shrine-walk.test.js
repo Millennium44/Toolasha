@@ -454,6 +454,17 @@ describe('ShrineWalker', () => {
         );
     });
 
+    test('a plan change clears the last outcome line; a redraw of the same plan keeps it', async () => {
+        const el = host();
+        walker.mount('popout', el, plan({ shoppingOwed: { [BLUE]: 20 } }));
+        await walker.pressNext('popout');
+        expect(statusOf(el)).toContain('Opened the marketplace on Cheese');
+        walker.mount('popout', el, plan({ shoppingOwed: { [BLUE]: 20 } }));
+        expect(statusOf(el)).toContain('Opened the marketplace on Cheese');
+        walker.mount('popout', el, plan({ shoppingOwed: { [BLUE]: 40 } }));
+        expect(statusOf(el)).toBe('Next: buy 400 Cheese on the marketplace');
+    });
+
     test('a part-filled buy the plan no longer lists keeps its shortfall line', async () => {
         const el = host();
         game.inventory = [];

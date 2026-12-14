@@ -460,6 +460,16 @@ export function exchangeStackFor(instance, itemHrid) {
     return found;
 }
 
+/**
+ * What a plan asks for, as a string: the credits owed each way and the levels' token cost.
+ * @param {Object|null} plan
+ * @returns {string}
+ */
+function planSignature(plan) {
+    if (!plan) return 'none';
+    return JSON.stringify([plan.shoppingOwed || {}, plan.tokenOwed || {}, plan.levelTokens || 0]);
+}
+
 /** Whether a game button is disabled right now */
 function isDisabled(button) {
     if (!button) return true;
@@ -541,6 +551,12 @@ export class ShrineWalker {
      */
     mount(slot, el, plan, bar = null) {
         this._checkCharacter();
+        // A different plan (targets, spend mode, covers, what is owed) makes the last outcome line stale
+        const signature = planSignature(plan);
+        if (signature !== this._planSignature) {
+            if (this._planSignature !== undefined && !this.busy && !this.pending) this.message = null;
+            this._planSignature = signature;
+        }
         this.mounts.set(slot, { el, plan, bar });
         this._draw(slot);
     }

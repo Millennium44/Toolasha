@@ -412,6 +412,18 @@ describe('shrine planner walker and pop-out', () => {
         expect(document.querySelectorAll('.mwi-shrine-planner-popout')).toHaveLength(1);
     });
 
+    test('in the pop-out, nothing between the bar and the panel body scrolls, so the bar stays in view', () => {
+        const modal = openModal();
+        modal.querySelector('.mwi-shrine-popout-btn').click();
+        setTarget(popout(), FORCE, 3);
+        const scroller = popout().querySelector('.mwi-shrine-popout-body');
+        for (let el = barOf(popout()).parentElement; el && el !== scroller; el = el.parentElement) {
+            const { overflow, overflowX, overflowY } = el.style;
+            expect([overflow, overflowX, overflowY].filter((v) => v && v !== 'visible')).toEqual([]);
+        }
+        expect(barOf(popout()).style.position).toBe('sticky');
+    });
+
     test('an edit in one copy redraws the other', () => {
         const modal = openModal();
         modal.querySelector('.mwi-shrine-popout-btn').click();
