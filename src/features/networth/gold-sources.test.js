@@ -1082,6 +1082,23 @@ describe('attributeGoldSources', () => {
         expect(result.coverage.gathering).toBeNull();
     });
 
+    test('offline sessions flagged partial are counted in the window only', () => {
+        const result = attributeGoldSources({
+            ...base,
+            productionDays: [
+                {
+                    d: '2026-08-19',
+                    offlineProfit: 500,
+                    offlineSessions: { a: 300, b: 200 },
+                    offlinePartial: { b: true },
+                },
+                { d: '2026-08-01', offlineProfit: 5, offlineSessions: { c: 5 }, offlinePartial: { c: true } },
+                { d: '2026-08-18', offlineProfit: 7 },
+            ],
+        });
+        expect(result.partialOfflineSessions).toBe(1);
+    });
+
     test('production actions nothing could be priced for are counted and reported', () => {
         const result = attributeGoldSources({
             ...base,

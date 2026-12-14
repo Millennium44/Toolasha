@@ -1697,6 +1697,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   unpricedEnhancementSessions: number,
  *   partlyPricedEnhancementSessions: number,
  *   unpricedProductionActions: number,
+ *   partialOfflineSessions: number,
  *   unpricedSourceItems: Object<string, Array<string>>,
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
@@ -1855,6 +1856,7 @@ export function attributeGoldSources(input) {
 
     // Production recorder: already per day, already valued
     let unpricedProductionActions = 0;
+    let partialOfflineSessions = 0;
     for (const row of productionDays || []) {
         if (!row?.d) continue;
         add(row.d, 'production', num(row.outputValue) - num(row.inputValue));
@@ -1863,7 +1865,13 @@ export function attributeGoldSources(input) {
         // items has no market price. They are in the residual, not the
         // production row, and the panel says so rather than letting the
         // production figure look complete
-        if (inWindow.has(row.d)) unpricedProductionActions += num(row.unpricedActions);
+        if (inWindow.has(row.d)) {
+            unpricedProductionActions += num(row.unpricedActions);
+            // Welcome Back sessions whose figure left an unpriced item out (flagged by the recorder)
+            partialOfflineSessions += Object.keys(
+                row.offlinePartial && typeof row.offlinePartial === 'object' ? row.offlinePartial : {}
+            ).length;
+        }
     }
 
     // Task claims: the reward payload as the server itemised it, per local day
@@ -2218,6 +2226,7 @@ export function attributeGoldSources(input) {
         unpricedEnhancementSessions,
         partlyPricedEnhancementSessions,
         unpricedProductionActions,
+        partialOfflineSessions,
         unpricedChestItems,
         unpricedChests,
         unpricedChestKeys,
