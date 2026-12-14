@@ -24,6 +24,7 @@ import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { clampToBand } from '../../utils/market-values.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 
 /**
  * The filled and order quantities from a listing row's quantity cell, e.g.
@@ -794,43 +795,57 @@ class ListingPriceDisplay {
     addDataToRows(tbody) {
         const listings = Object.values(this.allListings);
         const used = new Set();
+        const rows = Array.from(tbody.querySelectorAll('tr'));
 
-        for (const row of tbody.querySelectorAll('tr')) {
+        // The game keys each row by its listing id: claim those first, so two identical listings
+        // each keep their own, then match the rest (no key found) by item, price and quantity.
+        const keyed = new Map();
+        const idsByRow = listingIdsByRow(tbody);
+        for (const row of rows) {
+            const keyedListing = this.allListings[idsByRow.get(row)];
+            if (!keyedListing || used.has(keyedListing.id)) continue;
+            used.add(keyedListing.id);
+            keyed.set(row, keyedListing);
+        }
+
+        for (const row of rows) {
             const rowInfo = this.extractRowInfo(row);
 
             // Find matching listing with improved criteria
-            const matchedListing = listings.find((listing) => {
-                if (used.has(listing.id)) return false;
+            const matchedListing =
+                keyed.get(row) ||
+                listings.find((listing) => {
+                    if (used.has(listing.id)) return false;
 
-                // Basic matching criteria
-                const itemMatch = listing.itemHrid === rowInfo.itemHrid;
-                const enhancementMatch = listing.enhancementLevel === rowInfo.enhancementLevel;
-                const typeMatch = listing.isSell === rowInfo.isSell;
-                const priceMatch = !rowInfo.price || Math.abs(listing.price - rowInfo.price) < 0.01;
+                    // Basic matching criteria
+                    const itemMatch = listing.itemHrid === rowInfo.itemHrid;
+                    const enhancementMatch = listing.enhancementLevel === rowInfo.enhancementLevel;
+                    const typeMatch = listing.isSell === rowInfo.isSell;
+                    const priceMatch = !rowInfo.price || Math.abs(listing.price - rowInfo.price) < 0.01;
 
-                if (!itemMatch || !enhancementMatch || !typeMatch || !priceMatch) {
-                    return false;
-                }
+                    if (!itemMatch || !enhancementMatch || !typeMatch || !priceMatch) {
+                        return false;
+                    }
 
-                // If quantity info is available from row, use it for precise matching
-                if (rowInfo.filledQuantity !== null && rowInfo.orderQuantity !== null) {
-                    const filledMatch =
-                        rowInfo.filledSuffixMultiplier > 1
-                            ? Math.floor(listing.filledQuantity / rowInfo.filledSuffixMultiplier) ===
-                              Math.floor(rowInfo.filledQuantity / rowInfo.filledSuffixMultiplier)
-                            : listing.filledQuantity === rowInfo.filledQuantity;
-                    const orderMatch =
-                        rowInfo.orderSuffixMultiplier > 1
-                            ? Math.floor(listing.orderQuantity / rowInfo.orderSuffixMultiplier) ===
-                              Math.floor(rowInfo.orderQuantity / rowInfo.orderSuffixMultiplier)
-                            : listing.orderQuantity === rowInfo.orderQuantity;
-                    const quantityMatch = filledMatch && orderMatch;
-                    return quantityMatch;
-                }
+                    // If quantity info is available from row, use it for precise matching
+                    if (rowInfo.filledQuantity !== null && rowInfo.orderQuantity !== null) {
+                        const filledMatch =
+                            rowInfo.filledSuffixMultiplier > 1
+                                ? Math.floor(listing.filledQuantity / rowInfo.filledSuffixMultiplier) ===
+                                  Math.floor(rowInfo.filledQuantity / rowInfo.filledSuffixMultiplier)
+                                : listing.filledQuantity === rowInfo.filledQuantity;
+                        const orderMatch =
+                            rowInfo.orderSuffixMultiplier > 1
+                                ? Math.floor(listing.orderQuantity / rowInfo.orderSuffixMultiplier) ===
+                                  Math.floor(rowInfo.orderQuantity / rowInfo.orderSuffixMultiplier)
+                                : listing.orderQuantity === rowInfo.orderQuantity;
+                        const quantityMatch = filledMatch && orderMatch;
+                        return quantityMatch;
+                    }
 
-                // Fallback to basic match if no quantity info
-                return true;
-            });
+                    // Fallback to basic match if no quantity info
+                    return true;
+                });
 
             if (matchedListing) {
                 used.add(matchedListing.id);

@@ -48,6 +48,8 @@ vi.mock('./listing-price-display.js', () => ({
     },
 }));
 
+import { installRowKeys, removeRowKeys } from '../../__fixtures__/react-row-keys.js';
+
 const { default: listingDragOrder } = await import('./listing-drag-order.js');
 
 function buildTable(ids, header = 'Status') {
@@ -76,7 +78,10 @@ beforeEach(() => {
     game.set.mockClear();
 });
 
-afterEach(() => listingDragOrder.cleanup());
+afterEach(() => {
+    listingDragOrder.cleanup();
+    removeRowKeys();
+});
 
 describe('saved manual order', () => {
     test('applies the saved IDs and marks the table so collectable-first sorting yields', () => {
@@ -495,5 +500,48 @@ describe('finger-driven reordering (no native drag events)', () => {
         ptr(handleOf(rows[0]), 'pointerdown', 7);
         expect(listingDragOrder.touchDrag).toBeNull();
         expect(listingDragOrder.draggedRow).toBeNull();
+    });
+});
+
+describe('rows matched to listings by the React row key', () => {
+    const sell = (id) => ({ id, itemHrid: '/items/bag', enhancementLevel: 0, isSell: true, price: 100 });
+    const info = { itemHrid: '/items/bag', enhancementLevel: 0, isSell: true, price: 100 };
+
+    function unstampedTable(rowCount) {
+        const table = buildTable([]);
+        const tbody = table.querySelector('tbody');
+        for (let i = 0; i < rowCount; i++) {
+            const row = document.createElement('tr');
+            row.dataset.rowInfo = JSON.stringify(info);
+            row.innerHTML = '<td>Active</td><td>Sell</td>';
+            tbody.appendChild(row);
+        }
+        return { table, tbody, rows: [...tbody.querySelectorAll('tr')] };
+    }
+
+    test('two identical listings each keep their own id, whatever order the rows are in', () => {
+        game.listings = [sell(11), sell(22)];
+        const { tbody, rows } = unstampedTable(2);
+        installRowKeys(tbody, [
+            [rows[0], '22'],
+            [rows[1], '11'],
+        ]);
+
+        listingDragOrder._assignMissingListingIds(tbody);
+
+        expect(rows.map((row) => row.dataset.listingId)).toEqual(['22', '11']);
+    });
+
+    test('a row with no key falls back to the item and price match', () => {
+        game.listings = [sell(11), sell(22)];
+        const { tbody, rows } = unstampedTable(2);
+        installRowKeys(tbody, [
+            [rows[0], null],
+            [rows[1], '11'],
+        ]);
+
+        listingDragOrder._assignMissingListingIds(tbody);
+
+        expect(rows.map((row) => row.dataset.listingId)).toEqual(['22', '11']);
     });
 });

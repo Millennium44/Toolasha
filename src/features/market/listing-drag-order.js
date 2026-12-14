@@ -13,6 +13,7 @@ import storage from '../../core/storage.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
+import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 import listingPriceDisplay from './listing-price-display.js';
 
 const TABLE_CLASS = 'MarketplacePanel_myListingsTable';
@@ -211,32 +212,45 @@ class ListingDragOrder {
             Array.from(tbody.querySelectorAll('tr[data-listing-id]'), (row) => String(row.dataset.listingId))
         );
 
+        // The game keys each row by its listing id; claim those first, match only the unkeyed rest.
+        const idsByRow = listingIdsByRow(tbody);
+        const byId = new Map(listings.filter((l) => l?.id != null).map((l) => [String(l.id), l]));
+        const keyed = new Map();
+        for (const row of tbody.querySelectorAll('tr:not([data-listing-id])')) {
+            const id = idsByRow.get(row);
+            if (id === undefined || !byId.has(id) || used.has(id)) continue;
+            used.add(id);
+            keyed.set(row, byId.get(id));
+        }
+
         for (const row of tbody.querySelectorAll('tr:not([data-listing-id])')) {
             const info = listingPriceDisplay.extractRowInfo(row);
-            const match = listings.find((listing) => {
-                if (listing?.id == null || used.has(String(listing.id))) return false;
-                if (
-                    listing.itemHrid !== info.itemHrid ||
-                    listing.enhancementLevel !== info.enhancementLevel ||
-                    listing.isSell !== info.isSell
-                ) {
-                    return false;
-                }
-                if (info.price && Math.abs(listing.price - info.price) >= 0.01) return false;
-                if (info.filledQuantity === null || info.orderQuantity === null) return true;
+            const match =
+                keyed.get(row) ||
+                listings.find((listing) => {
+                    if (listing?.id == null || used.has(String(listing.id))) return false;
+                    if (
+                        listing.itemHrid !== info.itemHrid ||
+                        listing.enhancementLevel !== info.enhancementLevel ||
+                        listing.isSell !== info.isSell
+                    ) {
+                        return false;
+                    }
+                    if (info.price && Math.abs(listing.price - info.price) >= 0.01) return false;
+                    if (info.filledQuantity === null || info.orderQuantity === null) return true;
 
-                const filledMatches =
-                    info.filledSuffixMultiplier > 1
-                        ? Math.floor(listing.filledQuantity / info.filledSuffixMultiplier) ===
-                          Math.floor(info.filledQuantity / info.filledSuffixMultiplier)
-                        : listing.filledQuantity === info.filledQuantity;
-                const orderMatches =
-                    info.orderSuffixMultiplier > 1
-                        ? Math.floor(listing.orderQuantity / info.orderSuffixMultiplier) ===
-                          Math.floor(info.orderQuantity / info.orderSuffixMultiplier)
-                        : listing.orderQuantity === info.orderQuantity;
-                return filledMatches && orderMatches;
-            });
+                    const filledMatches =
+                        info.filledSuffixMultiplier > 1
+                            ? Math.floor(listing.filledQuantity / info.filledSuffixMultiplier) ===
+                              Math.floor(info.filledQuantity / info.filledSuffixMultiplier)
+                            : listing.filledQuantity === info.filledQuantity;
+                    const orderMatches =
+                        info.orderSuffixMultiplier > 1
+                            ? Math.floor(listing.orderQuantity / info.orderSuffixMultiplier) ===
+                              Math.floor(info.orderQuantity / info.orderSuffixMultiplier)
+                            : listing.orderQuantity === info.orderQuantity;
+                    return filledMatches && orderMatches;
+                });
 
             if (!match) continue;
             used.add(String(match.id));
