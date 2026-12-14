@@ -284,7 +284,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
             gameData.enhancementLevelTotalBonusMultiplierTable
         ).length;
         return count === 0
-            ? 'No larger belt or higher level to check.'
+            ? 'No larger or stronger belt or higher level to check.'
             : `No sims: exact figures for ${count} candidate belts.`;
     }
 

@@ -7,8 +7,8 @@
  * priced from the market. This module holds what both surfaces share: the candidates, the prices, the gain per cost
  * and the order, plus the exact skilling run. The combat run is in combat-sim/talisman-belt-run.js.
  *
- * A candidate belt is the current one at higher enhancement levels, or a larger belt (more slots) at +0 and at the
- * current level. A larger belt's extra slots are empty, so they are worth nothing here and the row says so; no
+ * A candidate belt is the current one at higher enhancement levels, or another belt with more slots, or as many and a
+ * higher base Talisman Power (a refined belt), at +0 and at the current level. A larger belt's extra slots are empty, so they are worth nothing here and the row says so; no
  * talisman is invented for them.
  *
  * Prices: only a live order-book quote (or the player's own price) counts. An estimate from the game's value map is
@@ -96,7 +96,7 @@ export function listBelts(itemDetailMap) {
 
 /**
  * The belts worth pricing against the one worn: the same belt at higher levels (the next few and the landmark
- * levels), and each larger belt at +0 and at the current level.
+ * levels), and each belt with more slots, or as many and more base Talisman Power, at +0 and at the current level.
  * @param {{hrid: string, enhancementLevel?: number}|null} current - The belt worn (an Equipment: `hrid`)
  * @param {Object} itemDetailMap
  * @param {number[]|undefined} enhancementTable
@@ -112,6 +112,7 @@ export function beltCandidates(current, itemDetailMap, enhancementTable, { maxLe
     const currentHrid = resolveBeltHrid(current.hrid, itemDetailMap);
     const currentSlots = getBeltSlotCount({ itemHrid: currentHrid }, itemDetailMap);
     if (currentSlots === 0) return [];
+    const currentBase = itemDetailMap?.[currentHrid]?.equipmentDetail?.combatStats?.talismanPower || 0;
     const make = (hrid, level, kind) => {
         const slots = getBeltSlotCount({ itemHrid: hrid }, itemDetailMap);
         return {
@@ -133,7 +134,10 @@ export function beltCandidates(current, itemDetailMap, enhancementTable, { maxLe
         .sort((a, b) => a - b)
         .map((level) => make(currentHrid, level, 'enhance'));
     for (const belt of listBelts(itemDetailMap)) {
-        if (belt.slots <= currentSlots) continue;
+        // Another belt is offered when it has more slots, or as many and a higher base Talisman Power (a refined
+        // belt); never one with fewer slots, never the belt worn itself
+        if (belt.hrid === currentHrid || belt.slots < currentSlots) continue;
+        if (belt.slots === currentSlots && !(belt.base > currentBase)) continue;
         out.push(make(belt.hrid, 0, 'larger'));
         if (currentLevel > 0) out.push(make(belt.hrid, currentLevel, 'larger'));
     }

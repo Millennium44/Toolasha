@@ -253,7 +253,7 @@ describe('the belt advisor in the Optimizer', () => {
     test('empty: the largest belt at +20 has nothing to compare', async () => {
         mocks.belt = { hrid: '/items/large_talisman_belt', level: 20 };
         section._updateBeltEstimate();
-        expect(q('belt-estimate').textContent).toBe('No larger belt or higher level to check.');
+        expect(q('belt-estimate').textContent).toBe('No larger or stronger belt or higher level to check.');
         await belts();
         expect(results()).toContain('Nothing to compare');
         expect(mocks.evaluations).toBe(1);

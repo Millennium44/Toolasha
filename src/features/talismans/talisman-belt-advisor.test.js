@@ -111,6 +111,45 @@ describe('beltCandidates', () => {
         expect(list.find((c) => c.level === 10).power).toBeCloseTo(0.258, 10);
     });
 
+    test('a same-slot belt with more Talisman Power is offered too, a weaker one never', () => {
+        // Stats illustrative: a refined belt with the slots of the one it refines and a higher base power
+        const REFINED = '/items/orions_belt_refined';
+        const items = {
+            ...RENAMED_BELT_ITEMS,
+            [REFINED]: {
+                ...RENAMED_BELT_ITEMS['/items/orions_belt'],
+                name: "Orion's Belt (R)",
+                equipmentDetail: {
+                    ...RENAMED_BELT_ITEMS['/items/orions_belt'].equipmentDetail,
+                    combatStats: { talismanSlots: 3, talismanPower: 0.25 },
+                },
+            },
+        };
+        const list = beltCandidates({ hrid: '/items/orions_belt', enhancementLevel: 4 }, items, TABLE);
+        const stronger = list.filter((c) => c.hrid === REFINED);
+        expect(stronger.map((c) => c.level)).toEqual([0, 4]);
+        expect(stronger.every((c) => c.kind === 'larger' && c.emptySlots === 0)).toBe(true);
+        // An old-hrid Large belt is the plain Orion's Belt: the refined one is still offered
+        expect(beltCandidates({ hrid: LARGE, enhancementLevel: 0 }, items, TABLE).some((c) => c.hrid === REFINED)).toBe(
+            true
+        );
+        // Wearing the refined belt, the plain one (same slots, less power) is not offered
+        expect(
+            beltCandidates({ hrid: REFINED, enhancementLevel: 0 }, items, TABLE).some(
+                (c) => c.hrid === '/items/orions_belt'
+            )
+        ).toBe(false);
+        // Its cost is its own market quote; unpriced stays null
+        mocks.price = (hrid, o) => (hrid === REFINED && o.side === 'buy' ? book(900) : none);
+        const costs = beltCosts(
+            stronger[0],
+            { hrid: '/items/orions_belt', enhancementLevel: 4 },
+            { itemDetailMap: items }
+        );
+        expect(costs.market.price).toBe(900);
+        expect(costs.net.price).toBeNull();
+    });
+
     test('no belt, or an item that is not a belt, is no candidates', () => {
         expect(beltCandidates(null, BELT_ITEMS, TABLE)).toEqual([]);
         expect(beltCandidates({ hrid: '/items/coin', enhancementLevel: 0 }, BELT_ITEMS, TABLE)).toEqual([]);
