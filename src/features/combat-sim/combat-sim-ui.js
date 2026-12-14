@@ -9655,23 +9655,27 @@ class CombatSimUI {
      * @private
      */
     /**
-     * The zones Switch weapon's all-zones choice runs: those ticked in the All Zones checklist, or every zone when
-     * none is; dungeons are left out (a party run, not a weapon comparison).
-     * @returns {Array<{zoneHrid: string, name: string, maxTier: number}>}
+     * The zones Switch weapon's all-zones choice runs: the multi-enemy zones (the "real zone" test the Group sweep
+     * uses) ticked in the All Zones checklist, or all of them when none is ticked. Single-monster spawns and dungeons
+     * (a party run, not a weapon comparison) are left out.
+     * @returns {{zones: Array<{zoneHrid: string, name: string, maxTier: number}>, source: 'ticked'|'all'}}
      * @private
      */
     _weaponSwitchZones() {
-        const zones = getCombatZones().filter((zone) => !zone.isDungeon);
+        const zones = getCombatZones().filter((zone) => !zone.isDungeon && zone.maxSpawnCount > 1);
         const ticked = new Set();
         this.panel
             ?.querySelectorAll('#mwi-csim-zone-checklist .mwi-csim-zone-cb:checked')
             .forEach((cb) => ticked.add(cb.dataset.hrid));
         const picked = zones.filter((zone) => ticked.has(zone.hrid));
-        return (picked.length ? picked : zones).map((zone) => ({
-            zoneHrid: zone.hrid,
-            name: zone.name,
-            maxTier: zone.maxDifficulty || 0,
-        }));
+        return {
+            zones: (picked.length ? picked : zones).map((zone) => ({
+                zoneHrid: zone.hrid,
+                name: zone.name,
+                maxTier: zone.maxDifficulty || 0,
+            })),
+            source: picked.length ? 'ticked' : 'all',
+        };
     }
 
     _weaponSwitchContext(hrid) {
@@ -9687,6 +9691,7 @@ class CombatSimUI {
         const zoneHrid = this.panel?.querySelector('#mwi-csim-zone')?.value;
         if (!zoneHrid) return { error: 'No zone selected.' };
         const isSelf = Boolean(resolved.trueSelfHrid) && resolved.trueSelfHrid === hrid;
+        const sweep = this._weaponSwitchZones();
         return {
             gameData,
             playerDTOs: resolved.playerDTOs,
@@ -9703,7 +9708,8 @@ class CombatSimUI {
             communityBuffs: getCommunityBuffs(),
             // All zones: the All Zones checklist's zones (every zone when none is ticked), dungeons left out, and its
             // hours box (the panel never runs fewer than 100 hours)
-            sweepZones: this._weaponSwitchZones(),
+            sweepZones: sweep.zones,
+            sweepZonesSource: sweep.source,
             sweepHours: resolveHours(this.panel.querySelector('#mwi-csim-allzones-hours')?.value, {
                 fallback: config.getSettingValue('combatSim_allZonesDefaultHours', 10),
                 max: 10000,

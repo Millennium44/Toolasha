@@ -79,6 +79,7 @@ function context(hrid) {
             { zoneHrid: '/actions/combat/z2', name: 'Zone Two', maxTier: 1 },
         ],
         sweepHours: 10,
+        sweepZonesSource: 'all',
         ownerId: 'c1',
         stillOwner: () => true,
     };
@@ -274,7 +275,7 @@ describe('Switch weapon panel', () => {
                 finish = () => resolve({ metrics: new Map(), stopped: false, hours: 100 });
             });
         const label = button.textContent;
-        expect(text()).toContain('1 style not wearable, listed only');
+        expect(text()).toContain('1 style not offered at this tier or not wearable, listed only');
         press('[data-switch-run="rank"]');
         await flush();
         const kits = runs.calls[0].kits.length;
@@ -569,6 +570,17 @@ describe('Tier', () => {
         panel.open('player1');
         press('[data-switch-mode="rank"]');
         setTier(85);
+        // Only ranged has a weapon at 85: the button counts what runs
+        expect(mount.querySelector('[data-switch-run="rank"]').textContent).toBe('Rank 1 style (2 kits)');
+        const setZones = (value) => {
+            const zones = mount.querySelector('[data-switch-zones]');
+            zones.value = value;
+            zones.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        setZones('all');
+        expect(mount.querySelector('[data-switch-sweep-size]').textContent).toContain('× 2 kits: up to 10 runs');
+        expect(mount.querySelector('[data-switch-sweep-size]').textContent).toContain('every zone (none ticked');
+        setZones('configured');
         press('[data-switch-run="rank"]');
         await flush();
         const table = mount.querySelector('[data-switch-rank]');

@@ -1178,6 +1178,24 @@ export function weaponsForStyle(dto, gameData, styleKey, options) {
 }
 
 /**
+ * The styles a ranking will run under a Tier: those with a weapon the character can wear at the tier (any item level
+ * for Best you can wear and Same as worn, that item level for a fixed one).
+ * @param {Object} dto
+ * @param {Object} gameData
+ * @param {string|number} [tier='best']
+ * @returns {string[]} Style keys, a subset of {@link switchStyles}
+ */
+export function runnableStyles(dto, gameData, tier = 'best') {
+    const fixed = typeof tier === 'number' || /^\d+$/.test(String(tier)) ? Number(tier) : null;
+    const runs = new Set(
+        listSwitchWeapons(dto, gameData)
+            .filter((w) => w.wearable && !w.isCurrent && (fixed == null || w.itemLevel === fixed))
+            .map((w) => w.styleKey)
+    );
+    return switchStyles(dto, gameData).filter((style) => runs.has(style));
+}
+
+/**
  * Build a switched kit under a Match mode, the budget search included.
  *
  * "Same total cost" spends what the replaced pieces sell for (after tax): every weapon offered (strongest first) is

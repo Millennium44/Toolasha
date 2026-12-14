@@ -24,6 +24,7 @@ import {
     ZONE_SORTS,
     bestZone,
     runZoneSweep,
+    runnableStyles,
     sweepRunCeiling,
     tierLabel,
     weaponItemLevels,
@@ -397,7 +398,9 @@ export function rankResultHtml(result) {
     const greyed = rows.filter((r) => !r.kit);
     // All zones: by the sort picked for the best zone; one zone: by DPS
     const field = result.best ? ZONE_SORTS[result.sort] || 'profitPerHour' : 'dps';
-    measured.sort((a, b) => (metrics.get(b.key)[field] || 0) - (metrics.get(a.key)[field] || 0));
+    // A kit that clears no zone goes after every kit that clears one
+    const dies = (r) => Number(Boolean(result.best?.get(r.key)?.dies));
+    measured.sort((a, b) => dies(a) - dies(b) || (metrics.get(b.key)[field] || 0) - (metrics.get(a.key)[field] || 0));
     const td = 'padding:2px 6px; border-top:1px solid #2a2a2a; vertical-align:top;';
     let html = `<table data-switch-rank style="width:100%; border-collapse:collapse; font-size:11px;">`;
     html += `<tr>${['#', 'Weapon (style)', 'DPS', 'XP/hr', 'Profit/day', 'Deaths', 'Switch cost']
@@ -656,7 +659,11 @@ export class WeaponSwitchPanel {
             } zones (${tiers} zone tiers) × ${kits} kits: up to ${tiers * kits} runs of ${Math.max(
                 MIN_SWITCH_HOURS,
                 ctx.sweepHours || 0
-            )} h. A zone's next tier runs only after a kit clears the one below (no deaths); dungeons are left out.</div>`;
+            )} h${
+                ctx.sweepZonesSource === 'all'
+                    ? ', every zone (none ticked in All Zones)'
+                    : ', the zones ticked in All Zones'
+            }. A zone's next tier runs only after a kit clears the one below (no deaths); single monsters and dungeons are left out.</div>`;
         }
         return html;
     }
@@ -664,13 +671,7 @@ export class WeaponSwitchPanel {
     /** @returns {number} Kits a ranking runs: each style with a wearable weapon, and the current kit */
     _rankKitCount(ctx) {
         const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
-        const styles = new Set(switchStyles(dto, ctx.gameData));
-        const wearable = new Set(
-            listSwitchWeapons(dto, ctx.gameData)
-                .filter((w) => w.wearable && !w.isCurrent && styles.has(w.styleKey))
-                .map((w) => w.styleKey)
-        );
-        return wearable.size + 1;
+        return runnableStyles(dto, ctx.gameData, this._tier).length + 1;
     }
 
     _compareControls(ctx, dto, running) {
@@ -711,16 +712,11 @@ export class WeaponSwitchPanel {
         if (!styles.length) {
             return `<div data-switch-empty style="color:#ff9800;">No other weapon style to switch to.</div>`;
         }
-        // The count on the button is what runs: styles with a weapon the character can wear, and the current kit
-        const wearable = new Set(
-            listSwitchWeapons(dto, ctx.gameData)
-                .filter((w) => w.wearable && !w.isCurrent)
-                .map((w) => w.styleKey)
-        );
-        const runnable = styles.filter((style) => wearable.has(style)).length;
+        // The count on the button is what runs under this Tier, and the current kit
+        const runnable = runnableStyles(dto, ctx.gameData, this._tier).length;
         const greyed = styles.length - runnable;
         const note = greyed
-            ? ` <span style="color:${GAME_COLORS.textDim};">(${greyed} style${greyed === 1 ? '' : 's'} not wearable, listed only)</span>`
+            ? ` <span style="color:${GAME_COLORS.textDim};">(${greyed} style${greyed === 1 ? '' : 's'} not offered at this tier or not wearable, listed only)</span>`
             : '';
         return running
             ? `<button data-switch-stop style="${BUTTON}">Stop</button>`
@@ -1065,6 +1061,8 @@ export class WeaponSwitchPanel {
         } catch (error) {
             if (this._run !== run) return;
             console.error('[WeaponSwitch] Zone sweep failed:', error);
+            // The other lanes' runs are stopped too
+            run.controller.abort();
             this._status = `Simulation error: ${error.message || error}`;
             this._results.delete(key);
         } finally {
