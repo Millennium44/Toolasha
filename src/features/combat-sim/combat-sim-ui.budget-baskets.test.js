@@ -1918,4 +1918,24 @@ describe('the budget baskets sync fold', () => {
         expect(mergeBudgetBaskets(unpinned, ahead).B.pins).toEqual([]);
         expect(mergeBudgetBaskets(ahead, unpinned).B.pins).toEqual([]);
     });
+
+    test('a rename, tab switch or saved figure over a part stamped by a clock running ahead wins the fold', async () => {
+        const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');
+        const save = (rec, parts, now) => ui.constructor._mergeBasketsRecord(rec, parts, now);
+        // Another device, its clock an hour ahead, renamed both baskets, opened B and saved B's figures
+        const ahead = save(
+            null,
+            { nameA: 'Old A', nameB: 'Old B', active: 'B', savedB: { total: 1 } },
+            1_000_000 + 3_600_000
+        );
+        // This device pulled that, and later (by the real clock) renames A, opens A and saves new B figures
+        const edited = save(ahead, { nameA: 'New A', active: 'A', savedB: { total: 2 } }, 1_000_000 + 60_000);
+        for (const out of [mergeBudgetBaskets(edited, ahead), mergeBudgetBaskets(ahead, edited)]) {
+            expect(out.names).toEqual({ A: 'New A', B: 'Old B' });
+            expect(out.active).toBe('A');
+            expect(out.saved.B).toEqual({ total: 2 });
+        }
+        // A part this save did not touch keeps its stamp
+        expect(edited.at.nameB).toBe(ahead.at.nameB);
+    });
 });
