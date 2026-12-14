@@ -275,6 +275,38 @@ describe('what it puts first', () => {
     });
 });
 
+describe('a book priced from the game value', () => {
+    const rowOf = (hrid) => abilityBookPanel.panel.querySelector(`input[data-ability="${hrid}"]`).parentElement;
+
+    beforeEach(() => {
+        // Smack has no listing: its ask was filled in from the value map. Poke is a real quote
+        game.prices['/items/smack'] = { ask: 4000, bid: 1, askEstimated: true, bidEstimated: false };
+    });
+
+    test('its cost reads with a ~ and a tooltip that says where it came from', () => {
+        abilityBookPanel.show();
+        const smack = rowOf('/abilities/smack');
+        expect(smack.textContent).toContain('~8.0K');
+        expect(smack.innerHTML).toContain('item value, not read off a live listing');
+        // A real listing is written plain
+        expect(rowOf('/abilities/poke').textContent).not.toContain('~');
+    });
+
+    test('the header and the total carry it when the estimated book is the one counted', () => {
+        abilityBookPanel.show();
+        expect(abilityBookPanel.headerBest.textContent).toContain('~8.0K');
+        expect(abilityBookPanel.headerBest.title).toContain('item value');
+        expect(abilityBookPanel.panel.textContent).toContain('~');
+    });
+
+    test('a shop price replaces the estimate, so it is not marked', () => {
+        game.testerOn = true;
+        game.shopCosts = { '/items/smack': 1 };
+        abilityBookPanel.show();
+        expect(rowOf('/abilities/smack').textContent).not.toContain('~');
+    });
+});
+
 describe('the rows', () => {
     test('an unlearned ability costs exactly the book that teaches it', () => {
         // Level 1 sits at zero experience, so nothing is owed towards it — the
