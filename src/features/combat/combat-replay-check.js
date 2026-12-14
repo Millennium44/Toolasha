@@ -170,7 +170,6 @@
  */
 
 import config from '../../core/config.js';
-import { serverNow } from '../../core/server-clock.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import {
@@ -225,7 +224,14 @@ import { formatRelativeTime, formatKMB } from '../../utils/formatters.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearStamp,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+} from '../../utils/cleared-record.js';
 import { scriptVersion } from '../../utils/script-version.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
 import { isTestServer } from '../../utils/game-server.js';
@@ -2842,7 +2848,7 @@ class ReplayCheck {
         // The one write meant to lose entries — stamped, so it also survives
         // the next sync pull rather than being restored by a peer that still
         // holds what was forgotten (utils/cleared-record.js)
-        const clearedAt = serverNow();
+        const clearedAt = clearStamp();
         await clearRecord(observationRecord, clearedAt);
         if (!this._stillOurs(owner)) return;
         await clearRecord(historyRecord, clearedAt);

@@ -22,7 +22,6 @@
  */
 
 import config from '../../core/config.js';
-import { serverNow } from '../../core/server-clock.js';
 import { runInBackground } from '../../utils/background-work.js';
 import storage from '../../core/storage.js';
 import { makeResizable } from '../../utils/floating-panel.js';
@@ -54,7 +53,7 @@ import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { ROOM_TRAVEL_SECONDS } from './labyrinth-formulas.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearedAtOf, mergeClearable } from '../../utils/cleared-record.js';
+import { clearRecord, clearStamp, clearedAtOf, mergeClearable } from '../../utils/cleared-record.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -1810,7 +1809,7 @@ class LabyrinthRoomLogs {
         this.activeSession = null;
         this.fight = null;
         // Stamped with the moment, so the Clear outlives a pull of the old copy
-        clearRecord(this.record, serverNow(), (entries, at) => roomRecord(entries, at)).catch((error) =>
+        clearRecord(this.record, clearStamp(), (entries, at) => roomRecord(entries, at)).catch((error) =>
             console.error('[LabyrinthRoomLogs] Failed to clear logs:', error)
         );
         this.renderIfOpen({ fightRecord: true });

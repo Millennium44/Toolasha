@@ -156,6 +156,27 @@ describe('a clear on a device whose clock runs fast (server clock)', () => {
         expect(held.clearedAt).toBe(NOW - HOUR);
     });
 
+    test('a fast device’s Clear does not drop what another device records after it', async () => {
+        noteServerStamp(NOW - HOUR, NOW);
+        let held = null;
+        await clearRecord({ set: (value) => (held = value), save: async () => true });
+        // Another device, on a correct clock, records a minute after the (real) Clear
+        const merged = fold([at('later', NOW - HOUR + 60_000)], held);
+        expect(merged.entries.map((e) => e.id)).toEqual(['later']);
+    });
+
+    test('a slow device’s Clear never drops what it records itself after the Clear', async () => {
+        // This device runs ten minutes slow: the server said NOW + 10 min when the local clock read NOW
+        noteServerStamp(NOW + 10 * 60_000, NOW);
+        let held = null;
+        await clearRecord({ set: (value) => (held = value), save: async () => true });
+        expect(held.clearedAt).toBe(NOW);
+        // Its own next entry carries its own clock
+        vi.setSystemTime(new Date(NOW + 60_000));
+        const merged = fold(held, [at('mine', Date.now())]);
+        expect(merged.entries.map((e) => e.id)).toEqual(['mine']);
+    });
+
     test('entries recorded after a fast clock’s Clear survive it here, and the clamp stays put', async () => {
         // This device is correct, and has heard from the server
         noteServerStamp(NOW, NOW);

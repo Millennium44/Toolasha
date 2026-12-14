@@ -19,7 +19,7 @@
  * The stored shape is `{ clearedAt, entries }`. A bare array is what every one
  * of these records held before, and reads as an uncleared record.
  *
- * Both ends of a clear are on the server's clock. A Clear is stamped with `serverNow()`, and an epoch more than
+ * A Clear is stamped with {@link clearStamp}: the earlier of this device's clock and the server's, and an epoch more than
  * {@link CLEAR_FUTURE_TOLERANCE_MS} ahead of the server (a device whose clock ran fast, or an older build) is
  * clamped to the server's time the first time it is folded, as the dungeon run history does (`mergeClearEpochs`).
  * Otherwise a Clear made on a fast clock dropped every entry the other devices recorded until that time arrived,
@@ -81,6 +81,18 @@ export function resetClearClamps({ loaded = true } = {}) {
     clearClamps.clear();
     clampsLoaded = loaded;
     clampsLoading = loaded ? Promise.resolve() : null;
+}
+
+/**
+ * The moment to stamp a Clear with: the earlier of this device's clock and the server's. The entries a clear is
+ * compared against carry their recording device's own `Date.now()`, so a Clear stamped ahead of this device's
+ * clock (a slow device on the server's time) dropped its own entries until its clock caught up, and one stamped ahead
+ * of the server (a fast device on its own clock) dropped every other device's. The earlier of the two does neither;
+ * the price is mild: an entry another device recorded just before the Clear can come back.
+ * @returns {number} Epoch milliseconds
+ */
+export function clearStamp() {
+    return Math.min(Date.now(), serverNow());
 }
 
 /**
@@ -221,7 +233,7 @@ export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label 
  *   unmarked until the next ordinary save.
  * @returns {Promise<boolean>} Whether the write landed
  */
-export function clearRecord(record, clearedAt = serverNow(), shape = clearedRecord) {
+export function clearRecord(record, clearedAt = clearStamp(), shape = clearedRecord) {
     record.set(shape([], clearedAt));
     return record.save({ overwrite: true });
 }

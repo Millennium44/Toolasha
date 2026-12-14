@@ -33,10 +33,16 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { serverNow } from '../../core/server-clock.js';
 import storage from '../../core/storage.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
-import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearStamp,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+} from '../../utils/cleared-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
 /**
@@ -501,7 +507,7 @@ export async function archiveSession(snapshot) {
 export async function clearSessions() {
     try {
         // Stamped with the moment, so the Clear outlives a pull of the old copy
-        await clearRecord(record(), serverNow());
+        await clearRecord(record(), clearStamp());
     } catch (error) {
         console.error('[CombatSessionHistory] Clearing the session list failed:', error);
     }
