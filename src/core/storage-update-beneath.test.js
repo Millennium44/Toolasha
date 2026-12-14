@@ -819,3 +819,159 @@ describe('Storage replacement and carried writes: the remaining paths', () => {
         expect(disk.get('count')).toBe(2);
     });
 });
+
+/**
+ * A write asked for while an outstanding carrier (an `update` or an immediate fold) holds an older entry: the
+ * entry is in neither `pendingWrites` nor `_inFlightEntries`, so the newer write takes it over from the
+ * carrier. Otherwise the carrier failing would put it back behind the newer write's committed result.
+ */
+describe('Storage writes asked for while a carrier holds an older entry', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._carriers?.clear();
+        storage._closingForTeardown = false;
+        storage.writeTimeoutMs = 30;
+    });
+
+    afterEach(() => {
+        storage.writeTimeoutMs = 15_000;
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._carriers?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const union = (stored, value) => [...new Set([...(stored || []), ...value])];
+    const append = (current) => [...(current || []), 'updated'];
+
+    test('an update during a held immediate fold carries the reset; the fold aborting does not requeue it', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        hold();
+        const folding = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        const updating = storage.update('ids', append, 'settings');
+        await settle();
+        release(true);
+        await expect(folding).resolves.toBe(false);
+        await expect(updating).resolves.toEqual({ written: true, value: ['kept', 'updated'] });
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'updated']);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('the update failing too queues the reset again, once', async () => {
+        const { db, disk, hold, release, failNext } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        hold();
+        const folding = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        const updating = storage.update('ids', append, 'settings');
+        await settle();
+        failNext();
+        release(true);
+        await expect(folding).resolves.toBe(false);
+        await expect(updating).resolves.toBeNull();
+        await settle();
+        expect(storage.pendingWrites.get('settings:ids')?.value).toEqual(['kept']);
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept']);
+    });
+
+    test('a second update during a held update takes its carried write over', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        hold();
+        const first = storage.update('ids', (current) => [...current, 'first'], 'settings');
+        const second = storage.update('ids', append, 'settings');
+        await settle();
+        release(true);
+        await expect(first).resolves.toBeNull();
+        await expect(second).resolves.toEqual({ written: true, value: ['kept', 'updated'] });
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'updated']);
+    });
+
+    test('a second immediate fold during a held one folds over the reset it carries', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        hold();
+        const first = storage.set('ids', ['a'], 'settings', true, { fold: union });
+        const second = storage.set('ids', ['b'], 'settings', true, { fold: union });
+        await settle();
+        release(true);
+        await expect(first).resolves.toBe(false);
+        await expect(second).resolves.toBe(true);
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'b']);
+    });
+
+    test('a debounced fold whose timer fires while a carrier is held folds over the reset it carries', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+        const delay = storage.SAVE_DEBOUNCE_DELAY;
+        storage.SAVE_DEBOUNCE_DELAY = 10;
+        try {
+            storage.set('ids', ['kept'], 'settings');
+            hold();
+            const folding = storage.set('ids', ['a'], 'settings', true, { fold: union });
+            storage.set('ids', ['b'], 'settings', false, { fold: union });
+            await vi.advanceTimersByTimeAsync(10);
+            await vi.advanceTimersByTimeAsync(21);
+            await expect(folding).resolves.toBe(false);
+            release(true);
+            await settle();
+            await vi.advanceTimersByTimeAsync(10);
+            await settle();
+            await storage.flushAll();
+            await settle();
+
+            expect(disk.get('ids')).toEqual(['kept', 'b']);
+        } finally {
+            storage.SAVE_DEBOUNCE_DELAY = delay;
+        }
+    });
+
+    test('updateMany refuses while a carrier holds an entry of one of its keys', async () => {
+        const { db, disk, hold, release } = createSerialDb({ count: 1 });
+        storage.db = db;
+
+        storage.set('count', 2, 'settings');
+        hold();
+        const updating = storage.update('count', () => undefined, 'settings');
+        const many = storage.updateMany('settings', ['count'], () => ({ count: 10 }));
+        await settle();
+        release(true);
+        await updating;
+        const result = await many;
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(result).toBeNull();
+        expect(disk.get('count')).toBe(2);
+    });
+});

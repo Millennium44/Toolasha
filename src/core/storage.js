@@ -537,8 +537,10 @@ class Storage {
          * Such a write puts what it carried back in the queue if it fails, since the carried write was the newest
          * word on the key when it was asked for. A replacement asked for since (an immediate plain `set`, a
          * `delete`, a `setMany`) leaves nothing in `pendingWrites` for `_requeue` to see, so it marks these
-         * instead, and the stale write is not put back behind it.
-         * @type {Map<string, Set<{superseded: boolean}>>}
+         * instead, and the stale write is not put back behind it. A newer write that would build on the key (an
+         * `update`, a fold) takes the carried entry over instead (`_absorbCarried`), since it is in neither
+         * `pendingWrites` nor `_inFlightEntries` for that write to find.
+         * @type {Map<string, Set<{superseded: boolean, entry: ?Object}>>}
          */
         this._carriers = new Map();
         this.SAVE_DEBOUNCE_DELAY = 3000; // 3 seconds
@@ -1856,9 +1858,11 @@ class Storage {
     async _writeNow(key, value, storeName, fold = null, listeners = null) {
         const timerKey = `${storeName}:${key}`;
         const superseded = this._supersedePending(timerKey);
-        // A plain value is a replacement: nothing older may be carried or put back over it
+        // A plain value is a replacement: nothing older may be carried or put back over it. A fold builds on
+        // what an outstanding carrier holds, and takes it over from that carrier.
         if (!fold) this._replaceKey(timerKey);
-        const beneath = this._foldBeneath(timerKey, fold, superseded);
+        const queued = fold ? this._absorbCarried(key, timerKey, superseded) : superseded;
+        const beneath = this._foldBeneath(timerKey, fold, queued);
         const carry = beneath ? this._carry(timerKey, beneath) : null;
         let success;
         try {
@@ -1937,7 +1941,7 @@ class Storage {
      */
     _carry(timerKey, entry) {
         if (entry) entry.commit.tried = true;
-        const token = { superseded: false };
+        const token = { superseded: false, entry: entry || null };
         const tokens = this._carriers.get(timerKey);
         if (tokens) tokens.add(token);
         else this._carriers.set(timerKey, new Set([token]));
@@ -1955,6 +1959,34 @@ class Storage {
         if (!tokens) return;
         tokens.delete(token);
         if (tokens.size === 0) this._carriers.delete(timerKey);
+    }
+
+    /**
+     * Take over the write an outstanding carrier holds for a key, for a newer write that builds on the key.
+     *
+     * The carrier stands down (it no longer puts the write back if it fails), and the newer write owns it: it
+     * lands it, or puts it back when it fails itself. A queued fold of the key that went over the disk is
+     * composed over a carried plain value, as `_requeue` would; a queued plain value replaces it.
+     * @param {string} key - Storage key
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @param {Object|null} queued - The entry the newer write took from the queue, if any
+     * @returns {Object|null} The entry the newer write carries: `queued` (perhaps composed), or the carried one
+     * @private
+     */
+    _absorbCarried(key, timerKey, queued) {
+        let carried = null;
+        for (const token of this._carriers.get(timerKey) || []) {
+            if (token.superseded) continue;
+            token.superseded = true;
+            // A carrier that started later took over any earlier one's entry, so the last is the newest
+            if (token.entry && !token.entry.commit.landed) carried = token.entry;
+        }
+        if (!carried) return queued;
+        if (!queued) return carried;
+        if (queued.fold && !queued.over && (!carried.fold || carried.over)) {
+            Object.assign(queued, foldOverQueued(queued.fold, key, queued.value, carried));
+        }
+        return queued;
     }
 
     /**
@@ -2182,12 +2214,14 @@ class Storage {
         // value is carried here, since the supersede below stops it requeueing itself.
         const inFlight = this._inFlightEntries.get(timerKey) || null;
         const superseded = this._supersedePending(timerKey);
-        const beneath = superseded || inFlight;
+        // A write an outstanding update or immediate fold carries is in neither place: taken over from it
+        const queued = this._absorbCarried(key, timerKey, superseded);
+        const beneath = queued || inFlight;
         const carry = this._carry(timerKey, beneath);
         let result;
         try {
             result = await this._guardedWrite('update', key, storeName, null, () =>
-                this._runUpdate(key, mutate, storeName, superseded, listenersOf(options), inFlight)
+                this._runUpdate(key, mutate, storeName, queued, listenersOf(options), inFlight)
             );
         } finally {
             this._releaseCarry(timerKey, carry);
@@ -2348,7 +2382,9 @@ class Storage {
                     (!bypassRestoreLatch && this._refuseDuringRestore(key, storeName, 'save')) ||
                     this.pendingWrites.has(`${storeName}:${key}`) ||
                     // Travelling, and requeued if it fails: it would then land over what this commits
-                    this._inFlightEntries.has(`${storeName}:${key}`)
+                    this._inFlightEntries.has(`${storeName}:${key}`) ||
+                    // Carried by an outstanding update or immediate fold, and requeued if that fails
+                    this._carriers.has(`${storeName}:${key}`)
             );
         if (refused()) return null;
         if (!this.db && !(await this._awaitConnection())) return null;
@@ -2836,6 +2872,9 @@ class Storage {
                 // Take ownership: remove from the queue before attempting the save so a
                 // concurrent newer write can claim the slot cleanly.
                 this.pendingWrites.delete(timerKey);
+                // An outstanding carrier's older write would otherwise be put back behind this one if the carrier
+                // fails; a fold that went over the disk is composed over it instead (see `_absorbCarried`)
+                this._absorbCarried(key, timerKey, pending);
 
                 // Tracked from here until it settles: between the delete above
                 // and the await below this write exists nowhere a `flushAll()`
