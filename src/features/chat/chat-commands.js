@@ -355,6 +355,9 @@ class ChatCommands {
      */
     handleKeydown(event) {
         if (event.key !== 'Enter') return;
+        // Enter that confirms an IME composition (Chinese, Japanese, Korean) is not a submit: running a command
+        // here would act on text still being composed and clear the box under the player's candidate window
+        if (event.isComposing || event.keyCode === 229) return;
 
         const command = this.parseCommand(event.target.value);
         if (!command) return;
