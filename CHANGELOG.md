@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 55: tooltips, action bar, consumables, houses
+
+- Item tooltips mark craft profit as a bound when an input or drop has no price, and a reused collection tooltip clears the last item's lines.
+- The action bar repaints when drinks change or an endless action completes, and the activity line says when an upgrade item or coins ran out.
+- Consumables: the idle plan buys at the ask, restock totals name unpriced items, and a parked buy count no longer carries to the next character.
+- Houses: the header skips unticked rooms, and a failed read can no longer wipe the saved list. The bestiary alert keeps its reading across a character switch.
+
 ### Audit round 53: labyrinth, trade ledger, panels
 
 - The trade ledger records what a buy placed above the ask actually paid, so realized profit and average buy cost are right.
