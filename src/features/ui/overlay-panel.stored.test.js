@@ -106,6 +106,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     restoreGeometry: async () => {},
     saveGeometry: async () => {},
     clearGeometry: async () => {},
+    clearSize: async () => {},
     allGeometry: async () => ({}),
 }));
 vi.mock('../../utils/floating-panel.js', () => ({

@@ -86,7 +86,7 @@ import performanceMonitor from '../../utils/performance-monitor.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeDraggable, makeResizable, panelHeightCap } from '../../utils/floating-panel.js';
-import { restoreGeometry, saveGeometry, clearGeometry, allGeometry } from '../../utils/panel-geometry.js';
+import { restoreGeometry, saveGeometry, clearSize, allGeometry } from '../../utils/panel-geometry.js';
 import { characterKey, readScopedCheckedFrom, writeScoped } from '../../utils/character-key.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import {
@@ -3111,7 +3111,8 @@ class OverlayPanel {
         this.settings.zoom = {};
         this.settings.textScale = 100;
 
-        clearGeometry(GEOMETRY_KEY);
+        // Only the size: the panel stays where it stands, so the stored position has to stay with it
+        clearSize(GEOMETRY_KEY);
         if (!this._isDocked()) {
             this.panel.style.width = `${DEFAULT_PANEL.width}px`;
             this.panel.style.height = `${DEFAULT_PANEL.height}px`;
