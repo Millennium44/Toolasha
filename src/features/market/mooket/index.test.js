@@ -760,6 +760,102 @@ describe('the History window on a phone', () => {
     });
 });
 
+describe('the History window opens inside the window it is opened in', () => {
+    /**
+     * A stand-in panel that measures as its inline styles say.
+     * @param {Object} box - Saved left, top, width and height in pixels
+     * @returns {{style: Object}}
+     */
+    function panelAt({ left, top, width, height }) {
+        const style = { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` };
+        const px = (value) => parseFloat(value) || 0;
+        return {
+            style,
+            isConnected: true,
+            get offsetWidth() {
+                return px(style.width);
+            },
+            getBoundingClientRect: () => ({
+                left: px(style.left),
+                top: px(style.top),
+                width: px(style.width),
+                height: px(style.height),
+                right: px(style.left) + px(style.width),
+                bottom: px(style.top) + px(style.height),
+            }),
+            remove() {},
+        };
+    }
+
+    /**
+     * Open the panel from saved prefs in a window of the given size.
+     * @param {Object} prefs - Saved x, y, w and h
+     * @param {{width: number, height: number}} view - The window
+     * @returns {Object} The panel's inline style afterwards
+     */
+    function openIn(prefs, view) {
+        vi.stubGlobal('window', { ...globalThis.window, innerWidth: view.width, innerHeight: view.height });
+        Object.assign(panel.prefs, prefs, { open: true });
+        panel.panel = panelAt({ left: prefs.x, top: prefs.y, width: prefs.w, height: prefs.h });
+        const savedSync = panel.syncTabButton;
+        panel.syncTabButton = () => {};
+        panel.current = null;
+        try {
+            panel.applyOpenState();
+            return panel.panel.style;
+        } finally {
+            panel.syncTabButton = savedSync;
+            panel.panel = null;
+            vi.unstubAllGlobals();
+        }
+    }
+
+    test('saved low on a tall monitor, opened on a shorter window: drawn on screen, not below it', () => {
+        const style = openIn({ x: 300, y: 1100, w: 520, h: 300 }, { width: 1366, height: 700 });
+
+        expect(parseFloat(style.top) + parseFloat(style.height)).toBeLessThanOrEqual(700);
+        expect(parseFloat(style.top)).toBeGreaterThanOrEqual(0);
+        expect(style.left).toBe('300px');
+        expect(style.height).toBe('300px');
+    });
+
+    test('saved taller than the window: shortened to it, so the resize grip can be reached', () => {
+        const style = openIn({ x: 40, y: 20, w: 520, h: 900 }, { width: 1366, height: 700 });
+
+        expect(parseFloat(style.height)).toBe(700);
+        expect(parseFloat(style.top)).toBe(0);
+    });
+
+    test('nothing is rewritten in the prefs: the tall monitor gets its place back', () => {
+        openIn({ x: 300, y: 1100, w: 520, h: 900 }, { width: 1366, height: 700 });
+
+        expect(panel.prefs).toMatchObject({ x: 300, y: 1100, w: 520, h: 900 });
+    });
+
+    test('a panel that fits is left exactly where it was saved', () => {
+        const style = openIn({ x: 300, y: 200, w: 520, h: 300 }, { width: 1366, height: 700 });
+
+        expect(style).toMatchObject({ left: '300px', top: '200px', width: '520px', height: '300px' });
+    });
+
+    test('a closed panel is not measured or moved', () => {
+        vi.stubGlobal('window', { ...globalThis.window, innerWidth: 1366, innerHeight: 700 });
+        Object.assign(panel.prefs, { x: 300, y: 1100, w: 520, h: 300, open: false });
+        panel.panel = panelAt({ left: 300, top: 1100, width: 520, height: 300 });
+        const savedSync = panel.syncTabButton;
+        panel.syncTabButton = () => {};
+        try {
+            panel.applyOpenState();
+            expect(panel.panel.style.display).toBe('none');
+            expect(panel.panel.style.top).toBe('1100px');
+        } finally {
+            panel.syncTabButton = savedSync;
+            panel.panel = null;
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
 /**
  * The pin's move watch. A shift inside the marketplace (the toolbar wrapping, the tradable-range
  * line appearing) moves the icon without resizing it or any box around it; measured live, the pin
