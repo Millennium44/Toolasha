@@ -931,7 +931,7 @@ export async function constructExportObject(externalProfileId = null, singlePlay
         // character object is the login snapshot, which queue messages never
         // update. The snapshot is still the answer on the sim page (no live
         // queue there) and whenever the live queue has no combat action.
-        const liveActions = characterObj === dataManager.characterData ? dataManager.getCurrentActions?.() : null;
+        const liveActions = isLiveCharacter(characterObj) ? dataManager.getCurrentActions?.() : null;
         const action =
             runningCombatAction(liveActions, { includeFinished: true }) ||
             runningCombatAction(characterObj.characterActions, { includeFinished: true });

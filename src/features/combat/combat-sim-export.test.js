@@ -733,6 +733,30 @@ describe('party members whose cached profile cannot be trusted', () => {
         expect(await constructExportObject()).toBeNull();
     });
 
+    test('a reconnect inside the profile read still takes the solo zone from the live queue', async () => {
+        const loginCopy = {
+            character: { id: 'char-mine', name: 'Me' },
+            characterSkills: [],
+            characterActions: [{ actionHrid: '/actions/combat/fly', difficultyTier: 0, isDone: false }],
+        };
+        dataManagerMock.characterData = loginCopy;
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('char-mine');
+        dataManagerMock.getCurrentActions.mockReturnValue([
+            { actionHrid: '/actions/combat/smelly_planet', difficultyTier: 2, isDone: false },
+        ]);
+        globalThis.GM_getValue = vi.fn((key) => {
+            if (key !== 'toolasha_profile_list') return null;
+            // The same character's data arrives again (a reconnect) while the profiles are read
+            dataManagerMock.characterData = { ...loginCopy };
+            return JSON.stringify([]);
+        });
+
+        const result = await constructExportObject();
+
+        expect(result.zone).toBe('/actions/combat/smelly_planet');
+        expect(result.difficultyTier).toBe(2);
+    });
+
     describe('roster source', () => {
         function midBattleCharacter() {
             return {
