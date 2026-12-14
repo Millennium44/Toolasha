@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 62
+
+- Character select no longer shows a queue end it can't know (past a MooPass expiry, or with no offline time).
+- The crafting shopping list reads "no price" for a material nobody sells instead of infinity.
+- Plans that set items aside take other plans' claims from bag copies only.
+- Calibration no longer headlines a skill measured once and leaves party fights out of combat.
+- Auto-reload waits while a chat message is unsent and never takes a character back from another device.
+
 ### Sync keeps edits made around a switch or a fast clock
 
 - An edit made just before switching character is saved under that character, never lost or filed under the next one.
