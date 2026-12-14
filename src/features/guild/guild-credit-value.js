@@ -3439,6 +3439,9 @@ class GuildCreditValue {
         let totalBuy = 0;
         let allSellPriced = true;
         let allBuyPriced = true;
+        // Guild tokens have no market price, so a token still owed is left out of the totals. That is marked
+        // apart from an unpriced item: the total is short by the tokens, not by a missing quote
+        let tokensLeftOut = false;
 
         itemContainers.forEach((container, i) => {
             const use = container.querySelector('use');
@@ -3484,10 +3487,12 @@ class GuildCreditValue {
             }
 
             if (sellSub !== null) totalSell += sellSub;
-            else if (!isToken && effectiveRequired > 0) allSellPriced = false;
+            else if (isToken && effectiveRequired > 0) tokensLeftOut = true;
+            else if (effectiveRequired > 0) allSellPriced = false;
 
             if (buySub !== null) totalBuy += buySub;
-            else if (!isToken && effectiveRequired > 0) allBuyPriced = false;
+            else if (isToken && effectiveRequired > 0) tokensLeftOut = true;
+            else if (effectiveRequired > 0) allBuyPriced = false;
 
             rows.push({
                 itemHrid,
@@ -3561,8 +3566,8 @@ class GuildCreditValue {
             totalRow.style.cssText = 'border-top:1px solid rgba(255,255,255,0.2); color:#4ade80; font-weight:700;';
             totalRow.innerHTML = `
                 <td style="padding:5px 6px;" colspan="4">Total</td>
-                <td style="padding:5px 6px; text-align:right;">${totalSell > 0 ? formatKMB(totalSell) : '–'}${!allSellPriced ? '*' : ''}</td>
-                <td style="padding:5px 6px; text-align:right;">${totalBuy > 0 ? formatKMB(totalBuy) : '–'}${!allBuyPriced ? '*' : ''}</td>
+                <td style="padding:5px 6px; text-align:right;">${totalSell > 0 ? formatKMB(totalSell) : '–'}${!allSellPriced ? '*' : ''}${tokensLeftOut ? '†' : ''}</td>
+                <td style="padding:5px 6px; text-align:right;">${totalBuy > 0 ? formatKMB(totalBuy) : '–'}${!allBuyPriced ? '*' : ''}${tokensLeftOut ? '†' : ''}</td>
             `;
             tbody.appendChild(totalRow);
             return tbody;
@@ -3637,6 +3642,13 @@ class GuildCreditValue {
             const note = document.createElement('div');
             note.style.cssText = 'font-size:10px; color:#6b7280; margin-top:4px; text-align:center;';
             note.textContent = '* some items have no market price data';
+            wrapper.appendChild(note);
+        }
+        if (tokensLeftOut) {
+            const note = document.createElement('div');
+            note.className = 'mwi-shrine-cost-tokens-note';
+            note.style.cssText = 'font-size:10px; color:#6b7280; margin-top:4px; text-align:center;';
+            note.textContent = '† guild tokens still needed are not included (they have no market price)';
             wrapper.appendChild(note);
         }
 
