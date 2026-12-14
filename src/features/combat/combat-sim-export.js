@@ -814,11 +814,15 @@ function noteProfileWarning(name, profile, warnings) {
  * profiles, and a switch landing inside that await would hand the sim the departing character's
  * party. On an external simulator page there is no live character, so nothing can move.
  * @param {string|number|null|undefined} characterId - Id read before the await
+ * @param {boolean} startedLive - Whether this page had a live character when the export began
  * @returns {boolean}
  */
-function stillSameCharacter(characterId) {
+function stillSameCharacter(characterId, startedLive) {
     const live = dataManager.characterData;
-    return !live || sameCharacterId(live.character?.id, characterId);
+    // A switch empties the character data until the next character's arrives; an export that began on the
+    // game page must not read that gap as the no-character state of a simulator page
+    if (!live) return !startedLive;
+    return sameCharacterId(live.character?.id, characterId);
 }
 
 /**
@@ -835,11 +839,12 @@ export async function constructExportObject(externalProfileId = null, singlePlay
         return null;
     }
     const ownerId = characterObj.character?.id;
+    const startedLive = !!dataManager.characterData;
 
     const clientObj = getClientData();
     const battleObj = getBattleData();
     const profileList = await getProfileList();
-    if (!stillSameCharacter(ownerId)) return null;
+    if (!stillSameCharacter(ownerId, startedLive)) return null;
     const profileWarnings = [];
 
     // Blank player template (as string, like MCS)

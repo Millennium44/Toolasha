@@ -733,6 +733,18 @@ describe('party members whose cached profile cannot be trusted', () => {
         expect(await constructExportObject()).toBeNull();
     });
 
+    test('a character switch that has cleared the data but not yet loaded the next exports nothing', async () => {
+        dataManagerMock.characterData = partyCharacter();
+        globalThis.GM_getValue = vi.fn((key) => {
+            if (key !== 'toolasha_profile_list') return null;
+            // The switch empties the character data until the next character's arrives
+            dataManagerMock.characterData = null;
+            return JSON.stringify(profiles(Date.now()));
+        });
+
+        expect(await constructExportObject()).toBeNull();
+    });
+
     test('a reconnect inside the profile read still takes the solo zone from the live queue', async () => {
         const loginCopy = {
             character: { id: 'char-mine', name: 'Me' },
