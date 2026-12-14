@@ -120,4 +120,26 @@ export function predictedSuccessStamp(kind, inputItemHrid, now = Date.now(), opt
     }
 }
 
-export default { predictedSuccessStamp, readLiveCatalyst, ALCHEMY_KINDS };
+/**
+ * Drop a session's stamp when a message ran with a catalyst other than the one it predicted.
+ *
+ * A session spans every action on the same item, so a restart or the next queued copy with another
+ * catalyst (none to Prime, say) carries on the same record. Its stamp still names the first
+ * catalyst, and calibration would file the later attempts under that catalyst and its rate. No one
+ * rate describes the whole any more, so the stamp is dropped rather than kept or replaced, the rule
+ * `alchemy-session-merge.js` already applies to parts predicted differently.
+ *
+ * @param {Object|null} session - The active session; changed in place
+ * @param {string|null} catalystHrid - The catalyst in the slot of the action the message reports
+ * @returns {boolean} True when the stamp was dropped
+ */
+export function dropStampOnCatalystChange(session, catalystHrid) {
+    if (!session || !Number.isFinite(session.predictedRate)) return false;
+    if (knownCatalyst(catalystHrid) === (session.predictedCatalystHrid ?? null)) return false;
+    session.predictedRate = null;
+    session.predictedAt = null;
+    session.predictedCatalystHrid = null;
+    return true;
+}
+
+export default { predictedSuccessStamp, readLiveCatalyst, dropStampOnCatalystChange, ALCHEMY_KINDS };

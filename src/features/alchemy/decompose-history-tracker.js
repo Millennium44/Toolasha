@@ -29,7 +29,7 @@ import dataManager from '../../core/data-manager.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { createAlchemySessionStore, NO_CHARACTER } from './alchemy-session-store.js';
-import { predictedSuccessStamp } from './alchemy-success-stamp.js';
+import { dropStampOnCatalystChange, predictedSuccessStamp } from './alchemy-success-stamp.js';
 import { createItemCountLedger, deltasByItem, seedLedgerFromInventory } from './alchemy-item-deltas.js';
 import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
@@ -451,6 +451,8 @@ class DecomposeHistoryTracker {
         // against. No success guard: a failure shows as a zero decrement, and
         // where there is no baseline the success count is the fallback anyway.
         const catalystHrid = this.extractItemHrid(action.secondaryItemHash);
+        // Another catalyst than the session was predicted with: no one rate describes it any more
+        dropStampOnCatalystChange(session, catalystHrid);
         const consumed = recordCatalystUse(session, {
             catalystHrid,
             noted,
