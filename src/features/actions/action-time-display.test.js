@@ -98,6 +98,7 @@ vi.mock('../../utils/market-data.js', () => ({
     },
 }));
 
+const { BASE_SUCCESS_RATES } = await import('../../utils/enhancement-calculator.js');
 const actionTimeDisplayModule = await import('./action-time-display.js');
 const actionTimeDisplay = actionTimeDisplayModule.default;
 const {
@@ -394,6 +395,83 @@ describe('partial progress in the in-progress unit (upstream 9210b4ab)', () => {
             count: 1,
             totalTime: 0,
         });
+    });
+});
+
+describe("the action bar enhancing line with a Philosopher's Mirror", () => {
+    const MIRROR = '/items/philosophers_mirror';
+    const details = { hrid: '/actions/enhancing/enhance', type: '/action_types/enhancing', coinCost: 0 };
+
+    /** The stats text the bar appends to the action name for one enhance row */
+    const barLine = (level, protectFrom) => {
+        enhancement.predictions = {
+            expectedAttempts: 40,
+            expectedProtections: 0,
+            perActionTime: 10,
+            successMultiplier: 1,
+        };
+        let appended = null;
+        const spies = [
+            vi.spyOn(actionTimeDisplay, 'appendStatsToActionName').mockImplementation((_el, text) => {
+                appended = text;
+            }),
+            vi.spyOn(actionTimeDisplay, 'applyActionBarWidth').mockImplementation(() => {}),
+            vi.spyOn(actionTimeDisplay, 'clearAppendedStats').mockImplementation(() => {}),
+        ];
+        const previous = actionTimeDisplay.displayElement;
+        actionTimeDisplay.displayElement = { innerHTML: '' };
+        try {
+            actionTimeDisplay.buildEnhancingDisplay(
+                {
+                    id: 7,
+                    currentCount: 0,
+                    hasMaxCount: true,
+                    maxCount: 1,
+                    primaryItemHash: hashFor(CHEESE, level),
+                    secondaryItemHash: hashFor(MIRROR, 0),
+                    enhancingMaxLevel: 10,
+                    enhancingProtectionMinLevel: protectFrom,
+                },
+                details,
+                null
+            );
+        } finally {
+            actionTimeDisplay.displayElement = previous;
+            for (const spy of spies) spy.mockRestore();
+        }
+        return appended;
+    };
+
+    test('at or above Protect From every step is a guaranteed mirror step', () => {
+        const line = barLine(6, 5);
+
+        expect(line).toContain('100.0% success');
+        expect(line).toContain('~4 to target');
+        expect(line).not.toContain('mirror from');
+    });
+
+    test('below Protect From the step is an ordinary attempt and a miss ends the run', () => {
+        const line = barLine(3, 6);
+
+        // BASE_SUCCESS_RATES at +3, not the mirror's guarantee
+        expect(line).toContain(`${BASE_SUCCESS_RATES[3].toFixed(1)}% success`);
+        expect(line).not.toContain('100.0% success');
+        expect(line).toContain('7 to target if none fail · mirror from +6');
+        expect(line).not.toContain('~7 to target');
+    });
+
+    test('Protect From at or above the target never reaches the mirror', () => {
+        const line = barLine(4, 10);
+
+        expect(line).toContain('6 to target if none fail · mirror never used');
+        expect(line).not.toContain('mirror from');
+    });
+
+    test('Protect From 0 still spends the mirror from +1', () => {
+        const line = barLine(1, 0);
+
+        expect(line).toContain('100.0% success');
+        expect(line).toContain('~9 to target');
     });
 });
 
