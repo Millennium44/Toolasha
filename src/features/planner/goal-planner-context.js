@@ -46,6 +46,7 @@ import { calculateProductionProfit } from '../actions/production-profit.js';
 import { alchemyGoldRates } from '../alchemy/alchemy-rankings.js';
 import { loadCombatRates } from './combat-rates.js';
 import { applyLiquidityLimits, volumeCooldownMs } from './market-liquidity.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { computeBestCraftingPlan } from '../crafting-plan/crafting-plan-calculator.js';
 import {
     calculateEnhancementPath,
@@ -590,6 +591,9 @@ async function measureGoldRates(onProgress) {
     // Two volume sweeps run in turn (the rates, then the training margins): one count across both, so the
     // second does not start over at zero and read as though the first never finished
     const progress = continuousProgress(onProgress);
+    // An Iron Cow never sells on the market, so how fast an output trades there bounds nothing it earns or
+    // trains. Read before the first await: the rates below are this character's
+    const ironCow = isIronCowCharacter();
     const rates = [];
     const byAction = new Map();
     // Signed, and apart from `rates`: the rankings only want what pays, but training
@@ -700,11 +704,15 @@ async function measureGoldRates(onProgress) {
     // trades once a week cannot be earned at anything like its quoted pace, and
     // ranking it first is how the planner recommended a method that cannot be run.
     let liquidity;
-    try {
-        liquidity = await applyLiquidityLimits(rates, { onProgress: progress.sweep });
-    } catch (error) {
-        console.error('[GoalPlanner] Bounding rates by market volume failed:', error);
-        liquidity = { rates, measured: false };
+    if (ironCow) {
+        liquidity = { rates, measured: true };
+    } else {
+        try {
+            liquidity = await applyLiquidityLimits(rates, { onProgress: progress.sweep });
+        } catch (error) {
+            console.error('[GoalPlanner] Bounding rates by market volume failed:', error);
+            liquidity = { rates, measured: false };
+        }
     }
 
     if (!liquidity.measured) {
@@ -716,7 +724,7 @@ async function measureGoldRates(onProgress) {
 
     // Training sells its output through the same book, so its margin gets the same bound. Without
     // it a thin-market craft trained for XP counted every unit sold at the quoted price.
-    await boundTrainingMargins(trainingSales, trainingMargin, trainingSaleCap, progress.sweep);
+    if (!ironCow) await boundTrainingMargins(trainingSales, trainingMargin, trainingSaleCap, progress.sweep);
     progress.finish();
 
     liquidity.rates.sort((a, b) => b.goldPerHour - a.goldPerHour);
@@ -844,6 +852,8 @@ async function measureRouteRates(skillHrid, onProgress) {
     }
     const gameData = dataManager.getInitClientData();
     if (!gameData?.actionDetailMap) return [];
+    // As for the quick estimate: an Iron Cow sells nothing on the market, so no book bounds its proceeds
+    const ironCow = isIronCowCharacter();
 
     const margin = new Map();
     const drinkCost = new Map();
@@ -870,7 +880,7 @@ async function measureRouteRates(skillHrid, onProgress) {
             console.error(`[GoalPlanner] Costing ${hrid} for a route failed:`, error);
         }
     }
-    await boundTrainingMargins(sales, margin, saleCap, onProgress);
+    if (!ironCow) await boundTrainingMargins(sales, margin, saleCap, onProgress);
     // Read after the awaits, beside the experience rates: the efficiency inside them is this level's
     const measuredAtLevel = skillState(skillHrid).level;
     return measureXpRates(skillHrid, margin, drinkCost, upfront, saleCap).map((rate) => {

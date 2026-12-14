@@ -10,7 +10,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const sim = vi.hoisted(() => ({ snapshot: null }));
 const history = vi.hoisted(() => ({ hasVolume: true, rows: [], calls: [] }));
-const game = vi.hoisted(() => ({ inventory: [] }));
+const game = vi.hoisted(() => ({ inventory: [], gameMode: 'standard', actionDetailMap: {}, gathering: null }));
 
 // The code under test reads the live singleton through the bridge (split build); hand it the mocked module.
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => {
@@ -26,7 +26,12 @@ vi.mock('../combat-sim/combat-sim-ui.js', () => ({
     default: { loadAllZonesSnapshot: async () => sim.snapshot },
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({
-    default: { getAllSnapshots: () => [], resolveEquipment: () => [] },
+    default: {
+        getAllSnapshots: () => [],
+        resolveEquipment: () => [],
+        getSnapshotDrinksForSkill: () => null,
+        getSnapshotForSkill: () => null,
+    },
 }));
 vi.mock('./goal-planner-store.js', () => ({
     MAX_GOALS: 100,
@@ -36,7 +41,12 @@ vi.mock('./goal-planner-store.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => ({ actionDetailMap: {}, itemDetailMap: {}, levelExperienceTable: [0, 1] }),
+        getInitClientData: () => ({
+            actionDetailMap: game.actionDetailMap,
+            itemDetailMap: {},
+            levelExperienceTable: [0, 1],
+        }),
+        getCurrentCharacterGameMode: () => game.gameMode,
         getItemDetails: () => null,
         getActionDetails: () => null,
         getSkills: () => [],
@@ -49,7 +59,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({
     default: { isLoaded: () => true, fetch: async () => {}, lastFetchTimestamp: 12345 },
 }));
-vi.mock('../actions/gathering-profit.js', () => ({ calculateGatheringProfit: async () => null }));
+vi.mock('../actions/gathering-profit.js', () => ({ calculateGatheringProfit: async () => game.gathering }));
 vi.mock('../actions/production-profit.js', () => ({ calculateProductionProfit: async () => null }));
 vi.mock('../alchemy/alchemy-rankings.js', () => ({ alchemyGoldRates: () => [] }));
 vi.mock('../market/mooket/market-history-api.js', () => ({
@@ -87,7 +97,13 @@ vi.mock('../../utils/enhancement-calculator.js', () => ({
     mirrorLandingOdds: (usedMirror) => usedMirror.map(() => 1),
 }));
 vi.mock('../../utils/experience-calculator.js', () => ({
-    calculateExpPerHour: () => ({ expPerHour: 0, modifiedXP: 0, actionTime: 1, totalEfficiency: 0 }),
+    calculateExpPerHour: () => ({
+        expPerHour: game.gathering ? 1000 : 0,
+        modifiedXP: 10,
+        actionTime: 1,
+        totalEfficiency: 0,
+        actionsPerHour: 100,
+    }),
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -153,6 +169,9 @@ beforeEach(() => {
     history.rows = tradedRows(19.2); // 19.2/day => 0.2/hr absorbable => 0.01 throttle
     history.calls = [];
     game.inventory = [];
+    game.gameMode = 'standard';
+    game.actionDetailMap = {};
+    game.gathering = null;
     resetLiquidityCache();
 });
 
@@ -193,5 +212,65 @@ describe('planner combat snapshot liquidity', () => {
             'Market volume is not being checked, so a rate here is what its output is *worth*, not what you could sell. Turn on pooled market history to bound methods by how fast they actually trade.'
         );
         expect(planGoal({ type: 'gold', amount: 10_000_000 }, context).steps[0].timeHours).toBe(1000);
+    });
+});
+
+describe('an Iron Cow never sells on the market, so no market volume bounds its rates', () => {
+    const MILKING = '/actions/milking/cow';
+    /** One milking action whose Milk trades as thinly as the charm above (0.2/hr absorbable) */
+    function milkingOnly() {
+        sim.snapshot = null;
+        game.actionDetailMap = {
+            [MILKING]: {
+                hrid: MILKING,
+                name: 'Cow',
+                type: '/action_types/milking',
+                experienceGain: { skillHrid: '/skills/milking', value: 10 },
+            },
+        };
+        game.gathering = {
+            profitPerHour: 5_000,
+            excludeSellTax: true,
+            baseOutputs: [{ itemHrid: '/items/milk', name: 'Milk', itemsPerHour: 100, priceEach: 50 }],
+        };
+    }
+
+    test('earning: the combat rate is the full net, and nothing is looked up or noted', async () => {
+        game.gameMode = 'ironcow';
+        const context = await buildPlannerContext();
+        const [rate] = context.goldRates();
+
+        expect(history.calls).toHaveLength(0);
+        expect(rate.goldPerHour).toBe(NET_PER_HOUR);
+        expect(rate.limits || []).toEqual([]);
+        expect(context.rateNotes.join(' ')).not.toContain('Market volume');
+        expect(context.volumeRetryAt).toBeNull();
+    });
+
+    test('training: the margin keeps every unit, where a market character is capped', async () => {
+        milkingOnly();
+        const market = await buildPlannerContext();
+        const [capped] = market.xpRates('/skills/milking');
+        expect(capped.saleCapPerHour).toBeLessThan(5_000);
+
+        resetLiquidityCache();
+        history.calls = [];
+        game.gameMode = 'legacy_ironcow';
+        const ironCow = await buildPlannerContext();
+        const [rate] = ironCow.xpRates('/skills/milking');
+        expect(history.calls).toHaveLength(0);
+        expect(rate.goldPerHour).toBe(5_000);
+        expect(rate.saleCapPerHour).toBeUndefined();
+        expect(ironCow.goldRates()[0].goldPerHour).toBe(5_000);
+    });
+
+    test('route rates: a locked action is not bounded either', async () => {
+        milkingOnly();
+        game.gameMode = 'ironcow';
+        const context = await buildPlannerContext({ measureRates: false });
+        const rates = await context.routeRates('/skills/milking');
+        expect(history.calls).toHaveLength(0);
+        expect(rates[0]).toMatchObject({ actionHrid: MILKING, goldPerHour: 5_000 });
+        expect(rates[0].saleCapPerHour).toBeUndefined();
     });
 });

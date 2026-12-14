@@ -12,7 +12,7 @@
  * throttle arithmetic runs.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const settings = vi.hoisted(() => ({ map: {} }));
 
@@ -125,6 +125,39 @@ describe('the setting', () => {
         expect(bounded.goldPerHour).toBe(134_300_000_000);
         expect(bounded.capped).toBe(false);
         expect(bounded.limit).toBeNull();
+    });
+});
+
+describe('an Iron Cow', () => {
+    // The real Iron Cow check reads the live game mode off the data manager
+    let mode;
+    beforeEach(async () => {
+        const dataManager = (await import('../core/data-manager.js')).default;
+        mode = vi.spyOn(dataManager, 'getCurrentCharacterGameMode');
+    });
+    afterEach(() => mode.mockRestore());
+
+    test.each(['ironcow', 'legacy_ironcow'])('%s is never capped: it does not sell on the market', async (gameMode) => {
+        mode.mockReturnValue(gameMode);
+        history.rows['/items/essence'] = tradedAt(1 / 7);
+        const sells = [{ itemHrid: '/items/essence', unitsPerHour: 500 }];
+
+        expect(liquidityCapEnabled()).toBe(false);
+        const bounded = await capProfitRate({ goldPerHour: 1_000_000, sells });
+        expect(bounded).toMatchObject({ goldPerHour: 1_000_000, capped: false, limit: null });
+        expect(capProfitRateCached({ goldPerHour: 1_000_000, sells }).goldPerHour).toBe(1_000_000);
+        expect(history.calls).toHaveLength(0);
+    });
+
+    test('a market character on the same thin book is still capped', async () => {
+        mode.mockReturnValue('standard');
+        history.rows['/items/essence'] = tradedAt(1 / 7);
+        const bounded = await capProfitRate({
+            goldPerHour: 1_000_000,
+            sells: [{ itemHrid: '/items/essence', unitsPerHour: 500 }],
+        });
+        expect(bounded.capped).toBe(true);
+        expect(bounded.goldPerHour).toBeLessThan(1_000_000);
     });
 });
 
