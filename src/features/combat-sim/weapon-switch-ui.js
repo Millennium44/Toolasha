@@ -1,0 +1,663 @@
+/**
+ * The Switch weapon panel (Combat Sim > Configure, beside the weapon slot).
+ *
+ * Two modes, one Match dropdown for both: "Compare one weapon…" simulates the current kit and the kit built around a
+ * picked weapon side by side; "Rank all weapon styles" builds the best kit for every style the player could switch to
+ * and ranks them. Results are kept per player (by hrid), mode, Match and weapon, so another player's tab never shows
+ * this one's numbers, and a changed Match is a new result.
+ */
+
+import {
+    Holdings,
+    MATCH_LABELS,
+    MATCH_MODES,
+    MIN_SWITCH_HOURS,
+    buildKitForMatch,
+    currentWeapon,
+    listSwitchWeapons,
+    memoPrice,
+    defaultBuyPrice,
+    runSwitchSims,
+    styleLabel,
+    switchStyles,
+    weaponsForStyle,
+    workersPerRun,
+} from './weapon-switch.js';
+import { saleTaxRateOf } from './upgrade-advisor.js';
+import { maxConcurrentSims } from './sim-performance-settings.js';
+import { outputTaxRate } from '../../utils/profit-helpers.js';
+import { formatKMB } from '../../utils/formatters.js';
+import { GAME_COLORS } from '../../utils/game-look.js';
+
+const ACCENT = '#4fc3f7';
+const BUTTON =
+    'background:rgba(255,255,255,0.06); border:1px solid #444; color:#ccc; padding:2px 8px; border-radius:3px; ' +
+    'font-size:11px; cursor:pointer; font-family:inherit;';
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function esc(text) {
+    return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+/** @returns {string} An item's name with its level */
+function itemName(gameData, hrid, level) {
+    const name =
+        gameData?.itemDetailMap?.[hrid]?.name ||
+        String(hrid || '')
+            .split('/')
+            .pop();
+    return level ? `${name} +${level}` : name;
+}
+
+/** @returns {string} An ability's name */
+function abilityName(gameData, hrid) {
+    return (
+        gameData?.abilityDetailMap?.[hrid]?.name ||
+        String(hrid || '')
+            .split('/')
+            .pop()
+    );
+}
+
+/**
+ * The switch cost line: "buy X, level abilities Y, sell Z = net", ≥ when a buy is unpriced, ≤ when a sale is.
+ * @param {Object} cost - From `priceSwitch`
+ * @returns {string} HTML
+ */
+export function costLineHtml(cost) {
+    if (!cost) return '';
+    const mark = { atLeast: '≥ ', atMost: '≤ ', both: '~', none: '' }[cost.partial] || '';
+    let html =
+        `Switch cost: buy ${formatKMB(cost.buy)}, level abilities ${formatKMB(cost.learn)}, ` +
+        `sell ${formatKMB(cost.sell)} = <b>${mark}${formatKMB(cost.net)}</b>`;
+    if (cost.unpricedBuys.length)
+        html += `<div style="color:#ff9800;">Unpriced, not counted: ${esc(cost.unpricedBuys.join(', '))}</div>`;
+    if (cost.unpricedSells.length) {
+        html += `<div style="color:#ff9800;">Sale unpriced, not credited: ${esc(cost.unpricedSells.join(', '))}</div>`;
+    }
+    if (cost.kept.length)
+        html += `<div style="color:${GAME_COLORS.textDim};">Cannot be sold, kept: ${esc(cost.kept.join(', '))}</div>`;
+    return html;
+}
+
+/**
+ * The cost cell of a ranking row: the net with its partial mark, and which piece is unpriced.
+ * @param {Object} cost
+ * @returns {string} HTML
+ */
+function costCellHtml(cost) {
+    if (!cost) return '—';
+    const mark = { atLeast: '≥ ', atMost: '≤ ', both: '~', none: '' }[cost.partial] || '';
+    const unpriced = [...cost.unpricedBuys, ...cost.unpricedSells];
+    const title = unpriced.length ? ` title="Unpriced: ${esc(unpriced.join(', '))}"` : '';
+    return `<span${title}>${mark}${formatKMB(cost.net)}${unpriced.length ? ' <span style="color:#ff9800;">*</span>' : ''}</span>`;
+}
+
+/** @returns {string} The budget the "Same total cost" kit was built for */
+export function budgetLine(budget) {
+    if (!budget) return '';
+    const value = `${budget.partial ? '≥ ' : ''}${formatKMB(budget.value)}`;
+    const head = `Budget ${value} (the replaced pieces sold after tax)`;
+    if (budget.overBudget) return `${head}: nothing fits, the cheapest kit at +0 is shown.`;
+    return `${head}: pieces matched at +${budget.level}.`;
+}
+
+/**
+ * A short signature of what a run was built from: the party's builds, zone, tier and hours.
+ * @param {Object|null} ctx
+ * @returns {string}
+ */
+export function inputSignature(ctx) {
+    if (!ctx || ctx.error) return '';
+    const text = JSON.stringify([ctx.playerDTOs, ctx.zoneHrid, ctx.difficultyTier, ctx.hours]);
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+    return `${text.length}:${hash >>> 0}`;
+}
+
+/** The figures a row shows, from `computeMetrics` */
+const METRICS = [
+    { key: 'dps', label: 'DPS', read: (m) => m.dps, fmt: (v) => formatKMB(v, 1) },
+    { key: 'xp', label: 'XP/hr', read: (m) => m.xpPerHour, fmt: (v) => formatKMB(v, 1) },
+    { key: 'profit', label: 'Profit/day', read: (m) => m.profitPerHour * 24, fmt: (v) => formatKMB(v, 1) },
+    { key: 'deaths', label: 'Deaths/hr', read: (m) => m.deathsPerHour, fmt: (v) => v.toFixed(2) },
+];
+
+/**
+ * A change against the current kit, colored: better green, worse red (fewer deaths is better).
+ * @returns {string} HTML
+ */
+function deltaHtml(metric, base, value) {
+    if (!Number.isFinite(base) || !Number.isFinite(value)) return '';
+    const diff = value - base;
+    if (Math.abs(diff) < 1e-9) return '';
+    const better = metric.key === 'deaths' ? diff < 0 : diff > 0;
+    const pct = base !== 0 ? ` (${diff > 0 ? '+' : ''}${((diff / Math.abs(base)) * 100).toFixed(1)}%)` : '';
+    return ` <span style="color:${better ? GAME_COLORS.good : GAME_COLORS.bad};">${diff > 0 ? '+' : ''}${metric.fmt(diff)}${pct}</span>`;
+}
+
+/**
+ * The kit lines for one side of the comparison.
+ * @param {Object} gameData
+ * @param {Object} dto - The build
+ * @param {Object|null} kit - The switched kit (null for the current side)
+ * @returns {Object} Cell HTML by row
+ */
+function kitCells(gameData, dto, kit) {
+    const weapon = currentWeapon(dto, gameData);
+    const off = dto.equipment?.['/equipment_types/off_hand'];
+    const abilities = (dto.abilities || [])
+        .filter((a) => a?.hrid)
+        .map((a) => `${abilityName(gameData, a.hrid)} ${a.level}`)
+        .join(', ');
+    const drinks = (dto.drinks || [])
+        .filter((d) => d?.hrid)
+        .map((d) => itemName(gameData, d.hrid))
+        .join(', ');
+    let gear = '';
+    if (kit) {
+        gear = kit.gear
+            .map((g) =>
+                g.to
+                    ? `${itemName(gameData, g.from.hrid, g.from.level)} → ${itemName(gameData, g.to.hrid, g.to.level)}${g.to.held ? ' (held)' : ''}`
+                    : `${itemName(gameData, g.from.hrid, g.from.level)} kept`
+            )
+            .join('<br>');
+    }
+    let offText = off?.hrid ? esc(itemName(gameData, off.hrid, off.enhancementLevel)) : '—';
+    if (kit?.offHand?.action === 'dropped') offText = `— (${esc(itemName(gameData, kit.offHand.hrid))} dropped)`;
+    if (kit?.offHand?.action === 'none' && kit.weapon.slot === '/equipment_types/two_hand')
+        offText = '— (none to drop)';
+    const weaponText = weapon ? esc(itemName(gameData, weapon.hrid, weapon.enhancementLevel)) : 'None';
+    return {
+        weapon: kit ? `${weaponText}${kit.weapon.held ? ' (held)' : ' (bought)'}` : weaponText,
+        off: offText,
+        abilities: esc(abilities) || '—',
+        drinks: esc(drinks) || '—',
+        gear: kit ? gear || '—' : '',
+    };
+}
+
+/**
+ * The Compare result: current kit and switched kit side by side, their figures, and the switch cost.
+ * @param {Object} result
+ * @returns {string} HTML
+ */
+export function compareResultHtml(result) {
+    const { gameData, currentDto, kit, cost, budget, metrics, match, hours, stopped } = result;
+    const now = kitCells(gameData, currentDto, null);
+    const next = kitCells(gameData, kit.dto, kit);
+    const td = 'padding:2px 6px; vertical-align:top; border-top:1px solid #2a2a2a;';
+    const row = (label, a, b) =>
+        `<tr><td style="${td} color:${GAME_COLORS.textDim};">${label}</td><td style="${td}">${a}</td><td style="${td}">${b}</td></tr>`;
+    let html = `<table data-switch-compare style="width:100%; border-collapse:collapse; font-size:11px;">`;
+    html += `<tr><th></th><th style="text-align:left; padding:2px 6px;">Current kit</th><th style="text-align:left; padding:2px 6px;">Switched kit</th></tr>`;
+    html += row('Weapon', now.weapon, next.weapon);
+    html += row('Off hand', now.off, next.off);
+    html += row('Abilities', now.abilities, next.abilities);
+    html += row('Drinks', now.drinks, next.drinks);
+    html += row('Changed gear', '', next.gear);
+    const base = metrics?.get('current');
+    const switched = metrics?.get('switched');
+    for (const metric of METRICS) {
+        const a = base ? metric.read(base) : null;
+        const b = switched ? metric.read(switched) : null;
+        html += row(
+            metric.label,
+            a == null ? '—' : metric.fmt(a),
+            b == null ? (stopped ? 'stopped' : '—') : `${metric.fmt(b)}${deltaHtml(metric, a, b)}`
+        );
+    }
+    html += '</table>';
+    html += `<div data-switch-cost style="margin-top:6px; font-size:11px;">${costLineHtml(cost)}</div>`;
+    if (budget) html += `<div style="font-size:11px; color:${GAME_COLORS.textDim};">${esc(budgetLine(budget))}</div>`;
+    html += notesHtml(gameData, kit);
+    html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Match: ${esc(MATCH_LABELS[match])} · ${hours} h each on one seed, so the difference is the switch.</div>`;
+    return html;
+}
+
+/** Notes and trigger resets under a result */
+function notesHtml(gameData, kit) {
+    const lines = [...(kit.notes || [])];
+    for (const learn of kit.learns || []) {
+        lines.push(`${abilityName(gameData, learn.hrid)} is not held: simulated at Lv1, one book in the cost.`);
+    }
+    for (const reset of kit.triggerResets || []) {
+        const name = reset.kind === 'ability' ? abilityName(gameData, reset.hrid) : itemName(gameData, reset.hrid);
+        lines.push(`${name}: its trigger watched something that left the kit, set back to the default.`);
+    }
+    for (const swap of kit.abilities || []) {
+        if (swap.to && swap.triggers === 'default') {
+            lines.push(`${abilityName(gameData, swap.to.hrid)} starts on its default triggers.`);
+        }
+    }
+    if (!lines.length) return '';
+    return `<ul style="margin:4px 0 0 16px; padding:0; font-size:10px; color:${GAME_COLORS.textDim};">${lines
+        .map((line) => `<li>${esc(line)}</li>`)
+        .join('')}</ul>`;
+}
+
+/**
+ * The ranking: one row per style, best DPS first, greyed rows for a style no weapon of which can be worn.
+ * @param {Object} result
+ * @returns {string} HTML
+ */
+export function rankResultHtml(result) {
+    const { gameData, rows, metrics, match, hours, stopped, done, total } = result;
+    const measured = rows.filter((r) => r.kit && metrics.get(r.key));
+    const unrun = rows.filter((r) => r.kit && !metrics.get(r.key));
+    const greyed = rows.filter((r) => !r.kit);
+    measured.sort((a, b) => (metrics.get(b.key).dps || 0) - (metrics.get(a.key).dps || 0));
+    const td = 'padding:2px 6px; border-top:1px solid #2a2a2a; vertical-align:top;';
+    let html = `<table data-switch-rank style="width:100%; border-collapse:collapse; font-size:11px;">`;
+    html += `<tr>${['#', 'Weapon (style)', 'DPS', 'XP/hr', 'Profit/day', 'Deaths', 'Switch cost']
+        .map((h) => `<th style="text-align:left; padding:2px 6px;">${h}</th>`)
+        .join('')}</tr>`;
+    measured.forEach((r, index) => {
+        const m = metrics.get(r.key);
+        const name = `${esc(r.weaponName)} (${esc(r.styleLabel)})${r.current ? ' <i>current</i>' : ''}`;
+        const unpriced = r.cost && (r.cost.unpricedBuys.length || r.cost.unpricedSells.length);
+        html += `<tr data-switch-rank-row="${esc(r.key)}"><td style="${td}">${index + 1}</td><td style="${td}">${name}${
+            r.budget
+                ? `<div style="font-size:10px; color:${GAME_COLORS.textDim};">${esc(budgetLine(r.budget))}</div>`
+                : ''
+        }${
+            unpriced
+                ? `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc([...r.cost.unpricedBuys, ...r.cost.unpricedSells].join(', '))}</div>`
+                : ''
+        }</td>${METRICS.map((metric) => `<td style="${td}">${metric.fmt(metric.read(m))}</td>`).join('')}<td style="${td}">${
+            r.current ? '—' : costCellHtml(r.cost)
+        }</td></tr>`;
+    });
+    for (const r of unrun) {
+        html += `<tr data-switch-rank-row="${esc(r.key)}" style="opacity:0.6;"><td style="${td}">–</td><td style="${td}">${esc(
+            r.weaponName
+        )} (${esc(r.styleLabel)})</td><td style="${td}" colspan="4">${stopped ? 'Not run (stopped)' : 'Waiting'}</td><td style="${td}">${
+            r.current ? '—' : costCellHtml(r.cost)
+        }</td></tr>`;
+    }
+    for (const r of greyed) {
+        html += `<tr data-switch-rank-row="${esc(r.key)}" data-unwearable style="opacity:0.45;"><td style="${td}">–</td><td style="${td}">${esc(
+            r.styleLabel
+        )}</td><td style="${td}" colspan="5">Cannot be worn: ${esc(r.reason)}</td></tr>`;
+    }
+    html += '</table>';
+    if (!measured.length && !unrun.length && greyed.length) {
+        html += `<div style="font-size:11px; color:#ff9800;">No style can be simulated: every other weapon needs higher levels.</div>`;
+    }
+    if (stopped) html += `<div style="font-size:11px; color:#ff9800;">Stopped after ${done} of ${total} kits.</div>`;
+    html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Match: ${esc(MATCH_LABELS[match])} · ${hours} h each on one seed · ${
+        gameData ? 'cost is the switch from the current kit' : ''
+    }</div>`;
+    return html;
+}
+
+/**
+ * The panel itself. Mounted by the Combat Sim beside its editor; `detach()` stops any run and removes everything.
+ */
+export class WeaponSwitchPanel {
+    /**
+     * @param {Object} options
+     * @param {HTMLElement} options.mount - Element the panel is inserted into
+     * @param {HTMLElement} [options.before] - The child it goes in front of (the first child when omitted)
+     * @param {Function} options.getContext - (playerHrid) → the run's context, or `{error}`:
+     *   `{gameData, playerDTOs, playerName, isSelf, items, abilities, zoneHrid, difficultyTier, hours, communityBuffs,
+     *   ownerId, stillOwner: (id) => boolean}`
+     */
+    constructor({ mount, before = null, getContext }) {
+        this._mount = mount;
+        this._before = before;
+        this._getContext = getContext;
+        this._el = null;
+        this._hrid = null;
+        this._mode = 'compare';
+        this._match = 'equivalent';
+        this._picked = '';
+        /** @type {Map<string, Object>} Results by player hrid, mode, Match and weapon */
+        this._results = new Map();
+        this._run = null;
+        this._status = '';
+    }
+
+    /**
+     * The key a result is kept under: everything that changes it (the player, mode, Match, weapon, and the builds,
+     * zone, tier and hours it was simulated with).
+     * @param {Object|null} ctx - From `getContext`
+     * @param {string} [mode]
+     * @returns {string}
+     */
+    _key(ctx, mode = this._mode) {
+        return [this._hrid, mode, this._match, mode === 'compare' ? this._picked : '', inputSignature(ctx)].join('|');
+    }
+
+    /**
+     * Open (or retarget) the panel for one player.
+     * @param {string} playerHrid
+     */
+    open(playerHrid) {
+        if (!this._el) {
+            this._el = document.createElement('div');
+            this._el.setAttribute('data-weapon-switch-panel', '');
+            this._el.style.cssText = `border:1px solid ${GAME_COLORS.border}; border-radius:4px; padding:8px; margin:6px 14px; font-size:12px; color:#e0e0e0;`;
+            this._el.addEventListener('click', (event) => this._onClick(event));
+            this._el.addEventListener('change', (event) => this._onChange(event));
+            this._mount.insertBefore(this._el, this._before || this._mount.firstChild);
+        }
+        if (this._hrid !== playerHrid) this._picked = '';
+        this._hrid = playerHrid;
+        this._status = '';
+        this.render();
+    }
+
+    /** Whether the panel is showing */
+    isOpen() {
+        return Boolean(this._el);
+    }
+
+    /** Stop any run and remove the panel and its listeners */
+    detach() {
+        this._run?.controller.abort();
+        this._run = null;
+        this._el?.remove();
+        this._el = null;
+        this._results.clear();
+        this._hrid = null;
+    }
+
+    /** Drop the results measured for a player (their build changed or they left) */
+    forget(playerHrid) {
+        for (const key of [...this._results.keys()]) if (key.startsWith(`${playerHrid}|`)) this._results.delete(key);
+    }
+
+    render() {
+        if (!this._el) return;
+        const ctx = this._getContext(this._hrid);
+        let html = `<div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">`;
+        html += `<b style="color:${ACCENT};">Switch weapon</b>`;
+        html += `<span style="color:${GAME_COLORS.textDim};">${esc(ctx?.playerName || '')}</span>`;
+        html += `<button data-switch-close aria-label="Close Switch weapon" style="${BUTTON} margin-left:auto;">×</button></div>`;
+        if (ctx?.error) {
+            this._el.innerHTML = `${html}<div style="color:#ff9800;">${esc(ctx.error)}</div>`;
+            return;
+        }
+        const running = Boolean(this._run);
+        const tab = (mode, label) =>
+            `<button data-switch-mode="${mode}" ${running ? 'disabled' : ''} style="${BUTTON} ${
+                this._mode === mode ? `border-color:${ACCENT}; color:${ACCENT};` : ''
+            }">${label}</button>`;
+        html += `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px;">`;
+        html += tab('compare', 'Compare one weapon…') + tab('rank', 'Rank all weapon styles');
+        html += `<label style="margin-left:auto; color:${GAME_COLORS.textDim};">Match <select data-switch-match ${
+            running ? 'disabled' : ''
+        } style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${MATCH_MODES.map(
+            (m) => `<option value="${m}" ${m === this._match ? 'selected' : ''}>${MATCH_LABELS[m]}</option>`
+        ).join('')}</select></label></div>`;
+
+        const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
+        if (this._mode === 'compare') html += this._compareControls(ctx, dto, running);
+        else html += this._rankControls(ctx, dto, running);
+
+        html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Each kit runs ${Math.max(
+            MIN_SWITCH_HOURS,
+            ctx.hours || 0
+        )} simulated hours (never fewer than ${MIN_SWITCH_HOURS}).</div>`;
+        if (this._status)
+            html += `<div data-switch-status style="margin-top:4px; font-size:11px;">${esc(this._status)}</div>`;
+        const result = this._results.get(this._key(ctx));
+        if (result) {
+            html += `<div data-switch-result style="margin-top:6px;">${
+                result.mode === 'compare' ? compareResultHtml(result) : rankResultHtml(result)
+            }</div>`;
+        }
+        this._el.innerHTML = html;
+    }
+
+    _compareControls(ctx, dto, running) {
+        const weapons = listSwitchWeapons(dto, ctx.gameData).filter((w) => !w.isCurrent);
+        if (!weapons.length) {
+            return `<div data-switch-empty style="color:#ff9800;">No other weapon in the game data to switch to.</div>`;
+        }
+        const groups = new Map();
+        for (const w of weapons) {
+            if (!groups.has(w.styleLabel)) groups.set(w.styleLabel, []);
+            groups.get(w.styleLabel).push(w);
+        }
+        let options = `<option value="">Pick a weapon…</option>`;
+        for (const [label, list] of groups) {
+            options += `<optgroup label="${esc(label)}">${list
+                .map(
+                    (w) =>
+                        `<option value="${esc(w.hrid)}" ${w.wearable ? '' : 'disabled'} ${
+                            w.hrid === this._picked ? 'selected' : ''
+                        }>${esc(w.name)}${w.wearable ? '' : ` (needs ${esc(w.unmet.join(', '))})`}</option>`
+                )
+                .join('')}</optgroup>`;
+        }
+        let html = `<div style="display:flex; gap:6px; align-items:center;">`;
+        html += `<select data-switch-weapon ${running ? 'disabled' : ''} style="flex:1; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${options}</select>`;
+        html += running
+            ? `<button data-switch-stop style="${BUTTON}">Stop</button>`
+            : `<button data-switch-run="compare" ${this._picked ? '' : 'disabled'} style="${BUTTON}">Compare</button>`;
+        html += '</div>';
+        if (!weapons.some((w) => w.wearable)) {
+            html += `<div data-switch-none-wearable style="color:#ff9800; font-size:11px;">None of these weapons can be worn at this character's levels.</div>`;
+        }
+        return html;
+    }
+
+    _rankControls(ctx, dto, running) {
+        const styles = switchStyles(dto, ctx.gameData);
+        if (!styles.length) {
+            return `<div data-switch-empty style="color:#ff9800;">No other weapon style to switch to.</div>`;
+        }
+        return running
+            ? `<button data-switch-stop style="${BUTTON}">Stop</button>`
+            : `<button data-switch-run="rank" style="${BUTTON}">Rank ${styles.length} styles</button>`;
+    }
+
+    _onChange(event) {
+        const target = event.target;
+        if (target.matches?.('[data-switch-match]')) {
+            this._match = target.value;
+            this._status = '';
+            this.render();
+        } else if (target.matches?.('[data-switch-weapon]')) {
+            this._picked = target.value;
+            this._status = '';
+            this.render();
+        }
+    }
+
+    _onClick(event) {
+        const button = event.target.closest?.('button');
+        if (!button || button.disabled) return;
+        if (button.hasAttribute('data-switch-close')) {
+            this.detach();
+        } else if (button.dataset.switchMode) {
+            this._mode = button.dataset.switchMode;
+            this._status = '';
+            this.render();
+        } else if (button.hasAttribute('data-switch-stop')) {
+            this._run?.controller.abort();
+        } else if (button.dataset.switchRun === 'compare') {
+            this.runCompare();
+        } else if (button.dataset.switchRun === 'rank') {
+            this.runRank();
+        }
+    }
+
+    /** What every build of this run is priced and held against */
+    _pricingFor(ctx, dto) {
+        const buyPrice = memoPrice(defaultBuyPrice);
+        const taxRate = saleTaxRateOf(dto, ctx.isSelf) ?? outputTaxRate();
+        const makeHoldings = () =>
+            new Holdings({ dto, isSelf: ctx.isSelf, items: ctx.items, abilities: ctx.abilities });
+        return { pricing: { gameData: ctx.gameData, isSelf: ctx.isSelf, taxRate, buyPrice }, makeHoldings };
+    }
+
+    /** Compare the current kit with the picked weapon's */
+    async runCompare() {
+        const ctx = this._getContext(this._hrid);
+        if (ctx?.error || !this._picked || this._run) return;
+        const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
+        const { pricing, makeHoldings } = this._pricingFor(ctx, dto);
+        const built = buildKitForMatch(dto, [this._picked], ctx.gameData, {
+            match: this._match,
+            makeHoldings,
+            pricing,
+        });
+        if (!built.kit.ok) {
+            this._status =
+                built.kit.reason === 'unwearable'
+                    ? `Cannot be worn: ${built.kit.unmet.join(', ')}.`
+                    : built.kit.reason === 'same_weapon'
+                      ? 'Already wearing this weapon.'
+                      : 'Not a weapon this panel can switch to.';
+            this.render();
+            return;
+        }
+        const key = this._key(ctx, 'compare');
+        const result = {
+            mode: 'compare',
+            gameData: ctx.gameData,
+            currentDto: dto,
+            kit: built.kit,
+            cost: built.cost,
+            budget: built.budget || null,
+            match: this._match,
+            metrics: null,
+            hours: Math.max(MIN_SWITCH_HOURS, ctx.hours || 0),
+            stopped: false,
+        };
+        this._results.set(key, result);
+        await this._simulate(ctx, key, result, [
+            { key: 'current', dto },
+            { key: 'switched', dto: built.kit.dto },
+        ]);
+    }
+
+    /** Rank one kit per style the player could switch to */
+    async runRank() {
+        const ctx = this._getContext(this._hrid);
+        if (ctx?.error || this._run) return;
+        const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
+        const { pricing, makeHoldings } = this._pricingFor(ctx, dto);
+        const current = currentWeapon(dto, ctx.gameData);
+        const rows = [
+            {
+                key: 'current',
+                current: true,
+                kit: { dto },
+                weaponName: current ? itemName(ctx.gameData, current.hrid, current.enhancementLevel) : 'No weapon',
+                styleLabel: current ? styleLabel(current.styleKey) : '—',
+            },
+        ];
+        for (const style of switchStyles(dto, ctx.gameData)) {
+            const pick = weaponsForStyle(dto, ctx.gameData, style, {
+                match: this._match,
+                makeHoldings,
+                buyPrice: pricing.buyPrice,
+            });
+            if (!pick.weapons.length) {
+                const reason = pick.unwearable.map((w) => `${w.name} needs ${w.unmet.join(', ')}`).join('; ');
+                rows.push({ key: style, styleLabel: styleLabel(style), kit: null, reason: reason || 'no weapon' });
+                continue;
+            }
+            const built = buildKitForMatch(dto, pick.weapons, ctx.gameData, {
+                match: this._match,
+                makeHoldings,
+                pricing,
+            });
+            if (!built.kit.ok) {
+                rows.push({ key: style, styleLabel: styleLabel(style), kit: null, reason: built.kit.reason });
+                continue;
+            }
+            rows.push({
+                key: style,
+                styleLabel: styleLabel(style),
+                weaponName: itemName(ctx.gameData, built.kit.weapon.hrid, built.kit.weapon.level),
+                kit: built.kit,
+                cost: built.cost,
+                budget: built.budget || null,
+            });
+        }
+        const key = this._key(ctx, 'rank');
+        const kits = rows.filter((r) => r.kit).map((r) => ({ key: r.key, dto: r.kit.dto }));
+        const result = {
+            mode: 'rank',
+            gameData: ctx.gameData,
+            rows,
+            match: this._match,
+            metrics: new Map(),
+            hours: Math.max(MIN_SWITCH_HOURS, ctx.hours || 0),
+            stopped: false,
+            done: 0,
+            total: kits.length,
+        };
+        // Only the current kit to run: nothing to rank it against, so only the greyed rows are shown
+        if (kits.length < 2) {
+            result.rows = rows.filter((r) => !r.kit);
+            result.total = 0;
+            this._results.set(key, result);
+            this.render();
+            return;
+        }
+        this._results.set(key, result);
+        await this._simulate(ctx, key, result, kits);
+    }
+
+    /** Run the kits, with progress and Stop; the result is filed under `key` */
+    async _simulate(ctx, key, result, kits) {
+        const controller = new AbortController();
+        const run = { controller, key };
+        this._run = run;
+        const concurrency = Math.max(1, Math.min(kits.length, maxConcurrentSims()));
+        this._status = `Simulating 0 of ${kits.length}…`;
+        this.render();
+        try {
+            const out = await runSwitchSims({
+                gameData: ctx.gameData,
+                playerDTOs: ctx.playerDTOs,
+                playerHrid: this._hrid,
+                kits,
+                zoneHrid: ctx.zoneHrid,
+                difficultyTier: ctx.difficultyTier,
+                hours: ctx.hours,
+                communityBuffs: ctx.communityBuffs,
+                saleTaxRate: saleTaxRateOf(
+                    ctx.playerDTOs.find((p) => p?.hrid === this._hrid),
+                    ctx.isSelf
+                ),
+                signal: controller.signal,
+                concurrency,
+                workersPerRun: workersPerRun(concurrency),
+                onProgress: ({ done, total }) => {
+                    if (this._run !== run) return;
+                    result.done = done;
+                    this._status = `Simulating ${done} of ${total}…`;
+                    this.render();
+                },
+            });
+            if (this._run !== run || !ctx.stillOwner(ctx.ownerId)) return;
+            result.metrics = out.metrics;
+            result.stopped = out.stopped;
+            result.done = out.metrics.size;
+            this._status = out.stopped ? 'Stopped.' : '';
+        } catch (error) {
+            if (this._run !== run) return;
+            console.error('[WeaponSwitch] Simulation failed:', error);
+            this._status = `Simulation error: ${error.message || error}`;
+            this._results.delete(key);
+        } finally {
+            if (this._run === run) this._run = null;
+        }
+        if (this._el) this.render();
+    }
+}

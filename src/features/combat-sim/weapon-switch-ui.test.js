@@ -1,0 +1,264 @@
+/** @vitest-environment happy-dom */
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const prices = vi.hoisted(() => ({ buy: {}, sell: {} }));
+/** How the mocked runs end */
+const runs = vi.hoisted(() => ({ calls: [], impl: null }));
+
+vi.mock('../../core/data-manager.js', () => ({
+    default: { getInventory: () => null, getInitClientData: () => null, characterData: {} },
+}));
+vi.mock('./combat-sim-adapter.js', () => ({
+    seedSimPriceCache: vi.fn((cache) => cache),
+    buildGameDataPayload: vi.fn(),
+    calculateSimRevenue: vi.fn(),
+    recomputeLevelGapDebuffs: vi.fn(),
+    getGuildBuffDetailMap: () => ({}),
+    guildBuffMaxLevel: () => 20,
+    applyGuildBuffLevel: () => [],
+}));
+vi.mock('./combat-sim-runner.js', () => ({
+    runSimulation: vi.fn(),
+    runLabyrinthSimulation: vi.fn(),
+    getMaxWorkers: () => 4,
+    plannedWorkerCount: vi.fn(() => 1),
+}));
+vi.mock('./sim-performance-settings.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    maxConcurrentSims: () => 2,
+}));
+vi.mock('../../utils/profit-helpers.js', () => ({
+    calculatePriceAfterTax: (price, rate = 0.04) => price * (1 - rate),
+    calculateValueAfterTax: (price, rate = 0.04) => price * (1 - rate),
+    outputTaxRate: (rate = 0.04) => rate,
+    resolveItemPrice: vi.fn((hrid, { enhancementLevel = 0, side = 'sell' } = {}) => {
+        const price = prices[side === 'buy' ? 'buy' : 'sell'][`${hrid}|${enhancementLevel}`];
+        return price == null ? { price: null, missing: true } : { price, missing: false };
+    }),
+}));
+vi.mock('./weapon-switch.js', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        runSwitchSims: vi.fn((params) => {
+            runs.calls.push(params);
+            return runs.impl(params);
+        }),
+    };
+});
+
+import { WeaponSwitchPanel } from './weapon-switch-ui.js';
+import { gameData, slasher, inventory, learned, TWO } from './__fixtures__/weapon-switch-fixture.js';
+
+const metric = (dps) => ({ dps, xpPerHour: dps * 10, profitPerHour: dps * 100, deathsPerHour: 0.1 });
+
+let mount;
+let panel;
+let party;
+let data;
+
+function context(hrid) {
+    return {
+        gameData: data,
+        playerDTOs: party,
+        playerName: hrid === 'player2' ? 'Bob' : 'Me',
+        isSelf: hrid === 'player1',
+        items: hrid === 'player1' ? inventory : null,
+        abilities: hrid === 'player1' ? learned : null,
+        zoneHrid: '/actions/combat/zone',
+        difficultyTier: 0,
+        hours: 24,
+        communityBuffs: {},
+        ownerId: 'c1',
+        stillOwner: () => true,
+    };
+}
+
+const text = () => mount.textContent;
+const pick = (hrid) => {
+    const select = mount.querySelector('[data-switch-weapon]');
+    select.value = hrid;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const press = (selector) => mount.querySelector(selector).click();
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+    prices.buy = {};
+    prices.sell = {};
+    runs.calls = [];
+    runs.impl = async (params) => ({
+        metrics: new Map(params.kits.map((kit, i) => [kit.key, metric(100 + i * 10)])),
+        stopped: false,
+        hours: 100,
+    });
+    data = gameData();
+    party = [slasher({ hrid: 'player1' }), slasher({ hrid: 'player2' }), slasher({ hrid: 'player3' })];
+    mount = document.createElement('div');
+    document.body.appendChild(mount);
+    panel = new WeaponSwitchPanel({ mount, getContext: context });
+});
+
+afterEach(() => {
+    panel.detach();
+    mount.remove();
+});
+
+describe('Switch weapon panel', () => {
+    test('lists every weapon by style, the unwearable greyed with why, and says the run length', () => {
+        panel.open('player1');
+        const trident = mount.querySelector('option[value="/items/blazing_trident"]');
+        expect(trident.disabled).toBe(true);
+        expect(trident.textContent).toContain('needs Magic 95 (has 50)');
+        expect(mount.querySelector('option[value="/items/taurus_slasher"]')).toBeNull();
+        expect(text()).toContain('Each kit runs 100 simulated hours');
+        expect(mount.querySelector('[data-switch-run="compare"]').disabled).toBe(true);
+    });
+
+    test('Compare shows both kits, their figures and the cost, partial and named when unpriced', async () => {
+        prices.sell['/items/taurus_slasher|10'] = 10e6;
+        prices.sell['/items/maelstrom_plate_body|8'] = 2e6;
+        prices.sell['/items/expert_melee_charm|0'] = 1e5;
+        prices.buy['/items/kraken_tunic|8'] = 3e6;
+        prices.buy['/items/expert_ranged_charm|0'] = 1e5;
+        panel.open('player1');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        const table = mount.querySelector('[data-switch-compare]');
+        expect(table.textContent).toContain('Current kit');
+        expect(table.textContent).toContain('Cursed Bow +10 (bought)');
+        expect(table.textContent).toContain('Critical Aura 20');
+        expect(table.textContent).toContain('Maelstrom Plate Body +8 → Kraken Tunic +8');
+        expect(table.textContent).toContain('— (none to drop)');
+        expect(table.textContent).toContain('DPS');
+        const cost = mount.querySelector('[data-switch-cost]').textContent;
+        expect(cost).toContain('≥');
+        expect(cost).toContain('Unpriced, not counted: Cursed Bow +10');
+        expect(cost).not.toContain('Sale unpriced');
+        expect(text()).toContain('Match: Equivalent tier');
+        // Only the switched player changes; the run asks at least 100 hours itself
+        const call = runs.calls[0];
+        expect(call.playerHrid).toBe('player1');
+        expect(call.kits.map((k) => k.key)).toEqual(['current', 'switched']);
+        expect(call.kits[1].dto.equipment[TWO].hrid).toBe('/items/cursed_bow');
+    });
+
+    test('each Match mode is its own result, shown on the row', async () => {
+        panel.open('player1');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-compare]')).not.toBeNull();
+        const match = mount.querySelector('[data-switch-match]');
+        match.value = 'held';
+        match.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(text()).toContain('Cursed Bow +7 (held)');
+        expect(text()).toContain('Match: Held, else +0');
+    });
+
+    test('party of 3, slot 2: results are kept for that player, not shown on another', async () => {
+        panel.open('player2');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(runs.calls[0].playerHrid).toBe('player2');
+        expect(runs.calls[0].playerDTOs).toHaveLength(3);
+        // Not the live character: the inventory's bows are not theirs, so the bow is bought
+        expect(text()).toContain('(bought)');
+        panel.open('player1');
+        expect(mount.querySelector('[data-switch-result]')).toBeNull();
+        panel.open('player2');
+        pick('/items/cursed_bow');
+        expect(mount.querySelector('[data-switch-compare]')).not.toBeNull();
+    });
+
+    test('an edited build is a new result', async () => {
+        panel.open('player1');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        party[0].equipment['/equipment_types/feet'] = null;
+        panel.render();
+        expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+    });
+
+    test('Rank lists one row per style, greys the unwearable, and a stop says how far it got', async () => {
+        let release;
+        runs.impl = (params) =>
+            new Promise((resolve) => {
+                params.signal.addEventListener('abort', () =>
+                    resolve({ metrics: new Map([['current', metric(100)]]), stopped: true, hours: 100 })
+                );
+                release = resolve;
+            });
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        expect(release).toBeTypeOf('function');
+        press('[data-switch-stop]');
+        await flush();
+        const table = mount.querySelector('[data-switch-rank]');
+        expect(table.querySelector('[data-unwearable]').textContent).toContain('Magic 95 (has 50)');
+        expect(table.textContent).toContain('Not run (stopped)');
+        expect(text()).toContain('Stopped after 1 of');
+        expect(runs.calls[0].signal.aborted).toBe(true);
+    });
+
+    test('a finished ranking orders by DPS with the switch cost', async () => {
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        const rows = [...mount.querySelectorAll('[data-switch-rank-row]:not([data-unwearable])')];
+        expect(rows.length).toBe(runs.calls[0].kits.length);
+        expect(rows.at(-1).getAttribute('data-switch-rank-row')).toBe('current');
+    });
+
+    test('closing mid-run aborts the run and removes the panel', async () => {
+        runs.impl = (params) => new Promise(() => params);
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        press('[data-switch-close]');
+        expect(runs.calls[0].signal.aborted).toBe(true);
+        expect(mount.querySelector('[data-weapon-switch-panel]')).toBeNull();
+        expect(panel.isOpen()).toBe(false);
+    });
+
+    test('no other weapon, and no wearable one, each say so', () => {
+        data.itemDetailMap = Object.fromEntries(
+            Object.entries(data.itemDetailMap).filter(
+                ([hrid, item]) =>
+                    hrid === '/items/taurus_slasher' ||
+                    hrid === '/items/blazing_trident' ||
+                    !['/equipment_types/two_hand', '/equipment_types/main_hand'].includes(item?.equipmentDetail?.type)
+            )
+        );
+        panel.open('player1');
+        expect(mount.querySelector('[data-switch-none-wearable]')).not.toBeNull();
+        data.itemDetailMap = { '/items/taurus_slasher': data.itemDetailMap['/items/taurus_slasher'] };
+        panel.render();
+        expect(mount.querySelector('[data-switch-empty]').textContent).toContain('No other weapon');
+    });
+
+    test('a ranking with every other style unwearable runs nothing and says so', async () => {
+        party[0] = { ...party[0], rangedLevel: 1, magicLevel: 1, meleeLevel: 1, attackLevel: 1, defenseLevel: 1 };
+        for (const item of Object.values(data.itemDetailMap)) {
+            if (['/equipment_types/two_hand', '/equipment_types/main_hand'].includes(item?.equipmentDetail?.type)) {
+                item.equipmentDetail.levelRequirements = [{ skillHrid: '/skills/melee', level: 50 }];
+            }
+        }
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        expect(runs.calls).toHaveLength(0);
+        expect(text()).toContain('No style can be simulated');
+    });
+});

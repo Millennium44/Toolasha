@@ -5048,3 +5048,37 @@ describe('equipment picker keeps two-hand weapons apart from one-hand slots', ()
         expect(editor._editedDTOs.player1.equipment[MAIN].hrid).toBe('/items/sword');
     });
 });
+
+describe('Switch weapon button', () => {
+    test('drawn beside the weapon worn and pressed for the open player', () => {
+        const el = document.createElement('div');
+        const onWeaponSwitch = vi.fn();
+        const editor = new SimEditor({ editorEl: el, onWeaponSwitch });
+        const second = {
+            ...emptyDTO('y'),
+            equipment: { '/equipment_types/two_hand': { hrid: '/items/taurus_slasher', enhancementLevel: 10 } },
+        };
+        editor.importPlayers([emptyDTO('x'), second], ['Stranger A', 'Stranger B']);
+        const buttons = el.querySelectorAll('[data-weapon-switch]');
+        expect(buttons).toHaveLength(1);
+        expect(buttons[0].closest('.mwi-csim-row').querySelector('[data-equipment-slot]').dataset.equipmentSlot).toBe(
+            '/equipment_types/two_hand'
+        );
+        buttons[0].click();
+        expect(onWeaponSwitch).toHaveBeenCalledWith(editor.getActiveEditPlayer());
+        expect(onWeaponSwitch.mock.calls[0][0]).toBe('player2');
+    });
+
+    test('beside the empty main hand when no weapon is worn; not drawn without the callback (the Lab)', () => {
+        const el = document.createElement('div');
+        const editor = new SimEditor({ editorEl: el, onWeaponSwitch: () => {} });
+        editor.importPlayers([emptyDTO('x')], ['Stranger A']);
+        const button = el.querySelector('[data-weapon-switch]');
+        expect(button.closest('.mwi-csim-row').querySelector('[data-equipment-slot]').dataset.equipmentSlot).toBe(
+            '/equipment_types/main_hand'
+        );
+        const lab = document.createElement('div');
+        new SimEditor({ editorEl: lab }).importPlayers([emptyDTO('x')], ['Stranger A']);
+        expect(lab.querySelector('[data-weapon-switch]')).toBeNull();
+    });
+});

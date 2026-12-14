@@ -293,6 +293,7 @@ import {
     PRICING_QUICK_SETTINGS_KEYS,
     PRICING_QUICK_SETTINGS_TOOLTIP_KEYS,
 } from '../ui/pricing-quick-settings.js';
+import { WeaponSwitchPanel } from './weapon-switch-ui.js';
 
 const PANEL_ID = 'mwi-combat-sim-panel';
 const ACCENT = '#4a9eff';
@@ -4895,7 +4896,12 @@ class CombatSimUI {
             // The live character is loaded back: rows measured for a stranger are not theirs
             onRosterReloaded: () => this._dropStrangersUpgradeResults(),
             // One slot now holds someone else
-            onPlayerReplaced: (hrid, wasSelf) => this._dropUpgradeResultsForReplacedPlayer(hrid, wasSelf),
+            onPlayerReplaced: (hrid, wasSelf) => {
+                this._dropUpgradeResultsForReplacedPlayer(hrid, wasSelf);
+                this._weaponSwitch?.forget(hrid);
+            },
+            // "Switch weapon ▾" beside the weapon slot: the panel over the editor, for the player whose tab is open
+            onWeaponSwitch: (hrid) => this._openWeaponSwitch(hrid),
         });
         // The same setting is on the Settings page: a change there while this
         // panel is open must reach the editor, or the next run uses the old value
@@ -4921,6 +4927,12 @@ class CombatSimUI {
         configureContent.appendChild(allZonesRow);
         configureContent.appendChild(zoneChecklist);
         configureContent.appendChild(editorArea);
+        this._weaponSwitch?.detach();
+        this._weaponSwitch = new WeaponSwitchPanel({
+            mount: configureContent,
+            before: editorArea,
+            getContext: (hrid) => this._weaponSwitchContext(hrid),
+        });
 
         // Results tab content (hidden by default)
         const resultsContent = document.createElement('div');
@@ -9624,6 +9636,56 @@ class CombatSimUI {
     }
 
     /**
+     * Open the Switch weapon panel for one loaded player.
+     * @param {string} hrid - The player whose editor tab is open
+     * @private
+     */
+    _openWeaponSwitch(hrid) {
+        if (!this._weaponSwitch || !hrid) return;
+        this._weaponSwitch.open(hrid);
+    }
+
+    /**
+     * What a Switch weapon run reads: the party as a Simulate would run it (Solo included), the Configure zone,
+     * tier and hours, and what the player holds. Only the live character's inventory and learned abilities are known;
+     * anyone else holds what their build wears.
+     * @param {string} hrid - The player being switched
+     * @returns {Object} The context, or `{error}` when a run cannot start
+     * @private
+     */
+    _weaponSwitchContext(hrid) {
+        const gameData = buildGameDataPayload();
+        if (!gameData) return { error: 'No game data available.' };
+        const editedDTOs = this._editor?.getEditedDTOs?.();
+        if (!editedDTOs) return { error: 'The loadout is still loading.' };
+        const resolved = resolveSimParty(this._editor, editedDTOs);
+        const name = (resolved.playerInfo || []).find((info) => info?.hrid === hrid)?.name || '';
+        if (!resolved.playerDTOs.some((dto) => dto?.hrid === hrid)) {
+            return { error: 'This player is not in the run (Solo simulates the player whose tab is open).' };
+        }
+        const zoneHrid = this.panel?.querySelector('#mwi-csim-zone')?.value;
+        if (!zoneHrid) return { error: 'No zone selected.' };
+        const isSelf = Boolean(resolved.trueSelfHrid) && resolved.trueSelfHrid === hrid;
+        return {
+            gameData,
+            playerDTOs: resolved.playerDTOs,
+            playerName: name,
+            isSelf,
+            items: isSelf ? dataManager.getInventory?.() || null : null,
+            abilities: isSelf ? dataManager.characterData?.characterAbilities || null : null,
+            zoneHrid,
+            difficultyTier: parseInt(this.panel.querySelector('#mwi-csim-tier')?.value) || 0,
+            hours: resolveHours(this.panel.querySelector('#mwi-csim-hours')?.value, {
+                fallback: config.getSettingValue('combatSim_defaultHours', 100),
+                max: 10000,
+            }),
+            communityBuffs: getCommunityBuffs(),
+            ownerId: dataManager.getCurrentCharacterId(),
+            stillOwner: (ownerId) => this._stillSameCharacter(ownerId),
+        };
+    }
+
+    /**
      * Whether an async run still owns this panel. Character identity alone does
      * not cover a destroyed/rebuilt panel for the same character: its old
      * rejection/finally can arrive after a new run has already started.
@@ -12607,6 +12669,9 @@ class CombatSimUI {
         this._unsubscribeResumeSettings = null;
         this._talismanRanking?.detach();
         this._talismanRanking = null;
+        // Its runs carry their own signal, which the cancel below leaves alone: detach aborts them
+        this._weaponSwitch?.detach();
+        this._weaponSwitch = null;
         // An in-flight verify (or analysis) reads the abort flag and is terminated the way Stop terminates it
         this._upgradeAborted = true;
         cancelActiveSimulations();

@@ -239,6 +239,8 @@ export class SimEditor {
      * @param {Function} [options.onRosterReloaded] - Called when the live character (and party) were loaded back
      *   (Reset to Me, Reset to Party, Fetch), so the owner can drop results that were measured for a stranger.
      *   Not called by a first load or the automatic rebuild when a party member's profile arrives.
+     * @param {Function} [options.onWeaponSwitch] - Called with the open player's hrid when "Switch weapon ▾" beside the
+     *   weapon slot is pressed; the button is drawn only when this is given (the Combat Sim, not the Lab)
      * @param {Function} [options.onResetToParty] - Called with `{zoneHrid, tier}` when the Reset to Party
      *   button is clicked and the party has a combat zone; applies it to the owner's Zone and Tier
      *   selects and returns a short note when it could not ('' otherwise)
@@ -254,6 +256,7 @@ export class SimEditor {
         onRosterReloaded = null,
         onPlayerReplaced = null,
         onResetToParty = null,
+        onWeaponSwitch = null,
     }) {
         this._editorEl = editorEl;
         this.labMode = labMode;
@@ -320,6 +323,7 @@ export class SimEditor {
         this._onRosterReloaded = onRosterReloaded;
         this._onPlayerReplaced = onPlayerReplaced;
         this._onResetToParty = onResetToParty;
+        this._onWeaponSwitch = onWeaponSwitch;
         // The last Export click's outcome ("Copied Milkman's build." or, when
         // the clipboard is unavailable, a note plus the text itself so the user
         // can copy it by hand) and the timer that clears it a few seconds later.
@@ -3609,6 +3613,14 @@ export class SimEditor {
 
         let equipRow = 0;
         const equippedCount = slotOrder.filter((s) => dto.equipment[s]).length;
+        // "Switch weapon" sits beside the weapon worn, or beside the empty main hand when none is
+        const weaponSlot = dto.equipment['/equipment_types/two_hand']
+            ? '/equipment_types/two_hand'
+            : '/equipment_types/main_hand';
+        const switchButton = (slotType) =>
+            this._onWeaponSwitch && slotType === weaponSlot
+                ? `<button data-weapon-switch title="Compare or rank other weapon styles, with the gear, abilities and coffee that switch with them" style="background:rgba(79,195,247,0.08); border:1px solid #4fc3f7; color:#4fc3f7; padding:1px 6px; border-radius:3px; font-size:11px; cursor:pointer; font-family:inherit; white-space:nowrap;">Switch weapon ▾</button>`
+                : '';
         let html = `<div style="margin-bottom:10px;">`;
         html += `<div style="color:${ACCENT}; font-weight:700; font-size:12px; margin-bottom:6px; cursor:pointer; user-select:none;" data-toggle="equip-section">`;
         html += `<span data-arrow="equip-section" style="display:inline-block; width:14px; font-size:10px;">&#9654;</span> Equipment (${equippedCount} items)`;
@@ -3624,6 +3636,7 @@ export class SimEditor {
                 html += `<span style="color:#888; width:70px; flex-shrink:0;">${label}</span>`;
                 html += `<span style="color:#555; flex:1; font-style:italic;">Empty</span>`;
                 html += `<button data-equipment-slot="${slotType}" style="background:rgba(255,255,255,0.06); border:1px solid #444; color:#aaa; padding:1px 6px; border-radius:3px; font-size:11px; cursor:pointer; font-family:inherit;">add</button>`;
+                html += switchButton(slotType);
                 html += '</div>';
                 continue;
             }
@@ -3640,6 +3653,7 @@ export class SimEditor {
                 style="width:3.5em; box-sizing:content-box; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder};
                 border-radius:3px; padding:1px 3px; font-size:12px; text-align:center;">`;
             html += `<button data-equipment-slot="${slotType}" style="background:rgba(255,255,255,0.06); border:1px solid #444; color:#aaa; padding:1px 6px; border-radius:3px; font-size:11px; cursor:pointer; font-family:inherit;">change</button>`;
+            html += switchButton(slotType);
             html += '</div>';
 
             if (slotType === '/equipment_types/belt') {
@@ -5397,6 +5411,10 @@ export class SimEditor {
                 const gameData = buildGameDataPayload();
                 if (gameData) this._openEquipmentPicker(slotType, dto, gameData);
             });
+        });
+
+        editorArea.querySelectorAll('[data-weapon-switch]').forEach((btn) => {
+            btn.addEventListener('click', () => this._onWeaponSwitch?.(this._activeEditPlayer));
         });
 
         editorArea.querySelectorAll('[data-ability-slot]').forEach((btn) => {
