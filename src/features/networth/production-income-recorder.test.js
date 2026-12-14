@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
     inventory: [],
     parsedDrinks: null,
     parsedEquipment: null,
+    talismanBonuses: null,
 }));
 
 vi.mock('../../core/storage.js', () => ({
@@ -33,7 +34,17 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => ({ itemDetailMap: {} }),
         getCurrentActions: () => state.queue.map((action) => ({ ...action })),
         getPersonalBuffFlatBoost: (type, buff) => (buff === '/buff_types/gourmet' ? state.personalGourmet : 0),
-        getEquipment: () => new Map(state.equipment),
+        // As the real one: a fresh Map with the live talisman bonuses tied to it (attachTalismanBonuses)
+        getEquipment: () => {
+            const equipment = new Map(state.equipment);
+            if (state.talismanBonuses) {
+                Object.defineProperty(equipment, Symbol.for('toolasha.talismanBonuses'), {
+                    value: state.talismanBonuses,
+                    enumerable: false,
+                });
+            }
+            return equipment;
+        },
         getActionDrinkSlots: (type) => state.drinkSlots[type] || [],
         getInventory: () => state.inventory,
         on: vi.fn(),
@@ -63,11 +74,12 @@ vi.mock('../../utils/tea-parser.js', () => ({
         state.parsedEquipment = equipment;
         return 0;
     },
-    parseArtisanBonus: (drinks) => {
+    // Drink effects scale with the concentration they are read at, as the real parsers do
+    parseArtisanBonus: (drinks, itemDetailMap, concentration = 0) => {
         state.parsedDrinks = drinks;
-        return state.artisan;
+        return state.artisan * (1 + concentration);
     },
-    parseGourmetBonus: () => state.gourmet,
+    parseGourmetBonus: (drinks, itemDetailMap, concentration = 0) => state.gourmet * (1 + concentration),
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -121,6 +133,7 @@ beforeEach(() => {
     state.inventory = [];
     state.parsedDrinks = null;
     state.parsedEquipment = null;
+    state.talismanBonuses = null;
     recorder._forget();
 });
 
@@ -206,6 +219,35 @@ describe('recording production', () => {
         const row = state.saved.rows.find((entry) => entry.d === TODAY);
         expect(row.inputValue).toBeCloseTo(72); // 2 × 40 × 0.9
         expect(row.outputValue).toBeCloseTo(115); // 100 × 1.15
+    });
+
+    test('Invigoration on cooking weights artisan and gourmet by its doubled outcome (E72)', async () => {
+        state.artisan = 0.1;
+        state.gourmet = 0.12;
+        state.personalGourmet = 0.03;
+        // A 50% chance to double the drinks' effects; Drink Concentration 0, so the doubled read is at 1
+        state.talismanBonuses = { noncombat: { invigoration: 0.5 }, buffs: {}, combat: {} };
+        await recorder._onActionCompleted({
+            endCharacterAction: { id: 16, actionHrid: '/actions/cooking/cheese', currentCount: 1 },
+        });
+
+        const row = state.saved.rows.find((entry) => entry.d === TODAY);
+        // Artisan 0.5 × 0.1 + 0.5 × 0.2 = 0.15 → 2 × 40 × 0.85
+        expect(row.inputValue).toBeCloseTo(68);
+        // Gourmet 0.5 × 0.12 + 0.5 × 0.24 = 0.18, plus the flat 0.03 outside the mix → 100 × 1.21
+        expect(row.outputValue).toBeCloseTo(121);
+    });
+
+    test('Invigoration does nothing off cooking and brewing', async () => {
+        state.actionDetails = { '/actions/crafting/thing': { ...COOKING, type: '/action_types/crafting' } };
+        state.artisan = 0.1;
+        state.talismanBonuses = { noncombat: { invigoration: 0.5 }, buffs: {}, combat: {} };
+        await recorder._onActionCompleted({
+            endCharacterAction: { id: 17, actionHrid: '/actions/crafting/thing', currentCount: 1 },
+        });
+
+        const row = state.saved.rows.find((entry) => entry.d === TODAY);
+        expect(row.inputValue).toBeCloseTo(72);
     });
 
     test('buffs come from what is worn at completion, never a saved loadout the run did not use', async () => {
