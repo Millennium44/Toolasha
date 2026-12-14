@@ -288,6 +288,8 @@ class LabyrinthClearRate {
         this._liveCombatTimeout = null;
         this._liveCombatDrawnAt = 0;
         this._liveNodeMaxWidth = 0;
+        /** Set once the combat readout node is placed, cleared by `clearLiveCombat` */
+        this._liveCombatNodePlaced = false;
         // Last text each header readout showed, keyed by node class, so a node
         // the game's own rerender discarded is restored with what it said
         this._headerReadoutText = {};
@@ -2464,11 +2466,15 @@ class LabyrinthClearRate {
         if (!config.getSetting('labyrinthLiveProgress')) {
             // Turned off mid-fight, the readout comes down now — not whenever
             // the stale timer would have got round to it
-            this.clearLiveCombat();
+            if (!this._liveCombatIdle()) this.clearLiveCombat();
             return;
         }
         if (!this.inLabyrinthFight()) {
-            this.clearLiveCombat();
+            // Every tick of every ordinary fight lands here. Clearing what is
+            // already clear cost a second labyrinth check and a page-wide search
+            // for a readout that is not there, so only a readout that is up, or
+            // a fight, timer or remembered text that could bring it back, is cleared.
+            if (!this._liveCombatIdle()) this.clearLiveCombat();
             return;
         }
 
@@ -2822,6 +2828,22 @@ class LabyrinthClearRate {
      * turned off, teardown. A tick with nothing usable for an open fight takes
      * the soft path in onBattleUpdated instead, which keeps node and width.
      */
+    /**
+     * Whether the combat readout has nothing up and nothing that could put it
+     * back: no fight, no stale timer, no drawn or placed node, no remembered text.
+     * @returns {boolean}
+     */
+    _liveCombatIdle() {
+        return (
+            !this._fight &&
+            !this._liveCombatTimeout &&
+            !this._liveCombatDrawnAt &&
+            !this._liveNodeMaxWidth &&
+            !this._liveCombatNodePlaced &&
+            !(LIVE_COMBAT_CLASS in this._headerReadoutText)
+        );
+    }
+
     clearLiveCombat() {
         if (this._liveCombatTimeout) {
             clearTimeout(this._liveCombatTimeout);
@@ -2833,6 +2855,7 @@ class LabyrinthClearRate {
         this._liveNodeMaxWidth = 0;
         delete this._headerReadoutText[LIVE_COMBAT_CLASS];
         document.querySelectorAll(`.${LIVE_COMBAT_CLASS}`).forEach((el) => el.remove());
+        this._liveCombatNodePlaced = false;
     }
 
     /**
@@ -2882,6 +2905,7 @@ class LabyrinthClearRate {
      */
     _ensureLiveCombatNode() {
         const node = this._ensureHeaderReadout(LIVE_COMBAT_CLASS, LIVE_COMBAT_CSS);
+        if (node) this._liveCombatNodePlaced = true;
         if (node && this._liveNodeMaxWidth > 0) node.style.minWidth = `${this._liveNodeMaxWidth}px`;
         return node;
     }
