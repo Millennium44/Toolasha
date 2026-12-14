@@ -58,6 +58,7 @@ import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import {
     planGoals,
+    ledgerViewFor,
     describeGoal,
     describeLeg,
     GOAL_TYPES,
@@ -1682,7 +1683,9 @@ class GoalPlannerPanel {
             if (!live()) return;
 
             const skill = context.skill?.(goal.skillHrid) || {};
-            const gold = coinsHeld();
+            // What the goals above this one have not claimed: the coins and held stock left to it
+            const budget = this._routeBudget(goal.id, context);
+            const gold = budget.gold;
             const input = prepareRouteInput({
                 skillHrid: goal.skillHrid,
                 targetLevel: goal.targetLevel,
@@ -1691,7 +1694,7 @@ class GoalPlannerPanel {
                 rates,
                 table: context.levelExperienceTable,
                 gold,
-                heldOf: (itemHrid) => Number(context.owned?.(itemHrid, goal.id)) || 0,
+                heldOf: (itemHrid) => Number(budget.owned?.(itemHrid, goal.id)) || 0,
             });
             const key = routeCacheKey(input);
             let result = this.routeCache.get(key) || null;
@@ -1869,6 +1872,17 @@ class GoalPlannerPanel {
     }
 
     /**
+     * The coins and held stock a goal's route may plan against: what is left after the goals above it
+     * have claimed theirs, as the plan list already shows them, on the coins held now.
+     * @param {string} goalId - The skill goal
+     * @param {Object} [context] - The planning context
+     * @returns {{gold: number, owned: Function}} The ledger view for that goal
+     */
+    _routeBudget(goalId, context = this.context) {
+        return ledgerViewFor(this.goals, this.plans, { ...context, gold: coinsHeld() }, goalId);
+    }
+
+    /**
      * Why a drawn route no longer describes the character, if it does not.
      * @param {Object} goal - The skill goal
      * @param {Object} state - Its route state
@@ -1883,7 +1897,8 @@ class GoalPlannerPanel {
             return 'you have gained experience since';
         }
         // Within budget is an answer about the coins in hand, so a different purse is a different answer
-        if (Math.round(coinsHeld()) !== Math.round(basis.gold)) return 'your coins have changed since';
+        if (Math.round(this._routeBudget(goal.id).gold) !== Math.round(basis.gold))
+            return 'your coins have changed since';
         return null;
     }
 
