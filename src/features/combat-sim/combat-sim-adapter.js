@@ -1337,9 +1337,11 @@ export function applySharedLoadoutToDTO(dto, loadout, clientData) {
 
     dto.equipment = {};
     for (const item of Object.values(loadout.wearableItemMap || {})) {
-        const type = itemDetailMap[item?.itemHrid]?.equipmentDetail?.type;
+        // A capture restored from storage can name a belt under its old hrid: it resolves to the one listed now
+        const hrid = resolveBeltHrid(item?.itemHrid, itemDetailMap);
+        const type = itemDetailMap[hrid]?.equipmentDetail?.type;
         if (!type) continue;
-        dto.equipment[type] = { hrid: item.itemHrid, enhancementLevel: item.enhancementLevel || 0 };
+        dto.equipment[type] = { hrid, enhancementLevel: item.enhancementLevel || 0 };
     }
 
     // The loadout's own talismans when it lists them. A loadout that says nothing about them does not get the
@@ -1460,10 +1462,12 @@ function buildPartyMemberDTO(profile, clientData, battleData) {
     if (profile.profile?.wearableItemMap) {
         for (const key in profile.profile.wearableItemMap) {
             const item = profile.profile.wearableItemMap[key];
-            const itemDetail = itemDetailMap[item.itemHrid];
+            // A stored profile can name a belt under its old hrid: it resolves to the one listed now
+            const hrid = resolveBeltHrid(item.itemHrid, itemDetailMap);
+            const itemDetail = itemDetailMap[hrid];
             if (!itemDetail?.equipmentDetail?.type) continue;
             dto.equipment[itemDetail.equipmentDetail.type] = {
-                hrid: item.itemHrid,
+                hrid,
                 enhancementLevel: item.enhancementLevel || 0,
             };
         }

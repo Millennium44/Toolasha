@@ -270,4 +270,32 @@ describe('another player', () => {
         applySharedLoadoutToDTO(empty, { wearableItemMap: {}, slottedTalismans: [] }, mocks.clientData);
         expect(empty.talismans).toBeUndefined();
     });
+
+    test('a profile or shared loadout stored before the belt rename keeps its belt, under the new hrid', async () => {
+        const { RENAMED_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+        // The game data after the rename lists only the new hrids; the stored capture names the old one
+        mocks.clientData.itemDetailMap = {
+            ...RENAMED_BELT_ITEMS,
+            '/items/test_body': mocks.clientData.itemDetailMap['/items/test_body'],
+        };
+        const dto = buildPlayerDTOFromProfile(profileWith({ slottedTalismans: [ARMOR(1, 1)] }));
+        expect(dto.equipment['/equipment_types/belt']).toEqual({ hrid: '/items/orions_belt', enhancementLevel: 0 });
+        expect(armorOf(dto)).toBeCloseTo(10 + 2 * 1.2, 9);
+
+        const shared = structuredClone(dto);
+        applySharedLoadoutToDTO(
+            shared,
+            {
+                wearableItemMap: {
+                    '/item_locations/belt': { itemHrid: '/items/medium_talisman_belt', enhancementLevel: 3 },
+                    '/item_locations/body': { itemHrid: '/items/test_body', enhancementLevel: 0 },
+                },
+                slottedTalismans: [ARMOR(1, 1), ARMOR(1, 2)],
+            },
+            mocks.clientData
+        );
+        expect(shared.equipment['/equipment_types/belt']).toEqual({ hrid: '/items/dragon_belt', enhancementLevel: 3 });
+        expect(shared.talismans).toHaveLength(2);
+        expect(armorOf(shared)).toBeGreaterThan(10);
+    });
 });
