@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Constellation Temple ready for live
+
+The collection's D5 filter stays hidden until the game has the Constellation Temple, and the Temple's entry and chest keys show the D5 label on item icons like the other dungeon keys.
+
 ### Seen loadouts keep the whole party
 
 Guild loadout capture no longer drops teammates seen while it is still loading after a character switch, and ignores late messages from a connection the game has replaced.
