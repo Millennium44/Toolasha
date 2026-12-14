@@ -287,3 +287,76 @@ describe('elite-achievement-reminder — icon injection', () => {
         expect(eliteAchievementReminder.currentIcon).toBeNull();
     });
 });
+
+describe('elite-achievement-reminder — background profile fetches', () => {
+    const incomplete = [{ achievementHrid: '/achievements/elite_a', isCompleted: false }];
+
+    beforeEach(() => {
+        settingValues.eliteAchievementReminder = true;
+        settingValues.eliteAchievementReminderMessage = null;
+        mockGetInitClientData.mockReturnValue({ achievementDetailMap });
+    });
+
+    afterEach(() => {
+        eliteAchievementReminder.disable();
+        document.body.innerHTML = '';
+        capturedMutationCallback = null;
+        vi.useRealTimers();
+    });
+
+    test('another player fetched in the background neither clears nor takes over the open profile icon', async () => {
+        vi.useFakeTimers();
+        buildProfileModal();
+        await eliteAchievementReminder.handleProfileShared(buildProfileData(incomplete));
+        expect(document.querySelector('#mwi-elite-achievement-reminder-icon')).not.toBeNull();
+
+        const background = buildProfileData(incomplete);
+        background.profile.sharableCharacter.name = 'Guildmate';
+        const pending = eliteAchievementReminder.handleProfileShared(background);
+        await vi.advanceTimersByTimeAsync(2500);
+        await pending;
+
+        expect(document.querySelectorAll('#mwi-elite-achievement-reminder-icon')).toHaveLength(1);
+        document.querySelector('#mwi-elite-achievement-reminder-icon').click();
+        expect(document.querySelector('[class*="Chat_chatInputContainer"] input').value).toBe(
+            '/w siuuuuuuuuu Be Elite. Do your Elite achievements.'
+        );
+    });
+
+    test('a complete background profile does not clear the open profile icon', async () => {
+        vi.useFakeTimers();
+        buildProfileModal();
+        await eliteAchievementReminder.handleProfileShared(buildProfileData(incomplete));
+
+        const background = buildProfileData([
+            { achievementHrid: '/achievements/elite_a', isCompleted: true },
+            { achievementHrid: '/achievements/elite_b', isCompleted: true },
+        ]);
+        background.profile.sharableCharacter.name = 'Guildmate';
+        const pending = eliteAchievementReminder.handleProfileShared(background);
+        await vi.advanceTimersByTimeAsync(2500);
+        await pending;
+
+        expect(document.querySelector('#mwi-elite-achievement-reminder-icon')).not.toBeNull();
+    });
+
+    test('a switch to another player in the open modal moves the icon to the new name', async () => {
+        vi.useFakeTimers();
+        buildProfileModal();
+        await eliteAchievementReminder.handleProfileShared(buildProfileData(incomplete));
+
+        const next = buildProfileData(incomplete);
+        next.profile.sharableCharacter.name = 'Guildmate';
+        const pending = eliteAchievementReminder.handleProfileShared(next);
+        // The modal catches up with the payload a moment later
+        await vi.advanceTimersByTimeAsync(300);
+        document.querySelector('[class*="CharacterName_name"] span').textContent = 'Guildmate';
+        await vi.advanceTimersByTimeAsync(200);
+        await pending;
+
+        document.querySelector('#mwi-elite-achievement-reminder-icon').click();
+        expect(document.querySelector('[class*="Chat_chatInputContainer"] input').value).toBe(
+            '/w Guildmate Be Elite. Do your Elite achievements.'
+        );
+    });
+});
