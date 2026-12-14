@@ -1855,6 +1855,9 @@ class Storage {
         );
         // The coalesced callers were awaiting a write to this key; this is it.
         for (const resolve of superseded?.resolvers || []) resolve(success);
+        // The write this one folded over was the newest word on the key until now; a failed one must not drop it
+        // (as `update` does). Unless it commits after all, having only been slow: then it is on disk.
+        if (!success && beneath && !beneath.commit.landed) this._requeue(key, beneath);
         return success;
     }
 
@@ -1914,7 +1917,7 @@ class Storage {
      * Internal: Save to IndexedDB (immediate)
      * @private
      */
-    async _saveToIndexedDB(key, value, storeName, fold = null, listeners = null) {
+    async _saveToIndexedDB(key, value, storeName, fold = null, listeners = null, commit = null) {
         // The debounced flush reaches here without `set`'s guard; a write that
         // lands in a reconnect gap waits it out the same way (a refused
         // debounced write is requeued by the caller, so this only shortens the
@@ -1926,7 +1929,7 @@ class Storage {
         // Timer writes reach this path without set()'s post-reconnect check.
         if (this._refuseDuringRestore(key, storeName, 'save')) return false;
         return this._guardedWrite('set', key, storeName, false, () =>
-            this._runSave(key, value, storeName, fold, listeners)
+            this._runSave(key, value, storeName, fold, listeners, commit)
         );
     }
 
@@ -1937,13 +1940,16 @@ class Storage {
      * @param {string} storeName - Object store name
      * @param {Function|null} [fold] - Read the key in the same transaction and write `fold(stored, value)`
      * @param {Object|null} [listeners] - See `listenersOf`; told even when the watchdog has given up by then
+     * @param {{landed: boolean}|null} [commit] - The queued write's commit record. A folding write whose commit
+     *   landed while it waited (a slow earlier try finished) is not folded a second time
      * @returns {Promise<boolean>} Whether the write landed
      * @private
      */
-    _runSave(key, value, storeName, fold = null, listeners = null) {
+    _runSave(key, value, storeName, fold = null, listeners = null, commit = null) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve, _reject) => {
             let settled = false;
+            let skipped = false;
             /**
              * Resolve once, whichever of request/transaction reports first.
              * A quota failure fires both `request.onerror` and the transaction's
@@ -1981,7 +1987,15 @@ class Storage {
                     // Read and written in this one transaction, so nothing another
                     // tab commits can land between the two
                     const read = store.get(key);
-                    read.onsuccess = () => put(foldForWrite(fold, key, value, read.result));
+                    read.onsuccess = () => {
+                        // Every earlier transaction on the store has finished by now: if one of them committed
+                        // this write, the disk holds it and folding it again would count it twice.
+                        if (commit?.landed) {
+                            skipped = true;
+                            return;
+                        }
+                        put(foldForWrite(fold, key, value, read.result));
+                    };
                     read.onerror = () => {
                         console.error(`[Storage] Failed to read key ${key} before writing it:`, read.error);
                         settle(false, read.error);
@@ -1992,6 +2006,10 @@ class Storage {
 
                 // The commit, not the request, is what proves there was room
                 transaction.oncomplete = () => {
+                    if (skipped) {
+                        settle(true, null);
+                        return;
+                    }
                     this._noteWriteCommitted(failuresAtStart);
                     this._announceCommit(storeName, [key]);
                     // Written over (or deleted): whatever was damaged on disk is not what the key holds now
@@ -2715,7 +2733,8 @@ class Storage {
                     pending.value,
                     pending.storeName,
                     pending.fold,
-                    this._entryListeners(key, pending)
+                    this._entryListeners(key, pending),
+                    pending.commit
                 );
                 this._inFlightWrites.add(inFlight);
                 this._inFlightEntries.set(timerKey, pending);
@@ -3241,8 +3260,10 @@ class Storage {
      * and requeue only what failed, which a count cannot tell it.
      * @param {string} storeName - Object store name
      * @param {Record<string, *>} entries - Map of key → value to write
-     * @param {{bypassRestoreLatch?: boolean, folds?: Record<string, Function>}} [options] - Restore/bookkeeping
-     *   write exemption, and the keys whose value is folded into the stored copy (see `set`)
+     * @param {{bypassRestoreLatch?: boolean, folds?: Record<string, Function>,
+     *   commits?: Record<string, {landed: boolean}>}} [options] - Restore/bookkeeping write exemption, the keys whose
+     *   value is folded into the stored copy (see `set`), and their queued writes' commit records (a folded key
+     *   whose commit landed meanwhile is not folded again)
      * @param {{offline?: boolean}} [options.attempt] - Set `offline: true` when no connection let it try at all
      * @returns {Promise<Array<string>>} The keys that were written
      * @private
@@ -3287,7 +3308,7 @@ class Storage {
         entries,
         keys,
         folds = null,
-        { strictFolds = false, writeReport = null, listeners = null } = {}
+        { strictFolds = false, writeReport = null, listeners = null, commits = null } = {}
     ) {
         const failuresAtStart = this._quotaFailures;
         return new Promise((resolve) => {
@@ -3322,6 +3343,11 @@ class Storage {
                     // another tab commits can land between the two
                     const read = store.get(key);
                     read.onsuccess = () => {
+                        // A slow earlier try of this write committed it; folding again would count it twice
+                        if (commits?.[key]?.landed) {
+                            written.push(key);
+                            return;
+                        }
                         if (!strictFolds) {
                             put(key, foldForWrite(fold, key, entries[key], read.result));
                             return;
@@ -3463,8 +3489,11 @@ class Storage {
             let folds = null;
             /** Who to tell how each key's write ended */
             const listeners = {};
+            /** The queued writes' commit records, so a fold already landed by a slow earlier try is not repeated */
+            const commits = {};
             for (const item of items) {
                 entries[item.key] = item.pending.value;
+                commits[item.key] = item.pending.commit;
                 listeners[item.key] = this._entryListeners(item.key, item.pending);
                 if (item.pending.fold) {
                     folds = folds || {};
@@ -3491,7 +3520,12 @@ class Storage {
                     const bulkAttempt = {};
                     try {
                         writtenKeys = new Set(
-                            await this._putAllWritten(storeName, entries, { folds, listeners, attempt: bulkAttempt })
+                            await this._putAllWritten(storeName, entries, {
+                                folds,
+                                listeners,
+                                commits,
+                                attempt: bulkAttempt,
+                            })
                         );
                     } catch (error) {
                         console.error(`[Storage] Flush of store ${storeName} failed:`, error);
@@ -3541,6 +3575,7 @@ class Storage {
                                     {
                                         folds: item.pending.fold ? { [item.key]: item.pending.fold } : null,
                                         listeners,
+                                        commits,
                                         attempt: attempts[i],
                                     }
                                 )

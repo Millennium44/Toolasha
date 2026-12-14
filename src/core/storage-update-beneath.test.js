@@ -25,6 +25,10 @@ function createSerialDb(seed = {}) {
     let failures = 0;
     let runs = 0;
     const failRuns = new Set();
+    // The first transaction to run when armed waits, after its requests, until `release`
+    let holdArmed = false;
+    let releaseHeld = null;
+    let abortHeld = false;
 
     const runNext = () => {
         if (running || queue.length === 0) return;
@@ -34,11 +38,13 @@ function createSerialDb(seed = {}) {
         if (failures > 0) failures -= 1;
         runs += 1;
         const staged = new Map(disk);
+        const hold = holdArmed;
+        holdArmed = false;
         queueMicrotask(() => {
             // Requests may queue more requests from their handlers (a read, then its put)
             while (txn.requests.length > 0) txn.requests.shift()(staged);
-            queueMicrotask(() => {
-                if (abort || txn.aborted) {
+            const finish = () => {
+                if (abort || txn.aborted || (hold && abortHeld)) {
                     txn.error = new DOMException('commit failed', 'UnknownError');
                     txn.onabort?.();
                 } else {
@@ -48,7 +54,12 @@ function createSerialDb(seed = {}) {
                 }
                 running = false;
                 runNext();
-            });
+            };
+            if (!hold) queueMicrotask(finish);
+            else
+                new Promise((resolve) => {
+                    releaseHeld = resolve;
+                }).then(finish);
         });
     };
 
@@ -83,6 +94,14 @@ function createSerialDb(seed = {}) {
         failNext: (count = 1) => (failures += count),
         // Abort only the transaction `ahead` places after the next one to run (0 = the next)
         failRun: (ahead) => failRuns.add(runs + ahead),
+        // The next transaction to run wedges after its requests, holding the store, until released
+        hold: () => {
+            holdArmed = true;
+        },
+        release: (abort = false) => {
+            abortHeld = abort;
+            releaseHeld?.();
+        },
     };
 }
 
@@ -315,5 +334,131 @@ describe('Storage.set with a fold against a plain write already in flight', () =
         await settle();
 
         expect(disk.get('ids')).toEqual(['kept', 'new']);
+    });
+});
+
+/**
+ * Fake timers run the write watchdog; a store held by a wedged transaction makes `update` answer null
+ * and put the write it took over back in the queue, while that write's own transaction is still out there.
+ */
+describe('Storage write requeued after a timeout, while an earlier try is still outstanding', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._closingForTeardown = false;
+        storage.writeTimeoutMs = 30;
+    });
+
+    afterEach(() => {
+        storage.writeTimeoutMs = 15_000;
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    // Counting fold: landing it twice counts it twice
+    const add = (stored, value) => (stored || 0) + value;
+
+    test('the first try commits late: the requeued copy is not folded a second time', async () => {
+        const { db, disk, hold, release } = createSerialDb({ count: 1 });
+        storage.db = db;
+
+        storage.set('count', 5, 'settings', false, { fold: add });
+        hold();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const updating = storage.update('count', () => undefined, 'settings');
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(updating).resolves.toBeNull();
+        // The requeued copy's timer fires and opens its own transaction behind the held one
+        await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY);
+        release();
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('count')).toBe(6);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('the first try aborts and the update carries it: the requeued copy is not folded again', async () => {
+        const { db, disk, hold, release } = createSerialDb({ count: 1 });
+        storage.db = db;
+
+        storage.set('count', 5, 'settings', false, { fold: add });
+        hold();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const updating = storage.update('count', () => undefined, 'settings');
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(updating).resolves.toBeNull();
+        await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY);
+        release(true);
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('count')).toBe(6);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('a flush of the requeued copy is not folded again either', async () => {
+        const { db, disk, hold, release } = createSerialDb({ count: 1 });
+        storage.db = db;
+
+        storage.set('count', 5, 'settings', false, { fold: add });
+        hold();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const updating = storage.update('count', () => undefined, 'settings');
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(updating).resolves.toBeNull();
+        // Flushed while still queued: its transaction opens behind the held one
+        const flushing = storage.flushAll();
+        release();
+        await flushing;
+        await settle();
+
+        expect(disk.get('count')).toBe(6);
+    });
+});
+
+describe('Storage.set immediate fold over a write that then fails', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._closingForTeardown = false;
+    });
+
+    afterEach(() => {
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const union = (stored, value) => [...new Set([...(stored || []), ...value])];
+
+    test('a reset in flight is queued again when the immediate fold over it fails too', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old1', 'old2'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        failNext(2);
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        await expect(storage.set('ids', ['new'], 'settings', true, { fold: union })).resolves.toBe(false);
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['old1', 'old2']);
+        expect(storage.pendingWrites.get('settings:ids')?.value).toEqual(['kept']);
+
+        await storage.flushAll();
+        await settle();
+        expect(disk.get('ids')).toEqual(['kept']);
     });
 });
