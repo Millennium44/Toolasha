@@ -48,7 +48,12 @@ vi.mock('./queue-snapshot.js', () => ({
     },
 }));
 
-const { default: queueAlerts } = await import('./queue-alerts.js');
+const { default: queueAlerts, HIDDEN_CLAIM_DELAY_MS } = await import('./queue-alerts.js');
+
+/** The test page's visibility: tabs read `document.hidden` when they run */
+function setHidden(hidden) {
+    globalThis.document = { hidden, addEventListener() {}, removeEventListener() {} };
+}
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -72,6 +77,8 @@ beforeEach(() => {
     game.settings = { notifications_otherCharacterIdle: true };
     queueAlerts.disable();
     queueAlerts.announced.clear();
+    queueAlerts.claiming?.clear();
+    delete globalThis.document;
 });
 
 describe('queue alerts', () => {
@@ -243,6 +250,78 @@ describe('queue alerts', () => {
             await queueAlerts.check();
 
             expect(game.notified).toHaveLength(1);
+        });
+
+        test('a visible tab claims before a hidden tab that polled earlier', async () => {
+            vi.useFakeTimers();
+            try {
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                const hiddenTab = await otherTab();
+                setHidden(true);
+                const hiddenRun = hiddenTab.check();
+                setHidden(false);
+                const visibleTab = await otherTab();
+                const visibleRun = visibleTab.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+                const [hiddenResult, visibleResult] = await Promise.all([hiddenRun, visibleRun]);
+
+                expect(visibleResult).toHaveLength(1);
+                expect(hiddenResult).toEqual([]);
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('with only hidden tabs, one claims after the delay', async () => {
+            vi.useFakeTimers();
+            try {
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                const tabB = await otherTab();
+                setHidden(true);
+                const runs = [queueAlerts.check(), tabB.check()];
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS - 100);
+                expect(game.notified).toHaveLength(0);
+                await vi.advanceTimersByTimeAsync(200);
+                await Promise.all(runs);
+
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('a hidden tab that lost the claim does not retry the same spell', async () => {
+            vi.useFakeTimers();
+            try {
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                setHidden(true);
+                const run = queueAlerts.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+                await run;
+                await queueAlerts.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('a hidden tab whose claim storage fails still announces after the delay', async () => {
+            vi.useFakeTimers();
+            try {
+                game.failStorage = true;
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                setHidden(true);
+                const run = queueAlerts.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+                await run;
+
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
         });
 
         test('claims older than a day are pruned by the next claim', async () => {
