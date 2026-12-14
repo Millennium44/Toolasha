@@ -15,6 +15,7 @@ storageMock.set = vi.fn(async (key, value) => {
 vi.mock('../core/storage.js', () => ({ default: storageMock }));
 
 import {
+    loadClearClamps,
     CLEAR_CLAMP_KEY,
     CLEAR_FOLD_LIMIT,
     clearRecord,
@@ -204,12 +205,52 @@ describe('a clear on a device whose clock runs fast (server clock)', () => {
         storageMock.stored.set(CLEAR_CLAMP_KEY, { [NOW + HOUR]: NOW - 30_000 });
         const first = fold([at('a', NOW - 60_000)], clearedRecord([], NOW + HOUR));
         expect(first.entries.map((e) => e.id)).toEqual(['a']);
-        // The Clear is kept in what is written, only left out of this fold
-        expect(first.clearedAt).toBe(NOW + HOUR);
+        // A Clear arriving unjudged is not admitted as this device's own
+        expect(first.clearedAt).toBe(0);
         await vi.waitFor(() => expect(storageMock.tryGet).toHaveBeenCalled());
         await Promise.resolve();
         await Promise.resolve();
         // The remembered clamp is the one used once read
         expect(fold([at('a', NOW - 60_000)], clearedRecord([], NOW + HOUR)).clearedAt).toBe(NOW - 30_000);
+    });
+
+    const many = (count) => Array.from({ length: count }, (_, i) => at('e' + i, NOW - HOUR + i));
+    const settleClamps = async () => {
+        await vi.waitFor(() => expect(storageMock.tryGet).toHaveBeenCalled());
+        await loadClearClamps();
+    };
+
+    test('a far-future Clear from another device, met before the clamps are read, cannot skip the mass-drop guard', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: false });
+        const remote = clearedRecord([], NOW + HOUR);
+        const first = fold(many(101), remote);
+        expect(first.entries).toHaveLength(101);
+        await settleClamps();
+        // Folded again, once the clamps are read: the guard holds, nothing is dropped
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const second = fold(first, remote);
+        expect(second.entries).toHaveLength(101);
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
+    });
+
+    test('a Clear held here, met before the clamps are read, is kept in what the fold writes', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: false });
+        const local = clearedRecord([at('old', NOW - HOUR)], NOW + HOUR);
+        const first = fold(local, [at('a', NOW - 60_000)]);
+        expect(first.clearedAt).toBe(NOW + HOUR);
+        expect(first.entries.map((e) => e.id)).toEqual(['old', 'a']);
+    });
+
+    test('a far-future Clear from another device, once the clamps are read, still meets the guard', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: true });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const out = fold(many(101), clearedRecord([], NOW + HOUR));
+        expect(out.entries).toHaveLength(101);
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
     });
 });

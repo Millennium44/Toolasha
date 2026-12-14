@@ -24,7 +24,9 @@
  * clamped to the server's time the first time it is folded, as the dungeon run history does (`mergeClearEpochs`).
  * Otherwise a Clear made on a fast clock dropped every entry the other devices recorded until that time arrived,
  * and the later-wins fold could never lower it. Each device clamps a far-future epoch to the server time of its own
- * first sight of it, so two devices may hold the same Clear at slightly different instants.
+ * first sight of it, so two devices may hold the same Clear at slightly different instants. Until this device's
+ * remembered clamps are read, a far-future epoch drops nothing: one already held here is kept as it is, one arriving
+ * is left out of what the fold writes, so it is judged (with the mass-drop guard) by a later fold.
  */
 
 import storage from '../core/storage.js';
@@ -203,10 +205,12 @@ export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label 
         const rawTheirs = clearedAtOf(fresh);
         const ours = clampClearEpoch(rawOurs);
         const theirs = clampClearEpoch(rawTheirs);
-        // An epoch not judged yet (the remembered clamps are still being read) drops nothing in this fold, but is
-        // kept in what the fold writes, so the Clear is not erased here: the next fold judges it
+        // An epoch not judged yet (the remembered clamps are still being read) drops nothing in this fold. Our own
+        // is kept in what the fold writes, so a Clear held here is not erased: the next fold judges it. Theirs is
+        // not admitted: kept, it would come back as ours next fold and skip the guard below against a clear this
+        // device did not make. It is judged, guard and all, at the next fold that brings it after the clamps load
         const unjudged = (raw, clamped) => (clamped === 0 && raw > 0 ? raw : 0);
-        const deferred = Math.max(unjudged(rawOurs, ours), unjudged(rawTheirs, theirs));
+        const deferred = unjudged(rawOurs, ours);
         const merged = merge(entriesOf(base), entriesOf(fresh)) || [];
 
         const apply = (at) => (at > 0 ? merged.filter((entry) => (Number(timeOf(entry)) || 0) > at) : merged);
