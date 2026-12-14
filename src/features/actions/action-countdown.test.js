@@ -86,6 +86,51 @@ describe('tick loop lifetime', () => {
         expect(actionCountdown.timerId).not.toBeNull();
     });
 
+    test('a replaced readout the class watcher never reported is rebound on the next tick', () => {
+        const bar = mountBar();
+        actionCountdown.initialize();
+        actionCountdown.totalTime = 5;
+        actionCountdown.lastCompletedAt = Date.now();
+
+        // The game swaps the node; handlers.classCallback is deliberately not called
+        const swapped = mountBar();
+        expect(swapped).not.toBe(bar);
+        vi.advanceTimersByTime(300);
+
+        expect(actionCountdown.timerId).not.toBeNull();
+        expect(actionCountdown.textEl).toBe(swapped);
+        expect(swapped.querySelector('span').textContent).toMatch(/s \/ 5\.0s$/);
+    });
+
+    test('a stopped loop restarts on action_completed when a readout is on screen', () => {
+        const bar = mountBar();
+        actionCountdown.initialize();
+        bar.remove();
+        vi.advanceTimersByTime(200);
+        expect(actionCountdown.timerId).toBeNull();
+
+        const next = mountBar();
+        handlers.actionCompleted();
+        expect(actionCountdown.timerId).not.toBeNull();
+        expect(actionCountdown.textEl).toBe(next);
+    });
+
+    test('with no readout anywhere the loop stays stopped, and disable() clears everything', () => {
+        const bar = mountBar();
+        actionCountdown.initialize();
+        bar.remove();
+        vi.advanceTimersByTime(200);
+        handlers.actionCompleted();
+        expect(actionCountdown.timerId).toBeNull();
+
+        mountBar();
+        handlers.actionCompleted();
+        expect(actionCountdown.timerId).not.toBeNull();
+        actionCountdown.disable();
+        expect(actionCountdown.timerId).toBeNull();
+        expect(actionCountdown.textEl).toBeNull();
+    });
+
     test('the countdown never asks for an animation frame', () => {
         mountBar();
         actionCountdown.initialize();
