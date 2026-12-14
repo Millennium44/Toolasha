@@ -24,6 +24,7 @@
  */
 
 import config from '../../core/config.js';
+import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
@@ -147,6 +148,9 @@ class CombatConsumableAlerts {
      */
     check(sources) {
         if (!config.getSetting(MASTER_SETTING)) return;
+        // Offline: the figures are from before the drop. Nothing is announced and the armed bit stays, so a
+        // supply still low at the next tick after the reconnect is said once
+        if (!connectionState.isConnected()) return;
 
         const soonest = soonestCombatConsumable(sources);
         if (!soonest) return;
