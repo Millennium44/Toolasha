@@ -1634,6 +1634,11 @@ export class ShrineWalker {
     }
 
     _markBuySent(step) {
+        // Judged from the confirm, not from when the form was opened: stock that moved in between (an action making
+        // the item, a sale) is not this purchase
+        step.heldBefore = heldAtLevelZero(dataManager.getInventory?.() || [], step.itemHrid);
+        const orders = this._ordersOf(step.itemHrid);
+        step.ordersBefore = orders.open + orders.unclaimed;
         step.pressed = true;
         step.phase = 'sent';
         step.sentAt = Date.now();

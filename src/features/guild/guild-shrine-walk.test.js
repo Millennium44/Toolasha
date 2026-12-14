@@ -935,6 +935,21 @@ describe('ShrineWalker buy press', () => {
         expect(form.notices).toEqual([]);
     });
 
+    test('stock gained between the two presses is not a purchase; a refusal after the confirm still lands', async () => {
+        const el = host();
+        await openForm(el);
+        await vi.advanceTimersByTimeAsync(BUY_ARM_MS + 20);
+        // A running action made 10 Cheese while the form stood open
+        game.inventory = [stack(CHEESE, 160)];
+        expect(await press()).toBe('sent');
+        await vi.advanceTimersByTimeAsync(250);
+        expect(walker.buyStep).not.toBeNull();
+        for (const handler of [...form.notices])
+            handler({ level: 'error', key: 'errorNotification.orderNotFulfilled' });
+        expect(statusOf(el)).toContain('answered Cheese with an error (orderNotFulfilled)');
+        expect(el.querySelectorAll('.mwi-shrine-walk-done')).toHaveLength(0);
+    });
+
     test('nothing seen within the window: says to check, rather than waiting forever', async () => {
         const el = host();
         await openForm(el);

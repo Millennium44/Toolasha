@@ -56,6 +56,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : fallback),
+        getSettingValue: (key, fallback) => (key in game.settings ? game.settings[key] : fallback),
         // Setting-change callbacks, by key, so a test can turn the planner off the way the settings panel does
         onSettingChange: (key, callback) => {
             (game.settingCallbacks[key] ||= []).push(callback);
@@ -191,7 +192,7 @@ const marketplaceTabs = vi.hoisted(() => ({
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     insertTabInOrder: (container, tab) => container.appendChild(tab),
-    navigateToMarketplace: () => {},
+    navigateToMarketplace: (itemHrid) => (game.navigations ||= []).push(itemHrid),
     createMaterialTab: (mat, referenceTab, onClick) => {
         marketplaceTabs.createdTabs.push(mat);
         const btn = document.createElement('button');
@@ -597,6 +598,36 @@ describe('shrine planner walker and pop-out', () => {
         // The planned levels reach the walker
         setTarget(fresh, FORCE, 5);
         expect(walkOf(fresh).textContent).toContain('upgrade Force Combat to level 4 (target 5)');
+    });
+
+    test('with the recommended-form setting on, Next step opens the buy form itself and keeps the walk in the pop-out', async () => {
+        game.settings.market_consumableBuyOpenRecommended = true;
+        game.navigations = [];
+        const presses = [];
+        const before = window.Toolasha;
+        window.Toolasha = {
+            Market: {
+                marketplaceShortcuts: {
+                    clickInstantActionButton: async (text) => presses.push(text),
+                    clickListingButton: async (text) => presses.push(text),
+                },
+            },
+        };
+        try {
+            const modal = openModal();
+            setTarget(modal, FORCE, 3);
+            barOf(modal).querySelector('.mwi-shrine-walk-next').click();
+            expect(shopping.calls).toEqual([]);
+            expect(game.navigations).toEqual([IRON]);
+            // The marketplace takes the window away; the pop-out carries the confirm press
+            expect(popout()).not.toBeNull();
+            await vi.advanceTimersByTimeAsync(500);
+            // Iron Bar at 30 ask / 25 bid is a wide spread: a buy order, as the Consumables walk would choose
+            expect(presses).toEqual(['+ New Buy Listing']);
+            expect(popout().querySelector('.mwi-shrine-walk-next').textContent).toContain('Iron Bar');
+        } finally {
+            window.Toolasha = before;
+        }
     });
 
     test("a plan short only of the levels' own tokens is not called covered", () => {
