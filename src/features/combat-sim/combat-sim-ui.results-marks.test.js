@@ -593,6 +593,8 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 // tick tests below can flip `mocks.patientTick` to prove they honour it.
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    // No price in these tests comes from the game's value map
+    isPriceEstimated: () => false,
     getItemPrices: () => ({}),
     getItemPrice: (hrid, options = {}) => {
         const price = mocks.prices[hrid] || { bid: 0, ask: 0 };
@@ -1078,5 +1080,91 @@ describe('Solo zones + party dungeons loadout pickers', () => {
             expect(ui._resolveSoloPartyLoadout(select.options[1].value)).toBe(options[0]);
             expect(ui._resolveSoloPartyLoadout(select.options[2].value)).toBe(options[1]);
         }
+    });
+});
+
+describe('Results: a running cost nothing prices is marked, never counted as free in silence', () => {
+    const HOUR_NS = 3600 * 1e9;
+    const entryOf = (label, consumablesUsed) => ({
+        label,
+        partySize: 1,
+        playerHrid: 'player1',
+        playerInfo: [{ hrid: 'player1', name: 'Ann' }],
+        simResult: {
+            simulatedTime: HOUR_NS,
+            encounters: 10,
+            numberOfPlayers: 1,
+            deaths: { player1: 0 },
+            totalDamageDealt: { player1: 3600 },
+            experienceGained: { player1: { defense: 900 } },
+            consumablesUsed: { player1: consumablesUsed },
+        },
+        hours: 1,
+        gameData: { itemDetailMap: {} },
+        metrics: null,
+        timestamp: 1,
+    });
+    const profitCells = () =>
+        [...ui.panel.querySelectorAll('#mwi-csim-results tr[data-history-idx]')].map((tr) => tr.cells[3]);
+
+    beforeEach(() => {
+        ui.buildPanel();
+        mocks.prices = { '/items/donut': { bid: 90, ask: 100 } };
+        // Donut has a price; Mystery Tea has none; three of each so a stack is not a special case
+        ui._simHistory = [
+            entryOf('Priced', { '/items/donut': 3 }),
+            entryOf('Unpriced', { '/items/donut': 3, '/items/mystery_tea': 3 }),
+            entryOf('Unused', { '/items/donut': 3, '/items/mystery_tea': 0 }),
+        ];
+        ui._comparisonBaseline = 0;
+        ui._comparisonSlots = [1, 2];
+        ui._activeDetailIndex = 1;
+        ui._activePlayerTab = 'player1';
+        ui._playerInfo = [{ hrid: 'player1', name: 'Ann' }];
+    });
+
+    afterEach(() => {
+        mocks.prices = {};
+        ui._simHistory = [];
+        ui._comparisonSlots = [];
+        ui._comparisonBaseline = null;
+        ui._activeDetailIndex = null;
+        ui.destroy();
+    });
+
+    test('metrics name the unpriced cost; a priced one and one never used are not named', () => {
+        const metrics = (i) => {
+            const entry = ui._simHistory[i];
+            return ui._computeMetrics(entry.simResult, entry.hours, entry.gameData, 'player1');
+        };
+        expect(metrics(0).unpricedCosts).toEqual([]);
+        expect(metrics(1).unpricedCosts).toEqual(['/items/mystery_tea']);
+        expect(metrics(2).unpricedCosts).toEqual([]);
+        // The figure is unchanged: the unpriced item still counts as 0
+        expect(metrics(1).expensesPerHr).toBe(metrics(0).expensesPerHr);
+    });
+
+    test('the comparison row and the Net Profit and Total Expenses rows carry the mark', () => {
+        const shown = ui._simHistory[1];
+        ui._displayResults(shown.simResult, shown.hours, shown.gameData);
+        const [priced, unpriced, unused] = profitCells();
+        expect(priced.querySelector('[data-unpriced-ceiling]')).toBeNull();
+        expect(unpriced.querySelector('[data-unpriced-ceiling]')).not.toBeNull();
+        expect(unused.querySelector('[data-unpriced-ceiling]')).toBeNull();
+        const results = ui.panel.querySelector('#mwi-csim-results');
+        // The detail view of the unpriced run: its expenses are a floor, its profit a ceiling
+        expect(results.querySelectorAll('[data-unpriced-cost]').length).toBeGreaterThan(0);
+        expect(results.querySelectorAll('[data-unpriced-ceiling]').length).toBeGreaterThan(1);
+    });
+
+    test('a fully priced run shows no unpriced mark anywhere in its detail view', () => {
+        ui._simHistory = [ui._simHistory[0]];
+        ui._comparisonSlots = [];
+        ui._activeDetailIndex = 0;
+        const shown = ui._simHistory[0];
+        ui._displayResults(shown.simResult, shown.hours, shown.gameData);
+        const results = ui.panel.querySelector('#mwi-csim-results');
+        expect(results.querySelector('[data-unpriced-cost]')).toBeNull();
+        expect(results.querySelector('[data-unpriced-ceiling]')).toBeNull();
     });
 });

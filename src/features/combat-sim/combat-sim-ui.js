@@ -2164,7 +2164,11 @@ export function profitGapMark({ unpricedDrops = [], unpricedCosts = [], estimate
  * @returns {string} HTML, '' for none (a record saved before `estimatedConsumables` has none)
  */
 export function profitFigureMark(metrics) {
-    return unpricedFloorMark(metrics?.unpricedDrops) || estimatedFigureMark(metrics?.estimatedConsumables);
+    return profitGapMark({
+        unpricedDrops: metrics?.unpricedDrops,
+        unpricedCosts: metrics?.unpricedCosts,
+        estimated: metrics?.estimatedConsumables,
+    });
 }
 
 /**
@@ -10234,6 +10238,9 @@ class CombatSimUI {
         const consumableEstimated = [];
         // Dungeon keys costed from materials priced the same way
         const keyEstimated = [];
+        // Consumables and dungeon keys nothing prices (a custom price of 0 is a price): counted as free in the totals
+        const consumableUnpriced = [];
+        const keyUnpriced = [];
         let keyCostPerHr = 0;
         let keyCostTotal = 0;
         let dungeonKeyCosts = [];
@@ -10332,6 +10339,8 @@ class CombatSimUI {
                     keyCostPerHr += (key.count / hours) * key.unitCost;
                     keyCostTotal += key.totalCost;
                     if (key.unitCost > 0 && getKeyCostInfo(key.itemHrid).estimated) keyEstimated.push(key.itemHrid);
+                    // A key nothing prices is counted as free above: named, so the totals say so
+                    if (key.count > 0 && getKeyUnitCost(key.itemHrid) == null) keyUnpriced.push(key.itemHrid);
                 }
             }
         }
@@ -10384,6 +10393,9 @@ class CombatSimUI {
                 const estimated =
                     cons.unitCost > 0 && isPriceEstimated(cons.itemHrid, { context: 'profit', side: 'buy' });
                 if (estimated) consumableEstimated.push(cons.itemHrid);
+                if (cons.total > 0 && getItemPrice(cons.itemHrid, { context: 'profit', side: 'buy' }) == null) {
+                    consumableUnpriced.push(cons.itemHrid);
+                }
                 const estMark = estimatedFigureMark(estimated ? [cons.itemHrid] : []);
 
                 html += `<div class="mwi-csim-loot-row" style="${costRowStyle}">`;
@@ -10397,7 +10409,8 @@ class CombatSimUI {
                 html += '</div>';
             }
             // Totals row
-            const totalEstMark = estimatedFigureMark(consumableEstimated);
+            // A total that counted an unpriced consumable as free is a floor ("≥"), which outranks an estimate ("~")
+            const totalEstMark = unpricedCostFloorMark(consumableUnpriced) || estimatedFigureMark(consumableEstimated);
             const prevConsumableCostPerHr = compMetrics?.consumableCostPerHr ?? null;
             const expDelta =
                 prevConsumableCostPerHr !== null && prevConsumableCostPerHr !== undefined
@@ -10467,7 +10480,7 @@ class CombatSimUI {
             html += `<span style="color:#aaa; font-weight:700; flex:1;">Total Key Costs</span>`;
             html += `<span style="${colNum}"></span>`;
             html += `<span style="${colNum}"></span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr)}>${estimatedFigureMark(keyEstimated)}${formatKMB(Math.round(keyCostPerHr))}</span>`;
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr)}>${unpricedCostFloorMark(keyUnpriced) || estimatedFigureMark(keyEstimated)}${formatKMB(Math.round(keyCostPerHr))}</span>`;
             html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr * 24)}>${formatKMB(Math.round(keyCostPerHr * 24))}</span>`;
             html += `<span style="${colNum}"></span>`;
             html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostTotal)}>${formatKMB(Math.round(keyCostTotal))}</span>`;
@@ -10497,7 +10510,13 @@ class CombatSimUI {
         const profitDaySign = netProfitPerDay >= 0 ? '' : '-';
         // An unpriced drop (a floor, "≥") outranks an estimated running cost ("~"): one mark, never both
         const costEstimated = [...consumableEstimated, ...keyEstimated];
-        const profitFloor = unpricedFloorMark(dropUnpriced) || estimatedFigureMark(costEstimated);
+        // and a running cost nothing prices makes the profit a ceiling ("≤"), or neither bound ("?") beside a floor
+        const costUnpriced = [...consumableUnpriced, ...keyUnpriced];
+        const profitFloor = profitGapMark({
+            unpricedDrops: dropUnpriced,
+            unpricedCosts: costUnpriced,
+            estimated: costEstimated,
+        });
 
         html += `<div style="${sectionStyle}">`;
         html += collapseHeaderHtml({ key: 'results-profit', title: 'Net Profit', style: headingStyle });
@@ -10669,7 +10688,7 @@ class CombatSimUI {
             netProfitPerHr,
             prevProfitPerHr: prevProfit,
             profitMark: profitFloor,
-            costMark: estimatedFigureMark(costEstimated),
+            costMark: unpricedCostFloorMark(costUnpriced) || estimatedFigureMark(costEstimated),
             numberOfPlayers,
         });
         // Function replacement: a literal one would read `$&` and friends in the
@@ -10773,6 +10792,7 @@ class CombatSimUI {
                 { key: 'profitPerHr', label: 'Profit/hr' },
                 { key: 'unpricedDrops', label: 'Unpriced drops (revenue and profit are a floor)' },
                 { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
+                { key: 'unpricedCosts', label: 'Unpriced running costs (counted as free)' },
                 { key: 'player', label: 'Profit and XP are for' },
                 { key: 'successRate', label: 'Dungeon success rate' },
                 { key: 'ranAt', label: 'Run at' },
@@ -10798,6 +10818,7 @@ class CombatSimUI {
                     profitPerHr: own.profitPerHr ?? null,
                     unpricedDrops: (own.unpricedDrops || []).join('; '),
                     costEstimated: (own.estimatedConsumables || []).join('; '),
+                    unpricedCosts: (own.unpricedCosts || []).join('; '),
                     player: this._metricsOwnerLabel(entry),
                     successRate: m.successRate ?? null,
                     ranAt: entry.timestamp ? new Date(entry.timestamp).toISOString() : '',
@@ -11345,9 +11366,15 @@ class CombatSimUI {
                     const tint = typeof color === 'function' ? color(value) : color;
                     // "≥" for a revenue or profit that counted an unpriced drop as 0 outranks "~" on a cost or profit
                     // resting on a consumable priced from the game's market value
-                    const mark =
-                        (floor ? unpricedFloorMark(metrics.unpricedDrops) : '') ||
-                        (estimates ? estimatedFigureMark(metrics.estimatedConsumables) : '');
+                    // and a running cost nothing prices: the expenses are a floor, the profit a ceiling (or neither)
+                    let mark;
+                    if (floor && estimates) mark = profitFigureMark(metrics);
+                    else if (floor) mark = unpricedFloorMark(metrics.unpricedDrops);
+                    else {
+                        mark =
+                            unpricedCostFloorMark(metrics.unpricedCosts) ||
+                            (estimates ? estimatedFigureMark(metrics.estimatedConsumables) : '');
+                    }
                     return `<span style="color:${tint}; font-weight:600;"${exactTitleAttr(value)}>${mark}${sign}${formatKMB(Math.abs(Math.round(value)))}${delta}</span>`;
                 }),
             });
@@ -11711,12 +11738,18 @@ class CombatSimUI {
         let consumableCostPerHr = 0;
         // Consumables priced from the game's market value (an empty book): counted, but an estimate
         const estimatedConsumables = [];
+        // Consumables and dungeon keys nothing prices, counted as free below
+        const unpricedCosts = [];
         const selfConsumables = simResult.consumablesUsed?.[activeTab] || {};
         for (const [itemHrid, count] of Object.entries(selfConsumables)) {
             const unitCost = this._getBuyPrice(itemHrid);
             consumableCostPerHr += (count / hours) * unitCost;
             if (count > 0 && unitCost > 0 && isPriceEstimated(itemHrid, { context: 'profit', side: 'buy' })) {
                 estimatedConsumables.push(itemHrid);
+            }
+            // Nothing prices it (a custom price of 0 is a price): counted as free, so the costs are a floor
+            if (count > 0 && getItemPrice(itemHrid, { context: 'profit', side: 'buy' }) == null) {
+                unpricedCosts.push(itemHrid);
             }
         }
 
@@ -11732,6 +11765,7 @@ class CombatSimUI {
                 if (key.count > 0 && key.unitCost > 0 && getKeyCostInfo(key.itemHrid).estimated) {
                     estimatedConsumables.push(key.itemHrid);
                 }
+                if (key.count > 0 && getKeyUnitCost(key.itemHrid) == null) unpricedCosts.push(key.itemHrid);
             }
         }
 
@@ -11747,6 +11781,7 @@ class CombatSimUI {
             keyCostPerHr: keyCostPerHrMetric,
             unpricedDrops,
             estimatedConsumables,
+            unpricedCosts,
             profitPerHr: revenuePerHr - expensesPerHr,
             successRate: simResult.isDungeon
                 ? simResult.dungeonsCompleted / Math.max(1, simResult.dungeonsCompleted + simResult.dungeonsFailed)
