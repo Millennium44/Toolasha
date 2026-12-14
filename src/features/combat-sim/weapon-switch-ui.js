@@ -68,6 +68,17 @@ function abilityName(gameData, hrid) {
 }
 
 /**
+ * How a new ability's level was reached: held as it is, or the books bought on top.
+ * @param {Object} to - A `kit.abilities[].to`
+ * @returns {string}
+ */
+export function abilityLevelNote(to) {
+    if (to.books == null) return 'books unknown';
+    if (to.books > 0) return `+${to.books} book${to.books === 1 ? '' : 's'}`;
+    return to.level > (to.heldLevel || 0) ? 'books in the bag' : 'held';
+}
+
+/**
  * The switch cost line: "buy X, level abilities Y, sell Z = net", ≥ when a buy is unpriced, ≤ when a sale is.
  * @param {Object} cost - From `priceSwitch`
  * @returns {string} HTML
@@ -101,13 +112,21 @@ function costCellHtml(cost) {
     return `<span${title}>${mark}${formatKMB(cost.net)}${unpriced.length ? ' <span style="color:#ff9800;">*</span>' : ''}</span>`;
 }
 
-/** @returns {string} The budget the "Same total cost" kit was built for */
-export function budgetLine(budget) {
+/**
+ * @param {Object} budget - From `buildKitForMatch`
+ * @param {Object} [gameData] - For the abilities' names
+ * @returns {string} The budget the "Same total cost" kit was built for, and the levels it bought the new abilities
+ */
+export function budgetLine(budget, gameData) {
     if (!budget) return '';
     const value = `${budget.partial ? '≥ ' : ''}${formatKMB(budget.value)}`;
     const head = `Budget ${value} (the replaced pieces sold after tax)`;
-    if (budget.overBudget) return `${head}: nothing fits, the cheapest kit at +0 is shown.`;
-    return `${head}: pieces matched at +${budget.level}.`;
+    const levels = (budget.abilities || [])
+        .map((a) => `${abilityName(gameData, a.hrid)} Lv ${a.level} (${abilityLevelNote(a)})`)
+        .join(', ');
+    const tail = levels ? ` Abilities, the rest split evenly: ${levels}.` : '';
+    if (budget.overBudget) return `${head}: nothing fits, the cheapest kit at +0 is shown.${tail}`;
+    return `${head}: pieces matched at +${budget.level}.${tail}`;
 }
 
 /**
@@ -176,9 +195,15 @@ function deltaHtml(metric, base, value) {
 function kitCells(gameData, dto, kit) {
     const weapon = currentWeapon(dto, gameData);
     const off = dto.equipment?.['/equipment_types/off_hand'];
+    const swapped = new Map((kit?.abilities || []).filter((swap) => swap.to).map((swap) => [swap.slot, swap.to]));
     const abilities = (dto.abilities || [])
-        .filter((a) => a?.hrid)
-        .map((a) => `${abilityName(gameData, a.hrid)} ${a.level}`)
+        .map((a, slot) => {
+            if (!a?.hrid) return null;
+            const to = swapped.get(slot);
+            const note = to?.hrid === a.hrid ? ` (${abilityLevelNote(to)})` : '';
+            return `${abilityName(gameData, a.hrid)} Lv ${a.level}${note}`;
+        })
+        .filter(Boolean)
         .join(', ');
     const drinks = (dto.drinks || [])
         .filter((d) => d?.hrid)
@@ -240,7 +265,8 @@ export function compareResultHtml(result) {
     }
     html += '</table>';
     html += `<div data-switch-cost style="margin-top:6px; font-size:11px;">${costLineHtml(cost)}</div>`;
-    if (budget) html += `<div style="font-size:11px; color:${GAME_COLORS.textDim};">${esc(budgetLine(budget))}</div>`;
+    if (budget)
+        html += `<div style="font-size:11px; color:${GAME_COLORS.textDim};">${esc(budgetLine(budget, gameData))}</div>`;
     html += notesHtml(gameData, kit);
     html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Match: ${esc(MATCH_LABELS[match])} · ${hours} h each on one seed, so the difference is the switch.</div>`;
     return html;
@@ -250,7 +276,14 @@ export function compareResultHtml(result) {
 function notesHtml(gameData, kit) {
     const lines = [...(kit.notes || [])];
     for (const learn of kit.learns || []) {
-        lines.push(`${abilityName(gameData, learn.hrid)} is not held: simulated at Lv1, one book in the cost.`);
+        const name = abilityName(gameData, learn.hrid);
+        const from = learn.fromLevel > 0 ? `is held at Lv ${learn.fromLevel}` : 'is not held';
+        const books =
+            learn.books == null
+                ? 'game data does not say how many books that takes'
+                : `${learn.books} book${learn.books === 1 ? '' : 's'} in the cost` +
+                  (learn.heldBooks > 0 ? ' after those in the bag' : '');
+        lines.push(`${name} ${from}: simulated at Lv ${learn.level}, ${books}.`);
     }
     for (const reset of kit.triggerResets || []) {
         const name = reset.kind === 'ability' ? abilityName(gameData, reset.hrid) : itemName(gameData, reset.hrid);
@@ -289,7 +322,7 @@ export function rankResultHtml(result) {
         const unpriced = r.cost && (r.cost.unpricedBuys.length || r.cost.unpricedSells.length);
         html += `<tr data-switch-rank-row="${esc(r.key)}"><td style="${td}">${index + 1}</td><td style="${td}">${name}${
             r.budget
-                ? `<div style="font-size:10px; color:${GAME_COLORS.textDim};">${esc(budgetLine(r.budget))}</div>`
+                ? `<div style="font-size:10px; color:${GAME_COLORS.textDim};">${esc(budgetLine(r.budget, gameData))}</div>`
                 : ''
         }${
             unpriced

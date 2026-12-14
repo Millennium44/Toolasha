@@ -2,8 +2,6 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 /** Prices by `hrid|level`, per side; anything absent is unpriced */
 const prices = vi.hoisted(() => ({ buy: {}, sell: {} }));
-/** Ability books nothing prices */
-const unpricedBooks = vi.hoisted(() => new Set());
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getInventory: () => null, getInitClientData: () => null, characterData: {} },
@@ -33,10 +31,6 @@ vi.mock('../../utils/profit-helpers.js', () => ({
             ? { price: null, missing: true, custom: false, estimated: false }
             : { price, missing: false, custom: false, estimated: false };
     }),
-}));
-vi.mock('../../utils/ability-cost-calculator.js', async (importOriginal) => ({
-    ...(await importOriginal()),
-    explainAbilityCost: vi.fn((hrid) => ({ total: unpricedBooks.has(hrid) ? null : 1000 })),
 }));
 
 import {
@@ -74,7 +68,6 @@ const self =
 beforeEach(() => {
     prices.buy = {};
     prices.sell = {};
-    unpricedBooks.clear();
 });
 
 describe('styles', () => {
@@ -179,11 +172,12 @@ describe('the switched kit', () => {
         // Defensive boots fit anybody and stay
         expect(kit.dto.equipment[FEET]).toEqual({ hrid: '/items/pathbreaker_boots', enhancementLevel: 5 });
 
+        // Each new ability at the level of the one it replaces, from the held level with the books for the rest
         const [aura, slot1, slot2, slot3] = kit.dto.abilities;
-        expect(aura).toEqual({ hrid: '/abilities/critical_aura', level: 20, triggers: trig('current_hp') });
-        expect(slot1).toEqual({ hrid: '/abilities/pestilent_shot', level: 35, triggers: trig('current_mp') });
+        expect(aura).toEqual({ hrid: '/abilities/critical_aura', level: 50, triggers: trig('current_hp') });
+        expect(slot1).toEqual({ hrid: '/abilities/pestilent_shot', level: 60, triggers: trig('current_mp') });
         // Its trigger named the aura that left: the new ability starts on its defaults
-        expect(slot2).toEqual({ hrid: '/abilities/steady_shot', level: 10, triggers: null });
+        expect(slot2).toEqual({ hrid: '/abilities/steady_shot', level: 40, triggers: null });
         // Kept, but its trigger watched the coffee that left
         expect(slot3).toEqual({ hrid: '/abilities/precision', level: 30, triggers: null });
         expect(kit.triggerResets).toEqual([
@@ -195,7 +189,13 @@ describe('the switched kit', () => {
             },
         ]);
         expect(kit.dto.drinks[0].hrid).toBe('/items/ranged_coffee');
-        expect(kit.learns).toEqual([]);
+        // Books from the XP table and each book's own XP: (49000 - 19000) / 400, (59000 - 34000) / 500,
+        // (39000 - 9000) / 250
+        expect(kit.learns.map((l) => [l.hrid, l.fromLevel, l.level, l.books])).toEqual([
+            ['/abilities/critical_aura', 20, 50, 75],
+            ['/abilities/pestilent_shot', 35, 60, 50],
+            ['/abilities/steady_shot', 10, 40, 120],
+        ]);
         expect(kit.buys.map((b) => `${b.hrid}+${b.level}`)).toEqual([
             '/items/cursed_bow+10',
             '/items/kraken_tunic+8',
@@ -216,6 +216,9 @@ describe('the switched kit', () => {
         expect(kit.weapon).toMatchObject({ level: 7, held: true });
         expect(kit.dto.equipment[BODY]).toEqual({ hrid: '/items/kraken_tunic', enhancementLevel: 5 });
         expect(kit.buys.map((b) => `${b.hrid}+${b.level}`)).toEqual(['/items/expert_ranged_charm+0']);
+        // Abilities at the level held, no books
+        expect(kit.dto.abilities.slice(0, 3).map((a) => a.level)).toEqual([20, 35, 10]);
+        expect(kit.learns).toEqual([]);
     });
 
     test('equivalent tier keeps ★ for ★: a worn ★ +10 switches to the ★ bow held at +10', () => {
@@ -268,10 +271,13 @@ describe('the switched kit', () => {
         expect(kit.gear).toEqual([]);
         expect(kit.dto.equipment['/equipment_types/neck'].hrid).toBe('/items/philosophers_necklace');
         // A slash ability on a spear hits with slash stats and no weapon behind them: Cleave goes for the guide's
-        // Puncture (not held: Lv1, one book), Maim has no stab ability to take its place
-        expect(kit.dto.abilities[1]).toEqual({ hrid: '/abilities/puncture', level: 1, triggers: trig('current_mp') });
+        // Puncture (not held: Cleave's Lv 60, one book to learn and 59000 / 500 more), Maim has no stab ability to
+        // take its place
+        expect(kit.dto.abilities[1]).toEqual({ hrid: '/abilities/puncture', level: 60, triggers: trig('current_mp') });
         expect(kit.dto.abilities[2]).toBeNull();
-        expect(kit.learns).toEqual([{ hrid: '/abilities/puncture', level: 1 }]);
+        expect(kit.learns).toEqual([
+            { hrid: '/abilities/puncture', fromLevel: 0, fromXp: null, heldBooks: 0, level: 60, books: 119 },
+        ]);
         // The aura and Precision are not tied to a melee sub-style
         expect(kit.dto.abilities[0].hrid).toBe('/abilities/fierce_aura');
         expect(kit.dto.drinks[0].hrid).toBe('/items/melee_coffee');
@@ -304,11 +310,11 @@ describe('the switched kit', () => {
         const dto = { ...slasher(), magicLevel: 100 };
         const data = gameData();
         const holdings = new Holdings({ dto, isSelf: true, items: [], abilities: [] });
-        const kit = buildSwitchedKit(dto, '/items/blazing_trident', data, { holdings });
+        const kit = buildSwitchedKit(dto, '/items/blazing_trident', data, { holdings, match: 'held' });
         // Fierce Aura reads Melee: the guide's Critical Aura, not held, is learned too
-        expect(kit.learns).toEqual([
-            { hrid: '/abilities/critical_aura', level: 1 },
-            { hrid: '/abilities/fireball', level: 1 },
+        expect(kit.learns.map((l) => [l.hrid, l.level, l.books])).toEqual([
+            ['/abilities/critical_aura', 1, 1],
+            ['/abilities/fireball', 1, 1],
         ]);
         expect(kit.dto.abilities[1]).toMatchObject({ hrid: '/abilities/fireball', level: 1 });
         // Maim's slot: nothing else of the style exists to put there
@@ -348,27 +354,164 @@ describe('the switch cost', () => {
         prices.sell['/items/taurus_slasher|10'] = 10e6;
         prices.sell['/items/maelstrom_plate_body|8'] = 2e6;
         prices.sell['/items/expert_melee_charm|0'] = 25;
+        prices.buy['/items/critical_aura|0'] = 1000;
+        prices.buy['/items/pestilent_shot|0'] = 2000;
+        prices.buy['/items/steady_shot|0'] = 10;
         const kit = buildSwitchedKit(dto, '/items/cursed_bow', data, { holdings: self(dto)() });
         const cost = priceSwitch(kit, { gameData: data, isSelf: true, taxRate: 0.04 });
         expect(cost.unpricedBuys).toEqual(['Cursed Bow +10']);
+        // Books bought on the buy side: 75, 50 and 120 of them
+        expect(cost.learn).toBe(75 * 1000 + 50 * 2000 + 120 * 10);
         expect(cost.partial).toBe('atLeast');
         expect(cost.buy).toBe(2e6 + 50001);
         // 25 × 0.96 = 24
         expect(cost.sell).toBe(9.6e6 + 1.92e6 + 24);
-        expect(cost.net).toBe(cost.buy - cost.sell);
+        expect(cost.net).toBe(cost.buy + cost.learn - cost.sell);
     });
 
     test('an untradable piece is kept, an unpriced sale marks the net an upper bound', () => {
         const data = gameData();
-        const kit = { buys: [], learns: [{ hrid: '/abilities/fireball' }], sells: [] };
+        prices.buy['/items/fireball|0'] = 1000;
+        const kit = {
+            buys: [],
+            learns: [{ hrid: '/abilities/fireball', fromLevel: 0, level: 1, books: 1 }],
+            sells: [],
+        };
         kit.sells.push({ hrid: '/items/untradable_cape', level: 0 }, { hrid: '/items/taurus_slasher', level: 3 });
         const cost = priceSwitch(kit, { gameData: data, isSelf: false, taxRate: 0 });
         expect(cost.kept).toEqual(['Cape']);
         expect(cost.unpricedSells).toEqual(['Taurus Slasher +3']);
         expect(cost.learn).toBe(1000);
         expect(cost.partial).toBe('atMost');
-        unpricedBooks.add('/abilities/fireball');
+        delete prices.buy['/items/fireball|0'];
         expect(priceSwitch(kit, { gameData: data, isSelf: false, taxRate: 0 }).unpricedBuys).toEqual(['Fireball book']);
+    });
+});
+
+describe('ability levels follow Match', () => {
+    const books = (n) => ({
+        itemHrid: '/items/puncture',
+        enhancementLevel: 0,
+        count: n,
+        itemLocationHrid: '/item_locations/inventory',
+    });
+    // The spear and the slasher priced, so only the book can leave the cost partial
+    const priceWeapons = () => {
+        prices.buy['/items/furious_spear|10'] = 8e6;
+        prices.sell['/items/taurus_slasher|10'] = 9e6;
+    };
+    const details = gameData().itemDetailMap;
+    const spear = (dto, holdings, match = 'equivalent') =>
+        buildSwitchedKit(dto, '/items/furious_spear', gameData(), { holdings, match });
+
+    test('equivalent: an ability held higher than the one it replaces keeps its level; held XP is counted', () => {
+        const dto = slasher();
+        const abilities = [
+            { abilityHrid: '/abilities/critical_aura', level: 20 },
+            { abilityHrid: '/abilities/pestilent_shot', level: 70, experience: 69500 },
+            // 500 XP into Lv 10 (the floor is 9000)
+            { abilityHrid: '/abilities/steady_shot', level: 10, experience: 9500 },
+        ];
+        const holdings = new Holdings({ dto, isSelf: true, items: [], abilities });
+        const kit = buildSwitchedKit(dto, '/items/cursed_bow', gameData(), { holdings });
+        expect(kit.abilities[1].to).toMatchObject({
+            hrid: '/abilities/pestilent_shot',
+            level: 70,
+            held: true,
+            books: 0,
+        });
+        expect(kit.learns.some((l) => l.hrid === '/abilities/pestilent_shot')).toBe(false);
+        // (39000 - 9500) / 250 = 118
+        expect(kit.learns.find((l) => l.hrid === '/abilities/steady_shot')).toMatchObject({ level: 40, books: 118 });
+    });
+
+    test('equivalent: books in the bag are read first; three of them take three off', () => {
+        const dto = slasher();
+        const kit = spear(dto, new Holdings({ dto, isSelf: true, items: [books(3)], abilities: [], details }));
+        // A book is counted as a book, never as a piece to wear
+        expect(new Holdings({ dto, isSelf: true, items: [books(3)], details }).levels('/items/puncture')).toEqual([]);
+        expect(kit.learns).toEqual([
+            { hrid: '/abilities/puncture', fromLevel: 0, fromXp: null, heldBooks: 3, level: 60, books: 116 },
+        ]);
+        // Someone else's bag is not known
+        const other = spear(dto, new Holdings({ dto, isSelf: false, items: [books(3)], abilities: [], details }));
+        expect(other.learns[0].books).toBe(119);
+    });
+
+    test('equivalent: a replaced ability with no level takes the average of the others, and says so', () => {
+        const dto = slasher();
+        dto.abilities[1] = { ...dto.abilities[1], level: 0 };
+        const kit = spear(dto, new Holdings({ dto, isSelf: true, items: [], abilities: [] }));
+        // Fierce Aura 50, Maim 40, Precision 30
+        expect(kit.dto.abilities[1].level).toBe(40);
+        expect(kit.notes.some((n) => n.includes('Puncture') && n.includes('average'))).toBe(true);
+    });
+
+    test('an unpriced book marks the cost "at least" and is named; a priced one costs books × the buy price', () => {
+        const dto = slasher();
+        const data = gameData();
+        priceWeapons();
+        const kit = spear(dto, new Holdings({ dto, isSelf: true, items: [], abilities: [] }));
+        const unpriced = priceSwitch(kit, { gameData: data, isSelf: true, taxRate: 0.04 });
+        expect(unpriced.unpricedBuys).toContain('Puncture book');
+        expect(unpriced.partial).toBe('atLeast');
+        expect(unpriced.learn).toBe(0);
+        prices.buy['/items/puncture|0'] = 300;
+        expect(priceSwitch(kit, { gameData: data, isSelf: true, taxRate: 0.04 }).learn).toBe(119 * 300);
+    });
+
+    test('no XP table in the game data: the books are not guessed, the cost is partial and named', () => {
+        const dto = slasher();
+        priceWeapons();
+        const data = { ...gameData(), levelExperienceTable: undefined };
+        const kit = buildSwitchedKit(dto, '/items/furious_spear', data, {
+            holdings: new Holdings({ dto, isSelf: true, items: [], abilities: [] }),
+        });
+        expect(kit.learns[0]).toMatchObject({ level: 60, books: null });
+        prices.buy['/items/puncture|0'] = 300;
+        expect(priceSwitch(kit, { gameData: data, isSelf: true, taxRate: 0 }).unpricedBuys).toEqual(['Puncture book']);
+    });
+
+    test('held, else +0: not held is Lv1 for one book, none to buy when the bag has one', () => {
+        const dto = slasher();
+        const kit = spear(dto, new Holdings({ dto, isSelf: true, items: [], abilities: [] }), 'held');
+        expect(kit.learns).toMatchObject([{ hrid: '/abilities/puncture', fromLevel: 0, level: 1, books: 1 }]);
+        const bagged = spear(
+            dto,
+            new Holdings({ dto, isSelf: true, items: [books(1)], abilities: [], details }),
+            'held'
+        );
+        expect(bagged.abilities[0].to).toMatchObject({ level: 1, held: false, heldLevel: 0, books: 0 });
+    });
+
+    test('same total cost: what the gear leaves is split evenly, each ability raised as far as its share buys', async () => {
+        const dto = slasher();
+        const data = gameData();
+        prices.sell['/items/taurus_slasher|10'] = 10e6;
+        prices.sell['/items/maelstrom_plate_body|8'] = 2e6;
+        prices.sell['/items/expert_melee_charm|0'] = 1e5;
+        prices.buy['/items/cursed_bow|0'] = 5e6;
+        prices.buy['/items/kraken_tunic|0'] = 1e6;
+        prices.buy['/items/expert_ranged_charm|0'] = 5e4;
+        prices.buy['/items/critical_aura|0'] = 10000;
+        prices.buy['/items/pestilent_shot|0'] = 20000;
+        // Steady Shot's book is unpriced: it stays at the level held
+        const out = await buildKitForMatch(dto, ['/items/cursed_bow'], data, {
+            match: 'budget',
+            makeHoldings: () => new Holdings({ dto, isSelf: true, items: [], abilities: learned }),
+            pricing: { gameData: data, isSelf: true, taxRate: 0.04 },
+            maxLevel: 0,
+        });
+        // Budget 11,616,000 less 6,050,000 of gear: 5,566,000 over three abilities, 1,855,333 each. Critical Aura
+        // from Lv 20: 185 books (Lv 94) fit, 188 (Lv 95) do not. Pestilent Shot from Lv 35: 92 books (Lv 81).
+        expect(out.budget.abilities).toEqual([
+            { hrid: '/abilities/critical_aura', level: 94, held: true, books: 185 },
+            { hrid: '/abilities/pestilent_shot', level: 81, held: true, books: 92 },
+            { hrid: '/abilities/steady_shot', level: 10, held: true, books: 0 },
+        ]);
+        expect(out.kit.dto.abilities.slice(0, 3).map((a) => a.level)).toEqual([94, 81, 10]);
+        expect(out.cost.learn).toBe(185 * 10000 + 92 * 20000);
+        expect(out.cost.buy + out.cost.learn).toBeLessThanOrEqual(out.budget.value);
     });
 });
 

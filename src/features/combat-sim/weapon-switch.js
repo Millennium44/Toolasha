@@ -22,6 +22,10 @@
  * new pieces are matched is the Match mode ({@link MATCH_MODES}): the worn tier and enhancement ("Equivalent tier",
  * the default), the old kit's resale value ("Same total cost"), or the player's own copies with anything bought at
  * +0 ("Held, else +0").
+ *
+ * New abilities follow Match too: at the level of the ability replaced (or the one held, if higher) for Equivalent
+ * tier; as high as an even share of what the budget leaves after the gear buys for Same total cost; the level held,
+ * else Lv1, for Held. Books are counted from the game's XP table and each book's XP (`abilityBookDetail`).
  */
 
 import {
@@ -43,7 +47,6 @@ import { randomSeed } from './engine/rng.js';
 import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
 import { floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { explainAbilityCost } from '../../utils/ability-cost-calculator.js';
 import { maxEnhancementLevel } from '../../utils/game-maximums.js';
 
 export const MAIN_HAND = '/equipment_types/main_hand';
@@ -274,12 +277,15 @@ export class Holdings {
      * @param {boolean} options.isSelf - Whether it is the live character's
      * @param {Array<Object>|null} [options.items] - `characterItems` (the live character only)
      * @param {Array<Object>|null} [options.abilities] - `characterAbilities` (the live character only)
-     * @param {Object} [options.details] - `itemDetailMap`: an inventory row is kept only when it is equipment
+     * @param {Object} [options.details] - `itemDetailMap`: an inventory row is kept only when it is equipment, or
+     *   counted as ability books when it is a book
      */
     constructor({ dto, isSelf, items = null, abilities = null, details = null }) {
         this.known = Boolean(isSelf && Array.isArray(items));
         /** @type {Map<string, Map<number, number>>} hrid → enhancement level → copies held */
         this._copies = new Map();
+        /** @type {Map<string, number>} book hrid → books in the bag (the live character only) */
+        this._books = new Map();
         const add = (hrid, level, count = 1) => {
             if (!hrid || !(count > 0)) return;
             if (!this._copies.has(hrid)) this._copies.set(hrid, new Map());
@@ -291,9 +297,14 @@ export class Holdings {
             for (const row of items) {
                 if (!row?.itemHrid) continue;
                 if (row.itemLocationHrid === MARKETPLACE_LOCATION) continue;
-                if (details && !details[row.itemHrid]?.equipmentDetail) continue;
                 const count = row.count == null ? 1 : Math.floor(Number(row.count) || 0);
-                if (count > 0) add(row.itemHrid, row.enhancementLevel, count);
+                if (!(count > 0)) continue;
+                if (details?.[row.itemHrid]?.abilityBookDetail) {
+                    this._books.set(row.itemHrid, (this._books.get(row.itemHrid) || 0) + count);
+                    continue;
+                }
+                if (details && !details[row.itemHrid]?.equipmentDetail) continue;
+                add(row.itemHrid, row.enhancementLevel, count);
             }
         }
         // What the build wears is the player's to keep or move, whether or not the inventory read says so (a
@@ -306,10 +317,15 @@ export class Holdings {
 
         /** @type {Map<string, number>} ability hrid → level held */
         this._abilities = new Map();
+        /** @type {Map<string, number>} ability hrid → experience held (the live character's learned list only) */
+        this._abilityXp = new Map();
         if (isSelf && Array.isArray(abilities)) {
             for (const entry of abilities) {
                 const level = Math.floor(Number(entry?.level) || 0);
-                if (entry?.abilityHrid && level > 0) this._abilities.set(entry.abilityHrid, level);
+                if (!entry?.abilityHrid || level <= 0) continue;
+                this._abilities.set(entry.abilityHrid, level);
+                const xp = Number(entry.experience);
+                if (Number.isFinite(xp) && xp >= 0) this._abilityXp.set(entry.abilityHrid, xp);
             }
         }
         for (const ability of dto?.abilities || []) {
@@ -342,6 +358,8 @@ export class Holdings {
         Object.assign(copy, this);
         copy._copies = new Map([...this._copies].map(([hrid, byLevel]) => [hrid, new Map(byLevel)]));
         copy._abilities = new Map(this._abilities);
+        copy._abilityXp = new Map(this._abilityXp);
+        copy._books = new Map(this._books);
         return copy;
     }
 
@@ -365,6 +383,22 @@ export class Holdings {
      */
     abilityLevel(hrid) {
         return this._abilities.get(hrid) || 0;
+    }
+
+    /**
+     * @param {string} hrid - Ability hrid
+     * @returns {number|null} Experience held toward the next level; null when not known (the level's floor applies)
+     */
+    abilityXp(hrid) {
+        return this._abilityXp.has(hrid) ? this._abilityXp.get(hrid) : null;
+    }
+
+    /**
+     * @param {string} hrid - Book item hrid
+     * @returns {number} Books of it in the bag
+     */
+    books(hrid) {
+        return this._books.get(hrid) || 0;
     }
 
     /** @returns {string[]} Abilities held */
@@ -399,14 +433,53 @@ export function defaultSellPrice(hrid, level) {
 }
 
 /**
- * The cost of one ability book to learn an ability at Lv1; null when the book is unpriced.
- * @param {string} hrid
- * @param {boolean} isSelf - A held book of the live character's is read, not bought
- * @returns {number|null}
+ * @param {string} abilityHrid
+ * @returns {string} The ability's book (`/abilities/x` is read from `/items/x`)
  */
-function defaultLearnCost(hrid, isSelf) {
-    const read = explainAbilityCost(hrid, 1, isSelf ? {} : { heldBooks: 0 });
-    return Number.isFinite(read?.total) ? read.total : null;
+export function abilityBookHrid(abilityHrid) {
+    return String(abilityHrid || '').replace('/abilities/', '/items/');
+}
+
+/**
+ * How many books take an ability from what is held to a level, read from game data: the level XP table
+ * (`levelExperienceTable`) and the book's XP per read (`abilityBookDetail.experienceGain`). An ability not held
+ * (`fromLevel` 0) spends one book to learn it first. Books already in the bag are read, not bought.
+ *
+ * @param {string} abilityHrid
+ * @param {Object} gameData
+ * @param {Object} options
+ * @param {number} options.fromLevel - Level held, 0 when not held
+ * @param {number|null} [options.fromXp] - Experience held; null reads the level's floor from the table
+ * @param {number} options.toLevel
+ * @param {number} [options.heldBooks=0] - Books of this ability in the bag
+ * @returns {number|null} Books to buy; null when game data does not say (no XP table or book XP)
+ */
+export function abilityBooks(abilityHrid, gameData, { fromLevel, fromXp = null, toLevel, heldBooks = 0 }) {
+    if (toLevel <= fromLevel) return 0;
+    let books = fromLevel > 0 ? 0 : 1;
+    if (toLevel > 1) {
+        const table = gameData?.levelExperienceTable;
+        const perBook = Number(
+            gameData?.itemDetailMap?.[abilityBookHrid(abilityHrid)]?.abilityBookDetail?.experienceGain
+        );
+        const target = Number(table?.[toLevel]);
+        const start = fromLevel > 0 ? (fromXp ?? Number(table?.[fromLevel])) : Number(table?.[1] ?? 0);
+        if (!(perBook > 0) || !Number.isFinite(target) || !Number.isFinite(start)) return null;
+        books += Math.max(0, Math.ceil((target - start) / perBook));
+    }
+    return Math.max(0, books - Math.max(0, Math.floor(Number(heldBooks) || 0)));
+}
+
+/**
+ * The highest level the game's XP table goes to.
+ * @param {Object} gameData
+ * @returns {number}
+ */
+function maxAbilityLevel(gameData) {
+    const table = gameData?.levelExperienceTable;
+    if (!table) return Infinity;
+    const size = Array.isArray(table) ? table.length : Object.keys(table).length;
+    return size > 1 ? size - 1 : Infinity;
 }
 
 /**
@@ -787,6 +860,7 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
     const abilities = [];
     const learns = [];
     const dropped = [];
+    const topLevel = maxAbilityLevel(gameData);
     bar.forEach((ability, index) => {
         if (!ability?.hrid || compatible(ability.hrid)) return;
         const special = index === 0;
@@ -814,11 +888,39 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
         }
         onBar.add(pick);
         const held = Boolean(heldPick);
-        const level = held ? holdings.abilityLevel(pick) : 1;
-        if (!held) learns.push({ hrid: pick, level: 1 });
+        const heldLevel = holdings.abilityLevel(pick);
+        // Held, else +0 and the budget's starting point: the level held, else Lv1 for one book. Equivalent tier: the
+        // level of the ability replaced (a slot with none, the average of the kit's others), or the held one if higher
+        let level = held ? heldLevel : 1;
+        if (match === 'equivalent') {
+            let ref = Math.floor(Number(from.level) || 0);
+            if (ref <= 0) {
+                const others = (dto.abilities || [])
+                    .filter((a, i) => i !== index && a?.hrid && a.level > 0)
+                    .map((a) => a.level);
+                ref = others.length ? Math.round(others.reduce((sum, l) => sum + l, 0) / others.length) : 1;
+                notes.push(
+                    `${abilityDetails[pick]?.name || pick} replaces an ability with no level: simulated at ` +
+                        `Lv${ref}, the average of the kit's other abilities.`
+                );
+            }
+            level = Math.min(topLevel, Math.max(ref, heldLevel, 1));
+        }
+        const fromXp = holdings.abilityXp(pick);
+        const heldBooks = holdings.books(abilityBookHrid(pick));
+        const books =
+            level > heldLevel
+                ? abilityBooks(pick, gameData, { fromLevel: heldLevel, fromXp, toLevel: level, heldBooks })
+                : 0;
+        if (level > heldLevel) learns.push({ hrid: pick, fromLevel: heldLevel, fromXp, heldBooks, level, books });
         const keep = Array.isArray(ability.triggers) && genericTriggers(ability.triggers);
         bar[index] = { hrid: pick, level, triggers: keep ? ability.triggers : null };
-        abilities.push({ slot: index, from, to: { hrid: pick, level, held }, triggers: keep ? 'kept' : 'default' });
+        abilities.push({
+            slot: index,
+            from,
+            to: { hrid: pick, level, held, heldLevel, fromXp, heldBooks, books },
+            triggers: keep ? 'kept' : 'default',
+        });
     });
     out.abilities = bar;
 
@@ -886,22 +988,24 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
  * @param {Object} kit - From {@link buildSwitchedKit}
  * @param {Object} options
  * @param {Object} options.gameData
- * @param {boolean} options.isSelf
  * @param {number} options.taxRate - The seller's tax rate (0 for Iron Cow)
  * @param {Function} [options.buyPrice] - (hrid, level) → number|null
  * @param {Function} [options.sellPrice] - (hrid, level) → number|null, before tax
- * @param {Function} [options.learnCost] - (hrid) → number|null
+ * @param {Function} [options.learnCost] - (learn) → number|null, a `kit.learns` entry's books at the buy price
  * @returns {{buy: number, learn: number, sell: number, net: number, unpricedBuys: string[], unpricedSells: string[],
  *   kept: string[], partial: 'none'|'atLeast'|'atMost'|'both'}}
  */
 export function priceSwitch(kit, options) {
     const {
         gameData,
-        isSelf,
         taxRate,
         buyPrice = defaultBuyPrice,
         sellPrice = defaultSellPrice,
-        learnCost = (hrid) => defaultLearnCost(hrid, isSelf),
+        learnCost = (learn) => {
+            if (learn.books === 0) return 0;
+            const price = learn.books == null ? null : buyPrice(abilityBookHrid(learn.hrid), 0);
+            return price == null ? null : learn.books * price;
+        },
     } = options;
     const details = gameData?.itemDetailMap || {};
     const name = (hrid, level) => `${details[hrid]?.name || hrid.split('/').pop()}${level ? ` +${level}` : ''}`;
@@ -917,7 +1021,7 @@ export function priceSwitch(kit, options) {
         else buy += price;
     }
     for (const ability of kit.learns || []) {
-        const cost = learnCost(ability.hrid);
+        const cost = learnCost(ability);
         if (cost == null) unpricedBuys.push(`${gameData?.abilityDetailMap?.[ability.hrid]?.name || ability.hrid} book`);
         else learn += cost;
     }
@@ -1008,6 +1112,8 @@ export function weaponsForStyle(dto, gameData, styleKey, options) {
  * tried at every enhancement level from the top down, the gear matched at the same level, and the first kit whose
  * buys and books come within {@link BUDGET_TOLERANCE} of that value is taken. A level whose buys are not all priced is
  * skipped, since it cannot be shown to fit. When nothing fits, the cheapest kit at +0 is taken and marked over budget.
+ * The kit's new abilities start at the level held (else Lv1, one book); what the budget leaves after that is spent on
+ * their levels, an even share each (`raiseAbilitiesWithin`), and listed in `budget.abilities`.
  *
  * @param {Object} dto
  * @param {string[]} weapons - Weapon hrids to try, in order (one for Compare, as picked)
@@ -1019,7 +1125,7 @@ export function weaponsForStyle(dto, gameData, styleKey, options) {
  * @param {number} [options.maxLevel] - Highest enhancement the budget search tries
  * @param {number} [options.yieldEvery] - Kits built between yields to the page
  * @returns {Promise<{kit: Object, cost: Object, budget?: {value: number, partial: boolean, unpriced: string[],
- *   overBudget: boolean, level: number}}>}
+ *   overBudget: boolean, level: number, abilities: Array<Object>}}>}
  */
 export async function buildKitForMatch(dto, weapons, gameData, options) {
     const { match, makeHoldings, pricing, yieldEvery = BUILDS_PER_YIELD } = options;
@@ -1054,7 +1160,11 @@ export async function buildKitForMatch(dto, weapons, gameData, options) {
             if (!kit.ok) break;
             const cost = priceSwitch(kit, pricing);
             if (cost.unpricedBuys.length) continue;
-            if (cost.buy + cost.learn <= ceiling) return { kit, cost, budget: { ...budget, level } };
+            if (cost.buy + cost.learn > ceiling) continue;
+            // What the gear and first books leave of the budget goes to the new abilities' levels
+            const raised = raiseAbilitiesWithin(kit, gameData, budget.value - cost.buy - cost.learn, buyPrice);
+            const raisedCost = raised === kit ? cost : priceSwitch(raised, pricing);
+            return { kit: raised, cost: raisedCost, budget: { ...budget, level, abilities: abilityLevels(raised) } };
         }
     }
     // Nothing fits: the cheapest kit at +0
@@ -1066,7 +1176,65 @@ export async function buildKitForMatch(dto, weapons, gameData, options) {
         const spend = cost.unpricedBuys.length ? Infinity : cost.buy + cost.learn;
         if (!best || spend < best.spend) best = { kit, cost, spend };
     }
-    return { kit: best.kit, cost: best.cost, budget: { ...budget, overBudget: true, level: 0 } };
+    return {
+        kit: best.kit,
+        cost: best.cost,
+        budget: { ...budget, overBudget: true, level: 0, abilities: abilityLevels(best.kit) },
+    };
+}
+
+/** @returns {Array<{hrid: string, level: number, held: boolean, books: number|null}>} The new abilities' levels */
+function abilityLevels(kit) {
+    return (kit.abilities || [])
+        .filter((swap) => swap.to)
+        .map((swap) => ({ hrid: swap.to.hrid, level: swap.to.level, held: swap.to.held, books: swap.to.books }));
+}
+
+/**
+ * "Same total cost", abilities: what the budget leaves after the gear and the first books is split evenly across the
+ * new abilities, and each is raised to the highest level whose further books fit its share at the buy price. What one
+ * share cannot use is not passed to another, and an ability whose book is unpriced stays where it is.
+ *
+ * @param {Object} kit - From {@link buildSwitchedKit}, built for `budget`
+ * @param {Object} gameData
+ * @param {number} remaining - Budget left
+ * @param {Function} buyPrice - (hrid, level) → number|null
+ * @returns {Object} A new kit, or the same one when nothing is raised
+ */
+function raiseAbilitiesWithin(kit, gameData, remaining, buyPrice) {
+    const swaps = (kit.abilities || []).filter((swap) => swap.to);
+    const top = maxAbilityLevel(gameData);
+    if (!swaps.length || !(remaining > 0) || !Number.isFinite(top)) return kit;
+    const share = remaining / swaps.length;
+    let out = null;
+    for (const swap of swaps) {
+        const { hrid, level, heldLevel, fromXp, heldBooks, books } = swap.to;
+        const price = buyPrice(abilityBookHrid(hrid), 0);
+        if (price == null || books == null) continue;
+        let best = level;
+        let bestBooks = books;
+        for (let next = level + 1; next <= top; next++) {
+            const need = abilityBooks(hrid, gameData, { fromLevel: heldLevel, fromXp, toLevel: next, heldBooks });
+            if (need == null || (need - books) * price > share) break;
+            best = next;
+            bestBooks = need;
+        }
+        if (best === level) continue;
+        out ??= {
+            ...kit,
+            dto: { ...kit.dto, abilities: [...kit.dto.abilities] },
+            abilities: [...kit.abilities],
+            learns: [...kit.learns],
+        };
+        const at = out.abilities.indexOf(swap);
+        out.abilities[at] = { ...swap, to: { ...swap.to, level: best, books: bestBooks } };
+        out.dto.abilities[swap.slot] = { ...out.dto.abilities[swap.slot], level: best };
+        const learn = { hrid, fromLevel: heldLevel, fromXp, heldBooks, level: best, books: bestBooks };
+        const known = out.learns.findIndex((entry) => entry.hrid === hrid);
+        if (known >= 0) out.learns[known] = learn;
+        else out.learns.push(learn);
+    }
+    return out || kit;
 }
 
 /**

@@ -42,6 +42,14 @@ const buff = (type, skill) => ({
     ],
 });
 
+/** An ability book: `/item_categories/ability_book` with `abilityBookDetail` */
+const book = (name, slug, experienceGain) => ({
+    name,
+    categoryHrid: '/item_categories/ability_book',
+    isTradable: true,
+    abilityBookDetail: { abilityHrid: `/abilities/${slug}`, levelRequirements: [], experienceGain },
+});
+
 export function gameData() {
     return {
         itemDetailMap: {
@@ -112,6 +120,12 @@ export function gameData() {
                 2
             ),
             '/items/wisdom_coffee': drink('wisdom_coffee', '/buff_uniques/wisdom_coffee', '/buff_types/wisdom', 1),
+            // Ability books, the game's shape; XP per read differs per book so a hard-coded figure shows up
+            '/items/critical_aura': book('Critical Aura', 'critical_aura', 400),
+            '/items/puncture': book('Puncture', 'puncture', 500),
+            '/items/pestilent_shot': book('Pestilent Shot', 'pestilent_shot', 500),
+            '/items/steady_shot': book('Steady Shot', 'steady_shot', 250),
+            '/items/fireball': book('Fireball', 'fireball', 500),
         },
         abilityDetailMap: {
             '/abilities/fierce_aura': {
@@ -133,6 +147,8 @@ export function gameData() {
             '/abilities/fireball': { name: 'Fireball', ...damage('magic', '/damage_types/fire') },
         },
         enhancementLevelTotalBonusMultiplierTable: Array.from({ length: 21 }, (_, level) => level * 2),
+        // Experience at the start of each level, 0 through 200 (the game's is steeper; the shape is the same)
+        levelExperienceTable: Array.from({ length: 201 }, (_, level) => (level <= 1 ? 0 : 1000 * (level - 1))),
     };
 }
 

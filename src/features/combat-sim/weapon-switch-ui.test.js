@@ -48,7 +48,7 @@ vi.mock('./weapon-switch.js', async (importOriginal) => {
     };
 });
 
-import { WeaponSwitchPanel } from './weapon-switch-ui.js';
+import { WeaponSwitchPanel, abilityLevelNote, budgetLine } from './weapon-switch-ui.js';
 import { gameData, slasher, inventory, learned, TWO } from './__fixtures__/weapon-switch-fixture.js';
 
 const metric = (dps) => ({ dps, xpPerHour: dps * 10, profitPerHour: dps * 100, deathsPerHour: 0.1 });
@@ -133,7 +133,12 @@ describe('Switch weapon panel', () => {
         const table = mount.querySelector('[data-switch-compare]');
         expect(table.textContent).toContain('Current kit');
         expect(table.textContent).toContain('Cursed Bow +10 (bought)');
-        expect(table.textContent).toContain('Critical Aura 20');
+        // Each new ability at the replaced one's level, with the books it takes; a kept one without a note
+        expect(table.textContent).toContain('Critical Aura Lv 50 (+75 books)');
+        expect(table.textContent).toContain('Steady Shot Lv 40 (+120 books)');
+        expect(table.textContent).toContain('Precision Lv 30');
+        expect(table.textContent).not.toContain('Precision Lv 30 (');
+        expect(text()).toContain('Critical Aura is held at Lv 20: simulated at Lv 50, 75 books in the cost.');
         expect(table.textContent).toContain('Maelstrom Plate Body +8 → Kraken Tunic +8');
         expect(table.textContent).toContain('— (none to drop)');
         expect(table.textContent).toContain('DPS');
@@ -306,6 +311,34 @@ describe('figures resting on something unpriced, and what a result is keyed by',
         buffs = { comExp: 1 };
         panel.render();
         expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+    });
+});
+
+describe('ability level labels', () => {
+    test('held as it is, books bought on top, books from the bag, or books the game data does not give', () => {
+        expect(abilityLevelNote({ level: 35, heldLevel: 35, books: 0 })).toBe('held');
+        expect(abilityLevelNote({ level: 60, heldLevel: 35, books: 50 })).toBe('+50 books');
+        expect(abilityLevelNote({ level: 1, heldLevel: 0, books: 1 })).toBe('+1 book');
+        expect(abilityLevelNote({ level: 1, heldLevel: 0, books: 0 })).toBe('books in the bag');
+        expect(abilityLevelNote({ level: 60, heldLevel: 0, books: null })).toBe('books unknown');
+    });
+
+    test('the budget line lists the levels the budget bought', () => {
+        const line = budgetLine(
+            {
+                value: 11.616e6,
+                partial: false,
+                overBudget: false,
+                level: 0,
+                abilities: [
+                    { hrid: '/abilities/critical_aura', level: 94, held: true, heldLevel: 20, books: 185 },
+                    { hrid: '/abilities/steady_shot', level: 10, held: true, heldLevel: 10, books: 0 },
+                ],
+            },
+            gameData()
+        );
+        expect(line).toContain('pieces matched at +0.');
+        expect(line).toContain('Critical Aura Lv 94 (+185 books), Steady Shot Lv 10 (held)');
     });
 });
 
