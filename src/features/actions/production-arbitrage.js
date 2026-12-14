@@ -50,6 +50,7 @@ import { testerShopEnabled } from '../../utils/tester-shop.js';
 import { HOURS_PER_DAY } from '../../utils/profit-constants.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { isPatientTickOn } from '../../utils/patient-tick.js';
+import { getIronCowValuationMode, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 /** The five production skills, in the order the board's filter lists them */
 export const PRODUCTION_SKILLS = [
@@ -116,6 +117,10 @@ export function stateFingerprint(priceStamp = marketAPI.lastFetchTimestamp || 0)
         // The patient tick moves every profit-context price a row is built from
         isPatientTickOn('buy') ? 'tick-buy' : '',
         isPatientTickOn('sell') ? 'tick-sell' : '',
+        // An Iron Cow character pays no sale tax, and its valuation setting reprices every input and output
+        // (vendor or coinify) without moving the price feed or its version
+        isIronCowCharacter() ? 'ironcow' : 'standard',
+        getIronCowValuationMode(),
     ].join(',');
 
     // Talismans ride on getEquipment()'s Map, not on its entries; the buff state version moves when they do

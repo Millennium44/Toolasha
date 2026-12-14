@@ -21,6 +21,7 @@ const game = vi.hoisted(() => ({
     personalBuffs: {},
     achievementBuffs: {},
     guildBuffs: {},
+    gameMode: 'standard',
 }));
 
 const calculator = vi.hoisted(() => ({
@@ -71,6 +72,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => game.equipment,
         getBuffStateVersion: () => game.buffVersion,
         getHouseRooms: () => game.houseRooms,
+        getCurrentCharacterGameMode: () => game.gameMode,
         get personalActionTypeBuffsMap() {
             return game.personalBuffs;
         },
@@ -485,6 +487,27 @@ describe('stateFingerprint', () => {
         settings.directRecipeOnly = true;
         expect(stateFingerprint(5)).not.toBe(before);
         settings.directRecipeOnly = false;
+    });
+
+    test('moves with the Iron Cow valuation, which reprices every row without moving a price feed', () => {
+        game.gameMode = 'ironcow';
+        settings.profitCalc_ironCowValuation = 'market';
+        const market = stateFingerprint(5);
+        settings.profitCalc_ironCowValuation = 'vendor';
+        const vendor = stateFingerprint(5);
+        expect(vendor).not.toBe(market);
+        settings.profitCalc_ironCowValuation = 'best';
+        expect(stateFingerprint(5)).not.toBe(vendor);
+        delete settings.profitCalc_ironCowValuation;
+        game.gameMode = 'standard';
+    });
+
+    test('moves with the game mode, which decides whether the sale is taxed', () => {
+        const standard = stateFingerprint(5);
+        game.gameMode = 'ironcow';
+        expect(stateFingerprint(5)).not.toBe(standard);
+        game.gameMode = 'standard';
+        expect(stateFingerprint(5)).toBe(standard);
     });
 
     test('moves with the volume-cap switch', () => {
