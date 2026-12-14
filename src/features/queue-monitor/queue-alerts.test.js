@@ -137,6 +137,19 @@ describe('queue alerts', () => {
         expect(game.notified).toHaveLength(2);
     });
 
+    test('the same idle spell re-dated by a tab that opened the character is not announced again', async () => {
+        const alt = snapshot('Alt', { seconds: 60, agoMs: 3600_000 });
+        game.snapshots = [alt];
+        await queueAlerts.check();
+        expect(game.notified).toHaveLength(1);
+
+        // Another tab logs into Alt and writes its empty queue dated when it ran out (emptiedAtProjectedEnd)
+        game.snapshots = [{ ...alt, timestamp: alt.timestamp + 60_000, actions: [], totalQueueSeconds: 0 }];
+        await queueAlerts.check();
+
+        expect(game.notified).toHaveLength(1);
+    });
+
     test('the setting off means no check at all', async () => {
         game.settings.notifications_otherCharacterIdle = false;
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];

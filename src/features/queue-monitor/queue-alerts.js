@@ -50,9 +50,9 @@ function isTabHidden() {
 
 class QueueAlerts {
     constructor() {
-        /** characterId → the snapshot timestamp already announced for it */
+        /** characterId → the idle spell (`idleSince`, when the queue ran out) already announced for it */
         this.announced = new Map();
-        /** characterId → the snapshot timestamp a pass is currently claiming (not yet announced) */
+        /** characterId → the idle spell a pass is currently claiming (not yet announced) */
         this.claiming = new Map();
         this.timers = createTimerRegistry();
         this.running = false;
@@ -80,8 +80,8 @@ class QueueAlerts {
      * Compare every other character's snapshot against the clock.
      *
      * Each stopped character is announced by one tab only: the tab that wins the
-     * device-only claim for that character's idle spell (its snapshot timestamp).
-     * A reload finds the claim and stays quiet; a new spell has a new timestamp.
+     * device-only claim for that character's idle spell (when its queue ran out).
+     * A reload finds the claim and stays quiet; a new spell ends at a new time.
      * @returns {Promise<Array<Object>>} The characters this tab announced this pass
      */
     async check() {
@@ -89,10 +89,10 @@ class QueueAlerts {
 
         try {
             const idle = newlyIdleCharacters(queueSnapshot.getOtherCharacterSnapshots(), Date.now(), this.announced);
-            const mine = idle.filter((c) => this.claiming.get(c.characterId) !== c.timestamp);
+            const mine = idle.filter((c) => this.claiming.get(c.characterId) !== c.idleSince);
             // Held while the claim is pending so an overlapping pass cannot claim the same spell twice.
             // `announced` is set only once the claim resolves, so a pass that dies keeps the alert due.
-            for (const character of mine) this.claiming.set(character.characterId, character.timestamp);
+            for (const character of mine) this.claiming.set(character.characterId, character.idleSince);
 
             const results = await Promise.all(mine.map((character) => this._claimAndAnnounce(character)));
             return results.filter(Boolean);
@@ -104,31 +104,31 @@ class QueueAlerts {
 
     /**
      * Claim one idle spell and announce it if this tab won.
-     * @param {{characterId: string, characterName: string, timestamp: number}} character
+     * @param {{characterId: string, characterName: string, idleSince: number}} character
      * @returns {Promise<Object|null>} The character when announced, else null
      */
     async _claimAndAnnounce(character) {
-        const { characterId, timestamp } = character;
+        const { characterId, idleSince } = character;
         try {
             if (isTabHidden()) {
                 await new Promise((resolve) => setTimeout(resolve, HIDDEN_CLAIM_DELAY_MS));
                 // Still due after the wait? A visible tab may have announced it, or the setting or snapshot moved on
-                if (!this._stillDue(characterId, timestamp)) return null;
+                if (!this._stillDue(characterId, idleSince)) return null;
             }
 
-            const { won, key, token } = await claimAlertWithToken('character-idle', characterId, timestamp);
+            const { won, key, token } = await claimAlertWithToken('character-idle', characterId, idleSince);
             if (!won) {
                 // Another tab announced this spell
-                this.announced.set(characterId, timestamp);
+                this.announced.set(characterId, idleSince);
                 return null;
             }
             // Delivery can have been cancelled while the claim was in flight (setting off, character
             // switched). Give the claim back and leave `announced` unset so the alert stays recoverable.
-            if (!this._stillDue(characterId, timestamp)) {
+            if (!this._stillDue(characterId, idleSince)) {
                 await releaseAlert(key, token);
                 return null;
             }
-            this.announced.set(characterId, timestamp);
+            this.announced.set(characterId, idleSince);
 
             notificationService.notify(
                 `character-idle:${characterId}`,
@@ -139,15 +139,15 @@ class QueueAlerts {
             console.error('[QueueAlerts] Failed to claim alert:', error);
             return null;
         } finally {
-            if (this.claiming.get(characterId) === timestamp) this.claiming.delete(characterId);
+            if (this.claiming.get(characterId) === idleSince) this.claiming.delete(characterId);
         }
     }
 
-    /** Is this spell still unannounced, with the setting on and the snapshot unchanged? */
-    _stillDue(characterId, timestamp) {
+    /** Is this spell still unannounced, with the setting on and the same idle spell still due? */
+    _stillDue(characterId, idleSince) {
         if (!config.getSetting('notifications_otherCharacterIdle')) return false;
         const due = newlyIdleCharacters(queueSnapshot.getOtherCharacterSnapshots(), Date.now(), this.announced);
-        return due.some((c) => c.characterId === characterId && c.timestamp === timestamp);
+        return due.some((c) => c.characterId === characterId && c.idleSince === idleSince);
     }
 
     /**

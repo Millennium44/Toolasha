@@ -266,13 +266,20 @@ describe('newlyIdleCharacters', () => {
     });
 
     test('an already-announced character stays quiet', () => {
-        const announced = new Map([['a', done.timestamp]]);
+        const announced = new Map([['a', done.timestamp + 60_000]]);
         expect(newlyIdleCharacters([done, busy], now, announced)).toEqual([]);
     });
 
+    test('an empty reading re-dated to the old projected end is the same idle spell', () => {
+        // Opening the idle character in another tab writes an empty reading dated when the queue ran out
+        const [spell] = newlyIdleCharacters([done], now, new Map());
+        const redated = { ...done, timestamp: done.timestamp + 60_000, actions: [], totalQueueSeconds: 0 };
+        expect(newlyIdleCharacters([redated], now, new Map([['a', spell.idleSince]]))).toEqual([]);
+    });
+
     test('a fresh snapshot for the same character can be announced again', () => {
-        // A newer timestamp means you switched away from it again since
-        const announced = new Map([['a', done.timestamp - 1]]);
+        // A queue that ran out at a different moment is a new idle spell
+        const announced = new Map([['a', done.timestamp + 60_000 - 1]]);
         expect(newlyIdleCharacters([done], now, announced).map((c) => c.characterId)).toEqual(['a']);
     });
 

@@ -307,14 +307,17 @@ export function newDeaths(previous, current) {
 /**
  * Which characters have gone idle since the last look.
  *
- * Edge-triggered against what was already announced, keyed by the snapshot's
- * own timestamp: a character stays "announced" until a *newer* snapshot appears
- * for it, which is exactly when you last switched away from it again.
+ * Edge-triggered against what was already announced, keyed by when the queue
+ * ran out (`idleSince`): the snapshot's timestamp plus its queued time, or the
+ * timestamp itself for an empty reading. Not the bare timestamp: a tab that
+ * opens the idle character writes an empty reading re-dated to the old
+ * projected end (`emptiedAtProjectedEnd` in queue-snapshot.js), which is the
+ * same idle spell and must not be announced a second time.
  *
  * @param {Array<Object>} snapshots - Other characters' snapshots
  * @param {number} now - Epoch ms
- * @param {Map<string, number>} announced - characterId → the snapshot timestamp already announced
- * @returns {Array<{characterId: string, characterName: string, timestamp: number}>} Newly idle
+ * @param {Map<string, number>} announced - characterId → the `idleSince` already announced
+ * @returns {Array<{characterId: string, characterName: string, timestamp: number, idleSince: number}>} Newly idle
  */
 export function newlyIdleCharacters(snapshots, now, announced) {
     const results = [];
@@ -322,12 +325,17 @@ export function newlyIdleCharacters(snapshots, now, announced) {
     for (const snapshot of snapshots || []) {
         if (!snapshot?.characterId) continue;
         if (!isQueueExhausted(snapshot, now)) continue;
-        if (announced?.get(snapshot.characterId) === snapshot.timestamp) continue;
+        const queued = Array.isArray(snapshot.actions) && snapshot.actions.length > 0;
+        const idleSince = queued
+            ? snapshot.timestamp + (Number(snapshot.totalQueueSeconds) || 0) * 1000
+            : snapshot.timestamp;
+        if (announced?.get(snapshot.characterId) === idleSince) continue;
 
         results.push({
             characterId: snapshot.characterId,
             characterName: snapshot.characterName || 'A character',
             timestamp: snapshot.timestamp,
+            idleSince,
         });
     }
     return results;
