@@ -14,7 +14,7 @@
  * those in; everything else — the button, the fold, the persistence — is here.
  */
 
-import { saveCollapsed, wasCollapsed, savedSize } from './panel-geometry.js';
+import { saveCollapsed, wasCollapsed, savedSize, clampPanelToViewport } from './panel-geometry.js';
 
 /** Shown on the button when the panel is open (click to fold it away). */
 const MINIMIZE_GLYPH = '–'; // en dash
@@ -146,6 +146,24 @@ export function attachMinimize({
         panel.dataset.minimized = collapsed ? 'true' : 'false';
         if (persist && panelKey) saveCollapsed(panelKey, collapsed);
         if (onToggle) onToggle(collapsed);
+        if (!collapsed) holdInWindow();
+    }
+
+    /**
+     * Fit the panel that has just unfolded into the window it unfolded in.
+     *
+     * The height it springs back to is the one it was folded at, or the stored one for a panel reopened
+     * already minimized, and neither knows the window since: a panel folded on a tall window and unfolded on a
+     * short one, or one saved on a desktop and reopened minimized on a phone, came back taller than the screen
+     * with its last rows and its resize grip below the edge. Nothing else catches it, because the clamps on
+     * open and on a window resize both measured the folded strip. Display only, like those: nothing is saved.
+     */
+    function holdInWindow() {
+        try {
+            clampPanelToViewport(panel);
+        } catch (error) {
+            console.error('[PanelMinimize] Holding an unfolded panel inside the window failed:', error);
+        }
     }
 
     button.addEventListener('click', (event) => {
