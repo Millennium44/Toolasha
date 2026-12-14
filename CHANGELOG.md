@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Market volume split counts quiet hours fairly
+
+With merged market history, an hour that has volume but no price no longer counts all of its volume as sold in the 1d/3d/5d Bought/Sold rows; it is split evenly like an hour with no spread.
+
 ### Loot log keeps characters apart
 
 The loot log history and pivot panel no longer show the previous character's loot when you switch characters while they load, and a row with no elapsed time shows "—/hr" for XP instead of a rate of 0.
