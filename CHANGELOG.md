@@ -12,7 +12,7 @@ The Account panel and its overlay tile total net worth separately for Standard a
 
 ### Queue end stops at the offline limit
 
-With sync of everything on, a character you switched away from shows "Offline limit" once its queue runs past the offline hour cap, and the idle alert says so.
+With automatic sync of everything on, a character you switched away from shows "Offline limit" once its queue runs past the offline hour cap, and the idle alert says so.
 
 ### Smaller fixes
 
