@@ -185,3 +185,25 @@ describe('belt rename', () => {
         expect(getExclusions()).toEqual([{ type: 'item', value: '/items/large_talisman_belt' }]);
     });
 });
+
+describe('belt rename: removing', () => {
+    test('un-excluding a belt by its new hrid removes the row stored under its old one', async () => {
+        state.charId = 'beltchar-remove';
+        state.stored['networth_exclusions_beltchar-remove'] = [
+            { type: 'item', value: '/items/large_talisman_belt' },
+            { type: 'item', value: '/items/orions_belt' },
+            { type: 'item', value: '/items/dragon_belt' },
+            { type: 'category', value: '/items/orions_belt' },
+        ];
+        await initExclusions();
+        expect(isExcluded('item', '/items/orions_belt')).toBe(true);
+        await removeExclusion('item', '/items/orions_belt');
+        expect(isExcluded('item', '/items/orions_belt')).toBe(false);
+        expect(isExcluded('item', '/items/large_talisman_belt')).toBe(false);
+        // Another belt and another type are left alone
+        expect(getExclusions()).toEqual([
+            { type: 'item', value: '/items/dragon_belt' },
+            { type: 'category', value: '/items/orions_belt' },
+        ]);
+    });
+});
