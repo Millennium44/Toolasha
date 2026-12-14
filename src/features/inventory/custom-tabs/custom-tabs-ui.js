@@ -2935,7 +2935,14 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (!Number.isFinite(count) || count <= 0) continue;
             const level = Number(item.enhancementLevel ?? 0);
             const hrid = level > 0 ? `${item.itemHrid}+${level}` : item.itemHrid;
-            const isLayoutRelevant = showUnorganized || assignedHrids.has(hrid) || assignedHrids.has(item.itemHrid);
+            // A tab may hold a belt under its name from before the 2026-12-13 rename
+            const alias = otherBeltHrid(item.itemHrid);
+            const isLayoutRelevant =
+                showUnorganized ||
+                assignedHrids.has(hrid) ||
+                assignedHrids.has(item.itemHrid) ||
+                (alias !== null &&
+                    (assignedHrids.has(level > 0 ? `${alias}+${level}` : alias) || assignedHrids.has(alias)));
             if (isLayoutRelevant && !tileMap.has(hrid)) {
                 const categoryHrid = itemDetailMap[item.itemHrid]?.categoryHrid;
                 if (categoryHrid) missingCategoryHrids.add(categoryHrid);
@@ -3755,9 +3762,12 @@ ${unpricedTitle(unpriced)}`;
         const result = findTab(this._config, tabId);
         if (!result) return;
         const items = result.tab.items;
+        // A tile names a belt by its current hrid; the tab may hold it under the old one (never rewritten)
+        const stored = (hrid) => resolveStoredHrid(hrid, (key) => items.includes(key));
         // Find indices (skip LINEBREAK_HRID for matching, but preserve them in array)
-        const fromIndex = items.indexOf(draggedHrid);
-        const targetIndex = items.indexOf(targetHrid);
+        const fromIndex = items.indexOf(stored(draggedHrid));
+        const targetIndex = items.indexOf(stored(targetHrid));
+        if (fromIndex === targetIndex) return;
         if (fromIndex === -1 || targetIndex === -1) return;
         // Calculate destination: after removing source, where does target land?
         let toIndex = targetIndex;
@@ -4994,7 +5004,8 @@ ${unpricedTitle(unpriced)}`;
         const renderRows = () => {
             panel.innerHTML = '';
             for (const { tab, depth } of this._flattenTabs(this._config.tabs)) {
-                const alreadyAdded = tab.items.includes(itemHrid);
+                // Held under either belt name; removeItem takes off whichever the tab stores
+                const alreadyAdded = tab.items.includes(resolveStoredHrid(itemHrid, (key) => tab.items.includes(key)));
                 const btn = document.createElement('button');
                 btn.textContent = (alreadyAdded ? '\u2713 ' : '') + '\u00a0'.repeat(depth * 2) + tab.name;
                 styleRow(

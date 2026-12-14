@@ -9,6 +9,7 @@ import { stampAfter } from '../../../utils/deletion-tombstones.js';
 import { createCuratedRecord } from '../../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../../utils/sync-merge-registry.js';
 import { stableStringify } from '../../../utils/stable-stringify.js';
+import { otherBeltHrid, resolveStoredHrid } from '../../../utils/talisman-belt-aliases.js';
 
 const STORAGE_KEY = 'inventoryTabs_config';
 const STORE = 'settings';
@@ -1695,6 +1696,31 @@ export function moveTab(config, tabId, newIndex) {
 }
 
 /**
+ * The name a tab stores an item under: a belt saved before the 2026-12-13 rename is held under its old hrid
+ * while its tile, the item menu and a drag all name it by the new one. The stored name is used as is, never
+ * rewritten, so an older build still reads the tab.
+ * @param {Object} tab
+ * @param {string} itemHrid - Possibly with a `+N` level
+ * @returns {string} The hrid the tab holds for this item, or itemHrid when it holds neither name
+ */
+function storedItemHrid(tab, itemHrid) {
+    return resolveStoredHrid(itemHrid, (hrid) => tab.items.includes(hrid));
+}
+
+/**
+ * Every name a tab holds one item under: both, when an Add to Tab under the new name joined an old-name row.
+ * @param {Object} tab
+ * @param {string} itemHrid - Possibly with a `+N` level
+ * @returns {string[]} The stored names, the asked one first; [itemHrid] when the tab holds neither
+ */
+function storedItemHrids(tab, itemHrid) {
+    const [, base, level = ''] = /^(.*?)(\+\d+)?$/.exec(itemHrid);
+    const other = otherBeltHrid(base);
+    const held = [itemHrid, ...(other ? [other + level] : [])].filter((hrid) => tab.items.includes(hrid));
+    return held.length ? held : [itemHrid];
+}
+
+/**
  * Add an item to a tab (no-op if already present)
  * @param {Object} config
  * @param {string} tabId
@@ -1704,7 +1730,7 @@ export function moveTab(config, tabId, newIndex) {
 export function addItem(config, tabId, itemHrid) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
-    if (result && !result.tab.items.includes(itemHrid)) {
+    if (result && !result.tab.items.includes(storedItemHrid(result.tab, itemHrid))) {
         const now = serverNow();
         result.tab.items.push(itemHrid);
         clearItemTombstone(c, tabId, itemHrid);
@@ -1725,7 +1751,7 @@ export function addItem(config, tabId, itemHrid) {
 export function insertItem(config, tabId, itemHrid, index) {
     const c = clone(config);
     const result = _findNode(c.tabs, tabId);
-    if (result && !result.tab.items.includes(itemHrid)) {
+    if (result && !result.tab.items.includes(storedItemHrid(result.tab, itemHrid))) {
         const clamped = Math.max(0, Math.min(index, result.tab.items.length));
         result.tab.items.splice(clamped, 0, itemHrid);
         clearItemTombstone(c, tabId, itemHrid);
@@ -1751,22 +1777,26 @@ export function moveItem(config, sourceTabId, targetTabId, itemHrid, insertIndex
     const now = serverNow();
     // Remove from source
     const source = _findNode(c.tabs, sourceTabId);
+    // The name the source tab holds it under moves, so a belt dragged by its new name does not leave its old-name
+    // row behind (and the tombstone names the row that was taken out)
+    const taken = source ? storedItemHrids(source.tab, itemHrid) : [itemHrid];
+    const moved = taken[0];
     if (source) {
-        source.tab.items = source.tab.items.filter((h) => h !== itemHrid);
-        tombstoneItem(c, sourceTabId, itemHrid, now);
+        source.tab.items = source.tab.items.filter((h) => !taken.includes(h));
+        for (const hrid of taken) tombstoneItem(c, sourceTabId, hrid, now);
         stampItems(source.tab, now);
         stampTab(c, sourceTabId, now);
     }
-    // Insert into target
+    // Insert into target, unless it already holds the item under either name
     const target = _findNode(c.tabs, targetTabId);
-    if (target && !target.tab.items.includes(itemHrid)) {
+    if (target && !target.tab.items.includes(storedItemHrid(target.tab, moved))) {
         if (insertIndex !== undefined) {
             const clamped = Math.max(0, Math.min(insertIndex, target.tab.items.length));
-            target.tab.items.splice(clamped, 0, itemHrid);
+            target.tab.items.splice(clamped, 0, moved);
         } else {
-            target.tab.items.push(itemHrid);
+            target.tab.items.push(moved);
         }
-        clearItemTombstone(c, targetTabId, itemHrid);
+        clearItemTombstone(c, targetTabId, moved);
         stampItems(target.tab, now);
         stampTab(c, targetTabId, now);
     }
@@ -1827,8 +1857,9 @@ export function removeItem(config, tabId, itemHrid) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         const now = serverNow();
-        result.tab.items = result.tab.items.filter((h) => h !== itemHrid);
-        tombstoneItem(c, tabId, itemHrid, now);
+        const stored = storedItemHrids(result.tab, itemHrid);
+        result.tab.items = result.tab.items.filter((h) => !stored.includes(h));
+        for (const hrid of stored) tombstoneItem(c, tabId, hrid, now);
         stampItems(result.tab, now);
         stampTab(c, tabId, now);
     }
