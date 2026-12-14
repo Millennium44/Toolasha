@@ -12,7 +12,7 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ data: {}, price: null, testerOn: false, shopCost: 0, inventory: [] }));
+const game = vi.hoisted(() => ({ data: {}, price: null, testerOn: false, shopCost: 0, inventory: [], ironCow: null }));
 const calls = vi.hoisted(() => ({ market: [], openShop: 0, filter: [], quantity: [], pending: [] }));
 
 vi.mock('../../core/config.js', () => ({
@@ -31,6 +31,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => game.price } }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({ ironCowBook: () => game.ironCow }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     navigateToMarketplace: (...args) => calls.market.push(args),
@@ -72,6 +73,7 @@ beforeEach(() => {
     game.testerOn = false;
     game.shopCost = 0;
     game.inventory = [];
+    game.ironCow = null;
     calls.market.length = 0;
     calls.filter.length = 0;
     calls.quantity.length = 0;
@@ -302,5 +304,34 @@ describe('the Tester shop as the buy side', () => {
         await settle();
 
         expect(clicked).toEqual([]);
+    });
+});
+
+describe('an Iron Cow valuing items at Vendor or Best', () => {
+    test('a book is costed at its Iron Cow value, not the order book it cannot trade on', async () => {
+        game.price = { ask: 100, bid: 90 };
+        game.ironCow = { ask: 7, bid: 7, source: 'vendor' };
+        const el = panel();
+        await abilityBookCalculator.injectCalculator(el, { level: 9, xp: table[9] }, 500, '/items/poke');
+
+        expect(el.textContent).toContain('Cost: 14 (Iron Cow vendor value)');
+        expect(el.textContent).not.toContain('200');
+    });
+
+    test('a cheaper Tester shop price still floors it', async () => {
+        game.ironCow = { ask: 70, bid: 70, source: 'coinify' };
+        game.testerOn = true;
+        game.shopCost = 20;
+        const el = panel();
+        await abilityBookCalculator.injectCalculator(el, { level: 9, xp: table[9] }, 500, '/items/poke');
+
+        expect(el.textContent).toContain('Cost: 40 (Tester shop)');
+    });
+
+    test('no Iron Cow value (a market character, or the Market valuation) keeps the order book', async () => {
+        const el = panel();
+        await abilityBookCalculator.injectCalculator(el, { level: 9, xp: table[9] }, 500, '/items/poke');
+
+        expect(el.textContent).toContain('Cost: 200 / 180 (ask / bid)');
     });
 });
