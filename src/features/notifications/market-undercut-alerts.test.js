@@ -15,6 +15,7 @@ import marketAPI from '../../api/marketplace.js';
 import marketHistoryAPI from '../market/mooket/market-history-api.js';
 
 const NOW = new Date('2026-01-01T12:00:00Z').getTime();
+const FILLED = '/market_listing_status/filled';
 
 const game = vi.hoisted(() => ({
     settings: {},
@@ -253,6 +254,77 @@ describe('market undercut alerts', () => {
             check();
             expect(game.notified).toHaveLength(1);
             expect(game.notified[0].message).toContain('ask now 80');
+        });
+
+        test('a figure from before your cheaper listing filled is that listing, not a rival', () => {
+            game.listings = [listing({ id: 1, price: 100 }), listing({ id: 2, price: 95 })];
+            // Read while your 95 was still the best ask
+            setPrice('/items/cheese', 0, 95, 50, 5 * 60 * 1000);
+            check();
+            expect(game.notified).toHaveLength(0);
+
+            // The 95 fills and leaves the board; the market figure has not moved since
+            vi.setSystemTime(NOW + 60 * 1000);
+            game.listings = [listing({ id: 1, price: 100 }), listing({ id: 2, price: 95, status: FILLED })];
+            check();
+            expect(game.notified).toHaveLength(0);
+
+            // A figure read after it left is evidence again
+            vi.setSystemTime(NOW + 3 * 60 * 1000);
+            setPrice('/items/cheese', 0, 95, 50, -2 * 60 * 1000);
+            check();
+            expect(game.notified.map((n) => n.key)).toEqual(['market-undercut-1:1']);
+        });
+
+        test('cancelling and relisting higher is not undercut by your own old listing', async () => {
+            game.settings.market_pooledHistory = true;
+            game.listings = [listing({ id: 1, price: 100 })];
+            game.mooketRows['/items/cheese:0'] = [{ a: 100, b: 50, time: (NOW - 4 * 60 * 1000) / 1000 }];
+            await marketUndercutAlerts.refreshMooketObservations();
+            check();
+
+            vi.setSystemTime(NOW + 60 * 1000);
+            game.listings = [listing({ id: 2, price: 110 })];
+            check();
+            expect(game.notified).toHaveLength(0);
+        });
+
+        test('a listing repriced in place is not undercut by its own old price', () => {
+            game.listings = [listing({ id: 1, price: 95 })];
+            setPrice('/items/cheese', 0, 95, 50, 5 * 60 * 1000);
+            check();
+            vi.setSystemTime(NOW + 60 * 1000);
+            game.listings = [listing({ id: 1, price: 110 })];
+            check();
+            expect(game.notified).toHaveLength(0);
+        });
+
+        test('a buy order is not outbid by your own departed higher order', () => {
+            game.listings = [
+                listing({ id: 5, isSell: false, price: 50 }),
+                listing({ id: 6, isSell: false, price: 60 }),
+            ];
+            setPrice('/items/cheese', 0, 70, 60, 5 * 60 * 1000);
+            check();
+            vi.setSystemTime(NOW + 60 * 1000);
+            game.listings = [listing({ id: 5, isSell: false, price: 50 })];
+            check();
+            expect(game.notified).toHaveLength(0);
+        });
+
+        test('a departed listing at another price does not hide a real rival', () => {
+            game.listings = [listing({ id: 1, price: 100 }), listing({ id: 2, price: 99 })];
+            setPrice('/items/cheese', 0, 90, 50, 5 * 60 * 1000);
+            check();
+            game.notified = [];
+            vi.setSystemTime(NOW + 60 * 1000);
+            game.listings = [listing({ id: 1, price: 100 })];
+            check();
+            expect(game.notified.map((n) => n.key)).toEqual([]);
+            // id 1 was already told about the 90 before id 2 left; a fresh listing is told again
+            game.listings = [listing({ id: 3, price: 100 })];
+            check();
+            expect(game.notified.map((n) => n.key)).toEqual(['market-undercut-3:1']);
         });
 
         test('a buy order below the band read back at the band bottom is not outbid', () => {
