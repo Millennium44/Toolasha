@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
     wornBelt: undefined,
     renamedBelts: false,
     handlers: {},
+    /** The worn talisman records the gear resolves to */
+    worn: [],
 }));
 
 function gameData() {
@@ -63,7 +65,7 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
 }));
 vi.mock('../../utils/action-context.js', () => ({
-    resolveActionTalismans: () => [],
+    resolveActionTalismans: () => mocks.worn,
     describeActionContextSource: (type) => ({
         key: `skill:${type}:Milking ★`,
         label: 'Milking ★ (the loadout this skill equips)',
@@ -100,6 +102,7 @@ const run = () => section._onRun();
 beforeEach(() => {
     mocks.wornBelt = undefined;
     mocks.handlers = {};
+    mocks.worn = [];
     mocks.test = true;
     mocks.skill = 'Milking';
     mocks.selected = null;
@@ -324,12 +327,26 @@ describe('the section ranks on the gear the Optimizer shows', () => {
         expect(q('stale').style.display).toBe('none');
     });
 
-    test('detaching lets go of the item listener', () => {
+    test('a worn talisman rerolled or slotted, arriving as a talisman update alone: the ranking goes stale', async () => {
+        gear = null;
+        hostWith();
+        mocks.worn = [{ slotIndex: 1, modifiers: [{ hrid: '/talisman_modifiers/milking_speed', grade: 2 }] }];
+        await run();
+        expect(q('stale').style.display).toBe('none');
+
+        mocks.worn = [{ slotIndex: 1, modifiers: [{ hrid: '/talisman_modifiers/milking_speed', grade: 5 }] }];
+        for (const handler of mocks.handlers.talismans_updated || []) handler({});
+        expect(q('stale').style.display).toBe('block');
+    });
+
+    test('detaching lets go of the item and talisman listeners', () => {
         gear = null;
         hostWith();
         expect(mocks.handlers.items_updated?.length).toBe(1);
+        expect(mocks.handlers.talismans_updated?.length).toBe(1);
         section.detach();
         expect(mocks.handlers.items_updated?.length).toBe(0);
+        expect(mocks.handlers.talismans_updated?.length).toBe(0);
     });
 
     test('the loadout is dropped: stale against the skill loadout', async () => {

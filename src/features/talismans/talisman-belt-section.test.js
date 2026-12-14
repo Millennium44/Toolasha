@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     gatheringCalculator: null,
     evaluations: 0,
     onEvaluate: null,
+    handlers: {},
 }));
 
 function gameData() {
@@ -49,8 +50,17 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => gameData(),
         getCurrentCharacterId: () => mocks.characterId,
         getCharacterTalismans: () => [],
+        on: (event, handler) => {
+            (mocks.handlers[event] ||= []).push(handler);
+        },
+        off: (event, handler) => {
+            mocks.handlers[event] = (mocks.handlers[event] || []).filter((h) => h !== handler);
+        },
     },
 }));
+const fire = (event) => {
+    for (const handler of mocks.handlers[event] || []) handler({});
+};
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPriceInfo: (hrid, options) => {
@@ -113,6 +123,7 @@ const rowsText = () => [...q('belt-results').querySelectorAll('tbody tr, tr')].m
 const belts = () => section._onBelts();
 
 beforeEach(() => {
+    mocks.handlers = {};
     mocks.test = true;
     mocks.characterId = 'c1';
     mocks.skill = 'Milking';
@@ -298,6 +309,25 @@ describe('the belt advisor in the Optimizer', () => {
         expect(q('belt-stale').textContent).toContain('gear');
         await belts();
         expect(q('belt-stale').style.display).toBe('none');
+    });
+
+    test('a belt check with no ranking goes stale from the item update a belt swap arrives in', async () => {
+        await belts();
+        expect(section._result).toBe(null);
+        expect(q('belt-stale').style.display).toBe('none');
+        mocks.belt = { hrid: '/items/medium_talisman_belt', level: 6 };
+        fire('items_updated');
+        expect(q('belt-stale').style.display).toBe('block');
+        expect(q('belt-stale').textContent).toContain('gear');
+    });
+
+    test('a talisman change arriving alone marks the belt check out of date', async () => {
+        await belts();
+        expect(q('belt-stale').style.display).toBe('none');
+        mocks.talismans = [{ slotIndex: 1, modifiers: [MILKING(6)] }];
+        fire('talismans_updated');
+        expect(q('belt-stale').style.display).toBe('block');
+        expect(q('belt-stale').textContent).toContain('gear');
     });
 
     test('a changed Rank by marks the result out of date', async () => {

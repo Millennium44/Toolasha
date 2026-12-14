@@ -124,11 +124,15 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
             this._refreshStale();
         });
         // Worn gear moves mid-run without the gear key moving (the key names the run's loadout), so a ranking
-        // taken on other gear is marked stale from the item updates the swap arrives in
+        // taken on other gear is marked stale from the item updates the swap arrives in. The belt and core checks
+        // are stamped with the same gear (their inputs carry the fingerprint and the worn lines), and a belt check
+        // can be on screen with no ranking. A talisman's lines or slot change in talismans_updated, which need not
+        // come with an item update
         this._itemsHandler = () => {
-            if (this._result?.gearFingerprint) this._refreshStale();
+            if (this._result?.gearFingerprint || this._belt?.inputs || this._core?.inputs) this._refreshStale();
         };
         dataManager.on?.('items_updated', this._itemsHandler);
+        dataManager.on?.('talismans_updated', this._itemsHandler);
         this.refreshActions();
     }
 
@@ -165,7 +169,10 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
     }
 
     detach() {
-        if (this._itemsHandler) dataManager.off?.('items_updated', this._itemsHandler);
+        if (this._itemsHandler) {
+            dataManager.off?.('items_updated', this._itemsHandler);
+            dataManager.off?.('talismans_updated', this._itemsHandler);
+        }
         this._itemsHandler = null;
         super.detach();
     }
