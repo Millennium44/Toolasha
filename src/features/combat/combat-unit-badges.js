@@ -467,7 +467,8 @@ class CombatUnitBadges {
         try {
             if (typeof document === 'undefined') return;
             const { players, source } = badgeSource();
-            if (!(reuseAreas && this.areas?.every((area) => area.isConnected))) {
+            // An empty search is never reused: a players area mounting unreported would then never be found
+            if (!(reuseAreas && this.areas?.length > 0 && this.areas.every((area) => area.isConnected))) {
                 this.areas = [...document.querySelectorAll(PLAYERS_AREA)];
             }
             const area = playersAreaFor(source, this.areas);

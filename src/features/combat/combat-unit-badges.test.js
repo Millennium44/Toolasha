@@ -440,6 +440,20 @@ describe('drawing, and coming back after a rebuild', () => {
         }
     });
 
+    test('a tick after a search that found no players area searches again', () => {
+        vi.useFakeTimers();
+        try {
+            opts.run = { players: [{ name: 'Alice', damage: 10, dps: 1 }] };
+            feature.initialize();
+            // The area mounts with no observer event reporting it
+            const area = panel(card('Alice'));
+            vi.advanceTimersByTime(1000);
+            expect(badgeOf(area.children[0])).not.toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('a draw that changed nothing does not rewrite the badge', () => {
         const area = panel(card('Alice'));
         opts.run = { players: [{ name: 'Alice', damage: 10, dps: 1 }] };
