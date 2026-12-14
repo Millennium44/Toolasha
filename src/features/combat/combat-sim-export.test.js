@@ -1032,16 +1032,33 @@ describe("a teammate's kit: the newer of the last fight and their shared profile
         });
     });
 
-    test('on a simulator page the bridged battle has no receipt time, so it keeps its kit', async () => {
-        // Its stamp is when it was last written, and opening a simulator rewrites the newest battle
-        const { constructPartyPlayer, getBattleData } = await import('./combat-sim-export.js');
+    /** A simulator page's GM store: this character's battle slot, its stamp as the game tab wrote it */
+    function simulatorPage(stamp) {
         const entries = {
             toolasha_init_character_data: JSON.stringify({ character: { id: 'me', name: 'me' } }),
             toolasha_init_character_data_meta: metaFor('me'),
             'toolasha_new_battle:me': JSON.stringify(battle()),
-            'toolasha_new_battle:me_meta': metaFor('me', { writtenAt: Date.now() - 60_000 }),
+            'toolasha_new_battle:me_meta': JSON.stringify(stamp),
         };
         globalThis.GM_getValue = vi.fn((key, fallback) => (key in entries ? entries[key] : fallback));
+    }
+
+    test('on a simulator page a profile shared after the battle was received wins', async () => {
+        const { constructPartyPlayer, getBattleData } = await import('./combat-sim-export.js');
+        const receivedAt = Date.now() - 3_600_000;
+        // Rewritten just now when the simulator opened: the write time must not make the old fight new
+        simulatorPage({ characterId: 'me', characterName: 'me', writtenAt: Date.now(), battleReceivedAt: receivedAt });
+        expect(kit(constructPartyPlayer(profile(receivedAt + 60_000), clientObj, getBattleData())).food[0]).toBe(
+            '/items/gummy'
+        );
+        expect(kit(constructPartyPlayer(profile(receivedAt - 60_000), clientObj, getBattleData())).food[0]).toBe(
+            '/items/donut'
+        );
+    });
+
+    test('a stamp from an older build (no receipt time) keeps the battle first, whatever its write time', async () => {
+        const { constructPartyPlayer, getBattleData } = await import('./combat-sim-export.js');
+        simulatorPage({ characterId: 'me', characterName: 'me', writtenAt: Date.now() - 3_600_000 });
         expect(kit(constructPartyPlayer(profile(Date.now()), clientObj, getBattleData())).food[0]).toBe('/items/donut');
     });
 });

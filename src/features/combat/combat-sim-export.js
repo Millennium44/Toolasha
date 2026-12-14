@@ -214,7 +214,7 @@ export function getBattleData() {
                     own &&
                     checkBridgeStamp(slot, 'Battle data', { enforceOwner: true, expectedCharacterId: simCharacterId })
                 ) {
-                    return JSON.parse(own);
+                    return withBridgeReceipt(JSON.parse(own), slot);
                 }
             }
             const raw = gmGetValue(BATTLE_BRIDGE_KEY, null);
@@ -225,7 +225,7 @@ export function getBattleData() {
                     expectedCharacterId: simCharacterId,
                 })
             ) {
-                return JSON.parse(raw);
+                return withBridgeReceipt(JSON.parse(raw), BATTLE_BRIDGE_KEY);
             }
         } catch {
             /* ignore */
@@ -234,19 +234,42 @@ export function getBattleData() {
     return null;
 }
 
+/** When the game tab received each bridged battle {@link getBattleData} handed out (ms), from its stamp */
+const bridgedBattleReceipts = new WeakMap();
+
 /**
- * When a battle from {@link getBattleData} reached this script (ms), or null when that is unknown.
+ * Note when a bridged battle was received, from its stamp's `battleReceivedAt`, and hand the battle back.
  *
- * Only the game tab's own battle is timed (on receipt). A bridged one (a simulator page) is not: its
- * stamp's `writtenAt` is when it was last written, and opening a simulator rewrites the newest battle,
- * so an hours-old fight would read as just received.
+ * Never from `writtenAt`: opening a simulator rewrites the newest battle, so its write time would make an
+ * old fight look new. A stamp without the field (written by an older build) leaves the time unknown.
+ * @param {Object} battle - Parsed battle payload
+ * @param {string} key - The GM slot it came from; the stamp is `${key}_meta`
+ * @returns {Object} The battle
+ */
+function withBridgeReceipt(battle, key) {
+    try {
+        const meta = JSON.parse(gmGetValue(`${key}_meta`, null) || 'null');
+        if (battle && typeof battle === 'object' && Number.isFinite(meta?.battleReceivedAt)) {
+            bridgedBattleReceipts.set(battle, meta.battleReceivedAt);
+        }
+    } catch {
+        /* no time: the battle keeps its kit, as before */
+    }
+    return battle;
+}
+
+/**
+ * When a battle from {@link getBattleData} reached the game tab (ms), or null when that is unknown.
  * @param {Object|null} battleObj - Battle data
  * @returns {number|null}
  */
 function battleReceivedAt(battleObj) {
-    if (!battleObj || typeof battleObj !== 'object' || battleObj !== dataManager.battleData) return null;
-    const at = dataManager.battleDataReceivedAt;
-    return Number.isFinite(at) ? at : null;
+    if (!battleObj || typeof battleObj !== 'object') return null;
+    if (battleObj === dataManager.battleData) {
+        const at = dataManager.battleDataReceivedAt;
+        return Number.isFinite(at) ? at : null;
+    }
+    return bridgedBattleReceipts.get(battleObj) ?? null;
 }
 
 /**

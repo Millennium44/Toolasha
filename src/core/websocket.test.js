@@ -907,6 +907,34 @@ describe('saveCombatSimData GM-storage bridge stamping', () => {
         expect(webSocketHook.pendingBattleBridge).toBeNull();
     });
 
+    test('a battle stamp carries when the battle arrived, unchanged by a simulator-open rewrite', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1_000_000);
+        /** The newest stamp written to a key */
+        const lastMeta = (key) => {
+            const calls = globalThis.GM_setValue.mock.calls.filter(([k]) => k === key);
+            expect(calls.length).toBeGreaterThan(0);
+            return JSON.parse(calls.at(-1)[1]);
+        };
+        loginAs('char-1', 'One');
+        const fight = msg('new_battle', { battleId: 4, players: [] });
+        webSocketHook.processMessage(fight);
+        vi.advanceTimersByTime(0);
+        expect(lastMeta(`${battleSlot('char-1')}_meta`)).toMatchObject({ battleReceivedAt: 1_000_000 });
+
+        // An hour later a simulator opens: the battle is written again, with a new write time only
+        vi.setSystemTime(1_000_000 + 3_600_000);
+        webSocketHook.saveCombatSimSnapshot({ character: { id: 'char-1' } }, { characterId: 'char-1' });
+        expect(lastMeta('toolasha_new_battle_meta')).toMatchObject({
+            characterId: 'char-1',
+            writtenAt: 1_000_000 + 3_600_000,
+            battleReceivedAt: 1_000_000,
+        });
+        expect(lastMeta(`${battleSlot('char-1')}_meta`)).toMatchObject({ battleReceivedAt: 1_000_000 });
+        // Other bridged stamps gain no field
+        expect(lastMeta('toolasha_init_character_data_meta')).not.toHaveProperty('battleReceivedAt');
+    });
+
     test("opening a simulator rewrites this tab's newest battle after another tab replaced it", () => {
         vi.useFakeTimers();
         loginAs('char-1', 'One');

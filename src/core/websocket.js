@@ -1167,7 +1167,10 @@ class WebSocketHook {
      */
     writeBattleSlot(key, pending) {
         gmSetValue(key, pending.message);
-        return this.writeBridgeMeta(`${key}_meta`, pending.owner);
+        // When this tab received the battle, not when it was written: a simulator opening rewrites the newest
+        // battle, and its write time would make an old fight look new beside a teammate's shared profile
+        const extra = Number.isFinite(pending.receivedAt) ? { battleReceivedAt: pending.receivedAt } : null;
+        return this.writeBridgeMeta(`${key}_meta`, pending.owner, extra);
     }
 
     /**
@@ -1213,7 +1216,8 @@ class WebSocketHook {
      * @returns {void}
      */
     queueBattleBridgeWrite(message, owner) {
-        this.pendingBattleBridge = { message, owner };
+        // Set once, here, as the message arrives; every later write of this battle carries it unchanged
+        this.pendingBattleBridge = { message, owner, receivedAt: Date.now() };
         this.latestBattleBridge = this.pendingBattleBridge;
         if (this.battleBridgeTimer !== null) return;
         const wait = Math.max(0, this.lastBattleBridgeWriteAt + BATTLE_BRIDGE_MIN_INTERVAL_MS - Date.now());
@@ -1319,9 +1323,10 @@ class WebSocketHook {
      * synchronously at write time.
      * @param {string} metaKey - Namespaced meta key to write, e.g. 'toolasha_init_character_data_meta'
      * @param {{characterId?: string|number|null, characterName?: string|null}|null} [owner]
+     * @param {Object|null} [extra] - Further fields for this stamp (a battle's `battleReceivedAt`)
      * @returns {boolean} True if the meta key was written
      */
-    writeBridgeMeta(metaKey, owner = null) {
+    writeBridgeMeta(metaKey, owner = null, extra = null) {
         if (typeof GM_setValue === 'undefined') return false;
         try {
             gmSetValue(
@@ -1330,6 +1335,7 @@ class WebSocketHook {
                     characterId: owner?.characterId || this.bridgeCharacterId || null,
                     characterName: owner?.characterName || this.bridgeCharacterName || null,
                     writtenAt: Date.now(),
+                    ...(extra || {}),
                 })
             );
             return true;
