@@ -302,6 +302,17 @@ function nextTierThreshold(n) {
 }
 
 /**
+ * Whether the game data knows the Constellation Temple (the test server has it, live may not).
+ * An unloaded item table counts as "yes", so the checkbox is never hidden on a guess.
+ * @returns {boolean}
+ */
+function hasConstellationTemple() {
+    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+    if (!itemDetailMap) return true;
+    return '/items/constellation_chest' in itemDetailMap;
+}
+
+/**
  * Check whether an item belongs to a given dungeon (also checks _refined suffix).
  * @param {string} dungeon
  * @param {string} itemId
@@ -344,7 +355,7 @@ function buildFlags(includeFilters = true, includeFavorites = true) {
             { dungeon: 'd2', checked: true },
             { dungeon: 'd3', checked: true },
             { dungeon: 'd4', checked: true },
-            { dungeon: 'd5', checked: true },
+            { dungeon: 'd5', checked: true, showIf: hasConstellationTemple },
             {
                 label: 'Skilling Outfits',
                 className: 'skilling-outfit',
