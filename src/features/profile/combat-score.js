@@ -175,6 +175,12 @@ class CombatScore {
         const generation = this._renderGeneration;
         const requestSeq = ++this._profileRequestSeq;
 
+        // The game can share a second profile into the modal already open. The previous profile's
+        // panels (its name, its score, export buttons bound to it) would otherwise stay beside the
+        // new profile until its score lands, which takes seconds for enhanced gear, and for good
+        // when no panel is drawn for it at all
+        this.removeProfilePanels();
+
         // Extract character ID from profile data
         const characterId =
             profileData.profile.sharableCharacter?.id ||
@@ -204,6 +210,23 @@ class CombatScore {
 
         if (modalContainer) {
             await this.handleProfileOpen(profileData, modalContainer, generation, requestSeq);
+        }
+    }
+
+    /**
+     * Take down the score panel and the abilities panel of the profile last drawn.
+     */
+    removeProfilePanels() {
+        if (this.currentPanel) {
+            this.currentPanel._simFormatDropdownCleanup?.();
+            this.currentPanel._detachResize?.();
+            this.currentPanel.remove();
+            this.currentPanel = null;
+        }
+        if (this.currentAbilitiesPanel) {
+            this.currentAbilitiesPanel._detachResize?.();
+            this.currentAbilitiesPanel.remove();
+            this.currentAbilitiesPanel = null;
         }
     }
 

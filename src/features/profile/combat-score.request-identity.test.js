@@ -152,6 +152,46 @@ describe('combat score request identity', () => {
         expect(bobPanel.textContent).not.toContain('Alice');
     });
 
+    test("a second profile shared into the open modal takes the first one's panels down at once", async () => {
+        scoreGate.pending.length = 0;
+        settings.abilitiesTriggers = true;
+        combatScore.initialize();
+        const modal = mountProfilePanel();
+        // The game's own ability icon, which the abilities panel takes its sprite sheet from
+        modal.innerHTML += '<svg><use href="/static/abilities_sprite.svg#poke"></use></svg>';
+        const handler = wsHandlers.get('profile_shared');
+        const withAbilities = (name, id) => ({
+            profile: {
+                sharableCharacter: { id, name },
+                equippedAbilities: [{ abilityHrid: '/abilities/poke', level: 3 }],
+            },
+        });
+
+        const alice = handler(withAbilities('Alice', 1));
+        await flush();
+        await flush();
+        scoreGate.pending[0].resolve();
+        await alice;
+        await flush();
+        expect(document.getElementById('mwi-combat-score-panel').textContent).toContain('Alice');
+        expect(document.getElementById('mwi-abilities-triggers-panel').textContent).toContain('Alice');
+
+        // Bob's score is still being worked out: nothing of Alice's may sit beside his profile meanwhile
+        const bob = handler(withAbilities('Bob', 2));
+        await flush();
+        await flush();
+        expect(document.getElementById('mwi-combat-score-panel')).toBeNull();
+        expect(document.getElementById('mwi-abilities-triggers-panel')).toBeNull();
+        expect(document.body.textContent).not.toContain('Alice');
+
+        scoreGate.pending[1].resolve();
+        await bob;
+        await flush();
+        expect(document.getElementById('mwi-combat-score-panel').textContent).toContain('Bob');
+        expect(document.querySelectorAll('#mwi-combat-score-panel')).toHaveLength(1);
+        expect(document.querySelectorAll('#mwi-abilities-triggers-panel')).toHaveLength(1);
+    });
+
     test('ordered completion still draws the latest profile', async () => {
         scoreGate.pending.length = 0;
         combatScore.initialize();
