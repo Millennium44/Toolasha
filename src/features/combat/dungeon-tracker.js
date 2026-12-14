@@ -208,6 +208,22 @@ function isQueued(actions, dungeonHrid) {
 }
 
 /**
+ * What to add to a time read off this device's clock to put it on the server's.
+ *
+ * A party chat stamp is the server's time, and a run's own `startTime` is this device's. Judging one
+ * against the other (how old an anchor is, how long a run has gone, how long it took) is only right
+ * when the two clocks agree. On a device ten minutes fast every completion key count read as too old
+ * to open the next run, and a run with no opening count had a start later than its end, so no party
+ * run after the first was saved; four hours fast, every anchored run read as older than any run and
+ * was dropped on each wave. Zero for a clock within a minute of the server (`serverNow`).
+ *
+ * @returns {number} Milliseconds, negative for a device running ahead
+ */
+function serverClockShift() {
+    return serverNow() - Date.now();
+}
+
+/**
  * Who the in-progress record belongs to.
  * @returns {string|null} Character id, or null before login
  */
@@ -380,15 +396,20 @@ class DungeonTracker {
      * elapsed figure reads can be a day old. A paused run is judged by the
      * caller after it resumes, when the pause has been shifted out.
      *
-     * @param {number} [now] - The time to judge at
+     * Judged on the server's clock: the run's own start is this device's time
+     * and the chat starts are the server's (see `serverClockShift`).
+     *
+     * @param {number} [now] - The time to judge at, on this device's clock
      * @returns {boolean} True when the run cannot be the one being fought
      */
     isRunImplausiblyOld(now = Date.now()) {
         const run = this.currentRun;
         if (!run) return false;
-        const starts = [run.startTime, run.recoveredStartTime, this.firstKeyCountTimestamp].filter(Number.isFinite);
+        const shift = serverClockShift();
+        const ownStart = Number.isFinite(run.startTime) ? run.startTime + shift : null;
+        const starts = [ownStart, run.recoveredStartTime, this.firstKeyCountTimestamp].filter(Number.isFinite);
         if (starts.length === 0) return false;
-        return now - Math.min(...starts) > MAX_PLAUSIBLE_RUN_MS;
+        return now + shift - Math.min(...starts) > MAX_PLAUSIBLE_RUN_MS;
     }
 
     /**
@@ -406,7 +427,8 @@ class DungeonTracker {
      */
     isFreshChatAnchor(timestamp) {
         if (!Number.isFinite(timestamp)) return false;
-        const age = Date.now() - timestamp;
+        // The stamp is the server's, so its age is read on the server's clock
+        const age = serverNow() - timestamp;
         return age >= 0 && age <= RECOVERY_FALLBACK_MAX_MS;
     }
 
@@ -506,10 +528,12 @@ class DungeonTracker {
         // `isRunImplausiblyOld` judges a live run: the reported record's own
         // start was minutes old while its chat anchor was the day before, and
         // the anchor is what the party elapsed figure reads.
-        const activeUntil = Number.isFinite(saved.pausedAt) ? saved.pausedAt : Date.now();
-        const starts = [saved.startTime, saved.recoveredStartTime, saved.firstKeyCountTimestamp].filter(
-            Number.isFinite
-        );
+        // The record's own start and its pause are this device's time and the
+        // chat starts are the server's, so all are put on the server's clock.
+        const shift = serverClockShift();
+        const activeUntil = (Number.isFinite(saved.pausedAt) ? saved.pausedAt : Date.now()) + shift;
+        const ownStart = Number.isFinite(saved.startTime) ? saved.startTime + shift : null;
+        const starts = [ownStart, saved.recoveredStartTime, saved.firstKeyCountTimestamp].filter(Number.isFinite);
         if (starts.length > 0 && activeUntil - Math.min(...starts) > MAX_PLAUSIBLE_RUN_MS) {
             return false;
         }
@@ -1103,7 +1127,8 @@ class DungeonTracker {
         if (this.firstKeyCountTimestamp !== anchor) return false;
 
         const verdict = assessRecoveredStart({
-            impliedElapsedMs: Date.now() - anchor,
+            // The anchor is the server's stamp
+            impliedElapsedMs: serverNow() - anchor,
             currentWave: run.currentWave,
             maxWaves: run.maxWaves,
             runs,
@@ -1569,7 +1594,7 @@ class DungeonTracker {
             if (!Number.isFinite(timestamp)) return;
             if (!Number.isFinite(this.firstKeyCountTimestamp) && this.chatClockOffset() === null) {
                 const start = this.currentRun.startTime;
-                if (Number.isFinite(start) && timestamp < start - SWITCH_CLOCK_SKEW_MS) return;
+                if (Number.isFinite(start) && timestamp < start + serverClockShift() - SWITCH_CLOCK_SKEW_MS) return;
             }
 
             let battleHrid = null;
@@ -1723,8 +1748,10 @@ class DungeonTracker {
             const missedItsOwnStart = this.restoredMidRun || this.currentRun?.wavesCompleted > 0;
 
             if (this.currentRun && this.currentRun.startTime && missedItsOwnStart) {
-                // Use the currentRun.startTime as the first timestamp (best estimate)
-                this.firstKeyCountTimestamp = this.currentRun.startTime;
+                // Use the currentRun.startTime as the first timestamp (best estimate),
+                // moved onto the server's clock: the completion it is measured to is
+                // the server's stamp, and the pair is banked as a server-timed run
+                this.firstKeyCountTimestamp = this.currentRun.startTime + serverClockShift();
                 this.lastKeyCountTimestamp = timestamp; // Current message is completion
 
                 // Update key counts
@@ -2138,7 +2165,8 @@ class DungeonTracker {
         // scanExistingChatMessages will see firstKeyCountTimestamp already set and skip the scan.
         const carried = this.pendingNextRunFirstKeyCount;
         this.pendingNextRunFirstKeyCount = null;
-        if (carried !== null && Date.now() - carried <= NEXT_RUN_ANCHOR_MAX_MS) {
+        // The carried anchor is the server's stamp, so its age is read on the server's clock
+        if (carried !== null && serverNow() - carried <= NEXT_RUN_ANCHOR_MAX_MS) {
             this.firstKeyCountTimestamp = carried;
             this.lastKeyCountTimestamp = carried;
         } else {
@@ -2303,7 +2331,17 @@ class DungeonTracker {
         // Save state after wave completion
         this.saveInProgressRun();
 
-        const allWavesCompleted = this.isFinalWaveCleared();
+        let allWavesCompleted = this.isFinalWaveCleared();
+
+        // A solo run's last wave that paid no chest was lost, not cleared: the
+        // fatal wave sends this update too. Left counted, the run was banked as
+        // a clear here, or by the next run's wave 1.
+        // The same holds when the update also ends the action: it then takes the early-exit path below.
+        if (allWavesCompleted && this.isSoloRun() && this.runRewardWithheld(data)) {
+            this.currentRun.wavesCompleted = this.currentRun.maxWaves - 1;
+            allWavesCompleted = false;
+            this.saveInProgressRun();
+        }
 
         // Check if dungeon is complete
         if (action.isDone) {
@@ -2369,6 +2407,30 @@ class DungeonTracker {
         const actionDetail = dataManager.getActionDetails?.(run.dungeonHrid);
         const runItems = new Set(dungeonChestItems(actionDetail, run.tier ?? 0));
         return items.some((item) => runItems.has(item?.itemHrid));
+    }
+
+    /**
+     * Whether an `action_completed` shows that the run's completion chest was not paid.
+     *
+     * Only an update that lists what changed, for a dungeon whose chest is known, can say so: a clear
+     * always lists its chest (see `runRewardArrived`). An update with no item list, or a reward table
+     * that is not loaded, proves nothing and is read as before.
+     *
+     * @param {Object} data - `action_completed` message data
+     * @returns {boolean} True when items changed and the tracked dungeon's completion chest was not among them
+     */
+    runRewardWithheld(data) {
+        const items = data?.endCharacterItems;
+        const run = this.currentRun;
+        if (!Array.isArray(items) || items.length === 0 || !run?.dungeonHrid) return false;
+        const actionDetail = dataManager.getActionDetails?.(run.dungeonHrid);
+        // The dungeon's own table must name the chest: `dungeonChestItems` answers with every known
+        // dungeon's chests when it is not loaded, a list a new dungeon's chest is not on
+        const table = actionDetail?.combatZoneInfo?.dungeonInfo?.rewardDropTable;
+        if (!Array.isArray(table) || table.length === 0) return false;
+        const runItems = new Set(dungeonChestItems(actionDetail, run.tier ?? 0));
+        if (!table.some((drop) => runItems.has(drop?.itemHrid))) return false;
+        return !items.some((item) => runItems.has(item?.itemHrid));
     }
 
     /**
@@ -2867,7 +2929,9 @@ class DungeonTracker {
         // Both ends on one clock: a server-stamped end pairs with the server-stamped start, and a wall-clock
         // end (a solo death, a paused run given up) with the local start, whatever the client clock is off by
         const serverStart = endFromServer === true && Number.isFinite(firstTimestamp) ? firstTimestamp : null;
-        const start = serverStart ?? run.startTime;
+        // A server-stamped end with no server start is still timed on one clock: the local start is moved
+        // onto the server's (see `serverClockShift`)
+        const start = serverStart ?? (endFromServer === true ? run.startTime + serverClockShift() : run.startTime);
         if (!Number.isFinite(start)) return false;
         const validated = serverStart !== null && endFromServer === true;
         // A wall clock across a sleep is no measure of anything
@@ -2893,7 +2957,9 @@ class DungeonTracker {
         return dungeonTrackerStorage.saveTeamRun(dungeonTrackerStorage.getTeamKey(team), {
             // A locally timed start is moved onto the server-corrected clock the Clear History epoch uses (the
             // duration above stays on the one clock it was measured on); a server-stamped start is already there
-            timestamp: new Date(serverStart ?? start + (serverNow() - Date.now())).toISOString(),
+            timestamp: new Date(
+                serverStart ?? (endFromServer === true ? start : start + serverClockShift())
+            ).toISOString(),
             duration,
             dungeonName: dungeonInfo ? dungeonInfo.name : 'Unknown',
             dungeonHrid: run.dungeonHrid,
@@ -2995,7 +3061,8 @@ class DungeonTracker {
         const chatStart = solo ? null : (this.currentRun.recoveredStartTime ?? this.firstKeyCountTimestamp ?? null);
         const runStartTime =
             joinedMidRun && !startRecovered ? this.currentRun.startTime : (chatStart ?? this.currentRun.startTime);
-        const totalElapsed = now - runStartTime;
+        // A chat start is the server's stamp, so the time since it is read on the server's clock
+        const totalElapsed = (runStartTime === this.currentRun.startTime ? now : serverNow()) - runStartTime;
         const currentWaveElapsed = this.waveStartTime ? now - this.waveStartTime.getTime() : 0;
 
         // Calculate average wave time so far

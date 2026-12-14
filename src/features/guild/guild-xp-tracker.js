@@ -831,11 +831,17 @@ class GuildXPTracker {
      * Append the login snapshot's guild and member XP to the in-memory histories.
      * Touches no metadata; persisting is the caller's.
      * @param {Object} data - `init_character_data`
+     * @param {number} [at] - When the XP in `data` was read (epoch ms), for a caller whose `data` is the live
+     *   character data and not a login payload; defaults to the payload's own `currentTimestamp`
+     * @param {number|null} [membersAt] - With `at`: when the member XP in `data` was read (the roster's own
+     *   time). Members' XP moves only with a roster message, so it is as old as the roster, not as `at`.
+     *   Not finite: the members are left unseeded. A member already sampled at or after it is skipped
      */
-    _pushLoginSample(data) {
+    _pushLoginSample(data, at, membersAt) {
         const guild = data?.guild;
         if (!guild?.name) return;
-        const t = data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
+        const stated = data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
+        const t = Number.isFinite(at) ? at : stated;
 
         // Record guild XP snapshot
         if (!this.guildXPHistory[guild.name]) {
@@ -844,11 +850,17 @@ class GuildXPTracker {
         pushXP(this.guildXPHistory[guild.name], { t, xp: guild.experience });
 
         // Record member XP snapshots
+        const seeded = Number.isFinite(at);
+        if (seeded && !Number.isFinite(membersAt)) return;
+        const memberT = seeded ? membersAt : t;
         for (const [charId, guildChar] of Object.entries(data.guildCharacterMap || {})) {
-            if (!this.memberXPHistory[charId]) {
+            const held = this.memberXPHistory[charId];
+            // A seed never goes behind (or on top of) a sample the series already ends with
+            if (seeded && held?.length && memberT <= held[held.length - 1].t) continue;
+            if (!held) {
                 this.memberXPHistory[charId] = [];
             }
-            pushXP(this.memberXPHistory[charId], { t, xp: guildChar.guildExperience });
+            pushXP(this.memberXPHistory[charId], { t: memberT, xp: guildChar.guildExperience });
         }
     }
 
@@ -881,7 +893,12 @@ class GuildXPTracker {
             // from the current character data, for this guild only, so the display has a sample
             const current = dataManager.characterData;
             if (current?.guild?.name === name) {
-                this._pushLoginSample(current);
+                // Stamped now, not at the payload's login time: the data manager keeps the guild and member XP in
+                // this object current, so it is today's XP, and dated at login it lands behind the session's own
+                // samples (and on top of the login sample, whose time it shares)
+                // The members' XP is as old as the roster that carried it: dated now, the next roster message
+                // would spread hours of XP over the minutes since the switch
+                this._pushLoginSample(current, Date.now(), this.getMemberListAt());
                 this._persist(`guildXP_${name}`, this.guildXPHistory);
                 if (id) this._persist(`memberXP_${id}`, this.memberXPHistory);
             }
@@ -908,7 +925,14 @@ class GuildXPTracker {
         const guild = data.guild;
         // The schedule belongs to the guild this login names; no guild, or no stated offset, holds none
         setScheduleHourOffset(guild ? (guild.trialScheduleHourOffset ?? data.guildTrialScheduleHourOffset) : null);
-        if (!guild) return; // Player not in a guild
+        if (!guild) {
+            // Not in a guild. A login for the same character (a reconnect) tears nothing down first, so a guild
+            // held from before the socket dropped (left or removed while it was down) is let go here
+            if (this.ownGuildName || this.ownGuildID != null || Object.keys(this.memberMeta).length) {
+                this._onGuildLeft();
+            }
+            return;
+        }
 
         const guildName = guild.name;
         const previousGuildName = this.ownGuildName;
@@ -1121,6 +1145,10 @@ class GuildXPTracker {
         this.memberMeta = {};
         this.memberMetaAt = null;
         this.rawSharableMap = {};
+        // The members' series too: with no roster held, the roster view falls back to every series in memory
+        // and drew the guild just left. A new object, so a save already queued still writes the old map; going
+        // back to the same guild folds the stored record under memory on its first save
+        this.memberXPHistory = {};
         setScheduleHourOffset(null);
         this._notifyOwnGuildChange(previous);
         this._notifyMetaChanged();

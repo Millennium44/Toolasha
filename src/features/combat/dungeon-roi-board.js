@@ -302,7 +302,8 @@ export function priceRewards(rewards, pricing) {
         // A zero that is a minimum (every content guessed) is a value of nothing real, not an unpriced reward
         const value = Number.isFinite(unitValue) && unitValue > 0 ? unitValue * count : 0;
         const guess = kind === 'token' && Boolean(pricing.isGuess?.(itemHrid));
-        const minimum = kind !== 'token' && Boolean(pricing.isMinimum?.(itemHrid));
+        // A chest or other reward with no value at all counted as nothing, so what it is summed into is a floor
+        const minimum = kind !== 'token' && (Boolean(pricing.isMinimum?.(itemHrid)) || !Number.isFinite(unitValue));
         if (kind === 'token') {
             out.tokenValuePerRun += value;
             if (guess) out.tokenGuess = true;

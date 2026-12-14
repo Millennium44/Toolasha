@@ -342,6 +342,29 @@ describe.each(['zone', 'solo'])('shared %s simulations follow their actual input
         ).toBe(8);
     });
 
+    test('a combat loadout is worn itself, not a same-named All Skills or skilling loadout listed first', async () => {
+        const store = await import('../combat/loadout-snapshot.js');
+        const allSkills = { id: 3, name: 'Main', actionTypeHrid: '' };
+        const cooking = { id: 5, name: 'Main', actionTypeHrid: '/action_types/cooking' };
+        const combat = { id: 9, name: 'Main', actionTypeHrid: '/action_types/combat' };
+        const combatTwin = { id: 12, name: 'Main', actionTypeHrid: '/action_types/combat' };
+        vi.spyOn(store.default, 'getAllSnapshots').mockReturnValue([allSkills, cooking, combat, combatTwin]);
+        await estimate(mountCard(), { loadout: 'Main' });
+        expect(applyLoadoutSnapshotToDTO).toHaveBeenCalledTimes(1);
+        expect(applyLoadoutSnapshotToDTO.mock.calls[0][1]).toBe(combat);
+    });
+
+    test('a name only non-combat loadouts answer to is not worn: the estimate runs on current gear', async () => {
+        const store = await import('../combat/loadout-snapshot.js');
+        vi.spyOn(store.default, 'getAllSnapshots').mockReturnValue([
+            { id: 3, name: 'Main', actionTypeHrid: '' },
+            { id: 5, name: 'Main', actionTypeHrid: '/action_types/cooking' },
+        ]);
+        await estimate(mountCard(), { loadout: 'Main' });
+        expect(applyLoadoutSnapshotToDTO).not.toHaveBeenCalled();
+        expect(runSimulation).toHaveBeenCalledTimes(1);
+    });
+
     test('three identical cards still share one simulation with freshly built DTO objects', async () => {
         for (let i = 0; i < 3; i++) await estimate(mountCard());
         expect(buildAllPlayerDTOs).toHaveBeenCalledTimes(3);
