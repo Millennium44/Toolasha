@@ -55,6 +55,15 @@ function readActiveCombatScrolls() {
 }
 
 /**
+ * Whether the game data is the post-patch data (the 12-13 Constellation patch added the Temple to it).
+ * @param {Object} clientData - initClientData
+ * @returns {boolean} True when the Constellation Temple action is present
+ */
+export function hasPatchGameData(clientData) {
+    return Boolean(clientData?.actionDetailMap?.['/actions/combat/constellation_temple']);
+}
+
+/**
  * Extract all required game data maps from initClientData for the sim engine.
  * @returns {Object|null} Plain object with all 13 game data maps, or null if data unavailable
  */
@@ -86,9 +95,11 @@ export function buildGameDataPayload() {
         // Talismans exist on the test server only. The engine runs in a worker, where the host is not visible, so
         // it takes the answer from here: a build saved on the test server fights without talismans on the live one.
         talismansEnabled: isTestServer(),
-        // The 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use) is on the test
-        // server only for now; same worker-cannot-see-the-host reason as above.
-        dragonPlanetRules: isTestServer(),
+        // The 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use) rides with the
+        // 12-13 Constellation patch: the test server has it now, and live has it from the moment its game data
+        // carries the Constellation Temple. Same worker-cannot-see-the-host reason as above. Game data is read
+        // once per page load, so nothing cached across a session can straddle the switch.
+        dragonPlanetRules: isTestServer() || hasPatchGameData(clientData),
     };
 }
 
