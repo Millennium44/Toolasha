@@ -390,7 +390,7 @@ export class WeaponSwitchPanel {
     /**
      * @param {Object} options
      * @param {HTMLElement} options.mount - Element the panel is inserted into
-     * @param {HTMLElement} [options.before] - The child it goes in front of (the first child when omitted)
+     * @param {HTMLElement} [options.before] - The child it goes in front of (appended after the last child when omitted)
      * @param {Function} options.getContext - (playerHrid) → the run's context, or `{error}`:
      *   `{gameData, playerDTOs, playerName, isSelf, items, abilities, zoneHrid, difficultyTier, hours, communityBuffs,
      *   ownerId, stillOwner: (id) => boolean}`
@@ -433,10 +433,12 @@ export class WeaponSwitchPanel {
         if (!this._el) {
             this._el = document.createElement('div');
             this._el.setAttribute('data-weapon-switch-panel', '');
-            this._el.style.cssText = `border:1px solid ${GAME_COLORS.border}; border-radius:4px; padding:8px; margin:6px 14px; font-size:12px; color:#e0e0e0;`;
+            // Its own section with a height cap: the equipment above keeps its room and this scrolls
+            this._el.style.cssText = `border:1px solid ${GAME_COLORS.border}; border-radius:4px; padding:6px 8px; margin:6px 14px; font-size:12px; color:#e0e0e0; flex-shrink:0; max-height:45vh; overflow-y:auto;`;
             this._el.addEventListener('click', (event) => this._onClick(event));
             this._el.addEventListener('change', (event) => this._onChange(event));
-            this._mount.insertBefore(this._el, this._before || this._mount.firstChild);
+            if (this._before) this._mount.insertBefore(this._el, this._before);
+            else this._mount.appendChild(this._el);
         }
         if (this._hrid !== playerHrid) {
             this._picked = '';
@@ -516,7 +518,12 @@ export class WeaponSwitchPanel {
                     error?.message || String(error)
                 )}</div>`;
             }
-            html += `<div data-switch-result style="margin-top:6px;">${body}</div>`;
+            // Collapsible, so the controls and the equipment can be had back without losing the result
+            const open = this._resultsOpen !== false;
+            html += `<div style="margin-top:4px;"><button data-switch-results-toggle aria-expanded="${open}" style="${BUTTON}">${
+                open ? 'Hide result ▴' : 'Show result ▾'
+            }</button></div>`;
+            if (open) html += `<div data-switch-result style="margin-top:6px;">${body}</div>`;
         }
         this._el.innerHTML = html;
     }
@@ -596,6 +603,9 @@ export class WeaponSwitchPanel {
         } else if (button.dataset.switchMode) {
             this._mode = button.dataset.switchMode;
             this._status = '';
+            this.render();
+        } else if (button.hasAttribute('data-switch-results-toggle')) {
+            this._resultsOpen = this._resultsOpen === false;
             this.render();
         } else if (button.hasAttribute('data-switch-stop')) {
             this._run?.controller.abort();

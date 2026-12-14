@@ -156,6 +156,25 @@ describe('Switch weapon panel', () => {
         expect(call.kits[1].dto.equipment[TWO].hrid).toBe('/items/cursed_bow');
     });
 
+    test('the panel sits below the equipment with a height cap, and the result folds away', async () => {
+        const equipment = document.createElement('div');
+        mount.appendChild(equipment);
+        panel.open('player1');
+        const el = mount.querySelector('[data-weapon-switch-panel]');
+        expect(mount.lastElementChild).toBe(el);
+        expect(el.style.maxHeight).toBe('45vh');
+        expect(el.style.overflowY).toBe('auto');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-compare]')).not.toBeNull();
+        press('[data-switch-results-toggle]');
+        expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+        expect(mount.querySelector('[data-switch-results-toggle]').textContent).toBe('Show result ▾');
+        press('[data-switch-results-toggle]');
+        expect(mount.querySelector('[data-switch-compare]')).not.toBeNull();
+    });
+
     test('Held, else +0 shows the bought weapon at +0 like the other modes', async () => {
         panel.open('player1');
         mount.querySelector('[data-switch-match]').value = 'held';

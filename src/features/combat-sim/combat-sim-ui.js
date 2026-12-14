@@ -4929,9 +4929,9 @@ class CombatSimUI {
         configureContent.appendChild(zoneChecklist);
         configureContent.appendChild(editorArea);
         this._weaponSwitch?.detach();
+        // Below the equipment, so opening it never pushes the loadout off screen
         this._weaponSwitch = new WeaponSwitchPanel({
             mount: configureContent,
-            before: editorArea,
             getContext: (hrid) => this._weaponSwitchContext(hrid),
         });
 
