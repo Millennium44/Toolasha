@@ -82,7 +82,7 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => gameData(),
+        getInitClientData: () => (mocks.test ? gameData() : { ...gameData(), talismanModifierDetailMap: undefined }),
         getCurrentCharacterId: () => mocks.characterId,
         getSkills: () => [{ skillHrid: '/skills/milking', level: 100 }],
         getCharacterTalismans: () => mocks.owned,
@@ -157,7 +157,8 @@ vi.mock('../../utils/experience-parser.js', () => ({
 vi.mock('../../utils/react-click.js', () => ({
     fiberFor: (el) => (el?.className?.includes?.('TalismansPanel_') ? mocks.panelFiber : null),
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     gatheringProfit: () => mocks.gatheringCalculator,
     productionProfit: () => null,
     marketUndercutAlerts: () => null,

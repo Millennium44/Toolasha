@@ -35,7 +35,7 @@ import { predictedFromSim, compareLab, MIN_LAB_FIGHTS } from './labyrinth-replay
 import { roomXpPerHour } from './labyrinth-formulas.js';
 import { DISCARD_LEGACY } from './labyrinth-outcomes.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
-import { scriptVersion } from '../../utils/script-version.js';
+import { simBuild } from '../../utils/script-version.js';
 import { labyrinthCratesInForce } from '../../utils/labyrinth-session.js';
 import {
     copyReplayInputs,
@@ -1171,7 +1171,7 @@ export const simCacheMethods = {
 
             const now = Date.now();
             const currentFingerprint = this._snapshotContentFingerprint();
-            const version = scriptVersion();
+            const version = simBuild();
             for (const entry of stored.entries) {
                 if (!entry?.key || !entry.result) continue;
 
@@ -1231,7 +1231,7 @@ export const simCacheMethods = {
         this._combatCacheMeta.set(cacheKey, {
             computedAt: Date.now(),
             snapshotFingerprint,
-            scriptVersion: scriptVersion(),
+            scriptVersion: simBuild(),
         });
         // Stamped on the result too, so the render path — which is handed a
         // result and has no key to look a meta record up by — can tell a sim

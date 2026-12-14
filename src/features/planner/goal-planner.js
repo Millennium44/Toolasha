@@ -1081,7 +1081,8 @@ function enhancementShoppingList(run, itemHrid) {
  * @returns {{steps: Array<Object>, warnings: Array<string>, satisfied: boolean}}
  */
 function planEquipmentGoal(goal, context) {
-    const { itemHrid } = goal;
+    // A goal saved under a belt's old hrid is planned under the name the game lists now (the record keeps its own)
+    const itemHrid = ask(context, 'liveItemHrid', [goal.itemHrid], goal.itemHrid) || goal.itemHrid;
     const target = num(goal.enhancementLevel);
     const name = ask(context, 'itemName', [itemHrid], null) || itemHrid.split('/').pop();
     const owned = num(ask(context, 'ownedEnhancementLevel', [itemHrid], -1), -1);

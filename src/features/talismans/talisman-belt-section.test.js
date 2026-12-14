@@ -47,7 +47,7 @@ vi.mock('../../utils/game-server.js', async (importOriginal) => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => gameData(),
+        getInitClientData: () => (mocks.test ? gameData() : { ...gameData(), talismanModifierDetailMap: undefined }),
         getCurrentCharacterId: () => mocks.characterId,
         getCharacterTalismans: () => [],
         on: (event, handler) => {
@@ -103,7 +103,8 @@ vi.mock('../../utils/action-context.js', async () => {
 vi.mock('../../utils/experience-parser.js', () => ({
     calculateExperienceMultiplier: () => ({ totalMultiplier: 1 }),
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     gatheringProfit: () => mocks.gatheringCalculator,
     productionProfit: () => null,
     marketUndercutAlerts: () => null,
@@ -253,7 +254,7 @@ describe('the belt advisor in the Optimizer', () => {
     test('empty: the largest belt at +20 has nothing to compare', async () => {
         mocks.belt = { hrid: '/items/large_talisman_belt', level: 20 };
         section._updateBeltEstimate();
-        expect(q('belt-estimate').textContent).toBe('No larger belt or higher level to check.');
+        expect(q('belt-estimate').textContent).toBe('No larger or stronger belt or higher level to check.');
         await belts();
         expect(results()).toContain('Nothing to compare');
         expect(mocks.evaluations).toBe(1);

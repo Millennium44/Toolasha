@@ -14,7 +14,7 @@ import bundledExpectedValueCalculator from '../market/expected-value-calculator.
 import { DUNGEON_CHEST_ENTRY_KEYS, DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { zonesDroppingItem } from '../../utils/drop-sources.js';
 import { partyLevelGaps } from '../../utils/dungeon-level-gap.js';
-import { chestsPerCompletion } from '../../utils/dungeon-chest-luck.js';
+import { chestsPerCompletion, isRefinementChest } from '../../utils/dungeon-chest-luck.js';
 import { scaledDropRate } from '../../utils/combat-drop-model.js';
 import { combatLevel } from '../../utils/combat-level.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
@@ -34,6 +34,8 @@ import {
 } from '../../utils/talisman-bonuses.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { isTestServer } from '../../utils/game-server.js';
+import { hasPatchGameData } from '../../utils/patch-gate.js';
+import { hasTalismanData } from '../../utils/patch-markers.js';
 import { maxEnhancementLevel, maxHouseRoomLevel, maxLevel } from '../../utils/game-maximums.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits } from '../../utils/talisman-line-sets.js';
 import { clampGrade } from './sim-talisman-edit.js';
@@ -85,10 +87,12 @@ export function buildGameDataPayload() {
         talismanInfo: clientData.talismanInfo,
         // Talismans exist on the test server only. The engine runs in a worker, where the host is not visible, so
         // it takes the answer from here: a build saved on the test server fights without talismans on the live one.
-        talismansEnabled: isTestServer(),
-        // The 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use) is on the test
-        // server only for now; same worker-cannot-see-the-host reason as above.
-        dragonPlanetRules: isTestServer(),
+        talismansEnabled: isTestServer() || hasTalismanData(clientData.talismanModifierDetailMap),
+        // The 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use) rides with the
+        // 12-13 Constellation patch: the test server has it now, and live has it from the moment its game data
+        // carries the Constellation Temple. Same worker-cannot-see-the-host reason as above. Game data is read
+        // once per page load, so nothing cached across a session can straddle the switch.
+        dragonPlanetRules: isTestServer() || hasPatchGameData(clientData),
     };
 }
 
@@ -1337,9 +1341,11 @@ export function applySharedLoadoutToDTO(dto, loadout, clientData) {
 
     dto.equipment = {};
     for (const item of Object.values(loadout.wearableItemMap || {})) {
-        const type = itemDetailMap[item?.itemHrid]?.equipmentDetail?.type;
+        // A capture restored from storage can name a belt under its old hrid: it resolves to the one listed now
+        const hrid = resolveBeltHrid(item?.itemHrid, itemDetailMap);
+        const type = itemDetailMap[hrid]?.equipmentDetail?.type;
         if (!type) continue;
-        dto.equipment[type] = { hrid: item.itemHrid, enhancementLevel: item.enhancementLevel || 0 };
+        dto.equipment[type] = { hrid, enhancementLevel: item.enhancementLevel || 0 };
     }
 
     // The loadout's own talismans when it lists them. A loadout that says nothing about them does not get the
@@ -1460,10 +1466,12 @@ function buildPartyMemberDTO(profile, clientData, battleData) {
     if (profile.profile?.wearableItemMap) {
         for (const key in profile.profile.wearableItemMap) {
             const item = profile.profile.wearableItemMap[key];
-            const itemDetail = itemDetailMap[item.itemHrid];
+            // A stored profile can name a belt under its old hrid: it resolves to the one listed now
+            const hrid = resolveBeltHrid(item.itemHrid, itemDetailMap);
+            const itemDetail = itemDetailMap[hrid];
             if (!itemDetail?.equipmentDetail?.type) continue;
             dto.equipment[itemDetail.equipmentDetail.type] = {
-                hrid: item.itemHrid,
+                hrid,
                 enhancementLevel: item.enhancementLevel || 0,
             };
         }
@@ -2075,6 +2083,11 @@ export function calculateExpectedDrops(simResult, gameData, playerHrid = 'player
                     let expected;
                     if (adjustedRate >= 1.0) {
                         expected = guaranteedChests * avgCount;
+                    } else if (isRefinementChest(drop.itemHrid)) {
+                        // The refinement chest below certainty rolls once per chest share, not once per
+                        // completion: four were seen from one solo completion at a 33% rate (test server,
+                        // 2026-11-11). The model `refinementLuck` holds the live reading to, with no jump at 1.
+                        expected = guaranteedChests * adjustedRate * avgCount;
                     } else {
                         expected = simResult.dungeonsCompleted * adjustedRate * avgCount;
                     }

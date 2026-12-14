@@ -24,7 +24,7 @@
  * Stateless: everything is passed in.
  */
 
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { MEASURED_ODDS, gradeOdds } from '../../utils/talisman-reroll-solver.js';
 import { lineMarginals, talismanLimits, talismanLines, valueAtGrade } from '../../utils/talisman-line-sets.js';
@@ -177,7 +177,7 @@ function valueNextLine({ talisman, others, rowsByHrid, pool, odds, slots }) {
  * @returns {Object} `{status: 'done'|'refused', reason?, message?, rows, ...}`
  */
 export function adviseCores({ talismans, ranking, power, typeHrid, gameData, priceInfo = getItemPriceInfo }) {
-    if (!isTestServer()) {
+    if (!talismansActive()) {
         return { status: 'refused', reason: 'live', message: 'Talismans exist on the test server only.', rows: [] };
     }
     const detailMap = gameData?.talismanModifierDetailMap || {};

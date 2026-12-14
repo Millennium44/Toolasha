@@ -12,7 +12,8 @@ vi.mock('../core/config.js', () => ({
     default: { getSetting: (id) => settingsState.values[id] },
 }));
 
-vi.mock('./bundle-bridge.js', () => ({
+vi.mock('./bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,

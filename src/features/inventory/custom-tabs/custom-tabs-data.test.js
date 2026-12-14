@@ -1923,3 +1923,53 @@ describe('a stamp held from before the clock was corrected (#1209)', () => {
         expect(moveTab(two, 'b', 0).orderUpdatedAt).toBeGreaterThan(held);
     });
 });
+
+describe('a belt stored under its old hrid', () => {
+    const OLD = '/items/large_talisman_belt';
+    const NEW = '/items/orions_belt';
+    const node = (id, items = []) => ({ id, name: id, color: null, open: false, items, children: [] });
+    const config = (aItems, bItems = []) => ({
+        version: 1,
+        selectedTabId: null,
+        tabs: [node('a', aItems), node('b', bItems)],
+    });
+    const itemsOf = (c, id) => findTab(c, id).tab.items;
+
+    test('moving it by the name its tile shows now takes the stored row out of the source tab', () => {
+        const next = moveItem(config([OLD, '/items/hat', `${OLD}+3`]), 'a', 'b', NEW);
+        expect(itemsOf(next, 'a')).toEqual(['/items/hat', `${OLD}+3`]);
+        // The stored name moves; it is never rewritten
+        expect(itemsOf(next, 'b')).toEqual([OLD]);
+        expect(next.removedItems.a).toEqual({ [OLD]: expect.any(Number) });
+    });
+
+    test('an enhanced copy moves by its own level only', () => {
+        const next = moveItem(config([OLD, `${OLD}+3`]), 'a', 'b', `${NEW}+3`);
+        expect(itemsOf(next, 'a')).toEqual([OLD]);
+        expect(itemsOf(next, 'b')).toEqual([`${OLD}+3`]);
+    });
+
+    test('a target already holding the other name gets no second entry', () => {
+        const into = moveItem(config([OLD], [NEW]), 'a', 'b', NEW);
+        expect(itemsOf(into, 'a')).toEqual([]);
+        expect(itemsOf(into, 'b')).toEqual([NEW]);
+        const again = addItem(config([OLD]), 'a', NEW);
+        expect(itemsOf(again, 'a')).toEqual([OLD]);
+        const inserted = insertItem(config([OLD]), 'a', NEW, 0);
+        expect(itemsOf(inserted, 'a')).toEqual([OLD]);
+    });
+
+    test('a tab holding both names gives up both, and the move keeps one', () => {
+        const next = moveItem(config([OLD, '/items/hat', NEW]), 'a', 'b', NEW);
+        expect(itemsOf(next, 'a')).toEqual(['/items/hat']);
+        expect(itemsOf(next, 'b')).toEqual([NEW]);
+        expect(Object.keys(next.removedItems.a).sort()).toEqual([OLD, NEW].sort());
+        expect(itemsOf(removeItem(config([OLD, NEW]), 'a', OLD), 'a')).toEqual([]);
+    });
+
+    test('removing it by its new name removes the stored row', () => {
+        const next = removeItem(config([OLD, '/items/hat']), 'a', NEW);
+        expect(itemsOf(next, 'a')).toEqual(['/items/hat']);
+        expect(Object.keys(next.removedItems.a)).toEqual([OLD]);
+    });
+});

@@ -12,7 +12,7 @@
 
 import storage from '../core/storage.js';
 import { characterKey, readScoped } from './character-key.js';
-import { currentBuildEntries, fromCurrentBuild, scriptVersion } from './script-version.js';
+import { currentBuildEntries, fromCurrentBuild, simBuild } from './script-version.js';
 import { registerSyncMerge } from './sync-merge-registry.js';
 
 /** Where a finished all-zones run is kept, for anything that ranks zones later */
@@ -46,7 +46,7 @@ export async function saveAllZonesSnapshot(snapshot) {
     try {
         return await storage.setJSON(
             characterKey(ALL_ZONES_SNAPSHOT_KEY),
-            { ...snapshot, scriptVersion: scriptVersion() },
+            { ...snapshot, scriptVersion: simBuild() },
             ALL_ZONES_SNAPSHOT_STORE,
             true
         );
@@ -75,7 +75,7 @@ export async function resaveAllZonesSnapshot(snapshot, sweepSavedAt) {
                 // Snapshots are stored as objects (`setJSON`); anything else has no readable stamp
                 const stored = current && typeof current === 'object' ? current : null;
                 if (Number(stored?.savedAt) > Number(sweepSavedAt)) return undefined;
-                return { ...snapshot, scriptVersion: scriptVersion() };
+                return { ...snapshot, scriptVersion: simBuild() };
             },
             ALL_ZONES_SNAPSHOT_STORE
         );
@@ -368,7 +368,7 @@ export async function loadZoneSimRates() {
 export async function saveZoneSimRate(storageKey, entry) {
     try {
         if (!storageKey || !entry?.zoneHrid) return false;
-        const stamped = { ...entry, scriptVersion: scriptVersion() };
+        const stamped = { ...entry, scriptVersion: simBuild() };
         // One transaction against the newest value, a queued write included: a read and then a
         // separate write would put back a copy older than a sync pull that landed in between
         const result = await storage.update(

@@ -171,3 +171,39 @@ describe('empty versus not read yet versus unreadable', () => {
         expect(exclusionsStatus()).toBe('loaded');
     });
 });
+
+describe('belt rename', () => {
+    test('a belt excluded under its old hrid stays excluded under its new one, and nothing is rewritten', async () => {
+        state.charId = 'beltchar';
+        state.stored.networth_exclusions_beltchar = [{ type: 'item', value: '/items/large_talisman_belt' }];
+        await initExclusions();
+        expect(isExcluded('item', '/items/orions_belt')).toBe(true);
+        expect(isExcluded('item', '/items/large_talisman_belt')).toBe(true);
+        expect(isExcluded('item', '/items/dragon_belt')).toBe(false);
+        // Another type never matches by item alias
+        expect(isExcluded('category', '/items/orions_belt')).toBe(false);
+        expect(getExclusions()).toEqual([{ type: 'item', value: '/items/large_talisman_belt' }]);
+    });
+});
+
+describe('belt rename: removing', () => {
+    test('un-excluding a belt by its new hrid removes the row stored under its old one', async () => {
+        state.charId = 'beltchar-remove';
+        state.stored['networth_exclusions_beltchar-remove'] = [
+            { type: 'item', value: '/items/large_talisman_belt' },
+            { type: 'item', value: '/items/orions_belt' },
+            { type: 'item', value: '/items/dragon_belt' },
+            { type: 'category', value: '/items/orions_belt' },
+        ];
+        await initExclusions();
+        expect(isExcluded('item', '/items/orions_belt')).toBe(true);
+        await removeExclusion('item', '/items/orions_belt');
+        expect(isExcluded('item', '/items/orions_belt')).toBe(false);
+        expect(isExcluded('item', '/items/large_talisman_belt')).toBe(false);
+        // Another belt and another type are left alone
+        expect(getExclusions()).toEqual([
+            { type: 'item', value: '/items/dragon_belt' },
+            { type: 'category', value: '/items/orions_belt' },
+        ]);
+    });
+});

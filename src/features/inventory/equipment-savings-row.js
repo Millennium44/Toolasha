@@ -91,7 +91,7 @@ import {
     ROW_COLORS,
 } from '../../utils/overlay-format.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { describeEnhancementSource, enhancementParamsFor } from '../enhancement/enhancement-params-source.js';
 // The one enhancement cost model: the shared protect-from sweep, and the shared
 // pricing rules. This card used to carry its own copy of both.
@@ -186,7 +186,7 @@ const SLOTS = [
 
 /** The slots drawn as sections: the belt slot exists on the test server only */
 function drawnSlots() {
-    return isTestServer() ? SLOTS : SLOTS.filter((slot) => slot !== 'belt');
+    return talismansActive() ? SLOTS : SLOTS.filter((slot) => slot !== 'belt');
 }
 
 /** A slot's name as a heading */

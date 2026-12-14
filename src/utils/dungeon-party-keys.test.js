@@ -17,7 +17,8 @@ vi.mock('./key-cost.js', () => ({
     describeKeyCost: () => null,
     resolveKeyPricing: () => ({ setting: 'ask', priceSide: 'ask', basis: 'market' }),
 }));
-vi.mock('./bundle-bridge.js', () => ({
+vi.mock('./bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     dungeonTracker: () => null,
     guildMemberSkills: () => null,
     marketUndercutAlerts: () => null,

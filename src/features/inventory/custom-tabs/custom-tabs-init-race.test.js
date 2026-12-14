@@ -145,7 +145,8 @@ vi.mock('../inventory-badge-manager.js', () => ({
     default: { currentInventoryElem: null, onRepriced: () => () => {}, renderAllBadges: vi.fn(async () => {}) },
 }));
 vi.mock('../../combat/loadout-snapshot.js', () => ({ default: loadoutSnapshotMock }));
-vi.mock('../../../utils/bundle-bridge.js', () => ({
+vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,

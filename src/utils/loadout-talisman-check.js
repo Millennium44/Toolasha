@@ -16,7 +16,7 @@
  * without a slot count, a talisman type this code does not know) reports nothing rather than a false warning.
  */
 
-import { isTestServer } from './game-server.js';
+import { talismansActive } from './patch-gate.js';
 import { parseWearable } from './loadout-equipment.js';
 import { BELT_LOCATION, deadSpecialLines } from './talisman-bonuses.js';
 import { getItemDetailResolved } from './talisman-belt-aliases.js';
@@ -43,7 +43,7 @@ const TYPE_SKILLING = '/talisman_types/skilling';
  * @returns {LoadoutTalismanWarning[]} Empty off the test server and when all is well
  */
 export function checkLoadoutTalismans({ loadout, ownedTalismans, itemDetailMap, modifierDetailMap }) {
-    if (!isTestServer()) return [];
+    if (!talismansActive()) return [];
     const idMap = loadout?.talismanIdMap;
     if (!idMap || typeof idMap !== 'object' || !Array.isArray(ownedTalismans)) return [];
 

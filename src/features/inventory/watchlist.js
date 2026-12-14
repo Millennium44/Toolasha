@@ -54,6 +54,7 @@ import { styleGameButton, GAME_COLORS } from '../../utils/game-look.js';
 import { itemIcon, linkToMarketplace, row, blank, ROW_COLORS } from '../../utils/overlay-format.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { getItemHridFromName } from '../../utils/game-lookups.js';
+import { resolveBeltHrid, sameItemHrid, storeHridsFor } from '../../utils/talisman-belt-aliases.js';
 import {
     addToWatchlist,
     removeFromWatchlist,
@@ -226,10 +227,11 @@ export function flushWatchlistWrites() {
  * @returns {boolean}
  */
 export function isWatched(itemHrid, enhancementLevel = null) {
-    if (enhancementLevel === null) return state.entries.some((entry) => entry.hrid === itemHrid);
+    // A belt watched under its other hrid (the 2026-12-13 rename) is the same item
+    if (enhancementLevel === null) return state.entries.some((entry) => sameItemHrid(entry.hrid, itemHrid));
 
-    const key = watchlistKey(itemHrid, enhancementLevel);
-    return state.entries.some((entry) => entryKey(entry) === key);
+    const keys = new Set(storeHridsFor(itemHrid).map((hrid) => watchlistKey(hrid, enhancementLevel)));
+    return state.entries.some((entry) => keys.has(entryKey(entry)));
 }
 
 /** @returns {Array<Object>} The raw list */
@@ -275,7 +277,12 @@ export function watchItem(itemHrid, name, enhancementLevel = 0) {
     // The level is in the name because the name is the whole of what a row says
     // it is about; two rows reading "Cheese Sword" would be unreadable
     const label = name || (level > 0 ? `${nameOf(itemHrid)} +${level}` : nameOf(itemHrid));
-    const key = watchlistKey(itemHrid, level);
+    // A belt already listed under its other name keeps that row (addToWatchlist adds no second one), so the row
+    // restamped and un-tombstoned is whichever name holds it
+    const held = storeHridsFor(itemHrid)
+        .map((hrid) => watchlistKey(hrid, level))
+        .find((candidate) => state.entries.some((entry) => entryKey(entry) === candidate));
+    const key = held || watchlistKey(itemHrid, level);
     // Stamped after any removal of it, so a sync fold with a copy holding that removal keeps the row
     const addedAt = stampAfter([state.removed?.[key]]);
     state.entries = restampCovered(
@@ -293,13 +300,16 @@ export function watchItem(itemHrid, name, enhancementLevel = 0) {
  * @param {number} [enhancementLevel] - Which enhancement of it
  */
 export function unwatchItem(itemHrid, enhancementLevel = 0) {
-    const key = watchlistKey(itemHrid, enhancementLevel);
-    const gone = state.entries.filter((entry) => entryKey(entry) === key);
-    state.entries = removeFromWatchlist(state.entries, itemHrid, enhancementLevel);
-    // A tombstone, so a sync fold with a copy that still has the row does not put it back
-    if (gone.length > 0) {
-        const removedAt = stampAfter(gone.map((entry) => entry.addedAt));
-        state.removed = withRemovals(state.removed, [key], removedAt);
+    // A belt watched under its other hrid is the same row: both names come off, each with its own tombstone
+    for (const hrid of storeHridsFor(itemHrid)) {
+        const key = watchlistKey(hrid, enhancementLevel);
+        const gone = state.entries.filter((entry) => entryKey(entry) === key);
+        state.entries = removeFromWatchlist(state.entries, hrid, enhancementLevel);
+        // A tombstone, so a sync fold with a copy that still has the row does not put it back
+        if (gone.length > 0) {
+            const removedAt = stampAfter(gone.map((entry) => entry.addedAt));
+            state.removed = withRemovals(state.removed, [key], removedAt);
+        }
     }
     persist();
 }
@@ -413,11 +423,26 @@ export function watchlistRows() {
     const listed = listedCounts(dataManager.characterData?.myMarketListings);
 
     const ironCow = isIronCowCharacter();
-    const rows = valueWatchlist(state.entries, {
-        quantityOf: heldCount,
-        pricesFor: (hrid, level) => getItemPrices(hrid, level),
-        vendorOf: vendorPriceOf,
-        listedOf: (hrid, level) => listed[watchlistKey(hrid, level)],
+    // A row saved under a belt's old hrid is counted, priced and found on the market under the name the game lists
+    // now; the row itself keeps the hrid it was saved with
+    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
+    const live = (hrid) => resolveBeltHrid(hrid, itemDetailMap);
+    // A list holding a belt under both names (two devices, one before the rename) shows it once, preferring the
+    // row saved under the current name, so its held count and value are not counted twice
+    const rowFor = new Map();
+    for (const entry of state.entries) {
+        const shown = watchlistKey(live(entry.hrid), entry.enhancementLevel);
+        const kept = rowFor.get(shown);
+        if (!kept || (kept.hrid !== live(kept.hrid) && entry.hrid === live(entry.hrid))) rowFor.set(shown, entry);
+    }
+    const shownEntries = state.entries.filter(
+        (entry) => rowFor.get(watchlistKey(live(entry.hrid), entry.enhancementLevel)) === entry
+    );
+    const rows = valueWatchlist(shownEntries, {
+        quantityOf: (hrid, level) => heldCount(live(hrid), level),
+        pricesFor: (hrid, level) => getItemPrices(live(hrid), level),
+        vendorOf: (hrid) => vendorPriceOf(live(hrid)),
+        listedOf: (hrid, level) => listed[watchlistKey(live(hrid), level)],
         // The payout the game-facing market code uses: the cowbell bag's own rate, floored per unit.
         // An Iron Cow character never pays market tax (the same rule as profit-helpers' outputTaxRate,
         // which is too heavy to import here), and its prices are untaxed vendor/coinify values, kept

@@ -16,6 +16,7 @@
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
 import { createOwedScopes } from '../../utils/owed-edits.js';
+import { sameItemHrid } from '../../utils/talisman-belt-aliases.js';
 
 const STORAGE_KEY_PREFIX = 'networth_exclusions';
 
@@ -187,6 +188,8 @@ export function exclusionsStatus() {
  */
 export function isExcluded(type, value) {
     const list = getExclusions();
+    // An item excluded under a belt's other hrid (the 2026-12-13 rename) is the same item
+    if (type === 'item') return list.some((e) => e.type === type && sameItemHrid(e.value, value));
     return list.some((e) => e.type === type && e.value === value);
 }
 
@@ -226,13 +229,17 @@ export async function removeExclusion(type, value) {
         return;
     }
     if (!list) return;
-    const idx = list.findIndex((e) => e.type === type && e.value === value);
-    if (idx !== -1) {
-        list.splice(idx, 1);
-        owner.unsaved.note(rowId(type, value), { type, value, added: false });
-        // Fire-and-forget: persist in background so the UI updates instantly
-        persist(owner);
+    // An item matches under either belt name, as isExcluded does, so the toggle can clear a row saved under the
+    // old name; each row keeps the name it was stored with in its removal note
+    const matches = (e) => e.type === type && (type === 'item' ? sameItemHrid(e.value, value) : e.value === value);
+    const removed = list.filter(matches);
+    if (removed.length === 0) return;
+    for (const row of removed) {
+        list.splice(list.indexOf(row), 1);
+        owner.unsaved.note(rowId(row.type, row.value), { type: row.type, value: row.value, added: false });
     }
+    // Fire-and-forget: persist in background so the UI updates instantly
+    persist(owner);
 }
 
 /**

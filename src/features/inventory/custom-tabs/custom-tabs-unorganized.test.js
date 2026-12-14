@@ -14,13 +14,17 @@ import { describe, test, expect, vi } from 'vitest';
 // The method under test only reads `this._config` (through the real, pure
 // getAssignedItemSet) and each tile's DOM, so the class's heavy singleton
 // imports are stubbed just enough for the module to load.
-vi.mock('../../../core/config.js', () => ({ default: {} }));
+const game = vi.hoisted(() => ({ settings: {}, inventory: [], initClientData: {} }));
+vi.mock('../../../core/config.js', () => ({ default: { getSetting: (key) => game.settings[key] } }));
 vi.mock('../../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
-vi.mock('../../../core/data-manager.js', () => ({ default: { getInitClientData: () => ({}) } }));
+vi.mock('../../../core/data-manager.js', () => ({
+    default: { getInitClientData: () => game.initClientData, getInventory: () => game.inventory },
+}));
 vi.mock('../inventory-sort.js', () => ({ default: {} }));
 vi.mock('../inventory-badge-manager.js', () => ({ default: {} }));
 vi.mock('../../combat/loadout-snapshot.js', () => ({ default: {} }));
-vi.mock('../../../utils/bundle-bridge.js', () => ({
+vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
@@ -163,5 +167,142 @@ describe('_collectUnassignedTileEntries dedupe', () => {
         const total = collect(tileMap).reduce((sum, e) => sum + e.tiles.length, 0);
 
         expect(total).toBe(2);
+    });
+});
+
+describe('a belt kept in a tab under its old hrid', () => {
+    test('claims the tiles the inventory lists under the new hrid, base and +N alike; nothing is Unorganized', () => {
+        const plain = tile("Orion's Belt");
+        const enhanced = tile("Orion's Belt", 4);
+        const tileMap = new Map([
+            ['/items/orions_belt', [plain, enhanced]],
+            ['/items/orions_belt+4', [enhanced]],
+        ]);
+        const cfg = {
+            tabs: [
+                { id: 'belts', items: ['/items/large_talisman_belt+4'], children: [] },
+                { id: 'rest', items: ['/items/large_talisman_belt'], children: [] },
+            ],
+        };
+        const { claimed, unorganized } = layout(tileMap, cfg);
+        expect(claimed.get('belts')).toEqual([enhanced]);
+        expect(claimed.get('rest')).toEqual([plain]);
+        expect(unorganized).toEqual([]);
+        // The stored items are as they were
+        expect(cfg.tabs[0].items).toEqual(['/items/large_talisman_belt+4']);
+    });
+
+    test('a base tab met first leaves the +N tile its old-hrid level tab asked for', () => {
+        const plain = tile("Orion's Belt");
+        const enhanced = tile("Orion's Belt", 4);
+        const tileMap = new Map([
+            ['/items/orions_belt', [plain, enhanced]],
+            ['/items/orions_belt+4', [enhanced]],
+        ]);
+        const cfg = {
+            tabs: [
+                { id: 'rest', items: ['/items/orions_belt'], children: [] },
+                { id: 'belts', items: ['/items/large_talisman_belt+4'], children: [] },
+            ],
+        };
+        const { claimed } = layout(tileMap, cfg);
+        expect(claimed.get('rest')).toEqual([plain]);
+        expect(claimed.get('belts')).toEqual([enhanced]);
+    });
+
+    test('a tab holding both names: the one met first claims the tiles, the other finds none', () => {
+        const plain = tile("Orion's Belt");
+        const tileMap = new Map([['/items/orions_belt', [plain]]]);
+        const cfg = {
+            tabs: [{ id: 'belts', items: ['/items/large_talisman_belt', '/items/orions_belt'], children: [] }],
+        };
+        const { claimed, unorganized } = layout(tileMap, cfg);
+        expect(claimed.get('belts')).toEqual([plain]);
+        expect(unorganized).toEqual([]);
+    });
+});
+
+describe('dragging a belt tile whose tab stores its old hrid', () => {
+    const OLD = '/items/large_talisman_belt';
+    const NEW = '/items/orions_belt';
+    const reorder = (items, dragged, target, after) => {
+        const ctx = {
+            _config: { version: 1, tabs: [{ id: 'belts', name: 'Belts', items, children: [] }] },
+            _removeInjectedEls: () => {},
+            _applyLayout: () => {},
+            _save: async () => {},
+        };
+        CustomTabsUI.prototype._onTileReorder.call(ctx, 'belts', dragged, target, after);
+        return ctx._config.tabs[0].items;
+    };
+
+    test('reorders the stored row, by the name its tile shows now, without renaming it', () => {
+        expect(reorder(['/items/hat', OLD, '/items/boots'], NEW, '/items/hat', false)).toEqual([
+            OLD,
+            '/items/hat',
+            '/items/boots',
+        ]);
+        // As a drop target too, and at a level
+        expect(reorder([`${OLD}+2`, '/items/hat'], '/items/hat', `${NEW}+2`, false)).toEqual([
+            '/items/hat',
+            `${OLD}+2`,
+        ]);
+    });
+});
+
+describe('dropping a belt tile whose tab stores its old hrid on another tab', () => {
+    test('moves the stored row whole, leaving nothing behind to claim the tile back', async () => {
+        const ctx = {
+            _config: {
+                version: 1,
+                tabs: [
+                    { id: 'a', name: 'A', items: ['/items/large_talisman_belt', '/items/hat'], children: [] },
+                    { id: 'b', name: 'B', items: [], children: [] },
+                ],
+            },
+            _removeInjectedEls: () => {},
+            _applyLayout: () => {},
+            _save: async () => {},
+        };
+        await CustomTabsUI.prototype._onTileDropOnTab.call(ctx, '/items/orions_belt', 'a', 'b');
+        expect(ctx._config.tabs[0].items).toEqual(['/items/hat']);
+        expect(ctx._config.tabs[1].items).toEqual(['/items/large_talisman_belt']);
+        expect(Object.keys(ctx._config.removedItems.a)).toEqual(['/items/large_talisman_belt']);
+    });
+});
+
+describe('a collapsed category holding a belt a tab stores under its old hrid', () => {
+    test('is expanded so the tab can claim the tile, with Unorganized hidden', () => {
+        game.settings = { inventoryTabs_showUnorganized: false };
+        game.inventory = [{ itemHrid: '/items/orions_belt', itemLocationHrid: '/item_locations/inventory', count: 1 }];
+        game.initClientData = {
+            itemDetailMap: { '/items/orions_belt': { categoryHrid: '/item_categories/equipment' } },
+        };
+        const cfg = { tabs: [{ id: 'belts', items: ['/items/large_talisman_belt'], children: [] }] };
+        const ctx = { _config: cfg, _assignedHrids: getAssignedItemSet(cfg) };
+        const missing = CustomTabsUI.prototype._getMissingOwnedCategoryHrids.call(ctx, new Map());
+        expect([...missing]).toEqual(['/item_categories/equipment']);
+    });
+});
+
+describe('the tab editor with a belt the tab stores under its old hrid', () => {
+    test('the category button reads as added and removes the stored row', () => {
+        const ctx = {
+            _config: {
+                version: 1,
+                tabs: [{ id: 'belts', name: 'Belts', items: ['/items/large_talisman_belt'], children: [] }],
+            },
+            _getCategories: () => [{ hrid: '/item_categories/equipment', name: 'Equipment' }],
+            _getItemsInCategory: () => ['/items/orions_belt'],
+            _save: () => {},
+            _isActive: false,
+        };
+        ctx._renderCategoryButtons = CustomTabsUI.prototype._renderCategoryButtons;
+        const container = document.createElement('div');
+        ctx._renderCategoryButtons(container, 'belts');
+        const btn = container.querySelector('.toolasha-ct-cat-btn');
+        expect(btn.classList.contains('toolasha-ct-cat-btn--added')).toBe(true);
+        btn.click();
+        expect(ctx._config.tabs[0].items).toEqual([]);
     });
 });

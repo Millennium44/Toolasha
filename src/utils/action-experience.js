@@ -10,7 +10,7 @@
  * one place. When the patch reaches the live server, delete the gate and the additive branch together.
  */
 
-import { isTestServer } from './server-gate.js';
+import { patchRulesActive } from './patch-gate.js';
 
 const COMBAT_ACTION_TYPE = '/action_types/combat';
 
@@ -20,7 +20,7 @@ const COMBAT_ACTION_TYPE = '/action_types/combat';
  * @returns {boolean}
  */
 export function multipliesActionExperience(actionTypeHrid) {
-    return isTestServer() && actionTypeHrid !== COMBAT_ACTION_TYPE;
+    return patchRulesActive() && actionTypeHrid !== COMBAT_ACTION_TYPE;
 }
 
 /**

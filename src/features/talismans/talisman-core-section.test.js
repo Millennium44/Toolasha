@@ -51,7 +51,7 @@ vi.mock('../../utils/game-server.js', async (importOriginal) => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => gameData(),
+        getInitClientData: () => (mocks.test ? gameData() : { ...gameData(), talismanModifierDetailMap: undefined }),
         getCurrentCharacterId: () => mocks.characterId,
         getCharacterTalismans: () => [],
     },
@@ -86,7 +86,8 @@ vi.mock('../../utils/action-context.js', async () => {
 vi.mock('../../utils/experience-parser.js', () => ({
     calculateExperienceMultiplier: () => ({ totalMultiplier: 1 }),
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     gatheringProfit: () => mocks.gatheringCalculator,
     productionProfit: () => null,
     marketUndercutAlerts: () => null,

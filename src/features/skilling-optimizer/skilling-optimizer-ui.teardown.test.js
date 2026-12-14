@@ -49,12 +49,13 @@ vi.mock('../../utils/loadout-scraper.js', () => ({
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getAllSnapshots: () => [] },
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
     loadoutSnapshot: () => null,
-    dataManager: null,
+    dataManager: () => null,
 }));
 
 const { skillingSimulatorUI: ui, default: skillingOptimizer } = await import('./skilling-optimizer-ui.js');

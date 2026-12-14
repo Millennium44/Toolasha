@@ -8,7 +8,7 @@ import marketAPI from '../../api/marketplace.js';
 import dataManager from '../../core/data-manager.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { getItemPrice, isPriceEstimated } from '../../utils/market-data.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import {
     missingMaterialsButton,
     dungeonTrackerStorage,
@@ -95,7 +95,7 @@ import { characterKey, readScoped, writeScoped } from '../../utils/character-key
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { BASKET_B_STAMPS, COMBAT_SIM_KEYS, StoredValueMemo, pulledNames, stampBasketB } from './sim-sync-keys.js';
-import { scriptVersion } from '../../utils/script-version.js';
+import { scriptVersion, simBuild } from '../../utils/script-version.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
     ALL_ZONES_SNAPSHOT_STORE,
@@ -2909,7 +2909,7 @@ export function buildAllZonesSnapshot(zoneResults, options = {}) {
     // and the name only says which loadout the run started from.
     return {
         version: 1,
-        scriptVersion: scriptVersion(),
+        scriptVersion: simBuild(),
         savedAt,
         hours,
         fingerprint,
@@ -5263,7 +5263,7 @@ class CombatSimUI {
 
         upgradeContent.appendChild(triggerBar);
         // The Talisman lines section (test server only, filled while its setting is on): see `_syncTalismanRanking`
-        if (isTestServer()) {
+        if (talismansActive()) {
             const talismanRankBox = document.createElement('div');
             talismanRankBox.id = 'mwi-csim-talisman-rank-box';
             talismanRankBox.style.cssText = 'flex-shrink:0;';
@@ -9677,7 +9677,7 @@ class CombatSimUI {
                 // changes how fast a fight ends changes how fast the fight eats
                 // food. Stamped here and checked on every read, the way the
                 // labyrinth sim cache stamps its persisted combat results
-                scriptVersion: scriptVersion(),
+                scriptVersion: simBuild(),
                 perHour,
             };
             writeScoped('simConsumableRates', record, 'combatExport').catch(() => {});

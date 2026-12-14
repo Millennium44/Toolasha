@@ -10,6 +10,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A Next step button walks the shrine plan one press at a time: it opens the market on each missing material, then picks the item, fills the count and presses Exchange in the guild credit window, using what you already hold first. A ⧉ button opens the planner in its own movable, resizable panel.
 
+### Test-patch features switch on with the game data
+
+When the test-server patch reaches live, the sims' new combat rules, tier drops, skilling XP and success, talismans and belts turn on as soon as the game sends the new data, instead of only on the test server. Sim results saved under the old rules are recomputed once.
+
+### Belts saved under their old names
+
+Belts renamed by the test patch still match in custom prices, net worth exclusions, the watchlist, custom tabs, enhancement goals and party members' sim loadouts, and the sim shows their new names and icons. The belt advisor also offers same-slot belts with more Talisman Power.
+
+### Dungeon refinement chests and task icons
+
+The Combat Sim and dungeon ROI board count refinement chests once per chest share, as the game drops them, instead of once per run. Zone-boss task icons size for the dungeon badges actually shown, and the combat planner notices a talisman reroll as a gear change.
+
+### Smoother return to a background tab
+
+Action tiles queue one redraw each instead of one per update, so switching back to a tab that sat in the background no longer runs hours of queued work at once. The crate menu's count fill retries when the menu draws late, and each tab skips re-reading the settings copy while nothing changed.
+
 ### Constellation Temple ready for live
 
 The collection's D5 filter stays hidden until the game has the Constellation Temple, and the Temple's entry and chest keys show the D5 label on item icons like the other dungeon keys.

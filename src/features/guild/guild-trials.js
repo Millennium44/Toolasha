@@ -3757,11 +3757,15 @@ class GuildTrials {
             this.pointsPending = true;
             if (this.pointsFlushTimer === null) {
                 const wait = Math.max(0, this.lastSampleSaveAt + POINTS_SAVE_MS - now);
-                this.pointsFlushTimer = setTimeout(() => {
-                    this.pointsFlushTimer = null;
-                    this._flushPoints();
-                }, wait);
-                this.timers.registerTimeout(this.pointsFlushTimer, 'guildTrials.pointsFlush');
+                // scheduleTimeout drops the id once it fires; registerTimeout kept every fired one until clearAll
+                this.pointsFlushTimer = this.timers.scheduleTimeout(
+                    () => {
+                        this.pointsFlushTimer = null;
+                        this._flushPoints();
+                    },
+                    wait,
+                    'guildTrials.pointsFlush'
+                );
             }
             return;
         }
@@ -3783,7 +3787,7 @@ class GuildTrials {
     _clearPointsHold() {
         this.pointsPending = false;
         if (this.pointsFlushTimer !== null) {
-            clearTimeout(this.pointsFlushTimer);
+            this.timers.cancelTimeout(this.pointsFlushTimer);
             this.pointsFlushTimer = null;
         }
     }

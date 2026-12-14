@@ -412,7 +412,8 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 // The missing-materials tabs live in another bundle; reached through the bridge
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
@@ -4182,10 +4183,11 @@ describe('persisted consumable rates name the character explicitly', () => {
             await Promise.resolve();
             await Promise.resolve();
 
+            // this suite runs as the test server, so the stamp carries the patch-rules suffix
             const stored = await readScoped('simConsumableRates', 'combatExport', null);
-            expect(stored.scriptVersion).toBe('9.9.9');
+            expect(stored.scriptVersion).toBe('9.9.9+patch+tal');
             const byZone = await readScoped('simConsumableRatesByZone', 'combatExport', {});
-            expect(byZone['/actions/combat/fly|0'].scriptVersion).toBe('9.9.9');
+            expect(byZone['/actions/combat/fly|0'].scriptVersion).toBe('9.9.9+patch+tal');
         } finally {
             delete globalThis.GM_info;
         }

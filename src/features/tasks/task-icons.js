@@ -527,7 +527,7 @@ class TaskIcons {
     countDungeonsForMonster(monsterHrid) {
         let count = 0;
 
-        for (const [_actionHrid, action] of this.actionsByHrid) {
+        for (const [actionHrid, action] of this.actionsByHrid) {
             if (!action.combatZoneInfo?.isDungeon) continue;
 
             const dungeonInfo = action.combatZoneInfo.dungeonInfo;
@@ -563,7 +563,8 @@ class TaskIcons {
                 }
             }
 
-            if (monsterFound) {
+            // Only badges that are drawn take a slot (a filtered-off or hidden dungeon draws nothing)
+            if (monsterFound && taskIconFilters.shouldShowDungeonBadge(actionHrid)) {
                 count++;
             }
         }

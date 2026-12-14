@@ -49,7 +49,8 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     scrollSimulator: () => ({ getScrollSetForActionType: () => mocks.chosen }),
     loadoutSnapshot: () => null,
     guildMemberSkills: () => null,

@@ -27,7 +27,7 @@ import {
     mapSize,
 } from './guild-shrine-store.js';
 import { mergeMarketListings } from '../utils/market-listings.js';
-import { isTestServer } from '../utils/game-server.js';
+import { talismansEnabledFor } from '../utils/patch-markers.js';
 import { taskSpeedParts } from '../utils/enhancement-steps.js';
 import { SCROLL_BUFF_VALUES } from '../utils/scroll-buff-values.js';
 import { BELT_LOCATION, computeTalismanBonuses, attachTalismanBonuses } from '../utils/talisman-bonuses.js';
@@ -3227,7 +3227,7 @@ class DataManager {
         const initData = this.initClientData;
         const list = this.characterData?.characterTalismans;
         const belt = this.characterEquipment.get(BELT_LOCATION) || null;
-        const host = isTestServer();
+        const host = talismansEnabledFor(initData?.talismanModifierDetailMap);
         const memo = this._liveTalismanMemo;
         if (
             memo &&

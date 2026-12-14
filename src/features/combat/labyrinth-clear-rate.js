@@ -33,7 +33,7 @@ import { setGameData } from '../combat-sim/engine/game-data.js';
 import loadoutSnapshot from './loadout-snapshot.js';
 import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 import { multipliesActionExperience } from '../../utils/action-experience.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { skillingChallengeBaseRate, challengeSuccessFromTotals } from '../../utils/skilling-success.js';
 import { parseEquipmentChallengeSuccess } from '../../utils/equipment-parser.js';
 import { LOADOUT_ONLY_ABILITIES } from './labyrinth-fingerprint.js';
@@ -1457,7 +1457,7 @@ class LabyrinthClearRate {
 
         // The loadout's own slotted talismans (its belt and its talisman map, not the character's current ones);
         // empty on a live server and for a loadout without either
-        if (isTestServer()) {
+        if (talismansActive()) {
             const loadoutTalismans = talismanBonusesOf(loadoutSnapshot.equipmentMapOf?.(snapshot)).noncombat;
             for (const [key, value] of Object.entries(loadoutTalismans)) {
                 if (Number.isFinite(value)) totals[key] = (totals[key] || 0) + value;

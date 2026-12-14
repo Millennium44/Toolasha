@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { resolveEnhancementLevel, highestOwnedEnhancements } from '../../utils/loadout-equipment.js';
+import { getTimerRegistryCensus } from '../../utils/timer-registry.js';
 
 const mocks = vi.hoisted(() => ({
     snapshots: [],
@@ -322,6 +323,28 @@ describe('collect, stored copy and publisher', () => {
         stopMetzLoadoutPublisher();
         expect(mocks.listeners.size).toBe(0);
         expect(mocks.characterListeners.size).toBe(0);
+    });
+
+    test('a fired publish timer leaves the timer registry, so a long session does not hold every one', async () => {
+        vi.useFakeTimers();
+        globalThis.GM_getValue = vi.fn(() => null);
+        globalThis.GM_setValue = vi.fn();
+        mocks.snapshots = [MELEE_SET];
+
+        const before = getTimerRegistryCensus().timeouts;
+        await startMetzLoadoutPublisher();
+        vi.advanceTimersByTime(2100);
+        for (let i = 0; i < 3; i += 1) {
+            [...mocks.listeners][0]();
+            vi.advanceTimersByTime(2100);
+        }
+        expect(getTimerRegistryCensus().timeouts).toBe(before);
+
+        // A publish still pending is held until it fires or the publisher stops
+        [...mocks.listeners][0]();
+        expect(getTimerRegistryCensus().timeouts).toBe(before + 1);
+        stopMetzLoadoutPublisher();
+        expect(getTimerRegistryCensus().timeouts).toBe(before);
     });
 
     test('a fresh page does not rewrite a copy that is already stored', async () => {

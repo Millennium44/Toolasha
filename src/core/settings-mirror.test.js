@@ -350,4 +350,65 @@ describe('with GM storage available', () => {
             });
         });
     });
+
+    describe('the full read that checks the mirror is still there', () => {
+        const mirrorReads = () => GM_getValue.mock.calls.filter(([key]) => key === settingsMirror.MIRROR_KEY).length;
+        const nextPass = async () => {
+            vi.advanceTimersByTime(settingsMirror.MIRROR_INTERVAL_MS + 1000);
+            return settingsMirror.maybeMirror();
+        };
+
+        test('unchanged passes read the half-megabyte mirror once, then again only every sixth pass', async () => {
+            vi.useFakeTimers();
+            setStore({ script_settingsMap_char1: { theme: { id: 'theme', value: 'dark' } } });
+            expect(await settingsMirror.maybeMirror()).toBe(true);
+            GM_getValue.mockClear();
+
+            // The first unchanged pass after a write reads it back, the next five trust that
+            for (let pass = 0; pass < 6; pass += 1) expect(await nextPass()).toBe(false);
+            expect(mirrorReads()).toBe(1);
+
+            // The sixth after the read checks again
+            expect(await nextPass()).toBe(false);
+            expect(mirrorReads()).toBe(2);
+        });
+
+        test('a mirror lost after it was confirmed is rewritten within six passes', async () => {
+            vi.useFakeTimers();
+            setStore({ script_settingsMap_char1: { theme: { id: 'theme', value: 'dark' } } });
+            expect(await settingsMirror.maybeMirror()).toBe(true);
+            expect(await nextPass()).toBe(false); // confirmed present
+
+            gmData.delete(settingsMirror.MIRROR_KEY);
+            const results = [];
+            for (let pass = 0; pass < 6; pass += 1) results.push(await nextPass());
+            expect(results.filter(Boolean)).toHaveLength(1);
+            expect(settingsMirror.getMirroredEntry('script_settingsMap_char1')).toEqual({
+                theme: { id: 'theme', value: 'dark' },
+            });
+        });
+
+        test('a settings change, even one changed back, and an unreadable store each make the next pass read it again', async () => {
+            vi.useFakeTimers();
+            setStore({ script_settingsMap_char1: { theme: { id: 'theme', value: 'dark' } } });
+            expect(await settingsMirror.maybeMirror()).toBe(true);
+            expect(await nextPass()).toBe(false); // confirmed present
+
+            // Changed and back: two writes, then the unchanged pass reads the mirror back
+            setStore({ script_settingsMap_char1: { theme: { id: 'theme', value: 'light' } } });
+            expect(await nextPass()).toBe(true);
+            setStore({ script_settingsMap_char1: { theme: { id: 'theme', value: 'dark' } } });
+            expect(await nextPass()).toBe(true);
+            GM_getValue.mockClear();
+            expect(await nextPass()).toBe(false);
+            expect(mirrorReads()).toBe(1);
+
+            unreadable.on = true;
+            expect(await nextPass()).toBe(false);
+            unreadable.on = false;
+            GM_getValue.mockClear();
+            expect(await nextPass()).toBe(false);
+            expect(mirrorReads()).toBe(1);
+        });
+    });
 });

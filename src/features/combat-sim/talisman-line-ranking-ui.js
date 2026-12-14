@@ -10,7 +10,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { escapeHtml } from '../../utils/html-escape.js';
 import { beltLabel } from '../../utils/talisman-belt-aliases.js';
 import {
@@ -304,7 +304,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
      */
     _payload() {
         const init = dataManager.getInitClientData?.() || null;
-        const host = isTestServer();
+        const host = talismansActive();
         if (!this._payloadCache || this._payloadCache.init !== init || this._payloadCache.host !== host) {
             this._payloadCache = { init, host, value: buildGameDataPayload() };
         }
@@ -766,7 +766,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             gameData.enhancementLevelTotalBonusMultiplierTable
         ).length;
         return count === 0
-            ? 'No larger belt or higher level to check.'
+            ? 'No larger or stronger belt or higher level to check.'
             : `Up to ${estimateBeltSims(count)} sims for ${count} candidate belts.`;
     }
 

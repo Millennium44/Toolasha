@@ -17,7 +17,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { escapeHtml } from '../../utils/html-escape.js';
 import { beltLabel } from '../../utils/talisman-belt-aliases.js';
@@ -105,9 +105,10 @@ const TIP_BELT_HEAD =
 const TIP_BELT_COST =
     'What a belt costs: buy it, buy it and sell your current one, or an estimate of enhancing it yourself. Hover an option for what it counts. Changing it re-reads the figures without a new check.';
 const TIP_BELT_RUN =
-    'Value your current belt at higher levels and each larger belt, with the talismans slotted now, and price each from the market.';
+    'Value your current belt at higher levels and each larger or stronger belt, with the talismans slotted now, and price each from the market.';
 const TIP_BELT_ESTIMATE = 'What a Check belts press will do with the build and gear as they stand.';
-const TIP_BELT_CANDIDATE = 'The belt and enhancement level. Larger belts are compared with the one worn now.';
+const TIP_BELT_CANDIDATE =
+    'The belt and enhancement level. Larger and stronger belts are compared with the one worn now.';
 const TIP_BELT_GAIN =
     'What the belt adds, in the chosen Rank by metric, over the belt worn now with the same talismans slotted.';
 const TIP_BELT_COST_COL =
@@ -296,7 +297,7 @@ async function evaluateSkillingOutcome(actionHrid, actionContext) {
  * @returns {boolean}
  */
 export function talismanRankingAvailableFor(typeHrid) {
-    if (!isTestServer()) return false;
+    if (!talismansActive()) return false;
     const map = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
     return talismanLines(map, typeHrid).length > 0;
 }
@@ -1546,7 +1547,7 @@ export class TalismanRankingSectionBase {
             parts.push(
                 `<div style="color:${GAME_COLORS.textDim}; font-size:12px;">${
                     result.status === 'done'
-                        ? 'Nothing to compare: no larger belt and no higher level is on offer for this belt.'
+                        ? 'Nothing to compare: no larger or stronger belt and no higher level is on offer for this belt.'
                         : 'No belt was valued.'
                 }</div>`
             );

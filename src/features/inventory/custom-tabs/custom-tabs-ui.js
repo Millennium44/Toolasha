@@ -68,6 +68,7 @@ import {
     LINEBREAK_HRID,
 } from './custom-tabs-data.js';
 import { markToolashaSurface } from '../../../utils/surface-marker.js';
+import { otherBeltHrid, resolveStoredHrid, withBeltAliases } from '../../../utils/talisman-belt-aliases.js';
 
 /** Icon id (`<use href="…#inventory_all">`) of the native inventory's "All" tab */
 const NATIVE_ALL_TAB_ICON = 'inventory_all';
@@ -2934,7 +2935,14 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (!Number.isFinite(count) || count <= 0) continue;
             const level = Number(item.enhancementLevel ?? 0);
             const hrid = level > 0 ? `${item.itemHrid}+${level}` : item.itemHrid;
-            const isLayoutRelevant = showUnorganized || assignedHrids.has(hrid) || assignedHrids.has(item.itemHrid);
+            // A tab may hold a belt under its name from before the 2026-12-13 rename
+            const alias = otherBeltHrid(item.itemHrid);
+            const isLayoutRelevant =
+                showUnorganized ||
+                assignedHrids.has(hrid) ||
+                assignedHrids.has(item.itemHrid) ||
+                (alias !== null &&
+                    (assignedHrids.has(level > 0 ? `${alias}+${level}` : alias) || assignedHrids.has(alias)));
             if (isLayoutRelevant && !tileMap.has(hrid)) {
                 const categoryHrid = itemDetailMap[item.itemHrid]?.categoryHrid;
                 if (categoryHrid) missingCategoryHrids.add(categoryHrid);
@@ -2996,7 +3004,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {Map} tileMap
      * @returns {HTMLElement[]}
      */
-    _claimTilesForHrid(hrid, tileMap) {
+    _claimTilesForHrid(storedHrid, tileMap) {
+        // A belt kept in a tab under its other hrid (the 2026-12-13 rename) claims the tiles of the name the inventory
+        // has now. A tab holding both names: the one met first claims the tiles, the other finds none left
+        const hrid = resolveStoredHrid(storedHrid, (key) => tileMap.has(key));
         const entries = tileMap.get(hrid);
         if (!entries) return [];
         tileMap.delete(hrid);
@@ -3024,7 +3035,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const enhancedPrefix = hrid + '+';
             const reservedTiles = new Set();
             for (const [key, keyTiles] of tileMap) {
-                if (key.startsWith(enhancedPrefix) && this._assignedHrids?.has(key)) {
+                // A level asked for under a belt's other hrid reserves too
+                const asked = (k) => this._assignedHrids?.has(k);
+                const otherBase = otherBeltHrid(hrid);
+                const otherKey = otherBase ? otherBase + key.slice(hrid.length) : null;
+                if (key.startsWith(enhancedPrefix) && (asked(key) || (otherKey && asked(otherKey)))) {
                     for (const t of keyTiles) reservedTiles.add(t);
                 }
             }
@@ -3434,7 +3449,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const collect = (node) => {
             for (const hrid of node.items) {
                 if (hrid === LINEBREAK_HRID) continue;
-                const tiles = tileMap.get(hrid);
+                const tiles = tileMap.get(resolveStoredHrid(hrid, (key) => tileMap.has(key)));
                 if (tiles) {
                     for (const tile of tiles) {
                         if (seen.has(tile)) continue;
@@ -3747,9 +3762,12 @@ ${unpricedTitle(unpriced)}`;
         const result = findTab(this._config, tabId);
         if (!result) return;
         const items = result.tab.items;
+        // A tile names a belt by its current hrid; the tab may hold it under the old one (never rewritten)
+        const stored = (hrid) => resolveStoredHrid(hrid, (key) => items.includes(key));
         // Find indices (skip LINEBREAK_HRID for matching, but preserve them in array)
-        const fromIndex = items.indexOf(draggedHrid);
-        const targetIndex = items.indexOf(targetHrid);
+        const fromIndex = items.indexOf(stored(draggedHrid));
+        const targetIndex = items.indexOf(stored(targetHrid));
+        if (fromIndex === targetIndex) return;
         if (fromIndex === -1 || targetIndex === -1) return;
         // Calculate destination: after removing source, where does target land?
         let toIndex = targetIndex;
@@ -4012,7 +4030,8 @@ ${unpricedTitle(unpriced)}`;
 
         const lowerQuery = query ? query.toLowerCase() : '';
         const currentTab = findTab(this._config, tabId)?.tab;
-        const currentItems = new Set(currentTab?.items || []);
+        // A belt the tab holds under its old name counts as held under the name the game lists now
+        const currentItems = withBeltAliases(currentTab?.items || []);
         // Build map: baseHrid → Set<enhancementLevel> from current inventory
         const levelMap = new Map();
         for (const item of dataManager.getInventory() || []) {
@@ -4378,7 +4397,8 @@ ${unpricedTitle(unpriced)}`;
         container.innerHTML = '';
         const categories = this._getCategories();
         const currentTab = findTab(this._config, tabId)?.tab;
-        const currentItems = new Set(currentTab?.items || []);
+        // A belt the tab holds under its old name counts as held under the name the game lists now
+        const currentItems = withBeltAliases(currentTab?.items || []);
 
         for (const cat of categories) {
             const catItems = this._getItemsInCategory(cat.hrid);
@@ -4682,7 +4702,8 @@ ${unpricedTitle(unpriced)}`;
 
         const includeConsumables = config.getSetting('inventoryTabs_loadoutIncludeConsumables');
         const currentTab = findTab(this._config, tabId)?.tab;
-        const currentItems = new Set(currentTab?.items || []);
+        // A belt the tab holds under its old name counts as held under the name the game lists now
+        const currentItems = withBeltAliases(currentTab?.items || []);
 
         entries.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -4986,7 +5007,8 @@ ${unpricedTitle(unpriced)}`;
         const renderRows = () => {
             panel.innerHTML = '';
             for (const { tab, depth } of this._flattenTabs(this._config.tabs)) {
-                const alreadyAdded = tab.items.includes(itemHrid);
+                // Held under either belt name; removeItem takes off whichever the tab stores
+                const alreadyAdded = tab.items.includes(resolveStoredHrid(itemHrid, (key) => tab.items.includes(key)));
                 const btn = document.createElement('button');
                 btn.textContent = (alreadyAdded ? '\u2713 ' : '') + '\u00a0'.repeat(depth * 2) + tab.name;
                 styleRow(

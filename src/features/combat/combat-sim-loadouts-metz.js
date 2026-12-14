@@ -255,11 +255,11 @@ function schedulePublish() {
     if (publishTimeout) {
         return;
     }
-    publishTimeout = setTimeout(() => {
+    // scheduleTimeout drops the id once it fires; registerTimeout kept every fired one until clearAll
+    publishTimeout = timerRegistry.scheduleTimeout(() => {
         publishTimeout = null;
         publish();
     }, PUBLISH_DEBOUNCE_MS);
-    timerRegistry.registerTimeout(publishTimeout);
 }
 
 /**

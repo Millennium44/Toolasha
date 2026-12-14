@@ -61,9 +61,9 @@ import {
     scaleTalismanModifier,
     toSimTalismans,
 } from '../../utils/talisman-bonuses.js';
-import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
+import { getItemDetailResolved, resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits, talismanLines } from '../../utils/talisman-line-sets.js';
-import { isTestServer } from '../../utils/game-server.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import {
     addTalismanLine,
     removeTalismanLine,
@@ -3383,7 +3383,7 @@ export class SimEditor {
      */
     _renderTalismanRows(dto, gameData, belt) {
         const modifierDetailMap = gameData?.talismanModifierDetailMap;
-        if (!isTestServer() || !modifierDetailMap || !belt?.hrid) return '';
+        if (!talismansActive() || !modifierDetailMap || !belt?.hrid) return '';
         const itemDetailMap = gameData.itemDetailMap || {};
         const beltRef = { itemHrid: belt.hrid, enhancementLevel: belt.enhancementLevel || 0 };
         const slots = getBeltSlotCount(beltRef, itemDetailMap);
@@ -3633,7 +3633,7 @@ export class SimEditor {
 
             html += editorRowOpen(equipRow++);
             html += `<span style="color:#888; width:70px; flex-shrink:0;">${label}</span>`;
-            html += `<span style="color:#e0e0e0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(equip.hrid, name)}</span>`;
+            html += `<span style="color:#e0e0e0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(resolveBeltHrid(equip.hrid, itemDetailMap), name)}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:11px;">+</span>`;
             html += `<input type="number" min="0" max="${maxEnhancementLevel()}" value="${equip.enhancementLevel}"
                 data-enhance-slot="${slotType}"
@@ -5719,9 +5719,12 @@ export class SimEditor {
             const editEquip = edited.equipment?.[slot];
             if (!origEquip && !editEquip) continue;
 
-            if (origEquip?.hrid !== editEquip?.hrid) {
-                const origName = itemDetailMap[origEquip?.hrid]?.name || origEquip?.hrid?.split('/').pop() || 'Empty';
-                const editName = itemDetailMap[editEquip?.hrid]?.name || editEquip?.hrid?.split('/').pop() || 'Empty';
+            // A belt saved under its old hrid is the same item as its new name: compared and named as the game lists it
+            if (resolveBeltHrid(origEquip?.hrid, itemDetailMap) !== resolveBeltHrid(editEquip?.hrid, itemDetailMap)) {
+                const nameOf = (equip) =>
+                    getItemDetailResolved(itemDetailMap, equip?.hrid)?.name || equip?.hrid?.split('/').pop() || 'Empty';
+                const origName = nameOf(origEquip);
+                const editName = nameOf(editEquip);
                 changes.push(`${origName} \u2192 ${editName}`);
             } else if (origEquip?.enhancementLevel !== editEquip?.enhancementLevel) {
                 const label = slotNames[slot];

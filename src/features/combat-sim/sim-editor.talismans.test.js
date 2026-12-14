@@ -50,7 +50,8 @@ vi.mock('../../utils/character-key.js', () => ({
     readScoped: async (_base, _store, defaultValue = null) => defaultValue,
     writeScoped: async () => {},
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     marketUndercutAlerts: () => null,
     marketDepthCap: () => null,
     guildMemberSkills: () => null,
@@ -564,5 +565,33 @@ describe('Belt equipment row', () => {
         const { el } = open([dtoWith('player1', '/items/large_talisman_belt', null)]);
         expect(beltRow(el)).toBeTruthy();
         expect(el.textContent).not.toContain('could not be drawn');
+    });
+});
+
+describe('run label for a belt saved under its old hrid', () => {
+    test('names the belt by the name the game lists now, and a re-pick of the same belt is no change', async () => {
+        const { RENAMED_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+        game.gameData.itemDetailMap = { ...RENAMED_BELT_ITEMS };
+        const { editor } = open([dtoWith('player1', '/items/large_talisman_belt', null, 5)]);
+        const edited = editor._editedDTOs.player1;
+        edited.equipment[BELT] = { hrid: '/items/dragon_belt', enhancementLevel: 5 };
+        expect(editor.generateSimLabel('player1')).toContain("Orion's Belt \u2192 Dragon Belt");
+        expect(editor.generateSimLabel('player1')).not.toContain('large_talisman_belt');
+        // The same belt picked again under its new hrid, one level up: a level change, not a swap
+        edited.equipment[BELT] = { hrid: '/items/orions_belt', enhancementLevel: 6 };
+        expect(editor.generateSimLabel('player1')).toContain('Belt +5\u2192+6');
+        expect(editor.generateSimLabel('player1')).not.toContain('\u2192 Orion');
+    });
+});
+
+describe('Belt row icon for a belt saved under its old hrid', () => {
+    test('takes the artwork of the belt the game lists now', async () => {
+        const { RENAMED_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+        game.gameData.itemDetailMap = { ...RENAMED_BELT_ITEMS };
+        const { el } = open([dtoWith('player1', '/items/large_talisman_belt', null, 2)]);
+        const icons = [...el.querySelectorAll('[data-sim-item-icon]')].map((i) => i.getAttribute('data-sim-item-icon'));
+        expect(icons).toContain('/items/orions_belt');
+        expect(icons).not.toContain('/items/large_talisman_belt');
+        expect(el.textContent).toContain("Orion's Belt");
     });
 });

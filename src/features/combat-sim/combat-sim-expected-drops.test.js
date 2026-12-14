@@ -214,3 +214,51 @@ describe('dungeon reward tier scaling', () => {
         expect(drops.get('/items/chimerical_refinement_chest')).toBeCloseTo(1.2 * 2 * step);
     });
 });
+
+describe('a refinement chest below certainty rolls once per chest share', () => {
+    const REFINEMENT = '/items/constellation_refinement_chest';
+    const TEMPLE = '/actions/combat/constellation_temple';
+    const templeData = {
+        combatMonsterDetailMap: {},
+        actionDetailMap: {
+            [TEMPLE]: {
+                combatZoneInfo: {
+                    dungeonInfo: {
+                        rewardDropTable: [
+                            { itemHrid: '/items/constellation_chest', dropRate: 1, minCount: 1, maxCount: 1 },
+                            { itemHrid: REFINEMENT, dropRate: 0.33, minCount: 1, maxCount: 1 },
+                        ],
+                    },
+                },
+            },
+        },
+    };
+
+    test('a solo run with a quantity bonus gets a roll per chest, as the chest-luck reading expects', () => {
+        // Live (test server, solo Chimerical T1, 2026-11-11): four refinement chests from one completion at a 33%
+        // rate, so the roll is repeated for every chest share the completion pays (refinementLuck's model). The
+        // sim credited one roll a completion, a fifth or less of that for a solo player.
+        const drops = calculateExpectedDrops(
+            dungeonResult({ zoneName: TEMPLE, numberOfPlayers: 1, combatDropQuantity: { player1: 0.3 } }),
+            templeData
+        );
+        expect(drops.get(REFINEMENT)).toBeCloseTo(10 * 5 * 1.3 * 0.33);
+    });
+
+    test('no jump at certainty: a rate just under 1 pays just under the guaranteed count', () => {
+        const near = structuredClone(templeData);
+        near.actionDetailMap[TEMPLE].combatZoneInfo.dungeonInfo.rewardDropTable[1].dropRate = 0.999;
+        const solo = { zoneName: TEMPLE, numberOfPlayers: 1, combatDropQuantity: { player1: 0 } };
+        const under = calculateExpectedDrops(dungeonResult(solo), near).get(REFINEMENT);
+        const chests = calculateExpectedDrops(dungeonResult(solo), near).get('/items/constellation_chest');
+        expect(under).toBeCloseTo(chests * 0.999);
+    });
+
+    test('a level-gapped party member rolls on the same reduced share as the chest', () => {
+        const drops = calculateExpectedDrops(
+            dungeonResult({ zoneName: TEMPLE, debuffOnLevelGap: { player1: -0.9 } }),
+            templeData
+        );
+        expect(drops.get(REFINEMENT)).toBeCloseTo(10 * 0.1 * 0.33);
+    });
+});

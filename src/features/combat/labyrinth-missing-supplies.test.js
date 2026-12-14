@@ -20,7 +20,8 @@ vi.mock('../../core/dom-observer.js', () => ({
         }),
     },
 }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     consumablesPanel: () => game.panel,
     guildMemberSkills: () => null,
     marketUndercutAlerts: () => null,

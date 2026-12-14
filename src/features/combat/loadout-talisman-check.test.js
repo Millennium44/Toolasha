@@ -17,7 +17,8 @@ const game = vi.hoisted(() => ({
 }));
 
 vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => game.server }));
-vi.mock('../../utils/bundle-bridge.js', () => ({
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     webSocketHook: () => null,
     marketUndercutAlerts: () => null,
     guildMemberSkills: () => null,

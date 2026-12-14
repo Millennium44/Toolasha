@@ -28,6 +28,8 @@ import {
 
 class GatheringStats {
     constructor() {
+        this.pendingFits = new WeakMap(); // displayElement → queued fit, one per tile (see fitLineFontSizes)
+        this.pendingSyncs = new WeakSet(); // displayElements with a layout sync queued
         this.actionElements = new Map(); // actionPanel → {actionHrid, displayElement}
         this.unregisterObserver = null;
         this.itemsUpdatedHandler = null;
@@ -619,59 +621,87 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
      * @param {HTMLElement} displayElement - Stats container
      */
     fitLineFontSizes(actionPanel, displayElement, retries = 4) {
+        // One pending fit per tile. Every price or inventory update asks for a fit of every tile, and a
+        // hidden tab runs no animation frames, so without this each update queued another frame per tile
+        // and a tab left in the background for hours ran them all at once when it came back.
+        const queued = this.pendingFits.get(displayElement);
+        if (queued) {
+            queued.actionPanel = actionPanel;
+            queued.retries = Math.max(queued.retries, retries);
+            return;
+        }
+        const job = { actionPanel, retries };
+        this.pendingFits.set(displayElement, job);
         requestAnimationFrame(() => {
-            const panelWidth = actionPanel.getBoundingClientRect().width;
-            const fallbackWidth = displayElement.getBoundingClientRect().width;
-            const rawWidth = panelWidth || fallbackWidth;
-            const availableWidth = Math.max(0, rawWidth - 16);
-            if (!availableWidth) {
-                if (retries > 0) {
-                    setTimeout(() => this.fitLineFontSizes(actionPanel, displayElement, retries - 1), 60);
-                } else {
-                    // Out of retries — reveal anyway so it's never permanently hidden.
-                    displayElement.style.visibility = '';
-                }
+            this.pendingFits.delete(displayElement);
+            this.fitLineFontSizesNow(job.actionPanel, displayElement, job.retries);
+        });
+    }
+
+    /**
+     * The fit itself, run from the frame {@link fitLineFontSizes} queued
+     * @param {HTMLElement} actionPanel - Action panel container
+     * @param {HTMLElement} displayElement - Stats container
+     * @param {number} retries - Zero-width retries left
+     */
+    fitLineFontSizesNow(actionPanel, displayElement, retries) {
+        // A tile that is gone or hidden (negative profit, the filter) has no width to fit to: waiting
+        // for one only spent four retries per update. It is fitted again when it is drawn again.
+        if (!actionPanel.isConnected || actionPanel.style.display === 'none') {
+            displayElement.style.visibility = '';
+            return;
+        }
+        const panelWidth = actionPanel.getBoundingClientRect().width;
+        const fallbackWidth = displayElement.getBoundingClientRect().width;
+        const rawWidth = panelWidth || fallbackWidth;
+        const availableWidth = Math.max(0, rawWidth - 16);
+        if (!availableWidth) {
+            if (retries > 0) {
+                setTimeout(() => this.fitLineFontSizes(actionPanel, displayElement, retries - 1), 60);
+            } else {
+                // Out of retries — reveal anyway so it's never permanently hidden.
+                displayElement.style.visibility = '';
+            }
+            return;
+        }
+
+        const baseFontSize = 11;
+        const minFontSize = 5;
+        const lines = displayElement.querySelectorAll('.mwi-action-stat-line');
+
+        lines.forEach((line) => {
+            const textSpan = line.querySelector('span');
+            if (!textSpan) {
                 return;
             }
 
-            const baseFontSize = 11;
-            const minFontSize = 5;
-            const lines = displayElement.querySelectorAll('.mwi-action-stat-line');
+            textSpan.style.setProperty('display', 'inline-block');
+            textSpan.style.setProperty('transform-origin', 'left center');
+            textSpan.style.setProperty('transform', 'scaleX(1)');
 
-            lines.forEach((line) => {
-                const textSpan = line.querySelector('span');
-                if (!textSpan) {
-                    return;
-                }
+            let fontSize = baseFontSize;
+            textSpan.style.setProperty('font-size', `${fontSize}px`, 'important');
+            let textWidth = textSpan.getBoundingClientRect().width;
+            let iterations = 0;
 
-                textSpan.style.setProperty('display', 'inline-block');
-                textSpan.style.setProperty('transform-origin', 'left center');
-                textSpan.style.setProperty('transform', 'scaleX(1)');
-
-                let fontSize = baseFontSize;
+            while (textWidth > availableWidth && fontSize > minFontSize && iterations < 20) {
+                fontSize -= 1;
                 textSpan.style.setProperty('font-size', `${fontSize}px`, 'important');
-                let textWidth = textSpan.getBoundingClientRect().width;
-                let iterations = 0;
+                textWidth = textSpan.getBoundingClientRect().width;
+                iterations += 1;
+            }
 
-                while (textWidth > availableWidth && fontSize > minFontSize && iterations < 20) {
-                    fontSize -= 1;
-                    textSpan.style.setProperty('font-size', `${fontSize}px`, 'important');
-                    textWidth = textSpan.getBoundingClientRect().width;
-                    iterations += 1;
-                }
-
-                if (textWidth > availableWidth) {
-                    const scaleX = Math.max(0.6, availableWidth / textWidth);
-                    textSpan.style.setProperty('transform', `scaleX(${scaleX})`);
-                }
-            });
-
-            // Reveal now that sizing is complete.
-            displayElement.style.visibility = '';
-
-            this.syncStatsLayout(actionPanel, displayElement);
-            this.scheduleStatsLayoutSync(actionPanel, displayElement);
+            if (textWidth > availableWidth) {
+                const scaleX = Math.max(0.6, availableWidth / textWidth);
+                textSpan.style.setProperty('transform', `scaleX(${scaleX})`);
+            }
         });
+
+        // Reveal now that sizing is complete.
+        displayElement.style.visibility = '';
+
+        this.syncStatsLayout(actionPanel, displayElement);
+        this.scheduleStatsLayoutSync(actionPanel, displayElement);
     }
 
     getResizeObserver() {
@@ -714,7 +744,11 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
     }
 
     scheduleStatsLayoutSync(actionPanel, displayElement) {
+        // One pending sync per tile, for the same reason as fitLineFontSizes
+        if (this.pendingSyncs.has(displayElement)) return;
+        this.pendingSyncs.add(displayElement);
         requestAnimationFrame(() => {
+            this.pendingSyncs.delete(displayElement);
             this.syncStatsLayout(actionPanel, displayElement);
             requestAnimationFrame(() => {
                 this.syncStatsLayout(actionPanel, displayElement);

@@ -49,6 +49,7 @@
 import { serverNow } from '../core/server-clock.js';
 import { pruneTombstones, tombstoneStamp, unionTombstones } from './deletion-tombstones.js';
 import { registerSyncMerge } from './sync-merge-registry.js';
+import { otherBeltHrid } from './talisman-belt-aliases.js';
 
 /**
  * The unscoped key the list lives under; the real key carries the character id.
@@ -315,9 +316,12 @@ export function addToWatchlist(entries, items, source = null, { addedAt } = {}) 
         if (!item?.hrid) continue;
         const key = entryKey(item);
         if (known.has(key)) continue;
+        const level = Number(item.enhancementLevel) || 0;
+        // A belt already listed under its name from before the 2026-12-13 rename is the same row
+        const alias = otherBeltHrid(item.hrid);
+        if (alias && known.has(watchlistKey(alias, level))) continue;
         known.add(key);
 
-        const level = Number(item.enhancementLevel) || 0;
         const row = { hrid: item.hrid, name: item.name || item.hrid, source };
         // Only when there is one: a `enhancementLevel: 0` on every row would be
         // a stored-shape change for every list that never asked for one

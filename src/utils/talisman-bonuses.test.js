@@ -152,12 +152,24 @@ describe('computeTalismanBonuses', () => {
 
     test('off the test server gives nothing even with a belt and talismans', () => {
         server.test = false;
+        // live before the patch: the game data carries no talisman line table
+        const out = computeTalismanBonuses({
+            ...base,
+            modifierDetailMap: {},
+            belt: large10,
+            talismans: [talisman(1, 1, [['milking_speed', 6]])],
+        });
+        expect(out).toEqual({ noncombat: {}, buffs: {}, combat: {} });
+    });
+
+    test('live game data that carries the line table has talismans, whatever the host', () => {
+        server.test = false;
         const out = computeTalismanBonuses({
             ...base,
             belt: large10,
             talismans: [talisman(1, 1, [['milking_speed', 6]])],
         });
-        expect(out).toEqual({ noncombat: {}, buffs: {}, combat: {} });
+        expect(out).not.toEqual({ noncombat: {}, buffs: {}, combat: {} });
     });
 
     test('unknown modifiers and out-of-range grades are skipped, not zeroed into NaN', () => {
