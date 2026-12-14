@@ -644,6 +644,33 @@ describe('versionSplit', () => {
             expect(split.movement.askMove).toBeNull();
         });
 
+        test('cannot tell what moved when the end cohorts were forecast under different pricing modes', () => {
+            const moded = (version, deviation, bidDeviation, pricingMode) =>
+                cohort(version, 6, deviation, bidDeviation).map((pair) => ({ ...pair, pricingMode }));
+            // Both series shift alike, but the forecast itself moved with the Buy/Sell sides
+            const changed = versionSplit([...moded('3.32', 0, -2, 'hybrid'), ...moded('3.33', -30, -33, 'optimistic')]);
+            expect(changed.movement.decidable).toBe(false);
+            expect(changed.movement.verdict).toBe('mode_changed');
+            expect(changed.movement.text).toMatch(/can.t tell/i);
+            expect(changed.movement.text).not.toContain('the market moved');
+            // Pairs recorded before the mode was stored are their own, unknown mode
+            const legacy = versionSplit([...cohort('3.32', 6, 0, -2), ...moded('3.33', -30, -33, 'hybrid')]);
+            expect(legacy.movement.verdict).toBe('mode_changed');
+            // One cohort holding two modes is no single mode to compare
+            const mixed = versionSplit([
+                ...moded('3.32', 0, -2, 'hybrid').slice(0, 3),
+                ...moded('3.32', 0, -2, 'optimistic').slice(0, 3),
+                ...moded('3.33', -30, -33, 'hybrid'),
+            ]);
+            expect(mixed.movement.verdict).toBe('mode_changed');
+            // The same mode at both ends still reads as before
+            const same = versionSplit([
+                ...moded('3.32', 0, -2, 'optimistic'),
+                ...moded('3.33', -30, -33, 'optimistic'),
+            ]);
+            expect(same.movement.verdict).toBe('market_moved');
+        });
+
         test('refuses on a single speaking cohort', () => {
             const split = versionSplit([...cohort('3.32', 6, -10, -10), ...cohort('3.33', 2, -30, -30)]);
             expect(split.movement.decidable).toBe(false);
