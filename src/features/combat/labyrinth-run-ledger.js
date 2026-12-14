@@ -406,8 +406,13 @@ class LabyrinthRunLedger {
      * @returns {Promise<boolean>} Whether a write landed
      */
     async _append(ended) {
+        const owner = dataManager.getCurrentCharacterId?.() || null;
         const ledger = this._ledger();
         await ledger.load();
+        // The character changed while the read was out. The record resolves its key when the write runs, so
+        // going on would put this run, and with it the ring just read for the departing character, under the
+        // arriving character's key. The same trade `observe` makes: a lost run beats a misfiled one.
+        if ((dataManager.getCurrentCharacterId?.() || null) !== owner) return false;
         // A run's first ending stands. `recorded` only knows this session, and
         // the ring's merge lets what is in memory win over what is stored — so
         // a run re-recorded after a reload (the server's post-run re-sends land
