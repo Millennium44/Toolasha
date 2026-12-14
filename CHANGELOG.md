@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Seen loadouts keep the whole party
+
+Guild loadout capture no longer drops teammates seen while it is still loading after a character switch, and ignores late messages from a connection the game has replaced.
+
 ### Market volume split counts quiet hours fairly
 
 With merged market history, an hour that has volume but no price no longer counts all of its volume as sold in the 1d/3d/5d Bought/Sold rows; it is split evenly like an hour with no spread.
