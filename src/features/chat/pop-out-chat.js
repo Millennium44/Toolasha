@@ -102,6 +102,8 @@ function resolveMessage(message) {
         id: message.id,
         channel: message.chan || '',
         sName: message.sName || '',
+        // The sender's character id, so the block filter can match a renamed player by id
+        cId: message.cId ?? null,
         m: resolvedText,
         t: message.t || '',
         isSystem: !!message.isSystemMessage,
@@ -309,7 +311,7 @@ class PopOutChat {
         const resolved = resolveMessage(message);
 
         // Drop messages from blocked players
-        if (!resolved.isSystem && chatBlockList.isBlocked(resolved.sName)) {
+        if (!resolved.isSystem && chatBlockList.isBlocked(resolved.sName, resolved.cId)) {
             this.blockedCount++;
             this._relayPost({ type: 'blocked_count', count: this.blockedCount });
             return;
@@ -440,7 +442,9 @@ class PopOutChat {
         // Serialize buffer: Map → plain object, filtering blocked players
         const bufferSnapshot = {};
         for (const [hrid, messages] of this.messageBuffer.entries()) {
-            bufferSnapshot[hrid] = messages.filter((msg) => msg.isSystem || !chatBlockList.isBlocked(msg.sName));
+            bufferSnapshot[hrid] = messages.filter(
+                (msg) => msg.isSystem || !chatBlockList.isBlocked(msg.sName, msg.cId)
+            );
         }
 
         this._relayPost({
