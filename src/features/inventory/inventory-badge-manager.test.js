@@ -1069,7 +1069,8 @@ describe('items expected to carry a price (unpriced mark)', () => {
                     name: 'Trainee Sword',
                     equipmentDetail: { type: '/equipment_types/main_hand' },
                 },
-                '/items/gold_coin': { name: 'Coin' },
+                // The game's coin hrid (not /items/gold_coin, which no game message carries)
+                '/items/coin': { name: 'Coin', categoryHrid: '/item_categories/currency' },
             },
         };
         mocks.priceBatch = new Map([['/items/cheese:0', { ask: 100, bid: 90 }]]);
@@ -1093,6 +1094,34 @@ describe('items expected to carry a price (unpriced mark)', () => {
         expect(trainee.dataset.askValue).toBe('0');
         expect(trainee.dataset.expectPrice).toBeUndefined();
         expect(coin.dataset.expectPrice).toBeUndefined();
+    });
+
+    test('the coin tile, found by its sprite, stays 0 with no flag even when the book quotes it', async () => {
+        mocks.priceBatch.set('/items/coin:0', { ask: 1, bid: 1 });
+        const coin = itemEl('Coin', 52_000);
+        const use = document.createElement('use');
+        use.setAttribute('href', '/static/media/items_sprite.abc.svg#coin');
+        coin.querySelector('svg').appendChild(use);
+        await inventoryBadgeManager.calculateItemPrices([coin], [], new Map());
+
+        expect([coin.dataset.askValue, coin.dataset.bidValue]).toEqual(['0', '0']);
+        expect(coin.dataset.expectPrice).toBeUndefined();
+    });
+
+    test('a labyrinth seal left out by its setting, and a guild token, are deliberately 0 with no flag', async () => {
+        mocks.settings.networth_includeLabyrinthTokens = false;
+        mocks.initData.itemDetailMap['/items/seal_of_gathering'] = { name: 'Seal of Gathering' };
+        mocks.initData.itemDetailMap['/items/guild_token'] = {
+            name: 'Guild Token',
+            categoryHrid: '/item_categories/currency',
+        };
+        const seal = itemEl('Seal of Gathering', 2);
+        const token = itemEl('Guild Token', 40);
+        await inventoryBadgeManager.calculateItemPrices([seal, token], [], new Map());
+
+        expect([seal.dataset.askValue, token.dataset.askValue]).toEqual(['0', '0']);
+        expect(seal.dataset.expectPrice).toBeUndefined();
+        expect(token.dataset.expectPrice).toBeUndefined();
     });
 
     test('a flag left by an earlier pass is cleared when the tile becomes deliberately 0', async () => {
