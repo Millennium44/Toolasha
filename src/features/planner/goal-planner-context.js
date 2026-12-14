@@ -214,6 +214,20 @@ function costSideIncomplete(profit) {
 }
 
 /**
+ * Whether a production profit valued its output at a craft-cost estimate because nothing quotes it.
+ *
+ * That estimate is the recipe's full input cost, while the margin bills the Artisan-reduced inputs and
+ * gets Gourmet copies for nothing, so the difference reads as a profit nobody can sell for. Unlike an
+ * output priced at nothing (understated, conservative), this one is overstated.
+ *
+ * @param {Object} profit - A result from the production calculator
+ * @returns {boolean} Whether the output's value is an estimate rather than a price
+ */
+function outputSideEstimated(profit) {
+    return profit?.outputPriceEstimated === true;
+}
+
+/**
  * What a gathering method puts on the market each hour.
  *
  * The drop table, less the raw items Processing Tea turns into their processed
@@ -299,9 +313,10 @@ function trainingDrinkCostOf(profit) {
 /**
  * The signed hourly margin of an action, for costing the XP it trains.
  *
- * Null when it cannot be trusted: no result, a non-finite margin, or a cost
+ * Null when it cannot be trusted: no result, a non-finite margin, a cost
  * side with an item that has no market listing (that margin treats the item as
- * free, and a cost that cannot be read is not a cost of zero).
+ * free, and a cost that cannot be read is not a cost of zero), or an output
+ * valued at a craft-cost estimate (see {@link outputSideEstimated}).
  *
  * @param {Object|null} profit - A profit calculator result
  * @returns {number|null} Gold per hour, negative for a loss, or null if unknown
@@ -309,7 +324,7 @@ function trainingDrinkCostOf(profit) {
 function trainingMarginOf(profit) {
     const margin = profit?.profitPerHour;
     if (typeof margin !== 'number' || !Number.isFinite(margin)) return null;
-    return costSideIncomplete(profit) ? null : margin;
+    return costSideIncomplete(profit) || outputSideEstimated(profit) ? null : margin;
 }
 
 /**
@@ -604,6 +619,7 @@ async function measureGoldRates(onProgress) {
     const trainingSales = [];
     const notes = [];
     let unpriceable = 0;
+    let unsellable = 0;
 
     for (const { hrid, action } of availableActions(GATHERING_TYPES)) {
         try {
@@ -646,6 +662,10 @@ async function measureGoldRates(onProgress) {
                 unpriceable += 1;
                 continue;
             }
+            if (outputSideEstimated(profit)) {
+                unsellable += 1;
+                continue;
+            }
             rates.push({
                 actionHrid: hrid,
                 label: action.name || humanise(hrid),
@@ -674,6 +694,12 @@ async function measureGoldRates(onProgress) {
         notes.push(
             `${unpriceable} action${unpriceable === 1 ? '' : 's'} could not be ranked: something they consume ` +
                 'has no market listing, and a cost that cannot be read is not a cost of zero.'
+        );
+    }
+    if (unsellable > 0) {
+        notes.push(
+            `${unsellable} craft${unsellable === 1 ? '' : 's'} could not be ranked: what they make has no market ` +
+                'price, and its craft cost is not a price anyone pays for it.'
         );
     }
 

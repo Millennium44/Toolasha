@@ -412,6 +412,28 @@ describe('a cost that could not be priced is not a cost of zero', () => {
         expect(context.rateNotes).toEqual([]);
     });
 
+    test('an output valued at its own craft cost is not an income, and does not make training pay', async () => {
+        // Shaped as profit-calculator.js returns it when the output has no market price: revenue is the
+        // recipe's full input cost, while the margin's material bill is Artisan-reduced and Gourmet copies
+        // come free, so the difference reads as profit nobody can sell for
+        rates.production = {
+            '/actions/cooking/stew': {
+                profitPerHour: 900_000,
+                outputPriceMissing: true,
+                outputPriceEstimated: true,
+                hasMissingPrices: false,
+                materialCosts: [{ itemHrid: '/items/egg', missingPrice: false }],
+            },
+        };
+
+        const context = await buildPlannerContext();
+        expect(context.goldRates().map((rate) => rate.kind)).toEqual(['gathering']);
+        expect(context.rateNotes.join(' ')).toContain('craft cost');
+        const [cooking] = context.xpRates('/skills/cooking');
+        expect(cooking.goldPerHour).toBeNull();
+        expect(cooking.goldKnown).toBe(false);
+    });
+
     test('gathering and production say they have no ceiling, since they have none', async () => {
         const context = await buildPlannerContext();
         for (const rate of context.goldRates()) {
