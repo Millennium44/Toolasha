@@ -422,7 +422,7 @@ class ExpectedValueCalculator {
                 const resolved = this.resolveSellSideValue(itemHrid);
                 const price = resolved?.value ?? null;
                 const itemDetails = dataManager.getItemDetails(itemHrid);
-                const canBeSold = Boolean(resolved?.needsTax) && itemDetails?.isTradable !== false;
+                const canBeSold = Boolean(resolved?.needsTax) && itemDetails?.isTradable === true;
 
                 priceMap[itemHrid] = {
                     price,
@@ -592,7 +592,7 @@ class ExpectedValueCalculator {
 
             // Check if item is tradeable (for tax calculation)
             const itemDetails = dataManager.getItemDetails(itemHrid);
-            const canBeSold = itemDetails?.isTradable !== false;
+            const canBeSold = itemDetails?.isTradable === true;
 
             // A nested container is opened, not sold: its contents were taxed
             // when resolved. The same applies to net special-currency values.
@@ -1064,7 +1064,7 @@ class ExpectedValueCalculator {
             const nestedEstimated = isSelfDrop ? 0 : resolved?.estimatedCount || 0;
 
             // Calculate expected value for this drop
-            const itemCanBeSold = itemDetails.isTradable !== false;
+            const itemCanBeSold = itemDetails.isTradable === true;
 
             const dropValue =
                 price !== null

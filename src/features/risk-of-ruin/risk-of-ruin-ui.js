@@ -904,7 +904,8 @@ class RiskOfRuinUI {
                 startLevel,
                 targetLevel,
             };
-            if (itemDetails.isTradable !== false) {
+            // The game marks tradables with `isTradable: true` and leaves the field off untradable gear
+            if (itemDetails.isTradable === true) {
                 this._setDepthCapContext({
                     costPerAction: enhancementModel.expectedTotalCost,
                     // The run produces the +targetLevel variant, so only that variant's bid book applies

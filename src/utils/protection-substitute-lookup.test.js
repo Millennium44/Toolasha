@@ -56,6 +56,7 @@ describe('isProtectionSubstitute', () => {
 describe('suggestProtectionSubstituteProxyPrice', () => {
     test("returns the universal protection item's price and hrid for a known substitute", () => {
         expectedValueCalculator.getDropPriceInfo.mockReturnValue({ value: 192000, needsTax: true });
+        dataManager.getItemDetails.mockReturnValue({ isTradable: true });
 
         const result = suggestProtectionSubstituteProxyPrice('/items/chimerical_quiver');
 
@@ -65,7 +66,8 @@ describe('suggestProtectionSubstituteProxyPrice', () => {
 
     test('nets the quote for an untradeable substitute, which the EV calculator never taxes', () => {
         expectedValueCalculator.getDropPriceInfo.mockReturnValue({ value: 192000, needsTax: true });
-        dataManager.getItemDetails.mockReturnValue({ isTradable: false });
+        // The game omits isTradable on an untradable item; it never sends false
+        dataManager.getItemDetails.mockReturnValue({ name: 'Chimerical Quiver' });
 
         const result = suggestProtectionSubstituteProxyPrice('/items/chimerical_quiver');
 

@@ -178,7 +178,7 @@ describe('drawChestPayout', () => {
         initData.openableLootDropMap['/items/test_chest'] = [
             { itemHrid: '/items/soulbound_thing', dropRate: 1, minCount: 3, maxCount: 3 },
         ];
-        itemDetails['/items/soulbound_thing'] = { isTradable: false };
+        itemDetails['/items/soulbound_thing'] = { name: 'Soulbound Thing' };
         dropPrices['/items/soulbound_thing'] = 50;
 
         expect(drawChestPayout('/items/test_chest', fixedRng(0))).toBe(150);
@@ -195,8 +195,8 @@ describe('drawChestPayout', () => {
             { itemHrid: tokenHrid, dropRate: 0.05, minCount: 1500, maxCount: 3000 },
         ];
         itemDetails[essenceHrid] = { isTradable: true };
-        itemDetails[tokenHrid] = { isTradable: null };
-        itemDetails[nestedChestHrid] = { isTradable: null };
+        itemDetails[tokenHrid] = { name: 'No flag' };
+        itemDetails[nestedChestHrid] = { name: 'No flag' };
         dropPrices[essenceHrid] = 200;
         dropPrices[tokenHrid] = 4200;
         dropPrices[nestedChestHrid] = 10_000;

@@ -97,6 +97,25 @@ export function materialsCost(materials, side) {
 }
 
 /**
+ * How many materials in a level's list {@link materialsCost} could not price at one side of the book.
+ *
+ * `materialsCost` adds those as nothing, so its total is only part of the bill when this is above zero
+ * and has to say so where it is shown.
+ *
+ * @param {Array<Object>} materials - From `upgradeCostsMap`
+ * @param {string} side - `ask` or `bid`
+ * @returns {number}
+ */
+export function unpricedMaterials(materials, side) {
+    let unpriced = 0;
+    for (const material of materials || []) {
+        if (!material?.count || material.itemHrid === '/items/coin') continue;
+        if (!(priceOfMaterial(material.itemHrid, side) > 0)) unpriced++;
+    }
+    return unpriced;
+}
+
+/**
  * Rooms the player has said they are not saving for.
  *
  * Held in memory and mirrored to storage, because the affordability count is
@@ -656,6 +675,10 @@ class HousesPanel {
         // decision.
         const ask = materialsCost(room.materials, 'ask');
         const bid = materialsCost(room.materials, 'bid');
+        // A material with no quote on a side is not free there: that side's figure is part of the bill
+        const askUnpriced = unpricedMaterials(room.materials, 'ask');
+        const bidUnpriced = unpricedMaterials(room.materials, 'bid');
+        const unpricedNote = (count) => (count ? ` (+${count} unpriced)` : '');
 
         const cost = document.createElement('div');
         cost.textContent = `Upgrade cost ${formatLargeNumber(Math.round(room.cost))}`;
@@ -668,11 +691,11 @@ class HousesPanel {
             Object.assign(sides.style, { display: 'flex', gap: '10px', marginBottom: '2px' });
 
             const askEl = document.createElement('span');
-            askEl.textContent = `${formatLargeNumber(Math.round(ask))} ask`;
+            askEl.textContent = `${formatLargeNumber(Math.round(ask))} ask${unpricedNote(askUnpriced)}`;
             askEl.style.color = '#f87171';
 
             const bidEl = document.createElement('span');
-            bidEl.textContent = `${formatLargeNumber(Math.round(bid))} bid`;
+            bidEl.textContent = `${formatLargeNumber(Math.round(bid))} bid${unpricedNote(bidUnpriced)}`;
             bidEl.style.color = COLORS.accent;
 
             sides.append(askEl, bidEl);

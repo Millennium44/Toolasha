@@ -128,7 +128,18 @@ describe('the Houses panel says what is still missing', () => {
         const text = detailText([{ itemHrid: '/items/coin', count: 9000 }]);
         // 300 lumber at the bid 3 + 7 goo at the vendor's 5
         expect(text).toContain('Missing materials cost about 935');
-        expect(text).not.toContain('unpriced');
+        // The shortfall line has no unpriced part (the ask/bid figures above it may: no ask is quoted here)
+        expect(text).not.toContain('935 (+');
+    });
+
+    test('a material with no quote on one side flags that side of the book, not the other', () => {
+        // Lumber quoted on both sides; goo has an ask only, so the bid figure leaves it out
+        game.prices = { '/items/birch_lumber': 2, '/items/mystery_goo': { ask: 10 } };
+        const text = detailText([{ itemHrid: '/items/coin', count: 9000 }]);
+        // 5000 coins + 300 lumber at 2 + 7 goo at 10 on the ask; the bid has no goo
+        expect(text).toContain('5670 ask');
+        expect(text).not.toContain('5670 ask (+');
+        expect(text).toContain('5600 bid (+1 unpriced)');
     });
 
     test('everything held says so', () => {

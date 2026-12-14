@@ -310,7 +310,11 @@ beforeEach(() => {
     };
     game.details = {
         '/items/refined_spear': { name: 'Refined Spear', equipmentDetail: { type: '/equipment_types/main_hand' } },
-        '/items/plain_spear': { name: 'Plain Spear', equipmentDetail: { type: '/equipment_types/main_hand' } },
+        '/items/plain_spear': {
+            name: 'Plain Spear',
+            isTradable: true,
+            equipmentDetail: { type: '/equipment_types/main_hand' },
+        },
         '/items/shard': { name: 'Shard' },
         '/items/cheese_sword': { name: 'Cheese Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
         '/items/holy_sword': { name: 'Holy Sword', equipmentDetail: { type: '/equipment_types/main_hand' } },
@@ -1669,7 +1673,7 @@ describe('targets nobody is selling at that level', () => {
         const unknown = watchedTargets()[0].routes.find((route) => route.id === 'enhance');
         expect(unknown).toMatchObject({ real: null, priced: false });
 
-        game.details['/items/sinister_cape'].isTradable = false;
+        delete game.details['/items/sinister_cape'].isTradable;
         const known = watchedTargets()[0].routes.find((route) => route.id === 'enhance');
         expect(known.priced).toBe(true);
         expect(known.real).toBe(known.cash);
@@ -3530,7 +3534,11 @@ describe("the Philosopher's Mirror build as a route", () => {
             },
         };
         game.equipment = new Map();
-        game.details[PLAIN] = { name: 'Furious Spear', equipmentDetail: { type: '/equipment_types/main_hand' } };
+        game.details[PLAIN] = {
+            name: 'Furious Spear',
+            isTradable: true,
+            equipmentDetail: { type: '/equipment_types/main_hand' },
+        };
         game.details[REFINED] = {
             name: 'Furious Spear ★',
             equipmentDetail: { type: '/equipment_types/main_hand' },
@@ -4534,7 +4542,11 @@ describe('the pricing mode setting decides which side of the book each price is 
 
         beforeEach(() => {
             game.equipment = new Map();
-            game.details[PLAIN] = { name: 'Furious Spear', equipmentDetail: { type: '/equipment_types/main_hand' } };
+            game.details[PLAIN] = {
+                name: 'Furious Spear',
+                isTradable: true,
+                equipmentDetail: { type: '/equipment_types/main_hand' },
+            };
             game.details[REFINED] = {
                 name: 'Furious Spear refined',
                 equipmentDetail: { type: '/equipment_types/main_hand' },

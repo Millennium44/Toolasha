@@ -15,6 +15,7 @@ const inventoryState = vi.hoisted(() => ({
     items: [],
     reserved: new Map(),
     marketListeners: [],
+    gameListeners: {},
     unitPrice: 10,
     deferredCosts: [],
     notifyMarketUpdate: () => Promise.all(inventoryState.marketListeners.map((listener) => listener())),
@@ -46,8 +47,14 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({ itemDetailMap }),
         getInventory: () => inventoryState.items,
-        on: () => {},
-        off: () => {},
+        on: (event, handler) => {
+            (inventoryState.gameListeners[event] ||= []).push(handler);
+        },
+        off: (event, handler) => {
+            inventoryState.gameListeners[event] = (inventoryState.gameListeners[event] || []).filter(
+                (candidate) => candidate !== handler
+            );
+        },
     },
 }));
 
@@ -113,6 +120,7 @@ beforeEach(() => {
     inventoryState.items = [];
     inventoryState.reserved = new Map();
     inventoryState.marketListeners = [];
+    inventoryState.gameListeners = {};
     inventoryState.unitPrice = 10;
     inventoryState.deferredCosts = [];
 });
@@ -229,6 +237,31 @@ describe('market quote refresh', () => {
 
         houseCostDisplay.disable();
         expect(inventoryState.marketListeners).toHaveLength(0);
+    });
+});
+
+describe('game value map refresh', () => {
+    test("an open modal reprices when the game's value map arrives, and stops listening on disable", async () => {
+        try {
+            houseCostDisplay.initialize();
+            const modalContent = document.createElement('div');
+            const costsSection = document.createElement('div');
+            costsSection.className = 'HousePanel_costs__test';
+            modalContent.appendChild(costsSection);
+            document.body.appendChild(modalContent);
+            await houseCostDisplay.addCostColumn(costsSection, '/house_rooms/mystical_study', modalContent);
+            expect(modalContent.textContent).toContain('@ 10 = 10K');
+
+            // No market quote moved: only the value map (an empty book now valued, a stale quote clamped)
+            inventoryState.unitPrice = 20;
+            for (const handler of inventoryState.gameListeners.market_item_values_updated || []) handler({});
+            await vi.waitFor(() => expect(modalContent.textContent).toContain('@ 20 = 20K'));
+
+            houseCostDisplay.disable();
+            expect(inventoryState.gameListeners.market_item_values_updated || []).toHaveLength(0);
+        } finally {
+            houseCostDisplay.disable();
+        }
     });
 });
 

@@ -44,7 +44,7 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
         const resolved = expectedValueCalculator()?.resolveSellSideValue(itemHrid, enhancementLevel);
         if (!resolved) return null;
         const value =
-            resolved.needsTax && itemDetails?.isTradable !== false
+            resolved.needsTax && itemDetails?.isTradable === true
                 ? calculatePriceAfterTax(resolved.value, MARKET_TAX)
                 : resolved.value;
         return { value, source: resolved.source };

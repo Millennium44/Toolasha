@@ -89,7 +89,7 @@ describe('calculateOfflineEconomics', () => {
     });
 
     test('a value with needsTax true is not taxed when the item is non-tradeable', () => {
-        mockGetItemDetails.mockReturnValue({ isTradable: false });
+        mockGetItemDetails.mockReturnValue({ name: 'Bound Thing' });
         mockResolveSellSideValue.mockReturnValue({ value: 100, source: 'market', needsTax: true });
 
         const result = calculateOfflineEconomics({

@@ -12,6 +12,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - A second profile shared into the open profile window no longer shows the previous player's score and abilities while it loads, and loadout cards score the shrine levels you hold now.
 - Shop token badges match a twice-sold item to the right line, transmute rates work on a translated client, and the Combat Sim skill calculator drops a kept target the new player already passed.
 
+### Audit round 58: untradable items, houses, talismans
+
+- Untradable items (capes, task badges, guild credits) are no longer valued as taxed market sales in chest and container values, dungeon chest payouts or welcome-back totals, and Risk of Ruin shows the untradeable note for them.
+- An open house room reprices when the game's item values arrive, and the Houses ask/bid totals say "(+N unpriced)" when a material has no price.
+- The optimizer's Talismans section marks its belt, ranking and core results out of date after a gear or talisman change.
+
 ### Audit round 57: inventory, production board, idle alerts
 
 - Inventory badges, price badges and category totals follow a market price move, a +N stack is never priced at +0, and sorting works on a Chinese client.
