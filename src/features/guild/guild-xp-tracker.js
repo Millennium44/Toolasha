@@ -914,7 +914,14 @@ class GuildXPTracker {
         const guild = data.guild;
         // The schedule belongs to the guild this login names; no guild, or no stated offset, holds none
         setScheduleHourOffset(guild ? (guild.trialScheduleHourOffset ?? data.guildTrialScheduleHourOffset) : null);
-        if (!guild) return; // Player not in a guild
+        if (!guild) {
+            // Not in a guild. A login for the same character (a reconnect) tears nothing down first, so a guild
+            // held from before the socket dropped (left or removed while it was down) is let go here
+            if (this.ownGuildName || this.ownGuildID != null || Object.keys(this.memberMeta).length) {
+                this._onGuildLeft();
+            }
+            return;
+        }
 
         const guildName = guild.name;
         const previousGuildName = this.ownGuildName;
