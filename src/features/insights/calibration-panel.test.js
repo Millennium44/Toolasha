@@ -539,6 +539,21 @@ describe('the alchemy success cards', () => {
     });
 });
 
+describe('the persistent-gap line', () => {
+    test('claims what a median shows, not that every run agrees', () => {
+        // Six runs, four far under the forecast and two over it: flagged on the median
+        store.records = [
+            ...Array.from({ length: 4 }, (_, i) => pair('milking', 1_000_000, 500_000, i + 1)),
+            ...Array.from({ length: 2 }, (_, i) => pair('milking', 1_000_000, 1_500_000, i + 5)),
+        ];
+        calibrationPanel.show({ remember: false });
+        const titles = [...calibrationPanel.panel.querySelectorAll('[title]')].map((el) => el.title);
+        const line = titles.find((title) => title.includes('missed the same way'));
+        expect(line).toContain('The median of 6 runs');
+        expect(titles.some((title) => /At least \d+ runs agree/.test(title))).toBe(false);
+    });
+});
+
 describe('the overlay tile', () => {
     test('is only put up when asked, and opens the panel', () => {
         expect(store.rows).toHaveLength(0);

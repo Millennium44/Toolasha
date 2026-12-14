@@ -634,7 +634,9 @@ function drawGroup(body, group, all) {
                 'Persistent gap',
                 group.direction === 'optimistic' ? 'Calculator too optimistic' : 'Calculator too pessimistic',
                 ROW_COLORS.bad,
-                `At least ${group.rated} runs agree the forecast is off by ${DEFAULT_GAP_PERCENT}% or more.`
+                // A median past the band says at least half the runs miss that way, not that all of them do
+                `The median of ${group.rated} runs is off by ${DEFAULT_GAP_PERCENT}% or more: at least half of ` +
+                    'them missed the same way.'
             )
         );
     }
