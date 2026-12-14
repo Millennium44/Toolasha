@@ -76,6 +76,8 @@ vi.mock('../../core/storage.js', () => ({
         tryGet: async (key) => {
             const delay = storageState.delays.get(key);
             if (delay) await delay;
+            // `failRead` is a database that cannot be read at all
+            if (storageState.failRead) return null;
             return storageState.data.has(key)
                 ? { found: true, value: storageState.data.get(key) }
                 : { found: false, value: undefined };
@@ -260,6 +262,7 @@ describe('a room switched in another tab', () => {
         currentCharacterId = 'char1';
         storageState.data.clear();
         storageState.failUpdate = false;
+        storageState.failRead = false;
     });
 
     test('an untick here keeps the room another tab unticked since this tab read the list', async () => {
@@ -298,6 +301,28 @@ describe('a room switched in another tab', () => {
             expect(storageState.data.get('housesUntracked_char1')).toEqual(['/house_rooms/gym']);
         } finally {
             error.mockRestore();
+        }
+    });
+
+    test('a save that does not land is taken back even when the list cannot be read again', async () => {
+        storageState.data.set('housesUntracked_char1', ['/house_rooms/gym']);
+        await loadUntrackedRooms();
+        // The database stops answering: the save fails and so does the read that would show what is stored
+        storageState.failUpdate = true;
+        storageState.failRead = true;
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            expect(await setRoomTracked('/house_rooms/dojo', false)).toBe(false);
+            expect(await setRoomTracked('/house_rooms/gym', true)).toBe(false);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            // Neither change reached the disk, so neither shows
+            expect(isRoomTracked('/house_rooms/dojo')).toBe(true);
+            expect(isRoomTracked('/house_rooms/gym')).toBe(false);
+            expect(storageState.data.get('housesUntracked_char1')).toEqual(['/house_rooms/gym']);
+        } finally {
+            error.mockRestore();
+            warn.mockRestore();
         }
     });
 });

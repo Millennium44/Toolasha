@@ -152,6 +152,9 @@ export function isRoomTracked(houseRoomHrid) {
 /** Counts this tab's saves, so only the newest one to answer replaces the in-memory list */
 let untrackedWriteSeq = 0;
 
+/** Each room's newest save: a failed save takes back its own change only when nothing newer set that room */
+const roomWriteSeq = new Map();
+
 /**
  * Start or stop counting a room.
  *
@@ -177,9 +180,11 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
     const key = characterKey(UNTRACKED_KEY);
     // What this tab holds, for a stored list that is absent (a legacy list adopted for this session only)
     const held = [...untracked];
+    const wasUntracked = untracked.has(houseRoomHrid);
     if (tracked) untracked.delete(houseRoomHrid);
     else untracked.add(houseRoomHrid);
     const seq = ++untrackedWriteSeq;
+    roomWriteSeq.set(houseRoomHrid, seq);
 
     let result = null;
     try {
@@ -199,7 +204,12 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
     const stillHere = dataManager.getCurrentCharacterId() === charId && untrackedKnownFor === charId;
     if (!result) {
         console.error('[Houses] Which rooms to count could not be saved; showing what is stored.');
-        // Not saved: show what is stored rather than a change that did not land
+        // Not saved: show what is stored rather than a change that did not land. Taken back here first, since the
+        // read below keeps the list in memory when it fails too (a database that stopped answering)
+        if (stillHere && roomWriteSeq.get(houseRoomHrid) === seq) {
+            if (wasUntracked) untracked.add(houseRoomHrid);
+            else untracked.delete(houseRoomHrid);
+        }
         if (stillHere) loadUntrackedRooms();
         return false;
     }
