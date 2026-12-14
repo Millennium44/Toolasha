@@ -11,6 +11,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { escapeHtml } from '../../utils/html-escape.js';
+import { beltLabel } from '../../utils/talisman-belt-aliases.js';
 import {
     describeActionContextSource,
     resolveActionContext,
@@ -412,7 +413,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
     _headerParts(result, metric) {
         const gameData = dataManager.getInitClientData?.() || {};
         const beltName = result.belt
-            ? `${gameData.itemDetailMap?.[result.belt.itemHrid]?.name || 'Talisman Belt'} +${result.belt.enhancementLevel || 0}`
+            ? beltLabel(gameData.itemDetailMap, result.belt.itemHrid, result.belt.enhancementLevel)
             : '';
         const source = result.gearLabel ? `${escapeHtml(result.gearLabel)}: ` : '';
         const header =

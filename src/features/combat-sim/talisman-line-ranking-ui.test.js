@@ -1,11 +1,12 @@
 /** @vitest-environment happy-dom */
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../../__fixtures__/talisman-bonuses.js';
+import { BELT_ITEMS, RENAMED_BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../../__fixtures__/talisman-bonuses.js';
 import { FULL_MODIFIER_DETAILS } from '../../__fixtures__/talisman-full-modifiers.js';
 import { TALISMAN_INFO, ORB_ITEMS, talismanRow } from '../../__fixtures__/talisman-reroll.js';
 
 const mocks = vi.hoisted(() => ({
     test: true,
+    renamedBelts: false,
     characterId: 'c1',
     roster: null,
     stopAfter: Infinity,
@@ -38,7 +39,7 @@ function gameData() {
     return {
         talismansEnabled: mocks.test,
         talismanModifierDetailMap: FULL_MODIFIER_DETAILS,
-        itemDetailMap: { ...BELT_ITEMS, ...ORB_ITEMS },
+        itemDetailMap: { ...(mocks.renamedBelts ? RENAMED_BELT_ITEMS : BELT_ITEMS), ...ORB_ITEMS },
         enhancementLevelTotalBonusMultiplierTable: TALISMAN_ENHANCEMENT_TABLE,
         talismanInfo: TALISMAN_INFO,
         actionTypeDetailMap: {},
@@ -1302,6 +1303,18 @@ describe('header caveat and the estimate rate', () => {
         expect(headerText({ metricDiffers: true }, null)).not.toContain('re-simmed');
         const some = headerText({ metricDiffers: true }, { ran: true, rounds: 1, rows: 3, hours: 20 });
         expect(some).toContain("near the set's cut line were re-simmed");
+    });
+
+    test('a belt saved under its old hrid is named by the belt the game lists now', async () => {
+        await run();
+        mocks.renamedBelts = true;
+        try {
+            const header = headerText({}, null);
+            expect(header).toContain("Orion's Belt +10");
+            expect(header).not.toContain('Talisman Belt +10');
+        } finally {
+            mocks.renamedBelts = false;
+        }
     });
 
     test('another set mode: the set-only caveat needs re-measured rows too', async () => {

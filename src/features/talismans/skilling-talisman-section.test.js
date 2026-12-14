@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../../__fixtures__/talisman-bonuses.js';
+import { BELT_ITEMS, RENAMED_BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } from '../../__fixtures__/talisman-bonuses.js';
 import { FULL_MODIFIER_DETAILS } from '../../__fixtures__/talisman-full-modifiers.js';
 import { TALISMAN_INFO, ORB_ITEMS, talismanRow } from '../../__fixtures__/talisman-reroll.js';
 
@@ -12,13 +12,14 @@ const mocks = vi.hoisted(() => ({
     owned: [],
     gatheringCalculator: null,
     wornBelt: undefined,
+    renamedBelts: false,
     handlers: {},
 }));
 
 function gameData() {
     return {
         talismanModifierDetailMap: FULL_MODIFIER_DETAILS,
-        itemDetailMap: { ...BELT_ITEMS, ...ORB_ITEMS },
+        itemDetailMap: { ...(mocks.renamedBelts ? RENAMED_BELT_ITEMS : BELT_ITEMS), ...ORB_ITEMS },
         enhancementLevelTotalBonusMultiplierTable: TALISMAN_ENHANCEMENT_TABLE,
         talismanInfo: TALISMAN_INFO,
         actionDetailMap: {
@@ -265,6 +266,19 @@ describe('the section ranks on the gear the Optimizer shows', () => {
         expect(text()).toContain('Woodcutting ★ loadout: Large Talisman Belt +4');
         expect(text()).not.toContain('Large Talisman Belt +10');
         expect(section._result.gearKey).toBe('k1');
+    });
+
+    test('a loadout saved under the old belt hrid is named by the belt the game lists now', async () => {
+        mocks.renamedBelts = true;
+        try {
+            gear = { key: 'k3', label: 'Foraging loadout', equipment: beltOf(4), drinks: [] };
+            hostWith();
+            await run();
+            expect(text()).toContain("Foraging loadout: Orion's Belt +4");
+            expect(text()).not.toContain('Talisman Belt +4');
+        } finally {
+            mocks.renamedBelts = false;
+        }
     });
 
     test('a picked loadout without a belt is refused by name, never ranked on the live belt', async () => {

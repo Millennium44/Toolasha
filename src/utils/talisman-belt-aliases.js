@@ -44,3 +44,17 @@ export function getItemDetailResolved(itemDetailMap, hrid) {
     if (!hrid || !itemDetailMap) return undefined;
     return itemDetailMap[resolveBeltHrid(hrid, itemDetailMap)];
 }
+
+/**
+ * A worn belt's label for a result header, "<name> +<level>", finding a renamed belt under its other hrid. A belt
+ * missing from the map under both names reads "Unknown belt", never a real belt's name ("Talisman Belt" is now the
+ * 1-slot belt's own name, so a fallback to it would mislabel a bigger belt as the smallest one).
+ * @param {Object|null|undefined} itemDetailMap
+ * @param {string|null|undefined} hrid - The belt hrid as stored or received
+ * @param {number|null|undefined} enhancementLevel
+ * @returns {string}
+ */
+export function beltLabel(itemDetailMap, hrid, enhancementLevel) {
+    const name = getItemDetailResolved(itemDetailMap, hrid)?.name || 'Unknown belt';
+    return `${name} +${enhancementLevel || 0}`;
+}
