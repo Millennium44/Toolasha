@@ -64,6 +64,15 @@ vi.mock('../../core/storage.js', () => ({
             (game.store ||= new Map()).set(key, value);
             return true;
         },
+        // One read-change-write, as IndexedDB runs it: the stored value in, the next one out
+        update: async (key, mutate) => {
+            const store = (game.store ||= new Map());
+            const next = mutate(store.has(key) ? store.get(key) : undefined, store.has(key));
+            if (next === undefined) return { written: false, value: store.get(key) };
+            (game.writes ||= []).push([key, next]);
+            store.set(key, next);
+            return { written: true, value: next };
+        },
         getJSON: async (_k, _s, fallback) => fallback,
         setJSON: async () => true,
         delete: async () => true,

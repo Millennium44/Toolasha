@@ -31,7 +31,7 @@ import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { getItemPrice } from '../../utils/market-data.js';
-import { readScopedChecked, writeScoped } from '../../utils/character-key.js';
+import { characterKey, readScopedChecked } from '../../utils/character-key.js';
 import { roomSkill } from '../../utils/room-skills.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { maxHouseRoomLevel } from '../../utils/game-maximums.js';
@@ -149,15 +149,22 @@ export function isRoomTracked(houseRoomHrid) {
     return !untracked.has(houseRoomHrid);
 }
 
+/** Counts this tab's saves, so only the newest one to answer replaces the in-memory list */
+let untrackedWriteSeq = 0;
+
 /**
  * Start or stop counting a room.
  *
  * Refused while the stored list is unknown (its read failed, or has not answered for this character
  * yet): nothing changes, and the read is tried again so a later press can go through.
  *
+ * The change shows at once and is saved as one read-change-write of the stored list that touches only
+ * this room, so a room another tab switched meanwhile is kept rather than overwritten by this tab's
+ * older copy. The in-memory list is then replaced with what was stored.
+ *
  * @param {string} houseRoomHrid - The room
  * @param {boolean} tracked - Whether it should count
- * @returns {Promise<boolean>} False when the change was refused
+ * @returns {Promise<boolean>} False when the change was refused or could not be saved
  */
 export async function setRoomTracked(houseRoomHrid, tracked) {
     const charId = dataManager.getCurrentCharacterId();
@@ -166,13 +173,38 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
         loadUntrackedRooms();
         return false;
     }
+    // Taken before any await: a switch landing mid-save must not file this room under the arriving character
+    const key = characterKey(UNTRACKED_KEY);
+    // What this tab holds, for a stored list that is absent (a legacy list adopted for this session only)
+    const held = [...untracked];
     if (tracked) untracked.delete(houseRoomHrid);
     else untracked.add(houseRoomHrid);
+    const seq = ++untrackedWriteSeq;
 
+    let result = null;
     try {
-        await writeScoped(UNTRACKED_KEY, [...untracked], 'settings');
+        result = await storage.update(
+            key,
+            (stored) => {
+                const next = new Set(Array.isArray(stored) ? stored : held);
+                if (tracked) next.delete(houseRoomHrid);
+                else next.add(houseRoomHrid);
+                return [...next];
+            },
+            'settings'
+        );
     } catch (error) {
         console.error('[Houses] Saving which rooms to count failed:', error);
+    }
+    const stillHere = dataManager.getCurrentCharacterId() === charId && untrackedKnownFor === charId;
+    if (!result) {
+        console.error('[Houses] Which rooms to count could not be saved; showing what is stored.');
+        // Not saved: show what is stored rather than a change that did not land
+        if (stillHere) loadUntrackedRooms();
+        return false;
+    }
+    if (stillHere && seq === untrackedWriteSeq && Array.isArray(result.value)) {
+        untracked = new Set(result.value);
     }
     return true;
 }
