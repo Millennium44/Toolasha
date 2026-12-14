@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 54: combat sim, guild, dungeon ROI
+
+- Combat Sim results, All Zones and Compare zones mark figures that leave out an unpriced drop, drink or key instead of treating it as free.
+- The task combat estimate wears the picked combat loadout, never a same-named skilling one.
+- Guild XP rates survive turning tracking off and on, a guild you left no longer lingers after a reconnect, and the shrine planner skips items nobody sells.
+- The dungeon ROI board marks a chest with no value as a minimum.
+
 ### Audit round 53: labyrinth, trade ledger, panels
 
 - The trade ledger records what a buy placed above the ask actually paid, so realized profit and average buy cost are right.
