@@ -52,7 +52,15 @@ vi.mock('./weapon-switch.js', async (importOriginal) => {
     };
 });
 
-import { WeaponSwitchPanel, abilityLevelNote, budgetLine, costLineHtml, netText } from './weapon-switch-ui.js';
+import {
+    WeaponSwitchPanel,
+    abilityLevelNote,
+    budgetLine,
+    buyCostText,
+    costLineHtml,
+    kitSaleHtml,
+    netText,
+} from './weapon-switch-ui.js';
 import { gameData, slasher, inventory, learned, TWO } from './__fixtures__/weapon-switch-fixture.js';
 
 const metric = (dps) => ({ dps, xpPerHour: dps * 10, profitPerHour: dps * 100, deathsPerHour: 0.1 });
@@ -155,11 +163,15 @@ describe('Switch weapon panel', () => {
         expect(table.textContent).toContain('— (none to drop)');
         expect(table.textContent).toContain('DPS');
         const cost = mount.querySelector('[data-switch-cost]').textContent;
-        // The bow is unpriced: "?" names it, never "buy 0", and the net is a bound in words
+        // The bow is unpriced: "?" names it, never "buy 0"; the cost is what must be bought, a floor in words
         expect(cost).toContain('buy 3.1M + ? (Cursed Bow +10 unpriced');
-        expect(cost).toContain('sell 11.6M (Taurus Slasher +10, Maelstrom Plate Body +8, Melee Charm)');
-        expect(cost).toMatch(/: gains at most [\d.]+M$/);
+        expect(cost).not.toContain('sell');
+        expect(cost).toMatch(/: costs at least [\d.]+M$/);
         expect(cost).not.toContain('~');
+        // The current kit's sale is shown once, above the result, and never folded into the cost
+        expect(mount.querySelector('[data-switch-kit-sale]').textContent).toContain(
+            'Selling your current kit: ~11.6M (Taurus Slasher +10, Maelstrom Plate Body +8, Melee Charm)'
+        );
         expect(text()).toContain('Match: Equivalent tier');
         // Only the switched player changes; the run asks at least 100 hours itself
         const call = runs.calls[0];
@@ -347,6 +359,9 @@ describe('Switch weapon panel', () => {
         const cell = rows[0].querySelector('[data-switch-cost-cell]');
         expect(cell.textContent).toBe('unknown *');
         expect(cell.getAttribute('title')).toContain('Unpriced: ');
+        // One sale line above the table, whatever number of rows replace the same pieces
+        expect(mount.querySelectorAll('[data-switch-kit-sale]')).toHaveLength(1);
+        expect(mount.querySelector('[data-switch-kit-sale]').textContent).toContain('Selling your current kit: ');
     });
 
     test('closing mid-run aborts the run and removes the panel', async () => {
@@ -561,7 +576,7 @@ describe('the switch cost in words', () => {
         return div.textContent;
     };
 
-    test('an unpriced buy: "?" names it, the sale says what it covers, the net is a floor in words', () => {
+    test('the cost is what must be bought: the sale of the worn kit is never in it', () => {
         const c = cost({
             sell: 14.4e9,
             net: -14.4e9,
@@ -569,26 +584,46 @@ describe('the switch cost in words', () => {
             sold: ['Soul Hunter Crossbow +10'],
             partial: 'atLeast',
         });
-        expect(line(c)).toBe(
-            'Switch cost: buy ? (Taurus Slasher ★ +10 unpriced), level abilities 0, ' +
-                'sell 14.4B (Soul Hunter Crossbow +10): gains at most 14.4B'
-        );
-        expect(netText(c, true)).toBe('gains ≤ 14.4B');
+        // Nothing priced: unknown, with "?" naming the piece
+        expect(line(c)).toBe('Switch cost: buy ? (Taurus Slasher ★ +10 unpriced), level abilities 0: unknown');
+        expect(buyCostText(c, true)).toBe('unknown');
+        const held = cost({ sell: 82.7e9, net: -82.7e9, soldValues: [{ name: 'Trident', value: 82.7e9 }] });
+        expect(buyCostText(held)).toBe('costs nothing');
+        const both = cost({ buy: 2e6, learn: 1e6, sell: 9e9, net: 3e6 - 9e9 });
+        expect(buyCostText(both)).toBe('costs 3.0M');
+        expect(line(both)).toBe('Switch cost: buy 2.0M, level abilities 1.0M: costs 3.0M');
     });
 
-    test('an unpriced sale caps the net; a known cost and gain read plainly; both unpriced is unknown', () => {
-        const capped = cost({ buy: 5e6, net: 5e6, unpricedSells: ['Soul Hunter Crossbow +10'], partial: 'atMost' });
-        expect(line(capped)).toContain('sell ? (Soul Hunter Crossbow +10 unpriced): costs at most 5.0M');
-        expect(netText(capped, true)).toBe('costs ≤ 5.0M');
-        expect(netText(cost({ buy: 2e6, net: 2e6 }))).toBe('costs 2.0M');
+    test('an unpriced buy or book makes the cost a floor; an unpriced sale changes nothing in it', () => {
+        const floor = cost({ buy: 5e6, net: 5e6, unpricedBooks: ['Puncture book'], partial: 'atLeast' });
+        expect(buyCostText(floor)).toBe('costs at least 5.0M');
+        expect(buyCostText(floor, true)).toBe('costs ≥ 5.0M');
+        expect(line(floor)).toContain('level abilities ? (Puncture book unpriced)');
+        const saleUnpriced = cost({ buy: 5e6, net: 5e6, unpricedSells: ['Bow +10'], partial: 'atMost' });
+        expect(buyCostText(saleUnpriced)).toBe('costs 5.0M');
+        // netText keeps its words for a net (the budget and older callers)
         expect(netText(cost({ sell: 3e6, net: -3e6, sold: ['Bow'] }))).toBe('gains 3.0M');
-        expect(netText(cost({ net: 1e6, partial: 'atLeast', unpricedBooks: ['Puncture book'] }))).toBe(
-            'costs at least 1.0M'
-        );
-        const both = cost({ unpricedBuys: ['A +0'], unpricedSells: ['B +10'], partial: 'both' });
-        expect(netText(both)).toBe('unknown');
-        expect(netText(both, true)).toBe('unknown');
-        expect(line(both)).toContain(': unknown');
+        expect(netText(cost({ unpricedBuys: ['A +0'], unpricedSells: ['B +10'], partial: 'both' }))).toBe('unknown');
+    });
+
+    test('the sale line: each piece once across rows, "?" for unpriced ones, kept pieces named', () => {
+        const html = (costs) => {
+            const div = document.createElement('div');
+            div.innerHTML = kitSaleHtml(costs);
+            return div.textContent;
+        };
+        const a = cost({ soldValues: [{ name: 'Trident ★ +20', value: 82.7e9 }], kept: ['Charm'] });
+        const b = cost({
+            soldValues: [
+                { name: 'Trident ★ +20', value: 82.7e9 },
+                { name: 'Shield +10', value: 1e9 },
+            ],
+            unpricedSells: ['Body +8'],
+        });
+        const text = html([a, b, null]);
+        expect(text).toContain('Selling your current kit: ~83.7B (Trident ★ +20, Shield +10) + ? (Body +8 unpriced)');
+        expect(text).toContain('Cannot be sold, kept: Charm');
+        expect(html([cost({})])).toBe('');
     });
 });
 

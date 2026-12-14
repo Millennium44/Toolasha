@@ -107,6 +107,53 @@ export function netText(cost, compact = false) {
     return `${verb} ${bound} ${amount}`;
 }
 
+/**
+ * What a switch costs to buy: the pieces bought and the ability books, never the sale of the kit it replaces (shown
+ * once, apart: {@link kitSaleHtml}). An unpriced buy or book makes it a floor; nothing priced at all is unknown.
+ * @param {Object} cost - From `priceSwitch`
+ * @param {boolean} [compact=false] - "≥" in place of "at least" (ranking cells)
+ * @returns {string}
+ */
+export function buyCostText(cost, compact = false) {
+    const spend = (cost.buy || 0) + (cost.learn || 0);
+    const unpriced = buyUnpricedOf(cost).length > 0;
+    if (unpriced && spend === 0) return 'unknown';
+    return netText({ ...cost, net: spend, partial: unpriced ? 'atLeast' : 'none' }, compact);
+}
+
+/** @returns {string[]} The buys and books a cost could not price */
+function buyUnpricedOf(cost) {
+    return [...(cost.unpricedBuys || []), ...(cost.unpricedBooks || [])];
+}
+
+/**
+ * The value of selling the current kit's pieces the switches replace, once above the result: each piece priced once
+ * however many switches replace it, "?" naming any unpriced, untradable pieces named as kept.
+ * @param {Array<Object>} costs - From `priceSwitch`, one per switch shown
+ * @returns {string} HTML, empty when no switch replaces a piece
+ */
+export function kitSaleHtml(costs) {
+    const values = new Map();
+    const unpriced = new Set();
+    const kept = new Set();
+    for (const cost of costs.filter(Boolean)) {
+        for (const piece of cost.soldValues || []) values.set(piece.name, piece.value);
+        for (const name of cost.unpricedSells || []) unpriced.add(name);
+        for (const name of cost.kept || []) kept.add(name);
+    }
+    if (!values.size && !unpriced.size && !kept.size) return '';
+    let html = '';
+    if (values.size || unpriced.size) {
+        const total = [...values.values()].reduce((sum, value) => sum + value, 0);
+        const known = values.size ? `~${formatKMB(total)} (${[...values.keys()].join(', ')})` : '';
+        const unknown = unpriced.size ? `? (${[...unpriced].join(', ')} unpriced)` : '';
+        html += `Selling your current kit: ${esc([known, unknown].filter(Boolean).join(' + '))}, after tax; not counted in any switch cost.`;
+    }
+    if (kept.size)
+        html += `<div style="color:${GAME_COLORS.textDim};">Cannot be sold, kept: ${esc([...kept].join(', '))}</div>`;
+    return `<div data-switch-kit-sale style="font-size:11px; margin-bottom:4px;">${html}</div>`;
+}
+
 /** One side of the cost line: the priced sum, then "?" naming what is unpriced */
 function costPart(value, unpriced, covered = []) {
     const known = covered.length ? `${formatKMB(value)} (${covered.join(', ')})` : formatKMB(value);
@@ -116,28 +163,26 @@ function costPart(value, unpriced, covered = []) {
 }
 
 /**
- * The switch cost line: "buy X, level abilities Y, sell Z (pieces): costs N", with "?" naming each unpriced piece.
+ * The switch cost line: "buy X, level abilities Y: costs N", with "?" naming each unpriced piece. What must be
+ * bought only; the current kit's sale is shown once apart ({@link kitSaleHtml}).
  * @param {Object} cost - From `priceSwitch`
  * @returns {string} HTML
  */
 export function costLineHtml(cost) {
     if (!cost) return '';
-    let html =
+    return (
         `Switch cost: buy ${esc(costPart(cost.buy, cost.unpricedBuys))}, ` +
-        `level abilities ${esc(costPart(cost.learn, cost.unpricedBooks || []))}, ` +
-        `sell ${esc(costPart(cost.sell, cost.unpricedSells, cost.sold || []))}: <b>${esc(netText(cost))}</b>`;
-    if (cost.kept.length)
-        html += `<div style="color:${GAME_COLORS.textDim};">Cannot be sold, kept: ${esc(cost.kept.join(', '))}</div>`;
-    return html;
+        `level abilities ${esc(costPart(cost.learn, cost.unpricedBooks || []))}: <b>${esc(buyCostText(cost))}</b>`
+    );
 }
 
-/** @returns {string[]} Every piece a cost could not price */
+/** @returns {string[]} Every buy and book a cost could not price (the sale is shown apart) */
 function unpricedOf(cost) {
-    return [...cost.unpricedBuys, ...(cost.unpricedBooks || []), ...cost.unpricedSells];
+    return buyUnpricedOf(cost);
 }
 
 /**
- * The cost cell of a ranking row: the net in words with its bound, and which piece is unpriced on hover.
+ * The cost cell of a ranking row: what must be bought, in words with its bound, and which piece is unpriced on hover.
  * @param {Object} cost
  * @returns {string} HTML
  */
@@ -145,7 +190,7 @@ function costCellHtml(cost) {
     if (!cost) return '—';
     const unpriced = unpricedOf(cost);
     const title = unpriced.length ? ` title="Unpriced: ${esc(unpriced.join(', '))}"` : '';
-    return `<span data-switch-cost-cell${title}>${esc(netText(cost, true))}${unpriced.length ? ' <span style="color:#ff9800;">*</span>' : ''}</span>`;
+    return `<span data-switch-cost-cell${title}>${esc(buyCostText(cost, true))}${unpriced.length ? ' <span style="color:#ff9800;">*</span>' : ''}</span>`;
 }
 
 /**
@@ -324,7 +369,8 @@ export function compareResultHtml(result) {
     const td = 'padding:2px 6px; vertical-align:top; border-top:1px solid #2a2a2a;';
     const row = (label, a, b) =>
         `<tr><td style="${td} color:${GAME_COLORS.textDim};">${label}</td><td style="${td}">${a}</td><td style="${td}">${b}</td></tr>`;
-    let html = `<table data-switch-compare style="width:100%; border-collapse:collapse; font-size:11px;">`;
+    let html = kitSaleHtml([cost]);
+    html += `<table data-switch-compare style="width:100%; border-collapse:collapse; font-size:11px;">`;
     html += `<tr><th></th><th style="text-align:left; padding:2px 6px;">Current kit</th><th style="text-align:left; padding:2px 6px;">Switched kit</th></tr>`;
     html += row('Weapon', now.weapon, next.weapon);
     html += row('Off hand', now.off, next.off);
@@ -403,7 +449,8 @@ export function rankResultHtml(result) {
     const dies = (r) => Number(Boolean(result.best?.get(r.key)?.dies));
     measured.sort((a, b) => dies(a) - dies(b) || (metrics.get(b.key)[field] || 0) - (metrics.get(a.key)[field] || 0));
     const td = 'padding:2px 6px; border-top:1px solid #2a2a2a; vertical-align:top;';
-    let html = `<table data-switch-rank style="width:100%; border-collapse:collapse; font-size:11px;">`;
+    let html = kitSaleHtml(rows.filter((r) => !r.current).map((r) => r.cost));
+    html += `<table data-switch-rank style="width:100%; border-collapse:collapse; font-size:11px;">`;
     html += `<tr>${['#', 'Weapon (style)', 'DPS', 'XP/hr', 'Profit/day', 'Deaths', 'Switch cost']
         .map((h) => `<th style="text-align:left; padding:2px 6px;">${h}</th>`)
         .join('')}</tr>`;

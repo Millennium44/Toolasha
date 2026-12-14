@@ -1010,8 +1010,9 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
  * @param {Function} [options.sellPrice] - (hrid, level) → number|null, before tax
  * @param {Function} [options.learnCost] - (learn) → number|null, a `kit.learns` entry's books at the buy price
  * @returns {{buy: number, learn: number, sell: number, net: number, unpricedBuys: string[], unpricedBooks: string[],
- *   unpricedSells: string[], sold: string[], kept: string[], partial: 'none'|'atLeast'|'atMost'|'both'}} `sold` names
- *   the pieces `sell` covers; a buy or book unpriced makes `net` a lower bound (`atLeast`), a sale unpriced an upper
+ *   unpricedSells: string[], sold: string[], soldValues: Array<{name: string, value: number}>, kept: string[],
+ *   partial: 'none'|'atLeast'|'atMost'|'both'}} `sold` names the pieces `sell` covers (`soldValues` each one's
+ *   proceeds); a buy or book unpriced makes `net` a lower bound (`atLeast`), a sale unpriced an upper
  *   bound (`atMost`), both and the net is unknown
  */
 export function priceSwitch(kit, options) {
@@ -1036,6 +1037,7 @@ export function priceSwitch(kit, options) {
     const unpricedBooks = [];
     const unpricedSells = [];
     const sold = [];
+    const soldValues = [];
     const kept = [];
     for (const piece of kit.buys || []) {
         const price = buyPrice(piece.hrid, piece.level);
@@ -1056,8 +1058,10 @@ export function priceSwitch(kit, options) {
         const price = sellPrice(piece.hrid, piece.level);
         if (price == null) unpricedSells.push(name(piece.hrid, piece.level));
         else {
-            sell += floorPriceAfterTax(price, taxRate);
+            const value = floorPriceAfterTax(price, taxRate);
+            sell += value;
             sold.push(name(piece.hrid, piece.level));
+            soldValues.push({ name: name(piece.hrid, piece.level), value });
         }
     }
     const buyPartial = unpricedBuys.length + unpricedBooks.length > 0;
@@ -1071,6 +1075,7 @@ export function priceSwitch(kit, options) {
         unpricedBooks,
         unpricedSells,
         sold,
+        soldValues,
         kept,
         partial: buyPartial && sellPartial ? 'both' : buyPartial ? 'atLeast' : sellPartial ? 'atMost' : 'none',
     };

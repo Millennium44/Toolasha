@@ -532,6 +532,9 @@ describe('the switch cost', () => {
         expect(cost.net).toBe(cost.buy + cost.learn - cost.sell);
         // What the sale covers is named, so it never reads as contradicting an unpriced piece
         expect([...cost.sold].sort()).toEqual(['Maelstrom Plate Body +8', 'Melee Charm', 'Taurus Slasher +10']);
+        // Each piece's proceeds, for the one sale line above the result
+        expect(cost.soldValues.reduce((sum, piece) => sum + piece.value, 0)).toBe(cost.sell);
+        expect(cost.soldValues.find((piece) => piece.name === 'Melee Charm').value).toBe(24);
     });
 
     test('an untradable piece is kept, an unpriced sale marks the net an upper bound', () => {
