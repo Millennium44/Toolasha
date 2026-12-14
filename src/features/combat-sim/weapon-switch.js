@@ -728,11 +728,13 @@ export function pickPiece(candidates, ctx) {
  * @param {string} [options.match='equivalent'] - One of {@link MATCH_MODES}
  * @param {number} [options.level=0] - The enhancement the budget search is trying (budget only)
  * @param {Function} [options.buyPrice] - (hrid, level) → number|null, for picking the cheapest copy
+ * @param {boolean} [options.gearFollowsWeapon=false] - Match the off hand and style gear to the new weapon's item level
+ *   and kind (Compare one weapon) instead of each worn piece's own
  * @returns {Object} `{ok, reason?, dto, weapon, offHand, gear, abilities, drinks, triggerResets, buys, learns, sells,
  *   notes, match}`. `ok` false with a reason (`same_weapon`, `unknown_weapon`, `unwearable`) builds nothing
  */
 export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
-    const { holdings, match = 'equivalent', buyPrice = defaultBuyPrice } = options;
+    const { holdings, match = 'equivalent', buyPrice = defaultBuyPrice, gearFollowsWeapon = false } = options;
     const details = gameData?.itemDetailMap || {};
     const item = details[weaponHrid];
     const slot = item?.equipmentDetail?.type;
@@ -801,10 +803,11 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
                     hrid !== wornOff?.hrid
             )
             .map(([hrid]) => hrid);
-        // Matched against the off hand worn, or the new weapon's tier when none was
-        const ref = wornOff?.hrid
-            ? { itemLevel: details[wornOff.hrid]?.itemLevel || 0, refined: wornOff.hrid.endsWith('_refined') }
-            : { itemLevel: item.itemLevel || 0, refined: weaponHrid.endsWith('_refined') };
+        // Matched against the off hand worn, or the new weapon's tier when none was (or when gear follows the weapon)
+        const ref =
+            wornOff?.hrid && !gearFollowsWeapon
+                ? { itemLevel: details[wornOff.hrid]?.itemLevel || 0, refined: wornOff.hrid.endsWith('_refined') }
+                : { itemLevel: item.itemLevel || 0, refined: weaponHrid.endsWith('_refined') };
         const level = levelOf(wornOff?.hrid ? wornOff.enhancementLevel : weapon.level);
         const pick = pickPiece(
             fitting,
@@ -836,7 +839,9 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
                     (hasCombatStats(d) || gearSlot === CHARM)
             )
             .map(([hrid]) => hrid);
-        const ref = { itemLevel: wornItem.itemLevel || 0, refined: worn.hrid.endsWith('_refined') };
+        const ref = gearFollowsWeapon
+            ? { itemLevel: item.itemLevel || 0, refined: weaponHrid.endsWith('_refined') }
+            : { itemLevel: wornItem.itemLevel || 0, refined: worn.hrid.endsWith('_refined') };
         // Pieces that serve the new style first; one that merely fits (no offensive stats) when none does
         const serving = (hrid) => pieceServes(details[hrid], family);
         const to = pickPiece(fitting, pickCtx(ref, levelOf(worn.enhancementLevel), serving));
@@ -1107,7 +1112,8 @@ export function weaponItemLevels(gameData) {
  * plain), the other kind only when the tier has none of the chosen kind; under Held, a copy held at that item level
  * is used whichever kind it is. Match then picks within that tier:
  *
- * - `held`: the best copy held at the tier, else the cheapest of the tier bought at +0.
+ * - `held`: under Best you can wear, the best weapon of the style held at any tier (at its level); otherwise, or when
+ *   none is held, the best copy held at the tier, else the cheapest of the tier bought at +0.
  * - `equivalent`: a copy held at the worn enhancement, else the cheapest of the tier at that enhancement.
  * - `budget`: every weapon of the tier, ★ first: the budget search takes the first it can afford.
  *
@@ -1162,6 +1168,16 @@ export function weaponsForStyle(dto, gameData, styleKey, options) {
         const order = [...pool].sort((a, b) => Number(b.endsWith('_refined')) - Number(a.endsWith('_refined')));
         return { weapons: order, unwearable: [], itemLevel };
     }
+    // Held with Best you can wear: the best weapon of the style held at any tier, at its level; the top tier is
+    // bought at +0 only when none is held
+    if (match === 'held' && tier === 'best') {
+        const held = bestHeld(
+            wearable.map((w) => w.hrid),
+            details,
+            makeHoldings()
+        );
+        if (held) return { weapons: [held.hrid], unwearable: [], itemLevel: details[held.hrid]?.itemLevel || 0 };
+    }
     if (match === 'held') {
         const held = bestHeld(atTier, details, makeHoldings());
         if (held) return { weapons: [held.hrid], unwearable: [], itemLevel };
@@ -1214,16 +1230,23 @@ export function runnableStyles(dto, gameData, tier = 'best') {
  * @param {Object} options.pricing - `priceSwitch` options without the kit (gameData, isSelf, taxRate, prices)
  * @param {number} [options.maxLevel] - Highest enhancement the budget search tries
  * @param {Function} [options.slice] - From {@link buildSlicer}: shared by a caller building several styles
+ * @param {boolean} [options.gearFollowsWeapon] - See {@link buildSwitchedKit} (Compare one weapon)
  * @returns {Promise<{kit: Object, cost: Object, budget?: {value: number, partial: boolean, unpriced: string[],
  *   overBudget: boolean, level: number, abilities: Array<Object>}}>}
  */
 export async function buildKitForMatch(dto, weapons, gameData, options) {
-    const { match, makeHoldings, pricing, slice = buildSlicer() } = options;
+    const { match, makeHoldings, pricing, slice = buildSlicer(), gearFollowsWeapon = false } = options;
     const buyPrice = pricing.buyPrice || defaultBuyPrice;
     // The budget search builds up to weapons × levels kits: the page is given a frame between slices
     const build = async (hrid, level) => {
         await slice();
-        return buildSwitchedKit(dto, hrid, gameData, { holdings: makeHoldings(), match, level, buyPrice });
+        return buildSwitchedKit(dto, hrid, gameData, {
+            holdings: makeHoldings(),
+            match,
+            level,
+            buyPrice,
+            gearFollowsWeapon,
+        });
     };
     if (match !== 'budget') {
         const kit = await build(weapons[0]);
@@ -1447,6 +1470,28 @@ export async function runSwitchSims(params) {
     const lanes = Math.max(1, Math.min(Math.floor(concurrency) || 1, kits.length));
     await Promise.all(Array.from({ length: lanes }, lane));
     return { metrics, stopped: stopped || Boolean(stop()), hours, seed };
+}
+
+/**
+ * The zones an all-zones sweep runs: the multi-enemy zones (the Group sweep's real-zone test, more than one enemy per
+ * spawn) ticked in the All Zones checklist, or all of them when none is ticked. Single-monster spawns and dungeons
+ * (a party run, not a weapon comparison) are left out.
+ * @param {Array<Object>} combatZones - From `getCombatZones()`
+ * @param {Set<string>|string[]} ticked - Zone hrids ticked in the checklist
+ * @returns {{zones: Array<{zoneHrid: string, name: string, maxTier: number}>, source: 'ticked'|'all'}}
+ */
+export function sweepZonesFrom(combatZones, ticked) {
+    const tickedSet = new Set(ticked || []);
+    const real = (combatZones || []).filter((zone) => !zone.isDungeon && zone.maxSpawnCount > 1);
+    const picked = real.filter((zone) => tickedSet.has(zone.hrid));
+    return {
+        zones: (picked.length ? picked : real).map((zone) => ({
+            zoneHrid: zone.hrid,
+            name: zone.name,
+            maxTier: zone.maxDifficulty || 0,
+        })),
+        source: picked.length ? 'ticked' : 'all',
+    };
 }
 
 /** Sort keys for a kit's best zone */

@@ -43,8 +43,10 @@ import {
     runSwitchSims,
     switchStyles,
     bestZone,
+    clearsZone,
     runZoneSweep,
     sweepRunCeiling,
+    sweepZonesFrom,
     weaponItemLevels,
     weaponStyleKey,
     weaponsForStyle,
@@ -156,10 +158,124 @@ describe('Tier picks the item level, Match the copy', () => {
         });
     });
 
+    test('Held with Best you can wear: the best held weapon of the style at any tier, at its level', async () => {
+        const dto = slasher();
+        const items = [
+            {
+                itemHrid: '/items/vampiric_bow',
+                enhancementLevel: 6,
+                count: 1,
+                itemLocationHrid: '/item_locations/inventory',
+            },
+        ];
+        const held = () => new Holdings({ dto, isSelf: true, items, details: gameData().itemDetailMap });
+        expect(style(dto, 'ranged', 'held', 'best', held)).toMatchObject({
+            weapons: ['/items/vampiric_bow'],
+            itemLevel: 85,
+        });
+        const { kit } = await buildKitForMatch(dto, ['/items/vampiric_bow'], gameData(), {
+            match: 'held',
+            makeHoldings: held,
+            pricing: { gameData: gameData(), isSelf: true, taxRate: 0.04 },
+        });
+        expect(kit.weapon).toMatchObject({ level: 6, held: true });
+    });
+
+    test('Held with Best you can wear and nothing of the style held: the top tier at +0', () => {
+        expect(style(slasher(), 'ranged', 'held', 'best')).toMatchObject({
+            weapons: ['/items/cursed_bow'],
+            itemLevel: 95,
+        });
+        // Same as worn keeps to its tier even when a lower one is held
+        const dto = slasher();
+        const items = [
+            {
+                itemHrid: '/items/vampiric_bow',
+                enhancementLevel: 6,
+                count: 1,
+                itemLocationHrid: '/item_locations/inventory',
+            },
+        ];
+        const held = () => new Holdings({ dto, isSelf: true, items, details: gameData().itemDetailMap });
+        expect(style(dto, 'ranged', 'held', 'worn', held).weapons).toEqual(['/items/cursed_bow']);
+    });
+
     test('Same total cost searches the tier only, ★ first', () => {
         const star = slasher({ refined: true });
         expect(style(star, 'ranged', 'budget', 'best').weapons).toEqual(['/items/cursed_bow_refined']);
         expect(style(slasher(), 'ranged', 'budget', 85).weapons).toEqual(['/items/vampiric_bow']);
+    });
+});
+
+describe('Compare: the gear follows the picked weapon', () => {
+    test("the off hand and style gear are matched to the picked weapon's item level and kind", () => {
+        const dto = slasher();
+        const none = () => new Holdings({ dto, isSelf: true, items: [], abilities: [] });
+        // Worn plate is item level 95: by default the 95 tunic, following an 85 bow the 85 one
+        expect(
+            buildSwitchedKit(dto, '/items/vampiric_bow', gameData(), { holdings: none() }).dto.equipment[BODY]
+        ).toEqual({ hrid: '/items/kraken_tunic', enhancementLevel: 8 });
+        const follow = buildSwitchedKit(dto, '/items/vampiric_bow', gameData(), {
+            holdings: none(),
+            gearFollowsWeapon: true,
+        });
+        expect(follow.dto.equipment[BODY].hrid).toBe('/items/revenant_tunic');
+        // A ★ weapon brings the ★ piece of its tier
+        const star = buildSwitchedKit(dto, '/items/cursed_bow_refined', gameData(), {
+            holdings: none(),
+            gearFollowsWeapon: true,
+        });
+        expect(star.dto.equipment[BODY].hrid).toBe('/items/kraken_tunic_refined');
+    });
+});
+
+describe('the zones an all-zones sweep runs', () => {
+    const zones = [
+        { hrid: '/actions/combat/a', name: 'A', maxSpawnCount: 3, maxDifficulty: 5 },
+        { hrid: '/actions/combat/b', name: 'B', maxSpawnCount: 2, maxDifficulty: 2 },
+        { hrid: '/actions/combat/rat', name: 'Rat', maxSpawnCount: 1, maxDifficulty: 5 },
+        { hrid: '/actions/combat/den', name: 'Den', maxSpawnCount: 5, maxDifficulty: 2, isDungeon: true },
+    ];
+
+    test('real zones only: ticked ones, or all when none (or only a dungeon) is ticked', () => {
+        expect(sweepZonesFrom(zones, [])).toEqual({
+            zones: [
+                { zoneHrid: '/actions/combat/a', name: 'A', maxTier: 5 },
+                { zoneHrid: '/actions/combat/b', name: 'B', maxTier: 2 },
+            ],
+            source: 'all',
+        });
+        expect(sweepZonesFrom(zones, ['/actions/combat/b', '/actions/combat/den', '/actions/combat/rat'])).toEqual({
+            zones: [{ zoneHrid: '/actions/combat/b', name: 'B', maxTier: 2 }],
+            source: 'ticked',
+        });
+        expect(sweepZonesFrom(zones, ['/actions/combat/den']).source).toBe('all');
+        expect(sweepRunCeiling(sweepZonesFrom(zones, []).zones, 3)).toBe(3 * (6 + 3));
+    });
+
+    test('cleared means no deaths and at least one encounter', () => {
+        expect(clearsZone({ deathsPerHour: 0, encountersPerHour: 4 })).toBe(true);
+        expect(clearsZone({ deathsPerHour: 0.01, encountersPerHour: 4 })).toBe(false);
+        expect(clearsZone({ deathsPerHour: 0, encountersPerHour: 0 })).toBe(false);
+        expect(clearsZone(null)).toBe(false);
+    });
+
+    test('the best zone by each sort', () => {
+        const f = (zone, tier, profitPerHour, xpPerHour, dps, cleared = true) => ({
+            zoneHrid: zone,
+            tier,
+            cleared,
+            metrics: { profitPerHour, xpPerHour, dps },
+        });
+        const figures = [
+            f('a', 0, 10, 300, 5),
+            f('a', 1, 30, 100, 6),
+            f('b', 0, 20, 200, 9),
+            f('b', 1, 99, 999, 99, false),
+        ];
+        expect(bestZone(figures, 'profit')).toMatchObject({ zoneHrid: 'a', tier: 1 });
+        expect(bestZone(figures, 'xp')).toMatchObject({ zoneHrid: 'a', tier: 0 });
+        expect(bestZone(figures, 'dps')).toMatchObject({ zoneHrid: 'b', tier: 0 });
     });
 });
 

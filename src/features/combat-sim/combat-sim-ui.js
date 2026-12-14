@@ -294,6 +294,7 @@ import {
     PRICING_QUICK_SETTINGS_TOOLTIP_KEYS,
 } from '../ui/pricing-quick-settings.js';
 import { WeaponSwitchPanel } from './weapon-switch-ui.js';
+import { sweepZonesFrom } from './weapon-switch.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 
 const PANEL_ID = 'mwi-combat-sim-panel';
@@ -9655,27 +9656,16 @@ class CombatSimUI {
      * @private
      */
     /**
-     * The zones Switch weapon's all-zones choice runs: the multi-enemy zones (the "real zone" test the Group sweep
-     * uses) ticked in the All Zones checklist, or all of them when none is ticked. Single-monster spawns and dungeons
-     * (a party run, not a weapon comparison) are left out.
-     * @returns {{zones: Array<{zoneHrid: string, name: string, maxTier: number}>, source: 'ticked'|'all'}}
+     * The zones Switch weapon's all-zones choice runs (`sweepZonesFrom`): real zones ticked in All Zones, or all.
+     * @returns {{zones: Array<Object>, source: 'ticked'|'all'}}
      * @private
      */
     _weaponSwitchZones() {
-        const zones = getCombatZones().filter((zone) => !zone.isDungeon && zone.maxSpawnCount > 1);
-        const ticked = new Set();
+        const ticked = [];
         this.panel
             ?.querySelectorAll('#mwi-csim-zone-checklist .mwi-csim-zone-cb:checked')
-            .forEach((cb) => ticked.add(cb.dataset.hrid));
-        const picked = zones.filter((zone) => ticked.has(zone.hrid));
-        return {
-            zones: (picked.length ? picked : zones).map((zone) => ({
-                zoneHrid: zone.hrid,
-                name: zone.name,
-                maxTier: zone.maxDifficulty || 0,
-            })),
-            source: picked.length ? 'ticked' : 'all',
-        };
+            .forEach((cb) => ticked.push(cb.dataset.hrid));
+        return sweepZonesFrom(getCombatZones(), ticked);
     }
 
     _weaponSwitchContext(hrid) {

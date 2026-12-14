@@ -500,7 +500,8 @@ export class WeaponSwitchPanel {
             this._hrid,
             mode,
             this._match,
-            this._tier,
+            // Compare does not use Tier
+            mode === 'rank' ? this._tier : '',
             this._zones,
             mode === 'compare' ? this._picked : '',
             inputSignature(ctx),
@@ -577,18 +578,21 @@ export class WeaponSwitchPanel {
         } style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${MATCH_MODES.map(
             (m) => `<option value="${m}" ${m === this._match ? 'selected' : ''}>${MATCH_LABELS[m]}</option>`
         ).join('')}</select></label>`;
+        // Tier picks each style's weapon for Rank; Compare uses the weapon picked, its gear following that weapon
         const tiers = [...TIER_MODES, ...weaponItemLevels(ctx.gameData)];
-        html += `<label style="color:${GAME_COLORS.textDim};">Tier <select data-switch-tier ${
-            running ? 'disabled' : ''
-        } style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${tiers
-            .map(
-                (t) =>
-                    `<option value="${esc(String(t))}" ${String(t) === String(this._tier) ? 'selected' : ''}>${esc(tierLabel(t))}</option>`
-            )
-            .join('')}</select></label></div>`;
+        if (this._mode === 'rank')
+            html += `<label style="color:${GAME_COLORS.textDim};">Tier <select data-switch-tier ${
+                running ? 'disabled' : ''
+            } style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; font-size:11px;">${tiers
+                .map(
+                    (t) =>
+                        `<option value="${esc(String(t))}" ${String(t) === String(this._tier) ? 'selected' : ''}>${esc(tierLabel(t))}</option>`
+                )
+                .join('')}</select></label>`;
+        html += '</div>';
         html += this._zoneControls(ctx, running);
         if (this._mode === 'compare') {
-            html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px;">Tier picks each style's weapon for Rank; Compare uses the weapon you pick.</div>`;
+            html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px;">The off hand and style gear follow the picked weapon's tier.</div>`;
         }
 
         const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
@@ -860,6 +864,7 @@ export class WeaponSwitchPanel {
             match: run.match,
             makeHoldings,
             pricing,
+            gearFollowsWeapon: true,
         });
         if (this._stale(ctx, run)) return;
         if (!built.kit.ok) {

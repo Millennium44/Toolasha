@@ -552,8 +552,16 @@ describe('Tier', () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
     };
 
-    test('offers Best you can wear (default), Same as worn and each weapon item level; Compare says it is not used', () => {
+    test('Rank offers Best you can wear (default), Same as worn and each item level; Compare hides it', async () => {
         panel.open('player1');
+        expect(mount.querySelector('[data-switch-tier]')).toBeNull();
+        expect(text()).toContain("follow the picked weapon's tier");
+        // Compare's gear follows the picked 85 bow, not the worn 95 plate
+        pick('/items/vampiric_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-compare]').textContent).toContain('→ Revenant Tunic');
+        press('[data-switch-mode="rank"]');
         const options = [...mount.querySelectorAll('[data-switch-tier] option')].map((o) => o.textContent);
         expect(options).toEqual([
             'Best you can wear',
@@ -563,7 +571,6 @@ describe('Tier', () => {
             'Item level 95',
         ]);
         expect(mount.querySelector('[data-switch-tier]').value).toBe('best');
-        expect(text()).toContain('Compare uses the weapon you pick');
     });
 
     test('a fixed item level ranks that tier, greys a style with none there, and is its own result', async () => {
