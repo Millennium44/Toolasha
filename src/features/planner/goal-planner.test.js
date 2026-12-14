@@ -570,6 +570,24 @@ describe('one bagful, shared between the goals', () => {
         expect(calls).toBe(2);
     });
 
+    test('one goal does not decompose a crossbow and then coinify the same crossbow', () => {
+        const coinify = {
+            ...crossbow(),
+            label: 'Coinify Sundering Crossbow ★',
+            actionHrid: '/actions/alchemy/coinify',
+            goldPerHour: 50_000_000_000,
+            sustainable: { ...crossbow().sustainable, gold: 100_000_000, goldPerUnit: 100_000_000, verb: 'Coinify' },
+        };
+        const plan = planGoal(
+            { type: 'gold', amount: 1_000_000_000 },
+            bagContext({ gold: 0, goldRates: () => [milking, coinify, crossbow()] })
+        );
+
+        const legs = step(plan, 'earn').details.legs;
+        expect(legs.map((leg) => leg.rate.label)).toEqual(['Decompose Sundering Crossbow ★', 'Milk a Cow']);
+        expect(legs[1].gold).toBe(200_000_000);
+    });
+
     describe('a held copy is either kept or sold, never both', () => {
         const LOG = '/items/log';
         /** Transmuting held logs: 1,000 coins a log, 500 logs in the bag */

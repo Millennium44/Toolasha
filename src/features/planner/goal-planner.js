@@ -787,11 +787,20 @@ export function planEarnings(rates, amount) {
     const legs = [];
     let remaining = wanted;
     let hours = 0;
+    /** Held copies the legs so far eat, by item: decomposing a stack leaves none of it to coinify */
+    const eaten = new Map();
 
     for (const rate of usable) {
         if (remaining <= 0) break;
 
-        const cap = sustainableGold(rate);
+        let cap = sustainableGold(rate);
+        const eats = eatsHeldStock(rate);
+        if (eats) {
+            const perUnit = num(rate.sustainable.goldPerUnit);
+            const stack = rate.sustainable.units != null ? num(rate.sustainable.units, cap / perUnit) : cap / perUnit;
+            cap = Math.min(cap, Math.max(0, stack - num(eaten.get(rate.itemHrid))) * perUnit);
+            if (!(cap > 0)) continue;
+        }
         const gold = Math.min(remaining, cap);
         const perHour = num(rate.goldPerHour);
         const legHours = perHour > 0 ? gold / perHour : 0;
@@ -823,6 +832,7 @@ export function planEarnings(rates, amount) {
 
         remaining -= gold;
         hours += legHours;
+        if (eats) eaten.set(rate.itemHrid, num(eaten.get(rate.itemHrid)) + gold / goldPerUnit);
 
         // An uncapped method covers everything after it; nothing below it in
         // the ranking can improve on that
