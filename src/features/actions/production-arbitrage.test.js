@@ -22,6 +22,8 @@ const game = vi.hoisted(() => ({
     achievementBuffs: {},
     guildBuffs: {},
     gameMode: 'standard',
+    /** actionType → {equipment, drinks}: the loadout the calculator costs that skill with */
+    contexts: {},
 }));
 
 const calculator = vi.hoisted(() => ({
@@ -134,6 +136,11 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
         }
         return { goldPerHour, capped: false, limit: null };
     },
+}));
+
+vi.mock('../../utils/action-context.js', () => ({
+    resolveActionContext: (type) =>
+        game.contexts[type] ?? { equipment: game.equipment, drinks: game.drinks[type] || [] },
 }));
 
 vi.mock('../../utils/background-work.js', () => ({
@@ -508,6 +515,37 @@ describe('stateFingerprint', () => {
         expect(stateFingerprint(5)).not.toBe(standard);
         game.gameMode = 'standard';
         expect(stateFingerprint(5)).toBe(standard);
+    });
+
+    test("moves when a skill's saved loadout changes, though the worn gear and live drinks do not", () => {
+        const cooking = '/action_types/cooking';
+        const withLevel = (level) =>
+            new Map([['/item_locations/hands', { itemHrid: '/items/chef_gloves', enhancementLevel: level }]]);
+        game.contexts = { [cooking]: { equipment: withLevel(5), drinks: [{ itemHrid: '/items/gourmet_tea' }] } };
+        const before = stateFingerprint(5);
+        // The loadout is re-saved with the gloves at +10: nothing worn moved
+        game.contexts = { [cooking]: { equipment: withLevel(10), drinks: [{ itemHrid: '/items/gourmet_tea' }] } };
+        const geared = stateFingerprint(5);
+        expect(geared).not.toBe(before);
+        // ...and with another tea in it
+        game.contexts = { [cooking]: { equipment: withLevel(10), drinks: [{ itemHrid: '/items/efficiency_tea' }] } };
+        expect(stateFingerprint(5)).not.toBe(geared);
+        game.contexts = {};
+    });
+
+    test("moves when a skill's loadout carries other talismans, which ride on the Map rather than its entries", () => {
+        const brewing = '/action_types/brewing';
+        const bonusKey = Symbol.for('toolasha.talismanBonuses');
+        const withTalisman = (efficiency) => {
+            const equipment = new Map();
+            equipment[bonusKey] = { noncombat: { brewingEfficiency: efficiency }, buffs: {}, combat: {} };
+            return equipment;
+        };
+        game.contexts = { [brewing]: { equipment: withTalisman(0.04), drinks: [] } };
+        const before = stateFingerprint(5);
+        game.contexts = { [brewing]: { equipment: withTalisman(0.06), drinks: [] } };
+        expect(stateFingerprint(5)).not.toBe(before);
+        game.contexts = {};
     });
 
     test('moves with the volume-cap switch', () => {

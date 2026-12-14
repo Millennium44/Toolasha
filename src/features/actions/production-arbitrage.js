@@ -51,6 +51,8 @@ import { HOURS_PER_DAY } from '../../utils/profit-constants.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { isPatientTickOn } from '../../utils/patient-tick.js';
 import { getIronCowValuationMode, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { resolveActionContext } from '../../utils/action-context.js';
+import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 
 /** The five production skills, in the order the board's filter lists them */
 export const PRODUCTION_SKILLS = [
@@ -154,10 +156,25 @@ export function stateFingerprint(priceStamp = marketAPI.lastFetchTimestamp || 0)
         )
         .join('/');
 
+    // The gear, drinks and talismans the calculator actually costs each skill with: a skill's saved loadout when it
+    // has one (resolveActionContext), which can be edited without anything worn or slotted moving
+    const loadouts = PRODUCTION_SKILLS.map((skill) => {
+        const { equipment, drinks: activeDrinks } = resolveActionContext(skill.type) || {};
+        const worn = equipment
+            ? Array.from(equipment.entries())
+                  .map(([slot, item]) => `${slot}=${item?.itemHrid || ''}+${item?.enhancementLevel || 0}`)
+                  .sort()
+                  .join(',')
+            : '';
+        const { noncombat, buffs } = talismanBonusesOf(equipment);
+        const sipped = (activeDrinks || []).map((slot) => slot?.itemHrid || 'empty').join('+');
+        return `${worn};${sipped};${JSON.stringify(noncombat)}${JSON.stringify(buffs)}`;
+    }).join('/');
+
     // A snapshot moves the fetch stamp; an order book opened or a custom price edited moves only `priceVersion`
     const priceVersion = marketAPI.priceVersion || 0;
 
-    return `${priceStamp}:${priceVersion}|${levels}|${drinks}|${gear}|${settings}|${house}|${community}|${actionBuffs}|${talismanVersion}`;
+    return `${priceStamp}:${priceVersion}|${levels}|${drinks}|${gear}|${settings}|${house}|${community}|${actionBuffs}|${talismanVersion}|${loadouts}`;
 }
 
 /** Throw away the memoised ranking, for anything the fingerprint cannot see */
