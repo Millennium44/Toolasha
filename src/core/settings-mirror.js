@@ -144,6 +144,18 @@ let lastWriteAttempt = 0;
 let intervalId = null;
 let initialTimeoutId = null;
 
+/**
+ * Unchanged passes between two full reads of the mirror that check it is still there.
+ * See {@link mirrorStillThere}.
+ */
+const REVERIFY_EVERY_PASSES = 6;
+
+/**
+ * This tab's memo that the mirror was read back present for one payload fingerprint:
+ * `{fingerprint, skipped}`, or null. In memory only, so a reload starts without it.
+ */
+let confirmedMirror = null;
+
 function gmAvailable() {
     return typeof GM_getValue !== 'undefined' && typeof GM_setValue !== 'undefined';
 }
@@ -297,6 +309,35 @@ function mirrorExists() {
 }
 
 /**
+ * Whether the mirror is still stored, for a pass whose settings are unchanged since the last real write.
+ *
+ * `mirrorExists` reads the whole mirror (about half a megabyte for four characters) to answer, and an
+ * unchanged pass is most passes, so this tab remembers a present mirror for the fingerprint it was read
+ * back for and skips the read on later passes with that fingerprint. The worst failure is the mirror gone
+ * while the memo says present and nothing rewrites it, so the memo is narrow:
+ * - it holds for one fingerprint only, and is dropped on any other fingerprint (a settings change,
+ *   including one changed back later), on every mirror write, and when the live store cannot be read;
+ * - it lives in this tab's memory, so a reload reads the mirror again;
+ * - even unchanged, the mirror is read again every {@link REVERIFY_EVERY_PASSES} passes. No Toolasha code
+ *   deletes the mirror; what can lose it is the userscript manager (a storage reset, or a sync that
+ *   carried the small meta record without the payload), and that is found within that many passes.
+ * @param {string} fingerprint - This pass's payload fingerprint
+ * @returns {boolean} True when the mirror is there (or was, recently enough, for this fingerprint)
+ */
+function mirrorStillThere(fingerprint) {
+    if (confirmedMirror && confirmedMirror.fingerprint === fingerprint) {
+        if (confirmedMirror.skipped < REVERIFY_EVERY_PASSES - 1) {
+            confirmedMirror.skipped += 1;
+            return true;
+        }
+    }
+    confirmedMirror = null;
+    if (!mirrorExists()) return false;
+    confirmedMirror = { fingerprint, skipped: 0 };
+    return true;
+}
+
+/**
  * A cheap fingerprint of a mirrorable payload — cheap in that comparing two
  * of these is a string equality check rather than a deep object diff, not
  * that computing one avoids looking at the payload: there is no way to know
@@ -370,12 +411,16 @@ async function maybeMirror(force = false) {
 
     try {
         const payload = await collectMirrorable();
-        if (!payload) return false;
+        if (!payload) {
+            // The live store could not be read (not open yet, reconnecting): trust nothing remembered
+            confirmedMirror = null;
+            return false;
+        }
 
         if (!force) {
             const fingerprint = fingerprintPayload(payload);
             const meta = readMirrorMeta();
-            if (meta && meta.fingerprint === fingerprint && mirrorExists()) {
+            if (meta && meta.fingerprint === fingerprint && mirrorStillThere(fingerprint)) {
                 // Nothing has changed since the last real write. Refresh the
                 // cadence stamp so other tabs still see this pass happened,
                 // without paying for the full stringify + GM_setValue below.
@@ -387,6 +432,8 @@ async function maybeMirror(force = false) {
         // Union, live wins — see "Why the write merges rather than replaces".
         const data = { ...(readMirrorData() || {}), ...payload };
 
+        // Any write, landed or not, means the next unchanged pass reads the mirror back again
+        confirmedMirror = null;
         gmSetValue(MIRROR_KEY, JSON.stringify({ writtenAt: Date.now(), data }));
         writeMirrorMeta(Date.now(), fingerprintPayload(payload));
         return true;
@@ -422,6 +469,7 @@ function startMirroring() {
  * @returns {void}
  */
 function stopMirroring() {
+    confirmedMirror = null;
     if (initialTimeoutId !== null) clearTimeout(initialTimeoutId);
     if (intervalId !== null) clearInterval(intervalId);
     initialTimeoutId = null;
@@ -456,6 +504,7 @@ function getMirroredEntry(characterKey) {
  */
 function _resetCadenceForTests() {
     lastWriteAttempt = 0;
+    confirmedMirror = null;
     if (!gmAvailable()) return;
     try {
         gmSetValue(MIRROR_META_KEY, JSON.stringify({ writtenAt: 0, fingerprint: null }));
