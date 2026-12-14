@@ -204,18 +204,29 @@ class AbilityCheckpoints {
      * @returns {Promise<number>} How many checkpoints were written
      */
     async _capture() {
+        return (await this._attempt()).written;
+    }
+
+    /**
+     * One capture try, saying whether it could run at all.
+     * `ok` is false when there was no character or nothing to read, the write threw, or the character
+     * changed under it; a day already on file is ok with `written` 0.
+     * @returns {Promise<{written: number, ok: boolean}>}
+     */
+    async _attempt() {
         try {
             const charId = this._currentCharId();
-            if (!charId) return 0;
+            if (!charId) return { written: 0, ok: false };
 
             const samples = this._samples(charId);
-            if (samples.length === 0) return 0;
+            if (samples.length === 0) return { written: 0, ok: false };
 
             const written = await checkpoints.recordToday(charId, samples);
-            return this._currentCharId() === charId ? written : 0;
+            const same = this._currentCharId() === charId;
+            return { written: same ? written : 0, ok: same };
         } catch (error) {
             console.error('[AbilityCheckpoints] Writing today’s checkpoint failed:', error);
-            return 0;
+            return { written: 0, ok: false };
         }
     }
 
@@ -239,11 +250,13 @@ class AbilityCheckpoints {
             // The first completed action of a new local day. Ability experience ticks on this message
             // (it emits neither `skills_updated` nor `abilities_updated`), so a tab left open across
             // midnight has no other event to take the day's reading on
-            actionCompleted: () => {
+            actionCompleted: async () => {
                 const day = localDayKey(Date.now());
                 if (day === this._dayTried) return;
                 this._dayTried = day;
-                this._capture();
+                // A try that could not run must not use up the day: the next completed action retries
+                const result = await this._attempt();
+                if (!result.ok && this._dayTried === day) this._dayTried = null;
             },
             characterSwitching: () => {
                 this._dayTried = null;

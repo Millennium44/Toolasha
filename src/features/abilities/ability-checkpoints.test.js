@@ -225,3 +225,34 @@ describe('the rate, and the window it must be read with', () => {
         expect(startDayFor(PUNCTURE)).toBe('2026-03-01');
     });
 });
+
+describe('a failed capture does not use up the day', () => {
+    test('a capture that throws is retried by the next completed action, and a success is not repeated', async () => {
+        await abilityCheckpoints.initialize();
+        const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+        checkpoints.forget();
+        const load = checkpoints._store.load;
+        checkpoints._store.load = vi.fn(async () => {
+            throw new Error('store down');
+        });
+        await state.handlers.get('action_completed')();
+        expect(abilityCheckpoints._dayTried).toBeNull();
+
+        checkpoints._store.load = load;
+        await state.handlers.get('action_completed')();
+        expect(abilityCheckpoints._dayTried).not.toBeNull();
+        expect(state.saved.entries.length).toBeGreaterThan(0);
+
+        const saves = checkpoints._store.save.mock.calls.length;
+        await state.handlers.get('action_completed')();
+        expect(checkpoints._store.save.mock.calls.length).toBe(saves);
+        err.mockRestore();
+    });
+
+    test('no character yet leaves the day open for the next completed action', async () => {
+        await abilityCheckpoints.initialize();
+        state.charId = null;
+        await state.handlers.get('action_completed')();
+        expect(abilityCheckpoints._dayTried).toBeNull();
+    });
+});

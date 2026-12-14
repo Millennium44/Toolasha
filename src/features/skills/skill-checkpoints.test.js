@@ -236,3 +236,34 @@ describe('this month’s gain', () => {
         });
     });
 });
+
+describe('a failed capture does not use up the day', () => {
+    test('a capture that throws is retried by the next completed action, and a success is not repeated', async () => {
+        await skillCheckpoints.initialize();
+        const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+        checkpoints.forget();
+        const load = checkpoints._store.load;
+        checkpoints._store.load = vi.fn(async () => {
+            throw new Error('store down');
+        });
+        await state.handlers.get('action_completed')();
+        expect(skillCheckpoints._dayTried).toBeNull();
+
+        checkpoints._store.load = load;
+        await state.handlers.get('action_completed')();
+        expect(skillCheckpoints._dayTried).not.toBeNull();
+        expect(state.saved.entries.length).toBeGreaterThan(0);
+
+        const saves = checkpoints._store.save.mock.calls.length;
+        await state.handlers.get('action_completed')();
+        expect(checkpoints._store.save.mock.calls.length).toBe(saves);
+        err.mockRestore();
+    });
+
+    test('no character yet leaves the day open for the next completed action', async () => {
+        await skillCheckpoints.initialize();
+        state.charId = null;
+        await state.handlers.get('action_completed')();
+        expect(skillCheckpoints._dayTried).toBeNull();
+    });
+});
