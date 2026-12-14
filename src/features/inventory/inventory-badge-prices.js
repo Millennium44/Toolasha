@@ -7,6 +7,7 @@
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import marketAPI from '../../api/marketplace.js';
+import { pricesMoved } from '../../utils/price-change.js';
 import { formatKMB } from '../../utils/formatters.js';
 import dataManager from '../../core/data-manager.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
@@ -28,6 +29,8 @@ class InventoryBadgePrices {
         this.isInitialized = false;
         this.itemsUpdatedHandler = null;
         this.itemsUpdatedDebounceTimer = null; // Debounce timer for items_updated events
+        this.priceUpdateHandler = null; // Handler for market price updates
+        this.priceUpdateDebounceTimer = null; // Debounce timer for price updates
         this.DEBOUNCE_DELAY = 300; // 300ms debounce for event handlers
         this.timerRegistry = createTimerRegistry();
     }
@@ -121,6 +124,20 @@ class InventoryBadgePrices {
      * Setup listener for market data updates
      */
     setupMarketDataListener() {
+        // A moved price reprices the badges. With Inventory Sort on, its own price listener drives the
+        // render and updateBadges() stands down; with it off, nothing else did, and the badges kept the
+        // prices they were drawn with until the inventory itself changed.
+        this.priceUpdateHandler = (change) => {
+            if (!pricesMoved(change)) return;
+            clearTimeout(this.priceUpdateDebounceTimer);
+            this.priceUpdateDebounceTimer = setTimeout(() => {
+                if (this.currentInventoryElem && this.isInitialized) {
+                    this.updateBadges();
+                }
+            }, 500);
+        };
+        marketAPI.on(this.priceUpdateHandler);
+
         if (!marketAPI.isLoaded()) {
             let retryCount = 0;
             const maxRetries = 10;
@@ -263,6 +280,13 @@ class InventoryBadgePrices {
             if (this.itemsUpdatedHandler) {
                 dataManager.off('items_updated', this.itemsUpdatedHandler);
                 this.itemsUpdatedHandler = null;
+            }
+
+            clearTimeout(this.priceUpdateDebounceTimer);
+            this.priceUpdateDebounceTimer = null;
+            if (this.priceUpdateHandler) {
+                marketAPI.off(this.priceUpdateHandler);
+                this.priceUpdateHandler = null;
             }
 
             inventoryBadgeManager.unregisterProvider('inventory-badge-prices');
