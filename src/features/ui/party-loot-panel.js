@@ -36,6 +36,7 @@
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import { registerCommand } from '../../utils/command-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { itemIcon, linkToMarketplace, shortDuration, ROW_COLORS, GLYPHS } from '../../utils/overlay-format.js';
@@ -886,6 +887,22 @@ for (const key of [...PRICING_QUICK_SETTINGS_KEYS, ...PRICING_QUICK_SETTINGS_TOO
     config.onSettingChange(key, scheduleRerender);
 }
 config.onSettingsLoaded(scheduleRerender);
+
+/**
+ * The archive is one character's: forget the departed character's runs on a switch. A read for the arriving
+ * character that cannot be made yet hands back what was held, and what was held was the other character's,
+ * so without this their runs (picker, Combined, Export CSV) stayed on offer until a read succeeded.
+ * Subscribed before `createPanel` below, whose own switch handler reopens and draws the panel: listeners
+ * run in the order they subscribed, so the reopened panel never draws the old list. The view goes back to
+ * the live run: a run picked from the old list, or Combined over it, would draw an empty panel until the
+ * new list is read.
+ */
+dataManager.on('character_switched', () => {
+    viewing = 'live';
+    sessions = [];
+    sessionsSeen = null;
+    sessionsReading = null;
+});
 
 /**
  * What everyone picked up.
