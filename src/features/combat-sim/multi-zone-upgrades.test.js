@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { combineZoneUpgrades, normalizeZoneWeights, weightPercents, zoneGain } from './multi-zone-upgrades.js';
+import { zonesCombinedHtml, zoneRowNotes } from './multi-zone-view.js';
 
 const baseline = (profitPerHour, xpPerHour = 1000) => ({
     profitPerHour,
@@ -254,5 +255,76 @@ describe('zoneGain', () => {
         const measured = zoneGain(row('X', { gain: 100, noise: 2 }), baseline(50_000), 'profit');
         expect(measured.sigma).toBeCloseTo(1200);
         expect(measured.gain).toBe(100);
+    });
+});
+
+describe('estimated and unknown running costs reach the weighted table', () => {
+    const estimated = { costEstimated: ['/items/donut'] };
+    const unknown = { costUnpriced: ['Donut'], costUnpricedBaseline: ['Donut'] };
+
+    it('a zone priced from the market value marks its gain and the weighted gain, and stays ranked', () => {
+        const out = combineZoneUpgrades(
+            [
+                zone('A', 50, [row('Sword', { gain: 5000, extra: estimated }), row('Bow', { gain: 4000 })]),
+                zone('B', 50, [row('Sword', { gain: 5000 }), row('Bow', { gain: 4000 })]),
+            ],
+            'profit'
+        );
+        const sword = out.rows.find((r) => r.description === 'Sword');
+        const bow = out.rows.find((r) => r.description === 'Bow');
+        expect(sword.zones.map((z) => z.estimated)).toEqual([['/items/donut'], []]);
+        expect(sword.weighted.estimated).toEqual(['/items/donut']);
+        expect(sword.status).toBe('ranked');
+        expect(sword.weighted.gain).toBe(5000);
+        expect(bow.weighted.estimated).toEqual([]);
+        const html = zonesCombinedHtml({ entries: [{ label: 'A' }, { label: 'B' }] }, out, 'profit');
+        const swordRow = html.slice(html.indexOf('>Sword'), html.indexOf('>Bow'));
+        const bowRow = html.slice(html.indexOf('>Bow'));
+        // Zone A's cell and the weighted cell, not zone B's
+        expect(swordRow.match(/data-cost-estimated/g)).toHaveLength(2);
+        expect(bowRow).not.toContain('data-cost-estimated');
+    });
+
+    it('an estimate in a zone with no share marks only that zone, and EXP is never marked', () => {
+        const zones = [zone('A', 0, [row('Sword', { gain: 5000, extra: estimated })]), zone('B', 100, [row('Sword')])];
+        const profit = combineZoneUpgrades(zones, 'profit').rows[0];
+        expect(profit.zones[0].estimated).toEqual(['/items/donut']);
+        expect(profit.weighted.estimated).toEqual([]);
+        const xp = combineZoneUpgrades(zones, 'xp').rows[0];
+        expect(xp.zones[0].estimated).toEqual([]);
+    });
+
+    it('a replaced drink with no price reads Unknown, not a figure called a ceiling', () => {
+        const out = combineZoneUpgrades(
+            [zone('A', 50, [row('Tea', { gain: 9000, extra: unknown })]), zone('B', 50, [row('Tea', { gain: 1000 })])],
+            'profit'
+        );
+        const tea = out.rows[0];
+        expect(tea.status).toBe('unpriced');
+        expect(tea.zones.map((z) => z.unknown)).toEqual([true, false]);
+        expect(tea.weighted.unknown).toBe(true);
+        expect(zoneRowNotes(tea).join(' ')).toContain('unknown');
+        expect(zoneRowNotes(tea).join(' ')).not.toContain('ceiling');
+        const html = zonesCombinedHtml({ entries: [{ label: 'A' }, { label: 'B' }] }, out, 'profit');
+        expect(html).toContain('data-zone-unknown');
+        expect(html).toMatch(/data-zones-weighted[^>]*>Unknown</);
+        // The half-known weighted sum is not printed
+        expect(html).not.toContain('+5K/h');
+    });
+
+    it('an unpriced running cost with a priced baseline is still a ceiling with its figure', () => {
+        const out = combineZoneUpgrades(
+            [
+                zone('A', 100, [
+                    row('Tea', { gain: 9000, extra: { costUnpriced: ['Donut'], costEstimated: ['/items/x'] } }),
+                ]),
+            ],
+            'profit'
+        );
+        const tea = out.rows[0];
+        expect(tea.weighted.unknown).toBe(false);
+        // The unpriced mark outranks the estimate
+        expect(tea.zones[0].estimated).toEqual([]);
+        expect(zoneRowNotes(tea).join(' ')).toContain('ceiling');
     });
 });
