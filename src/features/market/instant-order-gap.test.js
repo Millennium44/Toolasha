@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
     settings: { market_instantOrderGap: true },
     listeners: {},
     modalItem: '/items/x',
+    lastBooks: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -16,6 +17,7 @@ vi.mock('../../core/data-manager.js', () => ({
             (mocks.listeners[event] ||= new Set()).add(handler);
         },
         off: (event, handler) => mocks.listeners[event]?.delete(handler),
+        getLastOrderBooks: () => mocks.lastBooks,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
@@ -317,8 +319,9 @@ describe('New Buy Listing fill line', () => {
     const openForm = ({ price = '59,200,000', quantity = '5', enhancement = null } = {}) => {
         document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">Buy Listing</div>
             ${enhancement === null ? '' : `<div><span>Enhancement Level</span><input value="${enhancement}" /></div>`}
-            <div class="MarketplacePanel_priceInputs__x"><input value="${price}" /></div>
-            <div class="MarketplacePanel_quantityInputs__x"><input value="${quantity}" /></div></div>`;
+            <div class="MarketplacePanel_priceInputs__x"><div class="MarketplacePanel_input__x"><div class="MarketplacePanel_priceDisplay__x">${price}</div></div></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="${quantity}" /></div>
+            <div class="MarketplacePanel_totalPrice__x">You Pay: ${price} (less if better offers exist)</div></div>`;
         const modal = document.querySelector('.modal');
         instantOrderGap.handleModal(modal);
         instantOrderGap.refresh(modal);
@@ -330,6 +333,11 @@ describe('New Buy Listing fill line', () => {
         input.value = value;
         input.dispatchEvent(new Event('input', { bubbles: true }));
     };
+    // The game rewrites the text of the price display; no input event fires
+    const setPrice = async (modal, text) => {
+        modal.querySelector('[class*="priceDisplay"]').textContent = text;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    };
     const book = (extra = {}) => ({ 0: { asks: LIVE_ASKS, bids: [] }, ...extra });
     const deliverBook = (orderBooks) => {
         for (const handler of mocks.listeners.market_item_order_books_updated || []) {
@@ -337,16 +345,16 @@ describe('New Buy Listing fill line', () => {
         }
     };
 
-    test('shows the walk under the quantity and follows price and quantity typing', () => {
+    test('shows the walk after You Pay and follows the price text and quantity typing', async () => {
         deliverBook(book());
         const modal = openForm();
-        expect(fill(modal).previousElementSibling.className).toContain('MarketplacePanel_quantityInputs');
+        expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
         expect(fill(modal).textContent).toBe(
             'Fills now: 3 @ 48.4M, 2 @ 59.2M - 263.6M (avg 52.72M); 32.4M comes back to collect'
         );
         type(modal, '[class*="quantityInputs"] input', '2');
         expect(fill(modal).textContent).toBe('Fills now: 2 @ 48.4M - 96.8M (avg 48.4M); 21.6M comes back to collect');
-        type(modal, '[class*="priceInputs"] input', '40,000,000');
+        await setPrice(modal, '40,000,000');
         expect(fill(modal).textContent).toBe('None fill now');
     });
 
@@ -359,6 +367,14 @@ describe('New Buy Listing fill line', () => {
         expect(fill(modal)).toBeNull();
         modal = openForm({ price: '' });
         expect(fill(modal)).toBeNull();
+    });
+
+    test("a form opened after the book arrived, with the module holding no copy, reads the game's last book", () => {
+        mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/x', orderBooks: book() } };
+        expect(fill(openForm()).textContent).toContain('Fills now: 3 @ 48.4M, 2 @ 59.2M');
+        mocks.lastBooks = { marketItemOrderBooks: { itemHrid: '/items/other', orderBooks: book() } };
+        expect(fill(openForm())).toBeNull();
+        mocks.lastBooks = null;
     });
 
     test('no asks at all: None fill now', () => {
