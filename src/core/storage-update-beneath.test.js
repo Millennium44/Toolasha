@@ -462,3 +462,307 @@ describe('Storage.set immediate fold over a write that then fails', () => {
         expect(disk.get('ids')).toEqual(['kept']);
     });
 });
+
+/**
+ * An immediate fold that took over a queued plain write (a reset) and then timed out. The reset is queued again
+ * so a failure cannot drop it; when the slow transaction commits after all, the reset is on disk inside the
+ * folded value, and the copy queued again must not land on top of it.
+ */
+describe('Storage.set immediate fold over a queued reset that commits after its timeout', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._closingForTeardown = false;
+        storage.writeTimeoutMs = 30;
+    });
+
+    afterEach(() => {
+        storage.writeTimeoutMs = 15_000;
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const union = (stored, value) => [...new Set([...(stored || []), ...value])];
+
+    test('a later flush does not put the reset back over the committed fold', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old1', 'old2'] });
+        storage.db = db;
+        const onLanded = vi.fn();
+        const onRolledBack = vi.fn();
+
+        storage.set('ids', ['kept'], 'settings', false, { onLanded, onRolledBack });
+        hold();
+        const saving = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(saving).resolves.toBe(false);
+        expect(storage.pendingWrites.get('settings:ids')?.value).toEqual(['kept']);
+        release();
+        await settle();
+        expect(disk.get('ids')).toEqual(['kept', 'new']);
+
+        await storage.flushAll();
+        await settle();
+        expect(disk.get('ids')).toEqual(['kept', 'new']);
+        expect(storage.pendingWrites.size).toBe(0);
+        expect(onLanded).toHaveBeenCalledTimes(1);
+        expect(onRolledBack).not.toHaveBeenCalled();
+    });
+
+    test('the reset requeued by the timeout and flushed while the fold is held does not land over it', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old1', 'old2'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        hold();
+        const saving = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(saving).resolves.toBe(false);
+        // Flushed while still queued: its transaction opens behind the held one
+        const flushing = storage.flushAll();
+        release();
+        await flushing;
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'new']);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('the immediate fold aborting after its timeout still leaves the reset queued', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old1', 'old2'] });
+        storage.db = db;
+        const onRolledBack = vi.fn();
+
+        storage.set('ids', ['kept'], 'settings', false, { onRolledBack });
+        hold();
+        const saving = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(saving).resolves.toBe(false);
+        release(true);
+        await settle();
+        expect(disk.get('ids')).toEqual(['old1', 'old2']);
+        expect(onRolledBack).toHaveBeenCalledTimes(1);
+
+        await storage.flushAll();
+        await settle();
+        expect(disk.get('ids')).toEqual(['kept']);
+    });
+});
+
+/**
+ * A debounced write whose timer fired and whose transaction then fails, superseded meanwhile by a replacement:
+ * an immediate `set`, a `delete` or a `setMany`. The replacement is the newest word on the key, so an `update`
+ * asked for after it must not carry the failed write's stale value.
+ */
+describe('Storage.update after a replacement superseded a travelling timer write', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._closingForTeardown = false;
+    });
+
+    afterEach(() => {
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const append = (current) => [...(current || []), 'added'];
+
+    test('an immediate replacement: the update builds on it, not on the failed timer value', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['stale'], 'settings');
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const replacing = storage.set('ids', ['replacement'], 'settings', true);
+        const updating = storage.update('ids', append, 'settings');
+        await expect(replacing).resolves.toBe(true);
+        await expect(updating).resolves.toEqual({ written: true, value: ['replacement', 'added'] });
+        await settle();
+        await storage.flushAll();
+
+        expect(disk.get('ids')).toEqual(['replacement', 'added']);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('a delete: the update builds on nothing, not on the failed timer value', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['stale'], 'settings');
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const deleting = storage.delete('ids', 'settings');
+        const updating = storage.update('ids', append, 'settings');
+        await expect(deleting).resolves.toBe(true);
+        await expect(updating).resolves.toEqual({ written: true, value: ['added'] });
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['added']);
+    });
+
+    test('an immediate fold over the failed timer value still carries it', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+        const union = (stored, value) => [...new Set([...(stored || []), ...value])];
+
+        storage.set('ids', ['stale'], 'settings');
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const folding = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        const updating = storage.update('ids', append, 'settings');
+        await expect(folding).resolves.toBe(true);
+        await updating;
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['stale', 'new', 'added']);
+    });
+});
+
+describe('Storage replacement and carried writes: the remaining paths', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage._closingForTeardown = false;
+        storage.writeTimeoutMs = 30;
+    });
+
+    afterEach(() => {
+        storage.writeTimeoutMs = 15_000;
+        storage.cleanupPendingWrites();
+        storage._inFlightEntries?.clear();
+        storage.db = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const append = (current) => [...(current || []), 'added'];
+    const union = (stored, value) => [...new Set([...(stored || []), ...value])];
+
+    test('a setMany replacement: the update builds on it, not on the failed timer value', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['stale'], 'settings');
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const replacing = storage.setMany({ ids: ['replacement'] }, 'settings');
+        const updating = storage.update('ids', append, 'settings');
+        await expect(replacing).resolves.toBe(true);
+        await expect(updating).resolves.toEqual({ written: true, value: ['replacement', 'added'] });
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['replacement', 'added']);
+    });
+
+    test('an update over a queued reset that commits late is not undone by a flush queued behind it', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+        const onLanded = vi.fn();
+
+        storage.set('ids', ['kept'], 'settings', false, { onLanded });
+        hold();
+        const updating = storage.update('ids', append, 'settings');
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(updating).resolves.toBeNull();
+        expect(storage.pendingWrites.get('settings:ids')?.value).toEqual(['kept']);
+        const flushing = storage.flushAll();
+        release();
+        await flushing;
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['kept', 'added']);
+        expect(storage.pendingWrites.size).toBe(0);
+        expect(onLanded).toHaveBeenCalledTimes(1);
+    });
+
+    test('an update that fails after an immediate replacement does not queue the old write again', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['stale'], 'settings');
+        hold();
+        const updating = storage.update('ids', append, 'settings');
+        const replacing = storage.set('ids', ['replacement'], 'settings', true);
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(updating).resolves.toBeNull();
+        release(true);
+        await replacing;
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['replacement']);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('an immediate fold that fails after a delete does not queue the old reset again', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        hold();
+        const folding = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        const deleting = storage.delete('ids', 'settings');
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(folding).resolves.toBe(false);
+        release(true);
+        await deleting;
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.has('ids')).toBe(false);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('an immediate fold that fails after an immediate replacement does not queue the old reset again', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings');
+        hold();
+        const folding = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        const replacing = storage.set('ids', ['replacement'], 'settings', true);
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(folding).resolves.toBe(false);
+        release(true);
+        await replacing;
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['replacement']);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('updateMany refuses while a timer write of one of its keys is still travelling', async () => {
+        const { db, disk, failNext } = createSerialDb({ count: 1 });
+        storage.db = db;
+
+        storage.set('count', 2, 'settings');
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        const result = await storage.updateMany('settings', ['count'], () => ({ count: 10 }));
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(result).toBeNull();
+        expect(disk.get('count')).toBe(2);
+    });
+});

@@ -63,6 +63,15 @@ function createHealthyDb() {
         transaction() {
             const pending = [];
             const objectStore = {
+                // A retried write reads first, to see whether its slow earlier try landed
+                get(key) {
+                    const request = { onsuccess: null, onerror: null, result: undefined };
+                    pending.push(() => {
+                        request.result = data.get(key);
+                        request.onsuccess?.();
+                    });
+                    return request;
+                },
                 put(value, key) {
                     const request = { onsuccess: null, onerror: null };
                     pending.push(() => {
