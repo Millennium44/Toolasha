@@ -79,37 +79,64 @@ export function abilityLevelNote(to) {
 }
 
 /**
- * The switch cost line: "buy X, level abilities Y, sell Z = net", ≥ when a buy is unpriced, ≤ when a sale is.
+ * The switch's net in plain words: "costs X" or "gains X". An unpriced buy or book makes the net a lower bound
+ * ("costs at least", or "gains at most" when the known part is a gain); an unpriced sale an upper bound; both, and
+ * the net is unknown.
+ * @param {Object} cost - From `priceSwitch`
+ * @param {boolean} [compact=false] - "≥"/"≤" in place of "at least"/"at most" (ranking cells)
+ * @returns {string}
+ */
+export function netText(cost, compact = false) {
+    if (cost.partial === 'both') return 'unknown';
+    const gain = cost.net < 0;
+    const verb = gain ? 'gains' : 'costs';
+    const amount = formatKMB(Math.abs(cost.net));
+    if (cost.partial === 'none') return cost.net === 0 ? 'costs nothing' : `${verb} ${amount}`;
+    // A lower bound on the net is a floor on the cost but a ceiling on the gain, and the other way round
+    const atLeast = (cost.partial === 'atLeast') !== gain;
+    const bound = compact ? (atLeast ? '≥' : '≤') : atLeast ? 'at least' : 'at most';
+    return `${verb} ${bound} ${amount}`;
+}
+
+/** One side of the cost line: the priced sum, then "?" naming what is unpriced */
+function costPart(value, unpriced, covered = []) {
+    const known = covered.length ? `${formatKMB(value)} (${covered.join(', ')})` : formatKMB(value);
+    if (!unpriced.length) return known;
+    const unknown = `? (${unpriced.join(', ')} unpriced)`;
+    return value === 0 && !covered.length ? unknown : `${known} + ${unknown}`;
+}
+
+/**
+ * The switch cost line: "buy X, level abilities Y, sell Z (pieces): costs N", with "?" naming each unpriced piece.
  * @param {Object} cost - From `priceSwitch`
  * @returns {string} HTML
  */
 export function costLineHtml(cost) {
     if (!cost) return '';
-    const mark = { atLeast: '≥ ', atMost: '≤ ', both: '~', none: '' }[cost.partial] || '';
     let html =
-        `Switch cost: buy ${formatKMB(cost.buy)}, level abilities ${formatKMB(cost.learn)}, ` +
-        `sell ${formatKMB(cost.sell)} = <b>${mark}${formatKMB(cost.net)}</b>`;
-    if (cost.unpricedBuys.length)
-        html += `<div style="color:#ff9800;">Unpriced, not counted: ${esc(cost.unpricedBuys.join(', '))}</div>`;
-    if (cost.unpricedSells.length) {
-        html += `<div style="color:#ff9800;">Sale unpriced, not credited: ${esc(cost.unpricedSells.join(', '))}</div>`;
-    }
+        `Switch cost: buy ${esc(costPart(cost.buy, cost.unpricedBuys))}, ` +
+        `level abilities ${esc(costPart(cost.learn, cost.unpricedBooks || []))}, ` +
+        `sell ${esc(costPart(cost.sell, cost.unpricedSells, cost.sold || []))}: <b>${esc(netText(cost))}</b>`;
     if (cost.kept.length)
         html += `<div style="color:${GAME_COLORS.textDim};">Cannot be sold, kept: ${esc(cost.kept.join(', '))}</div>`;
     return html;
 }
 
+/** @returns {string[]} Every piece a cost could not price */
+function unpricedOf(cost) {
+    return [...cost.unpricedBuys, ...(cost.unpricedBooks || []), ...cost.unpricedSells];
+}
+
 /**
- * The cost cell of a ranking row: the net with its partial mark, and which piece is unpriced.
+ * The cost cell of a ranking row: the net in words with its bound, and which piece is unpriced on hover.
  * @param {Object} cost
  * @returns {string} HTML
  */
 function costCellHtml(cost) {
     if (!cost) return '—';
-    const mark = { atLeast: '≥ ', atMost: '≤ ', both: '~', none: '' }[cost.partial] || '';
-    const unpriced = [...cost.unpricedBuys, ...cost.unpricedSells];
+    const unpriced = unpricedOf(cost);
     const title = unpriced.length ? ` title="Unpriced: ${esc(unpriced.join(', '))}"` : '';
-    return `<span${title}>${mark}${formatKMB(cost.net)}${unpriced.length ? ' <span style="color:#ff9800;">*</span>' : ''}</span>`;
+    return `<span data-switch-cost-cell${title}>${esc(netText(cost, true))}${unpriced.length ? ' <span style="color:#ff9800;">*</span>' : ''}</span>`;
 }
 
 /**
@@ -319,14 +346,14 @@ export function rankResultHtml(result) {
     measured.forEach((r, index) => {
         const m = metrics.get(r.key);
         const name = `${esc(r.weaponName)} (${esc(r.styleLabel)})${r.current ? ' <i>current</i>' : ''}`;
-        const unpriced = r.cost && (r.cost.unpricedBuys.length || r.cost.unpricedSells.length);
+        const unpriced = r.cost && unpricedOf(r.cost).length;
         html += `<tr data-switch-rank-row="${esc(r.key)}"><td style="${td}">${index + 1}</td><td style="${td}">${name}${
             r.budget
                 ? `<div style="font-size:10px; color:${GAME_COLORS.textDim};">${esc(budgetLine(r.budget, gameData))}</div>`
                 : ''
         }${
             unpriced
-                ? `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc([...r.cost.unpricedBuys, ...r.cost.unpricedSells].join(', '))}</div>`
+                ? `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc(unpricedOf(r.cost).join(', '))}</div>`
                 : ''
         }<div style="font-size:10px; color:${GAME_COLORS.textDim};">Match: ${esc(MATCH_LABELS[match])}</div></td>${METRICS.map(
             (metric) => `<td style="${td}">${metricValueHtml(metric, m)}</td>`

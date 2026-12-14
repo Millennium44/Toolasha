@@ -365,6 +365,8 @@ describe('the switch cost', () => {
         // 25 × 0.96 = 24
         expect(cost.sell).toBe(9.6e6 + 1.92e6 + 24);
         expect(cost.net).toBe(cost.buy + cost.learn - cost.sell);
+        // What the sale covers is named, so it never reads as contradicting an unpriced piece
+        expect([...cost.sold].sort()).toEqual(['Maelstrom Plate Body +8', 'Melee Charm', 'Taurus Slasher +10']);
     });
 
     test('an untradable piece is kept, an unpriced sale marks the net an upper bound', () => {
@@ -382,7 +384,9 @@ describe('the switch cost', () => {
         expect(cost.learn).toBe(1000);
         expect(cost.partial).toBe('atMost');
         delete prices.buy['/items/fireball|0'];
-        expect(priceSwitch(kit, { gameData: data, isSelf: false, taxRate: 0 }).unpricedBuys).toEqual(['Fireball book']);
+        expect(priceSwitch(kit, { gameData: data, isSelf: false, taxRate: 0 }).unpricedBooks).toEqual([
+            'Fireball book',
+        ]);
     });
 });
 
@@ -451,7 +455,7 @@ describe('ability levels follow Match', () => {
         priceWeapons();
         const kit = spear(dto, new Holdings({ dto, isSelf: true, items: [], abilities: [] }));
         const unpriced = priceSwitch(kit, { gameData: data, isSelf: true, taxRate: 0.04 });
-        expect(unpriced.unpricedBuys).toContain('Puncture book');
+        expect(unpriced.unpricedBooks).toContain('Puncture book');
         expect(unpriced.partial).toBe('atLeast');
         expect(unpriced.learn).toBe(0);
         prices.buy['/items/puncture|0'] = 300;
@@ -467,7 +471,7 @@ describe('ability levels follow Match', () => {
         });
         expect(kit.learns[0]).toMatchObject({ level: 60, books: null });
         prices.buy['/items/puncture|0'] = 300;
-        expect(priceSwitch(kit, { gameData: data, isSelf: true, taxRate: 0 }).unpricedBuys).toEqual(['Puncture book']);
+        expect(priceSwitch(kit, { gameData: data, isSelf: true, taxRate: 0 }).unpricedBooks).toEqual(['Puncture book']);
     });
 
     test('held, else +0: not held is Lv1 for one book, none to buy when the bag has one', () => {

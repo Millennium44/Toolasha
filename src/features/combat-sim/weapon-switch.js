@@ -1004,8 +1004,10 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
  * @param {Function} [options.buyPrice] - (hrid, level) → number|null
  * @param {Function} [options.sellPrice] - (hrid, level) → number|null, before tax
  * @param {Function} [options.learnCost] - (learn) → number|null, a `kit.learns` entry's books at the buy price
- * @returns {{buy: number, learn: number, sell: number, net: number, unpricedBuys: string[], unpricedSells: string[],
- *   kept: string[], partial: 'none'|'atLeast'|'atMost'|'both'}}
+ * @returns {{buy: number, learn: number, sell: number, net: number, unpricedBuys: string[], unpricedBooks: string[],
+ *   unpricedSells: string[], sold: string[], kept: string[], partial: 'none'|'atLeast'|'atMost'|'both'}} `sold` names
+ *   the pieces `sell` covers; a buy or book unpriced makes `net` a lower bound (`atLeast`), a sale unpriced an upper
+ *   bound (`atMost`), both and the net is unknown
  */
 export function priceSwitch(kit, options) {
     const {
@@ -1020,21 +1022,25 @@ export function priceSwitch(kit, options) {
         },
     } = options;
     const details = gameData?.itemDetailMap || {};
-    const name = (hrid, level) => `${details[hrid]?.name || hrid.split('/').pop()}${level ? ` +${level}` : ''}`;
+    const name = (hrid, level, always = false) =>
+        `${details[hrid]?.name || hrid.split('/').pop()}${level || always ? ` +${level || 0}` : ''}`;
     let buy = 0;
     let learn = 0;
     let sell = 0;
     const unpricedBuys = [];
+    const unpricedBooks = [];
     const unpricedSells = [];
+    const sold = [];
     const kept = [];
     for (const piece of kit.buys || []) {
         const price = buyPrice(piece.hrid, piece.level);
-        if (price == null) unpricedBuys.push(name(piece.hrid, piece.level));
+        if (price == null) unpricedBuys.push(name(piece.hrid, piece.level, true));
         else buy += price;
     }
     for (const ability of kit.learns || []) {
         const cost = learnCost(ability);
-        if (cost == null) unpricedBuys.push(`${gameData?.abilityDetailMap?.[ability.hrid]?.name || ability.hrid} book`);
+        if (cost == null)
+            unpricedBooks.push(`${gameData?.abilityDetailMap?.[ability.hrid]?.name || ability.hrid} book`);
         else learn += cost;
     }
     for (const piece of kit.sells || []) {
@@ -1044,9 +1050,12 @@ export function priceSwitch(kit, options) {
         }
         const price = sellPrice(piece.hrid, piece.level);
         if (price == null) unpricedSells.push(name(piece.hrid, piece.level));
-        else sell += floorPriceAfterTax(price, taxRate);
+        else {
+            sell += floorPriceAfterTax(price, taxRate);
+            sold.push(name(piece.hrid, piece.level));
+        }
     }
-    const buyPartial = unpricedBuys.length > 0;
+    const buyPartial = unpricedBuys.length + unpricedBooks.length > 0;
     const sellPartial = unpricedSells.length > 0;
     return {
         buy,
@@ -1054,7 +1063,9 @@ export function priceSwitch(kit, options) {
         sell,
         net: buy + learn - sell,
         unpricedBuys,
+        unpricedBooks,
         unpricedSells,
+        sold,
         kept,
         partial: buyPartial && sellPartial ? 'both' : buyPartial ? 'atLeast' : sellPartial ? 'atMost' : 'none',
     };
@@ -1169,7 +1180,7 @@ export async function buildKitForMatch(dto, weapons, gameData, options) {
             const kit = await build(hrid, level);
             if (!kit.ok) break;
             const cost = priceSwitch(kit, pricing);
-            if (cost.unpricedBuys.length) continue;
+            if (cost.partial === 'atLeast' || cost.partial === 'both') continue;
             if (cost.buy + cost.learn > ceiling) continue;
             // What the gear and first books leave of the budget goes to the new abilities' levels
             const raised = raiseAbilitiesWithin(kit, gameData, budget.value - cost.buy - cost.learn, buyPrice);
@@ -1183,7 +1194,7 @@ export async function buildKitForMatch(dto, weapons, gameData, options) {
         const kit = await build(hrid, 0);
         if (!kit.ok) continue;
         const cost = priceSwitch(kit, pricing);
-        const spend = cost.unpricedBuys.length ? Infinity : cost.buy + cost.learn;
+        const spend = cost.partial === 'atLeast' || cost.partial === 'both' ? Infinity : cost.buy + cost.learn;
         if (!best || spend < best.spend) best = { kit, cost, spend };
     }
     return {
