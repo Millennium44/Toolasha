@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Sync keeps edits made around a switch or a fast clock
+
+- An edit made just before switching character is saved under that character, never lost or filed under the next one.
+- A Clear on synced histories is stamped with server time, so a device with a fast clock no longer wipes entries other devices record; a setting you just changed, and a renamed budget basket, win over a copy from such a device.
+
 ### Audit round 61
 
 - A failed house-room save goes back to what is really saved instead of showing the unsaved tick.

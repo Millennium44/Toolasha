@@ -19093,7 +19093,9 @@ class CombatSimUI {
             if (`saved${slot}` in parts) next.saved[slot] = parts[`saved${slot}`] || null;
         }
         if ('active' in parts) next.active = parts.active === 'B' ? 'B' : 'A';
-        for (const part of Object.keys(parts)) next.at[part] = now;
+        // A change outranks the part it was made over, even one stamped by a device whose clock runs ahead: the
+        // fold keeps the later stamp, so a plain `now` below the held one lost this edit to the older value
+        for (const part of Object.keys(parts)) next.at[part] = Math.max(now, (Number(next.at[part]) || 0) + 1);
         // At or above every id's stamp (one from a device whose clock runs ahead), as `bStamps` was written with
         if (parts.B) next.at.B = next[BASKET_B_STAMPS].at;
         return next;

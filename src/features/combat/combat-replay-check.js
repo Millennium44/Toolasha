@@ -224,7 +224,15 @@ import { formatRelativeTime, formatKMB } from '../../utils/formatters.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearStamp,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+    withClearClamps,
+} from '../../utils/cleared-record.js';
 import { scriptVersion } from '../../utils/script-version.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
 import { isTestServer } from '../../utils/game-server.js';
@@ -2192,26 +2200,30 @@ const mergeCheckHistory = mergeClearable(unionCheckHistory, (entry) => entry?.at
     label: 'replay check history',
 });
 
-const observationRecord = createPersistedRecord({
-    base: STORAGE_KEY,
-    store: 'settings',
-    empty: () => clearedRecord(),
-    merge: mergeObservations,
-    migrate: 'discard',
-    label: 'ReplayCheck',
-    onPulled: () => replayCheck.refreshFromPull('observations'),
-});
+const observationRecord = withClearClamps(
+    createPersistedRecord({
+        base: STORAGE_KEY,
+        store: 'settings',
+        empty: () => clearedRecord(),
+        merge: mergeObservations,
+        migrate: 'discard',
+        label: 'ReplayCheck',
+        onPulled: () => replayCheck.refreshFromPull('observations'),
+    })
+);
 
 /** The check history, same discipline; a check is identified by when it ran */
-const historyRecord = createPersistedRecord({
-    base: HISTORY_KEY,
-    store: 'settings',
-    empty: () => clearedRecord(),
-    merge: mergeCheckHistory,
-    migrate: 'discard',
-    label: 'ReplayCheck',
-    onPulled: () => replayCheck.refreshFromPull('history'),
-});
+const historyRecord = withClearClamps(
+    createPersistedRecord({
+        base: HISTORY_KEY,
+        store: 'settings',
+        empty: () => clearedRecord(),
+        merge: mergeCheckHistory,
+        migrate: 'discard',
+        label: 'ReplayCheck',
+        onPulled: () => replayCheck.refreshFromPull('history'),
+    })
+);
 
 /*
  * Registered so a cross-device sync PULL combines these two records instead of
@@ -2841,7 +2853,7 @@ class ReplayCheck {
         // The one write meant to lose entries — stamped, so it also survives
         // the next sync pull rather than being restored by a peer that still
         // holds what was forgotten (utils/cleared-record.js)
-        const clearedAt = Date.now();
+        const clearedAt = clearStamp();
         await clearRecord(observationRecord, clearedAt);
         if (!this._stillOurs(owner)) return;
         await clearRecord(historyRecord, clearedAt);

@@ -32,7 +32,14 @@
 import config from '../../core/config.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+    withClearClamps,
+} from '../../utils/cleared-record.js';
 import dataManager from '../../core/data-manager.js';
 import {
     SessionState,
@@ -93,15 +100,17 @@ registerSyncMerge({
 
 /** Keep a pending storage operation bound to the character that requested it. */
 function createCalibrationStore(owner, calibration) {
-    return createPersistedRecord({
-        base: `calibrationEnhancing_${owner || 'default'}`,
-        scoped: false,
-        store: STORE_NAME,
-        empty: () => clearedRecord(),
-        merge: mergeEnhancementRecords,
-        label: 'EnhancementCalibration',
-        onPulled: () => calibration.refreshFromPull(),
-    });
+    return withClearClamps(
+        createPersistedRecord({
+            base: `calibrationEnhancing_${owner || 'default'}`,
+            scoped: false,
+            store: STORE_NAME,
+            empty: () => clearedRecord(),
+            merge: mergeEnhancementRecords,
+            label: 'EnhancementCalibration',
+            onPulled: () => calibration.refreshFromPull(),
+        })
+    );
 }
 
 class EnhancementCalibration {
