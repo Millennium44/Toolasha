@@ -34,6 +34,8 @@ const mockDataManager = vi.hoisted(() => ({
 const mockConfig = vi.hoisted(() => ({
     settings: {},
     COLOR_ACCENT: '#ffd700',
+    /** Live setting-change listeners, as `[key, callback]` pairs */
+    listeners: [],
 }));
 
 const mockMarket = vi.hoisted(() => ({ prices: {} }));
@@ -47,8 +49,14 @@ const mockEfficiency = vi.hoisted(() => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => mockConfig.settings[key] ?? true,
-        getSettingValue: (_k, d) => d,
-        onSettingChange: () => {},
+        getSettingValue: (key, d) => mockConfig.settings[key] ?? d,
+        onSettingChange: (key, callback) => {
+            const entry = [key, callback];
+            mockConfig.listeners.push(entry);
+            return () => {
+                mockConfig.listeners = mockConfig.listeners.filter((e) => e !== entry);
+            };
+        },
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({ default: mockDataManager }));
@@ -180,6 +188,7 @@ beforeEach(async () => {
     mockDataManager.characterId = 'market123';
     mockDataManager.clientData = null;
     mockConfig.settings = {};
+    mockConfig.listeners = [];
     mockMarket.prices = {};
     mockEfficiency.context = { actionTime: 10, efficiencyMultiplier: 1, totalGathering: 0 };
     collectionFilters._filtersEnabled = true;
@@ -913,6 +922,64 @@ describe('sorting the tiles', () => {
         expect(tileFor(catsEl, 'log').style.order).toBe('0');
         expect(tileFor(catsEl, 'milk').style.order).toBe('1');
         expect(tileFor(catsEl, 'egg').style.order).toBe('2');
+    });
+
+    describe('on the player Buy side', () => {
+        afterEach(() => {
+            collectionFilters.disable();
+        });
+
+        /** Change a setting the way the settings UI does: store it, then tell its listeners */
+        const changeSetting = (key, value) => {
+            mockConfig.settings[key] = value;
+            for (const [k, callback] of mockConfig.listeners) if (k === key) callback(value);
+        };
+
+        test('a patient buyer is sorted at the bid, and moving the Buy dropdown re-sorts', async () => {
+            mockConfig.settings = { profitCalc_pricingMode: 'hybrid', profitCalc_patientTickBuy: false };
+            collectionFilters.isInitialized = false;
+            await collectionFilters.initialize();
+            // milk: 5 short; 100 ask, 10 bid. log: 50 short; 5 ask, 4 bid. egg: only a bid, no ask
+            mockMarket.prices['/items/milk'] = { ask: 100, bid: 10 };
+            mockMarket.prices['/items/log'] = { ask: 5, bid: 4 };
+            mockMarket.prices['/items/egg'] = { ask: null, bid: 1 };
+            const { catsEl } = buildPanel([
+                { itemId: 'egg', count: '0' },
+                { itemId: 'milk', count: '5' },
+                { itemId: 'log', count: '950' },
+            ]);
+            collectionFilters.collections = { milk: 5, log: 950, egg: 0 };
+            collectionFilters.sortMode = 'gold-cost';
+
+            // Buy at the ask: log 250, milk 500, egg has no ask to buy at
+            collectionFilters._applySorting(catsEl);
+            expect(['log', 'milk', 'egg'].map((id) => tileFor(catsEl, id).style.order)).toEqual(['0', '1', '2']);
+
+            // Buy at the bid: milk 50, egg 10, log 200
+            changeSetting('profitCalc_pricingMode', 'optimistic');
+            expect(['egg', 'milk', 'log'].map((id) => tileFor(catsEl, id).style.order)).toEqual(['0', '1', '2']);
+        });
+
+        test('a re-sort waits for the gold-cost sort, and a disabled feature hears nothing', async () => {
+            mockConfig.settings = { profitCalc_pricingMode: 'hybrid', profitCalc_patientTickBuy: false };
+            collectionFilters.isInitialized = false;
+            await collectionFilters.initialize();
+            mockMarket.prices['/items/milk'] = { ask: 100, bid: 10 };
+            mockMarket.prices['/items/log'] = { ask: 5, bid: 4 };
+            const { catsEl } = buildPanel([
+                { itemId: 'milk', count: '5' },
+                { itemId: 'log', count: '950' },
+            ]);
+            collectionFilters.collections = { milk: 5, log: 950 };
+            collectionFilters.sortMode = 'items-needed';
+            collectionFilters._applySorting(catsEl);
+
+            changeSetting('profitCalc_pricingMode', 'optimistic');
+            expect(tileFor(catsEl, 'milk').style.order).toBe('0');
+
+            collectionFilters.disable();
+            expect(mockConfig.listeners.filter(([k]) => k.startsWith('profitCalc_'))).toEqual([]);
+        });
     });
 
     test('a character the game says cannot trade has no gold-cost sort, saved or offered', () => {
