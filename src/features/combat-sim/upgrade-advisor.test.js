@@ -9817,6 +9817,30 @@ describe('one skilling purchase is one row, raised to one level for every kit', 
         ]);
     });
 
+    test("another player's pieces are credited as their kits report them, not matched to the live inventory", () => {
+        // The live character owns one Speed necklace; the analysed teammate wears two different ones
+        held.items = [{ itemHrid: SPEED, enhancementLevel: 5, count: 1, itemLocationHrid: '/item_locations/neck' }];
+        const priced = [];
+        const { costDetail } = priceMergedAcquisition(
+            [part(BREWING, 0), part(CRAFTING, 5)],
+            { itemDetailMap },
+            {
+                isSelf: false,
+                price: (candidate) => {
+                    priced.push(candidate.removedItems);
+                    return 1000;
+                },
+                explain: () => ({}),
+            }
+        );
+
+        expect(priced[0]).toEqual([
+            { hrid: SPEED, enhancementLevel: 0 },
+            { hrid: SPEED, enhancementLevel: 5 },
+        ]);
+        expect(costDetail.ownershipNotes).toBeUndefined();
+    });
+
     test('two copies owned at the two levels the kits read are both sold', () => {
         held.items = [
             { itemHrid: SPEED, enhancementLevel: 5, count: 1, itemLocationHrid: '/item_locations/neck' },

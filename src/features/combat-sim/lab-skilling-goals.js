@@ -430,6 +430,7 @@ export function mergeMultiSkillGearRows({
         const clearRateDelta = after.clearRate - baseline.clearRate;
         const { cost, costDetail } = gameData
             ? priceMergedAcquisition(members, gameData, {
+                  isSelf,
                   price: (c, data) => calculateUpgradeCost(c, data, isSelf),
                   explain: (c, data) => explainUpgradeCost(c, data, isSelf),
               })
