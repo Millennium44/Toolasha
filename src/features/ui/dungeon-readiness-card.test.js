@@ -415,6 +415,27 @@ describe('what the lobby cannot see', () => {
         expect(body).not.toContain('Me (you)500 keys · food unknown');
     });
 
+    test('the last battle’s key, from another dungeon, is not a supply of this one', async () => {
+        inParty();
+        keysInBag(500);
+        measuredSelf();
+        // The last battle was a Sinister Circus run; the party has since queued the Den. With no key named
+        // in the game data the key comes from the script's own table, per dungeon
+        game.actionDetail = { name: 'Chimerical Den', combatZoneInfo: { isDungeon: true } };
+        const OTHER_KEY = '/items/sinister_entry_key';
+        game.items[OTHER_KEY] = { name: 'Sinister Entry Key' };
+        game.latest.actionHrid = '/actions/combat/sinister_circus';
+        // Six Circus clears an hour, two Circus keys left: twenty minutes of those, which is two runs
+        game.statsByName.Me.keyBreakdown = [{ itemHrid: OTHER_KEY, count: 6, pricePerItem: 100 }];
+        game.inventory.push({ itemHrid: OTHER_KEY, count: 2, itemLocationHrid: '/item_locations/inventory' });
+        await render();
+
+        const body = text();
+        // The Den card is limited by the coffee, never by a key the Den does not take
+        expect(body).toContain('12 runs · Power Coffee');
+        expect(body).not.toContain('runs · Sinister Entry Key');
+    });
+
     test('a key pile shorter than the food is what stops you, and says so', async () => {
         inParty();
         measuredSelf();

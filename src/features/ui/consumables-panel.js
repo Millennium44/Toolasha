@@ -1269,7 +1269,9 @@ class ConsumablesPanel {
                 // Entry keys have their own exact one-per-clear inventory
                 // coverage above. Their measured chest rate is only used for
                 // the consumables table and must not make known food unread.
-                forecasts: seen?.forecasts?.filter((entry) => entry.itemHrid !== keyHrid) || null,
+                // No key row is a supply here: this dungeon's keys are the card's own key line, and a row
+                // for another dungeon's key (the last battle was fought there) spends nothing in this one
+                forecasts: seen?.forecasts?.filter((entry) => entry.itemHrid !== keyHrid && !entry.isKey) || null,
                 runSeconds: runLength?.seconds ?? null,
                 measuredFrom: seen ? 'last measured battle' : null,
                 keysHeld: keyHrid ? heldKeys : null,
