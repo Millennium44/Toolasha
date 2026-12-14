@@ -2303,7 +2303,16 @@ class DungeonTracker {
         // Save state after wave completion
         this.saveInProgressRun();
 
-        const allWavesCompleted = this.isFinalWaveCleared();
+        let allWavesCompleted = this.isFinalWaveCleared();
+
+        // A solo run's last wave that paid no chest was lost, not cleared: the
+        // fatal wave sends this update too. Left counted, the run was banked as
+        // a clear here, or by the next run's wave 1.
+        if (allWavesCompleted && !action.isDone && this.isSoloRun() && this.runRewardWithheld(data)) {
+            this.currentRun.wavesCompleted = this.currentRun.maxWaves - 1;
+            allWavesCompleted = false;
+            this.saveInProgressRun();
+        }
 
         // Check if dungeon is complete
         if (action.isDone) {
@@ -2369,6 +2378,30 @@ class DungeonTracker {
         const actionDetail = dataManager.getActionDetails?.(run.dungeonHrid);
         const runItems = new Set(dungeonChestItems(actionDetail, run.tier ?? 0));
         return items.some((item) => runItems.has(item?.itemHrid));
+    }
+
+    /**
+     * Whether an `action_completed` shows that the run's completion chest was not paid.
+     *
+     * Only an update that lists what changed, for a dungeon whose chest is known, can say so: a clear
+     * always lists its chest (see `runRewardArrived`). An update with no item list, or a reward table
+     * that is not loaded, proves nothing and is read as before.
+     *
+     * @param {Object} data - `action_completed` message data
+     * @returns {boolean} True when items changed and the tracked dungeon's completion chest was not among them
+     */
+    runRewardWithheld(data) {
+        const items = data?.endCharacterItems;
+        const run = this.currentRun;
+        if (!Array.isArray(items) || items.length === 0 || !run?.dungeonHrid) return false;
+        const actionDetail = dataManager.getActionDetails?.(run.dungeonHrid);
+        // The dungeon's own table must name the chest: `dungeonChestItems` answers with every known
+        // dungeon's chests when it is not loaded, a list a new dungeon's chest is not on
+        const table = actionDetail?.combatZoneInfo?.dungeonInfo?.rewardDropTable;
+        if (!Array.isArray(table) || table.length === 0) return false;
+        const runItems = new Set(dungeonChestItems(actionDetail, run.tier ?? 0));
+        if (!table.some((drop) => runItems.has(drop?.itemHrid))) return false;
+        return !items.some((item) => runItems.has(item?.itemHrid));
     }
 
     /**

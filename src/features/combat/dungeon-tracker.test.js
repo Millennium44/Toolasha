@@ -5961,3 +5961,129 @@ describe('a party message about the run before', () => {
         expect(tracker.isTracking).toBe(true);
     });
 });
+
+describe('a solo death on the last wave', () => {
+    const CHEST = '/items/chimerical_chest';
+
+    /** An inventory row as `endCharacterItems` carries it: the new total, not a delta. */
+    function item(itemHrid, count) {
+        return { id: count, itemHrid, itemLocationHrid: '/item_locations/inventory', count, enhancementLevel: 0 };
+    }
+
+    beforeEach(() => {
+        game.actions = [{ id: 501, actionHrid: DEN, difficultyTier: 0, ordinal: 0, isDone: false, maxCount: 0 }];
+        game.actionDetails[DEN] = {
+            name: 'Chimerical Den',
+            combatZoneInfo: {
+                isDungeon: true,
+                dungeonInfo: { rewardDropTable: [{ itemHrid: CHEST, dropRate: 1 }] },
+            },
+        };
+        beTracking({ currentWave: 10, wavesCompleted: 9, maxWaves: 10, battleId: 1, partyNames: ['Marketcow'] });
+        tracker.currentRun.actionId = 501;
+    });
+
+    test.each([0, 10])(
+        'the fatal wave’s update (wave %i) with items but no chest is not banked as a clear',
+        async (wave) => {
+            // Food eaten and coins changed, three duplicates of one stack among them, but no chest: the boss won
+            tracker.onActionCompleted({
+                endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave, isDone: false },
+                endCharacterItems: [
+                    item('/items/coin', 5_000_000),
+                    item('/items/dragon_fruit_gummy', 37),
+                    item('/items/dragon_fruit_gummy', 36),
+                    item('/items/chimerical_entry_key', 6893),
+                ],
+            });
+            await flush();
+
+            expect(game.savedRuns).toEqual([]);
+            expect(tracker.isTracking).toBe(true);
+            expect(tracker.isFinalWaveCleared()).toBe(false);
+        }
+    );
+
+    test('with failed runs recorded, the next run’s wave 1 files it as a fail one wave short', async () => {
+        game.recordAttempts = true;
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave: 0, isDone: false },
+            endCharacterItems: [item('/items/dragon_fruit_gummy', 37)],
+        });
+        await flush();
+
+        await tracker.onNewBattle({
+            wave: 1,
+            battleId: 2,
+            combatStartTime: '2026-08-04T10:05:00.000Z',
+            players: [{ character: { name: 'Marketcow' } }],
+        });
+        await flush();
+
+        expect(game.savedRuns).toHaveLength(1);
+        expect(game.savedRuns[0].run).toMatchObject({ result: 'fail', wavesCompleted: 9 });
+        expect(tracker.currentRun.currentWave).toBe(1);
+    });
+
+    test('the same update with the chest in it is still the clear', async () => {
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave: 0, isDone: false },
+            endCharacterItems: [item('/items/dragon_fruit_gummy', 37), item(CHEST, 3)],
+        });
+        await flush();
+
+        expect(game.savedRuns).toHaveLength(1);
+        expect(game.savedRuns[0].run.result).toBeUndefined();
+    });
+
+    test.each([
+        ['no item list', undefined],
+        ['an empty item list', []],
+    ])('an update with %s cannot say, and ends the run as before', async (_label, endCharacterItems) => {
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave: 0, isDone: false },
+            endCharacterItems,
+        });
+        await flush();
+
+        expect(game.savedRuns).toHaveLength(1);
+    });
+
+    test('a dungeon whose reward table is not loaded cannot say either', async () => {
+        game.actionDetails[DEN] = { name: 'Chimerical Den', combatZoneInfo: { isDungeon: true } };
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave: 0, isDone: false },
+            endCharacterItems: [item('/items/dragon_fruit_gummy', 37)],
+        });
+        await flush();
+
+        expect(game.savedRuns).toHaveLength(1);
+    });
+
+    test('nor can a table that guarantees no chest of its own', async () => {
+        // The chest list then falls back to every known dungeon's, which this table does not vouch for
+        game.actionDetails[DEN].combatZoneInfo.dungeonInfo.rewardDropTable = [
+            { itemHrid: '/items/new_dungeon_chest', dropRate: 0.5 },
+            { itemHrid: '/items/chimerical_refinement_chest', dropRate: 1 },
+        ];
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave: 0, isDone: false },
+            endCharacterItems: [item('/items/dragon_fruit_gummy', 37)],
+        });
+        await flush();
+
+        expect(game.savedRuns).toHaveLength(1);
+    });
+
+    test('a party run’s last wave is left to its key counts, chest or no chest', async () => {
+        tracker.currentRun.partyNames = ['Alice', 'Marketcow'];
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave: 0, isDone: false },
+            endCharacterItems: [item('/items/dragon_fruit_gummy', 37)],
+        });
+        await flush();
+
+        expect(game.savedRuns).toEqual([]);
+        expect(tracker.isFinalWaveCleared()).toBe(true);
+    });
+});
