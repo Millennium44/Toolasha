@@ -211,6 +211,7 @@ import {
     recordTileSample,
     rollRecordToWeek,
     saveTrialRecord,
+    saveTrialRecordBeforeTeardown,
     saveWorkBases,
     scheduledFromPayload,
     weeklyTrialSetFrom,
@@ -280,6 +281,34 @@ export function guildPanelTabList(panel) {
 
 /** How often a reading is taken while the tab is open */
 const SAMPLE_MS = 5000;
+
+/**
+ * The longest a sample that changed nothing but the cards' stated-points series waits to be saved.
+ *
+ * The Trials tab files a point sample on every card every five seconds even when nothing on it moved, and each save
+ * reads, merges and writes the whole record (archive included) — tens of milliseconds of main thread for a series
+ * that holds the same figure. Anything else a pass changes is saved at once, as before; see `_saveSampled`.
+ */
+export const POINTS_SAVE_MS = 60_000;
+
+/**
+ * What a sampler save would write, less what may wait for {@link POINTS_SAVE_MS}: the stated-points series
+ * (`pointSamples`) and the time a card's badge was last read (`tierReadAt`, which every Trials-tab pass restamps
+ * beside it). A bar-reading series is reduced to its length and ends, which is enough to see a sample added.
+ * @param {Object|null} record - The record in hand
+ * @returns {string|null} Null when it cannot be told, which saves at once
+ */
+export function sampleSaveSignature(record) {
+    try {
+        return JSON.stringify(record, (key, value) => {
+            if (key === 'pointSamples' || key === 'tierReadAt') return undefined;
+            if (key === 'samples' && Array.isArray(value)) return [value.length, value[0]?.t, value.at(-1)?.t];
+            return value;
+        });
+    } catch {
+        return null;
+    }
+}
 
 /** Every trial starts here, which is what makes the first tier knowable */
 const FIRST_TIER = 1;
@@ -3044,6 +3073,14 @@ class GuildTrials {
         this.adopting = false;
         /** When the sampler last ran, so a sampler that has stopped can be noticed */
         this.lastTickAt = 0;
+        /** {@link sampleSaveSignature} of the record the sampler last saved */
+        this.savedSignature = null;
+        /** When the sampler last sent the record to storage */
+        this.lastSampleSaveAt = 0;
+        /** Point samples held in memory that no save has carried yet */
+        this.pointsPending = false;
+        /** The trailing save of held point samples, while one is waiting */
+        this.pointsFlushTimer = null;
         /** The sampler's interval id, kept so it can be re-armed */
         this.samplerId = null;
         /** Guild name seen on the socket, when the XP tracker is not the one who saw it */
@@ -3269,6 +3306,10 @@ class GuildTrials {
         for (const type of ['guild_updated', 'guild_characters_updated', 'guild_trial_signup_updated']) {
             webSocketHook.on(type, this._refresh);
         }
+        // Point samples held back by the once-a-minute save land as the page closes
+        if (typeof storage.onBeforeTeardown === 'function') {
+            this.unregister.push(storage.onBeforeTeardown(() => this._flushPointsBeforeTeardown()));
+        }
         this.unregister.push(() => {
             for (const type of ['guild_updated', 'guild_characters_updated', 'guild_trial_signup_updated']) {
                 webSocketHook.off(type, this._refresh);
@@ -3479,6 +3520,13 @@ class GuildTrials {
      * character is read back once the socket says who they are.
      */
     _forgetCharacter(newId = null) {
+        // The leaving character's held point samples, saved under their own key while record, guild and id are
+        // still theirs: `_persistRecord` takes all three before anything here clears them
+        try {
+            this._flushPoints();
+        } catch (error) {
+            console.error('[GuildTrials] Saving held point samples before a switch failed:', error);
+        }
         try {
             closeTrialInputCapture();
             this.record = null;
@@ -3487,6 +3535,8 @@ class GuildTrials {
             this.characterId = newId;
             this.adopting = false;
             this.lastRecordSaveAt = 0;
+            this.savedSignature = null;
+            this.lastSampleSaveAt = 0;
             this.recordUnread = false;
             // The switch message arrives *before* the arriving character's own
             // data does, so for a moment every source of a guild name still
@@ -3693,6 +3743,68 @@ class GuildTrials {
         } catch (error) {
             console.error('[GuildTrials] Scrubbing tier observations failed:', error);
             return record;
+        }
+    }
+
+    /**
+     * The sampler's save. Saved at once when the pass changed anything but the stated-points series (and the
+     * badge read time beside it); a pass that only added point samples is saved at most once a
+     * {@link POINTS_SAVE_MS} — the first at once, the rest held for one trailing save, so the newest minute is
+     * never held for longer than that.
+     * @param {number} now - Clock
+     */
+    _saveSampled(now) {
+        const signature = sampleSaveSignature(this.record);
+        if (signature !== null && signature === this.savedSignature && now - this.lastSampleSaveAt < POINTS_SAVE_MS) {
+            this.pointsPending = true;
+            if (this.pointsFlushTimer === null) {
+                const wait = Math.max(0, this.lastSampleSaveAt + POINTS_SAVE_MS - now);
+                this.pointsFlushTimer = setTimeout(() => {
+                    this.pointsFlushTimer = null;
+                    this._flushPoints();
+                }, wait);
+                this.timers.registerTimeout(this.pointsFlushTimer, 'guildTrials.pointsFlush');
+            }
+            return;
+        }
+        this.savedSignature = signature;
+        this._clearPointsHold();
+        this.lastSampleSaveAt = now;
+        this._persistRecord();
+    }
+
+    /** Save the point samples held back by {@link _saveSampled}, if there are any */
+    _flushPoints() {
+        if (!this.pointsPending) return;
+        this._clearPointsHold();
+        this.lastSampleSaveAt = Date.now();
+        this._persistRecord();
+    }
+
+    /** Nothing held: no pending point samples, no trailing save waiting */
+    _clearPointsHold() {
+        this.pointsPending = false;
+        if (this.pointsFlushTimer !== null) {
+            clearTimeout(this.pointsFlushTimer);
+            this.pointsFlushTimer = null;
+        }
+    }
+
+    /**
+     * The held point samples, written as the page closes. Called by `storage.onBeforeTeardown`, before the
+     * connection closes: the ordinary save reads storage on a later task the closing page never runs, so this
+     * opens its read-merge-write transaction before returning.
+     */
+    _flushPointsBeforeTeardown() {
+        if (!this.pointsPending || !this.record || this._suppressSave) return;
+        this._clearPointsHold();
+        try {
+            saveTrialRecordBeforeTeardown(this.guildName, this.record, this.characterId, {
+                guildId: this._guildId(),
+                scrub: (record) => this._scrubRecord(record),
+            })?.catch?.(() => {});
+        } catch (error) {
+            console.error('[GuildTrials] Saving held point samples on page close failed:', error);
         }
     }
 
@@ -4755,7 +4867,7 @@ class GuildTrials {
             // which is the sampling interval's own promise anyway.
             if (tiles.length && !this._suppressSave && now - this.lastRecordSaveAt >= SAMPLE_MS) {
                 this.lastRecordSaveAt = now;
-                this._persistRecord();
+                this._saveSampled(now);
             }
 
             // A live reading on a real trial card is evidence a trial is running,
@@ -7338,6 +7450,12 @@ class GuildTrials {
     }
 
     cleanup() {
+        // Turned off: the held point samples are saved before the record's listeners and timers go
+        try {
+            this._flushPoints();
+        } catch (error) {
+            console.error('[GuildTrials] Saving held point samples on cleanup failed:', error);
+        }
         unregisterCommand('Trial Damage');
         unregisterCommand('Start trial capture');
         unregisterCommand('Export trial JSON');

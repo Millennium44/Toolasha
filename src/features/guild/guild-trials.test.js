@@ -148,6 +148,17 @@ vi.mock('../../core/storage.js', () => ({
             return true;
         },
         getAllKeys: async () => Object.keys(game.store),
+        // The page-close path: one read-merge-write, opened before it returns
+        update: (key, mutate) => {
+            const found = key in game.store;
+            const value = mutate(found ? game.store[key] : undefined, found);
+            if (value !== undefined) game.store[key] = value;
+            return Promise.resolve({ written: value !== undefined, value });
+        },
+        onBeforeTeardown: (listener) => {
+            (game.teardown ||= []).push(listener);
+            return () => (game.teardown = game.teardown.filter((entry) => entry !== listener));
+        },
     },
 }));
 // Token payouts are valued through the credit exchange, which prices items —
@@ -371,6 +382,9 @@ function resetTrialsSingleton() {
     guildTrials.recordUnread = false;
     guildTrials.rereading = false;
     guildTrials.lastRecordSaveAt = 0;
+    guildTrials.savedSignature = null;
+    guildTrials.lastSampleSaveAt = 0;
+    guildTrials._clearPointsHold?.();
     guildTrials.guildName = null;
     guildTrials.socketGuildName = null;
     guildTrials.characterId = null;
@@ -2088,6 +2102,74 @@ describe('the panel, end to end', () => {
         const records = observer.takeRecords();
         observer.disconnect();
         expect(records).toHaveLength(0);
+    });
+
+    describe('point samples are saved at most once a minute', () => {
+        // Timers are faked in this file: let the storage promises land by microtask
+        const settle = async () => {
+            for (let i = 0; i < 20; i += 1) await Promise.resolve();
+        };
+        const stored = () =>
+            Object.values(game.store).find((value) => value?.tiles?.['skilling::alchemy'])?.tiles['skilling::alchemy'];
+        const held = () => guildTrials.record.tiles['skilling::alchemy'];
+        /** A first pass, saved at once, then a pass five seconds on that only adds a point sample */
+        const heldPass = async () => {
+            buildTrialsTabFor('Alchemy', 170, 1260);
+            fire();
+            await settle();
+            const first = stored().pointSamples.length;
+            vi.setSystemTime(now + 5_000);
+            fire();
+            await settle();
+            expect(held().pointSamples).toHaveLength(first + 1);
+            // Held: storage is a sample behind memory
+            expect(stored().pointSamples).toHaveLength(first);
+            return first;
+        };
+
+        test('a pass that only added a point sample is held; one that changed anything else saves at once', async () => {
+            const first = await heldPass();
+            expect(stored().pointSamples).toHaveLength(first);
+
+            // The card's points move: saved on this pass, held samples with it
+            vi.setSystemTime(now + 10_000);
+            buildTrialsTabFor('Alchemy', 170, 1300);
+            fire();
+            await settle();
+            expect(stored().points).toBe(1300);
+            expect(stored().pointSamples).toHaveLength(held().pointSamples.length);
+        });
+
+        test('the held samples land within the minute, without another pass', async () => {
+            const first = await heldPass();
+            game.observers = {};
+            await vi.advanceTimersByTimeAsync(60_000);
+            await settle();
+            // The sampler kept running meanwhile, so memory may be a few samples further on again
+            expect(stored().pointSamples.length).toBeGreaterThan(first + 1);
+        });
+
+        test('a character switch saves the leaving character’s held samples under their own key', async () => {
+            const first = await heldPass();
+            const key = Object.keys(game.store).find((name) => game.store[name]?.tiles?.['skilling::alchemy']);
+            guildTrials._forgetCharacter(4242);
+            await settle();
+            expect(game.store[key].tiles['skilling::alchemy'].pointSamples).toHaveLength(first + 1);
+        });
+
+        test('switching the feature off saves them', async () => {
+            const first = await heldPass();
+            trialsFeature.cleanup();
+            await settle();
+            expect(stored().pointSamples).toHaveLength(first + 1);
+        });
+
+        test('the page closing saves them before its first await', async () => {
+            const first = await heldPass();
+            for (const listener of game.teardown || []) listener('pagehide');
+            // No settle: only what the listener starts before returning lands on a closing page
+            expect(stored().pointSamples).toHaveLength(first + 1);
+        });
     });
 
     describe('the guild payload is recorded with the Trials tab shut', () => {
