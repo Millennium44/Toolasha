@@ -13,6 +13,7 @@ The Guild Roster, Trial Ledger and Prediction Calibration overlay tiles, and the
 ### Command palette and chart fixes
 
 - Ctrl+K no longer lists each saved overlay layout twice after a quick close and reopen.
+- A Lab Sim baseline pin is saved even when the runs saved beside it hit a write error, instead of being lost if the page closes first.
 - The net worth chart's per-category change (such as Guild Shrines) is measured from the first point in the range that records it, instead of counting its whole value as growth.
 
 ### Seen loadouts keep the whole party
