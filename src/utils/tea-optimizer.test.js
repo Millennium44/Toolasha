@@ -103,6 +103,7 @@ const {
     getRelevantTeas,
     getTeaBuffDescription,
     actionHasUnpricedMaterials,
+    skillGoldHasUnpricedMaterials,
     scoreEquipmentSetup,
     calculateSkillPerformance,
     findOptimalTeas,
@@ -726,6 +727,63 @@ describe('actionHasUnpricedMaterials', () => {
                 )
             ).toBe(false);
         });
+    });
+});
+
+describe('skillGoldHasUnpricedMaterials, inputs only', () => {
+    const cheese = (hrid, input, output, upgrade) => [
+        hrid,
+        {
+            hrid,
+            type: '/action_types/cheesesmithing',
+            levelRequirement: { level: 1 },
+            inputItems: [{ itemHrid: input, count: 2 }],
+            outputItems: [{ itemHrid: output, count: 1 }],
+            ...(upgrade ? { upgradeItemHrid: upgrade } : {}),
+        },
+    ];
+    const setActions = (...actions) => {
+        state.gameData = { ...state.gameData, actionDetailMap: Object.fromEntries(actions) };
+    };
+
+    test('an unpriced input is an understated cost; an unpriced product alone is not', () => {
+        setActions(cheese('/actions/cheesesmithing/cheese', '/items/milk', '/items/cheese'));
+        prices.byHrid = { '/items/milk': 10 }; // cheese unpriced
+        expect(skillGoldHasUnpricedMaterials('Cheesesmithing', 50)).toBe(true);
+        expect(skillGoldHasUnpricedMaterials('Cheesesmithing', 50, null, { inputsOnly: true })).toBe(false);
+
+        prices.byHrid = { '/items/cheese': 30 }; // milk unpriced
+        expect(skillGoldHasUnpricedMaterials('Cheesesmithing', 50, null, { inputsOnly: true })).toBe(true);
+    });
+
+    test('an estimated input price, or an unpriced upgrade item, counts as unpriced; coins never do', () => {
+        setActions(cheese('/actions/cheesesmithing/sword', '/items/milk', '/items/sword', '/items/old_sword'));
+        prices.byHrid = { '/items/milk': 10, '/items/sword': 30 };
+        expect(skillGoldHasUnpricedMaterials('Cheesesmithing', 50, null, { inputsOnly: true })).toBe(true);
+
+        prices.byHrid = { '/items/milk': 10, '/items/sword': 30, '/items/old_sword': 5 };
+        prices.estimated = new Set(['/items/milk']);
+        expect(skillGoldHasUnpricedMaterials('Cheesesmithing', 50, null, { inputsOnly: true })).toBe(true);
+
+        setActions(cheese('/actions/cheesesmithing/coin', '/items/coin', '/items/sword'));
+        prices.estimated = new Set();
+        expect(skillGoldHasUnpricedMaterials('Cheesesmithing', 50, null, { inputsOnly: true })).toBe(false);
+    });
+
+    test('a gathering skill has no inputs to understate', () => {
+        state.gameData = {
+            ...state.gameData,
+            actionDetailMap: {
+                '/actions/milking/cow': {
+                    hrid: '/actions/milking/cow',
+                    type: '/action_types/milking',
+                    levelRequirement: { level: 1 },
+                    dropTable: [{ itemHrid: '/items/milk' }],
+                },
+            },
+        };
+        expect(skillGoldHasUnpricedMaterials('Milking', 50)).toBe(true);
+        expect(skillGoldHasUnpricedMaterials('Milking', 50, null, { inputsOnly: true })).toBe(false);
     });
 });
 

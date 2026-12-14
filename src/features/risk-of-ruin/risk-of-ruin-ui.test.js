@@ -1124,6 +1124,55 @@ describe('transmute sell-depth cost includes the catalyst', () => {
     });
 });
 
+describe('transmute optimal commit counts the catalyst', () => {
+    afterEach(() => {
+        riskOfRuinUI.disable();
+        dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap: {} }));
+        dataManager.getItemDetails.mockImplementation(() => null);
+    });
+
+    test('the suggested action count is what the bankroll buys at the expected spend, catalyst included', async () => {
+        const itemDetailMap = {
+            '/items/cheese': {
+                name: 'Cheese',
+                alchemyDetail: { transmuteDropTable: [{ itemHrid: '/items/moonstone', dropRate: 1 }] },
+            },
+        };
+        dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap }));
+        dataManager.getItemDetails.mockImplementation((hrid) => itemDetailMap[hrid] ?? null);
+        buildAlchemyTransmuteModel.mockReturnValueOnce({
+            cost: 100,
+            expectedCost: 600,
+            maxSinglePossibleLoss: 1100,
+            outcomeDistribution: [
+                { prob: 0.99, net: 100 },
+                { prob: 0.01, net: -400 },
+            ],
+            breakdown: {
+                successRate: 0.5,
+                mainBranches: [
+                    { itemHrid: '/items/moonstone', dropRate: 1, count: 1, payout: 1000, isSelfReturn: false },
+                ],
+                bonusDrops: [],
+            },
+        });
+        riskOfRuinUI.initialize();
+        const root = panel();
+        root.querySelector('#mwi-ror-mode').value = 'alchemy';
+        riskOfRuinUI._renderModeInputs();
+        root.querySelector('#mwi-ror-item').value = '/items/cheese';
+        root.querySelector('#mwi-ror-bankroll').value = '60000';
+        root.querySelector('#mwi-ror-target').value = '1';
+        await riskOfRuinUI._compute();
+
+        const text = root.querySelector('#mwi-ror-results').textContent;
+        const commit = Number(/≈ ([\d,]+) actions/.exec(text)?.[1].replace(/,/g, ''));
+        // Full bankroll is recommended (positive edge, tiny variance): 60,000 buys 100 attempts at the
+        // 600 expected spend, 600 at the unconditional 100
+        expect(commit).toBe(100);
+    });
+});
+
 describe('RiskOfRuinUI resize grip', () => {
     const grips = () => panel()?.querySelectorAll('.toolasha-resize-grip') ?? [];
     const rect = (width, height) => ({ width, height, left: 0, top: 0, right: width, bottom: height });

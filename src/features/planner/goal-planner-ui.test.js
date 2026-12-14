@@ -1329,6 +1329,18 @@ describe('the leveling route', () => {
         expect(text()).toContain('Out of date: prices were refreshed since');
     });
 
+    test('the budget of a route is what the goals above it have left, not every coin held', async () => {
+        store.data.goalPlannerGoals_char1 = [
+            { id: 'g-gold', type: 'gold', amount: 30_000_000 },
+            { id: 'g-cook', type: 'skill', skillHrid: COOKING, targetLevel: 10 },
+        ];
+        await open();
+        await goalPlannerPanel.optimizeRoute('g-cook');
+        // 50M held, 30M kept for the goal above
+        expect(goalPlannerPanel.routes.get('g-cook').basis.gold).toBe(20_000_000);
+        expect(text()).not.toContain('Out of date');
+    });
+
     test('a change in coins in hand marks the route out of date', async () => {
         await open();
         await goalPlannerPanel.optimizeRoute('g-cook');

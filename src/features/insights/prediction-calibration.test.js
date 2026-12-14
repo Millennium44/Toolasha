@@ -22,7 +22,9 @@ const game = vi.hoisted(() => ({
     stored: {},
     unavailable: false,
     /** What the loot log's own arithmetic says a finished run paid */
-    runProfit: { askProfit: 500, bidProfit: 400 },
+    runProfit: { askProfit: 500, bidProfit: 400, askRevenue: 700, bidRevenue: 550, askCost: 200, bidCost: 150 },
+    /** The profit pricing mode (the Buy/Sell dropdowns) */
+    pricingMode: 'hybrid',
     /** The item flow recorder's own gathering totals, by run id — `getRunGathering`'s stand-in */
     itemFlowRuns: {},
     /** The artisan reduction the production forecast was computed under */
@@ -33,7 +35,12 @@ const game = vi.hoisted(() => ({
     drinkCostPerHour: 0,
 }));
 
-vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true } }));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => true,
+        getSettingValue: (key, fallback) => (key === 'profitCalc_pricingMode' ? game.pricingMode : fallback),
+    },
+}));
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, store, fallback) => game.stored[`${store}:${key}`] ?? fallback,
@@ -57,6 +64,8 @@ vi.mock('../../core/storage.js', () => ({
                 .map((k) => k.slice(store.length + 1)),
     },
 }));
+// Reached only through the pricing-mode sides table, which never asks it for a price
+vi.mock('../../api/marketplace.js', () => ({ default: {} }));
 vi.mock('../../utils/adoption-consent.js', () => ({
     getAdoptionTargetId: async () => 'char-1',
     requestAdoptionConsent: () => Promise.resolve(null),
@@ -149,7 +158,8 @@ beforeEach(async () => {
     game.unavailable = false;
     game.characterId = 'char-1';
     game.profitPerHour = 1000;
-    game.runProfit = { askProfit: 500, bidProfit: 400 };
+    game.runProfit = { askProfit: 500, bidProfit: 400, askRevenue: 700, bidRevenue: 550, askCost: 200, bidCost: 150 };
+    game.pricingMode = 'hybrid';
     game.gate = null;
     game.actionType = '/action_types/milking';
     game.artisanBonus = 0;
@@ -246,6 +256,84 @@ describe('pairing a forecast with a finished run', () => {
         await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
 
         expect((await calibration.getRecords())[0]).toMatchObject({ actual: 350, actualBid: 250 });
+    });
+
+    test('the actual is priced on the sides the forecast was, and the raw ask/bid figures keep their meaning', async () => {
+        // Buy at the ask, sell at the bid: revenue 550 at the bid, inputs 200 at the ask
+        game.pricingMode = 'conservative';
+        game.drinkCostPerHour = 50;
+        await send([entry(1, '2026-08-04T10:00:00Z')]);
+        await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
+
+        const [record] = await calibration.getRecords();
+        expect(record).toMatchObject({
+            predicted: 1000,
+            actualOnSides: 300,
+            pricingMode: 'conservative',
+            // Ask on both sides and bid on both sides, as every pair has always stored them
+            actual: 450,
+            actualBid: 350,
+        });
+    });
+
+    test('every pricing mode prices the run on its own Buy and Sell sides', async () => {
+        const expected = { hybrid: 500, conservative: 350, optimistic: 550, patientBuy: 400 };
+        for (const [index, [mode, onSides]] of Object.entries(expected).entries()) {
+            const id = 1 + index * 2;
+            game.pricingMode = mode;
+            await send([entry(id, `2026-08-0${id}T10:00:00Z`)]);
+            await send([entry(id + 1, `2026-08-0${id}T11:30:00Z`), entry(id, `2026-08-0${id}T10:00:00Z`)]);
+            const record = (await calibration.getRecords()).find((r) => r.id === id);
+            expect(record).toMatchObject({ actualOnSides: onSides, pricingMode: mode });
+        }
+    });
+
+    test('the mode is the one the forecast was taken under, not the one in force when the run ends', async () => {
+        game.pricingMode = 'optimistic';
+        await send([entry(1, '2026-08-04T10:00:00Z')]);
+        game.pricingMode = 'conservative';
+        await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
+
+        expect((await calibration.getRecords())[0]).toMatchObject({ actualOnSides: 550, pricingMode: 'optimistic' });
+    });
+
+    test('a forecast the mode changed under is not taken', async () => {
+        let releaseGate;
+        game.gate = new Promise((resolve) => {
+            releaseGate = resolve;
+        });
+        game.handlers.loot_log_updated({ lootLog: [entry(1, '2026-08-04T10:00:00Z')] });
+        // The calculator is in flight (gated) when the Buy/Sell dropdowns move
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        game.pricingMode = 'conservative';
+        releaseGate();
+        await calibration.queue;
+        game.gate = null;
+        await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
+
+        expect((await calibration.getRecords()).find((r) => r.id === 1)).toBeUndefined();
+    });
+
+    test('a run whose inputs have no price on the Buy side is not paired against a cost of nothing', async () => {
+        game.pricingMode = 'optimistic';
+        game.runProfit = { ...game.runProfit, unpricedBid: true };
+        await send([entry(1, '2026-08-04T10:00:00Z')]);
+        await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
+        expect(await calibration.getRecords()).toHaveLength(0);
+        // Left out, but counted for this character so the panel can say so; a repeat message is one run
+        expect(calibration.unpricedBuySkips()).toBe(1);
+        await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
+        expect(calibration.unpricedBuySkips()).toBe(1);
+        game.characterId = 'char-2';
+        expect(calibration.unpricedBuySkips()).toBe(0);
+        game.characterId = 'char-1';
+
+        // The same gap on the side this mode does not buy on is no gap
+        game.pricingMode = 'hybrid';
+        await send([entry(3, '2026-08-04T12:00:00Z')]);
+        await send([entry(4, '2026-08-04T13:30:00Z'), entry(3, '2026-08-04T12:00:00Z')]);
+        expect(await calibration.getRecords()).toHaveLength(1);
+        expect(calibration.unpricedBuySkips()).toBe(1);
     });
 
     test('refuses a run that was already over when the script started', async () => {
@@ -425,6 +513,24 @@ describe('measuring gathering runs the loot log panel never saw (the live-record
 
         // 500 over half an hour is 1000/h, less 250/h of drinks; bid 800/h less the same
         expect((await calibration.getRecords())[0]).toMatchObject({ actual: 750, actualBid: 550 });
+    });
+
+    test('a pair from the recorder is priced on the forecast sides too', async () => {
+        game.pricingMode = 'conservative';
+        gathering(1);
+        await flush();
+        game.itemFlowRuns[1] = { gained: { '/items/milk': 100 }, from: 0, to: 30 * 60_000 };
+
+        gathering(2);
+        await vi.advanceTimersByTimeAsync(LIVE_FALLBACK_GRACE_MS);
+
+        // (550 bid revenue - 200 ask inputs) over half an hour
+        expect((await calibration.getRecords())[0]).toMatchObject({
+            actualOnSides: 700,
+            pricingMode: 'conservative',
+            actual: 1000,
+            actualBid: 800,
+        });
     });
 
     test('time the run went on unwatched is not part of the rate', async () => {

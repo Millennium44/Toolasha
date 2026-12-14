@@ -80,7 +80,19 @@ vi.mock('../../core/storage.js', () => ({
                 ? { found: true, value: storageState.data.get(key) }
                 : { found: false, value: undefined };
         },
-        set: async () => true,
+        set: async (key, value) => {
+            storageState.data.set(key, value);
+            return true;
+        },
+        // One read-change-write, as IndexedDB runs it; `failUpdate` is a transaction that did not commit
+        update: async (key, mutate) => {
+            if (storageState.failUpdate) return null;
+            const found = storageState.data.has(key);
+            const next = mutate(found ? storageState.data.get(key) : undefined, found);
+            if (next === undefined) return { written: false, value: storageState.data.get(key) };
+            storageState.data.set(key, next);
+            return { written: true, value: next };
+        },
         delete: async () => true,
         getAllKeys: async () => [],
     },
@@ -240,6 +252,53 @@ describe('a character switch mid-read', () => {
 
         expect(isRoomTracked('/house_rooms/gym')).toBe(false);
         expect(isRoomTracked('/house_rooms/dojo')).toBe(true);
+    });
+});
+
+describe('a room switched in another tab', () => {
+    afterEach(() => {
+        currentCharacterId = 'char1';
+        storageState.data.clear();
+        storageState.failUpdate = false;
+    });
+
+    test('an untick here keeps the room another tab unticked since this tab read the list', async () => {
+        // This tab read a list with nothing switched off
+        storageState.data.set('housesUntracked_char1', []);
+        await loadUntrackedRooms();
+        expect(isRoomTracked('/house_rooms/gym')).toBe(true);
+
+        // Another tab on the same character switches the Gym off; this tab still holds the old list
+        storageState.data.set('housesUntracked_char1', ['/house_rooms/gym']);
+
+        // This tab switches the Dojo off
+        await setRoomTracked('/house_rooms/dojo', false);
+
+        // Both stay off on disk, and this tab now shows the other tab's change too
+        expect(new Set(storageState.data.get('housesUntracked_char1'))).toEqual(
+            new Set(['/house_rooms/gym', '/house_rooms/dojo'])
+        );
+        expect(isRoomTracked('/house_rooms/gym')).toBe(false);
+        expect(isRoomTracked('/house_rooms/dojo')).toBe(false);
+
+        // Ticking the Dojo back on here leaves the other tab's Gym alone
+        await setRoomTracked('/house_rooms/dojo', true);
+        expect(storageState.data.get('housesUntracked_char1')).toEqual(['/house_rooms/gym']);
+    });
+
+    test('a save that does not land shows what is stored, not the change', async () => {
+        storageState.data.set('housesUntracked_char1', ['/house_rooms/gym']);
+        await loadUntrackedRooms();
+        storageState.failUpdate = true;
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            expect(await setRoomTracked('/house_rooms/dojo', false)).toBe(false);
+            await vi.waitFor(() => expect(isRoomTracked('/house_rooms/dojo')).toBe(true));
+            expect(isRoomTracked('/house_rooms/gym')).toBe(false);
+            expect(storageState.data.get('housesUntracked_char1')).toEqual(['/house_rooms/gym']);
+        } finally {
+            error.mockRestore();
+        }
     });
 });
 

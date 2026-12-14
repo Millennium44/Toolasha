@@ -15,9 +15,9 @@
  * confirm is skipped rather than guessed at, so a renamed item or a moved stat
  * makes the pill go quiet instead of making it lie.
  *
- * Suppressed for the whole of a labyrinth run: the run equips a loadout per
- * room and restores it on exit, so every reading taken inside one is of gear
- * the player did not choose and cannot act on.
+ * Suppressed while the running action is a labyrinth room fight: the run equips a loadout per room and
+ * restores it on exit, so every reading taken inside one is of gear the player did not choose and cannot act
+ * on. An open run while fighting a regular zone still warns.
  *
  * Adapted from MWITools checkEquipment, CC-BY-NC-SA-4.0, see third-party/mwitools/
  */
@@ -25,7 +25,6 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
-import { labyrinthRunState } from '../notifications/notification-predicates.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import { runningAction } from '../../utils/combat-actions.js';
@@ -37,6 +36,7 @@ const HOST_SELECTOR = 'div[class*="Header_actionInfo"]';
 const ANCHOR_SELECTOR = 'div[class*="Header_communityBuffs"]';
 
 const COMBAT_PREFIX = '/actions/combat/';
+const LABYRINTH_ACTION = /^\/actions\/labyrinth(\/|$)/;
 
 // A burst of item deltas (a craft banking its output, a loadout swap) arrives as
 // several `items_updated` in the same frame; one repaint is enough for all of
@@ -295,7 +295,6 @@ class EquipmentMismatchWarning {
      */
     evaluate() {
         if (dataManager.getIsCharacterSwitching()) return null;
-        if (labyrinthRunState(dataManager.characterData?.characterLabyrinth) === 'active') return null;
 
         // Execution order, never array position: a requeued repeat sits first in
         // the queue with a higher ordinal, so the front of the array is routinely
@@ -303,6 +302,9 @@ class EquipmentMismatchWarning {
         const action = runningAction(dataManager.getCurrentActions() || []);
         const actionHrid = String(action?.actionHrid || '');
         if (!actionHrid) return null;
+        // A labyrinth room fight (its own action, never a zone's) wears the run's loadout. An open run while
+        // the character fights a regular zone is not that: the running action is the zone's, and it warns
+        if (LABYRINTH_ACTION.test(actionHrid)) return null;
 
         const rules = GEAR_RULES.filter(isRuleConfirmedByGameData);
         if (rules.length === 0) return null;

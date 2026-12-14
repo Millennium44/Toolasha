@@ -1051,8 +1051,8 @@ class TalismanRerollAdvisor {
         } finally {
             this.solutions = new Map();
             this.latest = new Map();
-            this.targets = new Map();
-            this.needs = new Map();
+            // targets and needs stay: they are keyed by character and talisman, so a switch that runs disable()
+            // and then initializes again for the next character must not lose the first character's choices
             this.initialized = false;
         }
     }

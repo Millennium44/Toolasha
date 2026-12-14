@@ -228,12 +228,6 @@ export function getItemHridFromName(itemName) {
 }
 
 /**
- * Get the coin cost of an item from the in-game shop.
- * Returns 0 if the item is not available in the shop or not purchasable with coins.
- * @param {string} itemHrid - Item HRID
- * @returns {number} Coin cost, or 0 if not available in shop
- */
-/**
  * The coin price of an item's in-game shop offer when coins are its whole price: `coins` is 0 when
  * it is not sold there or the offer also asks for another currency, which a coin figure would
  * understate. An offer handing over several units (`outputCount`) is bought whole, so `coins` is
@@ -267,25 +261,15 @@ export function getShopCoinOnlyCost(itemHrid) {
     return none;
 }
 
+/**
+ * The coin price of ONE unit of an item from the in-game shop, under the same rules as
+ * {@link getShopCoinOnlyCost}: the offer's cost divided by what it delivers (`outputCount`), an offer that
+ * also asks for another currency is not a coin price, and an enhanced copy's price (the Tester tab's +10
+ * equipment) is not the +0 base's. Returns 0 when there is no such offer.
+ * @param {string} itemHrid - Item HRID
+ * @returns {number} Coin cost per unit, or 0 if not available for coins alone
+ */
 export function getShopCoinCost(itemHrid) {
-    const gameData = dataManager.getInitClientData();
-    if (!gameData?.shopItemDetailMap) return 0;
-
-    // The test server's Tester tab is a price source only when asked for —
-    // see tester-shop.js — so its entries are skipped otherwise
-    const testerOn = testerShopEnabled();
-    // Only the entries that sell this item, in map order: the whole map was walked on every price
-    for (const [key, shopItem] of shopEntriesFor(gameData.shopItemDetailMap, itemHrid)) {
-        if (!testerOn && isTesterShopEntry(shopItem, key)) continue;
-        if (shopItem.itemHrid === itemHrid) {
-            if (shopItem.costs && shopItem.costs.length > 0) {
-                const coinCost = shopItem.costs.find((cost) => cost.itemHrid === '/items/coin');
-                if (coinCost) {
-                    return coinCost.count;
-                }
-            }
-        }
-    }
-
-    return 0;
+    const { coins, units } = getShopCoinOnlyCost(itemHrid);
+    return coins > 0 && units > 0 ? coins / units : 0;
 }

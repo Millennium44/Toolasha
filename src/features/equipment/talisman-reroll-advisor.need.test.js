@@ -110,6 +110,9 @@ beforeEach(() => {
 
 afterEach(() => {
     feature.disable();
+    // disable() keeps the targets for the session, so a test starts from none
+    feature.targets = new Map();
+    feature.needs = new Map();
     document.body.innerHTML = '';
     vi.useRealTimers();
 });
@@ -288,11 +291,11 @@ describe('aimAt and setRerollTarget with a need', () => {
         expect(feature.getNeed({ id: 999 })).toBeNull();
     });
 
-    test('turning the advisor off forgets the needs', () => {
+    test('turning the advisor off keeps the needs for the session, as it keeps the targets', () => {
         openWindow(talismanRow(5, BLANK));
         setRerollTarget(5, POOL, 1);
         feature.disable();
-        expect(feature.getNeed({ id: 5 })).toBeNull();
+        expect(feature.getNeed({ id: 5 })).toBe(1);
     });
 });
 

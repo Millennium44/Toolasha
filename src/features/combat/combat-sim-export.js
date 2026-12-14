@@ -214,7 +214,7 @@ export function getBattleData() {
                     own &&
                     checkBridgeStamp(slot, 'Battle data', { enforceOwner: true, expectedCharacterId: simCharacterId })
                 ) {
-                    return JSON.parse(own);
+                    return withBridgeReceipt(JSON.parse(own), slot);
                 }
             }
             const raw = gmGetValue(BATTLE_BRIDGE_KEY, null);
@@ -225,13 +225,69 @@ export function getBattleData() {
                     expectedCharacterId: simCharacterId,
                 })
             ) {
-                return JSON.parse(raw);
+                return withBridgeReceipt(JSON.parse(raw), BATTLE_BRIDGE_KEY);
             }
         } catch {
             /* ignore */
         }
     }
     return null;
+}
+
+/** When the game tab received each bridged battle {@link getBattleData} handed out (ms), from its stamp */
+const bridgedBattleReceipts = new WeakMap();
+
+/**
+ * Note when a bridged battle was received, from its stamp's `battleReceivedAt`, and hand the battle back.
+ *
+ * Never from `writtenAt`: opening a simulator rewrites the newest battle, so its write time would make an
+ * old fight look new. A stamp without the field (written by an older build) leaves the time unknown.
+ * @param {Object} battle - Parsed battle payload
+ * @param {string} key - The GM slot it came from; the stamp is `${key}_meta`
+ * @returns {Object} The battle
+ */
+function withBridgeReceipt(battle, key) {
+    try {
+        const meta = JSON.parse(gmGetValue(`${key}_meta`, null) || 'null');
+        if (battle && typeof battle === 'object' && Number.isFinite(meta?.battleReceivedAt)) {
+            bridgedBattleReceipts.set(battle, meta.battleReceivedAt);
+        }
+    } catch {
+        /* no time: the battle keeps its kit, as before */
+    }
+    return battle;
+}
+
+/**
+ * When a battle from {@link getBattleData} reached the game tab (ms), or null when that is unknown.
+ * @param {Object|null} battleObj - Battle data
+ * @returns {number|null}
+ */
+function battleReceivedAt(battleObj) {
+    if (!battleObj || typeof battleObj !== 'object') return null;
+    if (battleObj === dataManager.battleData) {
+        const at = dataManager.battleDataReceivedAt;
+        return Number.isFinite(at) ? at : null;
+    }
+    return bridgedBattleReceipts.get(battleObj) ?? null;
+}
+
+/**
+ * Whether a teammate's shared profile was received after the battle, so its food, drinks and
+ * triggers are newer than the battle's. Unknown on either side keeps the battle first, as before, and
+ * so does a profile with no consumable trigger map: its kit is read from that map's keys, and without
+ * it the profile would export them with nothing where the battle knew what they carry.
+ * @param {Object|null} battleObj - Battle data
+ * @param {Object} profile - A `profile_list` entry (`timestamp` is its receipt time)
+ * @returns {boolean}
+ */
+function profileNewerThanBattle(battleObj, profile) {
+    const battleAt = battleReceivedAt(battleObj);
+    const profileAt = profile?.timestamp;
+    const kit = profile?.profile?.consumableCombatTriggersMap;
+    // An empty map lists no kit either: taking it would export them with nothing where the battle knew
+    if (!kit || typeof kit !== 'object' || Object.keys(kit).length === 0) return false;
+    return Number.isFinite(battleAt) && Number.isFinite(profileAt) && profileAt > battleAt;
 }
 
 /**
@@ -655,8 +711,9 @@ export function constructPartyPlayer(profile, clientObj, battleObj) {
     }
 
     // Get consumables from battle data if available
+    // The last fight's kit unless the teammate shared their profile since: then the profile's is newer
     let battlePlayer = null;
-    if (battleObj?.players) {
+    if (battleObj?.players && !profileNewerThanBattle(battleObj, profile)) {
         battlePlayer = battleObj.players.find((p) => sameCharacterId(p.character?.id, profile.characterID));
     }
 

@@ -847,7 +847,9 @@ class RiskOfRuinUI {
             detailInfo.untrackedOutputs = this._findUntrackedAlchemyOutputs(hrid, alchemyModel.breakdown);
             optimalCommit = calculateOptimalCommit({
                 outcomeDistribution: alchemyModel.outcomeDistribution,
-                costPerAction: alchemyModel.cost,
+                // What one attempt is expected to spend, catalyst included, so floor(bankroll / cost)
+                // is the number of attempts the bankroll actually pays for
+                costPerAction: alchemyModel.expectedCost,
                 actionCount: targetActionCount,
                 bankroll: startingBalance,
             });

@@ -32,10 +32,21 @@ const ranking = vi.hoisted(() => ({
     /** @type {Array<{onProgress: Function, resolve: Function, reject: Function}>} */
     pending: [],
     calls: 0,
+    state: 'state',
+    listeners: {},
 }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => true, COLOR_ACCENT: '#22c55e' },
+    default: {
+        getSetting: () => true,
+        COLOR_ACCENT: '#22c55e',
+        onSettingChange: (key, callback) => {
+            (ranking.listeners[key] ||= []).push(callback);
+            return () => {
+                ranking.listeners[key] = ranking.listeners[key].filter((entry) => entry !== callback);
+            };
+        },
+    },
 }));
 
 vi.mock('../../core/dom-observer.js', () => ({
@@ -58,6 +69,7 @@ vi.mock('../../utils/simple-panel.js', () => ({
                 api.render();
             },
             hide: () => panel.remove(),
+            isOpen: () => panel.isConnected,
             get panel() {
                 return panel;
             },
@@ -91,7 +103,7 @@ vi.mock('./production-arbitrage.js', async () => {
             });
         },
         clearProductionArbitrageCache: () => {},
-        stateFingerprint: () => 'state',
+        stateFingerprint: () => ranking.state,
     };
 });
 
@@ -142,6 +154,7 @@ async function settle() {
 beforeEach(() => {
     ranking.pending = [];
     ranking.calls = 0;
+    ranking.state = 'state';
     board.initialize();
 });
 
@@ -223,6 +236,30 @@ describe('recompute while a ranking is already running', () => {
         await settle();
 
         expect(board.rows).toEqual(secondRows);
+        expect(board.computing).toBe(false);
+    });
+});
+
+describe('the Iron Cow valuation changing while a ranking is running', () => {
+    test('supersedes the run costed at the old valuation', async () => {
+        board.open();
+        expect(ranking.calls).toBe(1);
+        const oldRun = ranking.pending[0];
+
+        ranking.state = 'iron cow, vendor';
+        for (const listener of ranking.listeners.profitCalc_ironCowValuation || []) listener('vendor');
+        expect(ranking.calls).toBe(2);
+        const newRun = ranking.pending[1];
+
+        // The old run lands late: its market-priced rows must not be shown as the vendor ranking
+        oldRun.resolve([row('/items/market-priced')]);
+        await settle();
+        expect(board.rows).not.toEqual([row('/items/market-priced')]);
+        expect(board.computing).toBe(true);
+
+        newRun.resolve([row('/items/vendor-priced')]);
+        await settle();
+        expect(board.rows).toEqual([row('/items/vendor-priced')]);
         expect(board.computing).toBe(false);
     });
 });

@@ -324,6 +324,9 @@ class DataManager {
         this.monsterSortIndexMap = new Map(); // Monster HRID -> combat zone sortIndex
         this.bossMonsterHrids = new Set(); // Monster HRIDs that appear in bossSpawns
         this.battleData = null; // Current battle data (for Combat Sim export on Steam)
+        // When this tab received `battleData` (ms). In memory only, so a teammate's newer shared profile can be
+        // told apart from an older fight: the message's own combatStartTime is the combat action's start
+        this.battleDataReceivedAt = null;
 
         // Whether an unrecognised item_marks_updated shape has already been logged this
         // session — logged once, not per message, so a wrong assumption about the payload
@@ -1392,6 +1395,7 @@ class DataManager {
             this._guildBuildingMapKnown = false;
             this.guildShrineGuildId = null;
             this.battleData = null;
+            this.battleDataReceivedAt = null;
             this.battlePartyRoster = null;
             this.actionUnitBoundary = null;
 
@@ -2228,6 +2232,7 @@ class DataManager {
 
             // Store battle data (includes party consumables)
             this.battleData = data;
+            this.battleDataReceivedAt = Date.now();
 
             this._notePartyFromBattle(data);
 

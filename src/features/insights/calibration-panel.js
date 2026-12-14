@@ -42,6 +42,7 @@ import {
     actionSplit,
     bidSpread,
     versionSplit,
+    actualOf,
     OLDER_COHORT,
     DEFAULT_GAP_PERCENT,
 } from './calibration-math.js';
@@ -537,9 +538,9 @@ function drawVersionSplit(card, group, groupRecords) {
             split.movement.decidable && split.movement.verdict !== 'steady' ? ROW_COLORS.gold : ROW_COLORS.dim,
             'The same runs priced twice, compared between the oldest and newest cohorts that can speak. ' +
                 'Both series shifting together is the market being worth different coins; only the ' +
-                'ask-priced one shifting is the spread moving, which is the forecast’s assumption that ' +
-                'you sell into the ask changing value rather than the goods. This says what moved at a ' +
-                'boundary, not what caused it.'
+                'ask-priced one shifting is the spread moving: selling at the ask changed value, not the ' +
+                'goods. Both series are the raw ask and bid figures, whatever your Buy and Sell sides. ' +
+                'This says what moved at a boundary, not what caused it.'
         )
     );
 }
@@ -547,10 +548,11 @@ function drawVersionSplit(card, group, groupRecords) {
 /**
  * How much of the group's measured profit is only there at the ask.
  *
- * Every figure on this panel is ask-priced, and a skill whose output is thinly
- * traded is being quoted a rate that is real only for somebody willing to wait
- * in the order book. The pairs have carried the bid-priced figure since they
- * were first written and nothing has ever read it.
+ * The forecast and its deviation are priced on the player's Buy and Sell sides
+ * (a pair recorded before `actualOnSides` existed read the actual at the ask),
+ * and a skill whose output is thinly traded is quoted a rate that is real only
+ * for somebody willing to wait in the order book. This line compares the same
+ * runs at the ask and at the bid, whatever the player's sides.
  *
  * @param {HTMLElement} card - The group's card
  * @param {Array<Object>} groupRecords - That group's records
@@ -647,7 +649,7 @@ function drawRecent(body, all) {
     const recent = [...all].sort((a, b) => b.t - a.t).slice(0, 12);
 
     for (const record of recent) {
-        const deviation = deviationPercent(record.predicted, record.actual);
+        const deviation = deviationPercent(record.predicted, actualOf(record));
         const gap = deviation === null ? null : signedPercent(deviation, DEFAULT_GAP_PERCENT);
         const isCombat = record.actionType === 'combat';
         // A combat pair's provenance flag travels with the pair: a row measured
@@ -658,7 +660,7 @@ function drawRecent(body, all) {
         card.appendChild(
             panelLine(
                 isCombat ? combatZoneLabel(record) : `${titleCase(record.actionType)} ×${record.actionCount}`,
-                `${perHour(record.predicted)} → ${perHour(record.actual)}  ${gap ? gap.text : ''}` +
+                `${perHour(record.predicted)} → ${perHour(actualOf(record))}  ${gap ? gap.text : ''}` +
                     (isCombat && record.fingerprintMatch !== true ? ' ⚠' : ''),
                 gap ? gap.color : ROW_COLORS.dim,
                 tooltip
@@ -869,6 +871,16 @@ export const calibrationPanel = createPanel({
         if (all === null || enhancing === null) {
             body.appendChild(panelNote('Reading history…'));
             return;
+        }
+        // Runs the recorder left out rather than charge an input nothing: said once, or the gap is invisible
+        const unpricedSkips = predictionCalibration.unpricedBuySkips?.() || 0;
+        if (unpricedSkips > 0) {
+            body.appendChild(
+                panelNote(
+                    `${unpricedSkips} run${unpricedSkips === 1 ? '' : 's'} not recorded: an input had no price on ` +
+                        'your Buy side'
+                )
+            );
         }
         const alchemySummary = alchemy ? summarizeAlchemyCalibration(alchemy) : { kinds: [] };
         if (!all.length && !enhancing.length && !alchemySummary.kinds.length) {

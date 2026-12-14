@@ -39,7 +39,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         get characterData() {
-            return { characterLabyrinth: game.labyrinth };
+            return { labyrinth: game.labyrinth };
         },
         getCurrentActions: () => game.actions,
         getEquipment: () => new Map(game.equipment),
@@ -232,14 +232,47 @@ describe('skilling gear worn into a fight', () => {
 });
 
 describe('suppression', () => {
-    test('a labyrinth run says nothing — the run picks the loadout, not the player', () => {
-        game.actions = [{ actionHrid: '/actions/combat/fly', ordinal: 1 }];
+    test('a labyrinth room fight says nothing — the run picks the loadout, not the player', () => {
+        game.actions = [{ actionHrid: '/actions/labyrinth/explore', ordinal: 1 }];
         equip('/item_locations/feet', '/items/collectors_boots');
         game.labyrinth = { isActive: true };
 
         warning.render();
 
         expect(document.querySelector(PILL)).toBeNull();
+    });
+
+    test('an open run while fighting a regular zone still warns', () => {
+        game.actions = [{ actionHrid: '/actions/combat/fly', ordinal: 1 }];
+        equip('/item_locations/feet', '/items/collectors_boots');
+        game.labyrinth = { isActive: true };
+
+        warning.render();
+
+        expect(document.querySelector(PILL)).not.toBeNull();
+    });
+
+    test('a queued room action behind a running zone fight does not hide the warning', () => {
+        game.actions = [
+            { actionHrid: '/actions/labyrinth/explore', ordinal: 2 },
+            { actionHrid: '/actions/combat/fly', ordinal: 1 },
+        ];
+        equip('/item_locations/feet', '/items/collectors_boots');
+        game.labyrinth = { isActive: true };
+
+        warning.render();
+
+        expect(document.querySelector(PILL)).not.toBeNull();
+    });
+
+    test('a run that ended keeps its floor and an empty room list, and is not a run', () => {
+        game.actions = [{ actionHrid: '/actions/combat/fly', ordinal: 1 }];
+        equip('/item_locations/feet', '/items/collectors_boots');
+        game.labyrinth = { isActive: false, currentFloor: 3, roomData: [] };
+
+        warning.render();
+
+        expect(document.querySelector(PILL)).not.toBeNull();
     });
 
     test('a run the server says has ended is not a run', () => {

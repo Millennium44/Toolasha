@@ -6,6 +6,21 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Pricing and planning follow your choices
+
+- The goal planner's Within budget route spends only what the goals above leave; Iron Cow rates are never capped by market volume; calibration prices results on your own Buy/Sell sides.
+- The skilling optimizer flags unpriced inputs on every skill, the Collection cost sort follows your Buy side, and Risk of Ruin's alchemy share counts catalysts.
+
+### Ability books, houses and Combat Sim
+
+- An Ability Book click goes where its price came from (an Iron Cow to the shop), estimated prices show "~", and "to level N" skips abilities already there.
+- A house room ticked in one tab stays ticked in another, and the sim export uses a teammate's newer profile kit.
+
+### Quieter warnings and offers
+
+- The gear warning stays quiet only during a labyrinth room fight, the weekly rank arrow hides across a reset, reroll targets survive a character switch, and once you use the page a data-change reload waits for your click.
+- Turning Remaining XP off keeps the XP rate, the production board reprices on a valuation change, and shop Max-buy no longer counts an unreadable cost as free.
+
 ### Audit round 60: goal planner, Combat Sim export, translated client
 
 - The goal planner no longer shows profit for a craft whose output has no market price, and no longer sells, decomposes or coinifies items a goal is counting on holding.

@@ -1015,12 +1015,22 @@ function processingIndexFor(actionDetailMap) {
  * Checked independent of any specific equipment, same as `actionHasUnpricedMaterials` itself —
  * whether an action's gold score depends on an unpriced item does not change with what is worn.
  *
+ * With `inputsOnly`, only what an action consumes on the Buy side counts (its inputs and upgrade
+ * item): an unpriced input is charged as free, so the cost is understated and every gold figure
+ * reads high, while an unpriced product or drop only leaves value out.
+ *
  * @param {string} skillName - Skill name
  * @param {number} playerLevel - Player's skill level (or a hypothetical one, for planning ahead)
  * @param {Set<string>|null} [selectedActionHrids] - Actions to check, or null for all available
+ * @param {{inputsOnly?: boolean}} [options]
  * @returns {boolean} Whether any available action's gold score rests on an unpriced material
  */
-export function skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedActionHrids = null) {
+export function skillGoldHasUnpricedMaterials(
+    skillName,
+    playerLevel,
+    selectedActionHrids = null,
+    { inputsOnly = false } = {}
+) {
     const normalizedSkill = skillName.toLowerCase();
     const isGathering = GATHERING_SKILLS.includes(normalizedSkill);
     const isProduction = PRODUCTION_SKILLS.includes(normalizedSkill);
@@ -1032,7 +1042,22 @@ export function skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedAc
     const concentration = getDrinkConcentration(dataManager.getEquipment(), gameData.itemDetailMap || {});
     const maxBonus = maxSkillTeaBonus(normalizedSkill, gameData.itemDetailMap || {}, concentration);
     const { available: actions } = getActionsForSkill(normalizedSkill, playerLevel, selectedActionHrids, maxBonus);
+    if (inputsOnly) return !isGathering && actions.some((action) => actionHasUnpricedInputs(action));
     return actions.some((action) => actionHasUnpricedMaterials(action, isGathering, gameData));
+}
+
+/**
+ * Whether a production action consumes something with no Buy-side price: an input or its upgrade item.
+ * @param {Object} actionDetails - Action details
+ * @returns {boolean}
+ */
+function actionHasUnpricedInputs(actionDetails) {
+    const consumed = [actionDetails.upgradeItemHrid, ...(actionDetails.inputItems || []).map((i) => i.itemHrid)];
+    return consumed.some((itemHrid) => {
+        if (!itemHrid || itemHrid === '/items/coin') return false;
+        const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+        return info.price === null || info.estimated;
+    });
 }
 
 /**

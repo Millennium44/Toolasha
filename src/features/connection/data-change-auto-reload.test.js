@@ -167,6 +167,33 @@ describe('what holds it back', () => {
         expect(handle.outcome()).toBe('unknown');
     });
 
+    test('after the player used the page, a later offer waits for a click with no countdown', async () => {
+        const first = prompt();
+        window.dispatchEvent(new Event('keydown'));
+        await advance(31 * SEC);
+        expect(toastText()).toContain('you were using the page');
+        const second = prompt('data-changed', 'backup-restore');
+        expect(toastText()).toContain('you were using the page');
+        expect(toastText()).not.toContain('will reload it at');
+        await advance(10 * 60 * SEC);
+        expect(reloadSpy).not.toHaveBeenCalled();
+        document.querySelector('.toolasha-toast').click();
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+        expect(second.outcome()).toBe('reloaded');
+        // the replaced offer's prompt is carried along instead of being dropped unsettled
+        expect(first.outcome()).toBe('reloaded');
+    });
+
+    test('a replaced offer is settled with the new episode, not left as page-closed', async () => {
+        const first = prompt();
+        window.dispatchEvent(new Event('keydown'));
+        await advance(31 * SEC);
+        expect(first.outcome()).toBe('unknown');
+        const second = prompt('data-changed', 'backup-restore');
+        document.querySelector('.toolasha-toast').click();
+        expect([first.outcome(), second.outcome()]).toEqual(['reloaded', 'reloaded']);
+    });
+
     test('a running Combat Sim delays it and it goes once the run ends', async () => {
         prompt();
         state.simBusy = true;

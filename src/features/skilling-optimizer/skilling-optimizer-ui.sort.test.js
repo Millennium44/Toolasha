@@ -282,6 +282,61 @@ describe('Equipment Progression sort control', () => {
     });
 });
 
+describe('the unpriced-item warning on the gold figures', () => {
+    /**
+     * Render a result and return the container.
+     * @param {Object} flags - goal, goldHasMissingPrices, goldHasUnpricedInputs
+     * @returns {HTMLElement}
+     */
+    const render = (flags) => {
+        const container = document.createElement('div');
+        ui._renderOptimizerResults(
+            container,
+            {
+                skill: 'Cheesesmithing',
+                playerLevel: 50,
+                xpBaseline: XP_BASELINE,
+                goldBaseline: GOLD_BASELINE,
+                slots: Object.fromEntries([slot('cheap', 100, 100), slot('rich', 1000, 1000)]),
+                ...flags,
+            },
+            null,
+            null
+        );
+        return container;
+    };
+    const warned = (container) =>
+        [...container.querySelectorAll('span[title]')].filter((s) => s.title.includes('price'));
+
+    test('an XP-goal skill whose inputs include an unpriced item says the cost is understated, on every row', () => {
+        const container = render({ goal: 'xp', goldHasMissingPrices: true, goldHasUnpricedInputs: true });
+
+        expect(container.textContent).toContain(
+            '⚠ An input has no market quote: unpriced, it is counted as free and its cost is understated'
+        );
+        // Each of the two rows flags its gold gain and its Payback
+        const flagged = warned(container);
+        expect(flagged.filter((s) => s.textContent.startsWith('⚠ +'))).toHaveLength(2);
+        expect(flagged.filter((s) => s.textContent.startsWith('⚠ Payback'))).toHaveLength(2);
+        expect(flagged.every((s) => s.title.includes('cost is understated'))).toBe(true);
+    });
+
+    test('an unpriced product alone says the gain reads low, not that a cost is understated', () => {
+        const container = render({ goal: 'gold', goldHasMissingPrices: true, goldHasUnpricedInputs: false });
+
+        expect(container.textContent).toContain('gold gains read lower than they are');
+        expect(container.textContent).not.toContain('cost is understated');
+        expect(warned(container).length).toBeGreaterThan(0);
+    });
+
+    test('nothing unpriced flags nothing', () => {
+        const container = render({ goal: 'xp', goldHasMissingPrices: false, goldHasUnpricedInputs: false });
+
+        expect(container.textContent).not.toContain('⚠');
+        expect(warned(container)).toHaveLength(0);
+    });
+});
+
 describe('_computeSlotMetrics fixed percentage-point ratios', () => {
     test('derives each ratio from the matching baseline and gain', () => {
         engine.costs['/items/ratio'] = 2_000_000;

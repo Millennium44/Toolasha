@@ -147,8 +147,8 @@ describe('getShopCoinOnlyCost', () => {
 
     test('an offer that also asks for another currency is not a coin price', () => {
         expect(getShopCoinOnlyCost('/items/mixed').coins).toBe(0);
-        // The coin component alone is still what getShopCoinCost reports
-        expect(getShopCoinCost('/items/mixed')).toBe(100);
+        // getShopCoinCost agrees: the coin component alone would understate the price
+        expect(getShopCoinCost('/items/mixed')).toBe(0);
     });
 });
 
@@ -183,6 +183,41 @@ describe('getShopCoinCost', () => {
 
     test('returns 0 for a shop item not purchasable with coins', () => {
         expect(getShopCoinCost('/items/token_item')).toBe(0);
+    });
+
+    test('is the price of one unit when an offer hands over several', () => {
+        state.gameData.shopItemDetailMap['/shop_items/bundle'] = {
+            itemHrid: '/items/bundle',
+            outputCount: 5,
+            costs: [{ itemHrid: '/items/coin', count: 500 }],
+        };
+        expect(getShopCoinCost('/items/bundle')).toBe(100);
+    });
+
+    test('an offer that also asks for another currency is not a coin price', () => {
+        state.gameData.shopItemDetailMap['/shop_items/mixed'] = {
+            itemHrid: '/items/mixed',
+            costs: [
+                { itemHrid: '/items/coin', count: 100 },
+                { itemHrid: '/items/task_token', count: 2 },
+            ],
+        };
+        expect(getShopCoinCost('/items/mixed')).toBe(0);
+    });
+
+    test('a Tester-shop +10 equipment offer is not a +0 base price, even with the Tester tab on', () => {
+        state.testerOn = true;
+        state.gameData.itemDetailMap = { '/items/sword': { equipmentDetail: {} } };
+        state.gameData.shopItemDetailMap['/shop_items/tester_sword'] = {
+            itemHrid: '/items/sword',
+            category: 'tester',
+            costs: [{ itemHrid: '/items/coin', count: 1000 }],
+        };
+        try {
+            expect(getShopCoinCost('/items/sword')).toBe(0);
+        } finally {
+            state.testerOn = false;
+        }
     });
 });
 
@@ -261,8 +296,9 @@ describe('shop lookups read only the entries that sell the item', () => {
         getShopCoinCost('/items/cheese');
         reads.count = 0;
         for (let i = 0; i < 100; i++) getShopCoinCost('/items/cheese');
-        // Two entries sell cheese; a full walk would read 2,002 per lookup
-        expect(reads.count).toBeLessThanOrEqual(100 * 2);
+        // Two entries sell cheese, each read a couple of times (Tester filter, enhanced-copy check); a full walk
+        // would read 2,002 per lookup
+        expect(reads.count).toBeLessThanOrEqual(100 * 4);
     });
 });
 

@@ -29,8 +29,19 @@ const navigation = vi.hoisted(() => ({
 
 const panelState = vi.hoisted(() => ({ created: null, built: 0, destroyed: 0 }));
 
+const settingListeners = vi.hoisted(() => ({}));
+
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => true, COLOR_ACCENT: '#22c55e' },
+    default: {
+        getSetting: () => true,
+        COLOR_ACCENT: '#22c55e',
+        onSettingChange: (key, callback) => {
+            (settingListeners[key] ||= []).push(callback);
+            return () => {
+                settingListeners[key] = settingListeners[key].filter((entry) => entry !== callback);
+            };
+        },
+    },
 }));
 
 vi.mock('../../core/dom-observer.js', () => ({
@@ -60,6 +71,7 @@ vi.mock('../../utils/simple-panel.js', () => ({
                 api.render();
             },
             hide: () => panel.remove(),
+            isOpen: () => panel.isConnected,
             destroy: () => {
                 panelState.destroyed++;
                 panel.remove();
@@ -488,5 +500,58 @@ describe('the shell the board is built from', () => {
         }
 
         expect(panelState.destroyed).toBe(panelState.built);
+    });
+});
+
+describe('the Iron Cow valuation setting', () => {
+    const KEY = 'profitCalc_ironCowValuation';
+    /** Change the setting, as the settings panel does: every listener hears the new value */
+    const change = (value) => (settingListeners[KEY] || []).forEach((listener) => listener(value));
+
+    test('a change while the board is open ranks again at once and redraws', async () => {
+        board.open();
+        await settle();
+        expect(ranking.rankCalls).toBe(1);
+
+        // An Iron Cow switches to vendor prices: every row is repriced
+        ranking.state = 'iron cow, vendor';
+        ranking.rows = [row({ itemName: 'Vendor Cheese' })];
+        change('vendor');
+        await settle();
+
+        expect(ranking.rankCalls).toBe(2);
+        expect(drawnItems()).toEqual(['Vendor Cheese']);
+        expect(text()).not.toContain('could not be drawn');
+    });
+
+    test('a change that moves nothing the rows were costed at (not an Iron Cow) does not rank again', async () => {
+        board.open();
+        await settle();
+        change('vendor');
+        await settle();
+        expect(ranking.rankCalls).toBe(1);
+    });
+
+    test('a closed board waits for its next opening', async () => {
+        board.open();
+        await settle();
+        panelState.created.hide();
+        ranking.state = 'iron cow, best';
+        change('best');
+        await settle();
+        expect(ranking.rankCalls).toBe(1);
+
+        board.open();
+        await settle();
+        expect(ranking.rankCalls).toBe(2);
+    });
+
+    test('turning the board off stops listening', () => {
+        expect(settingListeners[KEY]).toHaveLength(1);
+        board.disable();
+        expect(settingListeners[KEY]).toHaveLength(0);
+        // And a fresh start listens once, not twice
+        board.initialize();
+        expect(settingListeners[KEY]).toHaveLength(1);
     });
 });

@@ -41,6 +41,7 @@ import { itemIcon, linkToMarketplace, shortDuration, ROW_COLORS } from '../../ut
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
 import { createSkillHistory } from '../../utils/skill-history.js';
 import { rateFor as checkpointRateFor, rateWindowLabel } from './ability-checkpoints.js';
@@ -168,15 +169,18 @@ function armAutofill() {
 /**
  * Whether a book is bought from the Tester shop rather than the marketplace.
  *
- * Sold in the shop and priced against it is the whole condition — the same one
- * the Item Dictionary's book panel uses, so the two surfaces cannot disagree
- * about where a book comes from.
+ * Exactly when the row is costed at the shop (`bookBuyPrice` floored it): the
+ * shop is strictly cheaper than the market's ask, or the market has none, or
+ * the character is an Iron Cow and the shop sells the book at all. The
+ * row's tooltip names where the click goes from that same flag, and a click
+ * that opened the shop for a book the market sells for less would arm a count
+ * the player pays more for than the cost the row shows.
  *
  * @param {string} itemHrid - The book
  * @returns {boolean}
  */
 function boughtFromTesterShop(itemHrid) {
-    return testerShopEnabled() && testerShopCoinCost(itemHrid) > 0;
+    return bookBuyPrice(itemHrid).floored;
 }
 
 /**
@@ -232,20 +236,34 @@ function openBook(itemHrid) {
  * is no quote at all does it stand in for a missing one. A dearer shop never
  * raises a price.
  *
+ * An Iron Cow is the exception: it cannot buy on the market, and its "ask" is
+ * the vendor or coinify valuation (`getItemPrices` answers with that), not a
+ * price anyone sells at. A book the shop sells is costed, labeled and bought
+ * at the shop whatever that valuation says. A book the shop does not sell keeps
+ * the valuation, as before, and its click still opens the marketplace.
+ *
  * This is what the panel ranks on, not only what it prints: `costToNext` is the
  * sort key and the header's "cheapest next level", so a book cheaper in the
  * shop than on the market has to be costed at the shop or the panel names an
  * ability that is not the cheapest thing to buy.
  *
  * @param {string} itemHrid - The book
- * @returns {{price: number, floored: boolean}} `floored` is whether the figure is the shop's
+ * @returns {{price: number, floored: boolean, estimated: boolean}} `floored` is whether the figure is the
+ *   shop's; `estimated` is whether the market ask came from the game's item value rather than a listing
  */
 function bookBuyPrice(itemHrid) {
-    const marketAsk = getItemPrices(itemHrid)?.ask || 0;
     const shopCost = testerShopEnabled() ? testerShopCoinCost(itemHrid) : 0;
+    if (shopCost > 0 && isIronCowCharacter()) return { price: shopCost, floored: true, estimated: false };
+    const prices = getItemPrices(itemHrid);
+    const marketAsk = prices?.ask || 0;
     const floored = shopCost > 0 && (!(marketAsk > 0) || shopCost < marketAsk);
-    return { price: floored ? shopCost : marketAsk, floored };
+    // An ask filled in from the game's value map is an estimate, not a listing. The shop's own price is
+    // real, so a floored figure is never an estimate
+    const estimated = !floored && marketAsk > 0 && prices?.askEstimated === true;
+    return { price: floored ? shopCost : marketAsk, floored, estimated };
 }
+
+const ESTIMATE_TITLE = "~ marks a price estimated from the game's item value, not read off a live listing";
 
 /**
  * An ability's readable name.
@@ -312,7 +330,7 @@ export function abilityPlans(target = targetFor) {
         const itemHrid = bookItemFor(ability.abilityHrid);
         const perBookExperience = data?.itemDetailMap?.[itemHrid]?.abilityBookDetail?.experienceGain;
 
-        const { price, floored } = bookBuyPrice(itemHrid);
+        const { price, floored, estimated } = bookBuyPrice(itemHrid);
         const plan = abilityPlan({
             ability,
             perBookExperience,
@@ -337,6 +355,8 @@ export function abilityPlans(target = targetFor) {
                 // Whether the figure beside it is the shop's rather than the
                 // market's. Every surface that prints the cost has to say which
                 shopPriced: floored,
+                // The book price is the game's item value, not a listing
+                priceEstimated: estimated,
                 experiencePerHour: window ? window.experiencePerHour : live,
                 // Null means the figure beside it is the live ten-minute rate.
                 // Every surface that prints the rate has to say which it is —
@@ -569,13 +589,14 @@ class AbilityBookPanel {
             icon,
             this._value(formatWithSeparator(best.booksToNext), ROW_COLORS.good),
             this._label('books'),
-            this._value(formatKMB(best.costToNext), ROW_COLORS.gold)
+            this._value((best.priceEstimated ? '~' : '') + formatKMB(best.costToNext), ROW_COLORS.gold)
         );
         // A shop-floored figure is not a market quote and must not read as one
         if (best.shopPriced) this.headerBest.append(this._label(' (Tester shop)'));
         this.headerBest.title =
             `${best.name} is the cheapest next ability level you could buy right now.` +
-            (best.shopPriced ? ' Costed at the Tester shop, which sells the book for less than the market.' : '');
+            (best.shopPriced ? ' Costed at the Tester shop, which sells the book for less than the market.' : '') +
+            (best.priceEstimated ? ` ${ESTIMATE_TITLE}.` : '');
     }
 
     /** The periodic redraw, which leaves a field being typed into alone */
@@ -648,15 +669,20 @@ class AbilityBookPanel {
         });
 
         const totals = aimedTotals(plans);
+        // Any priced row that is actually bought with an estimated price makes the sum an estimate too
+        totals.estimated = plans.some(
+            (plan) => plan.priceEstimated && (plan.targetLevel !== null ? plan.booksToTarget : plan.booksToNext) > 0
+        );
 
         const summary = document.createElement('span');
         summary.append(
             this._value(`${formatWithSeparator(totals.books)} books`, ROW_COLORS.dim),
             document.createTextNode(' · '),
-            this._value(formatKMB(totals.cost), ROW_COLORS.gold)
+            this._value((totals.estimated ? '~' : '') + formatKMB(totals.cost), ROW_COLORS.gold)
         );
         summary.title =
             'Every ability taken to the level its own row is aimed at.' +
+            (totals.estimated ? ` ${ESTIMATE_TITLE}, for at least one book in this total.` : '') +
             (plans.some((plan) => plan.shopPriced)
                 ? ' Books the Tester shop sells cheaper are costed at the shop.'
                 : '');
@@ -751,7 +777,10 @@ class AbilityBookPanel {
 
         // No book count means nothing to buy (at the level cap, or aimed past it), which is not a missing price
         const nothingToBuy = books === null;
-        const costCell = this._cell(nothingToBuy ? '—' : cost === null ? 'no price' : formatKMB(cost));
+        const estimate = plan.priceEstimated && cost !== null && books > 0;
+        const costCell = this._cell(
+            nothingToBuy ? '—' : cost === null ? 'no price' : (estimate ? '~' : '') + formatKMB(cost)
+        );
         costCell.style.color = nothingToBuy ? COLORS.textDim : cost === null ? ROW_COLORS.bad : ROW_COLORS.gold;
         // A shop-floored figure is not a market quote and must not read as one.
         // The column has no room for the whole phrase the dictionary panel
@@ -766,7 +795,8 @@ class AbilityBookPanel {
             : cost === null
               ? 'Nobody is selling this book, so its cost is unknown rather than nothing.'
               : `${formatWithSeparator(books)} books at ${formatWithSeparator(plan.bookPrice)} each` +
-                (shop ? ', the Tester shop price, cheaper than the market.' : '.');
+                (shop ? ', the Tester shop price, cheaper than the market.' : '.') +
+                (estimate ? ` ${ESTIMATE_TITLE}.` : '');
 
         line.append(booksCell, costCell, this._targetInput(plan));
         return line;

@@ -24,12 +24,20 @@ const world = vi.hoisted(() => ({
 const observers = vi.hoisted(() => ({ live: [] }));
 /** Every live dataManager listener, by event. */
 const events = vi.hoisted(() => ({ handlers: {} }));
+/** Live setting-change listeners, as `[key, callback]` pairs. */
+const settingListeners = vi.hoisted(() => ({ live: [] }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: () => true,
         getSettingValue: (_k, fallback) => fallback,
-        onSettingChange: () => {},
+        onSettingChange: (key, callback) => {
+            const entry = [key, callback];
+            settingListeners.live.push(entry);
+            return () => {
+                settingListeners.live = settingListeners.live.filter((e) => e !== entry);
+            };
+        },
         COLOR_ACCENT: '#ffd700',
     },
 }));
@@ -129,11 +137,18 @@ describe('a character switch landing inside the persisted-state read', () => {
         await pending;
     }
 
+    /** Live listeners on the price inputs, one set per initialize that finished */
+    const pricingListeners = () =>
+        settingListeners.live.filter(
+            ([key]) => key === 'profitCalc_pricingMode' || key.startsWith('profitCalc_patientTick')
+        ).length;
+
     test('the interrupted initialize registers nothing on the way out', async () => {
         await switchDuringInitialize();
 
         expect(observers.live).toEqual([]);
         expect(collectionFilters.unregisterHandlers).toEqual([]);
+        expect(pricingListeners()).toBe(0);
         expect(liveCount('character_initialized')).toBe(0);
         expect(collectionFilters.characterInitHandler ?? null).toBe(null);
         expect(collectionFilters.isInitialized).toBe(false);
@@ -145,12 +160,15 @@ describe('a character switch landing inside the persisted-state read', () => {
         await collectionFilters.initialize();
 
         expect(observers.live).toEqual(['CollectionFilters-panel', 'CollectionFilters-skilling']);
-        expect(collectionFilters.unregisterHandlers).toHaveLength(2);
+        // The two observers and the three price-input listeners the gold-cost sort re-sorts on
+        expect(collectionFilters.unregisterHandlers).toHaveLength(5);
         expect(liveCount('character_initialized')).toBe(1);
+        expect(pricingListeners()).toBe(3);
 
         // …and that one set is the one the teardown can remove
         collectionFilters.disable();
         expect(observers.live).toEqual([]);
         expect(liveCount('character_initialized')).toBe(0);
+        expect(pricingListeners()).toBe(0);
     });
 });

@@ -51,6 +51,7 @@ import config from '../core/config.js';
 import bundledMarketLiquidity from '../features/planner/market-liquidity.js';
 import { marketLiquidity as sharedMarketLiquidity } from './bundle-bridge.js';
 import { runPool } from './async-pool.js';
+import { isIronCowCharacter } from './ironcow-valuation.js';
 
 /** The one checkbox that turns display-wide capping off */
 export const LIQUIDITY_CAP_SETTING = 'profitCalc_liquidityCap';
@@ -86,9 +87,11 @@ function liquidity() {
 
 /**
  * Whether displayed rates are being bounded at all.
- * @returns {boolean} True unless the user turned the cap off
+ * @returns {boolean} True unless the user turned the cap off, or the character is an Iron Cow
  */
 export function liquidityCapEnabled() {
+    // An Iron Cow never sells on the market, so its trading pace bounds nothing an Iron Cow earns
+    if (isIronCowCharacter()) return false;
     return config.getSetting(LIQUIDITY_CAP_SETTING, true) !== false;
 }
 

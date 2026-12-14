@@ -628,12 +628,14 @@ export function optimizeSkill(skillName, playerLevel, selectedActionHrids = null
           )
         : null;
 
-    // The equipment progression ranks gathering skills by gold, and — like the tile
-    // calculators it wraps — that ranking treats an unpriced material as worth 0 rather
-    // than excluding the action. A production skill ranks by XP instead, so an unpriced
-    // material cannot change which item wins and there is nothing to warn about.
-    const goldHasMissingPrices =
-        goal === 'gold' ? skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedActionHrids) : false;
+    // Every row's gold gain, its Payback and the gold sorts are scored by the tile calculators,
+    // which treat an unpriced material as worth 0 rather than excluding the action. That holds on
+    // every skill, whatever goal ranks the slots, so the check does too. An unpriced input is the
+    // case that understates a cost, and is told apart for the wording.
+    const goldHasMissingPrices = skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedActionHrids);
+    const goldHasUnpricedInputs =
+        goldHasMissingPrices &&
+        skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedActionHrids, { inputsOnly: true });
 
     return {
         skill: skillName,
@@ -643,6 +645,7 @@ export function optimizeSkill(skillName, playerLevel, selectedActionHrids = null
         goldBaseline,
         slots,
         goldHasMissingPrices,
+        goldHasUnpricedInputs,
         alchemyContext,
         selectedActionHrids,
         alchemyContextIsManual: skillName.toLowerCase() === 'alchemy' && alchemyItemOverride !== null,

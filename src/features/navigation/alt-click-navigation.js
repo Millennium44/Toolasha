@@ -86,10 +86,12 @@ class AltClickNavigation {
                 return;
             }
 
-            // Navigate to item
-            event.preventDefault();
-            event.stopPropagation();
-            navigateToItem(itemHrid);
+            // Navigate first; the click is swallowed only when the game was actually navigated, so a failed
+            // or unresolvable Alt+click still reaches the game
+            if (navigateToItem(itemHrid)) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
         };
 
         // Attach global click handler (capture phase to intercept before game handlers)
@@ -139,10 +141,9 @@ class AltClickNavigation {
                 const itemName = nameElement.textContent.trim().replace(/\s*\+\d+$/, '');
 
                 // Resolve through game data: a slug of the name breaks on apostrophes
-                // ("Collector's Boots") and on refined names ("Foo (R)"/"Foo ★").
-                // The slug is only the offline guess when the data cannot place it.
-                this.currentItemHrid =
-                    getItemHridFromName(itemName) || `/items/${itemName.toLowerCase().replace(/\s+/g, '_')}`;
+                // ("Collector's Boots"), on refined names ("Foo (R)"/"Foo ★") and in any other language,
+                // so a name the data cannot place names no item (no guessed hrid)
+                this.currentItemHrid = getItemHridFromName(itemName);
             }
         } catch (error) {
             console.error('[AltClickNav] Error parsing tooltip:', error);

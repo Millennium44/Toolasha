@@ -2725,8 +2725,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Bounds profit/hr figures (alchemy Best Items, action bar, pinned actions, the all-zones combat ' +
-                    'table) by how fast each output actually trades, using pooled market history. Capped figures ' +
-                    'carry a "vol-capped" marker. Needs the Market price history panel to have data. Turn off to see ' +
+                    'table) by how fast each output trades, using pooled market history; capped figures carry a ' +
+                    '"vol-capped" marker. Needs Market price history data. Iron Cow is never capped. Turn off to see ' +
                     'raw rates.',
             },
             profitCalc_customPriceOverrides: {

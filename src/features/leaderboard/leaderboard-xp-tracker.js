@@ -575,7 +575,15 @@ class LeaderboardXPTracker {
         const series = this.playerXPHistory[`${RANK_PREFIX}${category}|${filterKey}_${playerName}`];
         if (!Array.isArray(series) || series.length < 2) return null;
         const previous = series[series.length - 2];
-        return Number.isFinite(previous?.r) ? { rank: previous.r, at: previous.t } : null;
+        if (!Number.isFinite(previous?.r)) return null;
+        // A weekly board starts over: its value series is restarted by the first reading below the last
+        // (see pushXP), so a rank taken before that restart ranked last week's count, not this week's
+        if (isWeeklyBoard(category)) {
+            const values = this.playerXPHistory[`${seriesCategoryOf(category, this.lastTrialFilter)}_${playerName}`];
+            const seriesStart = Array.isArray(values) && values.length ? values[0].t : null;
+            if (Number.isFinite(seriesStart) && previous.t < seriesStart) return null;
+        }
+        return { rank: previous.r, at: previous.t };
     }
 
     /**

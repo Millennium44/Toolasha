@@ -263,3 +263,33 @@ describe('aimedTotals', () => {
         expect(aimedTotals(unpriced)).toEqual({ books: 6, cost: 0, unpriced: 1 });
     });
 });
+
+describe('aimedTotals with every ability aimed at one level', () => {
+    const plan = (hrid, level, bookPrice) =>
+        abilityPlan({
+            ability: { abilityHrid: hrid, level, experience: table[level] },
+            perBookExperience: 500,
+            bookPrice,
+            table,
+            targetLevel: 10,
+        });
+
+    test('an ability already at or past the level adds nothing, priced or not', () => {
+        const below = plan('/abilities/poke', 8, 100);
+        const exact = plan('/abilities/puncture', 10, 100);
+        const past = plan('/abilities/smite', 12, 0);
+        // Two books to level 9 and two more to 10: 4 books at 100
+        expect(below.booksToTarget).toBe(4);
+        expect(aimedTotals([below, exact, past])).toEqual({ books: 4, cost: 400, unpriced: 0 });
+    });
+
+    test('with no level asked for, an ability still counts its next level', () => {
+        const unaimed = abilityPlan({
+            ability: { abilityHrid: '/abilities/poke', level: 12, experience: table[12] },
+            perBookExperience: 500,
+            bookPrice: 100,
+            table,
+        });
+        expect(aimedTotals([unaimed])).toEqual({ books: 2, cost: 200, unpriced: 0 });
+    });
+});

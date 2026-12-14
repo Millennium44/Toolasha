@@ -633,6 +633,20 @@ describe('LootLogStats.calculateProfit container valuation', () => {
         expect(profit.bidProfit).toBe(50);
     });
 
+    test('the revenue and input halves of each profit come back for a caller that mixes sides', () => {
+        dataManager.getActionDetails.mockReturnValue({ inputItems: [{ itemHrid: '/items/egg', count: 2 }] });
+        dataManager.getItemDetails.mockReturnValue({ isOpenable: false });
+        getItemPrices.mockImplementation((hrid) =>
+            hrid === '/items/egg' ? { ask: 10, bid: 7 } : { ask: 100, bid: 80 }
+        );
+
+        const profit = stats.calculateProfit({ ...entry, actionCount: 3, drops: { '/items/milk': 2 } });
+
+        expect(profit).toMatchObject({ askRevenue: 192, bidRevenue: 152, askCost: 60, bidCost: 42 });
+        expect(profit.askProfit).toBe(profit.askRevenue - profit.askCost);
+        expect(profit.bidProfit).toBe(profit.bidRevenue - profit.bidCost);
+    });
+
     test('a chest with mixed coin and taxed-item EV uses that net value once', () => {
         const netContents = 100 + 100 * (1 - MARKET_TAX);
         expectedValueCalculator.calculateExpectedValue.mockReturnValue({ expectedValue: netContents });

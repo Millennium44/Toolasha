@@ -3,7 +3,12 @@
  */
 
 import { describe, test, expect, afterEach } from 'vitest';
-import { createCalculatorUI, extractExpRates } from './skill-calculator-ui.js';
+import {
+    createCalculatorUI,
+    extractExpRates,
+    isActivePlayerSimulated,
+    showNotSimulatedNote,
+} from './skill-calculator-ui.js';
 
 /**
  * Builds the `#simulationResultExperienceGain` structure the combat sim
@@ -135,5 +140,54 @@ describe('createCalculatorUI mode switching', () => {
         expect(second.skillInputs.melee.value).toBe('31');
         expect(second.resultsHeader.textContent).toBe('Melee to level 31 takes:');
         expect(second.resultsContent.textContent).not.toContain('Already achieved');
+    });
+});
+
+describe('isActivePlayerSimulated', () => {
+    function mountPlayers(activeId, checked) {
+        document.body.innerHTML = '';
+        for (let i = 1; i <= 3; i++) {
+            const tab = document.createElement('a');
+            tab.id = `player${i}-tab`;
+            tab.className = `nav-link${activeId === i ? ' active' : ''}`;
+            document.body.appendChild(tab);
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.className = 'form-check-input player-checkbox';
+            box.id = `player${i}`;
+            box.checked = checked.includes(i);
+            document.body.appendChild(box);
+        }
+    }
+
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test('a ticked active player was simulated', () => {
+        mountPlayers(2, [1, 2]);
+        expect(isActivePlayerSimulated()).toBe(true);
+    });
+
+    test('an unticked active player was not, while player 1 ran', () => {
+        mountPlayers(3, [1]);
+        expect(isActivePlayerSimulated()).toBe(false);
+    });
+
+    test('cannot tell without the page markers, so the calculator stays', () => {
+        document.body.innerHTML = '';
+        expect(isActivePlayerSimulated()).toBe(true);
+    });
+
+    test('the note replaces an earlier calculator and says why', () => {
+        const container = document.createElement('div');
+        const old = document.createElement('div');
+        old.id = 'mwi-skill-calculator';
+        container.appendChild(old);
+        document.body.appendChild(container);
+        showNotSimulatedNote(container);
+        const all = container.querySelectorAll('#mwi-skill-calculator');
+        expect(all).toHaveLength(1);
+        expect(all[0].textContent).toContain('not in the simulation');
     });
 });

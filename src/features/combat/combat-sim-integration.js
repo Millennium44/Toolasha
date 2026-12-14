@@ -12,7 +12,12 @@ import { setReactInputValue } from '../../utils/react-input.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { gmGetValue } from '../../utils/gm-traffic.js';
 import dataManager from '../../core/data-manager.js';
-import { createCalculatorUI, extractExpRates } from '../combat-sim-integration/skill-calculator-ui.js';
+import {
+    createCalculatorUI,
+    extractExpRates,
+    isActivePlayerSimulated,
+    showNotSimulatedNote,
+} from '../combat-sim-integration/skill-calculator-ui.js';
 
 const timerRegistry = createTimerRegistry();
 const IMPORT_CONTAINER_ID = 'toolasha-import-container';
@@ -542,6 +547,13 @@ function extractSimulatorSkillLevels() {
  */
 async function handleSimResults(resultsPanel) {
     try {
+        // The page shows player 1's results when the open tab was not simulated; mixing those exp
+        // rates with this tab's levels would give a time-to-level for nobody
+        if (!isActivePlayerSimulated()) {
+            showNotSimulatedNote(resultsPanel);
+            return;
+        }
+
         // Extract exp rates from sim results
         const expRates = extractExpRates();
 

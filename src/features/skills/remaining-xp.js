@@ -12,6 +12,22 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { getSkillHridFromIconHref, getIconHref } from '../../utils/game-lookups.js';
 import { experienceToNextLevel } from '../../utils/skill-progress.js';
 
+/**
+ * Take Remaining XP's own label off a span. The XP tracker puts its rate span inside the same element, so a span
+ * holding a rate stays (marked as the tracker's) with only the label text removed.
+ * @param {HTMLElement} el - A `.mwi-remaining-xp` span
+ */
+function removeOwnDisplay(el) {
+    if (!el.querySelector('.mwi-xp-rate')) {
+        el.remove();
+        return;
+    }
+    for (const node of [...el.childNodes]) {
+        if (node.nodeType === 3) node.remove();
+    }
+    el.dataset.xpTrackerOwned = '1';
+}
+
 class RemainingXP {
     constructor() {
         this.initialized = false;
@@ -116,7 +132,7 @@ class RemainingXP {
         if (progressContainer) {
             const existingDisplay = progressContainer.querySelector('.mwi-remaining-xp');
             if (existingDisplay) {
-                existingDisplay.remove();
+                removeOwnDisplay(existingDisplay);
             }
         }
 
@@ -162,18 +178,32 @@ class RemainingXP {
             if (!progressContainer) return;
 
             // Check if we already added XP display here (prevent duplicates)
-            if (progressContainer.querySelector('.mwi-remaining-xp')) return;
-
-            // Create the remaining XP display
-            const xpDisplay = document.createElement('span');
-            xpDisplay.className = 'mwi-remaining-xp';
-            xpDisplay.textContent = `${formatLargeNumber(remainingXP)} XP left`;
+            const existing = progressContainer.querySelector('.mwi-remaining-xp');
+            if (existing && !existing.dataset.xpTrackerOwned) return;
 
             // Build style with optional text shadow
             const useBlackBorder = config.getSetting('skillRemainingXP_blackBorder', true);
             const textShadow = useBlackBorder
                 ? 'text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 3px #000;'
                 : '';
+
+            if (existing) {
+                // The XP tracker made this span to hold its rate: take it over instead of adding a second one
+                existing.insertBefore(
+                    document.createTextNode(`${formatLargeNumber(remainingXP)} XP left`),
+                    existing.firstChild
+                );
+                existing.style.color = config.COLOR_REMAINING_XP;
+                existing.style.fontWeight = '600';
+                if (useBlackBorder) existing.style.textShadow = textShadow.replace(/^text-shadow:\s*|;$/g, '');
+                delete existing.dataset.xpTrackerOwned;
+                return;
+            }
+
+            // Create the remaining XP display
+            const xpDisplay = document.createElement('span');
+            xpDisplay.className = 'mwi-remaining-xp';
+            xpDisplay.textContent = `${formatLargeNumber(remainingXP)} XP left`;
 
             xpDisplay.style.cssText = `
                 font-size: 11px;
@@ -237,7 +267,7 @@ class RemainingXP {
             this.unregisterObservers = [];
 
             // Remove all XP displays
-            document.querySelectorAll('.mwi-remaining-xp').forEach((el) => el.remove());
+            document.querySelectorAll('.mwi-remaining-xp').forEach(removeOwnDisplay);
 
             this.initialized = false;
         } catch (error) {

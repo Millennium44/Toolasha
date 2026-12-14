@@ -25,6 +25,7 @@ vi.mock('../../utils/game-lookups.js', () => ({
 }));
 vi.mock('../../utils/item-navigation.js', () => ({ navigateToItem: vi.fn(), navigateToEnhanceItem: vi.fn() }));
 
+const { navigateToItem } = await import('../../utils/item-navigation.js');
 const { default: altClickNavigation } = await import('./alt-click-navigation.js');
 const { default: tooltipObserver } = await import('../../core/tooltip-observer.js');
 
@@ -66,9 +67,11 @@ describe('hovered item tracking through the tooltip observer', () => {
         expect(altClickNavigation.currentItemHrid).toBe('/items/milk');
     });
 
-    test('the name falls back to a slug of the item name', () => {
+    test('a name the game data cannot place names no item, rather than a guessed slug', () => {
+        observerState.handler(popper('<div class="ItemTooltipText_name__2JAHA"><span>格里芬盾</span></div>'));
+        expect(altClickNavigation.currentItemHrid).toBeNull();
         observerState.handler(popper('<div class="ItemTooltipText_name__2JAHA"><span>Griffin Bulwark</span></div>'));
-        expect(altClickNavigation.currentItemHrid).toBe('/items/griffin_bulwark');
+        expect(altClickNavigation.currentItemHrid).toBeNull();
     });
 
     test('the name resolves through game data, so apostrophes and enhancement levels do not break it', () => {
@@ -95,5 +98,33 @@ describe('hovered item tracking through the tooltip observer', () => {
     test('disable unsubscribes', () => {
         altClickNavigation.disable();
         expect(tooltipObserver.subscribers.has('AltClickNav')).toBe(false);
+    });
+});
+
+describe('the Alt+click itself', () => {
+    const altClick = (target) => {
+        const event = new MouseEvent('click', { altKey: true, bubbles: true, cancelable: true });
+        target.dispatchEvent(event);
+        return event;
+    };
+
+    afterEach(() => {
+        navigateToItem.mockReset();
+    });
+
+    test('is swallowed when the game was navigated', () => {
+        navigateToItem.mockReturnValue(true);
+        document.body.innerHTML = '<div data-item-hrid="/items/cheese"><span id="t">x</span></div>';
+        const event = altClick(document.getElementById('t'));
+        expect(navigateToItem).toHaveBeenCalledWith('/items/cheese');
+        expect(event.defaultPrevented).toBe(true);
+    });
+
+    test('is left alone when navigation fails', () => {
+        navigateToItem.mockReturnValue(false);
+        document.body.innerHTML = '<div data-item-hrid="/items/cheese"><span id="t">x</span></div>';
+        const event = altClick(document.getElementById('t'));
+        expect(navigateToItem).toHaveBeenCalledTimes(1);
+        expect(event.defaultPrevented).toBe(false);
     });
 });

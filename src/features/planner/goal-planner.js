@@ -1969,6 +1969,27 @@ export function planGoals(goals, context = {}) {
     return plans;
 }
 
+/**
+ * The context a goal plans against, rebuilt from plans already made: the same ledger view
+ * {@link planGoals} gave that goal, without planning anything again.
+ *
+ * @param {Array<Object>} goals - Goals in the order they are displayed
+ * @param {Array<Object>} plans - Plans from {@link planGoals} for those goals
+ * @param {Object} context - The planning context
+ * @param {string} goalId - The goal whose view is wanted
+ * @returns {Object} The context with what the goals above it have claimed already taken out
+ */
+export function ledgerViewFor(goals, plans, context, goalId) {
+    const ledger = createResourceLedger(num(context?.gold));
+    const byGoal = new Map((Array.isArray(plans) ? plans : []).map((plan) => [plan?.goalId, plan]));
+    for (const goal of Array.isArray(goals) ? goals : []) {
+        if (goal?.id === goalId) break;
+        const plan = byGoal.get(goal?.id);
+        if (plan) ledger.record(plan);
+    }
+    return ledger.view(context);
+}
+
 export default {
     GOAL_TYPES,
     RATE_HORIZON_HOURS,
@@ -1982,6 +2003,7 @@ export default {
     describeLeg,
     sustainableGold,
     createResourceLedger,
+    ledgerViewFor,
     orderSteps,
     summarize,
 };

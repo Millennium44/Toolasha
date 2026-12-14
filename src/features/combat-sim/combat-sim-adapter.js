@@ -1475,11 +1475,21 @@ function buildPartyMemberDTO(profile, clientData, battleData) {
     if (profileTalismans && profileTalismans.length > 0) dto.talismans = profileTalismans;
 
     // Try to get consumables from battle data first
+    // ...unless the teammate shared their profile after this tab received the battle: then the profile's food,
+    // drinks and triggers are the newer ones. Unknown on either side keeps the battle first, and so does a
+    // profile with no consumable trigger map or an empty one (its kit is read from that map's keys).
+    const battleAt = battleData && battleData === dataManager.battleData ? dataManager.battleDataReceivedAt : null;
+    const profileKit = profile?.profile?.consumableCombatTriggersMap;
+    const profileNewer =
+        Boolean(profileKit && typeof profileKit === 'object' && Object.keys(profileKit).length > 0) &&
+        Number.isFinite(battleAt) &&
+        Number.isFinite(profile?.timestamp) &&
+        profile.timestamp > battleAt;
     let battlePlayer = null;
-    if (battleData?.players) {
+    if (battleData?.players && !profileNewer) {
         battlePlayer = battleData.players.find((p) => p.character?.id === profile.characterID);
     }
-    // Build trigger map — prefer battle data triggers over profile triggers (battle data is fresher)
+    // Build trigger map — prefer battle data triggers over profile triggers (battle data is usually fresher)
     const triggerMap = {
         ...(battlePlayer?.abilityCombatTriggersMap || profile.profile?.abilityCombatTriggersMap || {}),
         ...(battlePlayer?.consumableCombatTriggersMap || profile.profile?.consumableCombatTriggersMap || {}),

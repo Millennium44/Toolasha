@@ -109,6 +109,9 @@ beforeEach(() => {
 
 afterEach(() => {
     feature.disable();
+    // disable() keeps the targets for the session, so a test starts from none
+    feature.targets = new Map();
+    feature.needs = new Map();
     document.body.innerHTML = '';
     vi.useRealTimers();
 });

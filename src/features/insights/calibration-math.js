@@ -27,6 +27,21 @@ export const DEFAULT_GAP_PERCENT = 15;
 export const DEFAULT_MIN_SAMPLES = 5;
 
 /**
+ * What a pair's run paid, priced on the sides its forecast was.
+ *
+ * `actualOnSides` is the run on the forecast's own Buy and Sell sides; a pair
+ * written before that field existed carries only `actual`, the run at the ask
+ * on both sides, and is read as it was recorded. Combat, enhancement and
+ * alchemy pairs carry only `actual` too.
+ *
+ * @param {Object} record - A pair
+ * @returns {number|undefined} The figure the forecast is measured against
+ */
+export function actualOf(record) {
+    return Number.isFinite(record?.actualOnSides) ? record.actualOnSides : record?.actual;
+}
+
+/**
  * How far the actual came out from the prediction, as a percentage.
  *
  * Signed the way a player reads it: negative means the action paid less than
@@ -74,7 +89,7 @@ export function mean(values) {
  * @returns {Object} A group summary
  */
 function summarizeGroup(actionType, records, { minSamples, gapPercent }) {
-    const deviations = records.map((r) => deviationPercent(r.predicted, r.actual)).filter((d) => d !== null);
+    const deviations = records.map((r) => deviationPercent(r.predicted, actualOf(r))).filter((d) => d !== null);
     const medianDeviation = median(deviations);
     const samples = records.length;
     // A gap only counts once enough runs agree on it, and the median is what
@@ -87,7 +102,7 @@ function summarizeGroup(actionType, records, { minSamples, gapPercent }) {
         samples,
         rated: deviations.length,
         predictedMean: mean(records.map((r) => r.predicted)),
-        actualMean: mean(records.map((r) => r.actual)),
+        actualMean: mean(records.map((r) => actualOf(r))),
         medianDeviation,
         flagged,
         // Which way the calculator is wrong, in the words a player would use
@@ -119,7 +134,7 @@ export function summarizeCalibration(records, options = {}) {
         (r) =>
             r &&
             Number.isFinite(r.predicted) &&
-            Number.isFinite(r.actual) &&
+            Number.isFinite(actualOf(r)) &&
             (windowMs === null || now - (r.t || 0) <= windowMs)
     );
 
@@ -177,7 +192,7 @@ function pct(percent) {
 export function xpGoldSplit(records, options = {}) {
     const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT } = options;
 
-    const usable = (records || []).filter((r) => r && Number.isFinite(r.predicted) && Number.isFinite(r.actual));
+    const usable = (records || []).filter((r) => r && Number.isFinite(r.predicted) && Number.isFinite(actualOf(r)));
     const paired = [];
     let withoutXp = 0;
     for (const record of usable) {
@@ -189,7 +204,7 @@ export function xpGoldSplit(records, options = {}) {
             withoutXp += 1;
             continue;
         }
-        const gold = deviationPercent(record.predicted, record.actual);
+        const gold = deviationPercent(record.predicted, actualOf(record));
         if (gold === null) continue;
         paired.push({ xp, gold });
     }
@@ -307,7 +322,7 @@ export function cohortSplit(records, options = {}) {
      * @returns {{rated: number, medianDeviation: number|null}}
      */
     const cohort = (group) => {
-        const deviations = group.map((r) => deviationPercent(r.predicted, r.actual)).filter((d) => d !== null);
+        const deviations = group.map((r) => deviationPercent(r.predicted, actualOf(r))).filter((d) => d !== null);
         return { rated: deviations.length, medianDeviation: median(deviations) };
     };
 
@@ -428,7 +443,7 @@ export function actionSplit(records, options = {}) {
     }
 
     const actions = [...byAction.entries()].map(([actionHrid, group]) => {
-        const deviations = group.map((r) => deviationPercent(r.predicted, r.actual)).filter((d) => d !== null);
+        const deviations = group.map((r) => deviationPercent(r.predicted, actualOf(r))).filter((d) => d !== null);
         const rated = deviations.length;
         const decided = rated >= minSamples;
         // Below the bar the figure is withheld rather than shown greyed out: a
@@ -557,7 +572,7 @@ export function versionSplit(records, options = {}) {
             return compareParsed(a.parsed, b.parsed);
         })
         .map(([version, { group }]) => {
-            const deviations = group.map((r) => deviationPercent(r.predicted, r.actual)).filter((d) => d !== null);
+            const deviations = group.map((r) => deviationPercent(r.predicted, actualOf(r))).filter((d) => d !== null);
             const rated = deviations.length;
             const decided = rated >= minSamples;
             // Bid-priced against the same forecast, over the pairs that carry a
@@ -568,6 +583,9 @@ export function versionSplit(records, options = {}) {
                 .map((r) => deviationPercent(r.predicted, r.actualBid))
                 .filter((d) => d !== null);
             const bidRated = bidDeviations.length;
+            // The ask series beside it: the same runs at the ask on both sides, which is what
+            // `actual` has always held, whatever sides the headline median was priced on
+            const askDeviations = group.map((r) => deviationPercent(r.predicted, r.actual)).filter((d) => d !== null);
             return {
                 version,
                 unordered: version === OLDER_COHORT,
@@ -579,6 +597,7 @@ export function versionSplit(records, options = {}) {
                 medianDeviation: decided ? median(deviations) : null,
                 bidRated,
                 bidDeviation: bidRated >= minSamples ? median(bidDeviations) : null,
+                askDeviation: askDeviations.length >= minSamples ? median(askDeviations) : null,
                 text: decided ? pct(median(deviations)) : 'too few to call',
                 lastAt: group.reduce((latest, r) => (r.t > latest ? r.t : latest), 0),
             };
@@ -594,21 +613,21 @@ export function versionSplit(records, options = {}) {
 
 /**
  * What moved between the oldest and newest cohorts that can speak — and whether
- * the market or the forecast's selling assumption is the thing that moved.
+ * the goods' worth or the ask-bid spread is the thing that moved.
  *
  * Each cohort holds the same runs priced twice: `actual` at the ask, which is
  * what a listing eventually fetches, and `actualBid` at the bid, which is what
- * it fetches this second. Every deviation on the panel is the ask figure, so a
- * shift in it has two very different causes that look identical pooled:
+ * it fetches this second. A shift in the ask-priced deviation has two very
+ * different causes that look identical pooled:
  *
  * - **Both series move together.** Bid and ask deviations shifted by about the
  *   same amount, so the loot is simply worth a different number of coins than
- *   it was. The market moved under the forecast; the forecast's assumptions did
- *   not.
+ *   it was. The market moved under the forecast.
  * - **Only the ask series moves.** The bid-priced measurement of the same runs
  *   stayed put while the ask-priced one drifted, which is the spread opening or
- *   closing — the forecast's assumption that you sell into the ask is what
- *   changed value, not the goods.
+ *   closing: selling at the ask is what changed value, not the goods. Both
+ *   series are the raw ask/ask and bid/bid figures whatever the player's own
+ *   Buy and Sell sides are, so this holds for every pricing mode.
  *
  * Only decidable when the two end cohorts both clear the bar on *both* series.
  * A bid figure missing from either end is a pair recorded before `actualBid`
@@ -622,7 +641,7 @@ export function versionSplit(records, options = {}) {
  */
 function cohortMovement(cohorts, { gapPercent = DEFAULT_GAP_PERCENT } = {}) {
     const speaking = cohorts.filter(
-        (cohort) => cohort.decided && cohort.medianDeviation !== null && cohort.bidDeviation !== null
+        (cohort) => cohort.decided && cohort.askDeviation !== null && cohort.bidDeviation !== null
     );
     const undecidable = {
         decidable: false,
@@ -644,7 +663,7 @@ function cohortMovement(cohorts, { gapPercent = DEFAULT_GAP_PERCENT } = {}) {
 
     const from = speaking[0];
     const to = speaking[speaking.length - 1];
-    const askMove = to.medianDeviation - from.medianDeviation;
+    const askMove = to.askDeviation - from.askDeviation;
     const bidMove = to.bidDeviation - from.bidDeviation;
     // "at", never "because of": the boundary is a date, and the market, the
     // gear and the zone crossed it alongside the release
@@ -662,14 +681,14 @@ function cohortMovement(cohorts, { gapPercent = DEFAULT_GAP_PERCENT } = {}) {
         return {
             ...base,
             verdict: 'market_moved',
-            text: `Both series moved together ${boundary} — the market moved, not the selling assumption (${figures})`,
+            text: `Both series moved together ${boundary} — the market moved, not the spread (${figures})`,
         };
     }
     if (askMoved && !bidMoved) {
         return {
             ...base,
             verdict: 'ask_assumption',
-            text: `Only the ask-priced series moved ${boundary} — the forecast's selling assumption drifted (${figures})`,
+            text: `Only the ask-priced series moved ${boundary} — the spread moved, not the goods (${figures})`,
         };
     }
     if (bidMoved && !askMoved) {
@@ -692,13 +711,13 @@ function cohortMovement(cohorts, { gapPercent = DEFAULT_GAP_PERCENT } = {}) {
  * Every pair records the same run priced twice: `actual` values the loot at the
  * ask, which is what it fetches if somebody eventually buys your listing, and
  * `actualBid` at the bid, which is what it fetches right now. The forecasts, and
- * therefore every deviation in this panel, are the ask figure. That is a
- * defensible default and an invisible assumption: a skill whose output is thinly
- * traded can be quoted at a rate that is real only for a player willing to sit
- * in the order book for a week, and nothing on the panel says so.
+ * the deviations on this panel, are priced on the player's own Buy and Sell
+ * sides (`actualOnSides`; a pair recorded before that field read the run at the
+ * ask). This compares the two raw figures, never the sided one: a skill whose
+ * output is thinly traded can be quoted at a rate that is real only for a player
+ * willing to sit in the order book for a week.
  *
- * The gap is expressed as a share of the ask-priced figure, because that is the
- * number the reader is being shown everywhere else — "a fifth of this is
+ * The gap is expressed as a share of the ask-priced figure — "a fifth of this is
  * spread" is actionable in a way that "1.2M/h of spread" is not.
  *
  * Pairs recorded before `actualBid` existed carry none, and are counted rather
@@ -747,8 +766,8 @@ export function bidSpread(records, options = {}) {
     const rounded = Math.round(Math.abs(askShare));
     const sentence =
         askShare >= 0
-            ? `${rounded}% of this forecast depends on selling into the ask`
-            : `${rounded}% more than the forecast if sold at the bid`;
+            ? `${rounded}% of the ask-priced profit depends on selling into the ask`
+            : `${rounded}% more than the ask-priced profit if sold at the bid`;
 
     return {
         rated,
@@ -758,9 +777,10 @@ export function bidSpread(records, options = {}) {
         text: sentence,
         detail:
             `Median over ${rated} run${rated === 1 ? '' : 's'}${withoutBid ? ` (${withoutBid} without a bid figure)` : ''}. ` +
-            'The same loot valued twice: at the ask, which is what a listing eventually fetches, ' +
-            'and at the bid, which is what it fetches this second. Everything else on this panel is ' +
-            'the ask figure, so this share is the part of it you only collect by waiting for a buyer.',
+            'The same runs valued twice: at the ask, which is what a listing eventually fetches, ' +
+            'and at the bid, which is what it fetches this second. The forecast and its deviation are ' +
+            'priced on your Buy and Sell sides (runs recorded before that was stored read the actual at ' +
+            'the ask); this share is the part of the ask figure you only collect by waiting for a buyer.',
     };
 }
 
@@ -796,7 +816,7 @@ export function dailySeries(records, { now = Date.now(), days = 7 } = {}) {
     const buckets = new Map();
 
     for (const record of records || []) {
-        if (!record || !Number.isFinite(record.predicted) || !Number.isFinite(record.actual)) continue;
+        if (!record || !Number.isFinite(record.predicted) || !Number.isFinite(actualOf(record))) continue;
         if (!record.t || record.t < cutoff) continue;
         const day = localDayKey(record.t);
         if (!buckets.has(day)) buckets.set(day, []);
@@ -807,13 +827,13 @@ export function dailySeries(records, { now = Date.now(), days = 7 } = {}) {
         .sort((a, b) => (a[0] < b[0] ? -1 : 1))
         .map(([day, group]) => {
             const predictedMean = mean(group.map((r) => r.predicted));
-            const actualMean = mean(group.map((r) => r.actual));
+            const actualMean = mean(group.map((r) => actualOf(r)));
             return {
                 day,
                 samples: group.length,
                 predictedMean,
                 actualMean,
-                deviation: median(group.map((r) => deviationPercent(r.predicted, r.actual))),
+                deviation: median(group.map((r) => deviationPercent(r.predicted, actualOf(r)))),
             };
         });
 }

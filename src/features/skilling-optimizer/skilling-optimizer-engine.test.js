@@ -24,6 +24,8 @@ const scoring = vi.hoisted(() => ({
     teaResults: { xp: { teas: ['xp-tea'] }, gold: { teas: ['gold-tea'] } },
     teaCalls: [],
     goldHasMissingPrices: false,
+    /** Whether the unpriced item is something consumed (an input or upgrade item) */
+    goldHasUnpricedInputs: false,
     activeAlchemyContext: null,
 }));
 
@@ -50,7 +52,8 @@ vi.mock('../../utils/tea-optimizer.js', () => ({
     },
     getSkillActionsForDisplay: () => [],
     calculateSkillPerformance: () => ({}),
-    skillGoldHasUnpricedMaterials: () => scoring.goldHasMissingPrices,
+    skillGoldHasUnpricedMaterials: (_skill, _level, _selected, { inputsOnly = false } = {}) =>
+        inputsOnly ? scoring.goldHasUnpricedInputs : scoring.goldHasMissingPrices,
     resolveActiveAlchemyItemContext: () => scoring.activeAlchemyContext,
     isAlchemyContextApplicable: (context, itemDetailMap) => {
         const detail = itemDetailMap?.[context?.itemHrid]?.alchemyDetail;
@@ -188,6 +191,7 @@ beforeEach(() => {
     scoring.teaResults = { xp: { teas: ['xp-tea'] }, gold: { teas: ['gold-tea'] } };
     scoring.teaCalls = [];
     scoring.goldHasMissingPrices = false;
+    scoring.goldHasUnpricedInputs = false;
     scoring.activeAlchemyContext = null;
     enhancementPricing.cost = null;
     enhancementPricing.calls = [];
@@ -580,13 +584,26 @@ describe('optimizeSkill', () => {
         expect(result.goldHasMissingPrices).toBe(true);
     });
 
-    test('an xp-goal skill does not claim an unpriced-material warning it never checked', () => {
-        scoring.goldHasMissingPrices = true; // would only matter for a gold-ranked skill
+    test('an xp-goal skill still warns: its rows show gold gains and Payback priced the same way', () => {
+        // Production ranks slots by XP, but every row also shows a gold gain, Payback and the gold
+        // sorts, all of which charge an unpriced input as free
+        scoring.goldHasMissingPrices = true;
+        scoring.goldHasUnpricedInputs = true;
 
         const result = optimizeSkill('Cheesesmithing', 60);
 
         expect(result.goal).toBe('xp');
-        expect(result.goldHasMissingPrices).toBe(false);
+        expect(result.goldHasMissingPrices).toBe(true);
+        expect(result.goldHasUnpricedInputs).toBe(true);
+    });
+
+    test('an unpriced product alone is not reported as an understated cost', () => {
+        scoring.goldHasMissingPrices = true;
+
+        const result = optimizeSkill('Cheesesmithing', 60);
+
+        expect(result.goldHasMissingPrices).toBe(true);
+        expect(result.goldHasUnpricedInputs).toBe(false);
     });
 
     test('candidates are gated on the requested level, not the character sheet', () => {

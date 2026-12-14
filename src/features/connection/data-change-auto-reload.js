@@ -103,11 +103,14 @@ class DataChangeAutoReload {
         this.episode = null;
         this.interactionHandler = null;
         this.unsubscribers = [];
+        /** True once the player used the page during a countdown; later offers then wait for a click */
+        this.usingPageAnswered = false;
     }
 
     initialize() {
         if (this.initialized) return;
         this.initialized = true;
+        this.usingPageAnswered = false;
 
         const offPrompt = onPrompt((handle) => this._onPrompt(handle));
         const onSwitching = () => this._cancelEpisode('cancelled');
@@ -148,8 +151,15 @@ class DataChangeAutoReload {
             this.episode.handles.push(handle);
             return;
         }
+        // An offer being replaced keeps its prompts: they settle with whatever ends the new episode
+        const carried = this.episode?.handles || [];
         this._cancelEpisode();
-        this.episode = { handles: [handle], startedAt: Date.now(), lastInteractionAt: 0, offered: false };
+        this.episode = { handles: [...carried, handle], startedAt: Date.now(), lastInteractionAt: 0, offered: false };
+        if (this.usingPageAnswered) {
+            // The player already said they are using the page: no countdown, the offer waits for a click
+            this._endWithOffer(USING_PAGE);
+            return;
+        }
         this._installInteractionWatch();
         this._arm(seconds);
     }
@@ -251,6 +261,7 @@ class DataChangeAutoReload {
             return;
         }
         if (episode.lastInteractionAt > 0) {
+            this.usingPageAnswered = true;
             this._endWithOffer(USING_PAGE);
             return;
         }
@@ -293,6 +304,7 @@ class DataChangeAutoReload {
             return;
         }
         if (episode.lastInteractionAt > 0 || !this.toast?.element?.isConnected) {
+            if (episode.lastInteractionAt > 0) this.usingPageAnswered = true;
             this._endWithOffer(USING_PAGE);
             return;
         }

@@ -17,6 +17,7 @@ const game = vi.hoisted(() => ({
     testerOn: false,
     shopCosts: {},
     inventory: [],
+    gameMode: 'standard',
 }));
 
 /** What the panel asked the Tester shop to do, and how often */
@@ -59,6 +60,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.data,
         getInventory: () => game.inventory,
+        getCurrentCharacterGameMode: () => game.gameMode,
         get characterData() {
             return game.character;
         },
@@ -143,6 +145,7 @@ beforeEach(() => {
     longWindow.rate = null;
     game.testerOn = false;
     game.shopCosts = {};
+    game.gameMode = 'standard';
     shop.opened = 0;
     shop.filtered = [];
     shop.armed = [];
@@ -269,6 +272,38 @@ describe('what it puts first', () => {
     test('an unpriced book says so rather than showing nothing', () => {
         abilityBookPanel.show();
         expect(text()).toContain('no price');
+    });
+});
+
+describe('a book priced from the game value', () => {
+    const rowOf = (hrid) => abilityBookPanel.panel.querySelector(`input[data-ability="${hrid}"]`).parentElement;
+
+    beforeEach(() => {
+        // Smack has no listing: its ask was filled in from the value map. Poke is a real quote
+        game.prices['/items/smack'] = { ask: 4000, bid: 1, askEstimated: true, bidEstimated: false };
+    });
+
+    test('its cost reads with a ~ and a tooltip that says where it came from', () => {
+        abilityBookPanel.show();
+        const smack = rowOf('/abilities/smack');
+        expect(smack.textContent).toContain('~8.0K');
+        expect(smack.innerHTML).toContain('item value, not read off a live listing');
+        // A real listing is written plain
+        expect(rowOf('/abilities/poke').textContent).not.toContain('~');
+    });
+
+    test('the header and the total carry it when the estimated book is the one counted', () => {
+        abilityBookPanel.show();
+        expect(abilityBookPanel.headerBest.textContent).toContain('~8.0K');
+        expect(abilityBookPanel.headerBest.title).toContain('item value');
+        expect(abilityBookPanel.panel.textContent).toContain('~');
+    });
+
+    test('a shop price replaces the estimate, so it is not marked', () => {
+        game.testerOn = true;
+        game.shopCosts = { '/items/smack': 1 };
+        abilityBookPanel.show();
+        expect(rowOf('/abilities/smack').textContent).not.toContain('~');
     });
 });
 
@@ -730,6 +765,72 @@ describe('the Tester shop as the buy side', () => {
         // Smack is not sold there, so its row is a market quote and says nothing
         const smack = abilityBookPanel.panel.querySelector('input[data-ability="/abilities/smack"]').parentElement;
         expect(smack.textContent).not.toContain('shop');
+    });
+
+    test('a book the shop sells but the market sells for less (or the same) is bought where the row says', async () => {
+        game.testerOn = true;
+        // Poke: 9,000,000 in the shop against a 900,000 ask; Smack: the same 4,000 either way
+        game.shopCosts = { '/items/poke': 9_000_000, '/items/smack': 4000 };
+        abilityBookPanel.show();
+        expect(bookIcon('/abilities/poke').getAttribute('title')).toContain('opens the marketplace');
+
+        bookIcon('/abilities/poke').dispatchEvent(new Event('click', { bubbles: true }));
+        bookIcon('/abilities/smack').dispatchEvent(new Event('click', { bubbles: true }));
+        abilityBookPanel.headerBest.firstElementChild.dispatchEvent(new Event('click', { bubbles: true }));
+        await settle();
+
+        // The row is costed at the market and its tooltip says marketplace: the click goes there too
+        expect(shop.opened).toBe(0);
+        expect(shop.armed).toEqual([]);
+        expect(market.opened).toEqual(['/items/poke', '/items/smack', '/items/smack']);
+        expect(market.filled).toEqual([2, 2]);
+    });
+
+    describe('an Iron Cow, which cannot buy on the market', () => {
+        test('a book the shop sells is costed, labeled and bought there, even above its valuation', async () => {
+            game.gameMode = 'ironcow';
+            game.testerOn = true;
+            // The Iron Cow "ask" is its vendor valuation (2,000), under the 9,000,000 the shop charges
+            game.prices['/items/poke'] = { ask: 2000, bid: 2000, source: 'vendor' };
+            game.shopCosts = { '/items/poke': 9_000_000 };
+            abilityBookPanel.show();
+
+            expect(abilityPlans().find((plan) => plan.name === 'Poke')).toMatchObject({
+                bookPrice: 9_000_000,
+                shopPriced: true,
+            });
+            expect(bookIcon('/abilities/poke').getAttribute('title')).not.toContain('opens the marketplace');
+
+            bookIcon('/abilities/poke').dispatchEvent(new Event('click', { bubbles: true }));
+            await settle();
+            expect(shop.opened).toBe(1);
+            expect(shop.armed).toEqual([[2, { itemHrid: '/items/poke' }]]);
+            expect(market.opened).toEqual([]);
+        });
+
+        test('a book the shop does not sell keeps its valuation and the marketplace link', async () => {
+            game.gameMode = 'legacy_ironcow';
+            game.testerOn = true;
+            game.shopCosts = { '/items/poke': 9_000_000 };
+            abilityBookPanel.show();
+
+            expect(abilityPlans().find((plan) => plan.name === 'Smack')).toMatchObject({
+                bookPrice: 4000,
+                shopPriced: false,
+            });
+            bookIcon('/abilities/smack').dispatchEvent(new Event('click', { bubbles: true }));
+            await settle();
+            expect(shop.opened).toBe(0);
+            expect(market.opened).toEqual(['/items/smack']);
+        });
+
+        test('with the Tester shop setting off nothing changes', () => {
+            game.gameMode = 'ironcow';
+            game.shopCosts = { '/items/poke': 1 };
+            abilityBookPanel.show();
+
+            expect(abilityPlans().find((plan) => plan.name === 'Poke').shopPriced).toBe(false);
+        });
     });
 
     test('the row link opens the shop, filtered, with the count armed', async () => {

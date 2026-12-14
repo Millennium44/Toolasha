@@ -10,12 +10,13 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
-import marketAPI from '../../api/marketplace.js';
 import { getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { getCommunityProductionEfficiency } from '../../utils/community-buffs.js';
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
+import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { characterKey } from '../../utils/character-key.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
@@ -533,6 +534,19 @@ ${starCSS}
 // Main class
 // ---------------------------------------------------------------------------
 
+/**
+ * What one more of an item costs to buy, on the player's own Buy side (their profit pricing mode,
+ * patient tick included) or their custom price, as the collection optimizer prices a purchase.
+ * Never the value-map estimate an empty book falls back to, which no order stands behind.
+ * @param {string} itemHrid - Item HRID
+ * @returns {number|null} Null when nothing quotes it
+ */
+function buyPrice(itemHrid) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
+    if (!info || info.estimated || !['book', 'custom'].includes(info.source)) return null;
+    return info.price > 0 ? info.price : null;
+}
+
 class CollectionFilters {
     constructor() {
         this.unregisterHandlers = [];
@@ -679,6 +693,21 @@ class CollectionFilters {
             }
         };
         dataManager.on('character_initialized', this.characterInitHandler);
+
+        // The gold-cost sort prices on the player's Buy side: moving the Buy/Sell dropdowns (or a
+        // patient tick) moves the order
+        for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
+            this.unregisterHandlers.push(config.onSettingChange(key, () => this._resortByGoldCost()));
+        }
+    }
+
+    /**
+     * Sort the open Collections panel again when it is sorted by gold cost, after a price input moved.
+     */
+    _resortByGoldCost() {
+        if (this.sortMode !== 'gold-cost') return;
+        const catsEl = this._sortedCatsEl;
+        if (catsEl?.isConnected) this._applySorting(catsEl);
     }
 
     disable() {
@@ -694,6 +723,7 @@ class CollectionFilters {
             this.unregisterHandlers = [];
             this.isInitialized = false;
             this.itemActionCache = null;
+            this._sortedCatsEl = null;
             this._removeCSS();
             if (this.catsObserver) {
                 this.catsObserver.disconnect();
@@ -1347,6 +1377,8 @@ class CollectionFilters {
      * @param {Element} catsEl — the .AchievementsPanel_categories__34hno element
      */
     _applySorting(catsEl) {
+        // The panel last sorted, so a move of a price input can sort it again
+        this._sortedCatsEl = catsEl;
         const tiles = Array.from(catsEl.querySelectorAll('.Collection_collectionContainer__3ZlUO'));
 
         // Always clear order, time badges and margin overrides so they disappear when switching modes
@@ -1370,9 +1402,8 @@ class CollectionFilters {
             if (sortMode === 'items-needed') {
                 score = needed;
             } else if (sortMode === 'gold-cost') {
-                const price = marketAPI.getPrice('/items/' + itemId, 0);
-                const ask = price?.ask ?? 0;
-                score = ask > 0 && needed !== Infinity ? needed * ask : Infinity;
+                const price = buyPrice('/items/' + itemId);
+                score = price !== null && needed !== Infinity ? needed * price : Infinity;
             } else {
                 // time-to-next-tier
                 const itemsPerHour = this._getEffectiveItemsPerHour(itemId);

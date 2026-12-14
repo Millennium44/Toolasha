@@ -70,7 +70,7 @@ function getCandidateRows(costContainer) {
 /**
  * Resolve a buy dialog's cost line(s) to item hrids and per-unit amounts.
  * @param {Element} inputContainer - the *Panel_inputContainer element the Max button sits in
- * @returns {Array<{itemHrid: string, perUnitAmount: number}>}
+ * @returns {Array<{itemHrid: string, perUnitAmount: number}>} Empty when any cost row cannot be resolved
  */
 export function resolveCostLines(inputContainer) {
     const costContainer = inputContainer?.nextElementSibling;
@@ -80,7 +80,8 @@ export function resolveCostLines(inputContainer) {
 
     for (const row of getCandidateRows(costContainer)) {
         const parsed = matchAmount(row.textContent);
-        if (!parsed) continue;
+        // A cost row that cannot be read is not free: with it unknown there is no safe maximum
+        if (!parsed) return [];
 
         // Sprite first: it does not change with the game language
         let itemHrid = getItemHridFromIconHref(getIconHref(row, 'items_sprite'));
@@ -89,7 +90,7 @@ export function resolveCostLines(inputContainer) {
             const itemName = row.textContent.slice(parsed.matchEnd).trim();
             itemHrid = itemName ? getItemHridFromName(itemName) : null;
         }
-        if (!itemHrid) continue;
+        if (!itemHrid) return [];
 
         lines.push({ itemHrid, perUnitAmount: parsed.amount });
     }
