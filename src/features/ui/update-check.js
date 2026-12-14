@@ -73,7 +73,10 @@ class UpdateCheck {
 
         const enabled = config.getSetting('updateCheck', false) === true;
         const run = () => {
-            const work = enabled ? this._check() : this._introduce();
+            // Read again at run time: the opt-in names a third-party host, so switching it off in an open
+            // tab stops the repeat's requests at once rather than at the next refresh
+            const on = config.getSetting('updateCheck', false) === true;
+            const work = on ? this._check() : this._introduce();
             work.catch((error) => {
                 console.error('[UpdateCheck] Check failed:', error);
             });

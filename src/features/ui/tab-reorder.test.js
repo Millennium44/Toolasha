@@ -92,6 +92,26 @@ describe('tab reorder wiring', () => {
     });
 });
 
+describe('a game in Chinese', () => {
+    test('the character panel strip is found without an Inventory label, and no other strip', async () => {
+        document.body.innerHTML = `
+            <div role="tablist"><button role="tab">常规</button></div>
+            <div class="GamePage_characterManagementPanel__x1">
+                <div role="tablist">
+                    <button role="tab">库存</button>
+                    <button role="tab">装备</button>
+                </div>
+            </div>
+        `;
+        onReadyCallback();
+
+        const [other, inventory, equipment] = document.querySelectorAll('[role="tab"]');
+        expect(inventory.getAttribute('draggable')).toBe('true');
+        expect(equipment.getAttribute('draggable')).toBe('true');
+        expect(other.hasAttribute('draggable')).toBe(false);
+    });
+});
+
 describe('a drag that ends without a drop', () => {
     // The closest native-DnD analogue of a mouse released outside the
     // browser window: the operation ends via `dragend`, and `drop` never

@@ -205,7 +205,7 @@ class AlchemyProfit {
         try {
             // Get item HRID from SVG use element
             const use = element.querySelector('svg use');
-            const href = use?.getAttribute('href');
+            const href = use?.getAttribute('href') || use?.getAttribute('xlink:href');
             const itemId = href ? href.split('#')[1] : null;
 
             // An item the sprite sheet has no icon for (a Focus Orb, an Eternal Milk) is drawn as its
@@ -259,7 +259,8 @@ class AlchemyProfit {
                     // Check if this drop element contains our item
                     const dropItemElement = dropElement.querySelector('[class*="Item_itemContainer"] svg use');
                     if (dropItemElement) {
-                        const dropHref = dropItemElement.getAttribute('href');
+                        const dropHref =
+                            dropItemElement.getAttribute('href') || dropItemElement.getAttribute('xlink:href');
                         const dropItemId = dropHref ? dropHref.split('#')[1] : null;
                         const dropItemHrid = dropItemId ? `/items/${dropItemId}` : null;
 
@@ -307,7 +308,10 @@ class AlchemyProfit {
                     '[class*="ActionTypeConsumableSlots_consumableSlots"] [class*="Item_itemContainer"]'
                 )
             )
-                .map((el) => el.querySelector('svg use')?.getAttribute('href') || 'empty')
+                .map((el) => {
+                    const use = el.querySelector('svg use');
+                    return use?.getAttribute('href') || use?.getAttribute('xlink:href') || 'empty';
+                })
                 .join('|');
 
             // Get catalyst (from the catalyst input container)
@@ -323,7 +327,9 @@ class AlchemyProfit {
             )
                 .map((el) => {
                     // An icon-less item has no href: tell two of them apart by name, an empty slot by neither
-                    const href = el.querySelector('svg use')?.getAttribute('href') || itemNameOf(el) || 'empty';
+                    const use = el.querySelector('svg use');
+                    const href =
+                        use?.getAttribute('href') || use?.getAttribute('xlink:href') || itemNameOf(el) || 'empty';
                     const enh = el.querySelector('[class*="Item_enhancementLevel"]')?.textContent || '0';
                     return `${href}${enh}`;
                 })

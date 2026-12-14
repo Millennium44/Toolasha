@@ -383,6 +383,13 @@ describe('a rate is only a rate while its inputs last', () => {
 });
 
 describe('one bagful, shared between the goals', () => {
+    /**
+     * A context whose bag holds the one crossbow the alchemy rate below decomposes, as the live one does
+     * @param {Object} [overrides] - Fields to replace
+     * @returns {Object} A planning context
+     */
+    const bagContext = (overrides = {}) =>
+        context({ owned: (hrid) => (hrid === '/items/sundering_crossbow' ? 1 : 0), ...overrides });
     /** The bug in one object: one crossbow, decomposed, at a fantasy hourly rate */
     const crossbow = () => ({
         label: 'Decompose Sundering Crossbow ★',
@@ -413,7 +420,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'gold', amount: 800_000_000 },
                 { id: 'b', type: 'gold', amount: 800_000_000 },
             ],
-            context({ gold: 0, goldRates: () => [milking, crossbow()] })
+            bagContext({ gold: 0, goldRates: () => [milking, crossbow()] })
         );
 
         expect(earning(plans[0]).details.legs[0].rate.label).toContain('Sundering Crossbow');
@@ -429,7 +436,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'skill', skillHrid: '/skills/cheesesmithing', targetLevel: 108 },
                 { id: 'b', type: 'gold', amount: 800_000_000 },
             ],
-            context({
+            bagContext({
                 gold: 0,
                 skill: () => ({ level: 100, experience: 100_000 }),
                 xpRates: () => [
@@ -459,7 +466,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'gold', amount: 300_000_000 },
                 { id: 'b', type: 'gold', amount: 800_000_000 },
             ],
-            context({ gold: 0, goldRates: () => [milking, crossbow()] })
+            bagContext({ gold: 0, goldRates: () => [milking, crossbow()] })
         );
 
         const legs = earning(plans[1]).details.legs;
@@ -475,7 +482,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 0 },
                 { id: 'b', type: 'equipment', itemHrid: '/items/boots', enhancementLevel: 0 },
             ],
-            context({ gold: 50_000_000, acquire, goldRates: () => [milking] })
+            bagContext({ gold: 50_000_000, acquire, goldRates: () => [milking] })
         );
 
         // 50M covers the first cape outright
@@ -492,7 +499,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'gold', amount: 500_000_000 },
                 { id: 'b', type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 0 },
             ],
-            context({
+            bagContext({
                 gold: 50_000_000,
                 acquire: () => ({ strategy: 'buy', totalCost: 40_000_000, buyPrice: 40_000_000, requires: [] }),
                 goldRates: () => [milking],
@@ -509,7 +516,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'gold', amount: 100_000_000 },
                 { id: 'b', type: 'gold', amount: 100_000_000 },
             ],
-            context({ gold: 0, goldRates: () => [milking] })
+            bagContext({ gold: 0, goldRates: () => [milking] })
         );
 
         expect(earning(plans[0]).timeHours).toBeCloseTo(10, 6);
@@ -523,7 +530,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'gold', amount: 1000 },
                 { id: 'b', type: 'gold', amount: 800_000_000 },
             ],
-            context({ gold: 1_000_000, goldRates: () => [milking, crossbow()] })
+            bagContext({ gold: 1_000_000, goldRates: () => [milking, crossbow()] })
         );
 
         expect(plans[0].satisfied).toBe(true);
@@ -534,7 +541,7 @@ describe('one bagful, shared between the goals', () => {
     test('planning one goal on its own is unchanged — the ledger is a property of the list', () => {
         const alone = planGoal(
             { type: 'gold', amount: 800_000_000 },
-            context({ gold: 0, goldRates: () => [crossbow()] })
+            bagContext({ gold: 0, goldRates: () => [crossbow()] })
         );
         expect(step(alone, 'earn').details.legs[0].gold).toBe(800_000_000);
     });
@@ -550,7 +557,7 @@ describe('one bagful, shared between the goals', () => {
                 { id: 'a', type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 0 },
                 { id: 'b', type: 'equipment', itemHrid: '/items/boots', enhancementLevel: 0 },
             ],
-            context({
+            bagContext({
                 gold: 0,
                 acquire: () => ({ strategy: 'buy', totalCost: 1_000_000_000, buyPrice: 1_000_000_000, requires: [] }),
                 goldRates: () => {
@@ -561,6 +568,277 @@ describe('one bagful, shared between the goals', () => {
         );
 
         expect(calls).toBe(2);
+    });
+
+    test('one goal does not decompose a crossbow and then coinify the same crossbow', () => {
+        const coinify = {
+            ...crossbow(),
+            label: 'Coinify Sundering Crossbow ★',
+            actionHrid: '/actions/alchemy/coinify',
+            goldPerHour: 50_000_000_000,
+            sustainable: { ...crossbow().sustainable, gold: 100_000_000, goldPerUnit: 100_000_000, verb: 'Coinify' },
+        };
+        const plan = planGoal(
+            { type: 'gold', amount: 1_000_000_000 },
+            bagContext({ gold: 0, goldRates: () => [milking, coinify, crossbow()] })
+        );
+
+        const legs = step(plan, 'earn').details.legs;
+        expect(legs.map((leg) => leg.rate.label)).toEqual(['Decompose Sundering Crossbow ★', 'Milk a Cow']);
+        expect(legs[1].gold).toBe(200_000_000);
+    });
+
+    describe('a held copy is either kept or sold, never both', () => {
+        const LOG = '/items/log';
+        /** Transmuting held logs: 1,000 coins a log, 500 logs in the bag */
+        const transmuteLogs = () => ({
+            label: 'Transmute Log',
+            kind: 'alchemy',
+            actionHrid: '/actions/alchemy/transmute',
+            itemHrid: LOG,
+            goldPerHour: 50_000_000,
+            sustainable: {
+                gold: 500_000,
+                goldPerUnit: 1000,
+                units: 500,
+                unitLabel: 'Log',
+                verb: 'Transmute',
+                source: 'inventory',
+            },
+        });
+        const logRoom = {
+            coins: 2_000_000,
+            totalValue: 3_000_000,
+            materials: [{ itemHrid: LOG, count: 400, marketPrice: 2500, totalValue: 1_000_000 }],
+        };
+        const fund = (plan) => plan.steps.find((entry) => entry.id === 'fund' || entry.id === 'earn');
+        const eatenLogs = (plan) =>
+            (fund(plan)?.details.legs || [])
+                .filter((leg) => leg.rate.itemHrid === LOG)
+                .reduce((sum, leg) => sum + leg.gold / 1000, 0);
+
+        test('a house goal does not transmute the logs it counts as held', () => {
+            const plan = planGoal(
+                { id: 'h', type: 'house', roomHrid: '/house_rooms/workshop', targetLevel: 2 },
+                context({
+                    gold: 0,
+                    houseLevel: () => 1,
+                    owned: (hrid) => (hrid === LOG ? 500 : 0),
+                    houseCost: () => logRoom,
+                    goldRates: () => [milking, transmuteLogs()],
+                })
+            );
+
+            expect(step(plan, 'materials').done).toBe(true);
+            // 400 of the 500 are the upgrade's: only 100 may be sold
+            expect(eatenLogs(plan)).toBeCloseTo(100, 6);
+        });
+
+        test('a goal below does not sell what the goal above holds', () => {
+            const plans = planGoals(
+                [
+                    { id: 'h', type: 'house', roomHrid: '/house_rooms/workshop', targetLevel: 2 },
+                    { id: 'g', type: 'gold', amount: 10_000_000 },
+                ],
+                context({
+                    gold: 3_000_000,
+                    houseLevel: () => 1,
+                    owned: (hrid) => (hrid === LOG ? 500 : 0),
+                    houseCost: () => logRoom,
+                    goldRates: () => [milking, transmuteLogs()],
+                })
+            );
+
+            expect(step(plans[0], 'materials').done).toBe(true);
+            expect(eatenLogs(plans[1])).toBeCloseTo(100, 6);
+        });
+
+        test('logs a goal above sells are not held for the goal below', () => {
+            const plans = planGoals(
+                [
+                    { id: 'g', type: 'gold', amount: 300_000 },
+                    { id: 'h', type: 'house', roomHrid: '/house_rooms/workshop', targetLevel: 2 },
+                ],
+                context({
+                    gold: 0,
+                    houseLevel: () => 1,
+                    owned: (hrid) => (hrid === LOG ? 500 : 0),
+                    houseCost: () => logRoom,
+                    goldRates: () => [milking, transmuteLogs()],
+                })
+            );
+
+            expect(eatenLogs(plans[0])).toBeCloseTo(300, 6);
+            // 200 left, 400 needed
+            expect(step(plans[1], 'materials').details.materials[0].missing).toBeCloseTo(200, 6);
+        });
+
+        test('a goal below does not decompose the +0 copy the equipment goal above enhances', () => {
+            const CAPE = '/items/cape';
+            const plans = planGoals(
+                [
+                    { id: 'e', type: 'equipment', itemHrid: CAPE, enhancementLevel: 5 },
+                    { id: 'g', type: 'gold', amount: 10_000_000 },
+                ],
+                context({
+                    gold: 10_000_000,
+                    ownedEnhancementLevel: () => 0,
+                    owned: (hrid) => (hrid === CAPE ? 1 : 0),
+                    enhance: () => ({
+                        attempts: 10,
+                        totalCost: 1_000_000,
+                        totalTimeSeconds: 600,
+                        baseCost: 0,
+                        materialBill: [{ itemHrid: '/items/x', count: 10, unitPrice: 100_000 }],
+                    }),
+                    goldRates: () => [
+                        milking,
+                        {
+                            label: 'Decompose Cape',
+                            kind: 'alchemy',
+                            itemHrid: CAPE,
+                            goldPerHour: 900_000_000,
+                            sustainable: { gold: 4_000_000, goldPerUnit: 4_000_000, units: 1, source: 'inventory' },
+                        },
+                    ],
+                })
+            );
+
+            expect(step(plans[1], 'earn').details.legs.map((leg) => leg.rate.label)).toEqual(['Milk a Cow']);
+        });
+
+        describe('a worn +0 copy is the base before a bag copy', () => {
+            const CAPE = '/items/cape';
+            /**
+             * Equipment goals on the cape, then a gold goal that could decompose capes from the bag
+             * @param {Array<number>} targets - Enhancement targets of the cape goals, in order
+             * @param {{worn: number, bag: number}} copies - +0 capes worn and in the bag
+             * @returns {Array<string>} The gold goal's earning legs, as `label xUnits`
+             */
+            const goldLegs = (targets, { worn, bag }) => {
+                const plans = planGoals(
+                    [
+                        ...targets.map((level, index) => ({
+                            id: `e${index}`,
+                            type: 'equipment',
+                            itemHrid: CAPE,
+                            enhancementLevel: level,
+                        })),
+                        { id: 'g', type: 'gold', amount: 100_000_000 },
+                    ],
+                    context({
+                        // Enough for the cape goals' runs, not for the gold goal
+                        gold: 3_000_000,
+                        ownedEnhancementLevel: () => 0,
+                        wornCount: (hrid, level) => (hrid === CAPE && level === 0 ? worn : 0),
+                        owned: (hrid) => (hrid === CAPE ? bag : 0),
+                        enhance: () => ({
+                            attempts: 10,
+                            totalCost: 1_000_000,
+                            totalTimeSeconds: 600,
+                            baseCost: 0,
+                            materialBill: [{ itemHrid: '/items/x', count: 10, unitPrice: 100_000 }],
+                        }),
+                        goldRates: () => [
+                            milking,
+                            {
+                                label: 'Decompose Cape',
+                                kind: 'alchemy',
+                                itemHrid: CAPE,
+                                goldPerHour: 900_000_000,
+                                sustainable: {
+                                    gold: bag * 4_000_000,
+                                    goldPerUnit: 4_000_000,
+                                    units: bag,
+                                    source: 'inventory',
+                                },
+                            },
+                        ],
+                    })
+                );
+                const earn = plans[plans.length - 1].steps.find((entry) => entry.id === 'earn');
+                return earn.details.legs.map((leg) => `${leg.rate.label} x${Math.round(leg.units ?? 0)}`);
+            };
+
+            test('the goal enhances the worn cape, so the bag spare stays free to the goal below', () => {
+                expect(goldLegs([5], { worn: 1, bag: 1 })[0]).toBe('Decompose Cape x1');
+            });
+
+            test('with no worn cape the bag copy is still the base, and kept', () => {
+                expect(goldLegs([5], { worn: 0, bag: 1 })).toEqual(['Milk a Cow x0']);
+            });
+
+            test('a goal already met by the worn cape keeps nothing from the bag', () => {
+                expect(goldLegs([0], { worn: 1, bag: 1 })[0]).toBe('Decompose Cape x1');
+            });
+
+            test('two goals on the cape do not both count the one worn copy', () => {
+                // The first takes the worn cape, the second a bag copy: one of the two bag capes is left
+                expect(goldLegs([5, 7], { worn: 1, bag: 2 })[0]).toBe('Decompose Cape x1');
+                expect(goldLegs([5, 7], { worn: 1, bag: 1 })).toEqual(['Milk a Cow x0']);
+            });
+        });
+
+        test('two methods on one stack share it, though the market cut each below the stack', () => {
+            // 500 logs; the book lets decompose realize 50 of them and transmute 30
+            const decompose = {
+                ...transmuteLogs(),
+                label: 'Decompose Log',
+                actionHrid: '/actions/alchemy/decompose',
+                goldPerHour: 60_000_000,
+                sustainable: { ...transmuteLogs().sustainable, gold: 50_000, units: 50, verb: 'Decompose' },
+            };
+            const transmute = {
+                ...transmuteLogs(),
+                sustainable: { ...transmuteLogs().sustainable, gold: 30_000, units: 30 },
+            };
+            const plan = planGoal(
+                { id: 'g', type: 'gold', amount: 10_000_000 },
+                context({
+                    gold: 0,
+                    owned: (hrid) => (hrid === LOG ? 500 : 0),
+                    goldRates: () => [milking, decompose, transmute],
+                })
+            );
+
+            expect(step(plan, 'earn').details.legs.map((leg) => [leg.rate.label, leg.gold])).toEqual([
+                ['Decompose Log', 50_000],
+                ['Transmute Log', 30_000],
+                ['Milk a Cow', 9_920_000],
+            ]);
+        });
+
+        test('an equipment goal does not decompose the +0 copy it is about to enhance', () => {
+            const CAPE = '/items/cape';
+            const plan = planGoal(
+                { id: 'e', type: 'equipment', itemHrid: CAPE, enhancementLevel: 5 },
+                context({
+                    gold: 0,
+                    ownedEnhancementLevel: () => 0,
+                    owned: (hrid) => (hrid === CAPE ? 1 : 0),
+                    enhance: () => ({
+                        attempts: 10,
+                        totalCost: 5_000_000,
+                        totalTimeSeconds: 600,
+                        baseCost: 0,
+                        materialBill: [{ itemHrid: '/items/x', count: 10, unitPrice: 500_000 }],
+                    }),
+                    goldRates: () => [
+                        milking,
+                        {
+                            label: 'Decompose Cape',
+                            kind: 'alchemy',
+                            itemHrid: CAPE,
+                            goldPerHour: 900_000_000,
+                            sustainable: { gold: 4_000_000, goldPerUnit: 4_000_000, units: 1, source: 'inventory' },
+                        },
+                    ],
+                })
+            );
+
+            const legs = step(plan, 'fund').details.legs;
+            expect(legs.map((leg) => leg.rate.label)).toEqual(['Milk a Cow']);
+        });
     });
 });
 

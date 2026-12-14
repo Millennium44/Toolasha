@@ -249,7 +249,7 @@ class TaskInventoryHighlighter {
             return null;
         }
 
-        const href = useElement.getAttribute('href');
+        const href = useElement.getAttribute('href') || useElement.getAttribute('xlink:href');
         if (!href) {
             return null;
         }

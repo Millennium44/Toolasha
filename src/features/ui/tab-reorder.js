@@ -27,7 +27,9 @@ function getStorageKey() {
 }
 
 /**
- * Find the character panel tab list by looking for the one containing "Inventory".
+ * Find the character panel tab list by looking for the one containing "Inventory". A game in another
+ * language has no tab with that label: then the strip holding Toolasha's own Optimizer tab, else the first
+ * strip in the character panel (as utils/character-panel.js finds it).
  * @returns {HTMLElement|null}
  */
 function findCharacterTabList() {
@@ -37,7 +39,12 @@ function findCharacterTabList() {
             if (tab.textContent.trim() === 'Inventory') return tl;
         }
     }
-    return null;
+    const own = document.querySelector('.toolasha-skilling-opt-tab')?.closest('[role="tablist"]');
+    if (own) return own;
+    return (
+        document.querySelector('[class*="GamePage_characterManagementPanel"]')?.querySelector('[role="tablist"]') ??
+        null
+    );
 }
 
 class TabReorder {
