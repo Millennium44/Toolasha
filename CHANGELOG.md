@@ -17,6 +17,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The empty-queue alert fires again after a queue refilled while offline or with the setting off, and the idle-alt alert retries when it could not be shown.
 - Savings-goal and consumable alerts wait while disconnected, and Philosopher's Stone and idle notices have their own names in the digest.
 
+### Signup removals link both names
+
+In chat, "miku removed Hasik's signup for Foraging." now makes both names clickable to open their profiles, in the main chat and the pop-out window.
+
 ### Pricing and planning follow your choices
 
 - The goal planner's Within budget route spends only what the goals above leave; Iron Cow rates are never capped by market volume; calibration prices results on your own Buy/Sell sides.
