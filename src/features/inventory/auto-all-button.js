@@ -8,11 +8,20 @@ import dataManager from '../../core/data-manager.js';
 import tooltipObserver from '../../core/tooltip-observer.js';
 import { isScrollRunActive } from './scroll-planner/scroll-planner-state.js';
 
+/**
+ * When to try a menu after it opens, in ms. A tab busy catching up (back from the background) can draw
+ * the menu's name and All button late, and a single try at 50 ms then left the count at 1.
+ */
+const ATTEMPT_AT_MS = [50, 150, 400];
+const DONE = 'done';
+const RETRY = 'retry';
+
 class AutoAllButton {
     constructor() {
         this.processedContainers = new WeakSet();
         this.itemNameToHridCache = null;
         this.pendingTimers = new Map();
+        this.contentObservers = new Map(); // menu -> observer while it waits to be drawn
     }
 
     /**
@@ -38,29 +47,86 @@ class AutoAllButton {
      * @param {Element} container - Container element
      */
     handleContainer(container) {
-        // Skip if already processed
+        // One fill per menu: an opening already being handled (or handled) is left alone
         if (this.processedContainers.has(container)) {
             return;
         }
-
-        // Mark as processed immediately
         this.processedContainers.add(container);
+        this.scheduleAttempt(container, 0);
+    }
 
-        // Small delay to let content fully render
+    /**
+     * Try the menu at {@link ATTEMPT_AT_MS}[step]. A menu whose name or All button has not been drawn yet
+     * (a busy tab draws late) is tried again at the next time, and at once when its content changes,
+     * until the last try has run.
+     * @param {Element} container - Container element
+     * @param {number} step - Index into ATTEMPT_AT_MS
+     */
+    scheduleAttempt(container, step) {
+        const wait = ATTEMPT_AT_MS[step] - (step > 0 ? ATTEMPT_AT_MS[step - 1] : 0);
         const timer = setTimeout(() => {
             this.pendingTimers.delete(container);
-            // The removal observer can report closure after this timer runs.
-            if (!container.isConnected) {
-                this.processedContainers.delete(container);
-                return;
-            }
-            try {
-                this.processContainer(container);
-            } catch (error) {
-                console.error('[AutoAllButton] Error processing container:', error);
-            }
-        }, 50);
+            this.attempt(container, step);
+        }, wait);
         this.pendingTimers.set(container, timer);
+    }
+
+    /**
+     * One try at the menu
+     * @param {Element} container - Container element
+     * @param {number} step - Which scheduled try this is
+     */
+    attempt(container, step) {
+        // The removal observer can report closure after this timer runs.
+        if (!container.isConnected) {
+            this.releaseContainer(container);
+            return;
+        }
+        let result = DONE;
+        try {
+            result = this.processContainer(container);
+        } catch (error) {
+            console.error('[AutoAllButton] Error processing container:', error);
+        }
+        if (result !== RETRY) {
+            this.stopWatching(container);
+            return;
+        }
+        if (step + 1 >= ATTEMPT_AT_MS.length) {
+            // Out of tries: the menu stays handled, so it is not filled behind the player's back later
+            this.stopWatching(container);
+            return;
+        }
+        this.scheduleAttempt(container, step + 1);
+        this.watchContent(container, step + 1);
+    }
+
+    /**
+     * Try again as soon as the menu's content changes, rather than waiting for the next scheduled try
+     * @param {Element} container - Container element
+     * @param {number} nextStep - The scheduled try this one stands in for
+     */
+    watchContent(container, nextStep) {
+        if (this.contentObservers.has(container) || typeof MutationObserver !== 'function') return;
+        const observer = new MutationObserver(() => {
+            const pending = this.pendingTimers.get(container);
+            if (pending === undefined) return;
+            clearTimeout(pending);
+            this.pendingTimers.delete(container);
+            this.stopWatching(container);
+            this.attempt(container, nextStep);
+        });
+        observer.observe(container, { childList: true, subtree: true, characterData: true });
+        this.contentObservers.set(container, observer);
+    }
+
+    /**
+     * Drop the content observer of one menu
+     * @param {Element} container - Container element
+     */
+    stopWatching(container) {
+        this.contentObservers.get(container)?.disconnect();
+        this.contentObservers.delete(container);
     }
 
     /**
@@ -70,6 +136,7 @@ class AutoAllButton {
     releaseContainer(container) {
         clearTimeout(this.pendingTimers.get(container));
         this.pendingTimers.delete(container);
+        this.stopWatching(container);
         this.processedContainers.delete(container);
     }
 
@@ -96,19 +163,19 @@ class AutoAllButton {
         }
 
         if (!itemName) {
-            return;
+            return RETRY;
         }
 
         // Get game data
         const gameData = dataManager.getInitClientData();
         if (!gameData || !gameData.itemDetailMap) {
-            return;
+            return RETRY;
         }
 
         // Find item HRID from name
         const itemHrid = this.findItemHrid(itemName, gameData);
         if (!itemHrid) {
-            return;
+            return DONE;
         }
 
         // Check if item is openable or an ability book - exit early if neither
@@ -116,27 +183,28 @@ class AutoAllButton {
         const isOpenable = itemDetails?.isOpenable;
         const isAbilityBook = itemDetails?.categoryHrid === '/item_categories/ability_book';
         if (!itemDetails || (!isOpenable && !isAbilityBook)) {
-            return;
+            return DONE;
         }
 
         // A guided Scroll Planner run owns the quantity field of Scroll of... menus: clicking All
         // here would overwrite the quantity it filled in
         if (isScrollRunActive() && itemDetails.categoryHrid === '/item_categories/scroll') {
-            return;
+            return DONE;
         }
 
         // Skip seals if the exclude setting is on
         if (config.getSetting('autoAllButton_excludeSeals') && itemHrid.startsWith('/items/seal_of_')) {
-            return;
+            return DONE;
         }
 
-        // Item IS openable - find and click the "All" button
-        this.clickAllButton(container);
+        // Item IS openable - find and click the "All" button, or try again once it is drawn
+        return this.clickAllButton(container) ? DONE : RETRY;
     }
 
     /**
      * Find and click the "All" button in the container
      * @param {Element} container - Container element
+     * @returns {boolean} Whether an All button was clicked
      */
     clickAllButton(container) {
         const buttons = container.querySelectorAll('button');
@@ -144,9 +212,10 @@ class AutoAllButton {
         for (const button of buttons) {
             if (button.textContent.trim() === 'All' && !button.disabled) {
                 button.click();
-                break;
+                return true;
             }
         }
+        return false;
     }
 
     /**
@@ -179,6 +248,8 @@ class AutoAllButton {
             clearTimeout(timer);
         }
         this.pendingTimers.clear();
+        for (const observer of this.contentObservers.values()) observer.disconnect();
+        this.contentObservers.clear();
         this.processedContainers = new WeakSet();
         this.itemNameToHridCache = null;
     }

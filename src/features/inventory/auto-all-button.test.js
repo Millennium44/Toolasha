@@ -188,3 +188,81 @@ describe('a guided Scroll Planner run', () => {
         expect(scrollClick).toHaveBeenCalledOnce();
     });
 });
+
+describe('a menu drawn late (a busy tab)', () => {
+    /** A menu whose name is there but whose All button is drawn later */
+    function lateContainer() {
+        const container = document.createElement('div');
+        const name = document.createElement('span');
+        name.className = 'Item_name';
+        name.textContent = 'Chest';
+        container.append(name);
+        document.body.appendChild(container);
+        const all = document.createElement('button');
+        all.textContent = 'All';
+        const click = vi.spyOn(all, 'click');
+        return { container, all, click };
+    }
+
+    test('tries again at 150 ms when the All button was not there at 50 ms', () => {
+        const { container, all, click } = lateContainer();
+        // No content observer here, so only the scheduled retry can find the button
+        vi.stubGlobal('MutationObserver', undefined);
+        try {
+            state.callback(container, 'opened');
+            vi.advanceTimersByTime(50);
+            expect(click).not.toHaveBeenCalled();
+
+            container.append(all);
+            vi.advanceTimersByTime(100);
+            expect(click).toHaveBeenCalledOnce();
+
+            vi.advanceTimersByTime(1000);
+            expect(click).toHaveBeenCalledOnce();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    test('fills as soon as the All button is drawn, once, without waiting for the next try', async () => {
+        const { container, all, click } = lateContainer();
+        state.callback(container, 'opened');
+        vi.advanceTimersByTime(50);
+
+        container.append(all);
+        // Mutation records are delivered as a microtask
+        await Promise.resolve();
+        expect(click).toHaveBeenCalledOnce();
+
+        vi.advanceTimersByTime(1000);
+        expect(click).toHaveBeenCalledOnce();
+    });
+
+    test('gives up after the 400 ms try and does not fill later', () => {
+        const { container, all, click } = lateContainer();
+        vi.stubGlobal('MutationObserver', undefined);
+        try {
+            state.callback(container, 'opened');
+            vi.advanceTimersByTime(400);
+            container.append(all);
+            vi.advanceTimersByTime(5000);
+            // A second opened event for the same still-open menu is the same opening
+            state.callback(container, 'opened');
+            vi.advanceTimersByTime(5000);
+            expect(click).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    test('stops retrying when the menu closes', () => {
+        const { container, all, click } = lateContainer();
+        state.callback(container, 'opened');
+        vi.advanceTimersByTime(50);
+        state.callback(container, 'closed');
+        container.append(all);
+        vi.advanceTimersByTime(1000);
+        expect(click).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+});
