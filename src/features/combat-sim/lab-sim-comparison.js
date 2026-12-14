@@ -720,12 +720,14 @@ export class LabComparisonStore {
             },
         });
         try {
-            const landed = await storage.set(runsKey, whole, 'settings', false, {
+            await storage.set(runsKey, whole, 'settings', false, {
                 fold: save.fold,
                 onLanded: save.onLanded,
             });
-            if (landed === false) return;
-            // The baseline names a run in the list, so it is written after it, and only when this tab moved it
+            // The baseline names a run in the list, so it is written after it, and only when this tab moved it.
+            // Written even when the runs write failed: storage keeps that one queued and lands it at the next
+            // flush (a hidden tab, a closing page), and a pin left out of the queue was lost with the page. One
+            // landing ahead of its run is mild: a load drops a baseline that names no run it read
             const owedPins = this._unsavedPins.for(runsKey);
             if (!owedPins.has('baseline')) return;
             const pin = owedPins.take();
