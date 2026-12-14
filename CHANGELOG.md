@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shrine planner walks you through buying and converting
+
+A Next step button walks the shrine plan one press at a time: it opens the market on each missing material, then picks the item, fills the count and presses Exchange in the guild credit window, using what you already hold first. A ⧉ button opens the planner in its own movable, resizable panel.
+
 ### Constellation Temple ready for live
 
 The collection's D5 filter stays hidden until the game has the Constellation Temple, and the Temple's entry and chest keys show the D5 label on item icons like the other dungeon keys.
