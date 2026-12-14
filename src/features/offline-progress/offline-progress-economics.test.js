@@ -94,6 +94,7 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
 
 import offlineProgressEconomics, {
     buildBlock,
+    buildHeadingTooltip,
     readExperience,
     sumOfflineExperience,
 } from './offline-progress-economics.js';
@@ -910,5 +911,19 @@ describe('buildBlock - Experience row', () => {
         const block = buildBlock(economics);
 
         expect(block.textContent).not.toContain('Experience');
+    });
+});
+
+describe('heading tooltip for a partial figure', () => {
+    test('a chest valued as a minimum is named without claiming an item could not be valued', () => {
+        const tip = buildHeadingTooltip({
+            isPartial: true,
+            unvaluedItems: [],
+            partialItems: [{ itemHrid: '/items/chest', enhancementLevel: 0, offlineCount: 3, missingCount: 2 }],
+        });
+
+        expect(tip).toContain('Valued as a minimum');
+        expect(tip).toContain('chest');
+        expect(tip).not.toContain('could not be valued');
     });
 });

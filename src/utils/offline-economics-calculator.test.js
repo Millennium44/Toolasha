@@ -230,6 +230,44 @@ describe('calculateOfflineEconomics', () => {
         expect(result.unvaluedItems).toHaveLength(1);
     });
 
+    test('a chest valued with some contents unpriced is flagged partial and named, not shown as a whole value', () => {
+        mockResolveSellSideValue.mockImplementation((hrid) =>
+            hrid === '/items/chest'
+                ? { value: 400, source: 'expectedValue', needsTax: false, missingCount: 2 }
+                : { value: 10, source: 'market', needsTax: false }
+        );
+
+        const result = calculateOfflineEconomics({
+            offlineItems: [
+                { itemHrid: '/items/chest', enhancementLevel: 0, offlineCount: 3 },
+                { itemHrid: '/items/cheese', enhancementLevel: 0, offlineCount: 5 },
+            ],
+            currentTimestamp: NOW,
+            lastOfflineTime: EIGHT_HOURS_AGO,
+        });
+
+        expect(result.revenue).toBe(3 * 400 + 5 * 10);
+        expect(result.isPartial).toBe(true);
+        expect(result.unvaluedItems).toEqual([]);
+        expect(result.partialItems).toEqual([
+            { itemHrid: '/items/chest', enhancementLevel: 0, offlineCount: 3, missingCount: 2 },
+        ]);
+    });
+
+    test('a Task Token priced from a partly unpriced shop line is flagged partial', () => {
+        mockCalculateTaskTokenValue.mockReturnValue({ tokenValue: 25000, isPartial: true, error: null });
+
+        const result = calculateOfflineEconomics({
+            offlineItems: [{ itemHrid: '/items/task_token', enhancementLevel: 0, offlineCount: 2 }],
+            currentTimestamp: NOW,
+            lastOfflineTime: EIGHT_HOURS_AGO,
+        });
+
+        expect(result.revenue).toBe(50000);
+        expect(result.isPartial).toBe(true);
+        expect(result.partialItems).toHaveLength(1);
+    });
+
     test('an offlineCount of exactly 0 is skipped rather than misclassified', () => {
         const result = calculateOfflineEconomics({
             offlineItems: [{ itemHrid: '/items/log', enhancementLevel: 0, offlineCount: 0 }],

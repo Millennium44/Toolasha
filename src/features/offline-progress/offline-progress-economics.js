@@ -490,9 +490,15 @@ export function buildHeadingTooltip(economics) {
     let tooltip = `Pricing mode: ${config.getPricingModeDisplayLabel(mode)}`;
 
     if (economics.isPartial) {
-        const names = economics.unvaluedItems.map((item) => getItemDisplayName(item.itemHrid));
-        const count = economics.unvaluedItems.length;
-        tooltip += ` | Partial - ${count} item${count === 1 ? '' : 's'} could not be valued: ${names.join(', ')}`;
+        const names = (economics.unvaluedItems || []).map((item) => getItemDisplayName(item.itemHrid));
+        const count = (economics.unvaluedItems || []).length;
+        if (count > 0) {
+            tooltip += ` | Partial - ${count} item${count === 1 ? '' : 's'} could not be valued: ${names.join(', ')}`;
+        }
+        const floored = (economics.partialItems || []).map((item) => getItemDisplayName(item.itemHrid));
+        if (floored.length > 0) {
+            tooltip += ` | Valued as a minimum (some contents have no price): ${floored.join(', ')}`;
+        }
     }
 
     return tooltip;

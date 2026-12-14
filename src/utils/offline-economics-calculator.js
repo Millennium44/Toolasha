@@ -37,7 +37,8 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
     if (itemHrid === TASK_TOKEN_HRID) {
         const tokenData = calculateTaskTokenValue();
         if (tokenData?.error || !(tokenData?.tokenValue > 0)) return null;
-        return { value: tokenData.tokenValue, source: 'taskToken' };
+        // A shop line whose own contents are partly unpriced makes the token a floor, not a quote
+        return { value: tokenData.tokenValue, source: 'taskToken', partialCount: tokenData.isPartial ? 1 : 0 };
     }
 
     if (side === 'sell') {
@@ -47,7 +48,7 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
             resolved.needsTax && itemDetails?.isTradable === true
                 ? calculatePriceAfterTax(resolved.value, MARKET_TAX)
                 : resolved.value;
-        return { value, source: resolved.source };
+        return { value, source: resolved.source, partialCount: Number(resolved.missingCount) || 0 };
     }
 
     const resolved = expectedValueCalculator()?.resolveBuySideValue(itemHrid, enhancementLevel);
@@ -64,7 +65,7 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
  * @param {number|null} [params.offlineHourCap] - The character's server-resolved offline-progress
  *   hour cap (characterInfo.offlineHourCap), or null/undefined when not known
  * @returns {Object} { revenue, cost, profit, revenuePerDay, costPerDay, profitPerDay,
- *   durationSeconds, earnedSeconds, isPartial, unvaluedItems, lines, awayHours, offlineHourCap, overrunHours,
+ *   durationSeconds, earnedSeconds, isPartial, unvaluedItems, partialItems, lines, awayHours, offlineHourCap, overrunHours,
  *   overrunValue }
  */
 export function calculateOfflineEconomics({ offlineItems, currentTimestamp, lastOfflineTime, offlineHourCap }) {
@@ -72,6 +73,8 @@ export function calculateOfflineEconomics({ offlineItems, currentTimestamp, last
     let cost = 0;
     let isPartial = false;
     const unvaluedItems = [];
+    // Valued, but as a floor: a container or token whose own contents were partly unpriced
+    const partialItems = [];
     const lines = [];
 
     for (const item of offlineItems || []) {
@@ -88,6 +91,11 @@ export function calculateOfflineEconomics({ offlineItems, currentTimestamp, last
             isPartial = true;
             unvaluedItems.push({ itemHrid, enhancementLevel, offlineCount });
             continue;
+        }
+
+        if (resolved.partialCount > 0) {
+            isPartial = true;
+            partialItems.push({ itemHrid, enhancementLevel, offlineCount, missingCount: resolved.partialCount });
         }
 
         const totalValue = resolved.value * quantity;
@@ -142,6 +150,7 @@ export function calculateOfflineEconomics({ offlineItems, currentTimestamp, last
         earnedSeconds,
         isPartial,
         unvaluedItems,
+        partialItems,
         lines,
         awayHours,
         offlineHourCap: hasKnownCap ? offlineHourCap : null,
