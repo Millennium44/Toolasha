@@ -1405,7 +1405,8 @@ export async function runSwitchSims(params) {
         measure = computeMetrics,
     } = params;
     const hours = Math.max(MIN_SWITCH_HOURS, Number(params.hours) || 0);
-    const seed = randomSeed();
+    // A seed the caller keeps (one per player) makes two Match modes or two presses differ by the kit, not by luck
+    const seed = Number.isFinite(params.seed) ? params.seed : randomSeed();
     const priceCache = new Map();
     seedSimPriceCache(priceCache, gameData, {
         zoneHrid,
@@ -1568,7 +1569,8 @@ export async function runZoneSweep(params) {
         measure = computeMetrics,
     } = params;
     const hours = Math.max(MIN_SWITCH_HOURS, Number(params.hours) || 0);
-    const seed = randomSeed();
+    // A seed the caller keeps (one per player) makes two Match modes or two presses differ by the kit, not by luck
+    const seed = Number.isFinite(params.seed) ? params.seed : randomSeed();
     const consumables = [
         ...playerDTOs.flatMap((dto) => [...(dto?.food || []), ...(dto?.drinks || [])]),
         ...kits.flatMap((kit) => [...(kit.dto?.food || []), ...(kit.dto?.drinks || [])]),

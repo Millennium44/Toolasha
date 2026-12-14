@@ -180,11 +180,54 @@ describe('Switch weapon panel', () => {
         press('[data-switch-run="compare"]');
         await flush();
         expect(mount.querySelector('[data-switch-compare]')).not.toBeNull();
+        // A result shown takes two thirds of the window, uncapped: the panel is the table's one scroller
+        expect(el.style.flexGrow).toBe('2');
+        expect(el.style.maxHeight).toBe('none');
+        expect(el.style.overflowY).toBe('auto');
         press('[data-switch-results-toggle]');
         expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+        expect(el.style.maxHeight).toBe('45vh');
         expect(mount.querySelector('[data-switch-results-toggle]').textContent).toBe('Show result ▾');
         press('[data-switch-results-toggle]');
         expect(mount.querySelector('[data-switch-compare]')).not.toBeNull();
+    });
+
+    test('every Match mode and zone choice of one player fights the same seed; another player has their own', async () => {
+        runs.sweep = async () => ({ figures: new Map(), stopped: false, hours: 100, runs: 0 });
+        panel.open('player1');
+        const setMatch = (value) => {
+            const match = mount.querySelector('[data-switch-match]');
+            match.value = value;
+            match.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        setMatch('held');
+        press('[data-switch-run="compare"]');
+        await flush();
+        const zones = mount.querySelector('[data-switch-zones]');
+        zones.value = 'all';
+        zones.dispatchEvent(new Event('change', { bubbles: true }));
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(runs.calls).toHaveLength(2);
+        expect(runs.sweeps).toHaveLength(1);
+        const seed = runs.calls[0].seed;
+        expect(Number.isFinite(seed)).toBe(true);
+        expect(runs.calls[1].seed).toBe(seed);
+        expect(runs.sweeps[0].seed).toBe(seed);
+        // Changed inputs (forget) draw a new one
+        panel.forget('player1');
+        setMatch('equivalent');
+        zones.value = 'configured';
+        mount.querySelector('[data-switch-zones]').value = 'configured';
+        mount.querySelector('[data-switch-zones]').dispatchEvent(new Event('change', { bubbles: true }));
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(runs.calls).toHaveLength(3);
+        expect(panel._seedFor('player1')).toBe(runs.calls[2].seed);
+        expect(panel._seedFor('player2')).not.toBe(panel._seedFor('player1'));
     });
 
     test('Held, else +0 shows the bought weapon at +0 like the other modes', async () => {
@@ -279,7 +322,11 @@ describe('Switch weapon panel', () => {
         press('[data-switch-run="rank"]');
         await flush();
         const kits = runs.calls[0].kits.length;
-        expect(label).toBe(`Rank ${kits - 1} styles (${kits} kits)`);
+        // The button counts what is ranked, the tooltip says what the kits are
+        expect(label).toBe(`Rank ${kits} kits`);
+        expect(button.title).toContain(
+            `each of the ${kits - 1} styles with a weapon at this Tier, plus your current kit`
+        );
         // One kit done, the run still going: its row is filled, the rest wait
         const current = mount.querySelector('[data-switch-rank-row="current"]');
         expect(current.textContent).toContain('100');
@@ -578,7 +625,7 @@ describe('Tier', () => {
         press('[data-switch-mode="rank"]');
         setTier(85);
         // Only ranged has a weapon at 85: the button counts what runs
-        expect(mount.querySelector('[data-switch-run="rank"]').textContent).toBe('Rank 1 style (2 kits)');
+        expect(mount.querySelector('[data-switch-run="rank"]').textContent).toBe('Rank 2 kits');
         const setZones = (value) => {
             const zones = mount.querySelector('[data-switch-zones]');
             zones.value = value;
@@ -586,7 +633,7 @@ describe('Tier', () => {
         };
         setZones('all');
         expect(mount.querySelector('[data-switch-sweep-size]').textContent).toContain('× 2 kits: up to 10 runs');
-        expect(mount.querySelector('[data-switch-sweep-size]').textContent).toContain('every zone (none ticked');
+        expect(mount.querySelector('[data-switch-sweep-size]').title).toContain('every zone (none ticked');
         setZones('configured');
         press('[data-switch-run="rank"]');
         await flush();
@@ -631,10 +678,12 @@ describe('Zones: all zones, best for each kit', () => {
             'XP',
             'DPS',
         ]);
-        // 3 + 2 tiers, two kits, the All Zones hours floored at 100
-        expect(mount.querySelector('[data-switch-sweep-size]').textContent).toContain(
-            '2 zones (5 zone tiers) × 2 kits: up to 10 runs of 100 h'
-        );
+        // 3 + 2 tiers, two kits, the All Zones hours floored at 100: one line, the details in its tooltip
+        const size = mount.querySelector('[data-switch-sweep-size]');
+        expect(size.textContent).toBe('2 zones × 2 kits: up to 10 runs of 100 h ⓘ');
+        expect(size.style.whiteSpace).toBe('nowrap');
+        expect(size.title).toContain('2 zones (5 zone tiers) × 2 kits: up to 10 runs of 100 h');
+        expect(size.title).toContain('single monsters and dungeons are left out');
     });
 
     test('Compare fills each kit as its zones finish, shows its best zone, and the sort re-reads the same runs', async () => {

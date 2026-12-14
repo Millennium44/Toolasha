@@ -921,6 +921,49 @@ describe('all zones: each kit on every zone it clears', () => {
         expect(out.runs).toBe(2);
     });
 
+    test("the caller's seed: every zone tier derived from it, so two Match modes fight the same luck", async () => {
+        const first = [];
+        const second = [];
+        await runZoneSweep(base(sim(first), { seed: 12345 }));
+        await runZoneSweep(base(sim(second), { seed: 12345 }));
+        const seeds = (calls) => calls.map((c) => `${c.zoneHrid}T${c.difficultyTier}:${c.seed}`).sort();
+        expect(seeds(second)).toEqual(seeds(first));
+        const one = [];
+        await runSwitchSims({
+            gameData: gameData(),
+            playerDTOs: [slasher({ hrid: 'player1' })],
+            playerHrid: 'player1',
+            kits: [{ key: 'current', dto: slasher({ hrid: 'player1' }) }],
+            zoneHrid: '/actions/combat/x',
+            difficultyTier: 0,
+            hours: 10,
+            seed: 777,
+            runSim: async (params) => one.push(params.seed),
+            measure: () => ({}),
+        });
+        expect(one).toEqual([777]);
+    });
+
+    test('a zone tier keeps the figures computeMetrics gives its own result, per hour over the hours run', async () => {
+        const measured = [];
+        const out = await runZoneSweep(
+            base(sim([]), {
+                measure: (result, _data, playerHrid, hours) => {
+                    const metrics = { profitPerHour: result.tier + 1, deathsPerHour: 0, encountersPerHour: 1 };
+                    measured.push({ result, playerHrid, hours, metrics });
+                    return metrics;
+                },
+            })
+        );
+        expect(measured.every((m) => m.hours === 100 && m.playerHrid === 'player1')).toBe(true);
+        for (const figure of out.figures.get('current')) {
+            const own = measured.find(
+                (m) => m.result.kit === 'current' && m.result.zone === figure.zoneHrid && m.result.tier === figure.tier
+            );
+            expect(figure.metrics).toBe(own.metrics);
+        }
+    });
+
     test('a failed run fails the sweep', async () => {
         const runSim = vi.fn(async () => {
             throw new Error('worker died');

@@ -32,6 +32,7 @@ import {
     workersPerRun,
     buildSlicer,
 } from './weapon-switch.js';
+import { randomSeed } from './engine/rng.js';
 import { saleTaxRateOf } from './upgrade-advisor.js';
 import { maxConcurrentSims } from './sim-performance-settings.js';
 import { outputTaxRate } from '../../utils/profit-helpers.js';
@@ -470,6 +471,8 @@ export class WeaponSwitchPanel {
         this._el = null;
         this._hrid = null;
         this._mode = 'compare';
+        /** One seed per player (`_seedFor`) */
+        this._seeds = new Map();
         this._match = 'equivalent';
         /** Rank's weapon tier: `best`, `worn` or an item level */
         this._tier = 'best';
@@ -552,7 +555,19 @@ export class WeaponSwitchPanel {
 
     /** Drop the results measured for a player (their build changed or they left) */
     forget(playerHrid) {
+        this._seeds.delete(playerHrid);
         for (const key of [...this._results.keys()]) if (key.startsWith(`${playerHrid}|`)) this._results.delete(key);
+    }
+
+    /**
+     * One seed per player, kept until their inputs change (`forget`): every Match mode, Tier, zone choice and press
+     * then fights the same luck, so two results differ by the kit.
+     * @param {string} playerHrid
+     * @returns {number}
+     */
+    _seedFor(playerHrid) {
+        if (!this._seeds.has(playerHrid)) this._seeds.set(playerHrid, randomSeed());
+        return this._seeds.get(playerHrid);
     }
 
     render() {
@@ -626,6 +641,19 @@ export class WeaponSwitchPanel {
             if (open) html += `<div data-switch-result style="margin-top:6px;">${body}</div>`;
         }
         this._el.innerHTML = html;
+        this._fit(Boolean(result && this._resultsOpen !== false));
+    }
+
+    /**
+     * Height: capped below the equipment, or, while a result is shown, two thirds of the window beside the equipment's
+     * third, so the table has the room and the panel stays its only scroller.
+     * @param {boolean} showing
+     */
+    _fit(showing) {
+        const style = this._el.style;
+        style.flex = showing ? '2 1 0' : '0 0 auto';
+        style.minHeight = showing ? '0' : '';
+        style.maxHeight = showing ? 'none' : '45vh';
     }
 
     /**
@@ -658,16 +686,15 @@ export class WeaponSwitchPanel {
             const zones = ctx.sweepZones || [];
             const tiers = sweepRunCeiling(zones, 1);
             const kits = this._mode === 'compare' ? 2 : this._rankKitCount(ctx);
-            html += `<div data-switch-sweep-size style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px;">${
-                zones.length
-            } zones (${tiers} zone tiers) × ${kits} kits: up to ${tiers * kits} runs of ${Math.max(
-                MIN_SWITCH_HOURS,
-                ctx.sweepHours || 0
-            )} h${
+            const hours = Math.max(MIN_SWITCH_HOURS, ctx.sweepHours || 0);
+            const detail = `${zones.length} zones (${tiers} zone tiers) × ${kits} kits: up to ${tiers * kits} runs of ${hours} h, ${
                 ctx.sweepZonesSource === 'all'
-                    ? ', every zone (none ticked in All Zones)'
-                    : ', the zones ticked in All Zones'
-            }. A zone's next tier runs only after a kit clears the one below (no deaths); single monsters and dungeons are left out.</div>`;
+                    ? 'every zone (none ticked in All Zones)'
+                    : 'the zones ticked in All Zones'
+            }. A zone's next tier runs only after a kit clears the one below (no deaths); single monsters and dungeons are left out.`;
+            html += `<div data-switch-sweep-size title="${esc(detail)}" style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${zones.length} ${
+                ctx.sweepZonesSource === 'all' ? '' : 'ticked '
+            }zones × ${kits} kits: up to ${tiers * kits} runs of ${hours} h ⓘ</div>`;
         }
         return html;
     }
@@ -724,7 +751,9 @@ export class WeaponSwitchPanel {
             : '';
         return running
             ? `<button data-switch-stop style="${BUTTON}">Stop</button>`
-            : `<button data-switch-run="rank" style="${BUTTON}">Rank ${runnable} style${runnable === 1 ? '' : 's'} (${runnable + 1} kit${runnable === 0 ? '' : 's'})</button>${note}`;
+            : `<button data-switch-run="rank" title="${esc(
+                  `One kit for each of the ${runnable} style${runnable === 1 ? '' : 's'} with a weapon at this Tier, plus your current kit`
+              )}" style="${BUTTON}">Rank ${runnable + 1} kit${runnable === 0 ? '' : 's'}</button>${note}`;
     }
 
     _onChange(event) {
@@ -1030,6 +1059,7 @@ export class WeaponSwitchPanel {
         this.render();
         try {
             const out = await runZoneSweep({
+                seed: this._seedFor(playerHrid),
                 gameData: ctx.gameData,
                 playerDTOs: ctx.playerDTOs,
                 playerHrid,
@@ -1093,6 +1123,7 @@ export class WeaponSwitchPanel {
         }
         try {
             const out = await runSwitchSims({
+                seed: this._seedFor(playerHrid),
                 gameData: ctx.gameData,
                 playerDTOs: ctx.playerDTOs,
                 playerHrid,
