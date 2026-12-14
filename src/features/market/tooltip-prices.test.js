@@ -68,6 +68,7 @@ vi.mock('../../core/config.js', () => ({
             if (id === 'actionPanel_craftingPlanBuyIntermediates') return false;
             if (id === 'actionPanel_craftingPlanNoProcessing') return false;
             if (id === 'profitCalc_excludeSellTax') return settings.excludeSellTax ?? true;
+            if (id === 'itemTooltip_detailedProfit') return settings.detailedProfit ?? true;
             return true;
         },
         getSettingValue: (id, fallback) => {
@@ -368,6 +369,7 @@ vi.mock('../../utils/dom.js', () => ({
 const {
     default: tooltipPrices,
     ownUseCompare,
+    craftProfitBound,
     ownUseLine,
     heldCraftCompare,
     heldCraftLine,
@@ -423,6 +425,7 @@ beforeEach(async () => {
     settings.patientTickBuy = false;
     settings.expectedValueRow = true;
     settings.gathering = undefined;
+    settings.detailedProfit = undefined;
     alchemyState.profits = {};
     alchemyState.candidates = {};
     alchemyState.decompose = {};
@@ -3393,5 +3396,69 @@ describe('a reused collection popper clears the previous item', () => {
         expect(itemBlock.querySelector('.mwi-enhancement-milestones')).toBeNull();
         expect(content.querySelectorAll('.market-price-injected')).toHaveLength(1);
         expect(content.querySelector('.market-price-injected')).not.toBe(firstPrice);
+    });
+});
+
+describe('the craft PROFIT block with an unpriced part', () => {
+    const base = {
+        itemPrice: { ask: 5000, bid: 4900 },
+        profitPerHour: 3_300_000,
+        profitPerDay: 79_200_000,
+        profitPerAction: 2100,
+        totalMaterialCost: 1,
+        hasMissingPrices: true,
+    };
+    // As the calculator sends them: a duplicate-free list with a priced and an unpriced input
+    const material = (itemHrid, missingPrice) => ({ itemHrid, itemName: itemHrid, amount: 2, missingPrice });
+    const unpricedMaterial = { materialCosts: [material('/items/cheese', false), material('/items/apple', true)] };
+    const pricedMaterials = { materialCosts: [material('/items/cheese', false), material('/items/apple', false)] };
+    const partlyUnpricedCrate = { bonusRevenue: { hasMissingPrices: true } };
+    const lineOf = (profit, start) => {
+        const el = document.createElement('div');
+        el.innerHTML = '<div class="ItemTooltipText_itemTooltipText__x"></div>';
+        tooltipPrices.injectProfitDisplay(el, profit, false, []);
+        return [...el.querySelectorAll('.market-profit-injected div')].find(
+            (d) => d.children.length === 0 && d.textContent.startsWith(start)
+        );
+    };
+
+    test.each([
+        ['an unpriced material', { ...base, ...unpricedMaterial }, '≤ '],
+        ['an unpriced tea', { ...base, teaCosts: [{ missingPrice: true }, { missingPrice: false }] }, '≤ '],
+        ['a partly unpriced bonus crate', { ...base, ...partlyUnpricedCrate }, '≥ '],
+        ['an output with no price and no craft-cost stand-in', { ...base, outputPriceMissing: true }, '≥ '],
+        [
+            'an unpriced material and a partly unpriced crate',
+            { ...base, ...unpricedMaterial, ...partlyUnpricedCrate },
+            '~ ',
+        ],
+        ['a flag with no part named', base, '~ '],
+    ])('%s marks every figure and drops the profit color', (_name, profit, mark) => {
+        const net = lineOf(profit, 'Net:');
+        expect(net.textContent).toBe(`Net: ${mark}3.3M/hr (${mark}79.2M/day)`);
+        expect(net.getAttribute('style')).toContain('#abc');
+        expect(net.getAttribute('title')).toMatch(/ceiling|floor|rough/);
+        const detailed = lineOf(profit, 'Profit:');
+        expect(detailed.textContent).toBe(`Profit: ${mark}2.1K/action, ${mark}3.3M/hour, ${mark}79.2M/day`);
+        expect(detailed.getAttribute('style')).toContain('#abc');
+    });
+
+    test('a fully priced craft, or one whose output is priced at its craft cost, is unmarked', () => {
+        for (const profit of [
+            { ...base, hasMissingPrices: false, ...pricedMaterials },
+            { ...base, hasMissingPrices: false, outputPriceMissing: true, outputPriceEstimated: true },
+        ]) {
+            const net = lineOf(profit, 'Net:');
+            expect(net.textContent).toBe('Net: 3.3M/hr (79.2M/day)');
+            expect(net.getAttribute('style')).toContain('#0f0');
+            expect(craftProfitBound(profit)).toBeNull();
+        }
+    });
+
+    test('with no market price for the output, the compact cost is a floor when a material is unpriced', () => {
+        settings.detailedProfit = false;
+        const unlisted = { ...base, itemPrice: { ask: 0, bid: 0 }, totalMaterialCost: 1200 };
+        expect(lineOf({ ...unlisted, ...unpricedMaterial }, 'Cost:').textContent).toBe('Cost: ≥ 1.2K/item');
+        expect(lineOf({ ...unlisted, ...pricedMaterials }, 'Cost:').textContent).toBe('Cost: 1.2K/item');
     });
 });

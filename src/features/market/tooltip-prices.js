@@ -583,6 +583,31 @@ export function heldCraftLine(comparison) {
 }
 
 /**
+ * How a craft profit with an unpriced part reads: the calculator counts a material or tea nobody prices as no
+ * cost and an unpriced output or bonus drop as no revenue, so the figure is a ceiling, a floor, or neither.
+ * @param {Object|null} profitData - From `profitCalculator.calculateProfit`
+ * @returns {{mark: string, note: string}|null} Null when every part is priced
+ */
+export function craftProfitBound(profitData) {
+    if (!profitData) return null;
+    const unpriced = (entries) => Array.isArray(entries) && entries.some((entry) => entry?.missingPrice);
+    const costMissing = unpriced(profitData.materialCosts) || unpriced(profitData.teaCosts);
+    const revenueMissing =
+        (Boolean(profitData.outputPriceMissing) && !profitData.outputPriceEstimated) ||
+        Boolean(profitData.bonusRevenue?.hasMissingPrices);
+    if (costMissing && !revenueMissing) {
+        return { mark: '≤ ', note: 'A material or tea has no price, so its cost is left out: a ceiling.' };
+    }
+    if (revenueMissing && !costMissing) {
+        return { mark: '≥ ', note: 'An output or bonus drop has no price and counts as nothing: a floor.' };
+    }
+    if (costMissing || profitData.hasMissingPrices) {
+        return { mark: '~ ', note: 'Some costs and some revenue have no price, so this is rough.' };
+    }
+    return null;
+}
+
+/**
  * Whether one saved loadout would actually equip a specific item stack —
  * equipment at a specific enhancement level, or a food/drink at any level.
  *
@@ -1828,10 +1853,14 @@ class TooltipPrices {
             html += '<div style="font-size: 0.9em; margin-left: 8px;">';
 
             const profitPerDay = profitData.profitPerDay;
-            const profitColor = profitData.profitPerHour >= 0 ? config.COLOR_TOOLTIP_PROFIT : config.COLOR_TOOLTIP_LOSS;
-
-            const { attr: marksAttr, mark: marks } = this._profitMarks(profitData, simulated);
-            html += `<div style="color: ${profitColor}; font-weight: bold;"${marksAttr}>Net: ${formatKMB(profitData.profitPerHour)}/hr (${formatKMB(profitPerDay)}/day)${marks}</div>`;
+            const { attr: marksAttr, mark: marks, bound } = this._profitMarks(profitData, simulated);
+            // A figure with an unpriced part is a bound, not an answer: it does not take the profit or loss color
+            const profitColor = bound
+                ? config.COLOR_TOOLTIP_INFO
+                : profitData.profitPerHour >= 0
+                  ? config.COLOR_TOOLTIP_PROFIT
+                  : config.COLOR_TOOLTIP_LOSS;
+            html += `<div style="color: ${profitColor}; font-weight: bold;"${marksAttr}>Net: ${bound}${formatKMB(profitData.profitPerHour)}/hr (${bound}${formatKMB(profitPerDay)}/day)${marks}</div>`;
 
             // Show detailed breakdown if enabled
             if (showDetailed) {
@@ -1844,7 +1873,10 @@ class TooltipPrices {
             if (showDetailed) {
                 html += this.buildDetailedProfitDisplay(profitData, false, simulated);
             } else {
-                html += `<div style="font-weight: bold; color: ${config.COLOR_TOOLTIP_INFO};">Cost: ${formatKMB(profitData.totalMaterialCost)}/item</div>`;
+                // A material nobody prices adds nothing to the sum, so the cost is a floor
+                const costFloor = (profitData.materialCosts || []).some((material) => material?.missingPrice);
+                const costTitle = costFloor ? ' title="A material has no price, so this cost is a floor."' : '';
+                html += `<div style="font-weight: bold; color: ${config.COLOR_TOOLTIP_INFO};"${costTitle}>Cost: ${costFloor ? '≥ ' : ''}${formatKMB(profitData.totalMaterialCost)}/item</div>`;
             }
         }
 
@@ -1972,14 +2004,19 @@ class TooltipPrices {
      * personal-use sell-tax exclusion it was computed under (both are things the tile marks too).
      * @param {Object} profitData - Craft profit (`excludeSellTax`)
      * @param {string[]} simulated - Short names of the scrolls the figures assume
-     * @returns {{attr: string, mark: string}} A ` title="..."` attribute (or empty) and a marker string
+     * @returns {{attr: string, mark: string, bound: string}} A ` title="..."` attribute (or empty), a marker
+     *   string, and the prefix every figure takes when a part of it has no price (see {@link craftProfitBound})
      */
     _profitMarks(profitData, simulated) {
         const excluded = Boolean(profitData?.excludeSellTax);
-        const title = [tileScrollTitle(simulated), excluded ? SELL_TAX_EXCLUDED_TOOLTIP : ''].filter(Boolean).join(' ');
+        const bound = craftProfitBound(profitData);
+        const title = [bound?.note ?? '', tileScrollTitle(simulated), excluded ? SELL_TAX_EXCLUDED_TOOLTIP : '']
+            .filter(Boolean)
+            .join(' ');
         return {
             attr: title ? ` title="${escapeAttribute(title)}"` : '',
             mark: `${tileScrollMarker(simulated)}${sellTaxMarker(excluded)}`,
+            bound: bound?.mark ?? '',
         };
     }
 
@@ -2120,10 +2157,13 @@ class TooltipPrices {
             html += '<div style="margin-top: 8px; font-size: 0.85em;">';
             const profitPerAction = profitData.profitPerAction;
             const profitPerDay = profitData.profitPerDay;
-            const profitColor = profitData.profitPerHour >= 0 ? config.COLOR_TOOLTIP_PROFIT : config.COLOR_TOOLTIP_LOSS;
-
-            const { attr: marksAttr, mark: marks } = this._profitMarks(profitData, simulated);
-            html += `<div style="color: ${profitColor};"${marksAttr}>Profit: ${formatKMB(profitPerAction)}/action, ${formatKMB(profitData.profitPerHour)}/hour, ${formatKMB(profitPerDay)}/day${marks}</div>`;
+            const { attr: marksAttr, mark: marks, bound } = this._profitMarks(profitData, simulated);
+            const profitColor = bound
+                ? config.COLOR_TOOLTIP_INFO
+                : profitData.profitPerHour >= 0
+                  ? config.COLOR_TOOLTIP_PROFIT
+                  : config.COLOR_TOOLTIP_LOSS;
+            html += `<div style="color: ${profitColor};"${marksAttr}>Profit: ${bound}${formatKMB(profitPerAction)}/action, ${bound}${formatKMB(profitData.profitPerHour)}/hour, ${bound}${formatKMB(profitPerDay)}/day${marks}</div>`;
             html += '</div>';
         }
 
