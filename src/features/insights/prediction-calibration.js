@@ -165,13 +165,17 @@ function currentPricingMode() {
  * @param {number} durationSec - How long the run took
  * @param {number} drinkCostPerHour - The drink bill the forecast charged
  * @param {string} pricingMode - The mode the forecast was read under
- * @returns {{perHour: number, perHourBid: number, perHourOnSides: number}|null} Null when the run
- *   cannot be priced on the forecast's own sides
+ * @returns {{perHour: number, perHourBid: number, perHourOnSides: number}|{unpricedBuy: true}|null} Null
+ *   when the run cannot be priced; `{unpricedBuy: true}` when an input has no price on the forecast's Buy
+ *   side, so the run would be charged nothing for it
  */
 function perHourFigures(profit, durationSec, drinkCostPerHour, pricingMode) {
     if (!profit || !Number.isFinite(profit.askProfit)) return null;
     const hours = durationSec / 3600;
     if (!(hours > 0)) return null;
+    if (pricingMode && (sidesOfPricingMode(pricingMode).buy === 'ask' ? profit.unpricedAsk : profit.unpricedBid)) {
+        return { unpricedBuy: true };
+    }
     const onSides = profitOnSides(profit, pricingMode);
     if (onSides === null) return null;
     const drinks = Number(drinkCostPerHour) || 0;
@@ -200,6 +204,11 @@ class PredictionCalibration {
         this._liveRun = null;
         /** Grace-period timers from `_finishLiveRun`, so `disable()` can cancel them */
         this._liveTimers = new Set();
+        /**
+         * Runs not recorded because an input had no price on the forecast's Buy side, by character:
+         * owner -> Set of run ids. Memory only, for this session; the panel says how many.
+         */
+        this._unpricedBuySkips = new Map();
         /** Serialises the async handler against itself */
         this.queue = Promise.resolve();
         this.lootLogMath = null;
@@ -414,6 +423,10 @@ class PredictionCalibration {
             forecast.drinkCostPerHour,
             forecast.pricingMode
         );
+        if (actual?.unpricedBuy) {
+            this._noteUnpricedBuySkip(this.owner, id);
+            return false;
+        }
         if (actual === null) return false;
 
         this.records.push({
@@ -496,13 +509,36 @@ class PredictionCalibration {
     }
 
     /**
+     * Count a run left out because an input had no price on the forecast's Buy side. Keyed by run
+     * id, so the loot log and the live recorder skipping the same run count it once.
+     * @param {string|null} owner - Whose run it was
+     * @param {*} id - The run's id
+     */
+    _noteUnpricedBuySkip(owner, id) {
+        const key = owner ?? null;
+        if (!this._unpricedBuySkips.has(key)) this._unpricedBuySkips.set(key, new Set());
+        this._unpricedBuySkips.get(key).add(id);
+    }
+
+    /**
+     * How many runs this session were not recorded for the current character because an input had
+     * no price on the forecast's Buy side.
+     * @returns {number}
+     */
+    unpricedBuySkips() {
+        const owner = dataManager.getCurrentCharacterId() || null;
+        return this._unpricedBuySkips.get(owner)?.size || 0;
+    }
+
+    /**
      * What the run actually paid per hour, by the loot log's own arithmetic.
      * @param {Object} entry - Loot log entry
      * @param {number} durationSec - How long the run took
      * @param {number} [artisanBonus=0] - The artisan reduction the forecast assumed
      * @param {number} [drinkCostPerHour=0] - The drink bill the forecast charged
      * @param {string} [pricingMode] - The pricing mode the forecast was read under
-     * @returns {{perHour: number, perHourBid: number, perHourOnSides: number}|null}
+     * @returns {{perHour: number, perHourBid: number, perHourOnSides: number}|{unpricedBuy: true}|null}
+     *   As `perHourFigures`
      */
     _actual(entry, durationSec, artisanBonus = 0, drinkCostPerHour = 0, pricingMode) {
         try {
@@ -626,6 +662,10 @@ class PredictionCalibration {
             { fullChests: true }
         );
         const actual = perHourFigures(profit, durationSec, forecast.drinkCostPerHour, forecast.pricingMode);
+        if (actual?.unpricedBuy) {
+            this._noteUnpricedBuySkip(owner, id);
+            return false;
+        }
         if (actual === null) return false;
 
         // A standalone write, like addRecord() rather than _record(): it must

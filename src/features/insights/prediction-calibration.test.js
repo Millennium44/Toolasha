@@ -320,12 +320,20 @@ describe('pairing a forecast with a finished run', () => {
         await send([entry(1, '2026-08-04T10:00:00Z')]);
         await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
         expect(await calibration.getRecords()).toHaveLength(0);
+        // Left out, but counted for this character so the panel can say so; a repeat message is one run
+        expect(calibration.unpricedBuySkips()).toBe(1);
+        await send([entry(2, '2026-08-04T11:30:00Z'), entry(1, '2026-08-04T10:00:00Z')]);
+        expect(calibration.unpricedBuySkips()).toBe(1);
+        game.characterId = 'char-2';
+        expect(calibration.unpricedBuySkips()).toBe(0);
+        game.characterId = 'char-1';
 
         // The same gap on the side this mode does not buy on is no gap
         game.pricingMode = 'hybrid';
         await send([entry(3, '2026-08-04T12:00:00Z')]);
         await send([entry(4, '2026-08-04T13:30:00Z'), entry(3, '2026-08-04T12:00:00Z')]);
         expect(await calibration.getRecords()).toHaveLength(1);
+        expect(calibration.unpricedBuySkips()).toBe(1);
     });
 
     test('refuses a run that was already over when the script started', async () => {

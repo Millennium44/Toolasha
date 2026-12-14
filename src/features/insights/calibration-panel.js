@@ -872,6 +872,16 @@ export const calibrationPanel = createPanel({
             body.appendChild(panelNote('Reading history…'));
             return;
         }
+        // Runs the recorder left out rather than charge an input nothing: said once, or the gap is invisible
+        const unpricedSkips = predictionCalibration.unpricedBuySkips?.() || 0;
+        if (unpricedSkips > 0) {
+            body.appendChild(
+                panelNote(
+                    `${unpricedSkips} run${unpricedSkips === 1 ? '' : 's'} not recorded: an input had no price on ` +
+                        'your Buy side'
+                )
+            );
+        }
         const alchemySummary = alchemy ? summarizeAlchemyCalibration(alchemy) : { kinds: [] };
         if (!all.length && !enhancing.length && !alchemySummary.kinds.length) {
             body.appendChild(panelNote('No finished runs measured yet.'));

@@ -33,6 +33,7 @@ vi.mock('./prediction-calibration.js', () => ({
     predictionCalibration: {
         getCachedRecords: () => store.records,
         getRecords: async () => store.records,
+        unpricedBuySkips: () => store.unpricedSkips,
     },
 }));
 vi.mock('./enhancement-calibration.js', () => ({
@@ -84,6 +85,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(now);
     store.records = [];
+    store.unpricedSkips = 0;
     store.enhancing = [];
     store.rows = [];
     store.alchemy = { transmute: [], decompose: [], coinify: [] };
@@ -283,6 +285,21 @@ describe('the per-version fold', () => {
         store.records = Array.from({ length: 6 }, (_, i) => stamped('3.33', i, 900_000, 890_000));
         calibrationPanel.show({ remember: false });
         expect(text()).not.toContain('Per script version');
+    });
+});
+
+describe('runs left out for an unpriced Buy-side input', () => {
+    test('says how many, even before any pair is recorded', () => {
+        store.unpricedSkips = 3;
+        calibrationPanel.show({ remember: false });
+        expect(text()).not.toContain('could not be drawn');
+        expect(text()).toContain('3 runs not recorded: an input had no price on your Buy side');
+    });
+
+    test('says nothing when none were left out', () => {
+        store.records = [{ ...pair('milking', 1_000_000, 900_000, 1), id: 'a' }];
+        calibrationPanel.show({ remember: false });
+        expect(text()).not.toContain('not recorded');
     });
 });
 
