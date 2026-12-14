@@ -584,6 +584,27 @@ describe('the shopping list and its total credit the stock held, as the other re
         expect(section.textContent).toContain('Wood x100');
         expect(section.textContent).toContain('Total still to buy500');
     });
+
+    test('a material nobody sells reads as unpriced, never as Infinity, and stays out of the total', () => {
+        state.inventory = [];
+        const plan = craftPlanBuying('/items/wood', 'Wood', 100);
+        plan.children.push({
+            strategy: 'buy',
+            itemHrid: '/items/dragon_scale',
+            itemName: 'Dragon Scale',
+            quantity: 3,
+            unitCost: Infinity,
+            totalCost: Infinity,
+            children: [],
+        });
+        state.plan = plan;
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+
+        expect(section.textContent).toContain('Dragon Scale x3no price');
+        expect(section.textContent).toContain('Wood x100');
+        expect(section.textContent).toContain('Total still to buy500 + unpriced');
+        expect(section.textContent).not.toMatch(/Infinity|∞/);
+    });
 });
 
 describe('the panel is sized to the run, not one unit', () => {
