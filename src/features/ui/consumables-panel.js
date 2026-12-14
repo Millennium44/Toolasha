@@ -4815,6 +4815,9 @@ dataManager.on('character_switched', () => {
     // A walk is the departed character's shortfall and form: nothing of it may press anything for
     // the arriving one
     consumablesPanel._dropBuyWalk();
+    // Nor a quantity a Buy press parked and no buy form took yet: it is the departed character's
+    // shortfall, and the arriving one's next buy form for that item would be filled with it
+    consumablesPanel.autofill.clearQuantity?.();
     consumablesPanel.hide({ remember: false });
     consumablesPanel.reloadIdlePins();
     consumablesPanel.restore();

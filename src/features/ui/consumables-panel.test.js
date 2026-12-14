@@ -117,8 +117,18 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrices: (hrid) => game.prices[hrid] || {},
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
+// What a Buy press parked for the next buy form, as the real manager holds it until a form takes it
+const autofill = vi.hoisted(() => ({ parked: null }));
 vi.mock('../../utils/marketplace-autofill.js', () => ({
-    createAutofillManager: () => ({ initialize: () => {}, setQuantity: () => {} }),
+    createAutofillManager: () => ({
+        initialize: () => {},
+        setQuantity: (quantity, { itemHrid = null } = {}) => {
+            autofill.parked = { quantity, itemHrid };
+        },
+        clearQuantity: () => {
+            autofill.parked = null;
+        },
+    }),
 }));
 vi.mock('../../utils/order-book.js', () => ({ estimateFillSeconds: () => null }));
 const shopping = vi.hoisted(() => ({ calls: [] }));
@@ -1481,6 +1491,43 @@ describe('switching character', () => {
         await settled();
 
         expect(consumablesPanel.panel).not.toBe(null);
+    });
+
+    test('a quantity parked by a Buy press does not wait for the arriving character’s buy form', async () => {
+        settings.values.market_consumableBuyOpenRecommended = false;
+        game.items['/items/spaceberry_cake'] = { name: 'Spaceberry Cake', consumableDetail: {} };
+        game.prices['/items/spaceberry_cake'] = { ask: 100, bid: 90 };
+        game.latest = { durationSeconds: 3600, players: [{ name: 'Me', isCurrentPlayer: true }] };
+        game.statsByName = {
+            Me: {
+                consumableBreakdown: [
+                    {
+                        itemHrid: '/items/spaceberry_cake',
+                        itemName: 'Spaceberry Cake',
+                        inventoryAmount: 3,
+                        consumptionRate: 24 / 86400,
+                        pricePerItem: 100,
+                    },
+                ],
+            },
+        };
+        autofill.parked = null;
+        consumablesPanel.show();
+        await settled();
+        consumablesPanel._render();
+
+        // The row's own Buy cell: 24 a day, 3 held
+        const cell = [...consumablesPanel.bodyEl.querySelectorAll('span')].find((el) => /^Buy 21\b/.test(el.title));
+        cell.click();
+        expect(autofill.parked).toEqual({ quantity: 21, itemHrid: '/items/spaceberry_cake' });
+
+        // No buy form was opened for it; the player logs into another character instead
+        bus.characterId = 'char2';
+        _resetCaches();
+        dataManager.emit('character_switched', {});
+        await settled();
+
+        expect(autofill.parked).toBe(null);
     });
 });
 
