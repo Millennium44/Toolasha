@@ -54,6 +54,27 @@ function getLoadoutSnapshot() {
 // popup uses the same wording so a player sees one consistent warning across surfaces.
 const UNPRICED_WARNING_TITLE = 'Leans on an unpriced material — gold figures treat it as free';
 
+// The Equipment Progression's gold figures (each row's gold gain, its Payback, the gold sorts)
+// when the skill's actions lean on an item with no market quote. The scorers charge an unpriced
+// input as free (the cost is understated) and value an unpriced product or drop at nothing; an
+// item priced only from the value map is charged that estimate, which no order stands behind.
+const UNPRICED_INPUT_GOLD_WARNING =
+    'An input has no market quote: unpriced, it is counted as free and its cost is understated ' +
+    '(an estimated price is a guess), so gold gains and Payback read better than they are';
+const UNPRICED_OUTPUT_GOLD_WARNING =
+    'A product or drop has no market quote: unpriced, it is counted as worth nothing (an estimated ' +
+    'price is a guess), so gold gains read lower than they are';
+
+/**
+ * The warning the Equipment Progression's gold figures carry, if any.
+ * @param {Object} result - optimizeSkill() result
+ * @returns {string|null}
+ */
+function unpricedGoldWarning(result) {
+    if (!result?.goldHasMissingPrices) return null;
+    return result.goldHasUnpricedInputs ? UNPRICED_INPUT_GOLD_WARNING : UNPRICED_OUTPUT_GOLD_WARNING;
+}
+
 // Shown once above the Equipment Progression when at least one recommendation could not be
 // priced. Costing an unpriceable upgrade at zero would make it look free (and unbeatable on
 // every value ratio), so those rows say so and carry no cost, ratio, or payback at all.
@@ -1626,11 +1647,12 @@ class SkillingSimulatorUI {
 
         container.appendChild(this._makeSectionHeader('Equipment Progression'));
         container.appendChild(this._makeSortControl(container, result, achievableStats, loadoutItemMap));
-        if (result.goal === 'gold' && result.goldHasMissingPrices) {
+        const goldWarning = unpricedGoldWarning(result);
+        if (goldWarning) {
             const warning = document.createElement('div');
             warning.style.cssText = 'font-size: 11px; color: #eab308; margin-bottom: 8px;';
-            warning.title = UNPRICED_WARNING_TITLE;
-            warning.textContent = '⚠ This ranking leans on an unpriced material — gold figures treat it as free';
+            warning.title = goldWarning;
+            warning.textContent = `⚠ ${goldWarning}`;
             container.appendChild(warning);
         }
         // Baselines and metrics are computed once per slot up front: the sort needs every slot's
@@ -1684,7 +1706,16 @@ class SkillingSimulatorUI {
         const rowsWrap = document.createElement('div');
         let anyUnpricedCost = false;
         for (const view of ordered) {
-            if (this._renderSlotRow(rowsWrap, view.slotData, view.loadoutEntry, view.xpBaseline, view.goldBaseline)) {
+            if (
+                this._renderSlotRow(
+                    rowsWrap,
+                    view.slotData,
+                    view.loadoutEntry,
+                    view.xpBaseline,
+                    view.goldBaseline,
+                    goldWarning
+                )
+            ) {
                 anyUnpricedCost = true;
             }
         }
@@ -1875,7 +1906,15 @@ class SkillingSimulatorUI {
             el.appendChild(gainEl);
         }
 
-        el.appendChild(this._makeCostPaybackEl(row.cost, row.xpDelta, row.goldDelta || 0, spriteUrl));
+        el.appendChild(
+            this._makeCostPaybackEl(
+                row.cost,
+                row.xpDelta,
+                row.goldDelta || 0,
+                spriteUrl,
+                row.hasMissingPrices ? UNPRICED_WARNING_TITLE : null
+            )
+        );
         return el;
     }
 
@@ -2093,7 +2132,7 @@ class SkillingSimulatorUI {
      * @param {number} goldBaseline - Gold/hr this slot's gains are measured against
      * @returns {boolean} Whether any rendered row could not be priced (drives the panel warning)
      */
-    _renderSlotRow(container, slotData, loadoutEntry = null, xpBaseline = 0, goldBaseline = 0) {
+    _renderSlotRow(container, slotData, loadoutEntry = null, xpBaseline = 0, goldBaseline = 0, goldWarning = null) {
         const loadoutItemHrid = loadoutEntry?.itemHrid ?? null;
         let hasUnpricedCost = false;
         const optimalItemHrid = slotData.progression[slotData.progression.length - 1]?.itemHrid;
@@ -2175,7 +2214,14 @@ class SkillingSimulatorUI {
                 nameSpan.textContent = entry.itemName;
                 entryRow.appendChild(nameSpan);
 
-                const gainEl = this._makeGainEl(entry.xpScore, xpBaseline, entry.goldScore, goldBaseline, spriteUrl);
+                const gainEl = this._makeGainEl(
+                    entry.xpScore,
+                    xpBaseline,
+                    entry.goldScore,
+                    goldBaseline,
+                    spriteUrl,
+                    goldWarning
+                );
                 if (gainEl) entryRow.appendChild(gainEl);
 
                 // Netted against selling the compared loadout's item for this slot — the player
@@ -2186,7 +2232,7 @@ class SkillingSimulatorUI {
                     loadoutEntry
                 );
                 if (cost === null) hasUnpricedCost = true;
-                const costEl = this._makeCostPaybackEl(cost, xpDelta, goldDelta, spriteUrl);
+                const costEl = this._makeCostPaybackEl(cost, xpDelta, goldDelta, spriteUrl, goldWarning);
                 if (costEl) entryRow.appendChild(costEl);
 
                 row.appendChild(entryRow);
@@ -2220,7 +2266,14 @@ class SkillingSimulatorUI {
                 name.textContent = tier.itemName;
                 tierRow.appendChild(name);
 
-                const gainEl = this._makeGainEl(tier.xpScore, xpBaseline, tier.goldScore, goldBaseline, spriteUrl);
+                const gainEl = this._makeGainEl(
+                    tier.xpScore,
+                    xpBaseline,
+                    tier.goldScore,
+                    goldBaseline,
+                    spriteUrl,
+                    goldWarning
+                );
                 if (gainEl) tierRow.appendChild(gainEl);
 
                 // No Compare loadout means no item to sell against, so this is the full buy price.
@@ -2230,7 +2283,8 @@ class SkillingSimulatorUI {
                     cost,
                     tier.xpScore - xpBaseline,
                     tier.goldScore - goldBaseline,
-                    spriteUrl
+                    spriteUrl,
+                    goldWarning
                 );
                 if (costEl) tierRow.appendChild(costEl);
 
@@ -2242,7 +2296,17 @@ class SkillingSimulatorUI {
         return hasUnpricedCost;
     }
 
-    _makeGainEl(xpScore, xpBaseline, goldScore, goldBaseline, spriteUrl) {
+    /**
+     * The XP and gold gains a recommendation buys.
+     * @param {number} xpScore
+     * @param {number} xpBaseline
+     * @param {number} goldScore
+     * @param {number} goldBaseline
+     * @param {string|null} spriteUrl - Item sprite sheet URL, for the coin glyph
+     * @param {string|null} [goldWarning] - Why the gold gain is not the whole story (an unpriced item)
+     * @returns {HTMLElement|null}
+     */
+    _makeGainEl(xpScore, xpBaseline, goldScore, goldBaseline, spriteUrl, goldWarning = null) {
         const gainParts = [];
 
         if (xpScore > xpBaseline) {
@@ -2260,7 +2324,11 @@ class SkillingSimulatorUI {
             const pctText = goldBaseline > 0 ? ` (+${((delta / goldBaseline) * 100).toFixed(1)}%)` : ' (new)';
             const span = document.createElement('span');
             span.style.cssText = 'display: inline-flex; align-items: center; gap: 2px;';
-            span.appendChild(document.createTextNode(`+${formatKMB(delta)}`));
+            if (goldWarning) {
+                span.title = goldWarning;
+                span.style.cursor = 'help';
+            }
+            span.appendChild(document.createTextNode(`${goldWarning ? '⚠ ' : ''}+${formatKMB(delta)}`));
             if (spriteUrl) {
                 const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
                 svg.setAttribute('width', '12');
@@ -2297,10 +2365,11 @@ class SkillingSimulatorUI {
      * @param {number} xpDelta - XP/hr gain over baseline
      * @param {number} goldDelta - Gold/hr gain over baseline
      * @param {string|null} spriteUrl - Item sprite sheet URL, for the coin glyph
+     * @param {string|null} [goldWarning] - Why the gold gain behind Payback is not the whole story
      * @returns {HTMLElement} The cost line; a net-zero cost says "free" rather than nothing,
      *   because the sort ranks that case first
      */
-    _makeCostPaybackEl(cost, xpDelta, goldDelta, spriteUrl) {
+    _makeCostPaybackEl(cost, xpDelta, goldDelta, spriteUrl, goldWarning = null) {
         const parts = [];
 
         if (cost === null) {
@@ -2335,7 +2404,11 @@ class SkillingSimulatorUI {
 
             if (goldDelta > 0) {
                 const span = document.createElement('span');
-                span.textContent = `Payback: ${timeReadable((cost / goldDelta) * 3600)}`;
+                span.textContent = `${goldWarning ? '⚠ ' : ''}Payback: ${timeReadable((cost / goldDelta) * 3600)}`;
+                if (goldWarning) {
+                    span.title = goldWarning;
+                    span.style.cursor = 'help';
+                }
                 parts.push(span);
             }
         }
