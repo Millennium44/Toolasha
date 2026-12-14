@@ -34,6 +34,7 @@ import {
 } from '../../utils/talisman-bonuses.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { isTestServer } from '../../utils/game-server.js';
+import { hasPatchGameData } from '../../utils/patch-gate.js';
 import { maxEnhancementLevel, maxHouseRoomLevel, maxLevel } from '../../utils/game-maximums.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits } from '../../utils/talisman-line-sets.js';
 import { clampGrade } from './sim-talisman-edit.js';
@@ -52,15 +53,6 @@ function readActiveCombatScrolls() {
     if (!Array.isArray(active)) return [];
     const present = new Set(active.map((entry) => entry?.typeHrid));
     return COMBAT_SCROLL_BUFF_TYPES.filter((typeHrid) => present.has(typeHrid));
-}
-
-/**
- * Whether the game data is the post-patch data (the 12-13 Constellation patch added the Temple to it).
- * @param {Object} clientData - initClientData
- * @returns {boolean} True when the Constellation Temple action is present
- */
-export function hasPatchGameData(clientData) {
-    return Boolean(clientData?.actionDetailMap?.['/actions/combat/constellation_temple']);
 }
 
 /**

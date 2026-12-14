@@ -1,3 +1,5 @@
+import { patchRulesActive } from './patch-gate.js';
+
 /**
  * The running script's version, for stamping stored records.
  *
@@ -21,6 +23,20 @@ export function scriptVersion() {
 }
 
 /**
+ * The stamp for a stored simulator output: the build, plus whether it ran under the patch rules.
+ *
+ * A result simmed under the old rules is wrong under the new ones, and the switch is a data change that needs
+ * no new script version (live starts carrying the patch). Null when the version is unknown, as
+ * {@link scriptVersion} is.
+ *
+ * @returns {string|null} The `@version`, with `+patch` appended while the patch rules apply
+ */
+export function simBuild() {
+    const version = scriptVersion();
+    return version === null || !patchRulesActive() ? version : `${version}+patch`;
+}
+
+/**
  * Whether a stored record was written by the build that is running now.
  *
  * The rule the labyrinth sim cache already applies to its persisted combat
@@ -34,7 +50,7 @@ export function scriptVersion() {
  */
 export function fromCurrentBuild(record) {
     if (!record || typeof record !== 'object') return false;
-    return (record.scriptVersion ?? null) === scriptVersion();
+    return (record.scriptVersion ?? null) === simBuild();
 }
 
 /**

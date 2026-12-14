@@ -14,7 +14,7 @@
  */
 
 import { enhancementBonusAt } from './enhancement-multipliers.js';
-import { isTestServer } from './server-gate.js';
+import { patchRulesActive } from './patch-gate.js';
 import { talismanStat, talismanBuff, talismanBonusesOf } from './talisman-bonuses.js';
 
 /**
@@ -336,7 +336,7 @@ const VALID_CHALLENGE_SUCCESS_FIELDS = [
  * @returns {number} Fraction (0.02 for +2%)
  */
 export function parseEquipmentChallengeSuccess(characterEquipment, actionTypeHrid, itemDetailMap) {
-    if (!isTestServer()) return 0;
+    if (!patchRulesActive()) return 0;
     return parseEquipmentStat(characterEquipment, itemDetailMap, {
         skillSpecificField: getFieldForActionType(actionTypeHrid, 'ChallengeSuccess', VALID_CHALLENGE_SUCCESS_FIELDS),
         genericField: 'skillingChallengeSuccess',

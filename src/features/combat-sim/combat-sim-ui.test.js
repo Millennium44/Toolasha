@@ -4182,10 +4182,11 @@ describe('persisted consumable rates name the character explicitly', () => {
             await Promise.resolve();
             await Promise.resolve();
 
+            // this suite runs as the test server, so the stamp carries the patch-rules suffix
             const stored = await readScoped('simConsumableRates', 'combatExport', null);
-            expect(stored.scriptVersion).toBe('9.9.9');
+            expect(stored.scriptVersion).toBe('9.9.9+patch');
             const byZone = await readScoped('simConsumableRatesByZone', 'combatExport', {});
-            expect(byZone['/actions/combat/fly|0'].scriptVersion).toBe('9.9.9');
+            expect(byZone['/actions/combat/fly|0'].scriptVersion).toBe('9.9.9+patch');
         } finally {
             delete globalThis.GM_info;
         }

@@ -95,7 +95,7 @@ import { characterKey, readScoped, writeScoped } from '../../utils/character-key
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { BASKET_B_STAMPS, COMBAT_SIM_KEYS, StoredValueMemo, pulledNames, stampBasketB } from './sim-sync-keys.js';
-import { scriptVersion } from '../../utils/script-version.js';
+import { scriptVersion, simBuild } from '../../utils/script-version.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
     ALL_ZONES_SNAPSHOT_STORE,
@@ -2909,7 +2909,7 @@ export function buildAllZonesSnapshot(zoneResults, options = {}) {
     // and the name only says which loadout the run started from.
     return {
         version: 1,
-        scriptVersion: scriptVersion(),
+        scriptVersion: simBuild(),
         savedAt,
         hours,
         fingerprint,
@@ -9677,7 +9677,7 @@ class CombatSimUI {
                 // changes how fast a fight ends changes how fast the fight eats
                 // food. Stamped here and checked on every read, the way the
                 // labyrinth sim cache stamps its persisted combat results
-                scriptVersion: scriptVersion(),
+                scriptVersion: simBuild(),
                 perHour,
             };
             writeScoped('simConsumableRates', record, 'combatExport').catch(() => {});

@@ -20,7 +20,7 @@
 
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
-import { scriptVersion } from '../../utils/script-version.js';
+import { simBuild } from '../../utils/script-version.js';
 
 /** Unscoped storage key; scoped per character with `characterKey` */
 export const UPGRADE_CHECKPOINT_KEY = 'combatSimUpgradeCheckpoint';
@@ -141,7 +141,7 @@ export function valueDigest(value) {
  */
 export function checkpointFingerprint(
     params,
-    { ownerId, dtoSignature, version = scriptVersion(), gameVersion = null, settings = null }
+    { ownerId, dtoSignature, version = simBuild(), gameVersion = null, settings = null }
 ) {
     const upgrades = {};
     for (const [key, value] of Object.entries(params || {})) {
@@ -196,7 +196,7 @@ export function baselineDigest(metrics) {
 export function isResumableCheckpoint(record, { ownerId, now = Date.now() } = {}) {
     if (!record || typeof record !== 'object' || record.cleared) return false;
     if (record.v !== CHECKPOINT_VERSION) return false;
-    if ((record.scriptVersion ?? null) !== scriptVersion()) return false;
+    if ((record.scriptVersion ?? null) !== simBuild()) return false;
     if (ownerId !== undefined && (record.ownerId ?? null) !== (ownerId ?? null)) return false;
     if (!Number.isFinite(record.savedAt) || now - record.savedAt > CHECKPOINT_MAX_AGE_MS) return false;
     if (now - record.savedAt < -60_000) return false;
@@ -325,7 +325,7 @@ export function createCheckpointWriter({ key, ownerId, fingerprint, summary, res
         v: CHECKPOINT_VERSION,
         runId,
         ownerId: ownerId ?? null,
-        scriptVersion: scriptVersion(),
+        scriptVersion: simBuild(),
         startedAt: state.startedAt,
         savedAt: now(),
         fingerprint,

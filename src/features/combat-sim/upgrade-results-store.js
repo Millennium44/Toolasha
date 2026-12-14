@@ -16,7 +16,7 @@
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
 import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
-import { fromCurrentBuild, scriptVersion } from '../../utils/script-version.js';
+import { fromCurrentBuild, simBuild } from '../../utils/script-version.js';
 
 const STORE = 'combatExport';
 const SETTING = 'combatSim_rememberUpgradeResults';
@@ -50,12 +50,7 @@ export async function saveUpgradeResults(key, results, meta = {}) {
     // A Combat Sim order-only run that found nothing carries its stamp instead, and replaces an older record the same way
     if (!results?.results?.length && !Array.isArray(meta.orderSection?.groups) && !finishedOrderPass(results)) return;
     try {
-        await writeScoped(
-            key,
-            { data: results, savedAt: Date.now(), ...meta, scriptVersion: scriptVersion() },
-            STORE,
-            true
-        );
+        await writeScoped(key, { data: results, savedAt: Date.now(), ...meta, scriptVersion: simBuild() }, STORE, true);
     } catch (error) {
         console.error('[UpgradeResultsStore] Persisting upgrade results failed:', error);
     }

@@ -5,10 +5,10 @@
  * `SkillingSuccessRate = MAX(5%, 0.70 * (1 + LevelBonus + ChallengeSuccess + Buffs))`.
  * The base factor was 0.80 before it, and live still runs that. Challenge Success is a new
  * equipment (and talisman) noncombat stat that raises the rate in those rooms and trials only.
- * Staged behind {@link isTestServer}; when the patch reaches live, delete the gate and the old branch.
+ * Staged behind the patch gate (patch-gate.js); when the patch reaches live, delete the gate and the old branch.
  */
 
-import { isTestServer } from './server-gate.js';
+import { patchRulesActive } from './patch-gate.js';
 
 /** Challenge Success noncombat stat for every skill */
 export const GENERIC_CHALLENGE_SUCCESS_FIELD = 'skillingChallengeSuccess';
@@ -19,7 +19,7 @@ export const GENERIC_CHALLENGE_SUCCESS_FIELD = 'skillingChallengeSuccess';
  * @returns {number} 0.7 on the test server, 0.8 on live
  */
 export function skillingChallengeBaseRate() {
-    return isTestServer() ? 0.7 : 0.8;
+    return patchRulesActive() ? 0.7 : 0.8;
 }
 
 /**
@@ -39,7 +39,7 @@ export function challengeSuccessField(skillId) {
  * @returns {number} Fraction (0.02 is 2%)
  */
 export function challengeSuccessFromTotals(totals, skillId) {
-    if (!isTestServer() || !totals) return 0;
+    if (!patchRulesActive() || !totals) return 0;
     return (
         (Number(totals[challengeSuccessField(skillId)]) || 0) + (Number(totals[GENERIC_CHALLENGE_SUCCESS_FIELD]) || 0)
     );

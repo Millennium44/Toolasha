@@ -33,7 +33,7 @@
  */
 
 import { expectedSpawnsPerWave } from './spawn-expectation.js';
-import { isTestServer } from './server-gate.js';
+import { patchRulesActive } from './patch-gate.js';
 
 /** What the game gives every character before gear and buffs */
 const NO_DROP_BONUSES = { combatDropRate: 0, combatRareFind: 0, combatDropQuantity: 0 };
@@ -61,7 +61,7 @@ const DUNGEON_QUANTITY_MULTIPLIER = 5;
 export function scaledDropRate(rate, perTier = 0, tier = 0) {
     // 2026-12-04 patch: the per-tier multiplier doubled, 0.1 to 0.2 (test server only). Main thread only: a
     // worker cannot see the host, so a sim-engine caller must take the payload's `dragonPlanetRules` instead.
-    const multiplier = 1 + (isTestServer() ? 0.2 : 0.1) * tier;
+    const multiplier = 1 + (patchRulesActive() ? 0.2 : 0.1) * tier;
     const raw = multiplier * ((rate || 0) + (perTier || 0) * tier);
     return Math.min(Math.max(raw, 0), 1);
 }
