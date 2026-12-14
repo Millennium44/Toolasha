@@ -235,4 +235,22 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         expect(stats()).toContain('(2000 items/hr)');
         actionTimeDisplay.disableBar();
     });
+
+    test('a drink slot change mid-run repaints the bar, whether or not a buff message follows it', () => {
+        game.details = FORAGE;
+        game.loadoutDrinks = [{ itemHrid: GATHERING_TEA }];
+        actionTimeDisplay.enableBar();
+        expect(typeof game.handlers.consumables_updated).toBe('function');
+        // The buff message lands first, while the slots still hold the tea: nothing to repaint yet
+        game.handlers.buffs_updated();
+        expect(stats()).toContain('(2000 items/hr)');
+
+        // The slots message is the one that takes the tea away, and no buff message comes after it
+        game.loadoutDrinks = [];
+        game.handlers.consumables_updated();
+        expect(stats()).toContain('(1000 items/hr)');
+
+        actionTimeDisplay.disableBar();
+        expect(game.handlers.consumables_updated).toBeUndefined();
+    });
 });
