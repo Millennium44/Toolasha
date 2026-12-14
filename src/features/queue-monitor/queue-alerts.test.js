@@ -17,9 +17,15 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         update: async (key, mutate) => {
             if (game.failStorage) return null;
+            // Lets a test change the world while a claim is in flight
+            const hook = game.afterClaimWrite;
             const next = mutate(game.store.get(key), game.store.has(key));
             if (next === undefined) return { written: false, value: game.store.get(key) };
             game.store.set(key, next);
+            if (hook && game.store.get(key) === next && Object.keys(next).length) {
+                game.afterClaimWrite = null;
+                hook();
+            }
             return { written: true, value: next };
         },
     },
@@ -74,6 +80,7 @@ beforeEach(() => {
     game.notified = [];
     game.store.clear();
     game.failStorage = false;
+    game.afterClaimWrite = null;
     game.settings = { notifications_otherCharacterIdle: true };
     queueAlerts.disable();
     queueAlerts.announced.clear();
@@ -332,6 +339,25 @@ describe('queue alerts', () => {
             await queueAlerts.check();
 
             expect(Object.keys(game.store.get('toolasha_local_alertClaims'))).toHaveLength(1);
+        });
+
+        test('a claim won while the setting is turned off is released, and the alert fires once when it is back on', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            game.afterClaimWrite = () => {
+                game.settings.notifications_otherCharacterIdle = false;
+            };
+
+            await queueAlerts.check();
+
+            expect(game.notified).toEqual([]);
+            expect(game.store.get('toolasha_local_alertClaims')).toEqual({});
+            expect(queueAlerts.announced.has('Alt')).toBe(false);
+
+            game.settings.notifications_otherCharacterIdle = true;
+            await queueAlerts.check();
+            await queueAlerts.check();
+
+            expect(game.notified).toHaveLength(1);
         });
     });
 });

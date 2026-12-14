@@ -30,7 +30,7 @@ import config from '../../core/config.js';
 import notificationService from '../notifications/notification-service.js';
 import { newlyIdleCharacters } from '../notifications/notification-predicates.js';
 import queueSnapshot from './queue-snapshot.js';
-import { claimAlert } from '../../utils/alert-claims.js';
+import { claimAlertWithToken, releaseAlert } from '../../utils/alert-claims.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
 /** How often to compare the snapshots against the clock */
@@ -116,11 +116,19 @@ class QueueAlerts {
                 if (!this._stillDue(characterId, timestamp)) return null;
             }
 
-            const won = await claimAlert('character-idle', characterId, timestamp);
-            // The claim settled either way: a loss means another tab announced this spell
+            const { won, key, token } = await claimAlertWithToken('character-idle', characterId, timestamp);
+            if (!won) {
+                // Another tab announced this spell
+                this.announced.set(characterId, timestamp);
+                return null;
+            }
+            // Delivery can have been cancelled while the claim was in flight (setting off, character
+            // switched). Give the claim back and leave `announced` unset so the alert stays recoverable.
+            if (!this._stillDue(characterId, timestamp)) {
+                await releaseAlert(key, token);
+                return null;
+            }
             this.announced.set(characterId, timestamp);
-            if (!won) return null;
-            if (!config.getSetting('notifications_otherCharacterIdle')) return null;
 
             notificationService.notify(
                 `character-idle:${characterId}`,
