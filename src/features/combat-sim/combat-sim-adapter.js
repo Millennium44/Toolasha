@@ -14,7 +14,7 @@ import bundledExpectedValueCalculator from '../market/expected-value-calculator.
 import { DUNGEON_CHEST_ENTRY_KEYS, DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { zonesDroppingItem } from '../../utils/drop-sources.js';
 import { partyLevelGaps } from '../../utils/dungeon-level-gap.js';
-import { chestsPerCompletion } from '../../utils/dungeon-chest-luck.js';
+import { chestsPerCompletion, isRefinementChest } from '../../utils/dungeon-chest-luck.js';
 import { scaledDropRate } from '../../utils/combat-drop-model.js';
 import { combatLevel } from '../../utils/combat-level.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
@@ -2079,6 +2079,11 @@ export function calculateExpectedDrops(simResult, gameData, playerHrid = 'player
                     let expected;
                     if (adjustedRate >= 1.0) {
                         expected = guaranteedChests * avgCount;
+                    } else if (isRefinementChest(drop.itemHrid)) {
+                        // The refinement chest below certainty rolls once per chest share, not once per
+                        // completion: four were seen from one solo completion at a 33% rate (test server,
+                        // 2026-11-11). The model `refinementLuck` holds the live reading to, with no jump at 1.
+                        expected = guaranteedChests * adjustedRate * avgCount;
                     } else {
                         expected = simResult.dungeonsCompleted * adjustedRate * avgCount;
                     }
