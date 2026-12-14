@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 60: goal planner, Combat Sim export, translated client
+
+- The goal planner no longer shows profit for a craft whose output has no market price, and no longer sells, decomposes or coinifies items a goal is counting on holding.
+- Combat Sim export keeps a teammate's ability order, exports you from a roster you are not seated in, and drops an export spanning a character switch.
+- On a translated client the Overlay tab button, tab dragging, custom tabs and Risk of Ruin find the character tabs, and item icons drawn with xlink:href are read.
+- Party Loot forgets the previous character's runs on a switch; the update check stops once switched off.
+
 ### Audit round 58: untradable items, houses, talismans
 
 - Untradable items (capes, task badges, guild credits) are no longer valued as taxed market sales in chest and container values, dungeon chest payouts or welcome-back totals, and Risk of Ruin shows the untradeable note for them.
