@@ -370,9 +370,12 @@ class XPTracker {
             dataManager.off('actions_updated', actionsUpdatedHandler);
         });
 
-        // If character data is already loaded, initialize immediately
+        // If character data is already loaded, initialize immediately. Read as of now: the skills on
+        // `characterData` are kept current in place, so pairing them with the login message's own
+        // timestamp dated today's experience back to the login, and a tracker switched on a few
+        // minutes after logging in under-read the rate by the whole gap until that reading aged out.
         if (dataManager.characterData) {
-            await this._onCharacterInit(dataManager.characterData);
+            await this._onCharacterInit(dataManager.characterData, { readNow: true });
         }
         // The handlers registered above are already off — `disable()` ran the
         // unregisters while this was suspended — so returning here leaves
@@ -394,8 +397,12 @@ class XPTracker {
 
     /**
      * Handle init_character_data — record starting XP snapshot.
+     * @param {Object} data - The init_character_data message, or `dataManager.characterData`
+     * @param {Object} [options]
+     * @param {boolean} [options.readNow] - The skills are the live ones rather than the message's own, so the
+     *   reading is stamped with the clock instead of the message's `currentTimestamp`
      */
-    async _onCharacterInit(data) {
+    async _onCharacterInit(data, { readNow = false } = {}) {
         const charId = data?.character?.id;
         if (!charId) return;
 
@@ -431,7 +438,7 @@ class XPTracker {
         // and saved this character's series under the other one's key.
         if (dataManager.getCurrentCharacterId() !== charId) return;
 
-        const t = data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
+        const t = !readNow && data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
 
         const characterSkills = data.characterSkills || [];
         characterSkills.forEach((skillEntry) => {

@@ -104,6 +104,46 @@ function tileCost(tile, itemDetailMap) {
     return { currencyHrid: itemHridFromIcon(costEl, itemDetailMap), cost: cost > 0 ? cost : null };
 }
 
+/**
+ * Every whole number an element shows, Toolasha's own badge left out. Read one text node at a time:
+ * the element's whole text runs neighbors together ("x10" beside "4" reads as 104).
+ *
+ * @param {Element} element - A shop tile, or the cost element inside one
+ * @returns {Set<number>}
+ */
+function shownNumbers(element) {
+    const numbers = new Set();
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.parentElement?.closest(`.${BADGE_CLASS}`)) continue;
+        for (const run of (node.nodeValue || '').match(/\d[\d,.]*/g) || []) {
+            numbers.add(Number(run.replace(/[^\d]/g, '')));
+        }
+    }
+    return numbers;
+}
+
+/**
+ * Which of several lines selling one item a tile is, from the token cost it shows. A number is matched
+ * whole, never as part of a longer one (a cost of 5 is not the 5 in 50), and the tile's own badge is
+ * not read: the per-token figure drawn on the last refresh holds digits of its own. The cost element's
+ * numbers are tried before the rest of the tile's.
+ *
+ * @param {Element} tile - A Labyrinth or Task shop tile
+ * @param {Array<{cost: number}>} candidates - The lines selling the tile's item
+ * @returns {Object|undefined} The line, or undefined when the tile shows none of the costs
+ */
+function lineForTileCost(tile, candidates) {
+    const costEl = tile.querySelector(COST_SELECTOR);
+    const sources = costEl && costEl !== tile ? [costEl, tile] : [tile];
+    for (const source of sources) {
+        const numbers = shownNumbers(source);
+        const line = candidates.find((entry) => numbers.has(entry.cost));
+        if (line) return line;
+    }
+    return undefined;
+}
+
 class ShopTokenValues {
     constructor() {
         this.unregisterHandlers = [];
@@ -215,18 +255,13 @@ class ShopTokenValues {
             this.renderTile(tile, match);
         }
 
-        // A shop that offers one item more than once: the tile's own digits say which line
+        // A shop that offers one item more than once: the tile's own numbers say which line
         const renderGrid = (tiles, currencyHrid) => {
             const shop = linesByCurrency.get(currencyHrid);
             for (const tile of tiles) {
                 const itemHrid = tileItemHrid(tile, itemDetailMap);
                 const candidates = shop.lines.filter((entry) => entry.itemHrid === itemHrid);
-                const line =
-                    candidates.length <= 1
-                        ? candidates[0]
-                        : candidates.find((entry) =>
-                              (tile.textContent || '').replace(/[,\s]/g, '').includes(String(entry.cost))
-                          );
+                const line = candidates.length <= 1 ? candidates[0] : lineForTileCost(tile, candidates);
                 this.renderTile(tile, line ? { line, best: shop.best } : null);
             }
         };
