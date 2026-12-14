@@ -338,7 +338,7 @@ class InstantOrderGap {
         const itemHrid = modalItemHrid(modal);
         const level = modalEnhancementLevel(modal);
         const cached = itemHrid ? this.orderBooks.get(itemHrid) : null;
-        let books = cached && Date.now() - cached.receivedAt <= MAX_BOOK_AGE_MS ? cached.books : null;
+        const books = cached && Date.now() - cached.receivedAt <= MAX_BOOK_AGE_MS ? cached.books : null;
         const fillBooks = books || (kind === 'listing' || kind === 'buy' ? lastBookFor(itemHrid) : null);
         if (kind === 'listing') {
             existing?.remove();
