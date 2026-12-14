@@ -9,6 +9,7 @@ import {
     watchlistTotals,
     sortRows,
     mergeWatchlists,
+    entryKey,
 } from './watchlist.js';
 
 const item = (hrid, name) => ({ hrid, name: name || hrid });
@@ -502,5 +503,21 @@ describe('a device whose clock runs ahead (#1227)', () => {
 
         expect(mergeWatchlists(b, a).entries.map((e) => e.hrid)).toEqual(['/items/x']);
         expect(mergeWatchlists(a, b).entries.map((e) => e.hrid)).toEqual(['/items/x']);
+    });
+});
+
+describe('addToWatchlist and the belt rename', () => {
+    test('a belt already on the list under its other name is not added again; another level is', () => {
+        const entries = [{ hrid: '/items/large_talisman_belt', name: 'Large Talisman Belt', source: null }];
+        const out = addToWatchlist(entries, [
+            { hrid: '/items/orions_belt', name: "Orion's Belt" },
+            { hrid: '/items/orions_belt', name: "Orion's Belt +2", enhancementLevel: 2 },
+            { hrid: '/items/dragon_belt', name: 'Dragon Belt' },
+        ]);
+        expect(out.map((e) => entryKey(e))).toEqual([
+            '/items/large_talisman_belt',
+            '/items/orions_belt::2',
+            '/items/dragon_belt',
+        ]);
     });
 });

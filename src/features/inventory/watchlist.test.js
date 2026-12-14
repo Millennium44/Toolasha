@@ -1338,3 +1338,44 @@ describe('a belt watched under its old hrid', () => {
         expect(isWatched('/items/orions_belt')).toBe(false);
     });
 });
+
+describe('a belt saved under both of its names', () => {
+    const beltGame = () => {
+        game.data = {
+            ...game.data,
+            itemDetailMap: { ...itemDetailMap, '/items/orions_belt': { name: "Orion's Belt", sellPrice: 1000 } },
+        };
+        game.inventory = [{ itemHrid: '/items/orions_belt', count: 2, enhancementLevel: 0 }];
+        game.prices['/items/orions_belt'] = { ask: 5_000_000, bid: 4_000_000 };
+    };
+
+    test('shows one row, under the name the game lists now, so the held count is not doubled', async () => {
+        beltGame();
+        storageMock.storeFor('settings').set('watchlist_beltrows', {
+            entries: [
+                { hrid: '/items/large_talisman_belt', name: 'Large Talisman Belt' },
+                { hrid: '/items/orions_belt', name: "Orion's Belt" },
+                // Another level is another row
+                { hrid: '/items/large_talisman_belt', name: 'Large Talisman Belt +3', enhancementLevel: 3 },
+            ],
+        });
+        game.characterId = 'beltrows';
+        await game.dmHandlers.character_switched();
+
+        const rows = watchlistRows();
+        const plain = rows.filter((r) => !r.enhancementLevel);
+        expect(plain.map((r) => r.hrid)).toEqual(['/items/orions_belt']);
+        expect(plain[0].held).toBe(2);
+        expect(rows.filter((r) => r.enhancementLevel === 3)).toHaveLength(1);
+        // Nothing stored is rewritten or dropped
+        expect(watchlistEntries()).toHaveLength(3);
+    });
+
+    test('watching a belt by its new name when its old name is on the list adds no second row', () => {
+        beltGame();
+        watchItem('/items/large_talisman_belt', 'Large Talisman Belt');
+        watchItem('/items/orions_belt', "Orion's Belt");
+        expect(watchlistEntries().map((e) => e.hrid)).toEqual(['/items/large_talisman_belt']);
+        expect(isWatched('/items/orions_belt')).toBe(true);
+    });
+});

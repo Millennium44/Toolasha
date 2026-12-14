@@ -277,7 +277,12 @@ export function watchItem(itemHrid, name, enhancementLevel = 0) {
     // The level is in the name because the name is the whole of what a row says
     // it is about; two rows reading "Cheese Sword" would be unreadable
     const label = name || (level > 0 ? `${nameOf(itemHrid)} +${level}` : nameOf(itemHrid));
-    const key = watchlistKey(itemHrid, level);
+    // A belt already listed under its other name keeps that row (addToWatchlist adds no second one), so the row
+    // restamped and un-tombstoned is whichever name holds it
+    const held = storeHridsFor(itemHrid)
+        .map((hrid) => watchlistKey(hrid, level))
+        .find((candidate) => state.entries.some((entry) => entryKey(entry) === candidate));
+    const key = held || watchlistKey(itemHrid, level);
     // Stamped after any removal of it, so a sync fold with a copy holding that removal keeps the row
     const addedAt = stampAfter([state.removed?.[key]]);
     state.entries = restampCovered(
@@ -422,7 +427,18 @@ export function watchlistRows() {
     // now; the row itself keeps the hrid it was saved with
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
     const live = (hrid) => resolveBeltHrid(hrid, itemDetailMap);
-    const rows = valueWatchlist(state.entries, {
+    // A list holding a belt under both names (two devices, one before the rename) shows it once, preferring the
+    // row saved under the current name, so its held count and value are not counted twice
+    const rowFor = new Map();
+    for (const entry of state.entries) {
+        const shown = watchlistKey(live(entry.hrid), entry.enhancementLevel);
+        const kept = rowFor.get(shown);
+        if (!kept || (kept.hrid !== live(kept.hrid) && entry.hrid === live(entry.hrid))) rowFor.set(shown, entry);
+    }
+    const shownEntries = state.entries.filter(
+        (entry) => rowFor.get(watchlistKey(live(entry.hrid), entry.enhancementLevel)) === entry
+    );
+    const rows = valueWatchlist(shownEntries, {
         quantityOf: (hrid, level) => heldCount(live(hrid), level),
         pricesFor: (hrid, level) => getItemPrices(live(hrid), level),
         vendorOf: (hrid) => vendorPriceOf(live(hrid)),
