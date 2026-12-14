@@ -487,6 +487,8 @@ export function createResourceLedger(startingGold = 0) {
      * never hears of it: what their earning legs eat (alchemy), and the +0 copy an equipment goal enhances
      */
     const spentStock = new Map();
+    /** @type {Map<string, number>} worn +0 copies earlier equipment goals already count as their base, by item */
+    const wornClaims = new Map();
 
     /**
      * The same rate, with what earlier goals took already gone from its ceiling.
@@ -578,6 +580,9 @@ export function createResourceLedger(startingGold = 0) {
                     const taken = claimsApply() ? num(stockClaims.get(itemHrid)?.count) : 0;
                     return Math.max(0, free - taken - num(spentStock.get(itemHrid)));
                 },
+                // Worn +0 copies no goal above has already counted as its base
+                wornFree: (itemHrid) =>
+                    Math.max(0, num(ask(context, 'wornCount', [itemHrid, 0], 0)) - num(wornClaims.get(itemHrid))),
                 reservationNote: (short, itemHrid, goalId) => {
                     const own = ask(context, 'reservationNote', [short, itemHrid, goalId], '');
                     const claim = claimsApply() ? stockClaims.get(itemHrid) : null;
@@ -635,11 +640,13 @@ export function createResourceLedger(startingGold = 0) {
                 stockClaims.set(line.itemHrid, claim);
             }
 
-            // The +0 copy an equipment goal enhances (or already is) is kept, not free to sell below
+            // The +0 copy an equipment goal enhances (or already is) is kept, not free to sell below. A worn copy
+            // is used first and is never in the bag alchemy sells from; only a copy from the bag comes off it
             for (const step of plan.steps || []) {
                 const base = step.details;
                 if (plan.type !== 'equipment' || base?.ownedEnhancementLevel !== 0 || !base.itemHrid) continue;
-                spentStock.set(base.itemHrid, num(spentStock.get(base.itemHrid)) + 1);
+                const claimed = base.baseFromBag === false ? wornClaims : spentStock;
+                claimed.set(base.itemHrid, num(claimed.get(base.itemHrid)) + 1);
                 break;
             }
 
@@ -1078,6 +1085,10 @@ function planEquipmentGoal(goal, context) {
     const target = num(goal.enhancementLevel);
     const name = ask(context, 'itemName', [itemHrid], null) || itemHrid.split('/').pop();
     const owned = num(ask(context, 'ownedEnhancementLevel', [itemHrid], -1), -1);
+    // Whether the +0 copy this goal holds is a bag copy: a worn one (not already some goal above's base) is used
+    // first, and a worn copy is not one alchemy could sell
+    const wornFree = num(ask(context, 'wornFree', [itemHrid], ask(context, 'wornCount', [itemHrid, 0], 0)));
+    const baseFromBag = owned === 0 && !(wornFree > 0);
 
     const warnings = [];
     if (owned >= target) {
@@ -1088,7 +1099,7 @@ function planEquipmentGoal(goal, context) {
                     kind: 'acquire',
                     description: `Already own ${name}${target > 0 ? ` +${target}` : ''}`,
                     done: true,
-                    details: { itemHrid, ownedEnhancementLevel: owned },
+                    details: { itemHrid, ownedEnhancementLevel: owned, baseFromBag },
                 }),
             ],
             warnings,
@@ -1188,7 +1199,7 @@ function planEquipmentGoal(goal, context) {
                 kind: 'acquire',
                 description: `Already hold ${name}${owned > 0 ? ` +${owned}` : ''}`,
                 done: true,
-                details: { itemHrid, ownedEnhancementLevel: owned },
+                details: { itemHrid, ownedEnhancementLevel: owned, baseFromBag },
             })
         );
     }
@@ -1249,7 +1260,7 @@ function planEquipmentGoal(goal, context) {
 
     const spend = peakFunds(orderSteps(steps));
     // The +0 copy the plan enhances is not also sold to fund it
-    const baseUse = new Map(owned === 0 ? [[itemHrid, 1]] : []);
+    const baseUse = new Map(baseFromBag ? [[itemHrid, 1]] : []);
     const { step: funding, warnings: fundingWarnings } = fundingStep(
         context,
         spend,

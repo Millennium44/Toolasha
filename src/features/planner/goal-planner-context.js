@@ -164,6 +164,22 @@ function bestOwnedLevel(itemHrid) {
 }
 
 /**
+ * How many copies of an item at one enhancement level are worn.
+ * @param {string} itemHrid - The item
+ * @param {number} [level=0] - Enhancement level
+ * @returns {number} Equipped copies at that level
+ */
+function wornCount(itemHrid, level = 0) {
+    const equipment = dataManager.getEquipment();
+    if (!equipment) return 0;
+    let count = 0;
+    for (const item of equipment.values()) {
+        if (item?.itemHrid === itemHrid && (item.enhancementLevel || 0) === level) count += 1;
+    }
+    return count;
+}
+
+/**
  * A skill's level and experience.
  * @param {string} skillHrid - The skill
  * @returns {{level: number, experience: number}} Its state, or level 1 when unknown
@@ -1312,6 +1328,7 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
                 excludeOwner: goalId ? `${RESERVATION_OWNER_PREFIX}${goalId}` : null,
             }),
         ownedEnhancementLevel: bestOwnedLevel,
+        wornCount,
         houseLevel: (roomHrid) => dataManager.getHouseRoomLevel(roomHrid),
 
         goldRates: () => rates,

@@ -707,6 +707,78 @@ describe('one bagful, shared between the goals', () => {
             expect(step(plans[1], 'earn').details.legs.map((leg) => leg.rate.label)).toEqual(['Milk a Cow']);
         });
 
+        describe('a worn +0 copy is the base before a bag copy', () => {
+            const CAPE = '/items/cape';
+            /**
+             * Equipment goals on the cape, then a gold goal that could decompose capes from the bag
+             * @param {Array<number>} targets - Enhancement targets of the cape goals, in order
+             * @param {{worn: number, bag: number}} copies - +0 capes worn and in the bag
+             * @returns {Array<string>} The gold goal's earning legs, as `label xUnits`
+             */
+            const goldLegs = (targets, { worn, bag }) => {
+                const plans = planGoals(
+                    [
+                        ...targets.map((level, index) => ({
+                            id: `e${index}`,
+                            type: 'equipment',
+                            itemHrid: CAPE,
+                            enhancementLevel: level,
+                        })),
+                        { id: 'g', type: 'gold', amount: 100_000_000 },
+                    ],
+                    context({
+                        // Enough for the cape goals' runs, not for the gold goal
+                        gold: 3_000_000,
+                        ownedEnhancementLevel: () => 0,
+                        wornCount: (hrid, level) => (hrid === CAPE && level === 0 ? worn : 0),
+                        owned: (hrid) => (hrid === CAPE ? bag : 0),
+                        enhance: () => ({
+                            attempts: 10,
+                            totalCost: 1_000_000,
+                            totalTimeSeconds: 600,
+                            baseCost: 0,
+                            materialBill: [{ itemHrid: '/items/x', count: 10, unitPrice: 100_000 }],
+                        }),
+                        goldRates: () => [
+                            milking,
+                            {
+                                label: 'Decompose Cape',
+                                kind: 'alchemy',
+                                itemHrid: CAPE,
+                                goldPerHour: 900_000_000,
+                                sustainable: {
+                                    gold: bag * 4_000_000,
+                                    goldPerUnit: 4_000_000,
+                                    units: bag,
+                                    source: 'inventory',
+                                },
+                            },
+                        ],
+                    })
+                );
+                const earn = plans[plans.length - 1].steps.find((entry) => entry.id === 'earn');
+                return earn.details.legs.map((leg) => `${leg.rate.label} x${Math.round(leg.units ?? 0)}`);
+            };
+
+            test('the goal enhances the worn cape, so the bag spare stays free to the goal below', () => {
+                expect(goldLegs([5], { worn: 1, bag: 1 })[0]).toBe('Decompose Cape x1');
+            });
+
+            test('with no worn cape the bag copy is still the base, and kept', () => {
+                expect(goldLegs([5], { worn: 0, bag: 1 })).toEqual(['Milk a Cow x0']);
+            });
+
+            test('a goal already met by the worn cape keeps nothing from the bag', () => {
+                expect(goldLegs([0], { worn: 1, bag: 1 })[0]).toBe('Decompose Cape x1');
+            });
+
+            test('two goals on the cape do not both count the one worn copy', () => {
+                // The first takes the worn cape, the second a bag copy: one of the two bag capes is left
+                expect(goldLegs([5, 7], { worn: 1, bag: 2 })[0]).toBe('Decompose Cape x1');
+                expect(goldLegs([5, 7], { worn: 1, bag: 1 })).toEqual(['Milk a Cow x0']);
+            });
+        });
+
         test('two methods on one stack share it, though the market cut each below the stack', () => {
             // 500 logs; the book lets decompose realize 50 of them and transmute 30
             const decompose = {
