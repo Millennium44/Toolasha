@@ -680,6 +680,27 @@ describe('party members whose cached profile cannot be trusted', () => {
         expect(result.yourSlotIndex).toBeNull();
     });
 
+    test('a single-player export from a roster that leaves you out is still yours', async () => {
+        const now = Date.now();
+        dataManagerMock.characterData = {
+            ...partyCharacter(),
+            characterSkills: [{ skillHrid: '/skills/attack', level: 42 }],
+            partyInfo: {
+                party: { actionHrid: '/actions/combat/fly', difficultyTier: 0 },
+                partySlotMap: { 1: { characterID: 'char-fresh' }, 2: { characterID: 'char-shy' } },
+            },
+        };
+        globalThis.GM_getValue = vi.fn((key) =>
+            key === 'toolasha_profile_list' ? JSON.stringify(profiles(now)) : null
+        );
+
+        const result = await constructExportObject(null, true);
+
+        expect(result.exportObj.name).toBe('Me');
+        expect(result.exportObj.player.attackLevel).toBe(42);
+        expect(result.exportObj.player.equipment).toEqual([]);
+    });
+
     test('an old but geared profile warns without changing what is exported', async () => {
         const now = Date.now();
         const list = profiles(now);

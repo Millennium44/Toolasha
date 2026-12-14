@@ -995,14 +995,14 @@ export async function constructExportObject(externalProfileId = null, singlePlay
 
     // If single-player format requested, return just the player object
     if (singlePlayerFormat && exportObj[yourSlotIndex]) {
-        // Always use yourSlotIndex — defaults to 1 for solo, set to actual slot in any party size
-        const slotToExport = yourSlotIndex;
-
-        // Parse the player JSON string back to an object
-        const playerObj = JSON.parse(exportObj[slotToExport]);
+        // Your own slot when the roster seated you. When it did not, slot 1 is a teammate (or blank), so you are
+        // built directly, the rule the group format keeps by reporting no slot as yours.
+        const playerObj = selfSeated
+            ? JSON.parse(exportObj[yourSlotIndex])
+            : constructSelfPlayer(characterObj, clientObj);
 
         // Add required fields for solo format
-        playerObj.name = playerIDs[slotToExport - 1];
+        playerObj.name = selfSeated ? playerIDs[yourSlotIndex - 1] : characterObj.character?.name || 'Player 1';
         playerObj.zone = zone;
 
         return {
