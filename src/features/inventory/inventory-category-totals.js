@@ -10,14 +10,16 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import marketAPI from '../../api/marketplace.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
 import inventorySort from './inventory-sort.js';
 import { summarizeTileValues, unpricedTitle, UNPRICED_MARK } from './inventory-unpriced.js';
-import { BADGE_MODE_SETTING, totalValueKey } from './inventory-badge-mode.js';
+import { BADGE_MODE_SETTING, totalValueKey, showsItemPriceBadges } from './inventory-badge-mode.js';
 import { formatKMB } from '../../utils/formatters.js';
 import * as dom from '../../utils/dom.js';
 import { getIconHref } from '../../utils/game-lookups.js';
 import { setTextIfChanged } from '../../utils/text-if-changed.js';
+import { pricesMoved } from '../../utils/price-change.js';
 
 const CSS_ID = 'mwi-inv-category-totals';
 const SPAN_ATTR = 'data-mwi-category-total';
@@ -64,6 +66,7 @@ function isCurrencyIcon(iconId) {
 }
 
 const ITEMS_UPDATED_DEBOUNCE_MS = 300;
+const PRICE_UPDATE_DEBOUNCE_MS = 500;
 
 class InventoryCategoryTotals {
     constructor() {
@@ -76,6 +79,8 @@ class InventoryCategoryTotals {
         this.unwatchSortMode = null;
         this.tabClickHandler = null;
         this.tabSwitchDebounceTimer = null;
+        this.priceUpdateHandler = null;
+        this.priceUpdateDebounceTimer = null;
     }
 
     initialize() {
@@ -147,6 +152,21 @@ class InventoryCategoryTotals {
 
         // So does the sorted side, and turning Inventory Sort off clears it with no render behind it
         this.unwatchSortMode = inventorySort.onModeChange(() => this.scheduleUpdate());
+
+        // A moved market price moves the totals. Inventory Sort and the per-item price badges each
+        // drive a render on one, which redraws this provider; with both off nothing did, and the
+        // labels kept the prices they were first drawn with until the inventory itself changed.
+        this.priceUpdateHandler = (change) => {
+            if (!pricesMoved(change)) return;
+            if (inventorySort.isInitialized || showsItemPriceBadges()) return;
+            clearTimeout(this.priceUpdateDebounceTimer);
+            this.priceUpdateDebounceTimer = setTimeout(() => {
+                this.priceUpdateDebounceTimer = null;
+                if (!this.isInitialized || inventorySort.isInitialized || showsItemPriceBadges()) return;
+                this.repriceAndSchedule();
+            }, PRICE_UPDATE_DEBOUNCE_MS);
+        };
+        marketAPI.on?.(this.priceUpdateHandler);
     }
 
     /**
@@ -177,6 +197,13 @@ class InventoryCategoryTotals {
             if (this.itemsUpdatedHandler) {
                 dataManager.off('items_updated', this.itemsUpdatedHandler);
                 this.itemsUpdatedHandler = null;
+            }
+
+            clearTimeout(this.priceUpdateDebounceTimer);
+            this.priceUpdateDebounceTimer = null;
+            if (this.priceUpdateHandler) {
+                marketAPI.off?.(this.priceUpdateHandler);
+                this.priceUpdateHandler = null;
             }
 
             clearTimeout(this.tabSwitchDebounceTimer);

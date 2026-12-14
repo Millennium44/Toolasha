@@ -76,6 +76,13 @@ vi.mock('../../core/config.js', () => ({
         },
     },
 }));
+const market = vi.hoisted(() => ({ listeners: new Set() }));
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        on: (fn) => market.listeners.add(fn),
+        off: (fn) => market.listeners.delete(fn),
+    },
+}));
 vi.mock('../../core/data-manager.js', () => ({ default: dm }));
 vi.mock('./inventory-badge-manager.js', () => ({ default: badgeManagerMock }));
 const sortMock = vi.hoisted(() => ({
@@ -570,5 +577,60 @@ describe('the sorted side', () => {
 
         inventoryCategoryTotals.disable();
         expect(sortMock.modeListeners.size).toBe(0);
+    });
+});
+
+describe('freshness against a moved market price', () => {
+    function oneCategory(askValue) {
+        const inventory = document.createElement('div');
+        const category = document.createElement('div');
+        category.className = 'Inventory_itemGrid__20YAH';
+        const label = document.createElement('div');
+        label.className = 'Inventory_label';
+        label.textContent = 'Food';
+        const item = document.createElement('div');
+        item.className = 'Item_itemContainer';
+        item.dataset.hrid = '/items/cheese';
+        item.dataset.askValue = String(askValue);
+        category.append(label, item);
+        inventory.appendChild(category);
+        document.body.appendChild(inventory);
+        badgeManagerMock.currentInventoryElem = inventory;
+        return label;
+    }
+
+    afterEach(() => {
+        sortMock.isInitialized = false;
+    });
+
+    test('with Inventory Sort and the price badges off, a price move reprices the label', async () => {
+        const label = oneCategory(1000);
+        inventoryCategoryTotals.initialize();
+        inventoryCategoryTotals.updateAllCategoryTotals();
+        expect(label.textContent).toContain('1000');
+
+        badgeManagerMock.prices.set('/items/cheese', 400);
+        for (const fn of market.listeners) fn({ full: false, keys: new Set(['/items/cheese:0']) });
+        await vi.advanceTimersByTimeAsync(600);
+
+        expect(label.textContent).toContain('400');
+    });
+
+    test('a burst that moved nothing, or one Inventory Sort will answer, renders nothing here', async () => {
+        oneCategory(1000);
+        inventoryCategoryTotals.initialize();
+        for (const fn of market.listeners) fn({ full: false, keys: new Set() });
+        await vi.advanceTimersByTimeAsync(600);
+        sortMock.isInitialized = true;
+        for (const fn of market.listeners) fn({ full: true });
+        await vi.advanceTimersByTimeAsync(600);
+        expect(badgeManagerMock.renderAllBadges).not.toHaveBeenCalled();
+    });
+
+    test('disable() removes the market listener', () => {
+        inventoryCategoryTotals.initialize();
+        expect(market.listeners.size).toBe(1);
+        inventoryCategoryTotals.disable();
+        expect(market.listeners.size).toBe(0);
     });
 });
