@@ -118,6 +118,9 @@ export function abilityPlan({ ability, perBookExperience, bookPrice, table, targ
         // Zero books is free whether or not the book has a price
         costToNext: next === null ? null : next === 0 ? 0 : !price ? null : next * price,
         targetLevel: target,
+        // The level asked for, kept when the ability is already at or past it (targetLevel is null
+        // then), so a total aimed at one level can tell "already there" from "no target set"
+        aimedLevel: targetLevel > 0 ? targetLevel : null,
         booksToTarget: toTarget,
         costToTarget: toTarget === null ? null : toTarget === 0 ? 0 : !price ? null : toTarget * price,
     };
@@ -155,9 +158,14 @@ export function cheapestNextLevel(plans) {
 export function aimedTotals(plans) {
     return planTotals(
         (plans || []).map((plan) =>
-            !plan || plan.targetLevel === null
+            !plan
                 ? plan
-                : { ...plan, booksToNext: plan.booksToTarget, costToNext: plan.costToTarget }
+                : plan.targetLevel !== null
+                  ? { ...plan, booksToNext: plan.booksToTarget, costToNext: plan.costToTarget }
+                  : // Aimed at a level it has already reached: nothing to buy, not its next level
+                    plan.aimedLevel > 0 && plan.level >= plan.aimedLevel
+                    ? { ...plan, booksToNext: 0, costToNext: 0 }
+                    : plan
         )
     );
 }
