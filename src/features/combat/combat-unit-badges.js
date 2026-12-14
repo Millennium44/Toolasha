@@ -350,12 +350,13 @@ export function tilesForSource(tiles, source, portraitDpsOn) {
  * that skip needs no timeout to reverse: it re-evaluates on every draw.
  *
  * @param {'trial'|'run'} source - From {@link badgeSource}
+ * @param {Iterable<Element>} [areas] - Every players area on the page; searched for when not given
  * @returns {HTMLElement|null} The first players area belonging to that
  *   source, or null when none is on the page
  */
-function playersAreaFor(source) {
+function playersAreaFor(source, areas = document.querySelectorAll(PLAYERS_AREA)) {
     let own = null;
-    for (const area of document.querySelectorAll(PLAYERS_AREA)) {
+    for (const area of areas) {
         if (isTrialArea(area) === (source === 'trial')) {
             if (!own) own = area;
         } else {
@@ -387,6 +388,13 @@ class CombatUnitBadges {
         this.unregisterReady = null;
         this.timers = createTimerRegistry();
         this.drawScheduled = null;
+        /**
+         * The players areas the last search found, for the one-second tick to reuse. Dropped whenever the
+         * observer reports a players area or a unit tile arriving, and searched for again once one of them has
+         * left the page, so a tick only skips the search while the page still holds exactly what it found.
+         * @type {Array<Element>|null}
+         */
+        this.areas = null;
     }
 
     initialize() {
@@ -410,7 +418,7 @@ class CombatUnitBadges {
         this.timers.registerInterval(
             setInterval(() => {
                 if (typeof document !== 'undefined' && document.hidden) return;
-                this._draw();
+                this._draw({ reuseAreas: true });
             }, REFRESH_MS),
             'combatUnitBadges.tick'
         );
@@ -433,11 +441,14 @@ class CombatUnitBadges {
         if (typeof document !== 'undefined') {
             for (const badge of document.querySelectorAll(`[${BADGE_MARK}]`)) removeBadge(badge);
         }
+        this.areas = null;
         this.isInitialized = false;
     }
 
     /** At most one redraw per frame's worth of mutations, however many asked for it */
     _scheduleDraw() {
+        // Something arrived in a battle panel: the next draw searches the page again
+        this.areas = null;
         if (this.drawScheduled !== null) return;
         this.drawScheduled = setTimeout(() => {
             this.drawScheduled = null;
@@ -445,12 +456,21 @@ class CombatUnitBadges {
         }, 0);
     }
 
-    /** Put a badge on every party tile whose player is in the table */
-    _draw() {
+    /**
+     * Put a badge on every party tile whose player is in the table
+     * @param {Object} [options]
+     * @param {boolean} [options.reuseAreas=false] - The timer's draw: take the players areas the last search found
+     *   while all of them are still on the page, rather than searching the whole page every second with a
+     *   substring-class selector no index answers
+     */
+    _draw({ reuseAreas = false } = {}) {
         try {
             if (typeof document === 'undefined') return;
             const { players, source } = badgeSource();
-            const area = playersAreaFor(source);
+            if (!(reuseAreas && this.areas?.every((area) => area.isConnected))) {
+                this.areas = [...document.querySelectorAll(PLAYERS_AREA)];
+            }
+            const area = playersAreaFor(source, this.areas);
             if (!area) return;
 
             const tiles = tilesForSource(partyTiles(area), source, config.getSetting('portraitDps') === true);
