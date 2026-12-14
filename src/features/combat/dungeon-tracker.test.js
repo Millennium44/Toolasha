@@ -6260,3 +6260,48 @@ describe('party chat stamps on a device whose clock is wrong', () => {
         expect(tracker.getCurrentRun().totalElapsed).toBe(200_000);
     });
 });
+
+describe('audit r75 edges', () => {
+    const CHEST = '/items/chimerical_chest';
+
+    test('a solo last wave that ends the action without its chest is not banked as a clear either', async () => {
+        game.actions = [{ id: 501, actionHrid: DEN, difficultyTier: 0, ordinal: 0, isDone: false, maxCount: 1 }];
+        game.actionDetails[DEN] = {
+            name: 'Chimerical Den',
+            combatZoneInfo: { isDungeon: true, dungeonInfo: { rewardDropTable: [{ itemHrid: CHEST, dropRate: 1 }] } },
+        };
+        beTracking({ currentWave: 10, wavesCompleted: 9, maxWaves: 10, battleId: 1, partyNames: ['Marketcow'] });
+
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, difficultyTier: 0, wave: 0, isDone: true },
+            endCharacterItems: [{ itemHrid: '/items/dragon_fruit_gummy', count: 37 }],
+        });
+        await flush();
+
+        expect(game.savedRuns).toEqual([]);
+        expect(tracker.isTracking).toBe(false);
+    });
+
+    test('a server-stamped end with no opening count is timed against the start on the server clock', async () => {
+        const clock = await import('../../core/server-clock.js');
+        const startAt = Date.parse('2026-08-04T10:10:00.000Z');
+        vi.setSystemTime(startAt + 120_000);
+        clock.resetServerClock();
+        // Ten minutes fast: the run began 10:00 server time and the server ended it at 10:02
+        clock.noteServerStamp(Date.now() - 600_000, Date.now());
+        try {
+            await tracker.recordAttempt({
+                run: { dungeonHrid: DEN, tier: 1, startTime: startAt, partyNames: ['Marketcow'], wavesCompleted: 3 },
+                result: 'cancel',
+                endTimestamp: Date.parse('2026-08-04T10:02:00.000Z'),
+                endFromServer: true,
+                firstTimestamp: null,
+                soloName: 'Marketcow',
+            });
+            expect(game.savedRuns).toHaveLength(1);
+            expect(game.savedRuns[0].run).toMatchObject({ duration: 120_000, timestamp: '2026-08-04T10:00:00.000Z' });
+        } finally {
+            clock.resetServerClock();
+        }
+    });
+});

@@ -2336,7 +2336,8 @@ class DungeonTracker {
         // A solo run's last wave that paid no chest was lost, not cleared: the
         // fatal wave sends this update too. Left counted, the run was banked as
         // a clear here, or by the next run's wave 1.
-        if (allWavesCompleted && !action.isDone && this.isSoloRun() && this.runRewardWithheld(data)) {
+        // The same holds when the update also ends the action: it then takes the early-exit path below.
+        if (allWavesCompleted && this.isSoloRun() && this.runRewardWithheld(data)) {
             this.currentRun.wavesCompleted = this.currentRun.maxWaves - 1;
             allWavesCompleted = false;
             this.saveInProgressRun();
@@ -2928,7 +2929,9 @@ class DungeonTracker {
         // Both ends on one clock: a server-stamped end pairs with the server-stamped start, and a wall-clock
         // end (a solo death, a paused run given up) with the local start, whatever the client clock is off by
         const serverStart = endFromServer === true && Number.isFinite(firstTimestamp) ? firstTimestamp : null;
-        const start = serverStart ?? run.startTime;
+        // A server-stamped end with no server start is still timed on one clock: the local start is moved
+        // onto the server's (see `serverClockShift`)
+        const start = serverStart ?? (endFromServer === true ? run.startTime + serverClockShift() : run.startTime);
         if (!Number.isFinite(start)) return false;
         const validated = serverStart !== null && endFromServer === true;
         // A wall clock across a sleep is no measure of anything
@@ -2954,7 +2957,9 @@ class DungeonTracker {
         return dungeonTrackerStorage.saveTeamRun(dungeonTrackerStorage.getTeamKey(team), {
             // A locally timed start is moved onto the server-corrected clock the Clear History epoch uses (the
             // duration above stays on the one clock it was measured on); a server-stamped start is already there
-            timestamp: new Date(serverStart ?? start + (serverNow() - Date.now())).toISOString(),
+            timestamp: new Date(
+                serverStart ?? (endFromServer === true ? start : start + serverClockShift())
+            ).toISOString(),
             duration,
             dungeonName: dungeonInfo ? dungeonInfo.name : 'Unknown',
             dungeonHrid: run.dungeonHrid,
