@@ -6,7 +6,61 @@
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
-import { getItemHridFromName } from '../../utils/game-lookups.js';
+import { getItemHridFromName, getItemHridFromIconHref, getIconHref } from '../../utils/game-lookups.js';
+
+/** target hrid -> every item whose transmute drop table holds it, for one item map (rebuilt when the map changes) */
+let sourcesIndex = { map: null, byTarget: null };
+
+/**
+ * Every item that can transmute into each item, from the game's drop tables.
+ * @param {Object} itemDetailMap - Game item map
+ * @returns {Map<string, Set<string>>}
+ */
+function transmuteSourcesByTarget(itemDetailMap) {
+    if (sourcesIndex.map === itemDetailMap) return sourcesIndex.byTarget;
+    const byTarget = new Map();
+    for (const [hrid, details] of Object.entries(itemDetailMap)) {
+        for (const entry of details?.alchemyDetail?.transmuteDropTable || []) {
+            if (!entry?.itemHrid) continue;
+            if (!byTarget.has(entry.itemHrid)) byTarget.set(entry.itemHrid, new Set());
+            byTarget.get(entry.itemHrid).add(hrid);
+        }
+    }
+    sourcesIndex = { map: itemDetailMap, byTarget };
+    return byTarget;
+}
+
+/**
+ * The item a "Transmuted From" list belongs to, from the list itself: the one item whose sources in the
+ * game data are exactly the items listed. For a game running in another language, where the title does
+ * not name an item in English.
+ * @param {Array<string>} sourceHrids - The items the list shows
+ * @param {Object} itemDetailMap - Game item map
+ * @returns {string|null} null unless exactly one item fits
+ */
+export function inferTransmuteTarget(sourceHrids, itemDetailMap) {
+    if (!sourceHrids.length || !itemDetailMap) return null;
+    const listed = new Set(sourceHrids);
+    const matches = [];
+    for (const [target, sources] of transmuteSourcesByTarget(itemDetailMap)) {
+        if (sources.size !== listed.size) continue;
+        if ([...listed].every((hrid) => sources.has(hrid))) matches.push(target);
+    }
+    return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * The item a "Transmuted From" row shows: its icon sprite first (the same in every game language),
+ * its English name as the fallback.
+ * @param {Element} sourceItemElem - An `ItemDictionary_item` row
+ * @returns {string|null}
+ */
+function sourceItemHridOf(sourceItemElem) {
+    const fromIcon = getItemHridFromIconHref(getIconHref(sourceItemElem, 'items_sprite'));
+    if (fromIcon) return fromIcon;
+    const nameElem = sourceItemElem.querySelector('[class*="Item_name"]');
+    return nameElem ? getItemHridFromName(nameElem.textContent.trim()) : null;
+}
 
 /**
  * TransmuteRates class manages success rate display in Item Dictionary
@@ -97,35 +151,30 @@ class TransmuteRates {
             return;
         }
 
+        // Find all source items in "Transmuted From" list
+        const sourceItems = [...transmutedFromSection.querySelectorAll('[class*="ItemDictionary_item"]')];
+        const sourceHrids = sourceItems.map((sourceItemElem) => sourceItemHridOf(sourceItemElem));
+
         // Resolved per call against the live detail map (memoized by map identity in
         // game-lookups), so a replaced init_client_data is never read through a stale
         // name table, and a duplicated display name resolves first-wins like every other lookup.
-        const currentItemHrid = getItemHridFromName(currentItemName);
+        // A title in another language names nothing; the list it heads still says which item it is
+        const currentItemHrid =
+            getItemHridFromName(currentItemName) ||
+            (sourceHrids.every(Boolean) ? inferTransmuteTarget(sourceHrids, gameData.itemDetailMap) : null);
 
         if (!currentItemHrid) {
             return;
         }
 
-        // Find all source items in "Transmuted From" list
-        const sourceItems = transmutedFromSection.querySelectorAll('[class*="ItemDictionary_item"]');
-
-        for (const sourceItemElem of sourceItems) {
+        for (const [index, sourceItemElem] of sourceItems.entries()) {
             // Remove any existing rate first (in case React re-rendered this item)
             const existingRate = sourceItemElem.querySelector('.mwi-transmute-rate');
             if (existingRate) {
                 existingRate.remove();
             }
 
-            // Get source item name
-            const nameElem = sourceItemElem.querySelector('[class*="Item_name"]');
-            if (!nameElem) {
-                continue;
-            }
-
-            const sourceItemName = nameElem.textContent.trim();
-
-            // Find source item HRID by name
-            const sourceItemHrid = getItemHridFromName(sourceItemName);
+            const sourceItemHrid = sourceHrids[index];
 
             if (!sourceItemHrid) {
                 continue;
@@ -133,7 +182,7 @@ class TransmuteRates {
 
             // Get source item's alchemy details
             const sourceItem = gameData.itemDetailMap[sourceItemHrid];
-            if (!sourceItem.alchemyDetail || !sourceItem.alchemyDetail.transmuteDropTable) {
+            if (!sourceItem?.alchemyDetail || !sourceItem.alchemyDetail.transmuteDropTable) {
                 continue;
             }
 
