@@ -3365,3 +3365,33 @@ describe('ability book status at the maximum level', () => {
         expect(el.querySelector('.mwi-ability-status')?.textContent).toContain('Fresh to Lv 2');
     });
 });
+
+describe('a reused collection popper clears the previous item', () => {
+    // A collection popper may carry an item text block too: the enhancement sections always draw there
+    const collectionTooltip = (name) =>
+        popper(`<div class="Collection_tooltipContent__1"><div class="Collection_name__2">${name}</div></div>
+            <div class="ItemTooltipText_itemTooltipText__x"></div>`);
+
+    test('sections drawn for the first item do not stay under the second', async () => {
+        characterState.data = { characterLoadoutMap: { a: { name: 'Boss Gear', wearableMap: {} } } };
+        const el = collectionTooltip('Griffin Bulwark');
+        await tooltipPrices.handleTooltip(el);
+        const content = el.querySelector('[class*="Collection_tooltipContent"]');
+        const firstPrice = content.querySelector('.market-price-injected');
+        expect(firstPrice).not.toBeNull();
+        expect(content.querySelector('.mwi-loadout-marks')).not.toBeNull();
+        // What the first pass would have drawn into the item text block for an enhanceable item
+        const itemBlock = el.querySelector('[class*="ItemTooltipText_itemTooltipText"]');
+        itemBlock.innerHTML = '<div class="mwi-enhancement-milestones">Griffin Bulwark milestones</div>';
+
+        // The popper comes back showing Apple, which no loadout can hold
+        el.querySelector('[class*="Collection_name"]').textContent = 'Apple';
+        await tooltipPrices.handleTooltip(el);
+
+        expect(el.dataset.pricesProcessedItem).toBe('Apple');
+        expect(content.querySelector('.mwi-loadout-marks')).toBeNull();
+        expect(itemBlock.querySelector('.mwi-enhancement-milestones')).toBeNull();
+        expect(content.querySelectorAll('.market-price-injected')).toHaveLength(1);
+        expect(content.querySelector('.market-price-injected')).not.toBe(firstPrice);
+    });
+});

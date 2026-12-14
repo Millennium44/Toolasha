@@ -987,25 +987,30 @@ class TooltipPrices {
         // Item changed (or first visit) — remove any previously injected elements so
         // stale data from the previous item doesn't bleed through.
         if (tooltipElement.dataset.pricesProcessedItem) {
-            const tooltipText = tooltipElement.querySelector('[class*="ItemTooltipText_itemTooltipText"]');
-            if (tooltipText) {
-                const staleSelectors = [
-                    '.market-price-injected',
-                    '.market-profit-injected',
-                    '.market-ev-injected',
-                    '.market-scroll-duration-injected',
-                    '.market-gathering-injected',
-                    '.market-multi-action-injected',
-                    `.${INSTEAD_SECTION_CLASS}`,
-                    `.${SELLING_SECTION_CLASS}`,
-                    '.market-enhancement-injected',
-                    '.mwi-enhancement-milestones',
-                    '.mwi-ability-status',
-                    '.mwi-loadout-marks',
-                    `.${KEEP_SECTION_CLASS}`,
-                ];
+            // A collection tooltip's sections are drawn into its own content block, the rest (and the enhancement
+            // sections of any tooltip) into the item text block: both are cleared
+            const blocks = [
+                tooltipElement.querySelector('[class*="ItemTooltipText_itemTooltipText"]'),
+                tooltipElement.querySelector('[class*="Collection_tooltipContent"]'),
+            ].filter(Boolean);
+            const staleSelectors = [
+                '.market-price-injected',
+                '.market-profit-injected',
+                '.market-ev-injected',
+                '.market-scroll-duration-injected',
+                '.market-gathering-injected',
+                '.market-multi-action-injected',
+                `.${INSTEAD_SECTION_CLASS}`,
+                `.${SELLING_SECTION_CLASS}`,
+                '.market-enhancement-injected',
+                '.mwi-enhancement-milestones',
+                '.mwi-ability-status',
+                '.mwi-loadout-marks',
+                `.${KEEP_SECTION_CLASS}`,
+            ];
+            for (const block of blocks) {
                 for (const sel of staleSelectors) {
-                    tooltipText.querySelector(sel)?.remove();
+                    block.querySelector(sel)?.remove();
                 }
             }
         }
