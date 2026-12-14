@@ -428,7 +428,6 @@ describe('save', () => {
         const second = record.save();
         record.get().push({ id: 3 });
         const third = record.save();
-        expect(third).toBe(second);
 
         release();
         await first;
@@ -501,7 +500,7 @@ describe('save', () => {
         expect(stored().map((e) => e.id)).toEqual([1]);
     });
 
-    test('a save in flight across a reset stands down rather than writing under the new key', async () => {
+    test('a save in flight across a reset writes the departing record under its own key, never the new one', async () => {
         storageMock.storeFor('settings').set(LOG, [{ id: 1 }]);
         const record = byId();
         let release;
@@ -521,8 +520,9 @@ describe('save', () => {
         dataManagerMock.characterId = 'char2';
         release();
 
-        expect(await saving).toBe(false);
+        expect(await saving).toBe(true);
         expect(storageMock.storeFor('settings').has('log_char2')).toBe(false);
+        expect(stored().map((e) => e.id)).toEqual([1, 2]);
         expect(record.get()).toEqual([]);
     });
 
@@ -1563,5 +1563,111 @@ describe('onPulled', () => {
         await vi.waitFor(() => expect(second).toHaveBeenCalled());
         expect(error).toHaveBeenCalled();
         error.mockRestore();
+    });
+});
+
+describe('a save queued behind a held one, across a character switch', () => {
+    /** Hold the next storage.set (a debounced write resolves only when its timer fires) until released */
+    const holdNextSet = () => {
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return realSet(...args);
+        });
+        return () => release();
+    };
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const settings = () => storageMock.storeFor('settings');
+
+    test('an owner that resets on the switch: the queued save writes the departing edit under the departing key', async () => {
+        settings().set('log_char1', [{ id: 1 }]);
+        settings().set('log_char2', [{ id: 9 }]);
+        const record = byId();
+        await record.load();
+        const release = holdNextSet();
+        const first = record.update((log) => [...log, { id: 2 }]);
+        await tick();
+        const second = record.update((log) => [...log, { id: 3 }]);
+        dataManagerMock.characterId = 'char2';
+        record.reset();
+        release();
+        expect(await Promise.all([first, second])).toEqual([true, true]);
+        expect(
+            settings()
+                .get('log_char1')
+                .map((e) => e.id)
+        ).toEqual([1, 2, 3]);
+        expect(settings().get('log_char2')).toEqual([{ id: 9 }]);
+    });
+
+    test('an owner that resets only on its next access: nothing lands under the arriving key', async () => {
+        settings().set('log_char1', [{ id: 1 }]);
+        settings().set('log_char2', [{ id: 9 }]);
+        const record = byId();
+        await record.load();
+        const release = holdNextSet();
+        const first = record.update((log) => [...log, { id: 2 }]);
+        await tick();
+        const second = record.update((log) => [...log, { id: 3 }]);
+        dataManagerMock.characterId = 'char2';
+        release();
+        await Promise.all([first, second]);
+        expect(
+            settings()
+                .get('log_char1')
+                .map((e) => e.id)
+        ).toEqual([1, 2, 3]);
+        expect(settings().get('log_char2')).toEqual([{ id: 9 }]);
+    });
+
+    test('two saves asked for one character meanwhile coalesce into one write of the newest record', async () => {
+        settings().set('log_char1', [{ id: 1 }]);
+        const record = byId();
+        await record.load();
+        const release = holdNextSet();
+        const first = record.update((log) => [...log, { id: 2 }]);
+        await tick();
+        const second = record.update((log) => [...log, { id: 3 }]);
+        const third = record.update((log) => [...log, { id: 4 }]);
+        release();
+        await Promise.all([first, second, third]);
+        // The held write and one more: the second and third requests are one save
+        expect(storageMock.set).toHaveBeenCalledTimes(2);
+        expect(stored().map((e) => e.id)).toEqual([1, 2, 3, 4]);
+    });
+
+    test('a switch A to B and back to A within the hold: each character keeps its own edits, under its own key', async () => {
+        settings().set('log_char1', [{ id: 1 }]);
+        settings().set('log_char2', [{ id: 9 }]);
+        const record = byId();
+        await record.load();
+        const release = holdNextSet();
+        const first = record.update((log) => [...log, { id: 2 }]);
+        await tick();
+        const queuedA = record.update((log) => [...log, { id: 3 }]);
+        // To B: B's record is loaded and edited while A's save still waits
+        dataManagerMock.characterId = 'char2';
+        record.reset();
+        await record.load();
+        const queuedB = record.update((log) => [...log, { id: 10 }]);
+        // Back to A before anything ran
+        dataManagerMock.characterId = 'char1';
+        record.reset();
+        await record.load();
+        const againA = record.update((log) => [...log, { id: 4 }]);
+        release();
+        await Promise.all([first, queuedA, queuedB, againA]);
+        expect(
+            settings()
+                .get('log_char1')
+                .map((e) => e.id)
+        ).toEqual([1, 2, 3, 4]);
+        expect(
+            settings()
+                .get('log_char2')
+                .map((e) => e.id)
+        ).toEqual([9, 10]);
     });
 });

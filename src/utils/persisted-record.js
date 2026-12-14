@@ -421,6 +421,14 @@ export function createPersistedRecord({
     let saving = false;
     /** The merge-save waiting behind the running one, which later saves join */
     let waitingSave = null;
+    /** What that waiting save was asked for: `{askedIn, key}`, so a save asked for after a switch never joins it */
+    let waitingMeta = null;
+    /**
+     * Plain (not atomic, not overwrite) saves asked for and not yet handed to storage, each
+     * `{askedIn, key, snapshot}`. A `reset()` copies memory into those of the departing generation, so a save that
+     * runs after a character switch writes the departing character's record under the departing key.
+     */
+    const queuedSaves = new Set();
     /**
      * Bumped by `reset()`. A load or save that started before a reset finds
      * the number changed when its probe returns and stands down: otherwise a
@@ -803,7 +811,20 @@ export function createPersistedRecord({
          * @private
          */
         _queueSave({ overwrite = false, onLanded } = {}) {
-            if (!overwrite && saving && waitingSave) return waitingSave;
+            // The key the save is for, resolved when it is asked for, never when it runs: a character id can move
+            // before an owner resets the record (some reset only on their next access), and a save run then
+            // folded the departing record into the arriving character's key. An atomic save belongs to the key
+            // its first unwritten request was made under (`save`)
+            const askedKey = isAtomic() && unwritten && unwrittenKey ? unwrittenKey : key();
+            if (
+                !overwrite &&
+                saving &&
+                waitingSave &&
+                waitingMeta?.askedIn === generation &&
+                waitingMeta.key === askedKey
+            ) {
+                return waitingSave;
+            }
             /**
              * The generation the save was ASKED FOR in, not the one its queued
              * run happens to start in. An `overwrite` write takes no probe, so
@@ -820,6 +841,8 @@ export function createPersistedRecord({
             // reset(). An overwrite belongs to the key it was requested for,
             // even while the record generation has not observed that switch.
             const overwriteKey = overwrite ? key() : null;
+            const meta = { askedIn, key: askedKey, snapshot: undefined };
+            if (!overwrite && !isAtomic()) queuedSaves.add(meta);
             let handOff;
             const handedOff = new Promise((resolve) => {
                 handOff = resolve;
@@ -827,13 +850,18 @@ export function createPersistedRecord({
             const run = async () => {
                 runningHandoffs.set(record, handedOff);
                 saving = true;
-                if (waitingSave === promise) waitingSave = null;
+                if (waitingSave === promise) {
+                    waitingSave = null;
+                    waitingMeta = null;
+                }
                 const started = generation;
-                // One key for the probe and the write both, resolved before the
-                // read rather than again after it
-                const writeKey = scoped ? characterKey(base) : base;
+                // One key for the probe and the write both: the one the save was asked for
+                const writeKey = overwrite ? (scoped ? characterKey(base) : base) : askedKey;
                 try {
                     if (overwrite && (askedIn !== generation || writeKey !== overwriteKey)) return false;
+                    // A switch landed between the request and the run. An atomic record's `reset()` already wrote
+                    // it; a plain one writes the departing record `reset()` kept, under the departing key
+                    if (!overwrite && started !== askedIn) return isAtomic() ? false : await writeDeparting();
                     if (!overwrite && isAtomic()) {
                         if (prepare) {
                             if ((await prepare()) === false) {
@@ -854,19 +882,20 @@ export function createPersistedRecord({
                             console.warn(`[${label}] ${base} not saved: storage could not be read first`);
                             return false;
                         }
-                        if (started !== generation) return false;
+                        if (started !== generation) return await writeDeparting();
                         if (prepare && probed.found) {
                             if ((await prepare()) === false) {
                                 console.warn(`[${label}] ${base} not saved: what its merge needs could not be read`);
                                 return false;
                             }
-                            if (started !== generation) return false;
+                            if (started !== generation) return await writeDeparting();
                         }
                         if (probed.found) {
                             memory = merge(probed.value, memory);
                             memoryVersion += 1;
                         }
                     }
+                    queuedSaves.delete(meta);
                     // Resolved before the call: `set` queues the value synchronously
                     // when the database is open, ahead of any flush this wakes.
                     handOff();
@@ -888,13 +917,33 @@ export function createPersistedRecord({
                     console.error(`[${label}] Saving ${base} failed:`, error);
                     return false;
                 } finally {
+                    queuedSaves.delete(meta);
                     handOff();
                     if (runningHandoffs.get(record) === handedOff) runningHandoffs.delete(record);
                     saving = false;
                 }
             };
+            /**
+             * Land the departing record a `reset()` kept for this save, under the key it was asked for, folded into
+             * what is stored there (`mergeAfterReset`, else `merge`). Never touches memory, which is the arriving
+             * character's by now. A record whose merge needs an awaited `prepare` and names no `mergeAfterReset`
+             * cannot fold without it, and stands down as before.
+             * @returns {Promise<boolean>} Whether a write landed
+             */
+            const writeDeparting = async () => {
+                queuedSaves.delete(meta);
+                if (meta.snapshot === undefined || (prepare && !mergeAfterReset)) return false;
+                const fold = mergeAfterReset || merge;
+                handOff();
+                return await storage.set(meta.key, meta.snapshot, store, immediate, {
+                    fold: (stored, held) => (stored === undefined ? held : fold(stored, held)),
+                });
+            };
             const promise = saveChain.then(run, run);
-            if (!overwrite) waitingSave = promise;
+            if (!overwrite) {
+                waitingSave = promise;
+                waitingMeta = meta;
+            }
             saveChain = promise;
             // Registered at request time, before `run` reaches its first await,
             // so a sync flush sees a save still waiting to read/merge. A newer
@@ -938,7 +987,9 @@ export function createPersistedRecord({
          * key. Nothing is written — except by an `atomic` record holding a
          * save it has not written yet, which writes it now, under the key it
          * was asked for under, rather than lose the departing record's last
-         * changes to its own delay.
+         * changes to its own delay. A plain record's save that was asked for
+         * and has not reached storage yet keeps a copy of the departing record,
+         * and writes it under the departing key when its turn comes.
          */
         reset() {
             if (unwritten && isAtomic()) {
@@ -947,6 +998,13 @@ export function createPersistedRecord({
                 if (waiting) clearTimeout(waiting.timer);
                 directWrite = issueUpdate(unwrittenKey ?? key(), generation);
                 waiting?.resolve(directWrite);
+            }
+            // A plain save asked for and not yet handed to storage keeps the departing record, as it stands now,
+            // for its own key (`writeDeparting`): the switch must neither drop it nor file it under the arriving key
+            for (const meta of queuedSaves) {
+                if (meta.askedIn !== generation || meta.snapshot !== undefined) continue;
+                const copy = snapshotOf(memory);
+                meta.snapshot = copy ? copy.value : memory;
             }
             memory = empty();
             memoryVersion += 1;
