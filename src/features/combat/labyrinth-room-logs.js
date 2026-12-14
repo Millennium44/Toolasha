@@ -22,6 +22,7 @@
  */
 
 import config from '../../core/config.js';
+import { serverNow } from '../../core/server-clock.js';
 import { runInBackground } from '../../utils/background-work.js';
 import storage from '../../core/storage.js';
 import { makeResizable } from '../../utils/floating-panel.js';
@@ -1809,7 +1810,7 @@ class LabyrinthRoomLogs {
         this.activeSession = null;
         this.fight = null;
         // Stamped with the moment, so the Clear outlives a pull of the old copy
-        clearRecord(this.record, Date.now(), (entries, at) => roomRecord(entries, at)).catch((error) =>
+        clearRecord(this.record, serverNow(), (entries, at) => roomRecord(entries, at)).catch((error) =>
             console.error('[LabyrinthRoomLogs] Failed to clear logs:', error)
         );
         this.renderIfOpen({ fightRecord: true });

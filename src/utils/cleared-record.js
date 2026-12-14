@@ -18,7 +18,99 @@
  *
  * The stored shape is `{ clearedAt, entries }`. A bare array is what every one
  * of these records held before, and reads as an uncleared record.
+ *
+ * Both ends of a clear are on the server's clock. A Clear is stamped with `serverNow()`, and an epoch more than
+ * {@link CLEAR_FUTURE_TOLERANCE_MS} ahead of the server (a device whose clock ran fast, or an older build) is
+ * clamped to the server's time the first time it is folded, as the dungeon run history does (`mergeClearEpochs`).
+ * Otherwise a Clear made on a fast clock dropped every entry the other devices recorded until that time arrived,
+ * and the later-wins fold could never lower it.
  */
+
+import storage from '../core/storage.js';
+import { serverNow, clockOffsetMs } from '../core/server-clock.js';
+
+/** How far ahead of the server's clock a clear epoch may still be believed (as the dungeon history's) */
+export const CLEAR_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
+
+/** Where the far-future epochs already clamped are kept: device-local (the `toolasha_local_` prefix never syncs) */
+export const CLEAR_CLAMP_KEY = 'toolasha_local_clearedRecordEpochClamps';
+
+/** How many clamped epochs are remembered; the newest stay */
+export const CLEAR_CLAMP_CAP = 8;
+
+/** Raw far-future epoch to the instant it was first clamped to */
+const clearClamps = new Map();
+let clampsLoaded = false;
+let clampsLoading = null;
+
+/**
+ * Load the remembered clamps from this device, once per page. Until they are read no clamp is made: a fold that
+ * meets a far-future epoch first leaves it out (nothing extra is dropped), and the next fold takes it.
+ * @returns {Promise<void>}
+ */
+export function loadClearClamps() {
+    if (clampsLoading) return clampsLoading;
+    clampsLoading = (async () => {
+        try {
+            const probe = await storage.tryGet(CLEAR_CLAMP_KEY, 'settings');
+            if (probe === null) {
+                clampsLoading = null;
+                return;
+            }
+            const stored = probe.found ? probe.value : null;
+            if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+                for (const [raw, clamped] of Object.entries(stored)) {
+                    if (Number(clamped) > 0 && !clearClamps.has(Number(raw)))
+                        clearClamps.set(Number(raw), Number(clamped));
+                }
+            }
+            clampsLoaded = true;
+        } catch (error) {
+            console.warn('[ClearedRecord] Could not read the remembered epoch clamps:', error);
+            clampsLoading = null;
+        }
+    })();
+    return clampsLoading;
+}
+
+/**
+ * Forget the in-memory clamps (tests); `loaded: false` is the state before the stored ones are read.
+ * @param {{loaded?: boolean}} [options]
+ */
+export function resetClearClamps({ loaded = true } = {}) {
+    clearClamps.clear();
+    clampsLoaded = loaded;
+    clampsLoading = loaded ? Promise.resolve() : null;
+}
+
+/**
+ * A clear epoch on the server's clock: as stored, unless it is further ahead of the server than the tolerance,
+ * when it is the server's time it was first seen at (and always that same instant after).
+ * @param {*} value - A stored or downloaded epoch
+ * @returns {number} The epoch, 0 when unusable or not yet judged
+ */
+export function clampClearEpoch(value) {
+    const epoch = Number(value) || 0;
+    if (epoch <= 0) return 0;
+    // Once clamped, always the same instant: re-clamping to a later "now" would walk the clear over entries
+    const seen = clearClamps.get(epoch);
+    if (seen !== undefined) return seen;
+    // Until the server's time is known a fast clock cannot be told from a recent clear: nothing is lowered
+    if (clockOffsetMs() === null) return epoch;
+    const now = serverNow();
+    if (epoch <= now + CLEAR_FUTURE_TOLERANCE_MS) return epoch;
+    if (!clampsLoaded) {
+        loadClearClamps();
+        return 0;
+    }
+    clearClamps.set(epoch, now);
+    while (clearClamps.size > CLEAR_CLAMP_CAP) clearClamps.delete(clearClamps.keys().next().value);
+    const snapshot = Object.fromEntries(clearClamps);
+    Promise.resolve()
+        .then(() => storage.set(CLEAR_CLAMP_KEY, snapshot, 'settings'))
+        .catch((error) => console.warn('[ClearedRecord] Could not keep the epoch clamp:', error));
+    return now;
+}
 
 /**
  * How many entries one fold may drop on a clear the local side does not hold.
@@ -93,8 +185,9 @@ export function clearedRecord(entries = [], clearedAt = 0) {
  */
 export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label = 'record' } = {}) {
     return (base, fresh) => {
-        const ours = clearedAtOf(base);
-        const theirs = clearedAtOf(fresh);
+        // On the server's clock: a fast device's epoch is clamped (see the module header)
+        const ours = clampClearEpoch(clearedAtOf(base));
+        const theirs = clampClearEpoch(clearedAtOf(fresh));
         const merged = merge(entriesOf(base), entriesOf(fresh)) || [];
 
         const apply = (at) => (at > 0 ? merged.filter((entry) => (Number(timeOf(entry)) || 0) > at) : merged);
@@ -128,7 +221,7 @@ export function mergeClearable(merge, timeOf, { limit = CLEAR_FOLD_LIMIT, label 
  *   unmarked until the next ordinary save.
  * @returns {Promise<boolean>} Whether the write landed
  */
-export function clearRecord(record, clearedAt = Date.now(), shape = clearedRecord) {
+export function clearRecord(record, clearedAt = serverNow(), shape = clearedRecord) {
     record.set(shape([], clearedAt));
     return record.save({ overwrite: true });
 }

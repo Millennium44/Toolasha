@@ -1,5 +1,30 @@
-import { describe, test, expect, vi } from 'vitest';
-import { CLEAR_FOLD_LIMIT, clearedAtOf, clearedRecord, entriesOf, mergeClearable } from './cleared-record.js';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const storageMock = vi.hoisted(() => ({
+    stored: new Map(),
+    tryGet: null,
+    set: null,
+}));
+storageMock.tryGet = vi.fn(async (key) =>
+    storageMock.stored.has(key) ? { found: true, value: storageMock.stored.get(key) } : { found: false, value: null }
+);
+storageMock.set = vi.fn(async (key, value) => {
+    storageMock.stored.set(key, structuredClone(value));
+    return true;
+});
+vi.mock('../core/storage.js', () => ({ default: storageMock }));
+
+import {
+    CLEAR_CLAMP_KEY,
+    CLEAR_FOLD_LIMIT,
+    clearRecord,
+    clearedAtOf,
+    clearedRecord,
+    entriesOf,
+    mergeClearable,
+    resetClearClamps,
+} from './cleared-record.js';
+import { noteServerStamp, resetServerClock } from '../core/server-clock.js';
 
 /** The union these records already had: everything from both sides, by id */
 const union = (base, fresh) => {
@@ -101,5 +126,67 @@ describe('the mass-delete refusal', () => {
         expect(merged.clearedAt).toBe(50);
         expect(merged.entries.some((entry) => entry.id === 'ancient')).toBe(false);
         warn.mockRestore();
+    });
+});
+
+describe('a clear on a device whose clock runs fast (server clock)', () => {
+    const NOW = Date.parse('2026-12-14T12:00:00.000Z');
+    const HOUR = 3_600_000;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(NOW));
+        resetServerClock();
+        resetClearClamps();
+        storageMock.stored.clear();
+    });
+
+    afterEach(() => {
+        resetServerClock();
+        resetClearClamps();
+        vi.useRealTimers();
+    });
+
+    test('a Clear is stamped with the server time, not the fast local clock', async () => {
+        // This device runs an hour fast: the server said NOW - 1h when the local clock read NOW
+        noteServerStamp(NOW - HOUR, NOW);
+        let held = null;
+        const record = { set: (value) => (held = value), save: async () => true };
+        await clearRecord(record);
+        expect(held.clearedAt).toBe(NOW - HOUR);
+    });
+
+    test('entries recorded after a fast clock’s Clear survive it here, and the clamp stays put', async () => {
+        // This device is correct, and has heard from the server
+        noteServerStamp(NOW, NOW);
+        // The other device cleared, stamped an hour ahead of the server; this fold is the first to see it
+        const theirs = clearedRecord([], NOW + HOUR);
+        const merged = fold([at('before', NOW - 60_000)], theirs);
+        expect(merged).toEqual({ clearedAt: NOW, entries: [] });
+        await Promise.resolve();
+        expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [NOW + HOUR]: NOW });
+        // Ten minutes on, what this device recorded since survives the same epoch, which lands on the same instant
+        vi.setSystemTime(new Date(NOW + 10 * 60_000));
+        const later = fold([at('since', NOW + 5 * 60_000)], theirs);
+        expect(later.entries.map((e) => e.id)).toEqual(['since']);
+        expect(later.clearedAt).toBe(NOW);
+    });
+
+    test('until the server clock is known an epoch ahead is believed, so a real recent clear still applies', () => {
+        const merged = fold([at('x', NOW)], clearedRecord([], NOW + HOUR));
+        expect(merged).toEqual({ clearedAt: NOW + HOUR, entries: [] });
+    });
+
+    test('before the remembered clamps are read a far-future epoch is left out of the fold, dropping nothing', async () => {
+        noteServerStamp(NOW, NOW);
+        resetClearClamps({ loaded: false });
+        storageMock.stored.set(CLEAR_CLAMP_KEY, { [NOW + HOUR]: NOW - 30_000 });
+        const first = fold([at('a', NOW - 60_000)], clearedRecord([], NOW + HOUR));
+        expect(first.entries.map((e) => e.id)).toEqual(['a']);
+        await vi.waitFor(() => expect(storageMock.tryGet).toHaveBeenCalled());
+        await Promise.resolve();
+        await Promise.resolve();
+        // The remembered clamp is the one used once read
+        expect(fold([at('a', NOW - 60_000)], clearedRecord([], NOW + HOUR)).clearedAt).toBe(NOW - 30_000);
     });
 });

@@ -170,6 +170,7 @@
  */
 
 import config from '../../core/config.js';
+import { serverNow } from '../../core/server-clock.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import {
@@ -2841,7 +2842,7 @@ class ReplayCheck {
         // The one write meant to lose entries — stamped, so it also survives
         // the next sync pull rather than being restored by a peer that still
         // holds what was forgotten (utils/cleared-record.js)
-        const clearedAt = Date.now();
+        const clearedAt = serverNow();
         await clearRecord(observationRecord, clearedAt);
         if (!this._stillOurs(owner)) return;
         await clearRecord(historyRecord, clearedAt);
