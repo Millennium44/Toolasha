@@ -263,6 +263,42 @@ function parseExpValue(text) {
 }
 
 /**
+ * Whether the combat sim's active player tab was one of the players in the last run.
+ * The sim shows the results of player 1 when the open tab was not simulated, so exp rates read
+ * off the page then belong to a different player than the levels read off the open tab. The
+ * "Select Players" checkboxes (`#player<N>`, ticked = simulated) are the page's own record of
+ * who ran. Returns true when it cannot tell, so the calculator is never hidden by a guess.
+ * @returns {boolean}
+ */
+export function isActivePlayerSimulated() {
+    const tabId = document.querySelector('.nav-link.active[id*="player"]')?.id ?? '';
+    const playerNumber = /^player(\d+)/.exec(tabId)?.[1];
+    if (!playerNumber) return true;
+    const checkboxes = document.querySelectorAll('input.player-checkbox');
+    if (checkboxes.length === 0) return true;
+    const own = document.getElementById(`player${playerNumber}`);
+    if (!own || !('checked' in own)) return true;
+    return own.checked;
+}
+
+/**
+ * Replace the calculator with a one-line note that the open player tab was not simulated.
+ * Uses the calculator's own element id so the next real calculator replaces it.
+ * @param {HTMLElement} container - Results panel container
+ * @returns {HTMLElement} The note element
+ */
+export function showNotSimulatedNote(container) {
+    document.getElementById('mwi-skill-calculator')?.remove();
+    const note = document.createElement('div');
+    note.id = 'mwi-skill-calculator';
+    note.style.cssText = 'color: #aaa; font-size: 12px; margin-top: 10px; font-style: italic;';
+    note.textContent =
+        'Time to level is hidden: this player was not in the simulation, so the results shown belong to another player.';
+    container.appendChild(note);
+    return note;
+}
+
+/**
  * Extract exp/hour rates from combat sim DOM
  * @returns {Object|null} Exp rates object or null if not found
  */
