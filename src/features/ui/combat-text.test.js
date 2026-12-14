@@ -303,29 +303,62 @@ describe('two labyrinth rooms in a row, both battle 1', () => {
 });
 
 describe('the tick handler leaves the drawing to the next frame', () => {
-    test('a tick reads no layout and adds no node until the frame runs (tiles already held)', () => {
+    test('a tick reads no layout, and its numbers ride the tick’s own mutation batch', async () => {
         battle(tick()); // the baseline
-        battle(tick()); // the first numbers, which look the tiles up
+        battle(tick()); // the first numbers: the frame learns the panel is laid out
         clearFloats();
         const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects');
-        document.querySelectorAll.mockClear();
+        const batches = [];
+        const watcher = new MutationObserver((records) => batches.push(records));
+        watcher.observe(document.body, { childList: true, subtree: true, attributes: true });
 
+        // The game's redraw of the health bars, in the same task as the tick
         hooks.battle(tick());
+        document.querySelector('[data-unit="monster-1"]').appendChild(document.createElement('i'));
         expect(rects).not.toHaveBeenCalled();
-        expect(document.querySelectorAll.mock.calls.filter(([sel]) => String(sel).includes('BattlePanel'))).toEqual([]);
-        expect(floatedUnits()).toEqual([]);
-
-        flushFrame();
-        expect(rects).toHaveBeenCalledTimes(1);
         expect(floatedUnits().sort()).toEqual(['monster-0', 'player-0']);
+        await Promise.resolve();
+        expect(batches).toHaveLength(1);
+
+        // The frame only measures: no second batch for the page's watchers
+        flushFrame();
+        flushFrame();
+        await Promise.resolve();
+        watcher.disconnect();
+        expect(rects).toHaveBeenCalledTimes(1);
+        expect(batches).toHaveLength(1);
     });
 
-    test('two ticks before a frame draw both, in one frame', () => {
+    test('ended numbers leave with the next tick’s batch, not a timeout of their own', () => {
+        battle(tick());
+        battle(tick());
+        expect(floatedUnits()).toHaveLength(2);
+        const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_000);
+        battle(tick());
+        // The two ended numbers are gone, the tick's two new ones are up
+        expect(floatedUnits()).toHaveLength(2);
+        now.mockRestore();
+    });
+
+    test('a panel not laid out gets no numbers, and is measured again next frame', () => {
+        battle(tick());
+        battle(tick());
+        clearFloats();
+        const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([]);
+        battle(tick()); // drawn: the last frame said laid out; this frame learns otherwise
+        clearFloats();
+        battle(tick());
+        expect(floatedUnits()).toEqual([]);
+        rects.mockRestore();
+    });
+
+    test('two ticks before the first frame draw both, in that frame', () => {
         battle(tick());
         clearFloats();
         hooks.battle(tick());
         hooks.battle(tick());
         expect(frames.queue).toHaveLength(1);
+        expect(floatedUnits()).toEqual([]);
         flushFrame();
         expect(floatedUnits()).toHaveLength(4);
     });
