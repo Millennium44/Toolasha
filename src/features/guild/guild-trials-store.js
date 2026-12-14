@@ -3071,20 +3071,79 @@ export async function saveWorkBases(bases, { keep = null } = {}) {
  * shows the same battle id — the id is the guard, so another fight's roster
  * can never be borrowed.
  *
+ * One key per guild AND character ({@link trialRosterStorageKey}): two alts in one guild used to share the
+ * single `guildTrialsRoster` key, and whichever wrote last replaced the other's roster.
+ *
  * Under the `guildTrials` prefix, so {@link clearTrialStorage} takes it too.
  */
 const ROSTER_KEY = `${KEY_PREFIX}Roster`;
 
 /**
- * The last trial fight roster written down.
+ * Storage key for a character's last-seen trial fight roster in a guild.
+ *
+ * `guildTrialsRoster_<guild>__<characterId>`, or `guildTrialsRoster_char_<characterId>` before the guild's name is
+ * known. With no character id it is the shared key builds before this one used ({@link ROSTER_KEY}).
+ *
+ * @param {string|null} guildName - Guild name, or null before it is known
+ * @param {string|number|null} [characterId] - The character the roster was written by
+ * @returns {string} Storage key
+ */
+export function trialRosterStorageKey(guildName, characterId = null) {
+    const hasCharacter = characterId !== null && characterId !== undefined && characterId !== '';
+    if (!hasCharacter) return ROSTER_KEY;
+    return guildName ? `${ROSTER_KEY}_${guildName}__${characterId}` : `${ROSTER_KEY}_char_${characterId}`;
+}
+
+/**
+ * Whether a roster read from a key that is not the character's own may be taken as theirs: written by this
+ * character (`ownerId`, which must be recorded), in this guild where both sides know it.
+ * @param {Object|null} held - The stored entry
+ * @param {string|null} guildName - The reading character's guild
+ * @param {string|number|null} characterId - The reading character
+ * @returns {boolean} True when it is provably this character's
+ */
+function rosterIsOwnedBy(held, guildName, characterId) {
+    if (!held || typeof held !== 'object' || !held.roster || typeof held.roster !== 'object') return false;
+    if (held.ownerId === null || held.ownerId === undefined || held.ownerId === '') return false;
+    if (String(held.ownerId) !== String(characterId)) return false;
+    const heldGuild = held.guildName ?? null;
+    return !heldGuild || !guildName || heldGuild === guildName;
+}
+
+/**
+ * The last trial fight roster this character wrote down in this guild.
+ *
+ * A character with nothing under its own key yet is answered from the key it wrote before the guild's name was
+ * known (`_char_<id>`), then from the shared key of builds before rosters were kept per character, each only when
+ * the entry names this character as its writer and no other guild. An entry taken that way is written under the
+ * character's own key (folded under anything that landed there meanwhile); the shared key is left as it is for
+ * an older build.
+ *
+ * @param {string|null} [guildName] - The reading character's guild, or null before it is known
+ * @param {string|number|null} [characterId] - The reading character
  * @returns {Promise<{battleId: *, roster: Object, at: number}|null>} The entry, or null
  */
-export async function loadTrialRoster() {
+export async function loadTrialRoster(guildName = null, characterId = null) {
     try {
-        const held = await storage.get(ROSTER_KEY, STORE_NAME, null);
-        if (!held || typeof held !== 'object') return null;
-        if (!held.roster || typeof held.roster !== 'object') return null;
-        return held;
+        const ownKey = trialRosterStorageKey(guildName, characterId);
+        const held = await storage.get(ownKey, STORE_NAME, null);
+        if (held && typeof held === 'object') {
+            return held.roster && typeof held.roster === 'object' ? held : null;
+        }
+        if (ownKey === ROSTER_KEY) return null;
+        const fallbacks = [];
+        if (guildName) fallbacks.push(trialRosterStorageKey(null, characterId));
+        fallbacks.push(ROSTER_KEY);
+        for (const key of fallbacks) {
+            const older = await storage.get(key, STORE_NAME, null);
+            if (!rosterIsOwnedBy(older, guildName, characterId)) continue;
+            // Under the character's own key from now on; what landed there since the read stands
+            probeMergeWrite(ownKey, older, (stored, memory) =>
+                stored && stored.roster && typeof stored.roster === 'object' ? stored : memory
+            ).catch(() => {});
+            return older;
+        }
+        return null;
     } catch (error) {
         console.error('[GuildTrialsStore] Failed to load the trial roster:', error);
         return null;
@@ -3092,15 +3151,17 @@ export async function loadTrialRoster() {
 }
 
 /**
- * Write a trial fight's roster down, keyed to its battle.
- * @param {{battleId: *, roster: Object, at: number}} entry - The roster and whose fight it is
+ * Write a trial fight's roster down, keyed to its battle, under the key of the guild and character it names.
+ * @param {{battleId: *, roster: Object, at: number, ownerId?: *, guildName?: string|null}} entry - The roster and
+ *   whose fight it is
  * @returns {Promise<boolean>} True when the write was queued
  */
 export async function saveTrialRoster(entry) {
     // The roster in hand is the fight on screen; the stored one only fills
     // fields it does not state. Refused, not written blind, when storage
     // cannot be read
-    return probeMergeWrite(ROSTER_KEY, entry, (stored, memory) => ({ ...stored, ...memory }));
+    const key = trialRosterStorageKey(entry?.guildName ?? null, entry?.ownerId ?? null);
+    return probeMergeWrite(key, entry, (stored, memory) => ({ ...stored, ...memory }));
 }
 
 // ─── Measured-vs-reported trial stats ───────────────────────────────────────

@@ -1196,7 +1196,7 @@ describe('the loadout selection is remembered', () => {
         const { el, editor } = await openEditor();
 
         expect(editor.getSelectedLoadoutName()).toBe('Bruteforce');
-        expect(bridge.applied).toContain('Bruteforce');
+        expect(bridge.applied.map((entry) => entry?.name ?? entry)).toContain('Bruteforce');
         expect(el.querySelector('#mwi-csim-loadout-select').value).toBe('Bruteforce');
     });
 
@@ -1213,6 +1213,64 @@ describe('the loadout selection is remembered', () => {
         expect(bridge.applied).toEqual([]);
         expect(editor.applyLoadoutByName(bridge.snapshots[0])).toBe(false);
         expect(editor.applyLoadoutByName('Bruteforce')).toBe(true);
+    });
+
+    test('a dropdown pick wears the combat loadout, not an All Skills loadout of the same name', async () => {
+        const allSkills = { id: 1, name: 'Main', actionTypeHrid: '', isDefault: true, ordinal: 0 };
+        const combat = { id: 2, name: 'Main', actionTypeHrid: '/action_types/combat', ordinal: 1 };
+        bridge.snapshots = [allSkills, combat];
+        const { el, editor } = await openEditor();
+
+        const select = el.querySelector('#mwi-csim-loadout-select');
+        select.value = 'Main';
+        select.dispatchEvent(new Event('change'));
+        await Promise.resolve();
+
+        expect(bridge.applied.at(-1)).toBe(combat);
+        expect(editor.getLoadoutIdFor('player1')).toBe('2');
+    });
+
+    test('the second of two same-named combat loadouts can be picked and stays shown', async () => {
+        const first = { id: 10, name: 'Tank', actionTypeHrid: '/action_types/combat' };
+        const second = { id: 11, name: 'Tank', actionTypeHrid: '/action_types/combat' };
+        bridge.snapshots = [first, second];
+        const { el, editor } = await openEditor();
+
+        const select = el.querySelector('#mwi-csim-loadout-select');
+        select.selectedIndex = 2;
+        select.dispatchEvent(new Event('change'));
+        await Promise.resolve();
+
+        expect(bridge.applied.at(-1)).toBe(second);
+        expect(editor.getLoadoutIdFor('player1')).toBe('11');
+        const shown = el.querySelectorAll('#mwi-csim-loadout-select option[selected]');
+        expect(shown).toHaveLength(1);
+        expect(shown[0].dataset.snapshotId).toBe('11');
+    });
+
+    test('a loadout renamed since it was applied shows under its new name, once', async () => {
+        const tank = { id: 10, name: 'Tank', actionTypeHrid: '/action_types/combat' };
+        bridge.snapshots = [tank, { id: 11, name: 'Other', actionTypeHrid: '/action_types/combat' }];
+        const { el, editor } = await openEditor();
+        expect(editor.applyLoadoutByName(tank)).toBe(true);
+
+        bridge.snapshots = [{ ...tank, name: 'Tank 2' }, bridge.snapshots[1]];
+        editor.renderEditor();
+
+        const shown = el.querySelectorAll('#mwi-csim-loadout-select option[selected]');
+        expect(shown).toHaveLength(1);
+        expect(shown[0].dataset.snapshotId).toBe('10');
+        expect(el.querySelector('#mwi-csim-loadout-select').textContent).not.toContain('no longer saved');
+    });
+
+    test('a name applied in the combat editor resolves past a skilling loadout that shares it', async () => {
+        const skilling = { id: 5, name: 'Main', actionTypeHrid: '/action_types/milking' };
+        const combat = { id: 6, name: 'Main', actionTypeHrid: '/action_types/combat' };
+        bridge.snapshots = [skilling, combat];
+        const { editor } = await openEditor();
+
+        expect(editor.applyLoadoutByName('Main')).toBe(true);
+        expect(bridge.applied.at(-1)).toBe(combat);
     });
 
     test('a loadout that no longer exists falls back to current gear, silently', async () => {
@@ -1301,7 +1359,7 @@ describe('the loadout selection is remembered', () => {
         select.dispatchEvent(new Event('change'));
         await Promise.resolve();
 
-        expect(bridge.applied).toContain(odd);
+        expect(bridge.applied.map((entry) => entry?.name ?? entry)).toContain(odd);
         expect(editor.getSelectedLoadoutName()).toBe(odd);
     });
 
@@ -4187,8 +4245,9 @@ describe('Reset to Party picks your party loadout and the party zone', () => {
         expect(editor.getLoadoutIdFor(other)).toBe('');
         expect(editor.getLoadoutIdFor(self)).toBe('900401');
         editor.showPlayer(self);
+        // A name is resolved to the first combat loadout of that name, and that loadout's id is recorded
         editor.applyLoadoutByName('Same');
-        expect(editor.getLoadoutIdFor(self)).toBe('');
+        expect(editor.getLoadoutIdFor(self)).toBe('111');
         editor.applyLoadoutByName(snapshots[1]);
         editor.resetToSelf();
         expect(editor.getLoadoutIdFor(self)).toBe('');
@@ -4439,22 +4498,22 @@ describe('Reset to Party picks your party loadout and the party zone', () => {
         settings.values.set('simEditorLoadoutName', 'Same');
         const old = setup(partyInfo());
         await old.editor.initEditor();
-        expect(bridge.applied.at(-1)).toBe('Same');
+        expect(bridge.applied.at(-1)).toBe(first);
         // An older build rewrote the name over a newer build's id for another loadout
         settings.values.set('simEditorLoadoutId', '900401');
         bridge.applied = [];
         const stale = setup(partyInfo());
         await stale.editor.initEditor();
-        expect(bridge.applied.at(-1)).toBe('Same');
+        expect(bridge.applied.at(-1)).toBe(first);
     });
 
-    test('a loadout picked by name from the dropdown forgets the id', async () => {
+    test('a loadout applied by name remembers the id of the loadout the name resolved to', async () => {
         const second = { id: 900401, name: 'Same', actionTypeHrid: COMBAT };
         bridge.snapshots = [{ id: 111, name: 'Same', actionTypeHrid: COMBAT }, second];
         const { editor } = setup(partyInfo());
         await editor.resetToParty({ fromButton: true });
         editor.applyLoadoutByName('Same');
-        await vi.waitFor(() => expect(settings.values.get('simEditorLoadoutId')).toBe(''));
+        await vi.waitFor(() => expect(settings.values.get('simEditorLoadoutId')).toBe('111'));
     });
 
     test('a character switch during the rebuild applies nothing', async () => {

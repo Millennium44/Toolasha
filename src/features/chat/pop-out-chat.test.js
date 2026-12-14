@@ -26,9 +26,12 @@ vi.mock('../../core/websocket.js', () => ({
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
-const blockState = vi.hoisted(() => ({ blockedNames: new Set() }));
+const blockState = vi.hoisted(() => ({ blockedNames: new Set(), blockedIds: new Set() }));
 vi.mock('./chat-block-list.js', () => ({
-    chatBlockList: { isBlocked: (name) => blockState.blockedNames.has(name) },
+    chatBlockList: {
+        isBlocked: (name, id) =>
+            blockState.blockedNames.has(name) || (id != null && blockState.blockedIds.has(String(id))),
+    },
 }));
 
 const viewportState = vi.hoisted(() => ({ stop: null, calls: [] }));
@@ -325,6 +328,48 @@ describe('pop-out chat window: reset saved geometry (recovery affordance)', () =
 describe('pop-out chat window: blocked-message count', () => {
     afterEach(() => {
         blockState.blockedNames.clear();
+        blockState.blockedIds.clear();
+    });
+
+    test('a sender blocked by character id is dropped under a name the block list does not hold', () => {
+        // Blocked as 123; the line arrives under another name (a rename), as mention-tracker and chat history
+        // already refuse it by id
+        blockState.blockedIds.add('123');
+        const chat = new PopOutChat();
+        chat.relayChannel = { postMessage: vi.fn() };
+
+        chat._onChatMessage({
+            message: {
+                chan: '/chat_channel_types/general',
+                cId: 123,
+                sName: 'NewName',
+                m: 'spam',
+                isSystemMessage: false,
+            },
+        });
+
+        expect(chat.blockedCount).toBe(1);
+        expect(chat.messageBuffer.has('/chat_channel_types/general')).toBe(false);
+    });
+
+    test('the init snapshot leaves out a buffered line whose sender was blocked by id afterwards', () => {
+        const chat = new PopOutChat();
+        chat.relayChannel = { postMessage: vi.fn() };
+        chat._onChatMessage({
+            message: {
+                chan: '/chat_channel_types/general',
+                cId: 77,
+                sName: 'Renamed',
+                m: 'hi',
+                isSystemMessage: false,
+            },
+        });
+        blockState.blockedIds.add('77');
+
+        chat._sendInit();
+
+        const init = chat.relayChannel.postMessage.mock.calls.map((c) => c[0]).find((m) => m.type === 'init');
+        expect(init.messageBuffer['/chat_channel_types/general']).toEqual([]);
     });
 
     test('a blocked sender is dropped and bumps the count instead of buffering the message', () => {

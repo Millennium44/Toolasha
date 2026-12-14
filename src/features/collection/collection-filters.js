@@ -15,6 +15,7 @@ import { getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { getCommunityProductionEfficiency } from '../../utils/community-buffs.js';
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { characterKey } from '../../utils/character-key.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
@@ -1152,7 +1153,9 @@ class CollectionFilters {
                 `<select class="toolasha-cf cf-sort-select toolasha-select" style="font-size:12px;background:#222;color:#eee;border:1px solid #444;border-radius:4px;padding:1px 4px;">` +
                 `<option value="default"${this.sortMode === 'default' ? ' selected' : ''}>Default</option>` +
                 `<option value="items-needed"${this.sortMode === 'items-needed' ? ' selected' : ''}>Items to next tier</option>` +
-                `<option value="gold-cost"${this.sortMode === 'gold-cost' ? ' selected' : ''}>Gold cost to next tier</option>` +
+                (isIronCowCharacter()
+                    ? ''
+                    : `<option value="gold-cost"${this.sortMode === 'gold-cost' ? ' selected' : ''}>Gold cost to next tier</option>`) +
                 `<option value="time-to-next-tier"${this.sortMode === 'time-to-next-tier' ? ' selected' : ''}>Time to next tier</option>` +
                 `</select></div>`
         );
@@ -1349,7 +1352,9 @@ class CollectionFilters {
         // Always clear order, time badges and margin overrides so they disappear when switching modes
         this._clearSortStyles(catsEl);
 
-        if (this.sortMode === 'default') {
+        // A gold-cost sort saved before this character was known to be unable to trade has no price to use
+        const sortMode = this.sortMode === 'gold-cost' && isIronCowCharacter() ? 'default' : this.sortMode;
+        if (sortMode === 'default') {
             return;
         }
 
@@ -1362,9 +1367,9 @@ class CollectionFilters {
             const needed = threshold === Infinity ? Infinity : threshold - n;
 
             let score;
-            if (this.sortMode === 'items-needed') {
+            if (sortMode === 'items-needed') {
                 score = needed;
-            } else if (this.sortMode === 'gold-cost') {
+            } else if (sortMode === 'gold-cost') {
                 const price = marketAPI.getPrice('/items/' + itemId, 0);
                 const ask = price?.ask ?? 0;
                 score = ask > 0 && needed !== Infinity ? needed * ask : Infinity;
@@ -1381,7 +1386,7 @@ class CollectionFilters {
             el.style.order = i;
         });
 
-        if (this.sortMode === 'time-to-next-tier') {
+        if (sortMode === 'time-to-next-tier') {
             scored.forEach(({ el, score }) => {
                 if (score === Infinity) return;
                 el.style.marginBottom = '16px';

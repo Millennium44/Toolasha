@@ -27,7 +27,7 @@ const settings = new Set();
 let evReady;
 let bag;
 
-/** A production task's profit: 10 gold per action left, one action a second, 2 cheese per action */
+/** A production task's profit: 10 gold per action left, one action every 3 s (the game's floor), 2 cheese per action */
 const production = async ({ description, quantity, currentProgress }) => ({
     type: 'production',
     totalProfit: (quantity - currentProgress) * 10,
@@ -36,7 +36,7 @@ const production = async ({ description, quantity, currentProgress }) => ({
         totalProfit: (quantity - currentProgress) * 10,
         breakdown: { quantity: quantity - currentProgress, perAction: 10, materialCost: 0 },
         details: {
-            actionsPerHour: 3600,
+            actionsPerHour: 1200,
             efficiencyMultiplier: 1,
             priceEach: 1,
             materialCosts: [{ itemHrid: '/items/cheese', itemName: 'Cheese', amount: 2, totalCost: 0, askPrice: 0 }],
@@ -149,14 +149,14 @@ describe('a skilling task progressing in place', () => {
         const card = mountCard();
         taskProfitDisplay.updateTaskProfits();
         await flush();
-        expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('100');
+        expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('300');
 
         setProgress(card, 60);
         taskProfitDisplay.updateTaskProfits();
         await flush();
 
         expect(card.querySelectorAll('.mwi-task-profit')).toHaveLength(1);
-        expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('40');
+        expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('120');
         expect(card.textContent).toContain('💰 400');
     });
 
@@ -193,9 +193,9 @@ describe('a skilling task progressing in place', () => {
                 finished([{ id: 1, currentCount: done }]);
                 await vi.advanceTimersByTimeAsync(100);
             }
-            expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('97');
+            expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('291');
             await vi.advanceTimersByTimeAsync(300);
-            expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('96');
+            expect(card.querySelector('.mwi-task-profit').dataset.completionSeconds).toBe('288');
 
             calculateTaskProfit.mockClear();
             setProgress(card, 5);

@@ -47,7 +47,29 @@ const BULK_ID_FIELD = '__id';
  * locking out every device on a build older than 3.97.0. Defaults (which writes every schema default), All Off and
  * Restore all went through that path, so Defaults turned it on as a choice for an existing player kept off.
  */
-export const PRESET_EXCLUDED_IDS = new Set(['ironCow_enabled', 'sync_splitGist']);
+export const PRESET_EXCLUDED_IDS = new Set(['ironCow_enabled', 'sync_splitGist', 'whatsNew_newDefaultsOff']);
+
+/**
+ * Whether a bulk write (preset, Defaults, All Off, Restore) must leave this setting alone: a mode, "New settings
+ * start turned off", or any setting the schema hides (`hidden` is already evaluated for this host at schema build).
+ * @param {string} id
+ * @param {Object} [definition] - The schema definition, when the caller has it
+ * @returns {boolean}
+ */
+function isBulkExcluded(id, definition) {
+    return PRESET_EXCLUDED_IDS.has(id) || Boolean(definition?.hidden);
+}
+
+/** @returns {Set<string>} Ids of settings the schema hides on this host */
+function hiddenSettingIds(groups = settingsGroups) {
+    const ids = new Set();
+    for (const group of Object.values(groups)) {
+        for (const [id, definition] of Object.entries(group.settings)) {
+            if (definition.hidden) ids.add(id);
+        }
+    }
+    return ids;
+}
 
 /** @param {string[]} ids
  * @returns {string[]} */
@@ -566,7 +588,7 @@ export function presetTargetIds(groups = settingsGroups) {
     for (const group of Object.values(groups)) {
         for (const [id, definition] of Object.entries(group.settings)) {
             if (!isBulkWritable(definition.type)) continue;
-            if (PRESET_EXCLUDED_IDS.has(id)) continue;
+            if (isBulkExcluded(id, definition)) continue;
             ids.push(id);
         }
     }
@@ -583,7 +605,7 @@ export function defaultCheckboxValues(groups = settingsGroups) {
     for (const group of Object.values(groups)) {
         for (const [id, definition] of Object.entries(group.settings)) {
             if (!isBulkWritable(definition.type)) continue;
-            if (PRESET_EXCLUDED_IDS.has(id)) continue;
+            if (isBulkExcluded(id, definition)) continue;
             values[id] = definition.default ?? false;
         }
     }
@@ -802,8 +824,10 @@ export async function clearBulkSnapshot(owner = captureBulkOwner()) {
  */
 export function writeCheckboxValues(values) {
     const written = [];
+    // Also refuses hidden ids, so a Restore of a snapshot saved by an older build cannot write them
+    const hidden = hiddenSettingIds();
     for (const [id, value] of Object.entries(values || {})) {
-        if (PRESET_EXCLUDED_IDS.has(id)) continue;
+        if (PRESET_EXCLUDED_IDS.has(id) || hidden.has(id)) continue;
         const entry = config.getSettingEntry?.(id) ?? config.settingsMap[id];
         if (!entry) continue;
         if ((entry.isTrue ?? false) === value) continue;

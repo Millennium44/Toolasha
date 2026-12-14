@@ -28,6 +28,12 @@ vi.mock('../../utils/bundle-bridge.js', () => ({
 
 vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
 
+const ironCow = vi.hoisted(() => ({ on: false }));
+vi.mock('../../utils/ironcow-valuation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    isIronCowCharacter: () => ironCow.on,
+}));
+
 import config from '../../core/config.js';
 import { showToast } from '../../utils/toast.js';
 import feature, { injectButton, handleClick } from './labyrinth-missing-supplies.js';
@@ -252,5 +258,33 @@ describe('labyrinth missing supplies', () => {
         makeSuppliesBlock();
         feature.initialize();
         expect(document.querySelectorAll('button')).toHaveLength(0);
+    });
+});
+
+describe('labyrinth missing supplies on a character the game says cannot trade', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        game.panel = { openTab: game.openTab };
+        config.getSetting.mockReturnValue(true);
+    });
+
+    afterEach(() => {
+        ironCow.on = false;
+        feature.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('adds no button for a game mode of ironcow, with the Toolasha mode never consulted', () => {
+        ironCow.on = true;
+        const { grid } = makeSuppliesBlock();
+        injectButton(grid);
+        expect(document.querySelector('button')).toBeNull();
+        expect(document.querySelector('[style*="display: none"]')).toBeNull();
+    });
+
+    test('a market character still gets it', () => {
+        const { grid } = makeSuppliesBlock();
+        injectButton(grid);
+        expect(document.querySelectorAll('button')).toHaveLength(1);
     });
 });

@@ -550,7 +550,7 @@ registerRow({
         container.title =
             'Everything you own, priced.\nDouble-click for the net worth history chart.' +
             (partial
-                ? '\n* Some items are valued without a full price (an unpriced input, ability book or currency counts as nothing), so the total is a floor.'
+                ? '\n* Some items are valued without a full price (an unpriced item, input, ability book, currency or shrine cost counts as nothing), so the total is a floor.'
                 : '');
     },
     onOpen: openHistoryChart,

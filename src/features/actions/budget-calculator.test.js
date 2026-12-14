@@ -24,6 +24,7 @@ const world = vi.hoisted(() => ({
     ownerIds: [],
     /** Values offered to the game's action-count input */
     actionCounts: [],
+    gameMode: 'standard',
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -32,7 +33,7 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getInitClientData: () => world.gameData },
+    default: { getInitClientData: () => world.gameData, getCurrentCharacterGameMode: () => world.gameMode },
 }));
 vi.mock('../../api/marketplace.js', () => ({
     default: { getPrice: (hrid, level = 0) => world.prices[level > 0 ? `${hrid}@${level}` : hrid] ?? null },
@@ -120,11 +121,29 @@ beforeEach(() => {
     world.prices = {};
     world.materials = [];
     world.actionCounts = [];
+    world.gameMode = 'standard';
 });
 
 afterEach(() => {
     budgetCalculator.disable();
     vi.restoreAllMocks();
+});
+
+describe('budget calculator on a character the game says cannot trade', () => {
+    test('adds no widget for game mode ironcow, with the setting on', () => {
+        world.gameMode = 'ironcow';
+        budgetCalculator.initialize();
+        const panel = mountPanel();
+        dispatcher.callback(resolveDetailPanel(panel));
+        expect(panel.querySelector('#mwi-budget-calculator')).toBeNull();
+    });
+
+    test('a market character still gets it', () => {
+        budgetCalculator.initialize();
+        const panel = mountPanel();
+        dispatcher.callback(resolveDetailPanel(panel));
+        expect(panel.querySelector('#mwi-budget-calculator')).not.toBeNull();
+    });
 });
 
 describe('budget calculator panel observer teardown', () => {

@@ -60,6 +60,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getItemDetails: (hrid) => state.items[hrid] || null,
         getCurrentActions: () => state.currentActions,
         getCurrentCharacterId: () => state.characterId,
+        getCurrentCharacterGameMode: () => state.gameMode ?? 'standard',
         on: (event, handler) => state.dataListeners.push({ event, handler }),
         off: (event, handler) => {
             state.dataListeners = state.dataListeners.filter((l) => !(l.event === event && l.handler === handler));
@@ -686,6 +687,18 @@ describe('the button says what it will buy', () => {
         expect(button.title).not.toContain('Gobo');
         expect(button.title).not.toContain('Coin');
         expect(button.title).toContain('expected attempts');
+    });
+
+    test('a character the game says cannot trade gets no button, with the setting on', async () => {
+        state.gameMode = 'ironcow';
+        try {
+            state.enhancementMaterials = [line('/items/sinister_essence', 'Sinister Essence', 8, 8)];
+            missingMaterials.initialize();
+            await vi.advanceTimersByTimeAsync(600);
+            expect(document.querySelector('#mwi-missing-mats-button')).toBeNull();
+        } finally {
+            state.gameMode = undefined;
+        }
     });
 
     test('the coin total of the missing lines is on the button', async () => {

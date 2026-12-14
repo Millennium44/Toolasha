@@ -7,13 +7,17 @@ const mocks = vi.hoisted(() => ({
     itemDetails: { name: 'Mirror of Protection' },
     menuCallback: null,
     unregister: vi.fn(),
+    gameMode: 'standard',
 }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: vi.fn(() => true), getSettingValue: vi.fn((_key, fallback) => fallback) },
 }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getItemDetails: vi.fn(() => mocks.itemDetails) },
+    default: {
+        getItemDetails: vi.fn(() => mocks.itemDetails),
+        getCurrentCharacterGameMode: () => mocks.gameMode,
+    },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
@@ -65,6 +69,7 @@ describe('EnhancementProtectionMarketplace', () => {
         config.getSetting.mockReturnValue(true);
         mocks.quotes = { '/items/mirror_of_protection': { price: 1000, source: 'book', estimated: false } };
         mocks.itemDetails = { name: 'Mirror of Protection' };
+        mocks.gameMode = 'standard';
         feature = new EnhancementProtectionMarketplace();
     });
 
@@ -88,6 +93,14 @@ describe('EnhancementProtectionMarketplace', () => {
         expect(btn).not.toBeNull();
         expect(btn.textContent).toContain('Mirror of Protection');
         expect(menu.firstChild).toBe(btn);
+    });
+
+    test('a character the game says cannot trade gets no buy-cheapest button', () => {
+        mocks.gameMode = 'ironcow';
+        const { inner } = makePanel('/items/sinister_cape');
+        feature.initialize();
+        inner.click();
+        expect(openMenu().querySelector('button')).toBeNull();
     });
 
     test('a menu with no preceding protection click (the Enhance Item picker) gets nothing', () => {

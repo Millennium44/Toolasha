@@ -1229,9 +1229,9 @@ class TaskRerollWalk {
         const preference = String(config.getSettingValue('tasks_rerollWalkCurrency', 'auto') || 'auto');
         const cowbellValue = this._cowbellValue();
         const { coinThreshold, cowbellThreshold } = this._blockThresholds();
-        // What ceiling this plan was drawn under, so a cap edited while the
-        // walk sits armed can be noticed and the label redrawn against it
-        this.planCap = `${coinThreshold}/${cowbellThreshold}`;
+        // What ceiling and currency this plan was drawn under, so a cap or a Pay-with choice edited while
+        // the walk sits armed can be noticed and the label redrawn against it
+        this.planCap = this._capSignature();
         const cards = this._cards();
 
         while (this.index < cards.length) {
@@ -2443,13 +2443,16 @@ class TaskRerollWalk {
     }
 
     /**
-     * The ceiling a plan is drawn under, as one comparable string.
+     * The ceiling a plan is drawn under, and the currency it pays in, as one comparable string. The currency is
+     * in it because the setting can be changed from the settings panel too, where no replan follows: the press
+     * would otherwise spend the currency the old plan named.
      * @returns {string}
      * @private
      */
     _capSignature() {
         const { coinThreshold, cowbellThreshold } = this._blockThresholds();
-        return `${coinThreshold}/${cowbellThreshold}`;
+        const preference = String(config.getSettingValue('tasks_rerollWalkCurrency', 'auto') || 'auto');
+        return `${coinThreshold}/${cowbellThreshold}/${preference}`;
     }
 
     /**

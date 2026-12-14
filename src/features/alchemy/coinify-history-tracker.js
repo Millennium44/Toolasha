@@ -23,7 +23,7 @@ import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { createAlchemySessionStore, NO_CHARACTER } from './alchemy-session-store.js';
-import { predictedSuccessStamp } from './alchemy-success-stamp.js';
+import { dropStampOnCatalystChange, predictedSuccessStamp } from './alchemy-success-stamp.js';
 import { createItemCountLedger, deltasByItem, seedLedgerFromInventory } from './alchemy-item-deltas.js';
 import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
@@ -409,6 +409,8 @@ class CoinifyHistoryTracker {
         // from its own stack where the message gives a baseline to measure
         // against. The two known catalysts keep their dedicated fields.
         const catalystHrid = this.extractItemHrid(action.secondaryItemHash);
+        // Another catalyst than the session was predicted with: no one rate describes it any more
+        dropStampOnCatalystChange(session, catalystHrid);
         const consumed = recordCatalystUse(session, {
             catalystHrid,
             noted,

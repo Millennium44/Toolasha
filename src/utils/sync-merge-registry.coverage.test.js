@@ -134,6 +134,8 @@ const corpus = [
     // guild/guild-trials-store.js — and the cache key its prefix must not eat
     { store: 'guildHistory', key: 'guildTrials_Some Guild', label: 'Guild trial records' },
     { store: 'guildHistory', key: 'guildTrialsRoster', label: null },
+    { store: 'guildHistory', key: `guildTrialsRoster_Some Guild__${CHAR}`, label: null },
+    { store: 'guildHistory', key: `guildTrialsRoster_char_${CHAR}`, label: null },
 
     // guild/guild-member-skills.js — by guild name, or the guild-less bucket
     { store: 'guildHistory', key: 'guildMemberSkills_Some Guild', label: 'Guild member skills' },
@@ -147,6 +149,7 @@ const corpus = [
     // that share `guildTrialAbilit` with each other and `guildTrial` with
     // `guildTrials_` above, which is exactly the near-miss this probe is for
     { store: 'guildHistory', key: 'guildTrialAbilities_Some Guild', label: 'Guild trial ability session' },
+    { store: 'guildHistory', key: `guildTrialAbilities_Some Guild__${CHAR}`, label: 'Guild trial ability session' },
     { store: 'guildHistory', key: 'guildTrialAbilities_default', label: 'Guild trial ability session' },
     { store: 'guildHistory', key: `guildTrialAbilities_char_${CHAR}`, label: 'Guild trial ability session' },
     { store: 'guildHistory', key: 'guildTrialAbilityPlan_Some Guild', label: 'Guild trial ability plan' },

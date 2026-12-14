@@ -40,6 +40,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import connectionState from '../../core/connection-state.js';
 import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -264,6 +265,10 @@ class CommunityBuffAlerts {
         // Keyed on the expiry, not the buff: a donation that pushes expireTime
         // out is a different value here, which re-arms the alert by itself
         if (this.notifiedExpiry.get(buff.hrid) === buff.expireTime) return;
+
+        // Offline: the expiry is the game's clock, but nobody is told through a dead tab. Not marked as told, so
+        // the first tick after the reconnect announces it if the buff is still inside the window
+        if (!connectionState.isConnected()) return;
 
         const name = this.buffName(type);
         const remaining = timeReadable(Math.round(msLeft / 1000));

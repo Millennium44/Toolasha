@@ -4,7 +4,8 @@
  * Tests for Task Profit Display helpers
  */
 
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi, afterEach } from 'vitest';
+import dataManager from '../../core/data-manager.js';
 import {
     calculateTaskCompletionSeconds,
     calculateTaskEfficiencyRating,
@@ -90,6 +91,31 @@ describe('calculateTaskCompletionSeconds', () => {
         });
 
         expect(calculateTaskCompletionSeconds(profitData)).toBe(180);
+    });
+});
+
+describe('task speed and the 3 s floor', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    test('a task badge cannot take an action already at the 3 s floor any faster', () => {
+        // The game divides the action time by task speed and then floors it at 3 s: an action the
+        // panel already floored (1200/hr) stays at 1200/hr whatever the badge
+        vi.spyOn(dataManager, 'getTaskSpeedBonus').mockReturnValue(50);
+        const profitData = createProfitData({ actionsPerHour: 1200, quantity: 1200 });
+
+        expect(calculateTaskCompletionSeconds(profitData)).toBeCloseTo(3600, 6);
+        expect(calculateTaskEfficiencyRating(profitData, 'gold').hours).toBeCloseTo(1, 6);
+    });
+
+    test('a task badge still shortens an action above the floor', () => {
+        // 4 s (900/hr) at +20% is 3.33 s, 1080/hr
+        vi.spyOn(dataManager, 'getTaskSpeedBonus').mockReturnValue(20);
+        const profitData = createProfitData({ actionsPerHour: 900, quantity: 1080 });
+
+        expect(calculateTaskCompletionSeconds(profitData)).toBeCloseTo(3600, 6);
+        expect(calculateTaskEfficiencyRating(profitData, 'gold').hours).toBeCloseTo(1, 6);
     });
 });
 

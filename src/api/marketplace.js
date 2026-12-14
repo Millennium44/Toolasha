@@ -885,6 +885,10 @@ class MarketAPI {
             const existing = this.pricePatchs[key];
             if (existing?.timestamp > observed && existing.timestamp <= now) continue;
             const before = this._priceSignature(key);
+            // A page book level with nothing on either side blanks a price that is held, and is not
+            // stored where none is: an equipment book sends up to 21 levels, most of them empty
+            const emptyLevel = options.pageOrderBook && !(entry.ask > 0) && !(entry.bid > 0);
+            if (emptyLevel && (before === 'none' || before === '-|-')) continue;
             this.pricePatchs[key] = {
                 a: entry.ask,
                 b: entry.bid,

@@ -805,3 +805,88 @@ describe('the split sync layout is never decided by a bulk write', () => {
         expect(mocks.settingsMap.sync_splitGist.isTrue).toBe(false);
     });
 });
+
+describe('bulk writes leave hidden settings and "New settings start turned off" alone', () => {
+    const LEFT_ALONE = [
+        'profitCalc_patientTickBuy',
+        'profitCalc_patientTickSell',
+        'pricing_useLivePrices',
+        'whatsNew_newDefaultsOff',
+    ];
+
+    beforeEach(() => {
+        mocks.written = [];
+        mocks.storageWrites = [];
+        mocks.stored = new Map();
+        mocks.characterId = 'char-1';
+        mocks.snapshotWrite = true;
+        mocks.snapshotGate = null;
+        mocks.persist = true;
+        mocks.settingsMap = {};
+        for (const group of Object.values(settingsGroups)) {
+            for (const [id, definition] of Object.entries(group.settings)) {
+                const type = definition.type || 'checkbox';
+                mocks.settingsMap[id] = BOOLEAN_TYPES.has(type)
+                    ? { id, type, isTrue: definition.default ?? false }
+                    : { id, type, value: definition.default ?? '' };
+            }
+        }
+        // Put each one opposite its default, so a write that reaches it shows
+        for (const id of LEFT_ALONE) mocks.settingsMap[id].isTrue = !(getSettingDefinition(id).default ?? false);
+    });
+
+    afterEach(() => {
+        mocks.persist = false;
+    });
+
+    const state = () => Object.fromEntries(LEFT_ALONE.map((id) => [id, mocks.settingsMap[id].isTrue]));
+
+    test('the ids are real, and the three schema-hidden ones are hidden', () => {
+        for (const id of LEFT_ALONE) expect(getSettingDefinition(id), id).not.toBe(null);
+        expect(getSettingDefinition('profitCalc_patientTickBuy').hidden).toBe(true);
+    });
+
+    test('no bulk target or default value names a hidden setting or the new-defaults switch', () => {
+        const targets = new Set(presetTargetIds());
+        const defaults = defaultCheckboxValues();
+        for (const group of Object.values(settingsGroups)) {
+            for (const [id, definition] of Object.entries(group.settings)) {
+                if (!definition.hidden) continue;
+                expect(targets.has(id), `${id} is a bulk target`).toBe(false);
+                expect(id in defaults, `${id} is in the defaults`).toBe(false);
+            }
+        }
+        expect(targets.has('whatsNew_newDefaultsOff')).toBe(false);
+        expect('whatsNew_newDefaultsOff' in defaultCheckboxValues()).toBe(false);
+    });
+
+    test.each([DEFAULT_PRESET_ID, 'essentials', 'combat', 'market', 'guild'])(
+        'applying %s leaves them as they were',
+        async (id) => {
+            const before = state();
+            await applyPreset(id);
+            expect(state()).toEqual(before);
+            const wroteIds = mocks.written.map(([written]) => written);
+            for (const left of LEFT_ALONE) expect(wroteIds).not.toContain(left);
+        }
+    );
+
+    test('All Off and Restore leave them as they were', async () => {
+        const before = state();
+        const owner = captureBulkOwner();
+        const snapshot = await saveBulkSnapshot(owner);
+        for (const id of LEFT_ALONE) expect(id in snapshot, id).toBe(false);
+        const off = {};
+        for (const id of Object.keys(snapshot)) off[id] = false;
+        writeCheckboxValues(off);
+        expect(state()).toEqual(before);
+        writeCheckboxValues(snapshot);
+        expect(state()).toEqual(before);
+    });
+
+    test('Restore of a snapshot an older build saved with them in it still leaves them alone', () => {
+        const before = state();
+        writeCheckboxValues(Object.fromEntries(LEFT_ALONE.map((id) => [id, before[id] ? false : true])));
+        expect(state()).toEqual(before);
+    });
+});

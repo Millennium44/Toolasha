@@ -1035,7 +1035,24 @@ export function skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedAc
     return actions.some((action) => actionHasUnpricedMaterials(action, isGathering, gameData));
 }
 
-export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData) {
+/**
+ * Whether a gathering action's Processing outcome would be sold as an item with no price data. Only a
+ * combination with a Processing chance above 0 ever sells it, so unlike the rest of
+ * {@link actionHasUnpricedMaterials} this depends on the tea combination.
+ * @param {Object} actionDetails - Gathering action details
+ * @param {Object} gameData - Full game data
+ * @returns {boolean}
+ */
+export function actionProcessedOutputUnpriced(actionDetails, gameData) {
+    return (actionDetails.dropTable || []).some((drop) => {
+        const processedData = findProcessingConversion(drop.itemHrid, gameData);
+        if (!processedData || processedData.outputItemHrid === '/items/coin') return false;
+        const info = getItemPriceInfo(processedData.outputItemHrid, { context: 'profit', side: 'sell' });
+        return info.price === null || info.estimated;
+    });
+}
+
+export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData, { skipProcessing = false } = {}) {
     const isPriced = (itemHrid, side) => {
         if (itemHrid === '/items/coin') return true;
         const info = getItemPriceInfo(itemHrid, { context: 'profit', side });
@@ -1064,6 +1081,7 @@ export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData)
     if (isGathering) {
         for (const drop of actionDetails.dropTable || []) {
             if (!isPriced(drop.itemHrid, 'sell')) return true;
+            if (skipProcessing) continue;
             const processedData = findProcessingConversion(drop.itemHrid, gameData);
             if (processedData && !isPriced(processedData.outputItemHrid, 'sell')) return true;
         }
@@ -1479,7 +1497,17 @@ export function findOptimalTeas(
     // gold goal; xp scoring never touches prices.
     const unpricedByAction =
         goal === 'gold' && !alchemyContext
-            ? new Map(actions.map((action) => [action.name, actionHasUnpricedMaterials(action, isGathering, gameData)]))
+            ? new Map(
+                  actions.map((action) => [
+                      action.name,
+                      actionHasUnpricedMaterials(action, isGathering, gameData, { skipProcessing: true }),
+                  ])
+              )
+            : null;
+    // The Processing outcome is sold only by a combination that has a Processing chance, so it is checked per combo
+    const processedUnpricedByAction =
+        unpricedByAction && isGathering
+            ? new Map(actions.map((action) => [action.name, actionProcessedOutputUnpriced(action, gameData)]))
             : null;
 
     for (const combo of combinations) {
@@ -1492,6 +1520,13 @@ export function findOptimalTeas(
         let profitableCount = 0;
         let hasMissingPrices = false;
         const actionScores = [];
+        const processingChance = (buffs.processing || 0) + (otherEfficiency.personalProcessing || 0);
+        // Whether this combination's result for an action depends on an unpriced item (gold goal only)
+        const dependsOnUnpriced = (actionName) =>
+            Boolean(
+                unpricedByAction?.get(actionName) ||
+                (processingChance > 0 && processedUnpricedByAction?.get(actionName))
+            );
 
         // Alchemy mode: score the specific item, not all actions
         if (alchemyContext) {
@@ -1567,8 +1602,9 @@ export function findOptimalTeas(
                     if (score > 0) {
                         totalScore += score;
                         profitableCount++;
-                        if (unpricedByAction?.get(action.name)) hasMissingPrices = true;
                     }
+                    // Flagged even when the unpriced item made the action a loss: the combo's result depends on it
+                    if (dependsOnUnpriced(action.name)) hasMissingPrices = true;
                 } else if (canStart) {
                     score = mixScores(buffs, (b) =>
                         gate(b)
@@ -1588,14 +1624,15 @@ export function findOptimalTeas(
                     if (score > 0) {
                         totalScore += score;
                         profitableCount++;
-                        if (unpricedByAction?.get(action.name)) hasMissingPrices = true;
                     }
+                    // Flagged even when the unpriced item made the action a loss: the combo's result depends on it
+                    if (dependsOnUnpriced(action.name)) hasMissingPrices = true;
                 }
 
                 actionScores.push({
                     action: action.name,
                     score,
-                    ...(unpricedByAction ? { hasMissingPrices: unpricedByAction.get(action.name) } : {}),
+                    ...(unpricedByAction ? { hasMissingPrices: dependsOnUnpriced(action.name) } : {}),
                 });
             }
         }
@@ -1641,7 +1678,9 @@ export function findOptimalTeas(
     // set, and then headline that worse combo's own (lower) avgScore as the
     // best available, while a combo with a genuinely higher average sat
     // un-picked in the same results list.
-    results.sort((a, b) => b.avgScore - a.avgScore);
+    // A combination whose result depends on an unpriced item ranks after every fully priced one; each group
+    // keeps its own order (Array.prototype.sort is stable).
+    results.sort((a, b) => Number(a.hasMissingPrices) - Number(b.hasMissingPrices) || b.avgScore - a.avgScore);
 
     // Get tea names for display
     const getTeaName = (hrid) => gameData.itemDetailMap[hrid]?.name || hrid;
@@ -1728,6 +1767,7 @@ export function findOptimalTeas(
             teas: r.teas.map(getTeaName),
             avgScore: r.avgScore,
             teaCostPerHour: r.teaCostPerHour,
+            hasMissingPrices: r.hasMissingPrices,
         })),
         excludedActions: excludedForDisplay, // Actions excluded due to level
         // Include top result's tea cost for debug

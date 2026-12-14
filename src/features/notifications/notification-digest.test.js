@@ -43,6 +43,30 @@ vi.mock('./notice-log.js', () => ({
     },
 }));
 
+const conn = vi.hoisted(() => ({ connected: true, handlers: new Map() }));
+vi.mock('../../core/connection-state.js', () => ({
+    default: {
+        isConnected: () => conn.connected,
+        on: (event, handler) => {
+            if (!conn.handlers.has(event)) conn.handlers.set(event, []);
+            conn.handlers.get(event).push(handler);
+        },
+        off: (event, handler) => {
+            const list = conn.handlers.get(event) || [];
+            const i = list.indexOf(handler);
+            if (i > -1) list.splice(i, 1);
+        },
+    },
+}));
+/** Flip the tab back online the way the real state does: set it, then emit 'reconnected' */
+const goOnline = () => {
+    conn.connected = true;
+    for (const handler of [...(conn.handlers.get('reconnected') || [])]) handler({});
+};
+beforeEach(() => {
+    conn.connected = true;
+});
+
 const characterEvents = vi.hoisted(() => ({ handlers: new Map() }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -172,6 +196,23 @@ describe('digest mode', () => {
 
         expect(toast.shown).toHaveLength(1);
         expect(toast.shown[0].message).toBe('Market: 3 undercuts (Cheese, Milk, Flax) · Buffs: 1 lapsing (Experience)');
+    });
+
+    test('a summary whose window ran out offline waits, intact, and goes out once on reconnect', () => {
+        notificationService.notify('market-undercut-1', 'Cheese undercut.', { subject: 'Cheese' });
+        notificationService.notify('market-undercut-2', 'Milk undercut.', { subject: 'Milk' });
+
+        conn.connected = false;
+        vi.advanceTimersByTime(15 * 60 * 1000);
+        expect(toast.shown).toHaveLength(0);
+
+        goOnline();
+        expect(toast.shown).toHaveLength(1);
+        expect(toast.shown[0].message).toBe('Market: 2 undercuts (Cheese, Milk)');
+
+        goOnline();
+        vi.advanceTimersByTime(15 * 60 * 1000);
+        expect(toast.shown).toHaveLength(1);
     });
 
     test('three listings of one item digest as three undercuts', () => {

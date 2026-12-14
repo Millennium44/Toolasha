@@ -443,6 +443,7 @@ vi.mock('../combat/loadout-snapshot.js', () => ({
     },
 }));
 
+const { default: bundledLoadoutSnapshotMock } = await import('../combat/loadout-snapshot.js');
 const {
     default: ui,
     describeAllFightsPlan,
@@ -4787,6 +4788,56 @@ describe('the cost breakdown', () => {
  * character. It used to read that map once per page and write it back under
  * whoever was current at the moment of the write.
  */
+describe('a Skill Loadouts row resolves its name among skilling loadouts only', () => {
+    const SWORD = '/items/holy_sword';
+    const AXE = '/items/holy_hatchet';
+    const gameData = {
+        itemDetailMap: {
+            [SWORD]: { equipmentDetail: { type: '/equipment_types/main_hand' } },
+            [AXE]: { equipmentDetail: { type: '/equipment_types/woodcutting_tool' } },
+        },
+    };
+    let restore;
+
+    beforeEach(() => {
+        // A combat loadout first in the game's order, sharing its name with the Woodcutting one
+        const snapshots = [
+            {
+                id: 1,
+                name: 'Main',
+                actionTypeHrid: '/action_types/combat',
+                equipment: [{ itemLocationHrid: '/item_locations/main_hand', itemHrid: SWORD, enhancementLevel: 10 }],
+            },
+            {
+                id: 2,
+                name: 'Main',
+                actionTypeHrid: '/action_types/woodcutting',
+                equipment: [
+                    { itemLocationHrid: '/item_locations/woodcutting_tool', itemHrid: AXE, enhancementLevel: 5 },
+                ],
+            },
+        ];
+        const store = bundledLoadoutSnapshotMock;
+        const saved = { getAllSnapshots: store.getAllSnapshots, resolveEquipment: store.resolveEquipment };
+        store.getAllSnapshots = () => snapshots;
+        store.resolveEquipment = (snapshot) => snapshot.equipment;
+        restore = () => Object.assign(store, saved);
+        ui._skillLoadouts = { '/skills/woodcutting': 'Main' };
+    });
+
+    afterEach(() => {
+        restore();
+        ui._skillLoadouts = {};
+    });
+
+    test('the woodcutting room wears the woodcutting loadout, not the combat one of the same name', () => {
+        const map = ui._buildSkillEquipmentMap(gameData);
+        expect(map['/skills/woodcutting']).toEqual({
+            '/equipment_types/woodcutting_tool': { hrid: AXE, enhancementLevel: 5 },
+        });
+    });
+});
+
 describe('the Skilling tab’s per-character loadout assignments', () => {
     beforeEach(() => {
         game.loadoutNames = { l1: 'Main WC', l2: 'Alt WC' };

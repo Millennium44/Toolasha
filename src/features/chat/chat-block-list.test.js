@@ -98,4 +98,22 @@ describe('chatBlockList', () => {
 
         expect(chatBlockList.isBlocked('Anyone')).toBe(false);
     });
+
+    test('a sender is blocked by character id under any name, as the map is keyed', () => {
+        game.blockedMap = { 123: 'OldName' };
+        chatBlockList.initialize();
+
+        expect(chatBlockList.isBlocked('NewName', 123)).toBe(true);
+        expect(chatBlockList.isBlocked('NewName', '123')).toBe(true);
+        expect(chatBlockList.isBlocked('NewName', 456)).toBe(false);
+        expect(chatBlockList.isBlocked('oldname', 456)).toBe(true);
+    });
+
+    test('a map value that is not a string neither throws nor blocks anybody by name', () => {
+        game.blockedMap = { 5: null, 6: 42 };
+        expect(() => chatBlockList.initialize()).not.toThrow();
+
+        expect(chatBlockList.isBlocked('null')).toBe(false);
+        expect(chatBlockList.isBlocked('Anyone', 5)).toBe(true);
+    });
 });

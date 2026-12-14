@@ -566,6 +566,45 @@ describe('the login data corrects a saved copy', () => {
         expect(levels('40000')).toEqual({ [CAPE]: 7, [WORN]: 7 });
     });
 
+    test('a live loadouts_updated keeps the worked-out levels too, as the login reconcile does', () => {
+        const instance = new loadoutSnapshot.constructor();
+        const before = ws.onCalls.length;
+        instance.getAllSnapshots();
+        const deliver = ws.onCalls[before].handler;
+        const CAPE_SLOT = '/item_locations/back';
+        const wearing = (cape, neck) => ({
+            [CAPE_SLOT]: `char1::/item_locations/inventory::${cape}::0`,
+            [NECK]: `char1::/item_locations/inventory::${neck}::0`,
+        });
+        deliver({
+            characterLoadoutMap: {
+                39837: serverLoadout(SOLD, { wearableMap: wearing(CAPE, SOLD) }),
+                40000: serverLoadout(WORN, { id: 40000, name: 'Ranged', wearableMap: wearing(CAPE, WORN) }),
+            },
+        });
+        // What updateEnhancementLevel leaves after the cape and necklace went to +7
+        for (const snapshot of Object.values(instance.snapshots)) {
+            for (const equip of snapshot.equipment) equip.enhancementLevel = 7;
+        }
+        game.items = [owned(WORN, 9), owned(CAPE, 7)];
+
+        // Only the first loadout is edited in game: its necklace changes
+        deliver({
+            characterLoadoutMap: {
+                39837: serverLoadout(WORN, { wearableMap: wearing(CAPE, WORN) }),
+                40000: serverLoadout(WORN, { id: 40000, name: 'Ranged', wearableMap: wearing(CAPE, WORN) }),
+            },
+        });
+        const levels = (id) =>
+            Object.fromEntries(instance.snapshots[id].equipment.map((e) => [e.itemHrid, e.enhancementLevel]));
+
+        // The untouched loadout and the cape that stayed keep +7; the new necklace starts from the best owned
+        expect(levels('40000')).toEqual({ [CAPE]: 7, [WORN]: 7 });
+        expect(levels('39837')).toEqual({ [CAPE]: 7, [WORN]: 9 });
+        expect(game.writes.at(-1).value[40000].equipment.every((e) => e.enhancementLevel === 7)).toBe(true);
+        game.items = [];
+    });
+
     test('an item with no earlier level starts from the best copy owned, not the hash +0', async () => {
         const stored = saved(new loadoutSnapshot.constructor(), SOLD);
         store.getJSON = async () => stored;

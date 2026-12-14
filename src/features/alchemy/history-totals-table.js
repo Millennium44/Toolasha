@@ -277,3 +277,18 @@ export function taxedHistoryTotal(total, count) {
     if (Number.isInteger(unit) && unit > 0) return count * calculatePriceAfterTax(unit);
     return calculateValueAfterTax(total);
 }
+
+/**
+ * Whether a recorded output result has no market value behind it. Flagged ones are; so is a result with no
+ * `unpriced` field at all that received items but carries no positive total, which is how a session from before
+ * the flag (2026-09-18) stored an output nothing could price: there, 0 means "could not price", never "worth
+ * nothing". A result that carries `unpriced: false` was priced, and its 0 is a real zero. A shop value, where one
+ * exists, is the caller's to try first.
+ * @param {{unpriced?: boolean, totalValue?: number, count?: number}} result - One entry of `session.results`
+ * @returns {boolean}
+ */
+export function isHistoryResultUnpriced(result) {
+    if (!result) return false;
+    if (result.unpriced !== undefined) return Boolean(result.unpriced);
+    return !(result.totalValue > 0) && result.count > 0;
+}

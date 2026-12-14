@@ -18,7 +18,12 @@ import {
 import { getItemPrice } from '../../utils/market-data.js';
 import { findBestTaskShopValue } from '../../utils/task-shop-value.js';
 import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
-import { COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
+import {
+    COWBELL_BAG_HRID,
+    COWBELL_BAG_TAX,
+    MIN_ACTION_TIME_SECONDS,
+    SECONDS_PER_HOUR,
+} from '../../utils/profit-constants.js';
 
 export { findBestTaskShopValue };
 
@@ -343,6 +348,20 @@ function getTaskSpeedMultiplier() {
 }
 
 /**
+ * Actions per hour once the task badge applies, kept under the game's 3 s floor.
+ * The game divides the action time by task speed and then floors it at 3 s. The rate handed in was already
+ * floored, so multiplying it by the badge could pass 1200/hr; the ceiling restores the game's order exactly
+ * (an action at the floor stays there, one above it shortens until it reaches it).
+ * @param {number} actionsPerHour - Actions per hour without task speed, already floored at 3 s
+ * @returns {number} Actions per hour with task speed
+ */
+function withTaskSpeed(actionsPerHour) {
+    const rate = Number(actionsPerHour) || 0;
+    if (rate <= 0) return 0;
+    return Math.min(SECONDS_PER_HOUR / MIN_ACTION_TIME_SECONDS, rate * getTaskSpeedMultiplier());
+}
+
+/**
  * Calculate gathering task profit
  * @param {string} actionHrid - Action HRID
  * @param {number} quantity - Total actions the task asks for
@@ -379,7 +398,7 @@ async function calculateGatheringTaskProfit(actionHrid, quantity, remainingQuant
     // Consumable costs are charged per hour, so the duration they are charged
     // over has to carry the task speed bonus the displayed time already does
     const baseParams = {
-        actionsPerHour: (profitData.actionsPerHour || 0) * getTaskSpeedMultiplier(),
+        actionsPerHour: withTaskSpeed(profitData.actionsPerHour),
         baseOutputs: profitData.baseOutputs,
         bonusDrops: profitData.bonusRevenue?.bonusDrops || [],
         processingRevenueBonusPerAction: profitData.processingRevenueBonusPerAction,
@@ -467,7 +486,7 @@ async function calculateProductionTaskProfit(actionHrid, quantity, remainingQuan
     const bonusDrops = profitData.bonusRevenue?.bonusDrops || [];
     // Tea is charged per hour, so its duration carries the task speed bonus too
     const baseParams = {
-        actionsPerHour: (profitData.actionsPerHour || 0) * getTaskSpeedMultiplier(),
+        actionsPerHour: withTaskSpeed(profitData.actionsPerHour),
         outputAmount: profitData.outputAmount || 1,
         outputPrice: profitData.outputPrice,
         priceAfterTax: profitData.priceAfterTax,

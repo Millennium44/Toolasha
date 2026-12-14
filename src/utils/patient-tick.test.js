@@ -133,6 +133,12 @@ describe('patientTickPrice', () => {
         expect(patientTickPrice(1, 'sell', 'ask', {})).toBe(1);
     });
 
+    test('a sell at 2 stays at 2: the game bins 1 up to 2, so there is no lower price to queue at', () => {
+        expect(patientTickPrice(2, 'sell', 'ask', {})).toBe(2);
+        expect(patientTickPrice(3, 'sell', 'ask', {})).toBe(2);
+        expect(patientTickPrice(2, 'sell', 'ask', { itemHrid: '/items/wheat' })).toBe(2);
+    });
+
     test('re-clamped into the tradable range when an item is named', () => {
         mocks.band = { min: 900, max: 1000 };
         expect(patientTickPrice(1000, 'buy', 'bid', { itemHrid: '/items/x' })).toBe(1000);

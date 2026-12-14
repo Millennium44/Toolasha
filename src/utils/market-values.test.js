@@ -141,13 +141,15 @@ describe('nextPriceUp / nextPriceDown on the September 2026 bins', () => {
 });
 
 describe('nextPriceUp / nextPriceDown', () => {
-    test('small prices step by one and never go below 1', () => {
+    test('small prices step by one and never go below 2, as the game bins them', () => {
         expect(nextPriceUp(1)).toBe(2);
         expect(nextPriceUp(7)).toBe(8);
         expect(nextPriceDown(8)).toBe(7);
-        expect(nextPriceDown(2)).toBe(1);
-        expect(nextPriceDown(1)).toBe(1);
-        expect(nextPriceUp(0)).toBe(1);
+        expect(nextPriceDown(3)).toBe(2);
+        // The game's getBinnedPrice turns anything at or below 1 into 2
+        expect(nextPriceDown(2)).toBe(2);
+        expect(nextPriceDown(1)).toBe(2);
+        expect(nextPriceUp(0)).toBe(2);
     });
 
     test('fractions stay on the correct side of the price', () => {

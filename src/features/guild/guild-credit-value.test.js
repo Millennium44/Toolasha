@@ -90,6 +90,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getGuildBuildingLevel: (hrid) => game.buildingLevels[hrid] ?? 0,
         getCharacterGuildBuffLevel: (hrid) => game.buffLevels[hrid] ?? 0,
         getCurrentCharacterId: () => 'char1',
+        getCurrentCharacterGameMode: () => game.gameMode ?? 'standard',
         // The event side, for the shrine block's `items_updated` hook: a real
         // listener list, so a test can both fire it and check it was released.
         on: (event, handler) => {
@@ -796,6 +797,17 @@ describe('guild credit value — exchange advisor sell/rebuy math', () => {
     // Steel Bar is the cheapest per credit (50 gold/credit) against Iron Bar's
     // 1500, so selecting Iron Bar always triggers the sell-→-rebuy comparison
     // rather than the "optimal choice" message.
+
+    test('a character the game says cannot trade gets no advisor, with the setting on', () => {
+        game.gameMode = 'ironcow';
+        try {
+            const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 12 });
+            game.observers['GuildPanel_exchangeModalContent'](modal);
+            expect(modal.querySelector('.mwi-exchange-advisor')).toBeNull();
+        } finally {
+            game.gameMode = undefined;
+        }
+    });
 
     test('the "You give" field is a raw item count, not a count of whole exchanges', () => {
         // Iron Bar converts 5 → 1 credit. Typing 12 only fills two whole

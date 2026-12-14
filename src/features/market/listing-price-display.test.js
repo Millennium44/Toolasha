@@ -49,6 +49,7 @@ import listingPriceDisplay, { parseQuantityCell } from './listing-price-display.
 import dataManager from '../../core/data-manager.js';
 import { buildPlacedListing, buildPartlyFilledBuy } from '../../__fixtures__/wire/market.js';
 import { syncListingScroll } from './market-mobile-layout.js';
+import { installRowKeys, removeRowKeys } from '../../__fixtures__/react-row-keys.js';
 import { _resetGameNumberSeparators } from '../../utils/number-parser.js';
 
 const ITEM = '/items/bag';
@@ -754,5 +755,59 @@ describe('a login snapshot sent again on a reconnect', () => {
         login([buildPlacedListing({ id: 1 })]);
         login([buildPlacedListing({ id: 8 })], null, 900777);
         expect(held()).toEqual([1]);
+    });
+});
+
+describe('rows matched to listings by the React row key', () => {
+    const twin = (id, unclaimedCoinCount) => ({
+        id,
+        isSell: true,
+        itemHrid: ITEM,
+        enhancementLevel: 0,
+        price: 300,
+        orderQuantity: 5,
+        filledQuantity: 0,
+        createdTimestamp: '2026-12-01T00:00:00Z',
+        unclaimedCoinCount,
+        unclaimedItemCount: 0,
+    });
+    const build = () => {
+        const row = `<tr><td>Active</td><td>Sell</td><td><svg><use href="/s.svg#bag"></use></svg>0 / 5</td><td>300</td><td></td></tr>`;
+        document.body.innerHTML = `<table><tbody>${row}${row}</tbody></table>`;
+        const tbody = document.querySelector('tbody');
+        return { tbody, rows: [...tbody.querySelectorAll('tr')] };
+    };
+
+    beforeEach(() => {
+        listingPriceDisplay.allListings = { 1: twin(1, 100), 2: twin(2, 200) };
+    });
+    afterEach(() => {
+        removeRowKeys();
+        document.body.innerHTML = '';
+    });
+
+    test('two identical listings each get their own collect value and id', () => {
+        const { tbody, rows } = build();
+        installRowKeys(tbody, [
+            [rows[0], '2'],
+            [rows[1], '1'],
+        ]);
+
+        listingPriceDisplay.addDataToRows(tbody);
+
+        expect(rows.map((row) => row.dataset.listingId)).toEqual(['2', '1']);
+        expect(rows.map((row) => row.dataset.unclaimedCoinCount)).toEqual(['200', '100']);
+    });
+
+    test('a row without a key falls back to the item, price and quantity match', () => {
+        const { tbody, rows } = build();
+        installRowKeys(tbody, [
+            [rows[0], null],
+            [rows[1], '1'],
+        ]);
+
+        listingPriceDisplay.addDataToRows(tbody);
+
+        expect(rows.map((row) => row.dataset.listingId)).toEqual(['2', '1']);
     });
 });

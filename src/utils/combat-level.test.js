@@ -143,6 +143,35 @@ describe('levelsToNextCombat', () => {
     });
 });
 
+describe('the level cap', () => {
+    // Melee carries the doubled term at the cap (200), so no level of it is left to gain
+    const capped = { stamina: 180, intelligence: 170, attack: 190, defense: 150, melee: 200, ranged: 100, magic: 100 };
+
+    test('a capped skill is worth nothing and is never a route', () => {
+        expect(combatValueOf(capped, 'melee', 200)).toBe(0);
+        expect(levelsToNextCombat(capped, 'melee', undefined, 200)).toBeNull();
+    });
+
+    test('the shortest route goes through a skill that can still climb', () => {
+        // 189.0 now; 1.0 to go at 0.1 a level once Melee is out of the running
+        const route = cheapestRouteToNextCombat(capped, 200);
+        expect(route).not.toBeNull();
+        expect(route.skill).not.toBe('melee');
+        expect(route.levels).toBe(10);
+    });
+
+    test('a skill that would have to climb past the cap cannot get there', () => {
+        // 190.0 with Stamina at 195: 10 levels needed, 5 left before the cap
+        expect(levelsToNextCombat({ ...capped, stamina: 195, defense: 145 }, 'stamina', undefined, 200)).toBeNull();
+        // 190.0 with Stamina at 190: the 10 levels end exactly on the cap
+        expect(levelsToNextCombat({ ...capped, stamina: 190 }, 'stamina', undefined, 200)).toBe(10);
+    });
+
+    test('without a cap the search is unchanged', () => {
+        expect(levelsToNextCombat(capped, 'melee')).toBe(2);
+    });
+});
+
 describe('cheapestRouteToNextCombat', () => {
     test('picks the fewest levels, which is the doubled skill', () => {
         expect(cheapestRouteToNextCombat(build)).toEqual({ skill: 'melee', levels: 2 });

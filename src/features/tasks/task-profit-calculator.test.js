@@ -442,6 +442,41 @@ describe('task speed bonus reaches consumable costs', () => {
         // Revenue is unchanged, so the whole gain is drink cost not spent
         expect(fast.totalProfit - slow.totalProfit).toBeCloseTo(10000 * (slow.action.hoursNeeded / 2), 6);
     });
+
+    test('task speed cannot take an action under the 3 s floor', async () => {
+        // The action panel already floored this action at 3 s (1200/hr). The game divides by task speed
+        // before the floor, so a task badge buys nothing here; multiplying after it made 1800/hr
+        actions.gathering = { ...gatheringAction({ drinkCostPerHour: 10000 }), actionsPerHour: 1200 };
+        actions.production = {
+            actionsPerHour: 1200,
+            outputAmount: 1,
+            outputPrice: 100,
+            priceAfterTax: 100,
+            materialCosts: [],
+            totalTeaCostPerHour: 10000,
+            efficiencyMultiplier: 1,
+            hasMissingPrices: false,
+        };
+        market.expectedValues['/items/purples_gift'] = 0;
+        game.taskSpeedBonus = 50;
+
+        const gathering = await calculateTaskProfit(milkingTask(1200, 0));
+        expect(gathering.action.hoursNeeded).toBeCloseTo(1, 6);
+
+        game.initClientData.actionDetailMap['/actions/cooking/stew'] = { name: 'Stew' };
+        const cooking = await calculateTaskProfit({ ...milkingTask(1200, 0), description: 'Cooking - Stew' });
+        expect(cooking.action.hoursNeeded).toBeCloseTo(1, 6);
+    });
+
+    test('task speed still shortens an action that stays above the floor', async () => {
+        // 4 s an action (900/hr) at +20% is 3.33 s: 1080/hr, under the 1200/hr ceiling
+        actions.gathering = { ...gatheringAction(), actionsPerHour: 900 };
+        market.expectedValues['/items/purples_gift'] = 0;
+        game.taskSpeedBonus = 20;
+
+        const result = await calculateTaskProfit(milkingTask(1080, 0));
+        expect(result.action.hoursNeeded).toBeCloseTo(1, 6);
+    });
 });
 
 describe('marginal value against the best alternative', () => {

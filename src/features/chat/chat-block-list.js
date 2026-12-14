@@ -14,6 +14,8 @@ class ChatBlockList {
     constructor() {
         this.isInitialized = false;
         this.blockedNames = new Set();
+        /** Character ids, the map's keys: a renamed player is still the same id */
+        this.blockedIds = new Set();
         this.handlers = {
             initCharacterData: (data) => this._syncFromMap(data?.blockedCharacterMap),
             blocksUpdated: (data) => this._syncFromMap(data?.blockedCharacterMap),
@@ -45,20 +47,26 @@ class ChatBlockList {
         webSocketHook.off('character_blocks_updated', this.handlers.blocksUpdated);
 
         this.blockedNames.clear();
+        this.blockedIds.clear();
         this.isInitialized = false;
     }
 
     /**
-     * Check if a player name is blocked.
+     * Check if a sender is blocked: by character id first (the map's key, which a rename does not
+     * change), then by name in any case, the same rule the mention log and chat history apply.
      * @param {string} name - Player name to check
+     * @param {string|number|null} [characterId] - The message's `cId`, when it carries one
      * @returns {boolean}
      */
-    isBlocked(name) {
+    isBlocked(name, characterId = null) {
+        if (characterId !== null && characterId !== undefined && this.blockedIds.has(String(characterId))) {
+            return true;
+        }
         if (!name) {
             return false;
         }
 
-        return this.blockedNames.has(name.toLowerCase());
+        return this.blockedNames.has(String(name).toLowerCase());
     }
 
     /**
@@ -67,7 +75,13 @@ class ChatBlockList {
      * @private
      */
     _syncFromMap(map) {
-        this.blockedNames = new Set(Object.values(map || {}).map((n) => n.toLowerCase()));
+        const entries = map && typeof map === 'object' ? Object.entries(map) : [];
+        this.blockedIds = new Set(entries.map(([id]) => String(id)));
+        this.blockedNames = new Set(
+            entries
+                .filter(([, name]) => name !== null && name !== undefined)
+                .map(([, name]) => String(name).toLowerCase())
+        );
     }
 }
 

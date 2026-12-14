@@ -237,6 +237,8 @@ describe('BuildScore', () => {
         ['a new set of prices', () => game.priceListeners.forEach((listener) => listener({ full: true }))],
         ['guild shrine levels', () => game.dmHandlers.guild_shrine_levels_updated()],
         ['a guild shrine upgrade', () => game.dmHandlers.guild_buffs_updated()],
+        // Equipping or unequipping an ability moves no item, so no items_updated comes with it
+        ['an ability equipped or unequipped', () => game.dmHandlers.abilities_updated()],
     ])('%s landing just after the first score is scored once the interval is up', async (_name, arrive) => {
         buildScore.ensureWatching();
         await vi.advanceTimersByTimeAsync(0);
@@ -266,6 +268,7 @@ describe('BuildScore', () => {
         expect(game.priceListeners.size).toBe(0);
         expect(game.dmHandlers.guild_shrine_levels_updated).toBeUndefined();
         expect(game.dmHandlers.guild_buffs_updated).toBeUndefined();
+        expect(game.dmHandlers.abilities_updated).toBeUndefined();
     });
 
     test('a zero-total result does not overwrite a previously good score', async () => {

@@ -159,4 +159,19 @@ describe('transmute history: an untradable refined input', () => {
 
         expect(detail.inputUnpriced).toBe(true);
     });
+
+    test('a pre-flag output stored at 0 for the items it received is unpriced, not zero revenue', () => {
+        // Recorded before results carried `unpriced`: the market had no price, so the tick added 0
+        const legacy = {
+            ...session(),
+            results: {
+                [CAPE_HRID]: { count: 2, isSelfReturn: true, totalValue: 0 },
+                '/items/philosophers_stone': { count: 1, totalValue: 0, priceEach: 0 },
+            },
+        };
+
+        const detail = transmuteHistoryViewer.computeSessionProfit(legacy);
+        expect(detail.revenue).toBe(0);
+        expect(detail.revenueUnpriced).toBe(true);
+    });
 });

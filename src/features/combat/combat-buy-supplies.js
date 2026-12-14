@@ -14,6 +14,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
 import { showToast } from '../../utils/toast.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 const BUTTON_CLASS = 'mwi-combat-buy-supplies-button';
 const SETTING_KEY = 'combatBuySuppliesButton';
@@ -86,6 +87,8 @@ function createButton() {
  */
 export function injectButton(grid) {
     if (!grid || !hasGameClass(grid, 'BattlePanel_combatConsumables') || grid.querySelector(`.${BUTTON_CLASS}`)) return;
+    // The game says this character cannot trade: there is nothing to buy supplies from
+    if (isIronCowCharacter()) return;
     // No heading, no button: never guess a spot in a block that is not the real consumables block
     const heading = findConsumablesHeading(grid);
     if (!heading) return;

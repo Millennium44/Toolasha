@@ -1139,12 +1139,14 @@ describe('a second tab writing the same account-wide key', () => {
         const group = Array.from({ length: 5 }, (_, i) => ({
             dungeonName: 'Chimerical Den',
             teamKey: 'A,B',
+            tier: 0,
             timestamp: `2026-01-0${i + 1}T00:00:00Z`,
             duration: 100,
         }));
         const outlier = {
             dungeonName: 'Chimerical Den',
             teamKey: 'A,B',
+            tier: 0,
             timestamp: '2026-01-06T00:00:00Z',
             duration: 5000,
         };
@@ -1377,13 +1379,13 @@ describe('scrubOutlierRuns', () => {
 
     test('a run over 3x the group median is scrubbed; the rest survive', async () => {
         seedRuns([
-            { dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 100 },
-            { dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 110 },
-            { dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 90 },
-            { dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 105 },
-            { dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 95 },
+            { dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 100 },
+            { dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 110 },
+            { dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 90 },
+            { dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 105 },
+            { dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 95 },
             // median of the above five is 100, threshold is 300
-            { dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 5000 },
+            { dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 5000 },
         ]);
 
         const removed = await dungeonTrackerStorage.scrubOutlierRuns();
@@ -1405,7 +1407,7 @@ describe('scrubOutlierRuns', () => {
         }
     });
 
-    test('a run far outside its own tier, or with no tier at all, is still scrubbed', async () => {
+    test('a run far outside its own tier is still scrubbed; one with no tier is kept', async () => {
         const run = (tier, duration) => ({ dungeonName: 'Chimerical Den', teamKey: 'A,B', tier, duration });
         seedRuns([
             ...Array.from({ length: 12 }, (_, i) => run(0, 100 + i)),
@@ -1415,11 +1417,14 @@ describe('scrubOutlierRuns', () => {
             run(null, 5500),
         ]);
 
-        expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(3);
-        expect(game.saved.unifiedRuns.allRuns.every((r) => r.duration < 1000)).toBe(true);
+        expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(2);
+        const kept = game.saved.unifiedRuns.allRuns.map((r) => r.duration);
+        expect(kept).toContain(5500);
+        expect(kept).not.toContain(5000);
+        expect(kept).not.toContain(6000);
     });
 
-    test('a tiered run is judged only against runs of its own known tier, and an untiered chat run is never scrubbed', async () => {
+    test('a tiered run is judged only against its own tier; an untiered run, chat or tracker, is never scrubbed', async () => {
         const run = (tier, duration, source = 'tracker') => ({
             dungeonName: 'Chimerical Den',
             teamKey: 'A,B',
@@ -1434,29 +1439,29 @@ describe('scrubOutlierRuns', () => {
             run(3, 5000),
             // A slow untiered clear rebuilt from party chat, far over the group median
             run(null, 9000, 'chat'),
-            // The same slow untiered clear timed by the tracker keeps the whole-group check
+            // The same slow untiered clear timed by the tracker is exempt too
             run(null, 9500, 'tracker'),
         ]);
 
-        expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(1);
+        expect(await dungeonTrackerStorage.scrubOutlierRuns()).toBe(0);
         const kept = game.saved.unifiedRuns.allRuns.map((r) => r.duration);
-        expect(kept).toContain(5000);
-        expect(kept).toContain(9000);
-        expect(kept).not.toContain(9500);
+        expect(kept).toEqual(expect.arrayContaining([5000, 9000, 9500]));
     });
 
     test('different dungeon+team groups are scrubbed independently', async () => {
         const groupA = Array.from({ length: 5 }, () => ({
             dungeonName: 'Chimerical Den',
             teamKey: 'A,B',
+            tier: 0,
             duration: 100,
         }));
         const groupB = Array.from({ length: 5 }, () => ({
             dungeonName: 'Sinister Circus',
             teamKey: 'C,D',
+            tier: 0,
             duration: 200,
         }));
-        seedRuns([...groupA, ...groupB, { dungeonName: 'Sinister Circus', teamKey: 'C,D', duration: 5000 }]);
+        seedRuns([...groupA, ...groupB, { dungeonName: 'Sinister Circus', teamKey: 'C,D', tier: 0, duration: 5000 }]);
 
         const removed = await dungeonTrackerStorage.scrubOutlierRuns();
 
@@ -1466,12 +1471,36 @@ describe('scrubOutlierRuns', () => {
 
     test('a read still in flight does not put the scrubbed runs back', async () => {
         seedRuns([
-            { timestamp: '2024-01-01T00:00:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 100 },
-            { timestamp: '2024-01-01T00:01:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 110 },
-            { timestamp: '2024-01-01T00:02:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 90 },
-            { timestamp: '2024-01-01T00:03:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 105 },
-            { timestamp: '2024-01-01T00:04:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 95 },
-            { timestamp: '2024-01-01T00:05:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', duration: 5000 },
+            {
+                timestamp: '2024-01-01T00:00:00Z',
+                dungeonName: 'Chimerical Den',
+                teamKey: 'A,B',
+                tier: 0,
+                duration: 100,
+            },
+            {
+                timestamp: '2024-01-01T00:01:00Z',
+                dungeonName: 'Chimerical Den',
+                teamKey: 'A,B',
+                tier: 0,
+                duration: 110,
+            },
+            { timestamp: '2024-01-01T00:02:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 90 },
+            {
+                timestamp: '2024-01-01T00:03:00Z',
+                dungeonName: 'Chimerical Den',
+                teamKey: 'A,B',
+                tier: 0,
+                duration: 105,
+            },
+            { timestamp: '2024-01-01T00:04:00Z', dungeonName: 'Chimerical Den', teamKey: 'A,B', tier: 0, duration: 95 },
+            {
+                timestamp: '2024-01-01T00:05:00Z',
+                dungeonName: 'Chimerical Den',
+                teamKey: 'A,B',
+                tier: 0,
+                duration: 5000,
+            },
         ]);
 
         let release;
@@ -2095,7 +2124,7 @@ describe('repairSwappedDateRuns', () => {
  * simply never seen, and the next pull put it straight back.
  */
 describe('removing one run survives a pull', () => {
-    const run = (id, timestamp, duration) => ({ id, teamKey: 'A,B', timestamp, duration });
+    const run = (id, timestamp, duration) => ({ id, teamKey: 'A,B', tier: 0, timestamp, duration });
 
     /** What a pull leaves behind: both keys folded, and the caches cold */
     const pullFrom = (peerRuns, peerDeleted = []) => {

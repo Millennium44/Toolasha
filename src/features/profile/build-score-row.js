@@ -22,7 +22,7 @@
  * Not on the overlay's timer. Scoring a build prices every worn item, and prices
  * a +13 by simulating what it cost to get there — a worker-pool job, not
  * something to repeat once a second for a figure that changes when you change
- * gear. So it recomputes on equipment, house and guild shrine changes and when a
+ * gear. So it recomputes on equipment, ability, house and guild shrine changes and when a
  * new set of market prices lands, debounced, and holds the last answer in between.
  * Prices and shrine levels can arrive after the login's first score, which would
  * otherwise stay short of them until the next item moved.
@@ -191,12 +191,15 @@ class BuildScore {
         marketAPI.on?.(onPrices);
         dataManager.on?.('guild_buffs_updated', onChange);
         dataManager.on?.('guild_shrine_levels_updated', onChange);
+        // Equipping or unequipping an ability moves no item, so items_updated does not cover it
+        dataManager.on?.('abilities_updated', onChange);
         this.detach = () => {
             webSocketHook.off('items_updated', onChange);
             webSocketHook.off('house_rooms_updated', onChange);
             marketAPI.off?.(onPrices);
             dataManager.off?.('guild_buffs_updated', onChange);
             dataManager.off?.('guild_shrine_levels_updated', onChange);
+            dataManager.off?.('abilities_updated', onChange);
         };
 
         this.refresh();

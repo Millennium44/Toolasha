@@ -19,6 +19,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { gameDigitsSource } from '../../utils/number-parser.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 const BTN_CLASS = 'mwi-chest-key-market-btn';
 
@@ -130,6 +131,8 @@ class ChestKeyMarketButton {
      */
     _injectButton(menu, referenceBtn) {
         if (!menu || menu.querySelector(`.${BTN_CLASS}`)) return;
+        // The game says this character cannot trade: no market to buy keys on
+        if (isIronCowCharacter()) return;
 
         const itemHrid = this._findItemHrid(menu);
         const keyHrid = chestKeyFor(itemHrid, dataManager.getInitClientData()?.itemDetailMap);

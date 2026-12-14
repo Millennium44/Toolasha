@@ -10,7 +10,26 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ snapshots: [], settings: {}, notified: [] }));
+const game = vi.hoisted(() => ({ snapshots: [], settings: {}, notified: [], store: new Map(), failStorage: false }));
+
+// A fake storage with a real read-check-write fold, shared by every module instance in the test
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        update: async (key, mutate) => {
+            if (game.failStorage) return null;
+            // Lets a test change the world while a claim is in flight
+            const hook = game.afterClaimWrite;
+            const next = mutate(game.store.get(key), game.store.has(key));
+            if (next === undefined) return { written: false, value: game.store.get(key) };
+            game.store.set(key, next);
+            if (hook && game.store.get(key) === next && Object.keys(next).length) {
+                game.afterClaimWrite = null;
+                hook();
+            }
+            return { written: true, value: next };
+        },
+    },
+}));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: (key) => game.settings[key] ?? false },
@@ -35,7 +54,14 @@ vi.mock('./queue-snapshot.js', () => ({
     },
 }));
 
-const { default: queueAlerts } = await import('./queue-alerts.js');
+const { default: queueAlerts, HIDDEN_CLAIM_DELAY_MS } = await import('./queue-alerts.js');
+
+/** The test page's visibility: tabs read `document.hidden` when they run */
+function setHidden(hidden) {
+    globalThis.document = { hidden, addEventListener() {}, removeEventListener() {} };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A character that queued `seconds` of work `agoMs` ago */
 function snapshot(characterId, { seconds, agoMs, infinite = false }) {
@@ -52,69 +78,74 @@ function snapshot(characterId, { seconds, agoMs, infinite = false }) {
 beforeEach(() => {
     game.snapshots = [];
     game.notified = [];
+    game.store.clear();
+    game.failStorage = false;
+    game.afterClaimWrite = null;
     game.settings = { notifications_otherCharacterIdle: true };
     queueAlerts.disable();
     queueAlerts.announced.clear();
+    queueAlerts.claiming?.clear();
+    delete globalThis.document;
 });
 
 describe('queue alerts', () => {
-    test('announces a character whose queue has run out', () => {
+    test('announces a character whose queue has run out', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
 
-        queueAlerts.check();
+        await queueAlerts.check();
 
         expect(game.notified).toHaveLength(1);
         expect(game.notified[0].eventKey).toBe('character-idle:Alt');
         expect(game.notified[0].message).toContain('Alt');
     });
 
-    test('says it once, however many times the poll runs', () => {
+    test('says it once, however many times the poll runs', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
 
-        queueAlerts.check();
-        queueAlerts.check();
-        queueAlerts.check();
+        await queueAlerts.check();
+        await queueAlerts.check();
+        await queueAlerts.check();
 
         expect(game.notified).toHaveLength(1);
     });
 
-    test('stays quiet about a character still working through its queue', () => {
+    test('stays quiet about a character still working through its queue', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 86400, agoMs: 60_000 })];
 
-        queueAlerts.check();
+        await queueAlerts.check();
 
         expect(game.notified).toEqual([]);
     });
 
-    test('never announces a character running something unbounded', () => {
+    test('never announces a character running something unbounded', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 0, agoMs: 86400_000, infinite: true })];
 
-        queueAlerts.check();
+        await queueAlerts.check();
 
         expect(game.notified).toEqual([]);
     });
 
-    test('a newer snapshot makes the same character announceable again', () => {
+    test('a newer snapshot makes the same character announceable again', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
-        queueAlerts.check();
+        await queueAlerts.check();
         expect(game.notified).toHaveLength(1);
 
         // You switched to that character, queued more, and switched away again
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 1800_000 })];
-        queueAlerts.check();
+        await queueAlerts.check();
 
         expect(game.notified).toHaveLength(2);
     });
 
-    test('the setting off means no check at all', () => {
+    test('the setting off means no check at all', async () => {
         game.settings.notifications_otherCharacterIdle = false;
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
 
-        expect(queueAlerts.check()).toEqual([]);
+        expect(await queueAlerts.check()).toEqual([]);
         expect(game.notified).toEqual([]);
     });
 
-    test('initialize does nothing while the setting is off', () => {
+    test('initialize does nothing while the setting is off', async () => {
         game.settings.notifications_otherCharacterIdle = false;
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
 
@@ -124,22 +155,26 @@ describe('queue alerts', () => {
         queueAlerts.disable();
     });
 
-    test('initialize checks immediately, for an alt that stopped while the page was shut', () => {
+    test('initialize checks immediately, for an alt that stopped while the page was shut', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
 
         queueAlerts.initialize();
+        await flush();
 
         expect(game.notified).toHaveLength(1);
         queueAlerts.disable();
     });
 
-    test('a disable and re-initialize (character switch) does not re-announce', () => {
+    test('a disable and re-initialize (character switch) does not re-announce', async () => {
         game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
         queueAlerts.initialize();
+        await flush();
         expect(game.notified).toHaveLength(1);
 
         queueAlerts.disable();
         queueAlerts.initialize();
+        await flush();
+        await flush();
 
         expect(game.notified).toHaveLength(1);
         queueAlerts.disable();
@@ -154,5 +189,175 @@ describe('queue alerts', () => {
         expect(game.refreshes).toBe(1);
         queueAlerts.disable();
         vi.useRealTimers();
+    });
+
+    describe('one tab announces', () => {
+        /** A second tab: a fresh module instance, sharing the same storage */
+        async function otherTab() {
+            vi.resetModules();
+            return (await import('./queue-alerts.js')).default;
+        }
+
+        test('two tabs on one device announce a stopped alt once', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            const tabB = await otherTab();
+
+            await queueAlerts.check();
+            await tabB.check();
+
+            expect(game.notified).toHaveLength(1);
+        });
+
+        test('two tabs checking at the same moment still announce once', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            const tabB = await otherTab();
+
+            await Promise.all([queueAlerts.check(), tabB.check()]);
+
+            expect(game.notified).toHaveLength(1);
+        });
+
+        test('a reload (fresh module state, same storage) does not re-announce the same spell', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            await queueAlerts.check();
+            const reloaded = await otherTab();
+
+            await reloaded.check();
+
+            expect(game.notified).toHaveLength(1);
+        });
+
+        test('a new idle spell is announced again after a reload', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            await queueAlerts.check();
+            const reloaded = await otherTab();
+
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 1800_000 })];
+            await reloaded.check();
+
+            expect(game.notified).toHaveLength(2);
+        });
+
+        test('two idle alts are claimed separately', async () => {
+            game.snapshots = [
+                snapshot('Alt', { seconds: 60, agoMs: 3600_000 }),
+                snapshot('Other', { seconds: 60, agoMs: 3600_000 }),
+            ];
+            const tabB = await otherTab();
+            await queueAlerts.check();
+            await tabB.check();
+
+            expect(game.notified.map((n) => n.eventKey).sort()).toEqual(['character-idle:Alt', 'character-idle:Other']);
+        });
+
+        test('a storage failure still announces', async () => {
+            game.failStorage = true;
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+
+            await queueAlerts.check();
+
+            expect(game.notified).toHaveLength(1);
+        });
+
+        test('a visible tab claims before a hidden tab that polled earlier', async () => {
+            vi.useFakeTimers();
+            try {
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                const hiddenTab = await otherTab();
+                setHidden(true);
+                const hiddenRun = hiddenTab.check();
+                setHidden(false);
+                const visibleTab = await otherTab();
+                const visibleRun = visibleTab.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+                const [hiddenResult, visibleResult] = await Promise.all([hiddenRun, visibleRun]);
+
+                expect(visibleResult).toHaveLength(1);
+                expect(hiddenResult).toEqual([]);
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('with only hidden tabs, one claims after the delay', async () => {
+            vi.useFakeTimers();
+            try {
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                const tabB = await otherTab();
+                setHidden(true);
+                const runs = [queueAlerts.check(), tabB.check()];
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS - 100);
+                expect(game.notified).toHaveLength(0);
+                await vi.advanceTimersByTimeAsync(200);
+                await Promise.all(runs);
+
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('a hidden tab that lost the claim does not retry the same spell', async () => {
+            vi.useFakeTimers();
+            try {
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                setHidden(true);
+                const run = queueAlerts.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+                await run;
+                await queueAlerts.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('a hidden tab whose claim storage fails still announces after the delay', async () => {
+            vi.useFakeTimers();
+            try {
+                game.failStorage = true;
+                game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+                setHidden(true);
+                const run = queueAlerts.check();
+                await vi.advanceTimersByTimeAsync(HIDDEN_CLAIM_DELAY_MS + 100);
+                await run;
+
+                expect(game.notified).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('claims older than a day are pruned by the next claim', async () => {
+            const day = 24 * 3600_000;
+            game.store.set('toolasha_local_alertClaims', { 'character-idle:Old:1': Date.now() - 2 * day });
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+
+            await queueAlerts.check();
+
+            expect(Object.keys(game.store.get('toolasha_local_alertClaims'))).toHaveLength(1);
+        });
+
+        test('a claim won while the setting is turned off is released, and the alert fires once when it is back on', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            game.afterClaimWrite = () => {
+                game.settings.notifications_otherCharacterIdle = false;
+            };
+
+            await queueAlerts.check();
+
+            expect(game.notified).toEqual([]);
+            expect(game.store.get('toolasha_local_alertClaims')).toEqual({});
+            expect(queueAlerts.announced.has('Alt')).toBe(false);
+
+            game.settings.notifications_otherCharacterIdle = true;
+            await queueAlerts.check();
+            await queueAlerts.check();
+
+            expect(game.notified).toHaveLength(1);
+        });
     });
 });

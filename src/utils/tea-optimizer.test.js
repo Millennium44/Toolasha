@@ -1875,6 +1875,114 @@ describe('processing conversion lookup and drop pricing across a tea search', ()
     });
 });
 
+describe('a tea combination that depends on an unpriced item ranks after every priced one', () => {
+    // Milking drops milk; a Processing tea turns it into cheese. Any item an unpriced combo would sell is flagged,
+    // and the flagged combos come last whatever their (guessed) gold figure is.
+    function world() {
+        state.gameData = {
+            itemDetailMap: {
+                '/items/milk': { name: 'Milk' },
+                '/items/cheese': { name: 'Cheese' },
+                '/items/processing_tea': {
+                    name: 'Processing Tea',
+                    consumableDetail: { buffs: [{ typeHrid: '/buff_types/processing', flatBoost: 0.5 }] },
+                },
+                '/items/gathering_tea': {
+                    name: 'Gathering Tea',
+                    consumableDetail: { buffs: [{ typeHrid: '/buff_types/gathering', flatBoost: 0.15 }] },
+                },
+                '/items/medium_pouch': { equipmentDetail: { combatStats: { foodSlots: 1, drinkSlots: 3 } } },
+            },
+            actionDetailMap: {
+                '/actions/cheesesmithing/cheese': {
+                    type: '/action_types/cheesesmithing',
+                    inputItems: [{ itemHrid: '/items/milk', count: 2 }],
+                    outputItems: [{ itemHrid: '/items/cheese', count: 1 }],
+                },
+                '/actions/milking/cow': {
+                    type: '/action_types/milking',
+                    baseTimeCost: 10e9,
+                    levelRequirement: { level: 1 },
+                    dropTable: [{ itemHrid: '/items/milk', dropRate: 1, minCount: 1, maxCount: 3 }],
+                },
+            },
+        };
+        prices.byHrid = {
+            '/items/milk': 100,
+            '/items/cheese': 250,
+            '/items/processing_tea': 1,
+            '/items/gathering_tea': 1,
+        };
+        prices.estimated = new Set();
+    }
+    const pouch = new Map([['/item_locations/pouch', { itemHrid: '/items/medium_pouch' }]]);
+    const run = () =>
+        findOptimalTeas('milking', 'gold', null, null, null, null, pouch, null, 1, {
+            collectAll: true,
+            includeEmpty: true,
+        });
+    const usesProcessing = (row) => row.teas.includes('/items/processing_tea');
+
+    beforeEach(() => {
+        world();
+    });
+
+    test('fully priced: nothing is flagged and the best average still leads', () => {
+        const result = run();
+        expect(result.evaluatedAll.some(usesProcessing)).toBe(true);
+        expect(result.allResults.every((row) => row.hasMissingPrices === false)).toBe(true);
+        expect(result.optimal.hasMissingPrices).toBe(false);
+        const avgs = result.allResults.map((row) => row.avgScore);
+        expect(avgs).toEqual([...avgs].sort((a, b) => b - a));
+    });
+
+    test('a processed item with no price data flags only the combos that process, and they sort last', () => {
+        // cheese is quoted at a high guess, so the processing combos would otherwise lead
+        prices.estimated = new Set(['/items/cheese']);
+        const result = run();
+        const flagged = result.evaluatedAll.filter(usesProcessing);
+        const priced = result.evaluatedAll.filter((row) => !usesProcessing(row));
+        expect(flagged.length).toBeGreaterThan(0);
+        expect(priced.length).toBeGreaterThan(0);
+        expect(flagged.every((row) => row.unpriced)).toBe(true);
+        expect(priced.every((row) => !row.unpriced)).toBe(true);
+        // evaluatedAll is in rank order: every priced combo precedes every flagged one
+        const lastPriced = Math.max(...priced.map((row) => result.evaluatedAll.indexOf(row)));
+        const firstFlagged = Math.min(...flagged.map((row) => result.evaluatedAll.indexOf(row)));
+        expect(lastPriced).toBeLessThan(firstFlagged);
+        expect(result.optimal.teas.some((tea) => tea.hrid === '/items/processing_tea')).toBe(false);
+        expect(result.optimal.hasMissingPrices).toBe(false);
+        // each group keeps its own score order
+        for (const group of [flagged, priced]) {
+            const scores = group.map((row) => row.score);
+            expect(scores).toEqual([...scores].sort((a, b) => b - a));
+        }
+    });
+
+    test('a processed item with no listing at all is flagged too, instead of ranking Processing as a loss', () => {
+        delete prices.byHrid['/items/cheese'];
+        const result = run();
+        for (const row of result.evaluatedAll) expect(row.unpriced).toBe(usesProcessing(row));
+        expect(result.optimal.hasMissingPrices).toBe(false);
+    });
+
+    test('an unpriced raw item flags every combo and the row carries the flag', () => {
+        delete prices.byHrid['/items/milk'];
+        const result = run();
+        expect(result.evaluatedAll.every((row) => row.unpriced)).toBe(true);
+        expect(result.allResults.every((row) => row.hasMissingPrices === true)).toBe(true);
+        expect(result.optimal.hasMissingPrices).toBe(true);
+    });
+
+    test('an unpriced raw item that makes the action a loss still flags the combo', () => {
+        // milk priced at 0 is a quote; unpriced milk with no cheese leaves nothing sold: score 0, not profitable
+        delete prices.byHrid['/items/milk'];
+        delete prices.byHrid['/items/cheese'];
+        const result = run();
+        expect(result.evaluatedAll.every((row) => row.unpriced)).toBe(true);
+    });
+});
+
 describe('Ultra Tea can unlock recipes above the base skill level', () => {
     beforeEach(() => {
         state.gameData = {

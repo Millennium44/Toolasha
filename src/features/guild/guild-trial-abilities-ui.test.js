@@ -1755,7 +1755,8 @@ describe('pre-trial loadout check', () => {
 });
 
 describe('a sync pull while the panel is open', () => {
-    const KEY = 'guildTrialAbilities_Cats';
+    // The session is kept per guild and character (the mocked character is 'me')
+    const KEY = 'guildTrialAbilities_Cats__me';
 
     beforeEach(() => {
         vi.useFakeTimers();

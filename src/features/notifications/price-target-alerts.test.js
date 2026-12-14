@@ -33,6 +33,31 @@ const game = vi.hoisted(() => ({
     fired: true,
 }));
 
+const conn = vi.hoisted(() => ({ connected: true, handlers: new Map() }));
+vi.mock('../../core/connection-state.js', () => ({
+    default: {
+        isConnected: () => conn.connected,
+        on: (event, handler) => {
+            if (!conn.handlers.has(event)) conn.handlers.set(event, []);
+            conn.handlers.get(event).push(handler);
+        },
+        off: (event, handler) => {
+            const list = conn.handlers.get(event) || [];
+            const i = list.indexOf(handler);
+            if (i > -1) list.splice(i, 1);
+        },
+    },
+}));
+/** Flip the tab back online the way the real state does: set it, then emit 'reconnected' */
+const goOnline = () => {
+    conn.connected = true;
+    for (const handler of [...(conn.handlers.get('reconnected') || [])]) handler({});
+};
+beforeEach(() => {
+    conn.connected = true;
+    conn.handlers.clear();
+});
+
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key, fallback = false) => (key in game.settings ? game.settings[key] : fallback),
@@ -500,5 +525,25 @@ describe('the refresh verb', () => {
 
         game.settings[POOLED_HISTORY_SETTING] = true;
         expect(verb()).toBeDefined();
+    });
+});
+
+describe('while the tab is not connected', () => {
+    test('a reached target is neither announced, recorded nor spent, and fires once on reconnect', async () => {
+        await priceTargetAlerts.initialize();
+        game.pins = [pin({ price: 4_200_000 })];
+
+        conn.connected = false;
+        await sight({ ask: 4_100_000 });
+        priceTargetAlerts.check();
+        expect(game.notified).toHaveLength(0);
+        expect(game.reaches).toHaveLength(0);
+
+        goOnline();
+        expect(game.notified).toHaveLength(1);
+        expect(game.reaches).toHaveLength(1);
+
+        priceTargetAlerts.check();
+        expect(game.notified).toHaveLength(1);
     });
 });

@@ -778,7 +778,7 @@ class InventoryBadgeManager {
 
         // Currency items to skip (actual currencies, not category). The dungeon tokens are
         // handled separately below: unlike these they have a derivable gold-equivalent value.
-        const currencyHrids = new Set(['/items/gold_coin', '/items/cowbell', '/items/task_token']);
+        const currencyHrids = new Set(['/items/coin', '/items/cowbell', '/items/task_token']);
 
         // Gold per guild credit on each side, built on the first credit tile and reused for the rest
         let creditRates = null;
@@ -1114,8 +1114,13 @@ class InventoryBadgeManager {
             // Store stack totals (for sorting and stack value badges)
             setTileData(itemElem, 'askValue', askPrice * itemCount);
             setTileData(itemElem, 'bidValue', bidPrice * itemCount);
-            // Guild credits reach here only when the player left them out of totals on purpose
-            if (itemCount > 0 && !GUILD_CREDIT_HRIDS.has(itemHrid)) {
+            // Guild credits, labyrinth tokens and seals reach here only when the player left them out of totals on
+            // purpose, and a currency (a guild token) has no market to miss a price on: none of them is "unpriced"
+            const deliberatelyUnvalued =
+                GUILD_CREDIT_HRIDS.has(itemHrid) ||
+                LABYRINTH_VALUED_HRIDS.has(itemHrid) ||
+                itemDetails?.categoryHrid === '/item_categories/currency';
+            if (itemCount > 0 && !deliberatelyUnvalued) {
                 expectPrice = itemDetails?.name || itemHrid;
             }
         }
