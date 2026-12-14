@@ -1134,6 +1134,10 @@ class GuildXPTracker {
         this.memberMeta = {};
         this.memberMetaAt = null;
         this.rawSharableMap = {};
+        // The members' series too: with no roster held, the roster view falls back to every series in memory
+        // and drew the guild just left. A new object, so a save already queued still writes the old map; going
+        // back to the same guild folds the stored record under memory on its first save
+        this.memberXPHistory = {};
         setScheduleHourOffset(null);
         this._notifyOwnGuildChange(previous);
         this._notifyMetaChanged();

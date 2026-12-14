@@ -40,6 +40,7 @@ vi.mock('../../utils/performance-monitor.js', () => ({ default: { startSpan: () 
 
 import { guildXPTracker } from './guild-xp-tracker.js';
 import { buildRoster } from './guild-roster-view.js';
+import { buildGuildLeftUpdated, buildGuildLeftCharacters } from '../../__fixtures__/wire/guild.js';
 
 const HOUR = 60 * 60 * 1000;
 const LOGIN = Date.parse('2026-01-01T00:00:00Z');
@@ -133,5 +134,50 @@ describe('a character that is no longer in its guild', () => {
         expect(guildXPTracker._epoch).toBe(epoch);
         expect(guildXPTracker.getOwnGuildName()).toBeNull();
         expect(rosterRows()).toEqual([]);
+    });
+
+    test.each([
+        [
+            'the leave message',
+            async () => {
+                await guildXPTracker._onGuildUpdated(buildGuildLeftUpdated());
+                await guildXPTracker._onMembersUpdated(buildGuildLeftCharacters());
+            },
+        ],
+        [
+            'a reconnect that names no guild',
+            async () => {
+                await guildXPTracker._onCharacterInit({ guild: null });
+            },
+        ],
+    ])('after %s the roster draws nobody from the guild left', async (_name, leave) => {
+        await playInGuild();
+        await leave();
+
+        // With no roster held the rows fall back to every series in memory, so those must be gone too
+        expect(guildXPTracker.getAllMemberSeries()).toEqual({});
+        expect(rosterRows()).toEqual([]);
+        expect(guildXPTracker.getMemberStats('101').lastXPH).toBe(0);
+    });
+
+    test('going back to the same guild picks its saved member history up again', async () => {
+        await playInGuild();
+        await guildXPTracker._onGuildUpdated(buildGuildLeftUpdated());
+        await guildXPTracker._onMembersUpdated(buildGuildLeftCharacters());
+
+        vi.setSystemTime(new Date(LOGIN + 3 * HOUR));
+        await guildXPTracker._onGuildUpdated({ guild: { id: 7, name: 'Milky', experience: 1500 } });
+        await guildXPTracker._onMembersUpdated({
+            guildCharacterMap: {
+                101: { guildID: 7, guildExperience: 65 },
+                102: { guildID: 7, guildExperience: 40 },
+            },
+            guildSharableCharacterMap: { 101: { name: 'Ada' }, 102: { name: 'Bo' } },
+        });
+        await flush();
+
+        expect(guildXPTracker.getMemberSeries('101').map((s) => s.xp)).toEqual([5, 25, 65]);
+        expect(storageMock.store.get('memberXP_7')[101].map((s) => s.xp)).toEqual([5, 25, 65]);
+        expect(rosterRows().map((row) => row.name)).toEqual(['Ada', 'Bo']);
     });
 });
