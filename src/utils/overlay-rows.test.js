@@ -2,6 +2,7 @@ import { describe, test, expect, vi } from 'vitest';
 
 import {
     registerRow,
+    unregisterRow,
     registeredRows,
     resolveRows,
     moveRow,
@@ -21,6 +22,27 @@ import {
 } from './overlay-rows.js';
 
 const row = (key, defaultVisible = true) => ({ key, name: key, render: () => {}, defaultVisible });
+
+describe('unregisterRow', () => {
+    test('withdraws a row by key, once, and keeps the others', () => {
+        registerRow({ key: 'gone', name: 'Gone', render: () => {} });
+        registerRow({ key: 'stays', name: 'Stays', render: () => {} });
+
+        expect(unregisterRow('gone')).toBe(true);
+        expect(registeredRows().some((r) => r.key === 'gone')).toBe(false);
+        expect(registeredRows().some((r) => r.key === 'stays')).toBe(true);
+        expect(unregisterRow('gone')).toBe(false);
+    });
+
+    test('a saved order still holds the withdrawn key, so the tile returns to its place', () => {
+        const saved = { order: ['a', 'gone', 'b'], visible: {} };
+        const keys = (rows) => resolveRows(rows, saved).map((r) => r.key);
+
+        expect(keys([row('a'), row('gone'), row('b')])).toEqual(['a', 'gone', 'b']);
+        expect(keys([row('a'), row('b')])).toEqual(['a', 'b']);
+        expect(keys([row('a'), row('b'), row('gone')])).toEqual(['a', 'gone', 'b']);
+    });
+});
 
 describe('registerRow', () => {
     test('takes a row and hands it back', () => {

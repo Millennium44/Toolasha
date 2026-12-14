@@ -26,7 +26,7 @@ import { formatKMB } from '../../utils/formatters.js';
 import { row, blank, ROW_COLORS } from '../../utils/overlay-format.js';
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
-import { registerRow } from '../../utils/overlay-rows.js';
+import { registerRow, unregisterRow } from '../../utils/overlay-rows.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import { loadLoadouts } from './guild-loadouts.js';
@@ -1107,6 +1107,7 @@ export default {
     },
     cleanup: () => {
         unregisterCommand('Trial Ledger');
+        unregisterRow('guildTrialLedger');
         offOwnGuildChange?.();
         offOwnGuildChange = null;
         guildTrialLedgerPanel.hide({ remember: false });

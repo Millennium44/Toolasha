@@ -81,7 +81,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     saveOpenState: async () => {},
     reopenIfLeftOpen: async () => {},
 }));
-vi.mock('../../utils/overlay-rows.js', () => ({ registerRow: () => {} }));
+vi.mock('../../utils/overlay-rows.js', () => ({ registerRow: () => {}, unregisterRow: () => {} }));
 vi.mock('./guild-member-skills.js', () => ({
     default: {
         progress: () => ({ logged: 0, total: 0, next: null, stale: 0 }),
