@@ -750,6 +750,59 @@ describe('Storage replacement and carried writes: the remaining paths', () => {
         expect(storage.pendingWrites.size).toBe(0);
     });
 
+    test('a carrier that fails after a newer debounced write fired does not queue the old write over it', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+        const delay = storage.SAVE_DEBOUNCE_DELAY;
+        storage.SAVE_DEBOUNCE_DELAY = 10;
+        try {
+            storage.set('ids', ['kept'], 'settings');
+            hold();
+            const folding = storage.set('ids', ['new'], 'settings', true, { fold: union });
+            storage.set('ids', ['newer'], 'settings');
+            // The newer write's timer fires and its transaction waits behind the held one
+            await vi.advanceTimersByTimeAsync(10);
+            await vi.advanceTimersByTimeAsync(21);
+            await expect(folding).resolves.toBe(false);
+            release(true);
+            await settle();
+            await vi.advanceTimersByTimeAsync(10);
+            await settle();
+            await storage.flushAll();
+            await settle();
+
+            expect(disk.get('ids')).toEqual(['newer']);
+        } finally {
+            storage.SAVE_DEBOUNCE_DELAY = delay;
+        }
+    });
+
+    test('an update that fails after a newer debounced write fired does not queue the old write over it', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+        const delay = storage.SAVE_DEBOUNCE_DELAY;
+        storage.SAVE_DEBOUNCE_DELAY = 10;
+        try {
+            storage.set('ids', ['stale'], 'settings');
+            hold();
+            const updating = storage.update('ids', append, 'settings');
+            storage.set('ids', ['newer'], 'settings');
+            await vi.advanceTimersByTimeAsync(10);
+            await vi.advanceTimersByTimeAsync(21);
+            await expect(updating).resolves.toBeNull();
+            release(true);
+            await settle();
+            await vi.advanceTimersByTimeAsync(10);
+            await settle();
+            await storage.flushAll();
+            await settle();
+
+            expect(disk.get('ids')).toEqual(['newer']);
+        } finally {
+            storage.SAVE_DEBOUNCE_DELAY = delay;
+        }
+    });
+
     test('updateMany refuses while a timer write of one of its keys is still travelling', async () => {
         const { db, disk, failNext } = createSerialDb({ count: 1 });
         storage.db = db;

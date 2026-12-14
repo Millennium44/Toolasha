@@ -55,7 +55,7 @@ function createWedgedDb() {
  * A connection that writes into a plain map and reports back.
  * @returns {{db: object, data: Map<string, *>}} The fake and its backing store
  */
-function createHealthyDb() {
+function createHealthyDb({ failGets = false } = {}) {
     const data = new Map();
     const db = {
         objectStoreNames: ['settings'],
@@ -67,6 +67,11 @@ function createHealthyDb() {
                 get(key) {
                     const request = { onsuccess: null, onerror: null, result: undefined };
                     pending.push(() => {
+                        if (failGets) {
+                            request.error = new DOMException('read failed', 'UnknownError');
+                            request.onerror?.({ preventDefault() {} });
+                            return;
+                        }
                         request.result = data.get(key);
                         request.onsuccess?.();
                     });
@@ -214,6 +219,43 @@ describe('Storage writes on a connection that has stopped answering', () => {
     // an aborted bulk write — an abort means the store *answered* — and running
     // it against a wedged store would only queue one more transaction per key
     // behind whatever is holding it.
+    test('a retried plain value whose check read fails is still written', async () => {
+        const { db } = createWedgedDb();
+        storage.db = db;
+
+        storage.set('script_settingsMap_32326', '{"a":1}');
+        await storage.flushAll();
+
+        // A damaged record the read cannot return: the plain value writes over it, as it always did
+        const { db: healthy, data } = createHealthyDb({ failGets: true });
+        storage.db = healthy;
+        await storage.flushAll();
+        expect(data.get('script_settingsMap_32326')).toBe('{"a":1}');
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('a requeued plain value whose check read fails is still written by its own timer', async () => {
+        vi.useFakeTimers();
+        try {
+            const { db } = createWedgedDb();
+            storage.db = db;
+
+            storage.set('script_settingsMap_32326', '{"a":1}');
+            // The update carries the queued value, times out, and puts it back on a fresh timer
+            const updating = storage.update('script_settingsMap_32326', () => undefined);
+            await vi.advanceTimersByTimeAsync(31);
+            await expect(updating).resolves.toBeNull();
+
+            const { db: healthy, data } = createHealthyDb({ failGets: true });
+            storage.db = healthy;
+            await vi.advanceTimersByTimeAsync(storage.SAVE_DEBOUNCE_DELAY);
+            expect(data.get('script_settingsMap_32326')).toBe('{"a":1}');
+            expect(storage.pendingWrites.size).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('a wedged flush does not retry the keys one at a time', async () => {
         const { db, transactions } = createWedgedDb();
         storage.db = db;

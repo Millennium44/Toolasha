@@ -2088,7 +2088,15 @@ class Storage {
                         }
                         put(fold ? foldForWrite(fold, key, value, read.result) : value);
                     };
-                    read.onerror = () => {
+                    read.onerror = (event) => {
+                        if (!fold) {
+                            // The check read of a plain value: a record the read cannot return (damaged) is still
+                            // written over, as a plain write always did. Handled, so the transaction carries on.
+                            event?.preventDefault?.();
+                            if (commit?.landed) skipped = true;
+                            else put(value);
+                            return;
+                        }
                         console.error(`[Storage] Failed to read key ${key} before writing it:`, read.error);
                         settle(false, read.error);
                     };
@@ -2765,6 +2773,9 @@ class Storage {
 
         const generation = (this._writeGeneration.get(timerKey) || 0) + 1;
         this._writeGeneration.set(timerKey, generation);
+        // A plain value replaces the key. Once its timer fires it is in neither `pendingWrites` nor the queue
+        // `_requeue` looks at, so an outstanding carrier that then fails is told here not to put an older one back.
+        if (!fold) for (const token of this._carriers.get(timerKey) || []) token.superseded = true;
         this.pendingWrites.set(timerKey, {
             value,
             storeName,
@@ -3479,7 +3490,16 @@ class Storage {
                             transaction.abort();
                         }
                     };
-                    read.onerror = () => {
+                    read.onerror = (event) => {
+                        if (!fold) {
+                            // As in `_runSave`: a plain value is written over a record the check cannot read
+                            event?.preventDefault?.();
+                            if (commit?.landed) {
+                                written.push(key);
+                                skipped.add(key);
+                            } else put(key, entries[key]);
+                            return;
+                        }
                         console.error(
                             `[Storage] Failed to read key ${key} in ${storeName} before writing it:`,
                             read.error
