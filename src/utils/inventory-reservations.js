@@ -1086,6 +1086,12 @@ export function effectiveInventoryRows(rows, { excludeOwner = null } = {}) {
         }
         const claimed = budget.get(key);
         const count = row.count || 0;
+        // A claim is on bag copies: a worn or listed copy can neither pay it nor be spent by a recipe, so it
+        // passes through untouched and never uses up the budget. A row with no location is a bag row.
+        if (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION) {
+            out.push(row);
+            continue;
+        }
         if (claimed <= 0) {
             out.push(row);
             continue;
