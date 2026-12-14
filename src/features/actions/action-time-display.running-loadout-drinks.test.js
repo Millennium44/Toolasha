@@ -21,6 +21,7 @@ const game = vi.hoisted(() => ({
     loadoutAsks: [],
     handlers: {},
     personal: {},
+    efficiency: 0,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -57,7 +58,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../utils/action-calculator.js', () => ({
     calculateActionStats: (details, options) => {
         game.calls.push(options.actionContext);
-        return { actionTime: 3.6, totalEfficiency: 0 };
+        return { actionTime: 3.6, totalEfficiency: game.efficiency };
     },
 }));
 vi.mock('../../utils/action-context.js', () => ({
@@ -122,6 +123,7 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
         game.loadoutAsks = [];
         game.handlers = {};
         game.personal = {};
+        game.efficiency = 0;
         game.action = {
             id: 7,
             actionHrid: FORAGE.hrid,
@@ -252,5 +254,40 @@ describe('the running action reads its tea bonuses from its own loadout', () => 
 
         actionTimeDisplay.disableBar();
         expect(game.handlers.consumables_updated).toBeUndefined();
+    });
+
+    test('an endless action repaints as it completes (a level gained mid-run raises its efficiency)', () => {
+        game.details = FORAGE;
+        game.loadoutDrinks = [];
+        game.action = { ...game.action, hasMaxCount: false, maxCount: 0 };
+        actionTimeDisplay.enableBar();
+        expect(typeof game.handlers.action_completed).toBe('function');
+        actionTimeDisplay.updateDisplay();
+        expect(stats()).toContain('1000 actions/hr (1000 items/hr)');
+
+        // The completion that gained the level: the header text is the same, the efficiency is not
+        game.efficiency = 100;
+        game.handlers.action_completed();
+        expect(stats()).toContain('2000 actions/hr (2000 items/hr)');
+
+        actionTimeDisplay.disableBar();
+        expect(game.handlers.action_completed).toBeUndefined();
+    });
+
+    test('a counted action and a fight are left to their own repaints on a completion', () => {
+        game.details = FORAGE;
+        game.loadoutDrinks = [];
+        actionTimeDisplay.enableBar();
+        actionTimeDisplay.updateDisplay();
+        const calls = game.calls.length;
+
+        // Counted: its header changes with the completion, and that mutation repaints it
+        game.handlers.action_completed();
+        expect(game.calls.length).toBe(calls);
+
+        game.action = { ...game.action, hasMaxCount: false, actionHrid: '/actions/combat/fly' };
+        game.handlers.action_completed();
+        expect(game.calls.length).toBe(calls);
+        actionTimeDisplay.disableBar();
     });
 });
