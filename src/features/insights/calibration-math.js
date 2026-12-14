@@ -586,6 +586,10 @@ export function versionSplit(records, options = {}) {
             // The ask series beside it: the same runs at the ask on both sides, which is what
             // `actual` has always held, whatever sides the headline median was priced on
             const askDeviations = group.map((r) => deviationPercent(r.predicted, r.actual)).filter((d) => d !== null);
+            // The Buy/Sell sides the cohort's forecasts were priced on: one mode, 'unknown' for pairs recorded before
+            // the mode was stored, or 'mixed' when the cohort holds more than one
+            const modes = new Set(group.map((r) => (typeof r.pricingMode === 'string' ? r.pricingMode : 'unknown')));
+            const pricingMode = modes.size === 1 ? [...modes][0] : 'mixed';
             return {
                 version,
                 unordered: version === OLDER_COHORT,
@@ -600,6 +604,7 @@ export function versionSplit(records, options = {}) {
                 askDeviation: askDeviations.length >= minSamples ? median(askDeviations) : null,
                 text: decided ? pct(median(deviations)) : 'too few to call',
                 lastAt: group.reduce((latest, r) => (r.t > latest ? r.t : latest), 0),
+                pricingMode,
             };
         });
 
@@ -609,6 +614,28 @@ export function versionSplit(records, options = {}) {
         thin: cohorts.filter((cohort) => !cohort.decided).length,
         movement: cohortMovement(cohorts, { gapPercent }),
     };
+}
+
+/**
+ * Whether a group mixes pairs read at the ask with pairs read on the player's own Buy and Sell sides.
+ *
+ * Pairs recorded before `actualOnSides` existed measured the run at the ask on both sides; later pairs
+ * measure it on the forecast's sides. Side by side in the per-version fold, that change shows as a step at
+ * the release that made it, which is the pricing changing and not the forecast. A group with no sided pair
+ * at all (combat, or nothing recorded since) has nothing to compare it with.
+ *
+ * @param {Array<Object>} records - Records for ONE group
+ * @returns {boolean} True when some pairs carry `actualOnSides` and some rated pairs do not
+ */
+export function mixesAskEraPairs(records) {
+    let sided = false;
+    let askEra = false;
+    for (const record of records || []) {
+        if (!record) continue;
+        if (Number.isFinite(record.actualOnSides)) sided = true;
+        else if (Number.isFinite(record.actual)) askEra = true;
+    }
+    return sided && askEra;
 }
 
 /**
@@ -626,8 +653,14 @@ export function versionSplit(records, options = {}) {
  * - **Only the ask series moves.** The bid-priced measurement of the same runs
  *   stayed put while the ask-priced one drifted, which is the spread opening or
  *   closing: selling at the ask is what changed value, not the goods. Both
- *   series are the raw ask/ask and bid/bid figures whatever the player's own
- *   Buy and Sell sides are, so this holds for every pricing mode.
+ *   series are the raw ask/ask and bid/bid figures, but the forecast both are
+ *   measured against is priced on the player's own Buy and Sell sides.
+ *
+ * So the two end cohorts must have been forecast under one pricing mode: a mode
+ * change moves the forecast, and both series with it, which would read as the
+ * market moving. Ends recorded under different modes (pairs from before the
+ * mode was stored count as their own, unknown mode; a cohort holding two modes
+ * matches nothing) cannot tell what moved.
  *
  * Only decidable when the two end cohorts both clear the bar on *both* series.
  * A bid figure missing from either end is a pair recorded before `actualBid`
@@ -663,6 +696,17 @@ function cohortMovement(cohorts, { gapPercent = DEFAULT_GAP_PERCENT } = {}) {
 
     const from = speaking[0];
     const to = speaking[speaking.length - 1];
+    if (from.pricingMode !== to.pricingMode || from.pricingMode === 'mixed') {
+        return {
+            ...undecidable,
+            verdict: 'mode_changed',
+            from: from.version,
+            to: to.version,
+            text:
+                `Can't tell what moved at ${from.version} → ${to.version}: the forecasts were priced on ` +
+                'different Buy and Sell sides, and a change of sides moves both series',
+        };
+    }
     const askMove = to.askDeviation - from.askDeviation;
     const bidMove = to.bidDeviation - from.bidDeviation;
     // "at", never "because of": the boundary is a date, and the market, the

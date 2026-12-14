@@ -18,7 +18,16 @@ const store = vi.hoisted(() => ({
     alchemy: { transmute: [], decompose: [], coinify: [] },
 }));
 
-vi.mock('../../core/config.js', () => ({ default: { Z_FLOATING_PANEL: 1100 } }));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        Z_FLOATING_PANEL: 1100,
+        // The profit pricing mode (the Buy/Sell dropdowns)
+        getSettingValue: (key, fallback) => (key === 'profitCalc_pricingMode' ? store.pricingMode : fallback),
+        getSetting: (_key, fallback) => fallback,
+    },
+}));
+// Reached only through the pricing-mode sides table, which never asks it for a price
+vi.mock('../../api/marketplace.js', () => ({ default: {} }));
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
     wasCollapsed: async () => false,
@@ -86,6 +95,7 @@ beforeEach(() => {
     vi.setSystemTime(now);
     store.records = [];
     store.unpricedSkips = 0;
+    store.pricingMode = 'hybrid';
     store.enhancing = [];
     store.rows = [];
     store.alchemy = { transmute: [], decompose: [], coinify: [] };
@@ -279,6 +289,36 @@ describe('the per-version fold', () => {
         expect(text()).toContain('the market moved');
         expect(text()).toContain('at 3.32 → 3.33');
         expect(text()).not.toMatch(/because of 3\.33/);
+    });
+
+    test('says the cohorts before the Buy/Sell sides were stored were measured at the ask', () => {
+        const note = 'measured at ask prices';
+        // An older cohort read at the ask, a newer one on the player's sides
+        store.records = [
+            ...Array.from({ length: 6 }, (_, i) => stamped('3.32', i, 1_000_000, 980_000)),
+            ...Array.from({ length: 6 }, (_, i) => ({
+                ...stamped('3.33', 10 + i, 700_000, 690_000),
+                actualOnSides: 650_000,
+                pricingMode: 'optimistic',
+            })),
+        ];
+        store.pricingMode = 'optimistic';
+        calibrationPanel.show({ remember: false });
+        // The fold remembers being open across openings: open it only if it is shut
+        if (heading().textContent.startsWith('▸')) heading().click();
+        expect(text()).not.toContain('could not be drawn');
+        expect(text()).toContain(note);
+
+        // Buy and Sell both at the ask: the old figures were already on the player's sides
+        store.pricingMode = 'hybrid';
+        calibrationPanel.render();
+        expect(text()).not.toContain(note);
+
+        // Every pair on the player's sides: nothing measured the old way
+        store.pricingMode = 'optimistic';
+        store.records = store.records.map((record) => ({ ...record, actualOnSides: record.actual }));
+        calibrationPanel.render();
+        expect(text()).not.toContain(note);
     });
 
     test('stays out of the way when there is only one cohort to show', () => {

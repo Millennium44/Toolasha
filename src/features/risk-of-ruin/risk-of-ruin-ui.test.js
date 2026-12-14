@@ -434,6 +434,51 @@ describe('RiskOfRuinUI chest whose key cannot be priced', () => {
     });
 });
 
+describe('RiskOfRuinUI chest picker on a server without the Constellation Temple', () => {
+    beforeEach(() => {
+        mocks.settings = { riskOfRuin: true, riskOfRuin_showLauncher: true };
+        mocks.openState = {};
+        document.body.innerHTML = '';
+        riskOfRuinUI.disable();
+    });
+
+    afterEach(() => {
+        riskOfRuinUI.disable();
+        dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap: {} }));
+        dataManager.getItemDetails.mockImplementation(() => null);
+    });
+
+    function chestOptions(itemDetailMap) {
+        dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap }));
+        dataManager.getItemDetails.mockImplementation((hrid) => itemDetailMap[hrid] ?? null);
+        riskOfRuinUI.initialize();
+        const root = panel();
+        root.querySelector('#mwi-ror-mode').value = 'chest';
+        riskOfRuinUI._renderModeInputs();
+        return [...root.querySelectorAll('#mwi-ror-chest option')].map((option) => option.value);
+    }
+
+    test('lists only chests the loaded item table has', () => {
+        const options = chestOptions({
+            '/items/pirate_chest': { name: 'Pirate Chest' },
+            '/items/pirate_refinement_chest': { name: 'Pirate Refinement Chest' },
+        });
+        expect(options).toEqual(['/items/pirate_chest', '/items/pirate_refinement_chest']);
+    });
+
+    test('lists the Temple chests when the game has them', () => {
+        const options = chestOptions({
+            '/items/pirate_chest': { name: 'Pirate Chest' },
+            '/items/constellation_chest': { name: 'Constellation Chest' },
+        });
+        expect(options).toEqual(['/items/pirate_chest', '/items/constellation_chest']);
+    });
+
+    test('an unloaded item table leaves the whole list', () => {
+        expect(chestOptions({})).toContain('/items/constellation_chest');
+    });
+});
+
 describe('RiskOfRuinUI transmute that cannot be priced', () => {
     beforeEach(() => {
         mocks.settings = { riskOfRuin: true, riskOfRuin_showLauncher: true };

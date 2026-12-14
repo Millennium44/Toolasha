@@ -74,6 +74,9 @@ export const NOTICE_KINDS = [
     { prefix: 'enhancement-target', category: 'enhancement', noun: { one: 'target reached', many: 'targets reached' } },
     { prefix: 'ttl-target', category: 'progress', noun: { one: 'target reached', many: 'targets reached' } },
     { prefix: 'bestiary-points', category: 'progress', noun: { one: 'target reached', many: 'targets reached' } },
+    { prefix: 'philosophers-stone', category: 'progress', noun: { one: 'stone found', many: 'stones found' } },
+    // 'other', not 'queue': an alt's projected idle is not the logged-in character's queue, and 'queue' is critical
+    { prefix: 'character-idle', category: 'other', noun: { one: 'character idle', many: 'characters idle' } },
     { prefix: 'savings-goal', category: 'progress', noun: { one: 'goal affordable', many: 'goals affordable' } },
 ];
 
