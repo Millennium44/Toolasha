@@ -134,6 +134,9 @@ let untracked = new Set();
  */
 let untrackedKnownFor = null;
 
+/** The list as last read from or saved to disk for `untrackedKnownFor`: what a failed save goes back to */
+let untrackedOnDisk = new Set();
+
 /**
  * @returns {Set<string>} Room hrids left out of the count
  */
@@ -180,7 +183,6 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
     const key = characterKey(UNTRACKED_KEY);
     // What this tab holds, for a stored list that is absent (a legacy list adopted for this session only)
     const held = [...untracked];
-    const wasUntracked = untracked.has(houseRoomHrid);
     if (tracked) untracked.delete(houseRoomHrid);
     else untracked.add(houseRoomHrid);
     const seq = ++untrackedWriteSeq;
@@ -207,14 +209,15 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
         // Not saved: show what is stored rather than a change that did not land. Taken back here first, since the
         // read below keeps the list in memory when it fails too (a database that stopped answering)
         if (stillHere && roomWriteSeq.get(houseRoomHrid) === seq) {
-            if (wasUntracked) untracked.add(houseRoomHrid);
+            if (untrackedOnDisk.has(houseRoomHrid)) untracked.add(houseRoomHrid);
             else untracked.delete(houseRoomHrid);
         }
         if (stillHere) loadUntrackedRooms();
         return false;
     }
-    if (stillHere && seq === untrackedWriteSeq && Array.isArray(result.value)) {
-        untracked = new Set(result.value);
+    if (stillHere && Array.isArray(result.value)) {
+        untrackedOnDisk = new Set(result.value);
+        if (seq === untrackedWriteSeq) untracked = new Set(result.value);
     }
     return true;
 }
@@ -262,6 +265,7 @@ export async function loadUntrackedRooms() {
         if (dataManager.getCurrentCharacterId() !== charId) return untracked;
         if (read.ok) {
             untracked = Array.isArray(read.value) ? new Set(read.value) : new Set();
+            untrackedOnDisk = new Set(untracked);
             untrackedKnownFor = charId ?? null;
         } else {
             unreadable(charId);

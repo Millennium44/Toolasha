@@ -325,6 +325,28 @@ describe('a room switched in another tab', () => {
             warn.mockRestore();
         }
     });
+
+    test('two presses of one room that both fail show the room as it is on disk', async () => {
+        storageState.data.set('housesUntracked_char1', []);
+        await loadUntrackedRooms();
+        storageState.failUpdate = true;
+        storageState.failRead = true;
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            // Untick, then tick again before the first save answers
+            const first = setRoomTracked('/house_rooms/dojo', false);
+            const second = setRoomTracked('/house_rooms/dojo', true);
+            expect(await first).toBe(false);
+            expect(await second).toBe(false);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(isRoomTracked('/house_rooms/dojo')).toBe(true);
+            expect(storageState.data.get('housesUntracked_char1')).toEqual([]);
+        } finally {
+            error.mockRestore();
+            warn.mockRestore();
+        }
+    });
 });
 
 // JHouse's room → skill associations moved to `utils/room-skills.js`, which both
