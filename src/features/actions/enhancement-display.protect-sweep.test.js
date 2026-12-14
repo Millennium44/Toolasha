@@ -28,7 +28,8 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
         // A one-sided book fills the other side, as the real resolver's reconciled book does
         priceGuarded: (hrid) => {
             const quoted = via(hrid);
-            return quoted.unpriced ? answer(state.bids[hrid]) : quoted;
+            const priced = quoted.unpriced ? answer(state.bids[hrid]) : quoted;
+            return state.partialProtections.has(hrid) ? { ...priced, partial: true } : priced;
         },
         priceMirror: () => via('/items/philosophers_mirror'),
         // A base the shared rule prices apart from the market (the crafting-cost choice)
@@ -39,7 +40,13 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
             const options = [hrid, '/items/mirror_of_protection', ...listed].map((h) => ({ h, q: via(h) }));
             const best = options.filter((o) => o.q.price > 0).sort((a, b) => a.q.price - b.q.price)[0];
             return best
-                ? { price: best.q.price, itemHrid: best.h, unpriced: false, estimated: false }
+                ? {
+                      price: best.q.price,
+                      itemHrid: best.h,
+                      unpriced: false,
+                      estimated: false,
+                      partial: state.partialProtections.has(best.h),
+                  }
                 : { price: null, itemHrid: null, unpriced: true, estimated: false };
         },
         priceBase: (hrid) => (hrid in state.baseOverride ? answer(state.baseOverride[hrid]) : via(hrid)),
@@ -59,6 +66,8 @@ const state = vi.hoisted(() => ({
     craftPrices: {},
     // Materials whose craft cost skipped an unpriced input
     partialMaterials: new Set(),
+    // Protection items whose craft cost skipped an unpriced input (a lower bound)
+    partialProtections: new Set(),
     // Bids for items whose ask is missing (a one-sided book)
     bids: {},
     // Bases priced apart from the market, as with crafting cost on
@@ -172,6 +181,7 @@ beforeEach(() => {
     state.craftPrices = {};
     state.bids = {};
     state.baseOverride = {};
+    state.partialProtections = new Set();
     state.prices = { ...BASE_PRICES };
 });
 
@@ -354,6 +364,36 @@ describe('protect-from sweep in the enhancing panel', () => {
         } finally {
             state.partialMaterials = new Set();
         }
+    });
+
+    test('a protection priced by a partial craft bill is unpriced in the table, the attempt line and the sweep', async () => {
+        const MIRROR = '/items/mirror_of_protection';
+        state.partialProtections = new Set([MIRROR]);
+        const panel = buildPanel();
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+        const stats = panel.querySelector('#mwi-enhancement-stats');
+        const table = stats.querySelector('#mwi-enhancement-table-scroll');
+        // The levels that spend protection have no total, never one built on the lower bound
+        const rows = Array.from(table.querySelectorAll('tr')).slice(1);
+        const unpricedTotals = rows.filter((row) => row.lastElementChild.textContent === 'no price');
+        expect(unpricedTotals.length).toBeGreaterThan(0);
+        expect(unpricedTotals.length).toBeLessThan(rows.length);
+        expect(table.textContent).not.toContain('× 20,000 →');
+        expect(stats.textContent).toContain('(if used) (no price)');
+        // The sweep has no protected row bought at the floor
+        const sweepRows = Array.from(stats.querySelectorAll('.mwi-protsweep-row'));
+        expect(sweepRows.some((row) => row.dataset.item === MIRROR && row.dataset.protectFrom !== '0')).toBe(false);
+    });
+
+    test('an assumed protection (slot empty) priced by a partial craft bill is unpriced in the table', async () => {
+        // The cheapest protection for the sword is its own protector, here a partial craft bill
+        state.partialProtections = new Set(['/items/cheese_sword_protector']);
+        const panel = buildPanel({ protection: null });
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+        const table = panel.querySelector('#mwi-enhancement-table-scroll');
+        expect(table.textContent).not.toContain('× 4,000 →');
+        const rows = Array.from(table.querySelectorAll('tr')).slice(1);
+        expect(rows.some((row) => row.lastElementChild.textContent === 'no price')).toBe(true);
     });
 
     describe('a slot protection with no market quote', () => {
