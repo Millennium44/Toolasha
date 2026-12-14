@@ -1862,7 +1862,9 @@ class Storage {
         // what an outstanding carrier holds, and takes it over from that carrier.
         if (!fold) this._replaceKey(timerKey);
         const queued = fold ? this._absorbCarried(key, timerKey, superseded) : superseded;
-        const beneath = this._foldBeneath(timerKey, fold, queued);
+        // A carried entry this took over is folded beneath it whatever its kind: the carrier no longer keeps it
+        const absorbed = queued && queued !== superseded;
+        const beneath = absorbed ? queued : this._foldBeneath(timerKey, fold, queued, true, true);
         const carry = beneath ? this._carry(timerKey, beneath) : null;
         let success;
         try {
@@ -1965,8 +1967,10 @@ class Storage {
      * Take over the write an outstanding carrier holds for a key, for a newer write that builds on the key.
      *
      * The carrier stands down (it no longer puts the write back if it fails), and the newer write owns it: it
-     * lands it, or puts it back when it fails itself. A queued fold of the key that went over the disk is
-     * composed over a carried plain value, as `_requeue` would; a queued plain value replaces it.
+     * lands it, or puts it back when it fails itself. That is only safe because the newer write takes the
+     * entry into the value it writes: the caller folds the returned entry beneath its own write, a queued fold
+     * is composed over the carried entry (a fold over a fold included: repeating an idempotent merge is mild,
+     * losing an edit is not), and only a queued plain value, a replacement, drops it.
      * @param {string} key - Storage key
      * @param {string} timerKey - `${storeName}:${key}`
      * @param {Object|null} queued - The entry the newer write took from the queue, if any
@@ -1983,7 +1987,7 @@ class Storage {
         }
         if (!carried) return queued;
         if (!queued) return carried;
-        if (queued.fold && !queued.over && (!carried.fold || carried.over)) {
+        if (queued.fold && !queued.over?.includes(carried.commit)) {
             Object.assign(queued, foldOverQueued(queued.fold, key, queued.value, carried));
         }
         return queued;
@@ -2023,13 +2027,16 @@ class Storage {
      * @param {Function|null} fold - The new write's fold
      * @param {Object|null} queued - The entry still queued for the key, if any
      * @param {boolean} [withInFlight=true] - False when requeueing the in-flight entry itself
+     * @param {boolean} [anyKind=false] - Fold over a folding entry too. An immediate write stops the entry it
+     *   supersedes retrying, so it takes it into its value whatever its kind, as `update` does; a debounced one
+     *   keeps the queue's rule that the newest fold's value stands for the older one's
      * @returns {Object|null} The entry to fold over, or null to fold over the disk
      * @private
      */
-    _foldBeneath(timerKey, fold, queued, withInFlight = true) {
+    _foldBeneath(timerKey, fold, queued, withInFlight = true, anyKind = false) {
         if (!fold) return null;
         const beneath = queued || (withInFlight ? this._inFlightEntries.get(timerKey) : null) || null;
-        return beneath && (!beneath.fold || beneath.over) ? beneath : null;
+        return beneath && (anyKind || !beneath.fold || beneath.over) ? beneath : null;
     }
 
     /**
@@ -2763,9 +2770,9 @@ class Storage {
         const timerKey = `${entry.storeName}:${key}`;
         const newer = this.pendingWrites.get(timerKey);
         if (newer) {
-            // Asked for while the update ran, so it is the newer word. A fold still goes over a plain value it
-            // would have found queued; anything else replaces this write, as it would have then
-            if (newer.fold && !newer.over && (!entry.fold || entry.over)) {
+            // Asked for while the update ran, so it is the newer word. A plain value replaces this write; a fold
+            // goes over it, a fold included (see `_absorbCarried`), unless it already does
+            if (newer.fold && !newer.over?.includes(entry.commit)) {
                 Object.assign(newer, foldOverQueued(newer.fold, key, newer.value, entry));
             }
             return;

@@ -955,6 +955,115 @@ describe('Storage writes asked for while a carrier holds an older entry', () => 
         }
     });
 
+    test('an immediate fold during a held update keeps the queued fold the update carries', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings', false, { fold: union });
+        hold();
+        const updating = storage.update('ids', append, 'settings');
+        const folding = storage.set('ids', ['new'], 'settings', true, { fold: union });
+        await settle();
+        release(true);
+        await expect(updating).resolves.toBeNull();
+        await expect(folding).resolves.toBe(true);
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['old', 'kept', 'new']);
+    });
+
+    test('an update during a held update keeps the queued fold the first one carries', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings', false, { fold: union });
+        hold();
+        const first = storage.update('ids', (current) => [...current, 'first'], 'settings');
+        const second = storage.update('ids', append, 'settings');
+        await settle();
+        release(true);
+        await expect(first).resolves.toBeNull();
+        await expect(second).resolves.toEqual({ written: true, value: ['old', 'kept', 'updated'] });
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['old', 'kept', 'updated']);
+    });
+
+    test('a debounced fold that fires during a held update keeps the queued fold the update carries', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+        const delay = storage.SAVE_DEBOUNCE_DELAY;
+        storage.SAVE_DEBOUNCE_DELAY = 10;
+        try {
+            storage.set('ids', ['kept'], 'settings', false, { fold: union });
+            hold();
+            const updating = storage.update('ids', append, 'settings');
+            storage.set('ids', ['b'], 'settings', false, { fold: union });
+            await vi.advanceTimersByTimeAsync(10);
+            await vi.advanceTimersByTimeAsync(21);
+            await expect(updating).resolves.toBeNull();
+            release(true);
+            await settle();
+            await vi.advanceTimersByTimeAsync(10);
+            await settle();
+            await storage.flushAll();
+            await settle();
+
+            expect(disk.get('ids')).toEqual(['old', 'kept', 'b']);
+        } finally {
+            storage.SAVE_DEBOUNCE_DELAY = delay;
+        }
+    });
+
+    test('an update that fails under a queued debounced fold keeps the fold it carried', async () => {
+        const { db, disk, hold, release } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings', false, { fold: union });
+        hold();
+        const updating = storage.update('ids', append, 'settings');
+        storage.set('ids', ['b'], 'settings', false, { fold: union });
+        await vi.advanceTimersByTimeAsync(31);
+        await expect(updating).resolves.toBeNull();
+        release(true);
+        await settle();
+        await storage.flushAll();
+        await settle();
+
+        expect(disk.get('ids')).toEqual(['old', 'kept', 'b']);
+    });
+
+    test('an immediate fold over a queued fold takes it into its value rather than dropping it', async () => {
+        const { db, disk } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings', false, { fold: union });
+        await expect(storage.set('ids', ['new'], 'settings', true, { fold: union })).resolves.toBe(true);
+        await settle();
+        await storage.flushAll();
+
+        expect(disk.get('ids')).toEqual(['old', 'kept', 'new']);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
+    test('an immediate fold over a travelling fold that fails takes it into its value', async () => {
+        const { db, disk, failNext } = createSerialDb({ ids: ['old'] });
+        storage.db = db;
+
+        storage.set('ids', ['kept'], 'settings', false, { fold: union });
+        failNext();
+        vi.advanceTimersByTime(storage.SAVE_DEBOUNCE_DELAY);
+        await expect(storage.set('ids', ['new'], 'settings', true, { fold: union })).resolves.toBe(true);
+        await settle();
+        await storage.flushAll();
+
+        expect(disk.get('ids')).toEqual(['old', 'kept', 'new']);
+    });
+
     test('updateMany refuses while a carrier holds an entry of one of its keys', async () => {
         const { db, disk, hold, release } = createSerialDb({ count: 1 });
         storage.db = db;
