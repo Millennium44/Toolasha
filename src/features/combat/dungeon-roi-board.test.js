@@ -798,3 +798,23 @@ describe('whatIfFigures', () => {
         expect(whatIfFigures(row({ consumableCostPerHour: 0 }), { minutesPerRun: 10 }).consumableCostPerRun).toBe(0);
     });
 });
+
+describe('a reward with no value at all', () => {
+    test('a chest nothing can price counts as nothing and marks its total a minimum', () => {
+        const rewards = priceRewards(
+            new Map([
+                ['/items/chimerical_chest', 3],
+                ['/items/chimerical_refinement_chest', 0.2],
+            ]),
+            {
+                isToken: () => false,
+                valueOf: (itemHrid) => (itemHrid === '/items/chimerical_refinement_chest' ? 500 : null),
+                isMinimum: () => false,
+            }
+        );
+
+        expect(rewards.chestEvPerRun).toBe(100);
+        expect(rewards.chestMinimum).toBe(true);
+        expect(rewards.items.map((item) => item.minimum)).toEqual([true, false]);
+    });
+});
