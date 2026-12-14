@@ -247,10 +247,18 @@ describe('what holds it back', () => {
         expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 
-    test('a focused text box outside Toolasha holding unsent text delays it until it is sent or cleared', async () => {
-        const chat = document.createElement('input');
-        chat.type = 'text';
-        document.body.appendChild(chat);
+    /** The game's chat box, as the game nests it */
+    const chatBox = (tag = 'input') => {
+        const container = document.createElement('div');
+        container.className = 'Chat_chatInputContainer__2z5cJ';
+        const box = document.createElement(tag);
+        container.appendChild(box);
+        document.body.appendChild(container);
+        return box;
+    };
+
+    test('the chat box holding an unsent message delays it until the message is sent or cleared', async () => {
+        const chat = chatBox();
         chat.focus();
         chat.value = 'selling 200 milk, pm me';
         prompt();
@@ -262,12 +270,28 @@ describe('what holds it back', () => {
         expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 
-    test('a focused number box outside Toolasha does not hold it off', async () => {
-        const quantity = document.createElement('input');
-        quantity.type = 'number';
-        document.body.appendChild(quantity);
-        quantity.focus();
-        quantity.value = '1';
+    test('a chat box that is a textarea counts too', async () => {
+        const chat = chatBox('textarea');
+        chat.focus();
+        chat.value = 'brb';
+        prompt();
+        await advance(40 * SEC);
+        expect(reloadSpy).not.toHaveBeenCalled();
+    });
+
+    test('an empty focused chat box does not hold it off', async () => {
+        chatBox().focus();
+        prompt();
+        await advance(31 * SEC);
+        expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('a filled text box outside Toolasha that is not the chat box does not hold it off', async () => {
+        const filter = document.createElement('input');
+        filter.type = 'text';
+        document.body.appendChild(filter);
+        filter.focus();
+        filter.value = 'cheese';
         prompt();
         await advance(31 * SEC);
         expect(reloadSpy).toHaveBeenCalledTimes(1);

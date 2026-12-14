@@ -11,8 +11,8 @@
  * Safety rules:
  * - A visible countdown with Reload now and Cancel; the notice is checked again right before reloading.
  * - Any pointer, key, touch or wheel input after the prompt turns the automatic reload into an offer.
- * - A Combat Sim or Lab Sim run in progress, a focused text box inside a Toolasha window, or a focused text
- *   box anywhere holding unsent text (a chat message), delays the reload; it is checked again every
+ * - A Combat Sim or Lab Sim run in progress, a focused text box inside a Toolasha window, or the game's chat
+ *   box focused with an unsent message in it, delays the reload; it is checked again every
  *   {@link RECHECK_MS}. So does a game connection that is down: a tab taken over by another device would
  *   otherwise take the character back from it.
  * - Pending saves are written first; a write that does not finish turns the reload into an offer.
@@ -29,6 +29,7 @@ import storage from '../../core/storage.js';
 import { onPrompt } from '../../core/reload-log.js';
 import syncManager from '../sync/sync-manager.js';
 import { toolashaRoot } from '../../utils/bundle-bridge.js';
+import { GAME } from '../../utils/selectors.js';
 import {
     addInteractionListeners,
     formatClock,
@@ -97,25 +98,22 @@ export function isToolashaInputFocused() {
     }
 }
 
-/** Input types whose value is words a player typed (chat, a note), not a number or a choice */
-const TEXT_INPUT_TYPES = new Set(['', 'text', 'search']);
-
 /**
- * Whether a focused text box anywhere on the page holds unsent text, such as a chat message typed before the
- * prompt appeared. A reload would throw it away. An empty one does not count: the game can keep its chat box
- * focused for as long as the tab is open, and that must not hold the reload off for ever.
- * @returns {boolean} True when one does
+ * Whether the game's chat box has focus and holds an unsent message, typed before the prompt appeared. A reload
+ * would throw it away. Identified as an input or textarea inside the game's chat input container
+ * (`GAME.CHAT_INPUT_CONTAINER`, the node chat-commands.js reads its input from), by class rather than by
+ * wording, so a Chinese client matches too. An empty chat box does not count: the game can keep it focused for
+ * as long as the tab is open. Any other text box outside Toolasha (a filter, a quantity) never holds the reload.
+ * @returns {boolean} True when it does
  */
-export function isDraftFocused() {
+export function isChatDraftFocused() {
     try {
         const active = document.activeElement;
         if (!active || active === document.body) return false;
-        if (active.isContentEditable === true) return String(active.textContent || '').trim() !== '';
         const tag = String(active.tagName || '').toLowerCase();
-        const isText =
-            tag === 'textarea' ||
-            (tag === 'input' && TEXT_INPUT_TYPES.has(String(active.getAttribute?.('type') || '').toLowerCase()));
-        return isText && String(active.value || '').trim() !== '';
+        if (tag !== 'input' && tag !== 'textarea') return false;
+        if (!active.closest?.(GAME.CHAT_INPUT_CONTAINER)) return false;
+        return String(active.value || '').trim() !== '';
     } catch {
         return false;
     }
@@ -261,7 +259,7 @@ class DataChangeAutoReload {
      */
     _blockedBy() {
         if (isSimRunning()) return 'sim';
-        if (isToolashaInputFocused() || isDraftFocused()) return 'input';
+        if (isToolashaInputFocused() || isChatDraftFocused()) return 'input';
         if (storage.isRestoreInProgress?.()) return 'restore';
         if (syncManager.isOperationInFlight?.()) return 'sync';
         // A tab whose character was opened elsewhere still pulls: reloading it would log back in and take the
