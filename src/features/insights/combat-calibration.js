@@ -13,6 +13,8 @@
  *
  * ## What counts as a pair
  *
+ * Only solo sessions are paired: the forecast is a solo sweep, and a party session is a different fight.
+ *
  * The forecast context is captured while the session is *running*: the zone and
  * difficulty tier from the character's own action queue, the snapshot row for
  * that zone/tier, and the gear worn at that moment signed the same way the sim
@@ -246,6 +248,10 @@ class CombatCalibration {
             // The zone the archive remembers must be the zone the forecast was
             // for; a mismatch means the queue moved between capture and battle
             if (session.actionHrid && session.actionHrid !== context.actionHrid) return;
+
+            // The all-zones forecast is a solo sweep: a party fight is a different fight (shared kills, other
+            // members' damage and drops), so pairing it would measure the party, not the sim
+            if ((session.players || []).length > 1) return;
 
             const player = (session.players || []).find((entry) => entry.isCurrentPlayer);
             if (!player) return;

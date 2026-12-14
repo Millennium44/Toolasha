@@ -924,7 +924,7 @@ export const calibrationPanel = createPanel({
             body.appendChild(
                 panelNote(
                     'A run is measured once a later action replaces it in the loot log, so the first pair appears ' +
-                        'after you switch actions. Combat is paired when a session is archived, and enhancing when ' +
+                        'after you switch actions. Combat is paired when a solo session is archived, and enhancing when ' +
                         'a session reaches its target.'
                 )
             );

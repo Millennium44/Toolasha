@@ -143,6 +143,33 @@ beforeEach(async () => {
     await calibration.initialize();
 });
 
+describe('party fights', () => {
+    test('a session with more than one player is not paired against the solo forecast', async () => {
+        const party = ['Millennium44', 'Mate'];
+        await send(battle('2026-08-04T10:00:00Z', party));
+        game.archived = [
+            archivedSession('2026-08-04T10:00:00Z', {
+                key: `${party.join(',')}|2026-08-04T10:00:00Z`,
+                players: [
+                    { name: 'Millennium44', isCurrentPlayer: true },
+                    { name: 'Mate', isCurrentPlayer: false },
+                ],
+            }),
+        ];
+        bump();
+        await send(battle('2026-08-04T11:00:00Z'));
+        expect(game.recorded).toHaveLength(0);
+    });
+
+    test('a solo session beside it is still paired', async () => {
+        await send(battle('2026-08-04T10:00:00Z'));
+        game.archived = [archivedSession('2026-08-04T10:00:00Z')];
+        bump();
+        await send(battle('2026-08-04T11:00:00Z', ['Millennium44', 'Mate']));
+        expect(game.recorded.map((record) => record.id)).toEqual(['combat|Millennium44|2026-08-04T10:00:00Z']);
+    });
+});
+
 describe('re-reading the archive', () => {
     test('a failed read is not remembered: the next battle reads again', async () => {
         game.readOk = false;
