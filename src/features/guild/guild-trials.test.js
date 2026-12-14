@@ -2075,6 +2075,21 @@ describe('the panel, end to end', () => {
         game.characterId = null;
     });
 
+    test('a redraw that banks nothing new leaves the card’s published count untouched', () => {
+        // A same-value attribute write still queues a mutation record for every observer of the game's card
+        const root = buildTrialsTabFor('Alchemy', 170, 1260);
+        fire();
+        const card = root.querySelector('.GuildPanel_tile__c');
+        expect(card.dataset.mwiTrialBanked).toBeDefined();
+        const observer = new MutationObserver(() => {});
+        observer.observe(card, { attributes: true, attributeFilter: ['data-mwi-trial-banked'] });
+        vi.setSystemTime(now + 5_000);
+        fire();
+        const records = observer.takeRecords();
+        observer.disconnect();
+        expect(records).toHaveLength(0);
+    });
+
     describe('the guild payload is recorded with the Trials tab shut', () => {
         const KEY = 'guildTrials_Milky Way';
         /**

@@ -245,6 +245,13 @@ import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 /** Class every injected element carries, so cleanup is one query */
 const CSS_CLASS = 'mwi-trial-info';
 
+/**
+ * The inline style `_placeBlock` last wrote on each block, and what the browser read it back as, so an
+ * unchanged style is not written again. Keyed by the element: a block the game tore down takes its entry with it.
+ * @type {WeakMap<Element, {style: string, readBack: string}>}
+ */
+const writtenBlockStyles = new WeakMap();
+
 /** Marks the scoreboard toggle beside the guild panel's tabs, so every copy can be found and removed */
 const SCOREBOARD_TAB_ATTR = 'data-mwi-scoreboard-tab';
 
@@ -4854,8 +4861,12 @@ class GuildTrials {
                 // so the tab-wide badge injector can read it: past the level
                 // cap the level no longer identifies the tier and the banked
                 // count is the better number.
-                if (tile.element?.dataset)
-                    tile.element.dataset.mwiTrialBanked = String(analysis.tiersClearedSoFar ?? 0);
+                // Written only on a change: an attribute set to the value it already holds still queues a
+                // mutation record for every observer of the game's card, every pass
+                const bankedText = String(analysis.tiersClearedSoFar ?? 0);
+                if (tile.element?.dataset && tile.element.dataset.mwiTrialBanked !== bankedText) {
+                    tile.element.dataset.mwiTrialBanked = bankedText;
+                }
                 this._badgeTile(tile, analysis);
 
                 const key = `tile:${tileKey(tile)}`;
@@ -5573,7 +5584,16 @@ class GuildTrials {
                 this.blockHtml.set(key, html);
                 onBuild?.(existing);
             }
-            if (existing.style.cssText !== style) existing.style.cssText = style;
+            // The browser reads `cssText` back normalized ("position: static;" for "position:static;"), so
+            // comparing the read-back with the string this writes never matched, and every block's inline
+            // style was rewritten — and its style invalidated — on every pass. Compared instead against what
+            // the last write of this same string read back as: a block whose style something else changed
+            // since (a placement's width) still reads differently, and is reset exactly as before
+            const written = writtenBlockStyles.get(existing);
+            if (!(written && written.style === style && existing.style.cssText === written.readBack)) {
+                existing.style.cssText = style;
+                writtenBlockStyles.set(existing, { style, readBack: existing.style.cssText });
+            }
             return existing;
         }
 
@@ -5581,6 +5601,7 @@ class GuildTrials {
         block.className = CSS_CLASS;
         block.dataset.mwiBlock = key;
         block.style.cssText = style;
+        writtenBlockStyles.set(block, { style, readBack: block.style.cssText });
         block.innerHTML = html;
         this.blockHtml.set(key, html);
         onBuild?.(block);
