@@ -2936,7 +2936,7 @@ export const settingsGroups = {
                 label: 'Include guild tokens in net worth',
                 type: 'checkbox',
                 default: false,
-                help: 'Value guild tokens you hold through the Guild Shop credit exchange (credits per token × the gold value of a credit). Tokens already spent on shrine levels are not counted. Disable to exclude them from net worth.',
+                help: 'Value guild tokens you hold through the Guild Shop credit exchange (credits per token × the gold value of a credit). Tokens already spent on shrine levels always count, at the exchange rate. Disable to leave held tokens out of net worth.',
                 requires: 'networth',
             },
             networth_includeGuildCredits: {
