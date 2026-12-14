@@ -15,7 +15,8 @@
  * confirm is skipped rather than guessed at, so a renamed item or a moved stat
  * makes the pill go quiet instead of making it lie.
  *
- * Suppressed for the whole of a labyrinth run: the run equips a loadout per
+ * Suppressed for the whole of a labyrinth run (`characterData.labyrinth.isActive`; a run stays active while
+ * the character fights a zone, so that too): the run equips a loadout per
  * room and restores it on exit, so every reading taken inside one is of gear
  * the player did not choose and cannot act on.
  *
@@ -295,7 +296,7 @@ class EquipmentMismatchWarning {
      */
     evaluate() {
         if (dataManager.getIsCharacterSwitching()) return null;
-        if (labyrinthRunState(dataManager.characterData?.characterLabyrinth) === 'active') return null;
+        if (labyrinthRunState(dataManager.characterData?.labyrinth) === 'active') return null;
 
         // Execution order, never array position: a requeued repeat sits first in
         // the queue with a higher ordinal, so the front of the array is routinely

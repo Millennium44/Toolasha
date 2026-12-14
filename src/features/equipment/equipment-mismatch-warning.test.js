@@ -39,7 +39,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         get characterData() {
-            return { characterLabyrinth: game.labyrinth };
+            return { labyrinth: game.labyrinth };
         },
         getCurrentActions: () => game.actions,
         getEquipment: () => new Map(game.equipment),
@@ -240,6 +240,16 @@ describe('suppression', () => {
         warning.render();
 
         expect(document.querySelector(PILL)).toBeNull();
+    });
+
+    test('a run that ended keeps its floor and an empty room list, and is not a run', () => {
+        game.actions = [{ actionHrid: '/actions/combat/fly', ordinal: 1 }];
+        equip('/item_locations/feet', '/items/collectors_boots');
+        game.labyrinth = { isActive: false, currentFloor: 3, roomData: [] };
+
+        warning.render();
+
+        expect(document.querySelector(PILL)).not.toBeNull();
     });
 
     test('a run the server says has ended is not a run', () => {
