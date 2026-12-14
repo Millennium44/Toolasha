@@ -194,6 +194,17 @@ describe('getDungeonInfo', () => {
         expect(dungeonTrackerStorage.getDungeonInfo('/actions/combat/constellation_temple').maxWaves).toBe(50);
     });
 
+    test('every dungeon with an entry key has the same fallback here as in the schema canary', async () => {
+        const { DUNGEON_WAVE_FALLBACKS } = await import('../../core/schema-canary.js');
+        const { ENTRY_KEYS } = await import('../../utils/key-ledger.js');
+
+        for (const hrid of Object.keys(ENTRY_KEYS)) {
+            game.actionDetails[hrid] = { name: hrid, combatZoneInfo: {} };
+            expect(DUNGEON_WAVE_FALLBACKS[hrid], hrid).toBeGreaterThan(0);
+            expect(dungeonTrackerStorage.getDungeonInfo(hrid).maxWaves, hrid).toBe(DUNGEON_WAVE_FALLBACKS[hrid]);
+        }
+    });
+
     test('derives a title-cased name from the hrid when the game gives none', () => {
         game.actionDetails['/actions/combat/enchanted_fortress'] = { combatZoneInfo: {} };
 
