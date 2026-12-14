@@ -593,6 +593,10 @@ class GuildTrialRecorder {
      * the skilling hour, or a session pressed open just after its fight ended, keeps its fight. Live runs one
      * cycle a week, where the week check already answers.
      *
+     * A session that already knows its cycle (`cycleAt`, seeded across a reload from the session the reload cut
+     * off) keeps a fight of that same cycle however late it restarted: that fight is the one it was watching.
+     * A stale fight never sets `cycleAt` itself, since {@link _foldContext} is gated on this check.
+     *
      * @param {Object} breakdown - `guildTrialDamage.breakdown()`
      * @param {Object} session - The session asking
      * @returns {boolean} False off the test server, and when either side states no time
@@ -600,8 +604,13 @@ class GuildTrialRecorder {
     _fromEarlierCycle(breakdown, session) {
         if (!isTestServer()) return false;
         const seen = this._fightSeenAt(breakdown);
-        return (
-            seen !== undefined && Number.isFinite(session?.startedAt) && seen < session.startedAt - TRIAL_CYCLE_SPAN_MS
+        if (seen === undefined || !Number.isFinite(session?.startedAt)) return false;
+        if (seen >= session.startedAt - TRIAL_CYCLE_SPAN_MS) return false;
+        const anchor = trialCycleAnchor(breakdown);
+        return !(
+            Number.isFinite(session.cycleAt) &&
+            Number.isFinite(anchor) &&
+            sameTrialCycle(session.cycleAt, anchor)
         );
     }
 

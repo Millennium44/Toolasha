@@ -1405,6 +1405,32 @@ describe('a trial cut short by a reload keeps its history', () => {
             expect(guildTrialRecorder.session.cycleAt).toBe(now);
         });
 
+        test('on the test server, a session seeded across a late reload keeps the fight of its own cycle', async () => {
+            game.testServer = true;
+            await watchThenReload(now);
+
+            // The page comes back 80 minutes on, the damage module restores the same fight, last seen back then
+            const late = now + 80 * 60_000;
+            vi.setSystemTime(late);
+            game.breakdown = breakdown({
+                encounter: 'badger',
+                fightSeenAt: now,
+                spectator: { lastAt: now },
+                active: false,
+                endedAt: now,
+                roster: { 0: 'Tib', 1: 'Moo' },
+                participants: 2,
+            });
+            guildTrialRecorder.start('button', late);
+            guildTrialRecorder.stop('button', late);
+            expect(game.accrued.at(-1)).toMatchObject({
+                encounter: 'badger',
+                roster: ['Tib', 'Moo'],
+                participants: 2,
+                cycleAt: now,
+            });
+        });
+
         test('on live, the encounter and week alone still decide it', async () => {
             await watchThenReload(now);
 
