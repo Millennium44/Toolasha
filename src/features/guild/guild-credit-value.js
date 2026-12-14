@@ -10,7 +10,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
-import { getItemPrice } from '../../utils/market-data.js';
+import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
@@ -960,6 +960,20 @@ export function planNextBuys(
 }
 
 /**
+ * A price with an order book (or the player's own override) behind it. An item whose book side is empty is still
+ * priced by `getItemPrice`, off the game's official value map; nothing is on sale at that figure, so a plan that
+ * buys the item, or weighs a token against it, must not use it. The same gate `guild-credit-pricing.js` applies,
+ * so the planner, net worth and the upgrade advisor agree on what a credit costs.
+ * @param {string} itemHrid - Item
+ * @param {Object} options - As `getItemPrice` takes them
+ * @returns {number|null} The price, or null when unpriced or only estimated
+ */
+function quotedPrice(itemHrid, options) {
+    const { price, estimated } = getItemPriceInfo(itemHrid, options);
+    return estimated ? null : price;
+}
+
+/**
  * Build cheapest-gold-per-credit maps for both sell and buy sides.
  * @param {Object} itemDetailMap
  * @returns {{ sell: Object, buy: Object }}
@@ -970,8 +984,8 @@ function buildCheapestPerCredit(itemDetailMap) {
     for (const [hrid, item] of Object.entries(itemDetailMap)) {
         for (const conv of item.guildCreditConversions || []) {
             const creditHrid = conv.creditItemHrid;
-            const sellPrice = getItemPrice(hrid, { mode: 'ask', side: 'buy' });
-            const buyPrice = getItemPrice(hrid, { mode: 'bid', side: 'buy' });
+            const sellPrice = quotedPrice(hrid, { mode: 'ask', side: 'buy' });
+            const buyPrice = quotedPrice(hrid, { mode: 'bid', side: 'buy' });
             if (sellPrice > 0) {
                 const gpc = (sellPrice * conv.itemCount) / conv.creditCount;
                 if (!sell[creditHrid] || gpc < sell[creditHrid]) sell[creditHrid] = gpc;
@@ -996,8 +1010,8 @@ function buildTopConversions(itemDetailMap, n) {
     for (const [hrid, item] of Object.entries(itemDetailMap)) {
         for (const conv of item.guildCreditConversions || []) {
             const creditHrid = conv.creditItemHrid;
-            const askPrice = getItemPrice(hrid, { mode: 'ask', side: 'buy' });
-            const bidPrice = getItemPrice(hrid, { mode: 'bid', side: 'buy' });
+            const askPrice = quotedPrice(hrid, { mode: 'ask', side: 'buy' });
+            const bidPrice = quotedPrice(hrid, { mode: 'bid', side: 'buy' });
             if (!askPrice && !bidPrice) continue;
             const askGPC = askPrice > 0 ? (askPrice * conv.itemCount) / conv.creditCount : null;
             const bidGPC = bidPrice > 0 ? (bidPrice * conv.itemCount) / conv.creditCount : null;
@@ -2121,7 +2135,7 @@ class GuildCreditValue {
                 const { owed, owned } = owedRow(itemHrid, count);
                 if (owed <= 0) continue;
                 const name = itemDetailMap[itemHrid]?.name || itemHrid.split('/').pop();
-                const price = getItemPrice(itemHrid, { mode: 'ask', side: 'buy' });
+                const price = quotedPrice(itemHrid, { mode: 'ask', side: 'buy' });
                 const goldStr = price > 0 ? ` (${formatKMB(price * owed)})` : '';
                 const rate = tokenRateFor(itemHrid);
                 const described = describeRate(rate);
@@ -3459,8 +3473,10 @@ class GuildCreditValue {
             const isToken = itemHrid.includes('guild_token');
             const isCredit = itemHrid.includes('guild_credit');
 
-            let sellEach = getItemPrice(itemHrid, { mode: 'ask', side: 'buy' });
-            let buyEach = getItemPrice(itemHrid, { mode: 'bid', side: 'buy' });
+            // A credit has no listing of its own; a value-map figure for one is not a price (see quotedPrice)
+            const priceOf = isCredit ? quotedPrice : getItemPrice;
+            let sellEach = priceOf(itemHrid, { mode: 'ask', side: 'buy' });
+            let buyEach = priceOf(itemHrid, { mode: 'bid', side: 'buy' });
 
             if (isCredit) {
                 if (!sellEach || sellEach <= 0) sellEach = cheapestSell[itemHrid] || null;

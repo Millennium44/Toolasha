@@ -20,6 +20,8 @@ const game = vi.hoisted(() => ({
     prices: {},
     /** Custom price overrides by hrid and transaction side, which beat the book like the real resolver */
     custom: {},
+    /** hrid -> { ask?: true, bid?: true }: sides priced off the value map, with no listing behind them */
+    estimated: {},
     observers: {},
     buildingLevels: {},
     buffLevels: {},
@@ -160,11 +162,14 @@ vi.mock('../../utils/market-data.js', () => ({
         if (enhancementLevel > 0) return game.prices[`${itemHrid}:${enhancementLevel}`]?.[mode] ?? 0;
         return game.prices[itemHrid]?.[mode] ?? 0;
     },
-    // The planner's token→gold aside prices credits through this
-    getItemPriceInfo: (itemHrid, { mode }) => ({
-        price: game.prices[itemHrid]?.[mode] ?? 0,
-        estimated: false,
-    }),
+    // The same answer as getItemPrice, with where it came from: `game.estimated[hrid][mode]` marks a side whose
+    // book is empty, priced off the official value map the way the real resolver prices it
+    getItemPriceInfo: (itemHrid, { mode, side, enhancementLevel = 0 } = {}) => {
+        const custom = game.custom[itemHrid]?.[side ?? 'sell'];
+        if (custom !== undefined && enhancementLevel === 0) return { price: custom, estimated: false };
+        const key = enhancementLevel > 0 ? `${itemHrid}:${enhancementLevel}` : itemHrid;
+        return { price: game.prices[key]?.[mode] ?? 0, estimated: game.estimated[key]?.[mode] === true };
+    },
 }));
 // `tabsContainer` is a mutable hook rather than a fixed `null`: the poll tests
 // need to make the marketplace tablist "appear" partway through the handler's
@@ -1738,6 +1743,46 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             expect(creditShortfallMaterials({ '/items/guild_credit_1': 10 }, conversions, [])).toEqual([
                 { itemHrid: '/items/iron_bar', name: 'Iron Bar', count: 9 },
             ]);
+        });
+
+        test('an item nobody is selling is not what the plan sends the player to buy', () => {
+            // Iron's ask book is empty, so its 30 is the value map's figure, not a listing. Bronze is on sale.
+            game.estimated = { '/items/iron_bar': { ask: true } };
+            try {
+                const modal = openModal();
+                setTarget(modal, FORCE, 3);
+                matsButton(modal).click();
+
+                // 50 credits at 10 bronze bars each
+                expect(shopping.calls[0].items).toEqual([
+                    { itemHrid: '/items/bronze_bar', name: 'Bronze Bar', count: 500 },
+                ]);
+            } finally {
+                game.estimated = {};
+            }
+        });
+
+        test('a credit whose every conversion is only estimated has nothing to buy and no market price', () => {
+            game.estimated = {
+                '/items/iron_bar': { ask: true, bid: true },
+                '/items/bronze_bar': { ask: true, bid: true },
+            };
+            // The credit itself carries a value-map figure too, as the game's map can
+            game.prices['/items/guild_credit_1'] = { ask: 7, bid: 7 };
+            game.estimated['/items/guild_credit_1'] = { ask: true, bid: true };
+            try {
+                const modal = openModal();
+                setTarget(modal, FORCE, 3);
+
+                // Still owed and still listed, with no gold figure invented beside it
+                const totals = modal.querySelector('.mwi-shrine-planner').textContent.replace(/\s+/g, ' ');
+                expect(totals).toContain('Trade Credit');
+                expect(totals).not.toContain('(350)');
+                matsButton(modal)?.click();
+                expect(shopping.calls.flatMap((call) => call.items)).toEqual([]);
+            } finally {
+                game.estimated = {};
+            }
         });
 
         test('raw material already in the inventory comes off the shopping list', () => {

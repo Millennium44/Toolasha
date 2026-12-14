@@ -2256,7 +2256,14 @@ class TaskProfitDisplay {
             // The roster keeps party order, so the local character need not be first
             const selfDTO = players.find((p) => p?.hrid === selfHrid) || players[0];
             if (loadoutName) {
-                applyLoadoutSnapshotToDTO(selfDTO, loadoutName, gameData);
+                // The picker lists combat loadouts by name. Applied by name, the adapter takes the first snapshot
+                // of any kind with that name, and an All Skills or skilling loadout sharing it can sort first: the
+                // combat one is handed over itself, and a name only non-combat loadouts answer to is not worn
+                const named = getLoadoutSnapshot()
+                    .getAllSnapshots()
+                    .filter((snapshot) => snapshot?.name === loadoutName);
+                const combat = named.find((snapshot) => snapshot.actionTypeHrid === '/action_types/combat');
+                if (combat || !named.length) applyLoadoutSnapshotToDTO(selfDTO, combat || loadoutName, gameData);
             }
 
             const zoneAction = gameData.actionDetailMap[zoneHrid];

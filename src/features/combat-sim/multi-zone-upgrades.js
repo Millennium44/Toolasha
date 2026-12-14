@@ -16,7 +16,10 @@
  *   independent: they are added linearly (Σ wᵢ·σᵢ), never in quadrature, which can only overstate the error. The
  *   weighted gain is significant when it clears `SIGNIFICANCE_Z` times that.
  * - A running cost nothing prices (`costUnpriced`) in any weighted zone makes the profit gain a ceiling: never
- *   significant, never ranked, no repay time — as one zone treats it.
+ *   significant, never ranked, no repay time — as one zone treats it. When the unpriced cost is the replaced drink
+ *   (`costUnpricedBaseline`) the gain is unknown, not a ceiling, and is shown as such rather than as a figure.
+ * - A running cost priced from the game's market value (`costEstimated`) in any weighted zone marks that zone's
+ *   gain and the weighted gain as estimates ("~"); the figures and the ranking stay, as one zone keeps them.
  * - A verify that refuted the objective in any weighted zone takes the row out of the ranking.
  * - A cheaper or losing drink swap (`isUnrankedSwap`) in any weighted zone is shown but never ranked.
  * - Combat-level rows are not purchases and ability orders have their own section: neither is combined.
@@ -219,6 +222,10 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
                 ...measured,
                 regression: measured.significant && measured.gain < 0,
                 unpriced: obj === 'profit' && Boolean(row.costUnpriced?.length),
+                // The replaced drink has no price: the zone's own table reads "Unknown" for this gain
+                unknown: obj === 'profit' && Boolean(row.costUnpricedBaseline?.length),
+                // Running costs priced from the game's market value: counted, but an estimate
+                estimated: obj === 'profit' && !row.costUnpriced?.length ? row.costEstimated || [] : [],
                 refuted: Boolean(row.verifyRefuted?.includes(ZONE_OBJECTIVES[obj].verifyKey)),
                 unrankedSwap: isUnrankedSwap(row),
                 cost: row.cost,
@@ -253,6 +260,8 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
             const sigma = zones.reduce((sum, z, i) => sum + (weighted(i) ? weights[i] * z.sigma : 0), 0);
             const pct = pctDelta(weightedBaseline, weightedBaseline + gain);
             const unpriced = inWeight.some((z) => z.unpriced);
+            const unknown = inWeight.some((z) => z.unknown);
+            const estimated = [...new Set(inWeight.flatMap((z) => z.estimated || []))];
             const refuted = inWeight.some((z) => z.refuted);
             const unrankedSwap = inWeight.some((z) => z.unrankedSwap);
             const significant = !unpriced && Math.abs(gain) > SIGNIFICANCE_Z * sigma;
@@ -264,6 +273,8 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
                 pct,
                 significant,
                 unpriced,
+                unknown,
+                estimated,
                 refuted,
                 unrankedSwap,
                 goldPer: significant && !refuted ? goldPerStep(cost, pct) : Infinity,

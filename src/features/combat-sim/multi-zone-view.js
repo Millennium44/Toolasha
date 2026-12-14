@@ -5,6 +5,7 @@
  * @module multi-zone-view
  */
 
+import dataManager from '../../core/data-manager.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { ZONE_OBJECTIVES } from './multi-zone-upgrades.js';
@@ -55,6 +56,19 @@ const STATUS_TEXT = {
 };
 
 /**
+ * The "~" in front of a profit gain that rests on a running cost priced from the game's market value (an empty
+ * order book), as the zone's own table marks it.
+ * @param {string[]} hrids - The estimated items
+ * @returns {string} HTML, '' when none
+ */
+function estimatedMark(hrids) {
+    if (!hrids?.length) return '';
+    const names = hrids.map((hrid) => dataManager.getItemDetails?.(hrid)?.name || String(hrid)).join(', ');
+    const title = `Estimated: ${names} priced from the game's market value (no order book), not a market quote.`;
+    return `<span data-cost-estimated style="color:#e8a87c;" title="${esc(title)}">~</span>`;
+}
+
+/**
  * A cost-derived figure marked when the cost is a floor or a guess; a dash or an unknown is no figure and stays bare.
  * @param {Object} row - A combined row
  * @param {string} text
@@ -91,11 +105,13 @@ function rankCell(row, dim) {
  */
 export function zoneRowNotes(row) {
     let status = '';
+    const unknown = row.status === 'unpriced' && row.weighted?.unknown;
     if (row.status === 'incomplete') {
         status = row.missing.length
             ? `not measured in ${row.missing.join(', ')}`
             : 'not ranked: a zone with a share did not finish';
-    } else if (row.status !== 'ranked') status = STATUS_TEXT[row.status] || '';
+    } else if (unknown) status = 'the replaced drink has no price: the profit gain is unknown';
+    else if (row.status !== 'ranked') status = STATUS_TEXT[row.status] || '';
     return [
         status,
         row.regressions.length ? `loses in ${row.regressions.join(', ')}` : '',
@@ -163,9 +179,16 @@ export function zonesCombinedHtml(run, combined, objective) {
                     if (!z.present) return `<td style="${cell} color:${dim};">—</td>`;
                     const color = z.regression ? '#f44336' : z.significant && z.gain > 0 ? '#7fbf7f' : dim;
                     const title = z.significant ? 'Clears the noise in this zone' : 'Within the noise in this zone';
+                    // A gain against a baseline whose replaced drink has no price is not a figure
+                    if (z.unknown) {
+                        return (
+                            `<td data-zone-cell data-zone-unknown style="${cell} color:#ff9800;" ` +
+                            `title="The replaced drink has no price in this zone's baseline">Unknown*</td>`
+                        );
+                    }
                     return (
                         `<td data-zone-cell style="${cell} color:${color};" title="${title}">` +
-                        `${signed(z.gain)}/h${z.unpriced ? '*' : ''}${z.regression ? ' ▼' : ''}</td>`
+                        `${estimatedMark(z.estimated)}${signed(z.gain)}/h${z.unpriced ? '*' : ''}${z.regression ? ' ▼' : ''}</td>`
                     );
                 })
                 .join('');
@@ -185,9 +208,9 @@ export function zonesCombinedHtml(run, combined, objective) {
                 // A cost with part of it left out or guessed says so, and so does every figure built on it
                 `<td style="${cell}">${r.cost == null ? '?' : partialCostMarkHtml(r, formatKMB(r.cost))}</td>` +
                 zoneCells +
-                `<td data-zones-weighted style="${cell} font-weight:700; color:${gainColor};">` +
-                `${w ? signed(w.gain) + '/h' : '—'}</td>` +
-                `<td style="${cell} color:${gainColor};">${w ? `${w.pct >= 0 ? '+' : ''}${w.pct.toFixed(2)}%` : '—'}</td>` +
+                `<td data-zones-weighted style="${cell} font-weight:700; color:${w?.unknown ? '#ff9800' : gainColor};">` +
+                `${!w ? '—' : w.unknown ? 'Unknown' : estimatedMark(w.estimated) + signed(w.gain) + '/h'}</td>` +
+                `<td style="${cell} color:${gainColor};">${w && !w.unknown ? `${w.pct >= 0 ? '+' : ''}${w.pct.toFixed(2)}%` : '—'}</td>` +
                 (profit
                     ? `<td data-zones-repay style="${cell}">${w ? markCost(r, hoursText(w.repayHours)) : '—'}</td>`
                     : '') +
@@ -218,7 +241,7 @@ export function zonesCombinedHtml(run, combined, objective) {
         `<div style="font-size:10px; color:${dim}; margin-top:4px;">Each zone is measured against its own baseline. ` +
         `The zones' noise is added up rather than treated as independent, so a weighted gain is only called real ` +
         `when it clears the larger error. ▼ marks a loss that clears the noise in that zone; * an unpriced running ` +
-        `cost. A Verify that does not confirm a row in a zone below takes it out of the ranking; Verify, baskets ` +
+        `cost; ~ a running cost priced from the game's market value. A Verify that does not confirm a row in a zone below takes it out of the ranking; Verify, baskets ` +
         `and Apply act on one zone at a time.</div>`;
     return html;
 }

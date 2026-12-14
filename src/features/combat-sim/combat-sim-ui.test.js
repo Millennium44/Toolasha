@@ -9810,7 +9810,9 @@ describe('the All pill: every player side by side', () => {
                 ['/items/mystery', 10],
                 ['/items/coin', 1000],
             ]);
-            mocks.prices = {};
+            // Only the drop is unpriced: the donuts the party eats have a price, or the profit would be neither a
+            // floor nor a ceiling
+            mocks.prices = { '/items/donut': { bid: 4, ask: 5 } };
             return partyFight();
         };
 
