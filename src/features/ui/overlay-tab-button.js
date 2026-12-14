@@ -71,6 +71,10 @@ const LAUNCHER_HIDDEN_KEY = 'toolasha_local_overlayLauncherHidden';
 
 /** The tab this one wants to sit in front of */
 const SITS_BEFORE = 'Optimizer';
+/** Toolasha's own Optimizer tab, which lives in the character panel's strip */
+const OWN_TAB_SELECTOR = '.toolasha-skilling-opt-tab';
+/** The game's character panel, whose first tab strip is the one with Inventory in it */
+const CHARACTER_PANEL_SELECTOR = '[class*="GamePage_characterManagementPanel"]';
 
 class OverlayTabButton {
     constructor() {
@@ -184,7 +188,11 @@ class OverlayTabButton {
                 if (tab.textContent.trim() === 'Inventory') return list;
             }
         }
-        return null;
+        // A game in another language has no tab labelled "Inventory": the strip holding Toolasha's own
+        // Optimizer tab, else the first strip in the character panel (as utils/character-panel.js finds it)
+        const own = document.querySelector(OWN_TAB_SELECTOR)?.closest('[role="tablist"]');
+        if (own) return own;
+        return document.querySelector(CHARACTER_PANEL_SELECTOR)?.querySelector('[role="tablist"]') ?? null;
     }
 
     /** Put the button in the strip, or put it back if the strip was rebuilt */
