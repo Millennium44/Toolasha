@@ -359,4 +359,30 @@ describe('elite-achievement-reminder — background profile fetches', () => {
             '/w Guildmate Be Elite. Do your Elite achievements.'
         );
     });
+    test('a background profile that cancels a pending switch removes the previous player icon', async () => {
+        vi.useFakeTimers();
+        buildProfileModal();
+        await eliteAchievementReminder.handleProfileShared(buildProfileData(incomplete));
+
+        const bob = buildProfileData(incomplete);
+        bob.profile.sharableCharacter.name = 'Bob';
+        const pendingBob = eliteAchievementReminder.handleProfileShared(bob);
+        // The modal shows Bob, then a background payload for Carol cancels Bob's wait before it polls
+        document.querySelector('[class*="CharacterName_name"] span').textContent = 'Bob';
+        const carol = buildProfileData(incomplete);
+        carol.profile.sharableCharacter.name = 'Carol';
+        const pendingCarol = eliteAchievementReminder.handleProfileShared(carol);
+        await vi.advanceTimersByTimeAsync(2500);
+        await pendingBob;
+        await pendingCarol;
+
+        // The first player's icon (and its whisper) must not stay on Bob's profile
+        const icon = document.querySelector('#mwi-elite-achievement-reminder-icon');
+        if (icon) {
+            icon.click();
+            expect(document.querySelector('[class*="Chat_chatInputContainer"] input').value).not.toContain(
+                'siuuuuuuuuu'
+            );
+        }
+    });
 });

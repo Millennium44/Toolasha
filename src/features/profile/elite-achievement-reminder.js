@@ -59,6 +59,8 @@ class EliteAchievementReminder {
         this.profileSharedHandler = null;
         this.currentIcon = null;
         this.currentIconCleanup = null;
+        /** @type {string|null} The player whose reminder the drawn icon whispers */
+        this.currentIconOwner = null;
         this.profileRequestId = 0;
     }
 
@@ -114,7 +116,9 @@ class EliteAchievementReminder {
             // fires on full modal removal, so without this the previous player's icon
             // — and its click handler bound to their name — would survive next to the
             // new player's name whenever this handler returns early below.
-            if (!otherPlayerOpen) this.clearIcon();
+            // A background payload keeps the icon only while it still belongs to the player on screen: a
+            // later payload may have cancelled the handler that was moving it to a newly shown player.
+            if (!otherPlayerOpen || this.currentIconOwner !== shown) this.clearIcon();
 
             const clientData = dataManager.getInitClientData();
             const characterAchievements = profileData?.profile?.characterAchievements;
@@ -184,6 +188,7 @@ class EliteAchievementReminder {
             this.currentIconCleanup();
             this.currentIconCleanup = null;
         }
+        this.currentIconOwner = null;
         if (this.currentIcon) {
             this.currentIcon.remove();
             this.currentIcon = null;
@@ -215,6 +220,7 @@ class EliteAchievementReminder {
 
         nameContainer.appendChild(icon);
         this.currentIcon = icon;
+        this.currentIconOwner = playerName;
 
         this.setupCleanupObserver(icon, modalContainer);
     }
