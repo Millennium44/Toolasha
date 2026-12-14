@@ -428,6 +428,7 @@ describe('save', () => {
         const second = record.save();
         record.get().push({ id: 3 });
         const third = record.save();
+        expect(third).toBe(second);
 
         release();
         await first;
@@ -1669,5 +1670,37 @@ describe('a save queued behind a held one, across a character switch', () => {
                 .get('log_char2')
                 .map((e) => e.id)
         ).toEqual([9, 10]);
+    });
+});
+
+describe('a curated record’s departing save', () => {
+    test('is folded into what another tab stored, even once the arriving load trusts memory', async () => {
+        const settings = storageMock.storeFor('settings');
+        settings.set('sort', { a: 1 });
+        const record = createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
+        await record.load();
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return realSet(...args);
+        });
+        record.set({ ...record.get(), b: 2 });
+        const first = record.save();
+        await new Promise((r) => setTimeout(r, 0));
+        record.set({ ...record.get(), c: 3 });
+        const second = record.save();
+        // The switch: reset, and the arriving load of the same key finishes, so memory is trusted again
+        record.reset();
+        await record.load();
+        // Another tab commits just before the departing write lands
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            settings.set('sort', { ...settings.get('sort'), d: 4 });
+            return realSet(...args);
+        });
+        release();
+        await Promise.all([first, second]);
+        expect(settings.get('sort')).toEqual({ a: 1, b: 2, c: 3, d: 4 });
     });
 });
