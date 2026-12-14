@@ -128,9 +128,13 @@ describe('resolveCostLines', () => {
         expect(resolveCostLines(c)).toEqual([{ itemHrid: '/items/coin', perUnitAmount: 5000 }]);
     });
 
-    test('drops a cost line it cannot identify', () => {
+    test('a cost line it cannot identify blocks the whole dialog instead of counting as free', () => {
         const c = dialog(`<div>10 Mystery</div><div>3 ${icon('cowbell')}</div>`);
-        expect(resolveCostLines(c)).toEqual([{ itemHrid: '/items/cowbell', perUnitAmount: 3 }]);
+        expect(resolveCostLines(c)).toEqual([]);
+        // the other order too: the readable row first must not survive
+        const d = dialog(`<div>3 ${icon('cowbell')}</div><div>10 Mystery</div>`);
+        expect(resolveCostLines(d)).toEqual([]);
+        expect(computeMaxAffordable(resolveCostLines(d))).toBeNull();
     });
 
     test('returns nothing when there is no cost row', () => {
