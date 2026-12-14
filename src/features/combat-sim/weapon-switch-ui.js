@@ -110,13 +110,21 @@ export function budgetLine(budget) {
 }
 
 /**
- * A short signature of what a run was built from: the party's builds, zone, tier and hours.
+ * A short signature of what a run was built from: the party's builds, zone, tier, hours, community buffs and the
+ * pricing basis (mode and patient ticks).
  * @param {Object|null} ctx
  * @returns {string}
  */
 export function inputSignature(ctx) {
     if (!ctx || ctx.error) return '';
-    const text = JSON.stringify([ctx.playerDTOs, ctx.zoneHrid, ctx.difficultyTier, ctx.hours]);
+    const text = JSON.stringify([
+        ctx.playerDTOs,
+        ctx.zoneHrid,
+        ctx.difficultyTier,
+        ctx.hours,
+        ctx.communityBuffs,
+        ctx.priceBasis,
+    ]);
     let hash = 0;
     for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
     return `${text.length}:${hash >>> 0}`;
@@ -129,6 +137,20 @@ const METRICS = [
     { key: 'profit', label: 'Profit/day', read: (m) => m.profitPerHour * 24, fmt: (v) => formatKMB(v, 1) },
     { key: 'deaths', label: 'Deaths/hr', read: (m) => m.deathsPerHour, fmt: (v) => v.toFixed(2) },
 ];
+
+/**
+ * One figure, marked when it rests on something unpriced: a running cost (a coffee, food, a key) nothing prices is
+ * counted as 0, so the profit is at most what is shown.
+ * @param {Object} metric - From METRICS
+ * @param {Object} m - Metrics from `computeMetrics`
+ * @returns {string} HTML
+ */
+export function metricValueHtml(metric, m) {
+    const text = metric.fmt(metric.read(m));
+    const unpriced = metric.key === 'profit' ? m.unpricedCost || [] : [];
+    if (!unpriced.length) return text;
+    return `<span data-unpriced-cost title="Running cost unpriced, counted as 0: ${esc(unpriced.join(', '))}">≤ ${text} <span style="color:#ff9800;">*</span></span>`;
+}
 
 /**
  * A change against the current kit, colored: better green, worse red (fewer deaths is better).
@@ -211,8 +233,8 @@ export function compareResultHtml(result) {
         const b = switched ? metric.read(switched) : null;
         html += row(
             metric.label,
-            a == null ? '—' : metric.fmt(a),
-            b == null ? (stopped ? 'stopped' : '—') : `${metric.fmt(b)}${deltaHtml(metric, a, b)}`
+            a == null ? '—' : metricValueHtml(metric, base),
+            b == null ? (stopped ? 'stopped' : '—') : `${metricValueHtml(metric, switched)}${deltaHtml(metric, a, b)}`
         );
     }
     html += '</table>';
@@ -272,9 +294,9 @@ export function rankResultHtml(result) {
             unpriced
                 ? `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc([...r.cost.unpricedBuys, ...r.cost.unpricedSells].join(', '))}</div>`
                 : ''
-        }</td>${METRICS.map((metric) => `<td style="${td}">${metric.fmt(metric.read(m))}</td>`).join('')}<td style="${td}">${
-            r.current ? '—' : costCellHtml(r.cost)
-        }</td></tr>`;
+        }<div style="font-size:10px; color:${GAME_COLORS.textDim};">Match: ${esc(MATCH_LABELS[match])}</div></td>${METRICS.map(
+            (metric) => `<td style="${td}">${metricValueHtml(metric, m)}</td>`
+        ).join('')}<td style="${td}">${r.current ? '—' : costCellHtml(r.cost)}</td></tr>`;
     });
     for (const r of unrun) {
         html += `<tr data-switch-rank-row="${esc(r.key)}" style="opacity:0.6;"><td style="${td}">–</td><td style="${td}">${esc(

@@ -380,9 +380,9 @@ function defaultLearnCost(hrid, isSelf) {
 }
 
 /**
- * Whether a non-weapon piece fits a weapon family: its offensive stats serve no other family, any elemental
- * amplify it carries is the new weapon's element (when that weapon names one), and a charm does not focus another
- * family's skill. A piece with no offensive stats fits anybody.
+ * Whether a non-weapon piece fits a weapon family: it has no offensive stats or its offensive stats include the new
+ * family (an all-style piece, the Philosopher's Necklace, fits every family), any elemental amplify it carries is the
+ * new weapon's element (when that weapon names one), and a charm does not focus another family's skill.
  * @param {Object} item - From `itemDetailMap`
  * @param {string} family - `melee`, `ranged` or `magic`
  * @param {string|null} element - Damage type the new weapon names, or null
@@ -396,7 +396,7 @@ export function pieceFits(item, family, element) {
         return !styleSkills.includes(focus) || focus === FAMILY_SKILL[family];
     }
     const styles = offensiveStyles(stats);
-    if ([...styles].some((style) => style !== family)) return false;
+    if (styles.size > 0 && !styles.has(family)) return false;
     if (element) {
         const amps = {
             '/damage_types/fire': stats.fireAmplify || 0,
@@ -475,11 +475,12 @@ function drinkForFamily(hrid, family, pools) {
         const buffs = pool[at].buffTypes || [];
         const styleBuff = buffs.find((type) => styleBuffs.includes(type));
         if (!styleBuff || styleBuff === FAMILY_LEVEL_BUFF[family]) return { swap: false };
+        const unique = pool[at].family;
         const target = [...pools.values()].find((other) =>
             other.some((entry) => (entry.buffTypes || []).includes(FAMILY_LEVEL_BUFF[family]))
         );
-        if (!target?.length) return { swap: true, entry: null };
-        return { swap: true, entry: target[Math.min(at, target.length - 1)] };
+        if (!target?.length) return { swap: true, unique, entry: null };
+        return { swap: true, unique, entry: target[Math.min(at, target.length - 1)] };
     }
     return { swap: false };
 }
@@ -737,9 +738,16 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
     // Abilities the new weapon's style cannot use, for the new style's
     const newStyle = abilityStyleFor(out, gameData, styleKey);
     const abilityDetails = gameData?.abilityDetailMap || {};
+    // An ability hits with its own combat style's stats (engine CombatUtilities.processAttack reads the effect's
+    // `combatStyleHrid`), so a slash ability on a spear swings with no weapon behind it: a melee sub-style is locked
+    // to the weapon of that sub-style, stricter than the advisor's `isAbilityCompatible`, which lets any melee
+    // ability go with any melee weapon
     const compatible = (hrid) => {
         const detail = abilityDetails[hrid];
-        return Boolean(detail) && isAbilityCompatible(getAbilityCombatStyle(detail), newStyle);
+        if (!detail) return false;
+        const style = getAbilityCombatStyle(detail);
+        if (['stab', 'slash', 'smash'].includes(style)) return style === newStyle;
+        return isAbilityCompatible(style, newStyle);
     };
     const bar = Array.isArray(out.abilities) ? out.abilities.map((a) => (a ? { ...a } : a)) : [];
     const onBar = new Set(bar.filter((a) => a?.hrid).map((a) => a.hrid));
@@ -790,9 +798,11 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
     const droppedDrinks = [];
     out.drinks = (out.drinks || []).map((drink, index) => {
         if (!drink?.hrid) return drink;
-        const { swap, entry } = drinkForFamily(drink.hrid, family, pools);
+        const { swap, unique, entry } = drinkForFamily(drink.hrid, family, pools);
         if (!swap) return drink;
+        // A trigger watches a coffee by its buff (Super Melee Coffee's is `melee_coffee`), so both names go
         droppedDrinks.push(drink.hrid);
+        if (unique) droppedDrinks.push(unique);
         if (!entry || (out.drinks || []).some((other) => other?.hrid === entry.hrid)) {
             drinks.push({ index, from: drink.hrid, to: null });
             return null;

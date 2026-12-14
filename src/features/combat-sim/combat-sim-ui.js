@@ -294,6 +294,7 @@ import {
     PRICING_QUICK_SETTINGS_TOOLTIP_KEYS,
 } from '../ui/pricing-quick-settings.js';
 import { WeaponSwitchPanel } from './weapon-switch-ui.js';
+import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 
 const PANEL_ID = 'mwi-combat-sim-panel';
 const ACCENT = '#4a9eff';
@@ -9680,6 +9681,11 @@ class CombatSimUI {
                 max: 10000,
             }),
             communityBuffs: getCommunityBuffs(),
+            // Part of a result's key: a pricing change makes every cost and profit another figure
+            priceBasis: [
+                config.getSettingValue('profitCalc_pricingMode'),
+                ...PATIENT_TICK_SETTING_KEYS.map((key) => config.getSettingValue(key)),
+            ],
             ownerId: dataManager.getCurrentCharacterId(),
             stillOwner: (ownerId) => this._stillSameCharacter(ownerId),
         };

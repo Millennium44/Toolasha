@@ -262,3 +262,44 @@ describe('Switch weapon panel', () => {
         expect(text()).toContain('No style can be simulated');
     });
 });
+
+describe('figures resting on something unpriced, and what a result is keyed by', () => {
+    test('a profit with an unpriced running cost is marked at most, and Match shows on each ranking row', async () => {
+        runs.impl = async (params) => ({
+            metrics: new Map(
+                params.kits.map((kit) => [kit.key, { ...metric(100), unpricedCost: ['/items/ranged_coffee'] }])
+            ),
+            stopped: false,
+            hours: 100,
+        });
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        const row = mount.querySelector('[data-switch-rank-row="current"]');
+        expect(row.querySelector('[data-unpriced-cost]').textContent).toContain('≤');
+        expect(row.textContent).toContain('Match: Equivalent tier');
+    });
+
+    test('a pricing or community buff change is a new result', async () => {
+        const base = context;
+        let basis = ['hybrid', false, false];
+        let buffs = {};
+        panel = new WeaponSwitchPanel({
+            mount,
+            getContext: (hrid) => ({ ...base(hrid), priceBasis: basis, communityBuffs: buffs }),
+        });
+        panel.open('player1');
+        pick('/items/cursed_bow');
+        press('[data-switch-run="compare"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-compare]')).not.toBeNull();
+        basis = ['conservative', false, false];
+        panel.render();
+        expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+        basis = ['hybrid', false, false];
+        buffs = { comExp: 1 };
+        panel.render();
+        expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+    });
+});

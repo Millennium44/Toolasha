@@ -25,7 +25,8 @@ const drink = (name, unique, type, itemLevel) => ({
     consumableDetail: {
         buffs: [{ uniqueHrid: unique, typeHrid: type }],
         usableInActionTypeMap: { '/action_types/combat': true },
-        defaultCombatTriggers: [{ conditionHrid: `/combat_trigger_conditions/${name}` }],
+        // The game watches a coffee by its buff: Super Melee Coffee's trigger names `melee_coffee`
+        defaultCombatTriggers: [{ conditionHrid: `/combat_trigger_conditions/${unique.split('/').pop()}` }],
     },
 });
 const damage = (style, element) => ({
@@ -75,6 +76,15 @@ export function gameData() {
                 magicDamage: 0.1,
                 fireAmplify: 0.1,
             }),
+            // Every style at once: fits any family, never swapped out
+            '/items/philosophers_necklace': weapon("Philosopher's Necklace", '/equipment_types/neck', 90, {
+                stabDamage: 0.05,
+                slashDamage: 0.05,
+                smashDamage: 0.05,
+                rangedDamage: 0.05,
+                magicDamage: 0.05,
+            }),
+            '/items/ranger_necklace': weapon('Ranger Necklace', '/equipment_types/neck', 90, { rangedDamage: 0.05 }),
             '/items/pathbreaker_boots': weapon('Pathbreaker Boots', FEET, 95, { armor: 20 }),
             '/items/expert_melee_charm': weapon('Melee Charm', CHARM, 50, { focusTraining: '/skills/melee' }),
             '/items/expert_ranged_charm': weapon('Ranged Charm', CHARM, 50, { focusTraining: '/skills/ranged' }),
@@ -82,21 +92,26 @@ export function gameData() {
                 ...weapon('Cape', '/equipment_types/back', 50, { armor: 1 }),
                 isTradable: false,
             },
-            '/items/melee_coffee': drink('melee_coffee', '/buff_uniques/melee', '/buff_types/melee_level', 1),
+            '/items/melee_coffee': drink('melee_coffee', '/buff_uniques/melee_coffee', '/buff_types/melee_level', 1),
             '/items/super_melee_coffee': drink(
                 'super_melee_coffee',
-                '/buff_uniques/melee',
+                '/buff_uniques/melee_coffee',
                 '/buff_types/melee_level',
                 2
             ),
-            '/items/ranged_coffee': drink('ranged_coffee', '/buff_uniques/ranged', '/buff_types/ranged_level', 1),
+            '/items/ranged_coffee': drink(
+                'ranged_coffee',
+                '/buff_uniques/ranged_coffee',
+                '/buff_types/ranged_level',
+                1
+            ),
             '/items/super_ranged_coffee': drink(
                 'super_ranged_coffee',
-                '/buff_uniques/ranged',
+                '/buff_uniques/ranged_coffee',
                 '/buff_types/ranged_level',
                 2
             ),
-            '/items/wisdom_coffee': drink('wisdom_coffee', '/buff_uniques/wisdom', '/buff_types/wisdom', 1),
+            '/items/wisdom_coffee': drink('wisdom_coffee', '/buff_uniques/wisdom_coffee', '/buff_types/wisdom', 1),
         },
         abilityDetailMap: {
             '/abilities/fierce_aura': {
@@ -111,6 +126,7 @@ export function gameData() {
             },
             '/abilities/cleave': { name: 'Cleave', ...damage('slash') },
             '/abilities/maim': { name: 'Maim', ...damage('slash') },
+            '/abilities/puncture': { name: 'Puncture', ...damage('stab') },
             '/abilities/precision': { name: 'Precision', ...buff('/buff_types/accuracy') },
             '/abilities/pestilent_shot': { name: 'Pestilent Shot', ...damage('ranged') },
             '/abilities/steady_shot': { name: 'Steady Shot', ...damage('ranged') },
@@ -147,6 +163,7 @@ export function slasher({ hrid = 'player1', refined = false, level = 10 } = {}) 
             },
             [BODY]: { hrid: '/items/maelstrom_plate_body', enhancementLevel: 8 },
             [FEET]: { hrid: '/items/pathbreaker_boots', enhancementLevel: 5 },
+            '/equipment_types/neck': { hrid: '/items/philosophers_necklace', enhancementLevel: 5 },
             [CHARM]: { hrid: '/items/expert_melee_charm', enhancementLevel: 0 },
         },
         abilities: [

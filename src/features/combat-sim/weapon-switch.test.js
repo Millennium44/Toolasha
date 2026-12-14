@@ -205,13 +205,44 @@ describe('the switched kit', () => {
         expect(back.sells.map((s) => s.hrid).sort()).toEqual(['/items/regal_sword', '/items/vision_shield']);
     });
 
-    test('a two-hander with no off hand to drop says none', () => {
+    test('a two-hander with no off hand to drop says none; melee to melee swaps the sub-style abilities', () => {
         const dto = slasher();
         const kit = buildSwitchedKit(dto, '/items/furious_spear', gameData(), { holdings: self(dto)() });
         expect(kit.offHand).toEqual({ action: 'none' });
-        // Melee to melee: nothing style-locked moves
-        expect(kit.abilities).toEqual([]);
+        // No style-locked gear on a slasher going to a spear; the all-style necklace stays
         expect(kit.gear).toEqual([]);
+        expect(kit.dto.equipment['/equipment_types/neck'].hrid).toBe('/items/philosophers_necklace');
+        // A slash ability on a spear hits with slash stats and no weapon behind them: Cleave goes for the guide's
+        // Puncture (not held: Lv1, one book), Maim has no stab ability to take its place
+        expect(kit.dto.abilities[1]).toEqual({ hrid: '/abilities/puncture', level: 1, triggers: trig('current_mp') });
+        expect(kit.dto.abilities[2]).toBeNull();
+        expect(kit.learns).toEqual([{ hrid: '/abilities/puncture', level: 1 }]);
+        // The aura and Precision are not tied to a melee sub-style
+        expect(kit.dto.abilities[0].hrid).toBe('/abilities/fierce_aura');
+        expect(kit.dto.drinks[0].hrid).toBe('/items/melee_coffee');
+    });
+
+    test('a Super coffee swaps for the Super of the new style, and a trigger on its buff is reset', () => {
+        const dto = slasher();
+        dto.drinks = [{ hrid: '/items/super_melee_coffee', triggers: null }, null, null];
+        dto.abilities[3] = { hrid: '/abilities/precision', level: 30, triggers: trig('melee_coffee') };
+        const kit = buildSwitchedKit(dto, '/items/cursed_bow', gameData(), { holdings: self(dto)() });
+        expect(kit.dto.drinks[0]).toEqual({
+            hrid: '/items/super_ranged_coffee',
+            triggers: [{ conditionHrid: '/combat_trigger_conditions/ranged_coffee' }],
+        });
+        expect(kit.dto.abilities[3].triggers).toBeNull();
+        expect(kit.triggerResets.map((r) => r.condition)).toEqual(['/combat_trigger_conditions/melee_coffee']);
+    });
+
+    test('an all-style piece fits every family and is never sold', () => {
+        const dto = slasher();
+        const kit = buildSwitchedKit(dto, '/items/cursed_bow', gameData(), { holdings: self(dto)() });
+        expect(kit.dto.equipment['/equipment_types/neck']).toEqual({
+            hrid: '/items/philosophers_necklace',
+            enhancementLevel: 5,
+        });
+        expect(kit.sells.some((piece) => piece.hrid === '/items/philosophers_necklace')).toBe(false);
     });
 
     test('no ability of the new style held: the guide ability is learned at Lv1, or the slot left empty', () => {
