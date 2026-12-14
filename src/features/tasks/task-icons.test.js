@@ -48,7 +48,10 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { fetchManifest: async () => ({}) } }));
-vi.mock('./task-icon-filters.js', () => ({ default: { shouldShowDungeonBadge: () => true } }));
+const hiddenDungeons = vi.hoisted(() => new Set());
+vi.mock('./task-icon-filters.js', () => ({
+    default: { shouldShowDungeonBadge: (hrid) => !hiddenDungeons.has(hrid) },
+}));
 
 // The name→hrid lookup lives in game data the real helper reads from a store
 // this test has no business standing up
@@ -244,5 +247,29 @@ describe('the picture on a task card', () => {
         taskIcons.processAllTaskCards();
 
         expect(card.querySelector('.mwi-task-icon')).toBe(layer);
+    });
+});
+
+describe('sizing the zone-boss icons', () => {
+    const spawn = (hrid) => ({
+        combatZoneInfo: { isDungeon: true, dungeonInfo: { fixedSpawnsMap: { 1: [{ combatMonsterHrid: hrid }] } } },
+    });
+    const MONSTER = '/monsters/boss';
+
+    test('counts only the dungeon badges that are drawn', () => {
+        taskIcons.actionsByHrid = new Map([
+            ['/actions/combat/a', spawn(MONSTER)],
+            ['/actions/combat/b', spawn(MONSTER)],
+            ['/actions/combat/constellation_temple', spawn(MONSTER)],
+            ['/actions/combat/other', spawn('/monsters/other')],
+        ]);
+        hiddenDungeons.clear();
+        expect(taskIcons.countDungeonsForMonster(MONSTER)).toBe(3);
+        hiddenDungeons.add('/actions/combat/constellation_temple');
+        expect(taskIcons.countDungeonsForMonster(MONSTER)).toBe(2);
+        hiddenDungeons.add('/actions/combat/a');
+        hiddenDungeons.add('/actions/combat/b');
+        expect(taskIcons.countDungeonsForMonster(MONSTER)).toBe(0);
+        hiddenDungeons.clear();
     });
 });
