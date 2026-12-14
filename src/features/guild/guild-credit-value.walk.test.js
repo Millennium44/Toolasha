@@ -586,6 +586,19 @@ describe('shrine planner walker and pop-out', () => {
         expect(walk().querySelector('[data-state="next"]').textContent).toContain('exchange 50 Guild Token → 50 Trade');
     });
 
+    test('a level the walker saw confirmed redraws both copies from it while the stored map lags', () => {
+        const modal = openModal();
+        modal.querySelector('.mwi-shrine-popout-btn').click();
+        expect(modal.textContent).toContain('Combat (lvl 2)');
+        creditValueModule.shrineWalkerForTests()._confirmLevel(FORCE, 3);
+        const fresh = document.querySelector('[class*="GuildPanel_exchangeModalContent"]');
+        expect(fresh.textContent).toContain('Combat (lvl 3)');
+        expect(popout().textContent).toContain('Combat (lvl 3)');
+        // The planned levels reach the walker
+        setTarget(fresh, FORCE, 5);
+        expect(walkOf(fresh).textContent).toContain('upgrade Force Combat to level 4 (target 5)');
+    });
+
     test("a plan short only of the levels' own tokens is not called covered", () => {
         const modal = openModal();
         setTarget(modal, TEMPO, 1);

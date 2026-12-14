@@ -1486,6 +1486,12 @@ class GuildCreditValue {
                 if (slot !== 'popout') this.openPlannerPopout();
             },
         });
+        // A level the walker saw confirmed moves the targets' starting levels: both copies redraw from it
+        this._walker.onLevelConfirmed = () => {
+            for (const hook of Object.values(this._plannerHooks)) {
+                if (hook?.rebuild && hook.wrapper?.isConnected) hook.rebuild();
+            }
+        };
         /** The pop-out panel's handle, while it is open */
         this._popout = null;
         /** Debounces the redraw of the other planner copy after an edit in one */
@@ -1864,6 +1870,8 @@ class GuildCreditValue {
                     this._disconnectPlannerObservers(slot, hook);
                     return;
                 }
+                // A level the stored map has caught up with is the map's again; the redraw reads the trimmed set
+                this._walker.forgetConfirmedLevels((buffHrid) => dataManager.getCharacterGuildBuffLevel(buffHrid));
                 rebuild();
             };
             dataManager.on('guild_shrine_levels_updated', hook.levelsHandler);
@@ -2542,6 +2550,9 @@ class GuildCreditValue {
                     levelTokensShort: tokenRow.owed,
                     tokenHrid: tokenHrid || null,
                     itemDetailMap,
+                    // The levels themselves, bought one a press once their costs are held
+                    levels: plans,
+                    guildBuffDetailMap: gameData.guildBuffDetailMap,
                 },
                 walkBarEl
             );
@@ -2742,7 +2753,8 @@ class GuildCreditValue {
             for (const { buffHrid, buff } of buffs.sort((a, b) => a.buffHrid.localeCompare(b.buffHrid))) {
                 const isCombat = buff.isCombat;
                 const buffLabel = isCombat ? 'Combat' : 'Skilling';
-                const currentLevel = dataManager.getCharacterGuildBuffLevel(buffHrid);
+                // The stored map can lag a level the walker saw the game confirm this session
+                const currentLevel = this._walker.levelOf(buffHrid, dataManager.getCharacterGuildBuffLevel(buffHrid));
                 const maxLevel = Math.max(...Object.keys(buff.levelCosts).map(Number));
                 // Buildings and shrines cap at level 20 in-game (Buildings tab:
                 // "Lv. x / 20") — a different ladder from the 21 trial tiers, and a
@@ -4226,6 +4238,12 @@ const guildCreditValue = new GuildCreditValue();
  * drive. Everything else goes through the planner.
  */
 export { shrinePlanRecord };
+
+/**
+ * The planner's shared walker, for tests that drive a confirmed shrine level through it.
+ * @returns {import('./guild-shrine-walk.js').ShrineWalker}
+ */
+export const shrineWalkerForTests = () => guildCreditValue._walker;
 
 export default {
     name: 'Guild Credit Value',

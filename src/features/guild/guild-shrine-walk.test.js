@@ -996,3 +996,246 @@ describe('ShrineWalker buy press', () => {
         expect(walker.buyStep).toBeNull();
     });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Shrine levels: the buff window a shrine tile opens (renderGuildBuffModal), its Upgrade a game Button whose
+// onClick is the panel's buyGuildBuffClicked, its Refund another handler that must never be pressed
+
+describe('ShrineWalker shrine levels', () => {
+    const FORCE_C = '/guild_buffs/force_combat';
+    const TEMPO_S = '/guild_buffs/tempo_skilling';
+    let walker;
+
+    const levelCost = (tokens, blue) => ({ guildTokenCost: tokens, creditCosts: [{ itemHrid: BLUE, count: blue }] });
+    const BUFFS = {
+        [FORCE_C]: { levelCosts: { 15: levelCost(100, 50), 16: levelCost(200, 60) } },
+        [TEMPO_S]: { levelCosts: { 3: levelCost(10, 5) } },
+    };
+
+    function levelPlan(levels) {
+        return plan({ missingMats: [], steps: [], shoppingOwed: {}, levels, guildBuffDetailMap: BUFFS });
+    }
+    const forcePlan = (overrides = {}) =>
+        levelPlan([
+            { buffHrid: FORCE_C, fromLevel: 14, toLevel: 16, builtLevel: 20, label: 'Force Combat', ...overrides },
+        ]);
+
+    /** The shop tab with the shrine tiles, and the buff window of `open` when one is open */
+    function openBuffShop(levels, open = null) {
+        document.body.innerHTML = '<div id="root"></div>';
+        const shop = { upgrades: 0, refunds: 0, tileClicks: [], closes: 0, onUpgrade: null, disabled: false };
+        const instance = {
+            state: { selectedGuildBuffHrid: open },
+            props: {
+                characterGuildBuffDict: Object.fromEntries(Object.entries(levels).map(([h, l]) => [h, { level: l }])),
+            },
+        };
+        shop.instance = instance;
+        instance.guildBuffTileClicked = (hrid) => {
+            instance.state = { ...instance.state, selectedGuildBuffHrid: hrid };
+            render();
+        };
+        instance.closeGuildBuffModal = () => {
+            shop.closes += 1;
+            instance.state = { ...instance.state, selectedGuildBuffHrid: null };
+            render();
+        };
+        instance.buyGuildBuffClicked = () => {
+            shop.upgrades += 1;
+            if (shop.onUpgrade) shop.onUpgrade();
+            else {
+                const hrid = instance.state.selectedGuildBuffHrid;
+                const level = instance.props.characterGuildBuffDict[hrid]?.level || 0;
+                instance.props = {
+                    characterGuildBuffDict: { ...instance.props.characterGuildBuffDict, [hrid]: { level: level + 1 } },
+                };
+            }
+            render();
+        };
+        instance.refundBuffClicked = () => {
+            shop.refunds += 1;
+        };
+        const render = () => {
+            document.querySelector('[class*="GuildPanel_guildModalContent"]')?.remove();
+            document.querySelector('[class*="GuildPanel_shopTab"]')?.remove();
+            const children = [];
+            const selected = instance.state.selectedGuildBuffHrid;
+            if (selected) {
+                const level = instance.props.characterGuildBuffDict[selected]?.level || 0;
+                const modal = document.createElement('div');
+                modal.className = 'GuildPanel_guildModalContent__x';
+                modal.innerHTML =
+                    `<div class="GuildPanel_level__x">Level ${level} → Level ${level + 1}</div>` +
+                    '<button class="Button_button__x Button_success__x">Upgrade</button>' +
+                    '<button class="Button_button__x Button_warning__x">Refund</button>';
+                document.body.appendChild(modal);
+                const [upgrade, refund] = modal.querySelectorAll('button');
+                upgrade.disabled = shop.disabled;
+                shop.modal = modal;
+                children.push(
+                    link(fiber(modal), [
+                        link(fiber(null, { onClick: instance.buyGuildBuffClicked }), [
+                            fiber(upgrade, { onClick: () => instance.buyGuildBuffClicked() }),
+                        ]),
+                        link(fiber(null, { onClick: instance.refundBuffClicked }), [
+                            fiber(refund, { onClick: () => instance.refundBuffClicked() }),
+                        ]),
+                    ])
+                );
+            }
+            const tab = document.createElement('div');
+            tab.className = 'GuildPanel_shopTab__x';
+            const tileFibers = [];
+            for (const hrid of [FORCE_C, TEMPO_S]) {
+                const tile = document.createElement('div');
+                tile.className = 'GuildPanel_guildTile__x';
+                tab.appendChild(tile);
+                const onClick = () => {
+                    shop.tileClicks.push(hrid);
+                    instance.guildBuffTileClicked(hrid);
+                };
+                tileFibers.push({ ...fiber(tile, { onClick }), key: hrid });
+            }
+            document.body.appendChild(tab);
+            children.push(link(fiber(tab), tileFibers));
+            document.getElementById('root')._reactRootContainer = {
+                current: link(fiber(null), [link(fiber(instance), children)]),
+            };
+        };
+        render();
+        return shop;
+    }
+
+    beforeEach(() => {
+        game.inventory = [stack(TOKEN, 1000), stack(BLUE, 500)];
+        game.charId = 'char1';
+        game.listeners = {};
+        game.clientData = { itemDetailMap: ITEMS };
+        walker = new ShrineWalker();
+        walker.confirmTimeoutMs = 300;
+    });
+    afterEach(() => walker.reset());
+
+    /** A host kept in the body across the fake window's re-renders */
+    function hostAfter() {
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        return el;
+    }
+
+    test('one press opens the shrine, each later press buys one level, until the target', async () => {
+        const shop = openBuffShop({ [FORCE_C]: 14 });
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(statusOf(el)).toBe(
+            'Next: open the Force Combat shrine, then upgrade Force Combat to level 15 (target 16)'
+        );
+
+        expect(await walker.pressNext('popout')).toBe('opened');
+        expect(shop.tileClicks).toEqual([FORCE_C]);
+        expect(shop.upgrades).toBe(0);
+        expect(statusOf(el)).toBe('Opened the Force Combat shrine: press Next step to upgrade it to level 15.');
+
+        expect(await walker.pressNext('popout')).toBe('sent');
+        expect(shop.upgrades).toBe(1);
+        // A second press while the level is unconfirmed does nothing
+        expect(await walker.pressNext('popout')).toBe('busy');
+        await vi.waitFor(() => expect(walker.pendingLevel).toBeNull());
+        expect(el.querySelector('.mwi-shrine-walk-done').textContent).toBe('✓ Upgraded Force Combat to level 15');
+        expect(walker.levelOf(FORCE_C, 14)).toBe(15);
+
+        // The stored map still says 14 (it lags): the walker's confirmed level carries the plan on to 16
+        walker.mount('popout', el, forcePlan());
+        expect(el.querySelector('[data-state="next"]').textContent).toContain('upgrade Force Combat to level 16');
+        expect(await walker.pressNext('popout')).toBe('sent');
+        await vi.waitFor(() => expect(walker.pendingLevel).toBeNull());
+        expect(shop.upgrades).toBe(2);
+        walker.mount('popout', el, forcePlan());
+        expect(el.querySelector(`[data-step-id="level:${FORCE_C}"]`)).toBeNull();
+        expect(shop.refunds).toBe(0);
+    });
+
+    test('costs not held: blocked with what is short, nothing pressed', async () => {
+        openBuffShop({ [FORCE_C]: 14 }, FORCE_C);
+        game.inventory = [stack(TOKEN, 1000), stack(BLUE, 20)];
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(statusOf(el)).toContain('still short: 30 Blue');
+        expect(await walker.pressNext('popout')).toBe('blocked');
+    });
+
+    test("past the guild's built shrine level: blocked", async () => {
+        openBuffShop({ [FORCE_C]: 14 }, FORCE_C);
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan({ builtLevel: 14 }));
+        expect(statusOf(el)).toContain("the guild's shrine is built to level 14");
+    });
+
+    test("another shrine's window open: one press closes it", async () => {
+        const shop = openBuffShop({ [FORCE_C]: 14, [TEMPO_S]: 2 }, TEMPO_S);
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(statusOf(el)).toContain('Next: close the other shrine window, then upgrade Force Combat');
+        expect(await walker.pressNext('popout')).toBe('closed');
+        expect(shop.closes).toBe(1);
+        expect(shop.upgrades).toBe(0);
+        expect(await walker.pressNext('popout')).toBe('opened');
+        expect(shop.tileClicks).toEqual([FORCE_C]);
+    });
+
+    test('the window already shows the planned level: no press, the plan moves on', async () => {
+        const shop = openBuffShop({ [FORCE_C]: 15 }, FORCE_C);
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(shop.upgrades).toBe(0);
+        expect(statusOf(el)).toBe('Force Combat is already at level 15; the plan is redrawn.');
+        expect(walker.levelOf(FORCE_C, 14)).toBe(15);
+    });
+
+    test('the window at a lower level than planned (a refund): refused, never bought blind', async () => {
+        const shop = openBuffShop({ [FORCE_C]: 12 }, FORCE_C);
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(shop.upgrades).toBe(0);
+        expect(statusOf(el)).toContain('the window shows level 12, not 14');
+    });
+
+    test("the game's Upgrade disabled: refused", async () => {
+        const shop = openBuffShop({ [FORCE_C]: 14 });
+        shop.disabled = true;
+        shop.instance.guildBuffTileClicked(FORCE_C);
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(await walker.pressNext('popout')).toBe('blocked');
+        expect(shop.upgrades).toBe(0);
+        expect(statusOf(el)).toContain("the game's Upgrade is disabled");
+    });
+
+    test('no level change seen: says to check before pressing again', async () => {
+        const shop = openBuffShop({ [FORCE_C]: 14 }, FORCE_C);
+        shop.onUpgrade = () => {};
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(await walker.pressNext('popout')).toBe('sent');
+        await vi.waitFor(() => expect(walker.pendingLevel).toBeNull(), { timeout: 2000 });
+        expect(statusOf(el)).toContain('No level change seen for Force Combat');
+        expect(el.querySelectorAll('.mwi-shrine-walk-done')).toHaveLength(0);
+    });
+
+    test('no shop on screen: says where to go', () => {
+        document.body.innerHTML = '';
+        const el = hostAfter();
+        walker.mount('popout', el, forcePlan());
+        expect(statusOf(el)).toContain('open Guild → Shop for the Force Combat shrine');
+    });
+
+    test('a confirmed level is dropped once the stored map catches up, and kept while it lags', () => {
+        walker._confirmLevel(FORCE_C, 15);
+        walker.forgetConfirmedLevels(() => 14);
+        expect(walker.levelOf(FORCE_C, 14)).toBe(15);
+        walker.forgetConfirmedLevels(() => 15);
+        expect(walker.confirmedLevels.size).toBe(0);
+    });
+});

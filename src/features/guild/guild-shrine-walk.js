@@ -393,6 +393,20 @@ export const SHOP_TAB_SELECTOR = '[class*="GuildPanel_shopTab"]';
  * @returns {Map<string, Element>}
  */
 export function findCreditTiles() {
+    return findShopTiles((key) => key.includes('guild_credit'));
+}
+
+/**
+ * The Guild Shop's shrine buff tiles on screen, by guild buff hrid (`renderGuildTile` keyed by the buff's hrid, its
+ * onClick `guildBuffTileClicked.bind(null, hrid)`).
+ * @returns {Map<string, Element>}
+ */
+export function findBuffTiles() {
+    return findShopTiles((key) => key.startsWith('/guild_buffs/'));
+}
+
+/** The shop tab's tiles whose React key passes `match` */
+function findShopTiles(match) {
     const tiles = new Map();
     if (typeof document === 'undefined') return tiles;
     const shop = document.querySelector(SHOP_TAB_SELECTOR);
@@ -408,7 +422,7 @@ export function findCreditTiles() {
         if (
             node?.nodeType === 1 &&
             typeof current.key === 'string' &&
-            current.key.includes('guild_credit') &&
+            match(current.key) &&
             typeof current.memoizedProps?.onClick === 'function' &&
             String(node.className || '').includes('GuildPanel_guildTile') &&
             node.isConnected
@@ -440,6 +454,64 @@ export function contextBlock(step, context, itemDetailMap) {
         };
     }
     return null;
+}
+
+/** The shrine buff window (the one a shrine tile opens; the buildings tab's windows share the class) */
+export const BUFF_MODAL_SELECTOR = '[class*="GuildPanel_guildModalContent"]';
+
+/**
+ * The open shrine buff window's game controls, by handler identity: the guild panel component (it holds
+ * `buyGuildBuffClicked`, which sends `buy_guild_buff` for the selected buff at the level its props say) and the
+ * Upgrade button whose onClick is that handler. Refund is another handler and is never matched.
+ * @returns {{modal: Element|null, instance: Object|null, button: Element|null, buffHrid: string|null}}
+ */
+export function findBuffControls() {
+    const found = { modal: null, instance: null, button: null, buffHrid: null };
+    if (typeof document === 'undefined') return found;
+    for (const modal of document.querySelectorAll(BUFF_MODAL_SELECTOR)) {
+        const own = fiberFor(modal);
+        let fiber = own;
+        let instance = null;
+        for (let hops = 0; fiber && hops < 60; hops++, fiber = fiber.return) {
+            const node = fiber.stateNode;
+            if (node && typeof node.buyGuildBuffClicked === 'function') {
+                instance = node;
+                break;
+            }
+        }
+        if (!instance?.state?.selectedGuildBuffHrid) continue;
+        found.modal = modal;
+        found.instance = instance;
+        found.buffHrid = instance.state.selectedGuildBuffHrid;
+        const stack = [own.child];
+        let guard = 0;
+        while (stack.length && guard++ < 20000) {
+            const current = stack.pop();
+            if (!current) continue;
+            if (current.memoizedProps?.onClick === instance.buyGuildBuffClicked) {
+                const host = hostElement(current);
+                found.button = host?.tagName === 'BUTTON' ? host : host?.querySelector?.('button') || host;
+                break;
+            }
+            if (current.child) stack.push(current.child);
+            if (current.sibling) stack.push(current.sibling);
+        }
+        return found;
+    }
+    return found;
+}
+
+/**
+ * The level the game shows for a buff in its open window: the panel's own props (what the window draws from),
+ * else the first number of the window's "Level 14 → Level 15" line.
+ * @returns {number|null}
+ */
+function shownBuffLevel(controls, buffHrid) {
+    const fromProps = controls.instance?.props?.characterGuildBuffDict;
+    if (fromProps && typeof fromProps === 'object') return Number(fromProps[buffHrid]?.level) || 0;
+    const text = controls.modal?.querySelector('[class*="GuildPanel_level"]')?.textContent || '';
+    const match = text.match(/\d+/);
+    return match ? Number(match[0]) : null;
 }
 
 /** The host DOM element under a fiber */
@@ -577,6 +649,12 @@ export class ShrineWalker {
         this.onBuyOpen = onBuyOpen;
         /** The buy form a press opened: opening → ready (the confirm) → sent */
         this.buyStep = null;
+        /** A sent shrine upgrade waiting for its level to show */
+        this.pendingLevel = null;
+        /** Levels the walker saw the game confirm this session, by buff (the stored map can lag) */
+        this.confirmedLevels = new Map();
+        /** Told when a confirmed level changes the plan (the planner redraws its targets from it) */
+        this.onLevelConfirmed = null;
         /** slot → {el, plan} — where the walker is drawn and the plan each copy last drew */
         this.mounts = new Map();
         this.generation = 0;
@@ -600,6 +678,9 @@ export class ShrineWalker {
     reset() {
         this._stopBuyWatch(this.buyStep);
         this.buyStep = null;
+        if (this.pendingLevel) clearInterval(this.pendingLevel.poll);
+        this.pendingLevel = null;
+        this.confirmedLevels = new Map();
         this.generation++;
         this._disarm();
         this.busy = false;
@@ -685,9 +766,75 @@ export class ShrineWalker {
             if (block.code === 'color' && context.closable) return { ...step, opener: 'close' };
             return { ...step, blocked: block };
         });
+        steps.push(...this._levelSteps(plan, inventory, context));
         // A step the open window can take now goes before one that needs another window
         const next = steps.find((step) => !step.blocked && !step.opener) || steps.find((step) => !step.blocked) || null;
         return { steps, next, plan };
+    }
+
+    /** A buff's level: the planner's (stored) level, or a higher one the walker saw the game confirm */
+    levelOf(buffHrid, stored = 0) {
+        return Math.max(Number(stored) || 0, this.confirmedLevels.get(buffHrid) || 0);
+    }
+
+    /**
+     * Drop the confirmed levels the stored map has caught up with. One the map is still below stays: the game's
+     * own window is read again before any upgrade, so a level held too high here refuses rather than overspends.
+     * @param {Function} storedLevel - buffHrid → the stored level
+     */
+    forgetConfirmedLevels(storedLevel) {
+        for (const [buffHrid, level] of [...this.confirmedLevels]) {
+            if ((Number(storedLevel(buffHrid)) || 0) >= level) this.confirmedLevels.delete(buffHrid);
+        }
+    }
+
+    /**
+     * One step per planned buff: its next level, pressable once its costs are held and its window can be reached.
+     * @returns {Array<Object>}
+     */
+    _levelSteps(plan, inventory, exchangeContext) {
+        const out = [];
+        if (!Array.isArray(plan.levels) || plan.levels.length === 0) return out;
+        const buffWindow = findBuffControls();
+        let tiles = null;
+        const tokenHrid = plan.tokenHrid || '/items/guild_token';
+        for (const entry of plan.levels) {
+            const current = this.levelOf(entry.buffHrid, entry.fromLevel);
+            if (current >= entry.toLevel) continue;
+            const level = current + 1;
+            const step = {
+                kind: 'level',
+                id: `level:${entry.buffHrid}`,
+                buffHrid: entry.buffHrid,
+                label: entry.label || itemName(null, entry.buffHrid),
+                level,
+                target: entry.toLevel,
+                blocked: null,
+            };
+            const cost = plan.guildBuffDetailMap?.[entry.buffHrid]?.levelCosts?.[String(level)];
+            if (Number.isFinite(entry.builtLevel) && level > entry.builtLevel) {
+                step.blocked = { code: 'cap', text: `the guild's shrine is built to level ${entry.builtLevel}` };
+            } else if (!cost) {
+                step.blocked = { code: 'cost', text: 'the game lists no cost for this level' };
+            } else {
+                const short = levelShortfall(cost, inventory, tokenHrid, plan.itemDetailMap);
+                if (short) step.blocked = { code: 'cost', text: `still short: ${short}` };
+            }
+            if (!step.blocked) {
+                if (exchangeContext.open) {
+                    if (exchangeContext.closable) step.opener = 'close';
+                    else step.blocked = { code: 'window', text: 'close the exchange window first' };
+                } else if (buffWindow.modal && buffWindow.buffHrid !== step.buffHrid) {
+                    step.opener = 'closeBuff';
+                } else if (!buffWindow.modal) {
+                    tiles ??= findBuffTiles();
+                    if (tiles.has(step.buffHrid)) step.opener = 'openBuff';
+                    else step.blocked = { code: 'closed', text: `open Guild → Shop for the ${step.label} shrine` };
+                }
+            }
+            out.push(step);
+        }
+        return out;
     }
 
     _noteBuys(steps) {
@@ -749,7 +896,7 @@ export class ShrineWalker {
         button.className = 'mwi-shrine-walk-next';
         button.textContent = 'Next step';
         const buy = this.buyStep;
-        let enabled = !!next && !this.busy && !this.pending;
+        let enabled = !!next && !this.busy && !this.pending && !this.pendingLevel;
         if (buy) {
             const verb = (buy.kind || buy.mode) === 'order' ? 'Post buy order' : 'Buy';
             if (buy.phase === 'opening') button.textContent = `Opening ${buy.name}…`;
@@ -798,13 +945,19 @@ export class ShrineWalker {
                     tone = '#fbbf24';
                 } else tone = '#e0e0e0';
             }
-        } else if (this.busy) statusText = 'Working… (selecting and filling in the exchange)';
-        else if (this.pending) {
+        } else if (this.busy) statusText = 'Working…';
+        else if (this.pendingLevel) {
+            statusText = `Upgrade sent: waiting for ${this.pendingLevel.label} to show level ${this.pendingLevel.level}…`;
+        } else if (this.pending) {
             statusText = `Exchange sent: waiting for ${this.pending.label} to reach your inventory…`;
         } else if (this.message) {
             statusText = this.message.text;
             tone = this.message.tone === 'warn' ? '#fbbf24' : '#9ca3af';
-        } else if (steps.length === 0 && plan.levelTokensShort > 0) {
+        } else if (
+            !next &&
+            plan.levelTokensShort > 0 &&
+            steps.every((step) => step.kind === 'level' && step.blocked?.code === 'cost')
+        ) {
             statusText =
                 `Nothing to buy or convert, but the levels need ${plan.levelTokensShort.toLocaleString()} more ` +
                 'guild tokens, which only trials give.';
@@ -892,7 +1045,7 @@ export class ShrineWalker {
      * @returns {Promise<string>} What happened, for tests: 'buy', 'sent', 'blocked', 'aborted', 'failed', 'busy'
      */
     async pressNext(slot) {
-        if (this.busy || this.pending) return 'busy';
+        if (this.busy || this.pending || this.pendingLevel) return 'busy';
         if (!this.isAllowed()) return 'aborted';
         // A buy form opened for another character (or before the feature was turned off) is never confirmed, and
         // this press does nothing else either
@@ -926,6 +1079,7 @@ export class ShrineWalker {
             return 'buy';
         }
 
+        if (next.kind === 'level') return next.opener ? this._pressLevelOpen(next) : this._pressUpgrade(next);
         if (next.opener) return this._pressOpen(next);
         return this._pressExchange(next);
     }
@@ -1080,6 +1234,167 @@ export class ShrineWalker {
             this.busy = false;
             this.rerender();
         }
+    }
+
+    /**
+     * The press before a shrine upgrade: close the exchange window or another buff's window, or click this buff's
+     * tile in the Guild Shop. Client state only, one action a press.
+     * @returns {Promise<string>} 'opened', 'closed', 'aborted' or 'failed'
+     */
+    async _pressLevelOpen(step) {
+        const gen = this.generation;
+        const characterId = dataManager.getCurrentCharacterId?.() ?? null;
+        this.busy = true;
+        this.rerender();
+        const fail = (text) => {
+            this._setMessage(text, 'warn');
+            return 'failed';
+        };
+        const still = () => this._stillOurs(gen, characterId);
+        try {
+            await nextTask();
+            if (!still()) return 'aborted';
+            if (step.opener === 'close') {
+                const { instance } = findExchangeControls();
+                if (typeof instance?.closeExchangeModal !== 'function') {
+                    return fail('Close the exchange window to upgrade the shrine.');
+                }
+                instance.closeExchangeModal();
+                const closed = await waitFor(() => !still() || !document.querySelector(EXCHANGE_MODAL_SELECTOR));
+                if (!still()) return 'aborted';
+                if (!closed) return fail('The exchange window did not close; close it yourself.');
+                this._setMessage(`Closed the exchange window: press Next step to open the ${step.label} shrine.`);
+                return 'closed';
+            }
+            if (step.opener === 'closeBuff') {
+                const { instance } = findBuffControls();
+                if (typeof instance?.closeGuildBuffModal !== 'function') {
+                    return fail(`Close the open shrine window to open the ${step.label} one.`);
+                }
+                instance.closeGuildBuffModal();
+                const closed = await waitFor(() => !still() || !findBuffControls().modal);
+                if (!still()) return 'aborted';
+                if (!closed) return fail('The shrine window did not close; close it yourself.');
+                this._setMessage(`Closed the other shrine window: press Next step to open the ${step.label} one.`);
+                return 'closed';
+            }
+            const tile = findBuffTiles().get(step.buffHrid);
+            if (!tile) return fail(`Open Guild → Shop: the ${step.label} shrine tile is not on screen.`);
+            if (clickThroughReact(tile, { reactFirst: true }) === 'none') {
+                return fail(`Could not click the ${step.label} shrine tile; click it yourself.`);
+            }
+            const opened = await waitFor(() => !still() || findBuffControls().buffHrid === step.buffHrid);
+            if (!still()) return 'aborted';
+            if (!opened) return fail(`The ${step.label} shrine window did not open; click its tile yourself.`);
+            this._setMessage(`Opened the ${step.label} shrine: press Next step to upgrade it to level ${step.level}.`);
+            return 'opened';
+        } finally {
+            this.busy = false;
+            this.rerender();
+        }
+    }
+
+    /**
+     * Press the game's Upgrade for one level of the buff whose window is open, after checking the window is this
+     * buff at the level before the planned one, the target is not reached, the costs are held and the game's button
+     * is enabled. The window stays open on the next level; the level showing there (or the stored map) confirms it.
+     * @returns {Promise<string>} 'sent', 'blocked', 'aborted' or 'failed'
+     */
+    async _pressUpgrade(step) {
+        const gen = this.generation;
+        const characterId = dataManager.getCurrentCharacterId?.() ?? null;
+        this.busy = true;
+        this.rerender();
+        const refuse = (text) => {
+            this._setMessage(`Not upgrading ${step.label}: ${text}.`, 'warn');
+            return 'blocked';
+        };
+        try {
+            await nextTask();
+            if (!this._stillOurs(gen, characterId)) return 'aborted';
+            const controls = findBuffControls();
+            if (!controls.modal) return refuse('its shrine window closed');
+            if (controls.buffHrid !== step.buffHrid) return refuse('the open shrine window is another buff');
+            const shown = shownBuffLevel(controls, step.buffHrid);
+            if (shown === null) return refuse('the window does not say which level it is at');
+            if (shown >= step.level) {
+                // Further on than the plan knew (a level bought elsewhere, or a map that lagged): redrawn, not bought
+                this._confirmLevel(step.buffHrid, shown);
+                this._setMessage(`${step.label} is already at level ${shown}; the plan is redrawn.`);
+                return 'blocked';
+            }
+            if (shown !== step.level - 1) return refuse(`the window shows level ${shown}, not ${step.level - 1}`);
+            const plan = this._planWith();
+            const cost = plan?.guildBuffDetailMap?.[step.buffHrid]?.levelCosts?.[String(step.level)];
+            const inventory = dataManager.getInventory?.() || [];
+            const tokenHrid = plan?.tokenHrid || '/items/guild_token';
+            const short = cost ? levelShortfall(cost, inventory, tokenHrid, plan?.itemDetailMap) : 'no cost listed';
+            if (short) return refuse(`still short: ${short}`);
+            const button = controls.button;
+            if (!button) return refuse("the game's Upgrade button was not found");
+            if (isDisabled(button))
+                return refuse("the game's Upgrade is disabled (costs not held, or the shrine caps it)");
+            const how = clickThroughReact(button, { reactFirst: true });
+            if (how === 'none') {
+                this._setMessage("Could not press the game's Upgrade; press it yourself.", 'warn');
+                return 'failed';
+            }
+            this._awaitLevel(step, gen, characterId);
+            return 'sent';
+        } finally {
+            this.busy = false;
+            this.rerender();
+        }
+    }
+
+    /** The plan a step came from (any mounted copy draws the same plan) */
+    _planWith() {
+        for (const mount of this.mounts.values()) if (mount.plan) return mount.plan;
+        return null;
+    }
+
+    _awaitLevel(step, gen, characterId) {
+        const pending = { buffHrid: step.buffHrid, label: step.label, level: step.level, gen, characterId, poll: null };
+        const startedAt = Date.now();
+        pending.poll = setInterval(() => {
+            if (this.pendingLevel !== pending) {
+                clearInterval(pending.poll);
+                return;
+            }
+            const finish = (message) => {
+                clearInterval(pending.poll);
+                this.pendingLevel = null;
+                if (message) this._setMessage(message.text, message.tone);
+                this.rerender();
+            };
+            if (!this._stillOurs(gen, characterId)) {
+                finish(null);
+                return;
+            }
+            const controls = findBuffControls();
+            const shown = controls.buffHrid === step.buffHrid ? shownBuffLevel(controls, step.buffHrid) : null;
+            const stored = dataManager.getCharacterGuildBuffLevel?.(step.buffHrid) || 0;
+            const now = Math.max(shown ?? 0, stored);
+            if (now >= step.level) {
+                this._done(`Upgraded ${step.label} to level ${now}`);
+                this._confirmLevel(step.buffHrid, now);
+                finish(null);
+                return;
+            }
+            if (Date.now() - startedAt > this.confirmTimeoutMs) {
+                finish({
+                    text: `No level change seen for ${step.label}; check the shrine before pressing again.`,
+                    tone: 'warn',
+                });
+            }
+        }, BUY_STEP_POLL_MS);
+        this.pendingLevel = pending;
+    }
+
+    _confirmLevel(buffHrid, level) {
+        if (level <= (this.confirmedLevels.get(buffHrid) || 0)) return;
+        this.confirmedLevels.set(buffHrid, level);
+        this.onLevelConfirmed?.(buffHrid, level);
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -1505,14 +1820,34 @@ export class ShrineWalker {
  * @param {Object} step
  * @returns {string}
  */
+/**
+ * What one shrine level still needs beyond what is held, or '' when it is covered.
+ * @param {{guildTokenCost?: number, creditCosts?: Array<{itemHrid: string, count: number}>}} cost - levelCosts entry
+ * @returns {string}
+ */
+export function levelShortfall(cost, inventory, tokenHrid, itemDetailMap) {
+    const needs = [];
+    if (Number(cost.guildTokenCost) > 0) needs.push([tokenHrid, Number(cost.guildTokenCost)]);
+    for (const credit of cost.creditCosts || []) needs.push([credit.itemHrid, Number(credit.count) || 0]);
+    const short = [];
+    for (const [hrid, count] of needs) {
+        const missing = count - heldAtLevelZero(inventory, hrid);
+        if (missing > 0) short.push(`${missing.toLocaleString()} ${shortName(itemName(itemDetailMap, hrid))}`);
+    }
+    return short.join(', ');
+}
+
 /** What the press before an exchange does, said ahead of the exchange it leads to */
 function openerText(step) {
     if (step.opener === 'open') return `open the ${shortName(step.creditName)} exchange, then `;
     if (step.opener === 'close') return `close the open exchange window, then `;
+    if (step.opener === 'openBuff') return `open the ${step.label} shrine, then `;
+    if (step.opener === 'closeBuff') return `close the other shrine window, then `;
     return '';
 }
 
 export function describeStep(step) {
+    if (step.kind === 'level') return `upgrade ${step.label} to level ${step.level} (target ${step.target})`;
     if (step.kind === 'buy') return `buy ${step.count.toLocaleString()} ${step.itemName} on the marketplace`;
     if (step.kind === 'unpriced') return `${step.owed.toLocaleString()} ${shortName(step.creditName)} credits`;
     const batches = step.pressBatches > 0 ? step.pressBatches : step.batches;
