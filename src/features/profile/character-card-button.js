@@ -66,6 +66,18 @@ function readDisplayedProfileName(modal) {
 }
 
 /**
+ * The current character's guild shrine levels as held now. `characterData.characterGuildBuffMap` is the
+ * login snapshot; later guild messages and the stored copy update `dataManager.characterGuildBuffMap`
+ * only, which is what the Build Score tile scores (see build-score-row.js `ownProfileData`).
+ * @param {Object} characterData - The current character's data
+ * @returns {Object|undefined}
+ */
+function liveGuildBuffMap(characterData) {
+    const live = dataManager.characterGuildBuffMap;
+    return live && Object.keys(live).length > 0 ? live : characterData?.characterGuildBuffMap;
+}
+
+/**
  * Handle View Card button click - opens character sheet in new tab
  * @param {Object} profileData - Profile data from WebSocket (profile_shared event)
  * @param {Object} [options]
@@ -84,8 +96,11 @@ export async function handleViewCardClick(profileData, { open = true } = {}) {
             characterData = profileData.profile;
         }
         // Otherwise use own character data from dataManager
-        else {
-            characterData = dataManager.characterData;
+        else if (dataManager.characterData) {
+            characterData = {
+                ...dataManager.characterData,
+                characterGuildBuffMap: liveGuildBuffMap(dataManager.characterData),
+            };
         }
 
         if (!characterData) {
@@ -262,6 +277,7 @@ export async function handleViewCardFromSnapshot(snapshotName, snapshotId, { ope
         // Setting characterItems to undefined forces buildSegmentsFromCharacterData to use wearableItemMap.
         const syntheticCharacterData = {
             ...characterData,
+            characterGuildBuffMap: liveGuildBuffMap(characterData),
             wearableItemMap,
             equippedAbilities,
             characterItems: undefined,

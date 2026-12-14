@@ -870,3 +870,45 @@ describe('the sync fold of a skill XP history', () => {
         ]);
     });
 });
+
+describe('a tracker started after login reads the skills as of now', () => {
+    const MINUTE = 60_000;
+    let dataManager;
+
+    beforeEach(async () => {
+        dataManager = (await import('../../core/data-manager.js')).default;
+        vi.useFakeTimers();
+    });
+
+    afterEach(async () => {
+        // Land the coalesced save inside this test, not in the next one's store
+        await vi.advanceTimersByTimeAsync(5_000);
+        xpTracker.disable();
+        dataManager.characterData = null;
+        vi.useRealTimers();
+    });
+
+    test('a live start five minutes after login stamps the current experience with the clock, not the login', async () => {
+        const login = 10 * HOUR;
+        vi.setSystemTime(login + 5 * MINUTE);
+        // The login message, whose skills the data manager has kept current in place since: 5,000 gained
+        dataManager.characterData = init('char1', login, 5_000);
+
+        await xpTracker.initialize();
+        expect(xpTracker.xpHistory.milking.at(-1)).toEqual({ t: login + 5 * MINUTE, xp: 5_000 });
+
+        // 100 experience in the next 30 seconds is 12,000 an hour, not 100 over five and a half minutes
+        vi.setSystemTime(login + 5 * MINUTE + 30_000);
+        xpTracker._onActionCompleted(action(login + 5 * MINUTE + 30_000, 5_100));
+        expect(Math.round(xpTracker._rateFor('milking', xpTracker.xpHistory.milking))).toBe(12_000);
+    });
+
+    test('the init message itself is still stamped with its own timestamp', async () => {
+        const login = 10 * HOUR;
+        vi.setSystemTime(login + 2_000);
+
+        await xpTracker._onCharacterInit(init('char1', login, 5_000));
+
+        expect(xpTracker.xpHistory.milking.at(-1)).toEqual({ t: login, xp: 5_000 });
+    });
+});

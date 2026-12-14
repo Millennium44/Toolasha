@@ -66,12 +66,15 @@ export function activeSkillProgress() {
     const skill = skills.find((entry) => entry.skillHrid === hrid);
     if (!skill) return null;
 
+    const remaining = experienceToNextLevel(skill.experience, skill.level, table);
     return {
         name: skillName(hrid),
         hrid,
         level: skill.level,
-        progress: levelFraction(skill.experience, skill.level, table),
-        remaining: experienceToNextLevel(skill.experience, skill.level, table),
+        // At the cap there is no next level to be part of the way towards: the level is complete, where
+        // `levelFraction` answers 0 for want of a ceiling and the tile read "0.0%" beside a maxed skill
+        progress: remaining === null ? 1 : levelFraction(skill.experience, skill.level, table),
+        remaining,
     };
 }
 

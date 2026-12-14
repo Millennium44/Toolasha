@@ -153,4 +153,12 @@ describe('the skill level tile', () => {
         expect(progress.remaining).toBeNull();
         expect(draw().title).toContain('level cap');
     });
+
+    test('a skill at the cap reads 100%, not 0%', () => {
+        game.actions = [queued('/actions/tailoring/robe', 1)];
+        game.skills = [{ skillHrid: '/skills/tailoring', level: game.table.length - 1, experience: 1e12 }];
+
+        expect(activeSkillProgress().progress).toBe(1);
+        expect(draw().textContent).toContain('100.0%');
+    });
 });

@@ -7,6 +7,7 @@ const game = vi.hoisted(() => ({
     snapshots: [],
     resolveScore: null,
     extraAuras: true,
+    guildBuffs: {},
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -22,6 +23,9 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         getInitClientData: () => ({ itemDetailMap: {} }),
         getCurrentCharacterId: () => game.characterId,
+        get characterGuildBuffMap() {
+            return game.guildBuffs;
+        },
     },
 }));
 vi.mock('./character-sheet.js', () => ({
@@ -47,6 +51,7 @@ vi.mock('../combat/loadout-snapshot.js', () => ({
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
 import characterCardButton, { handleViewCardClick, handleViewCardFromSnapshot } from './character-card-button.js';
 import { buildCharacterSheetLink } from './character-sheet.js';
+import { calculateCombatScore } from './score-calculator.js';
 
 function addModal() {
     const modal = document.createElement('div');
@@ -65,6 +70,7 @@ describe('character card button', () => {
         game.resolveScore = null;
         game.characterData = { character: { id: 'char-1' } };
         game.extraAuras = true;
+        game.guildBuffs = {};
         vi.clearAllMocks();
         window.open = vi.fn();
     });
@@ -238,6 +244,48 @@ describe('character card button', () => {
         game.resolveScore({ total: 1 });
         await pending;
         expect(buildCharacterSheetLink.mock.calls[0][6]).toEqual({ includeLoadoutAuras: expected });
+    });
+
+    test('a loadout card and the worn-build card score the shrine levels held now, not the login snapshot', async () => {
+        // Logged in at level 1; a guild message since raised the shrine to 3 and only the live map has it
+        game.characterData.characterGuildBuffMap = { '/guild_buffs/attack': { level: 1 } };
+        game.guildBuffs = { '/guild_buffs/attack': { level: 3 }, '/guild_buffs/gathering': { level: 2 } };
+        game.snapshots = [
+            {
+                id: 1,
+                name: 'Main',
+                actionTypeHrid: '/action_types/combat',
+                equipment: [],
+                abilities: [],
+                food: [],
+                drinks: [],
+            },
+        ];
+
+        const fromLoadout = characterCardButton.cardLink(1);
+        await vi.waitFor(() => expect(game.resolveScore).toBeTypeOf('function'));
+        game.resolveScore({ total: 1 });
+        await fromLoadout;
+        game.resolveScore = null;
+        const worn = characterCardButton.cardLink();
+        await vi.waitFor(() => expect(game.resolveScore).toBeTypeOf('function'));
+        game.resolveScore({ total: 1 });
+        await worn;
+
+        const scored = calculateCombatScore.mock.calls.map(([data]) => data.profile.characterGuildBuffMap);
+        expect(scored).toEqual([game.guildBuffs, game.guildBuffs]);
+    });
+
+    test('with no live shrine levels the card keeps the login snapshot ones', async () => {
+        game.characterData.characterGuildBuffMap = { '/guild_buffs/attack': { level: 1 } };
+        const worn = characterCardButton.cardLink();
+        await vi.waitFor(() => expect(game.resolveScore).toBeTypeOf('function'));
+        game.resolveScore({ total: 1 });
+        await worn;
+
+        expect(calculateCombatScore.mock.calls[0][0].profile.characterGuildBuffMap).toEqual({
+            '/guild_buffs/attack': { level: 1 },
+        });
     });
 
     test('cardLink builds the worn-build link without opening a tab', async () => {

@@ -71,8 +71,10 @@ export function createCalculatorUI(container, characterSkills, expRates, levelEx
             'width: 60px; padding: 4px; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
         input.dataset.skill = skillName;
 
+        // A re-run may be for another player tab, whose level can already be past the target kept
+        // from the last one; that target would only read "Already achieved", so start from the next level
         const restored = Number(previous?.targets?.[skillName]);
-        if (Number.isFinite(restored) && restored > 0) input.value = restored;
+        if (Number.isFinite(restored) && restored > skillData[skillName].currentLevel) input.value = restored;
 
         skillInputs[skillName] = input;
 

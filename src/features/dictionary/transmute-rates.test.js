@@ -87,6 +87,77 @@ describe('injectRates', () => {
     });
 });
 
+describe('a game running in another language', () => {
+    /** A row as the game draws it: the item's icon, then its translated name */
+    const row = (slug, name) =>
+        `<div class="ItemDictionary_item__z"><svg><use href="/static/media/items_sprite.abc.svg#${slug}"></use></svg>` +
+        `<div class="Item_name__n">${name}</div></div>`;
+    const translated = (title, rows) => {
+        document.body.innerHTML = `<h1 class="ItemDictionary_title__x">${title}</h1>
+            <div class="ItemDictionary_transmutedFrom__y">${rows.join('')}</div>`;
+        return document.querySelector('[class*="ItemDictionary_transmutedFrom"]');
+    };
+    const transmutes = (name, rate, table) => ({
+        name,
+        alchemyDetail: { transmuteSuccessRate: rate, transmuteDropTable: table },
+    });
+
+    test('reads the rows by icon and the item by which rows the list holds', () => {
+        // Two sources share three targets; only milk has exactly these two sources
+        state.clientData = clientData({
+            '/items/milk': { name: 'Milk' },
+            '/items/egg': { name: 'Egg' },
+            '/items/wheat': { name: 'Wheat' },
+            '/items/cheese': transmutes('Cheese', 0.5, [
+                { itemHrid: '/items/milk', dropRate: 0.2 },
+                { itemHrid: '/items/egg', dropRate: 0.3 },
+                { itemHrid: '/items/wheat', dropRate: 0.5 },
+            ]),
+            '/items/butter': transmutes('Butter', 0.4, [
+                { itemHrid: '/items/milk', dropRate: 0.25 },
+                { itemHrid: '/items/egg', dropRate: 0.75 },
+            ]),
+            '/items/bread': transmutes('Bread', 0.3, [{ itemHrid: '/items/wheat', dropRate: 1 }]),
+            '/items/cake': transmutes('Cake', 0.3, [{ itemHrid: '/items/egg', dropRate: 1 }]),
+        });
+        transmuteRates.injectRates(translated('牛奶', [row('cheese', '奶酪'), row('butter', '黄油')]));
+
+        const rates = [...document.querySelectorAll('.mwi-transmute-rate')].map((el) => el.textContent.trim());
+        expect(rates).toEqual(['~10.0%', '~10.0%']);
+    });
+
+    test('draws nothing when more than one item has exactly the listed sources', () => {
+        state.clientData = clientData({
+            '/items/milk': { name: 'Milk' },
+            '/items/egg': { name: 'Egg' },
+            '/items/cheese': transmutes('Cheese', 0.5, [
+                { itemHrid: '/items/milk', dropRate: 0.5 },
+                { itemHrid: '/items/egg', dropRate: 0.5 },
+            ]),
+        });
+        transmuteRates.injectRates(translated('牛奶', [row('cheese', '奶酪')]));
+
+        expect(document.querySelector('.mwi-transmute-rate')).toBeNull();
+    });
+
+    test('draws nothing when a row cannot be read, rather than naming the item from part of the list', () => {
+        state.clientData = clientData({
+            '/items/milk': { name: 'Milk' },
+            '/items/cheese': transmutes('Cheese', 0.5, [{ itemHrid: '/items/milk', dropRate: 0.2 }]),
+            '/items/butter': transmutes('Butter', 0.4, [{ itemHrid: '/items/milk', dropRate: 0.25 }]),
+        });
+        // Butter's row has no icon and a translated name; milk's sources are cheese AND butter
+        transmuteRates.injectRates(
+            translated('牛奶', [
+                row('cheese', '奶酪'),
+                '<div class="ItemDictionary_item__z"><div class="Item_name__n">黄油</div></div>',
+            ])
+        );
+
+        expect(document.querySelector('.mwi-transmute-rate')).toBeNull();
+    });
+});
+
 describe('timers', () => {
     test('rows arriving in a burst do not accumulate timer registrations', () => {
         state.clientData = clientData({ '/items/milk': { name: 'Milk' }, '/items/cheese': SOURCE });

@@ -267,6 +267,65 @@ describe('Labyrinth shop tiles', () => {
     });
 });
 
+describe('telling apart lines that sell one item', () => {
+    test('a cost is matched whole, so a tile costing 50 is not read as the line costing 5', () => {
+        mocks.lines[LAB] = [
+            line('/items/essence', 5, 3000),
+            line('/items/essence', 50, 700),
+            line('/items/essence', 500, 90),
+        ];
+        const tile = (cost) =>
+            `<div class="LabyrinthPanel_item__x">${icon('essence')}<div class="LabyrinthPanel_cost__x"><span>${cost}</span></div></div>`;
+        document.body.innerHTML = `<div class="LabyrinthPanel_buyableGrid__x">${tile('50')}${tile('500')}${tile('5')}</div>`;
+        feature.isInitialized = true;
+        feature.refreshAll();
+
+        expect(badges().map((badge) => badge.textContent)).toEqual(['700/token', '90/token', '★ 3000/token']);
+    });
+
+    test('a second refresh does not read the digits of the badge the first one drew', () => {
+        // The cost-8 line's badge reads 1440, which holds the 4 of the other line's cost
+        mocks.lines[LAB] = [
+            line('/items/essence', 4, 2400),
+            line('/items/essence', 8, 1440),
+            line('/items/rare', 30, 2880),
+        ];
+        document.body.innerHTML = `<div class="LabyrinthPanel_buyableGrid__x">
+            <div class="LabyrinthPanel_item__y">${icon('essence')}<span>8</span></div>
+            <div class="LabyrinthPanel_item__y">${icon('essence')}<span>4</span></div>
+        </div>`;
+        feature.isInitialized = true;
+        feature.refreshAll();
+        expect(badges().map((badge) => badge.textContent)).toEqual(['1440/token', '2400/token']);
+
+        feature.refreshAll();
+        feature.refreshAll();
+        expect(badges().map((badge) => badge.textContent)).toEqual(['1440/token', '2400/token']);
+    });
+
+    test('numbers in neighboring elements are read apart, not run together', () => {
+        mocks.lines[LAB] = [line('/items/essence', 4, 2400), line('/items/essence', 104, 90)];
+        document.body.innerHTML = `<div class="LabyrinthPanel_buyableGrid__x">
+            <div class="LabyrinthPanel_item__y">${icon('essence')}<span>x10</span><span>4</span></div>
+        </div>`;
+        feature.isInitialized = true;
+        feature.refreshAll();
+
+        expect(badges().map((badge) => badge.textContent)).toEqual(['★ 2400/token']);
+    });
+
+    test('a tile showing none of the costs gets no badge', () => {
+        mocks.lines[LAB] = [line('/items/essence', 4, 2400), line('/items/essence', 8, 1200)];
+        document.body.innerHTML = `<div class="LabyrinthPanel_buyableGrid__x">
+            <div class="LabyrinthPanel_item__y">${icon('essence')}<span>48</span></div>
+        </div>`;
+        feature.isInitialized = true;
+        feature.refreshAll();
+
+        expect(badges()).toHaveLength(0);
+    });
+});
+
 describe('Task shop tiles', () => {
     test('badges Task shop tiles, stars the best, shows a chest as an expected value, leaves upgrade tiles bare', () => {
         mocks.items['/items/chest'] = { name: 'chest' };
