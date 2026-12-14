@@ -430,3 +430,24 @@ describe('a badge already drawn', () => {
         }
     });
 });
+
+describe('an enhanced tile whose count the inventory no longer matches', () => {
+    test('is priced at the level it shows, never at +0', async () => {
+        // A +5 piece below the cost-rule level, so the order book prices it per level
+        mocks.initData.itemDetailMap['/items/iron_sword'] = {
+            name: 'iron_sword',
+            equipmentDetail: { type: '/equipment_types/main_hand' },
+        };
+        mocks.priceBatch.set('/items/iron_sword:0', { ask: 100, bid: 90 });
+        mocks.priceBatch.set('/items/iron_sword:5', { ask: 5000, bid: 4500 });
+        // The inventory already holds 2; the tile still reads 1 (a pass before React redraws it)
+        mocks.inventory.push({ itemHrid: '/items/iron_sword', itemLocationHrid: INV, count: 2, enhancementLevel: 5 });
+        const sword = tile('/items/iron_sword', 1, 5);
+        grid.appendChild(sword);
+
+        await pricedTiles();
+
+        expect(sword.dataset.askPrice).toBe('5000');
+        expect(sword.dataset.bidPrice).toBe('4500');
+    });
+});
