@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Audit round 57: inventory, production board, idle alerts
+
+- Inventory badges, price badges and category totals follow a market price move, a +N stack is never priced at +0, and sorting works on a Chinese client.
+- The production board re-ranks when the Iron Cow valuation, game mode or a skill's saved loadout changes, and says when revenue rather than cost is understated.
+- Character Select no longer shows a taken-over tab's old queue as current, and an idle alert is not repeated when another tab opens that character.
+
 ### Audit round 54: combat sim, guild, dungeons
 
 - Combat Sim results, All Zones and Compare zones mark figures that leave out an unpriced drop, drink or key instead of treating it as free.
