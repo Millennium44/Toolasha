@@ -1272,7 +1272,27 @@ export default class CustomTabsUI {
                 if (tab.textContent.trim() === 'Inventory') return tl;
             }
         }
-        return null;
+        // A game in another language has no tab labelled "Inventory": the strip holding Toolasha's own
+        // Optimizer tab, else the first strip in the character panel (as utils/character-panel.js finds it)
+        const own = document.querySelector('.toolasha-skilling-opt-tab')?.closest('[role="tablist"]');
+        if (own && !own.closest('[class*="Inventory_items"]')) return own;
+        const panelList = document
+            .querySelector('[class*="GamePage_characterManagementPanel"]')
+            ?.querySelector('[role="tablist"]');
+        return panelList && !panelList.closest('[class*="Inventory_items"]') ? panelList : null;
+    }
+
+    /**
+     * The Inventory tab in a character-panel strip: the one labelled "Inventory", else (a game in another
+     * language) the first tab that is not one Toolasha added, since the game always lists Inventory first.
+     * @param {Element[]} tabs - The strip's tabs
+     * @returns {Element|undefined}
+     */
+    _pickInventoryTab(tabs) {
+        return (
+            tabs.find((t) => t.textContent.trim() === 'Inventory') ??
+            tabs.find((t) => ![...t.classList].some((c) => c.startsWith('toolasha-')))
+        );
     }
 
     _tryInjectTabButton() {
@@ -1310,9 +1330,7 @@ export default class CustomTabsUI {
                 this._activatePanel();
             });
 
-            const inventoryTab = [...tabList.querySelectorAll('[role="tab"]')].find(
-                (t) => t.textContent.trim() === 'Inventory'
-            );
+            const inventoryTab = this._pickInventoryTab([...tabList.querySelectorAll('[role="tab"]')]);
             if (inventoryTab) this._inventoryTabEl = inventoryTab;
             if (inventoryTab?.nextSibling) {
                 tabList.insertBefore(btn, inventoryTab.nextSibling);
@@ -1377,9 +1395,7 @@ export default class CustomTabsUI {
         if (this._inventoryTabEl?.isConnected) return this._inventoryTabEl;
         const tabList = this._findCharacterTabList();
         const live = tabList
-            ? [...tabList.querySelectorAll('[role="tab"]:not(.toolasha-inv-tab)')].find(
-                  (t) => t.textContent.trim() === 'Inventory'
-              )
+            ? this._pickInventoryTab([...tabList.querySelectorAll('[role="tab"]:not(.toolasha-inv-tab)')])
             : null;
         if (live) this._inventoryTabEl = live;
         return live || null;
@@ -1498,9 +1514,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             const liveList = this._findCharacterTabList();
             const live = liveList ? [...liveList.querySelectorAll('[role="tab"]:not(.toolasha-inv-tab)')] : [];
             const name = label ?? remembered.textContent.trim();
-            tab =
-                live.find((t) => t.textContent.trim() === name) ||
-                live.find((t) => t.textContent.trim() === 'Inventory');
+            tab = live.find((t) => t.textContent.trim() === name) || this._pickInventoryTab(live);
             if (!tab) return;
         }
         const tabList = tab.closest('[role="tablist"]');

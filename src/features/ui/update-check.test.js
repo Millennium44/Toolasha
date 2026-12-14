@@ -173,6 +173,20 @@ describe('the check', () => {
         expect(state.requests).toHaveLength(2);
     });
 
+    test('turned off in an open tab, the repeat stops asking GreasyFork', async () => {
+        // The opt-in names the host it calls; switching it off must stop the calls, not wait for a refresh
+        state.settings.updateCheckHours = 0;
+        await boot();
+        expect(state.requests).toHaveLength(1);
+
+        state.settings.updateCheck = false;
+        await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000);
+
+        expect(state.requests).toHaveLength(1);
+        // Nor does it introduce an opt-in the player has already used
+        expect(state.toasts).toHaveLength(1);
+    });
+
     test('being current is not news', async () => {
         state.response = { status: 200, text: JSON.stringify({ tag_name: 'v3.16.0' }) };
 

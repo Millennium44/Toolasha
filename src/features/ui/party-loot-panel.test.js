@@ -351,6 +351,32 @@ describe('the top bar', () => {
         expect(values()).toContain('b|2');
     });
 
+    test("after a character switch the departed character's runs are never offered", async () => {
+        game.sessions = [archived('a|1', '2026-08-02T22:00:00Z'), archived('a|2', '2026-08-02T20:00:00Z')];
+        partyLootPanel.show();
+        await settle();
+        choose('combined');
+        expect(values()).toContain('a|1');
+
+        // The arriving character's archive: storage not ready yet, so the read fails and hands back what it
+        // held, which is the departed character's list. The revision moves with the character.
+        game.readFails = true;
+        game.revision += 1;
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        dataManager.emit('character_switched', {});
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        partyLootPanel.show();
+
+        // The very first draw shows the live run, not an empty view of a run that is not on offer
+        expect(text()).toContain('Briggsy99');
+        expect(text()).not.toContain('No run measured yet');
+        await settle();
+
+        expect(values()).not.toContain('a|1');
+        expect(values()).not.toContain('combined');
+        expect(text()).not.toContain('Export CSV');
+    });
+
     test('a confirmed empty archive is not read again until it changes', async () => {
         partyLootPanel.show();
         await settle();

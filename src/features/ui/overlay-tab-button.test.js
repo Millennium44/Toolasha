@@ -166,6 +166,37 @@ describe('finding its place', () => {
         expect(theButton()).toBeNull();
     });
 
+    test('a game in Chinese still gets the button, in the character panel strip', () => {
+        // No tab reads "Inventory" there: the strip is found by where it sits, not by its labels
+        const panel = document.createElement('div');
+        panel.className = 'GamePage_characterManagementPanel__abc';
+        document.body.appendChild(panel);
+        const list = buildTabs(['库存', '装备', '能力']);
+        panel.appendChild(list);
+        const nested = buildTabs(['全部', '资源']);
+        panel.appendChild(nested);
+        buildTabs(['常规', '市场挂单']);
+
+        overlayTabButton.initialize();
+
+        expect(theButton()?.parentElement).toBe(list);
+    });
+
+    test("a game in Chinese with Toolasha's Optimizer tab joins that tab's strip", () => {
+        buildTabs(['常规', '市场挂单']);
+        const list = buildTabs(['库存', '装备']);
+        const optimizer = document.createElement('button');
+        optimizer.setAttribute('role', 'tab');
+        optimizer.className = 'toolasha-skilling-opt-tab';
+        optimizer.textContent = 'Optimizer';
+        list.appendChild(optimizer);
+
+        overlayTabButton.initialize();
+
+        expect(theButton()?.parentElement).toBe(list);
+        expect(theButton().nextElementSibling).toBe(optimizer);
+    });
+
     test('it sits in front of Optimizer', () => {
         const list = buildTabs(['Inventory', 'Loadouts', 'Optimizer']);
         overlayTabButton.initialize();

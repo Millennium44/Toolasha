@@ -680,6 +680,27 @@ describe('party members whose cached profile cannot be trusted', () => {
         expect(result.yourSlotIndex).toBeNull();
     });
 
+    test('a single-player export from a roster that leaves you out is still yours', async () => {
+        const now = Date.now();
+        dataManagerMock.characterData = {
+            ...partyCharacter(),
+            characterSkills: [{ skillHrid: '/skills/attack', level: 42 }],
+            partyInfo: {
+                party: { actionHrid: '/actions/combat/fly', difficultyTier: 0 },
+                partySlotMap: { 1: { characterID: 'char-fresh' }, 2: { characterID: 'char-shy' } },
+            },
+        };
+        globalThis.GM_getValue = vi.fn((key) =>
+            key === 'toolasha_profile_list' ? JSON.stringify(profiles(now)) : null
+        );
+
+        const result = await constructExportObject(null, true);
+
+        expect(result.exportObj.name).toBe('Me');
+        expect(result.exportObj.player.attackLevel).toBe(42);
+        expect(result.exportObj.player.equipment).toEqual([]);
+    });
+
     test('an old but geared profile warns without changing what is exported', async () => {
         const now = Date.now();
         const list = profiles(now);
@@ -710,6 +731,42 @@ describe('party members whose cached profile cannot be trusted', () => {
         });
 
         expect(await constructExportObject()).toBeNull();
+    });
+
+    test('a character switch that has cleared the data but not yet loaded the next exports nothing', async () => {
+        dataManagerMock.characterData = partyCharacter();
+        globalThis.GM_getValue = vi.fn((key) => {
+            if (key !== 'toolasha_profile_list') return null;
+            // The switch empties the character data until the next character's arrives
+            dataManagerMock.characterData = null;
+            return JSON.stringify(profiles(Date.now()));
+        });
+
+        expect(await constructExportObject()).toBeNull();
+    });
+
+    test('a reconnect inside the profile read still takes the solo zone from the live queue', async () => {
+        const loginCopy = {
+            character: { id: 'char-mine', name: 'Me' },
+            characterSkills: [],
+            characterActions: [{ actionHrid: '/actions/combat/fly', difficultyTier: 0, isDone: false }],
+        };
+        dataManagerMock.characterData = loginCopy;
+        dataManagerMock.getCurrentCharacterId.mockReturnValue('char-mine');
+        dataManagerMock.getCurrentActions.mockReturnValue([
+            { actionHrid: '/actions/combat/smelly_planet', difficultyTier: 2, isDone: false },
+        ]);
+        globalThis.GM_getValue = vi.fn((key) => {
+            if (key !== 'toolasha_profile_list') return null;
+            // The same character's data arrives again (a reconnect) while the profiles are read
+            dataManagerMock.characterData = { ...loginCopy };
+            return JSON.stringify([]);
+        });
+
+        const result = await constructExportObject();
+
+        expect(result.zone).toBe('/actions/combat/smelly_planet');
+        expect(result.difficultyTier).toBe(2);
     });
 
     describe('roster source', () => {
@@ -995,5 +1052,81 @@ describe('slottedTalismans in the export', async () => {
         ]);
         expect(constructPartyPlayer(profile([]), null, null).player.slottedTalismans).toEqual([]);
         expect('slottedTalismans' in constructPartyPlayer(profile(undefined), null, null).player).toBe(false);
+    });
+});
+
+describe('party abilities export in slot order', () => {
+    // A shared profile's rows carry slotNumber; the sim casts in array order, so the rows must be
+    // put in slot order as the self path and the in-house sim adapter do.
+    const profile = (rows) => ({
+        characterID: 'char-a',
+        characterName: 'A',
+        profile: { characterSkills: [], wearableItemMap: {}, equippedAbilities: rows },
+    });
+    const rows = [
+        { abilityHrid: '/abilities/fireball', level: 30, slotNumber: 4 },
+        { abilityHrid: '/abilities/heal', level: 20, slotNumber: 5 },
+        { abilityHrid: '/abilities/invincible', level: 10, slotNumber: 1 },
+        { abilityHrid: '/abilities/ice_spear', level: 25, slotNumber: 3 },
+        { abilityHrid: '/abilities/poke', level: 5, slotNumber: 2 },
+    ];
+
+    test('with the detail map, special first and normals by slot', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        const clientObj = { abilityDetailMap: { '/abilities/invincible': { isSpecialAbility: true } } };
+        expect(constructPartyPlayer(profile(rows), clientObj, null).abilities).toEqual([
+            { abilityHrid: '/abilities/invincible', level: 10 },
+            { abilityHrid: '/abilities/poke', level: 5 },
+            { abilityHrid: '/abilities/ice_spear', level: 25 },
+            { abilityHrid: '/abilities/fireball', level: 30 },
+            { abilityHrid: '/abilities/heal', level: 20 },
+        ]);
+    });
+
+    test('cross-domain, the slot-1 ability is the one taken as special', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        expect(constructPartyPlayer(profile(rows), null, null).abilities.map((a) => a.abilityHrid)).toEqual([
+            '/abilities/invincible',
+            '/abilities/poke',
+            '/abilities/ice_spear',
+            '/abilities/fireball',
+            '/abilities/heal',
+        ]);
+    });
+
+    test('a special in slot 0 still leads the cross-domain fallback', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        const zeroBased = [
+            { abilityHrid: '/abilities/fireball', level: 30, slotNumber: 3 },
+            { abilityHrid: '/abilities/poke', level: 5, slotNumber: 1 },
+            { abilityHrid: '/abilities/invincible', level: 10, slotNumber: 0 },
+            { abilityHrid: '/abilities/heal', level: 20, slotNumber: 4 },
+            { abilityHrid: '/abilities/ice_spear', level: 25, slotNumber: 2 },
+        ];
+        expect(constructPartyPlayer(profile(zeroBased), null, null).abilities.map((a) => a.abilityHrid)).toEqual([
+            '/abilities/invincible',
+            '/abilities/poke',
+            '/abilities/ice_spear',
+            '/abilities/fireball',
+            '/abilities/heal',
+        ]);
+    });
+
+    test('rows without slot numbers keep their order, after slotted ones', async () => {
+        const { constructPartyPlayer } = await import('./combat-sim-export.js');
+        const clientObj = { abilityDetailMap: {} };
+        const mixed = [
+            { abilityHrid: '/abilities/fireball', level: 30 },
+            { abilityHrid: '/abilities/heal', level: 20, slotNumber: 3 },
+            { abilityHrid: '/abilities/poke', level: 5 },
+            { abilityHrid: '/abilities/ice_spear', level: 25, slotNumber: 2 },
+        ];
+        expect(constructPartyPlayer(profile(mixed), clientObj, null).abilities.map((a) => a.abilityHrid)).toEqual([
+            '',
+            '/abilities/ice_spear',
+            '/abilities/heal',
+            '/abilities/fireball',
+            '/abilities/poke',
+        ]);
     });
 });

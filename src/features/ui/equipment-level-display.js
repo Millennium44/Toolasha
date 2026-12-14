@@ -183,7 +183,7 @@ class EquipmentLevelDisplay {
                 continue;
             }
 
-            const href = useElement.getAttribute('href');
+            const href = useElement.getAttribute('href') || useElement.getAttribute('xlink:href');
             if (!href) {
                 continue;
             }

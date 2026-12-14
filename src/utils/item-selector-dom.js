@@ -23,7 +23,9 @@ export const TILE_SELECTOR = 'div[class*="Item_itemContainer"]';
  * @returns {string} Item hrid, or '' for a tile that is not an item
  */
 export function tileItemHrid(tile) {
-    const href = tile?.querySelector('use')?.getAttribute('href') || '';
+    const use = tile?.querySelector('use');
+    // Item icons often carry the sprite id on `xlink:href` alone
+    const href = use?.getAttribute('href') || use?.getAttribute('xlink:href') || '';
     const name = href.split('#')[1];
     return name ? `/items/${name}` : '';
 }

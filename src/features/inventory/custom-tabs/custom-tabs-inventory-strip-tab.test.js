@@ -1330,3 +1330,27 @@ describe('pre-patch layout (no native strip)', () => {
         expect(inventoryTab.getAttribute('aria-selected')).toBe('true');
     });
 });
+
+describe('character panel in a game that is not in English', () => {
+    test('the Toolasha tab is injected and the Inventory tab found by position, whatever the labels say', async () => {
+        const { characterTabList } = buildCharacterPanel();
+        // The game in Chinese: no tab is labelled "Inventory"
+        const [inventory, equipment] = characterTabList.querySelectorAll('[role="tab"]');
+        inventory.textContent = '库存';
+        equipment.textContent = '装备';
+        document.querySelector('[class*="CharacterManagement_tabsComponentContainer"]').className =
+            'GamePage_characterManagementPanel__x';
+        ui = await startUI();
+
+        const button = characterTabList.querySelector('.toolasha-inv-tab');
+        expect(button).not.toBeNull();
+        // Placed right after the first (Inventory) tab, and remembered as it
+        expect(button.previousSibling).toBe(inventory);
+        expect(ui._inventoryTabEl).toBe(inventory);
+
+        // React replaces the Inventory tab: the live copy is found again by position, not skipping ours
+        const fresh = inventory.cloneNode(true);
+        inventory.replaceWith(fresh);
+        expect(ui._refreshInventoryTabEl()).toBe(fresh);
+    });
+});

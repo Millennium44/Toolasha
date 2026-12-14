@@ -714,7 +714,11 @@ export function constructPartyPlayer(profile, clientObj, battleObj) {
     // When abilityDetailMap is available (game page), use isSpecialAbility for precise detection.
     // On Shykai (cross-domain, no clientObj), fall back to the convention that equippedAbilities[0]
     // is the special/aura ability when 4 or more abilities are present.
-    const equippedAbilities = profile.profile?.equippedAbilities || [];
+    // The sim casts in slot order, so rows are put in `slotNumber` order as the in-house sim adapter and the View
+    // Loadout path do. Every row here is equipped, so any number is a slot (0 included); the sort is stable and a
+    // row with no slot number keeps its place after the slotted ones.
+    const slotOf = (row) => (Number.isFinite(row?.slotNumber) ? row.slotNumber : Number.MAX_SAFE_INTEGER);
+    const equippedAbilities = [...(profile.profile?.equippedAbilities || [])].sort((a, b) => slotOf(a) - slotOf(b));
     const hasProfileDetailMap = !!clientObj?.abilityDetailMap;
     let profileNormalIndex = 1;
 
@@ -810,11 +814,15 @@ function noteProfileWarning(name, profile, warnings) {
  * profiles, and a switch landing inside that await would hand the sim the departing character's
  * party. On an external simulator page there is no live character, so nothing can move.
  * @param {string|number|null|undefined} characterId - Id read before the await
+ * @param {boolean} startedLive - Whether this page had a live character when the export began
  * @returns {boolean}
  */
-function stillSameCharacter(characterId) {
+function stillSameCharacter(characterId, startedLive) {
     const live = dataManager.characterData;
-    return !live || sameCharacterId(live.character?.id, characterId);
+    // A switch empties the character data until the next character's arrives; an export that began on the
+    // game page must not read that gap as the no-character state of a simulator page
+    if (!live) return !startedLive;
+    return sameCharacterId(live.character?.id, characterId);
 }
 
 /**
@@ -831,11 +839,12 @@ export async function constructExportObject(externalProfileId = null, singlePlay
         return null;
     }
     const ownerId = characterObj.character?.id;
+    const startedLive = !!dataManager.characterData;
 
     const clientObj = getClientData();
     const battleObj = getBattleData();
     const profileList = await getProfileList();
-    if (!stillSameCharacter(ownerId)) return null;
+    if (!stillSameCharacter(ownerId, startedLive)) return null;
     const profileWarnings = [];
 
     // Blank player template (as string, like MCS)
@@ -927,7 +936,7 @@ export async function constructExportObject(externalProfileId = null, singlePlay
         // character object is the login snapshot, which queue messages never
         // update. The snapshot is still the answer on the sim page (no live
         // queue there) and whenever the live queue has no combat action.
-        const liveActions = characterObj === dataManager.characterData ? dataManager.getCurrentActions?.() : null;
+        const liveActions = isLiveCharacter(characterObj) ? dataManager.getCurrentActions?.() : null;
         const action =
             runningCombatAction(liveActions, { includeFinished: true }) ||
             runningCombatAction(characterObj.characterActions, { includeFinished: true });
@@ -991,14 +1000,14 @@ export async function constructExportObject(externalProfileId = null, singlePlay
 
     // If single-player format requested, return just the player object
     if (singlePlayerFormat && exportObj[yourSlotIndex]) {
-        // Always use yourSlotIndex — defaults to 1 for solo, set to actual slot in any party size
-        const slotToExport = yourSlotIndex;
-
-        // Parse the player JSON string back to an object
-        const playerObj = JSON.parse(exportObj[slotToExport]);
+        // Your own slot when the roster seated you. When it did not, slot 1 is a teammate (or blank), so you are
+        // built directly, the rule the group format keeps by reporting no slot as yours.
+        const playerObj = selfSeated
+            ? JSON.parse(exportObj[yourSlotIndex])
+            : constructSelfPlayer(characterObj, clientObj);
 
         // Add required fields for solo format
-        playerObj.name = playerIDs[slotToExport - 1];
+        playerObj.name = selfSeated ? playerIDs[yourSlotIndex - 1] : characterObj.character?.name || 'Player 1';
         playerObj.zone = zone;
 
         return {

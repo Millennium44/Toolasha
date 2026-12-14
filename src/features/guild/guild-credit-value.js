@@ -3319,7 +3319,8 @@ class GuildCreditValue {
         const counts = Array.from(requirements.querySelectorAll('[class*="GuildPanel_inputCount"]'));
         const costs = containers
             .map((container, i) => {
-                const sprite = container.querySelector('use')?.getAttribute('href')?.split('#')[1] || '?';
+                const use = container.querySelector('use');
+                const sprite = (use?.getAttribute('href') || use?.getAttribute('xlink:href'))?.split('#')[1] || '?';
                 return `${sprite}:${(counts[i]?.textContent || '').trim()}`;
             })
             .join('|');
@@ -3459,7 +3460,7 @@ class GuildCreditValue {
 
         itemContainers.forEach((container, i) => {
             const use = container.querySelector('use');
-            const spriteId = use?.getAttribute('href')?.split('#')[1];
+            const spriteId = (use?.getAttribute('href') || use?.getAttribute('xlink:href'))?.split('#')[1];
             if (!spriteId) return;
 
             const itemHrid = `/items/${spriteId}`;
