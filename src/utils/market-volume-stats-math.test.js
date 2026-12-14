@@ -75,6 +75,21 @@ describe('weightedMedianPrice', () => {
     });
 });
 
+describe('splitBuySellVolume - rows with no price', () => {
+    test('a volume-only row (p -1) after a quoted hour is split evenly, not sold wholesale', () => {
+        const rows = [
+            { a: 100, b: 90, p: 95, v: null, time: 10 * 3600 + 10 },
+            { a: -1, b: -1, p: -1, v: 50, time: 11 * 3600 + 10 },
+        ];
+        expect(splitBuySellVolume(rows)).toEqual({ buyVolume: 25, sellVolume: 25 });
+    });
+
+    test('a row priced 0 with a quoted bid is not counted as sold', () => {
+        const rows = [{ a: 100, b: 90, p: 0, v: 7, time: 10 * 3600 }];
+        expect(splitBuySellVolume(rows)).toEqual({ buyVolume: 4, sellVolume: 4 });
+    });
+});
+
 describe('splitBuySellVolume — golden test against the source formulas', () => {
     // Reproduces processMarketData's L2288-2370 hourly heuristic by hand, for
     // one hour with two rows and no previous hour (so last* falls back to cur*):
