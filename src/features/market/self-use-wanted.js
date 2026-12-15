@@ -30,7 +30,8 @@
  * `v >= 2`) reads a v3 record's marks unchanged. `stamps` holds when each item's mark last flipped,
  * for marked items and for unmarked ones (a tombstone, so an older copy cannot bring a removed mark
  * back), and `clearedAt` is the last Unmark all. The sync fold goes per item by those stamps. An
- * older build's write keeps `items` and drops the rest, which only makes those items unstamped again.
+ * older build's write keeps `items` and drops the rest (a v2 record again), and the fold takes a v2
+ * record whole, as it did before the stamps.
  * The settings panel's review list (ui
  * bundle) reaches this same instance through `Toolasha.Market.selfUseWanted`
  * (rollup externals), so its edits land in the cache the tooltip reads.
@@ -196,16 +197,20 @@ function readMarks(raw) {
 }
 
 /**
- * The sync fold for the marks of one character, per item: the side whose stamp for the item is later
- * decides whether it is marked (an unmark is a stamp too, so it holds against an older mark), and a tie
- * settles on the incoming side. An item a side has no stamp for counts at 0 there, marked or not as that
- * side's `items` says, so any stamped change beats an unstamped one and two unstamped sides settle on the
- * incoming one, as the whole-key write did before. The later Unmark all floor unmarks every stamped mark
- * at or before it; an unstamped mark (from an older build) is left to the per-item stamps.
+ * The sync fold for the marks of one character. Between two v3 records it goes per item: the side whose
+ * stamp for the item is later decides whether it is marked (an unmark is a stamp too, so it holds against
+ * an older mark), and a tie settles on the incoming side. An item a side has no stamp for counts at 0
+ * there, marked or not as that side's `items` says, so a stamped change beats an unstamped one and two
+ * unstamped sides settle on the incoming one. The later Unmark all floor unmarks every stamped mark at or
+ * before it. The folded `items` are sorted, so both argument orders give the same record and two devices
+ * never re-upload each other's ordering.
  *
- * An unstamped value (a bare array or its JSON text: marks made under the old "keep these" meaning) never
- * replaces a stamped record, in either order. A stored record from a newer build is kept, and an incoming
- * one from a newer build is taken whole, as this build cannot fold what it does not know.
+ * When either side is a v2 record the incoming one is taken whole, as before per-item stamps: v2 is what an
+ * older build writes, and its write drops every stamp, so a per-item fold would let this device's older
+ * stamped mark overrule that build's later unmark. An unstamped value (a bare array or its JSON text: marks
+ * made under the old "keep these" meaning) never replaces a stamped record, in either order. A record from
+ * a newer build is never folded: a stored one is kept, and an incoming one leaves the stored one as it is
+ * (as the choices fold does), since this build cannot fold what it does not know.
  * @param {*} local - This device's stored value
  * @param {*} incoming - The downloaded (or uploading) value
  * @returns {*} The folded record, or one of the two as given
@@ -213,8 +218,8 @@ function readMarks(raw) {
 export function mergeMarkRecords(local, incoming) {
     if (!isStampedRecord(incoming)) return isStampedRecord(local) ? local : incoming;
     if (!isStampedRecord(local)) return incoming;
-    if (isNewerMarks(local)) return local;
-    if (isNewerMarks(incoming)) return incoming;
+    if (isNewerMarks(local) || isNewerMarks(incoming)) return local;
+    if (decode(local).v !== MARKS_VERSION || decode(incoming).v !== MARKS_VERSION) return incoming;
     const mine = readMarks(local);
     const theirs = readMarks(incoming);
     const floor = Math.max(mine.clearedAt, theirs.clearedAt);
@@ -231,7 +236,7 @@ export function mergeMarkRecords(local, incoming) {
         if (at > 0) stamps[hrid] = at;
         if (marked && !(at > 0 && at <= floor)) live.push(hrid);
     }
-    return toRecord(live, stamps, floor);
+    return toRecord(live.sort(), stamps, floor);
 }
 
 registerSyncMerge({

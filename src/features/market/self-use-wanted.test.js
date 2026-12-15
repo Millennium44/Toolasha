@@ -538,9 +538,9 @@ describe('the sync fold of the marks', () => {
         expect(mergeMarkRecords(NEW, JSON.stringify(OLD))).toBe(NEW);
     });
 
-    test('two v2 records (no stamps) settle on the incoming one; two old ones too', () => {
+    test('two v2 records settle on the incoming one whole; two old ones too', () => {
         const other = rec(['/items/fierce_aura']);
-        expect(mergeMarkRecords(NEW, other)).toEqual({ v: 3, items: ['/items/fierce_aura'] });
+        expect(mergeMarkRecords(NEW, other)).toBe(other);
         expect(mergeMarkRecords(OLD, ['/items/b'])).toEqual(['/items/b']);
     });
 
@@ -609,28 +609,35 @@ describe('the sync fold goes per item (#1416)', () => {
         expect(removed.stamps['/items/frenzy']).toBe(2000);
         for (const folded of [mergeMarkRecords(older, removed), mergeMarkRecords(removed, older)]) {
             expect(folded.items).toEqual(['/items/puncture']);
-            // The tombstone travels on, so a third copy holding the old mark still loses to it
-            expect(mergeMarkRecords(folded, base).items).toEqual(['/items/puncture']);
-            expect(mergeMarkRecords(base, folded).items).toEqual(['/items/puncture']);
+            // The tombstone travels on, so a third device's older stamped mark still loses to it
+            const stale = v3(['/items/frenzy'], { '/items/frenzy': 500 });
+            expect(mergeMarkRecords(folded, stale).items).toEqual(['/items/puncture']);
+            expect(mergeMarkRecords(stale, folded).items).toEqual(['/items/puncture']);
         }
     });
 
-    test('a v2 record folds with a v3 one: stamped changes win, unstamped items follow the incoming side', () => {
-        const stamped = v3(['/items/frenzy', '/items/fierce_aura'], {
-            '/items/fierce_aura': 1000,
-            '/items/puncture': 1000,
-        });
-        // An older build's copy: it still has puncture (unmarked here later) and dropped frenzy
-        const old = rec(['/items/puncture']);
-        expect([...mergeMarkRecords(stamped, old).items].sort()).toEqual(['/items/fierce_aura']);
-        expect([...mergeMarkRecords(old, stamped).items].sort()).toEqual(['/items/fierce_aura', '/items/frenzy']);
+    test('a v2 record (what an older build writes) and a v3 one settle on the incoming one whole', () => {
+        // This build marked frenzy; an older build then pulled it, unmarked frenzy and wrote v2, dropping stamps
+        const stamped = v3(['/items/frenzy'], { '/items/frenzy': 1000 });
+        const olderBuildWrite = rec([]);
+        // Pulling the older build's write here: its later unmark holds, the stamp does not overrule it
+        expect(mergeMarkRecords(stamped, olderBuildWrite)).toBe(olderBuildWrite);
+        // And this device's copy as the incoming side wins whole, as before the stamps
+        expect(mergeMarkRecords(olderBuildWrite, stamped)).toBe(stamped);
     });
 
-    test('a stored record from a newer build is kept; an incoming one is taken whole', () => {
+    test('a fold of stamped changes gives the same record in either argument order', () => {
+        const a = v3(['/items/puncture', '/items/frenzy'], { '/items/frenzy': 1000, '/items/puncture': 1500 });
+        const b = v3(['/items/fierce_aura'], { '/items/fierce_aura': 2000 });
+        expect(mergeMarkRecords(a, b)).toEqual(mergeMarkRecords(b, a));
+        expect(mergeMarkRecords(a, b).items).toEqual(['/items/fierce_aura', '/items/frenzy', '/items/puncture']);
+    });
+
+    test('a record from a newer build is never folded: the stored one stays, either way', () => {
         const newer = { v: 4, items: ['/items/frenzy'], other: 1 };
         const mine = v3(['/items/puncture'], { '/items/puncture': 1000 });
         expect(mergeMarkRecords(newer, mine)).toBe(newer);
-        expect(mergeMarkRecords(mine, newer)).toBe(newer);
+        expect(mergeMarkRecords(mine, newer)).toBe(mine);
     });
 
     test('a mark is never written over a record from a newer build', async () => {
