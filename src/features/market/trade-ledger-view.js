@@ -297,7 +297,10 @@ class TradeLedgerView {
      * Open the ledger modal with fresh aggregates
      */
     openModal() {
-        this.aggregates = aggregateLedger(tradeLedgerStore.getRecords());
+        this.aggregates = aggregateLedger(
+            tradeLedgerStore.getRecords(),
+            dataManager.getInitClientData?.()?.itemDetailMap
+        );
 
         if (!this.modal) {
             this.createModal();

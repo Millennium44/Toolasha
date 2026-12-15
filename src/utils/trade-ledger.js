@@ -17,7 +17,7 @@
  */
 
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from './profit-constants.js';
-import { currentBeltHrid } from './talisman-belt-aliases.js';
+import { currentBeltHrid, otherBeltHrid } from './talisman-belt-aliases.js';
 
 /**
  * How many fill records are kept per character, oldest-out.
@@ -365,6 +365,21 @@ export function weekStartOf(t) {
 }
 
 /**
+ * The hrid a grouped belt row exposes: the new name when the item map has it, else the old name when it has that
+ * (the live server before the rename ships), else the hrid first seen.
+ * @param {string} firstSeen
+ * @param {Object|null} itemDetailMap
+ * @returns {string}
+ */
+function exposedHrid(firstSeen, itemDetailMap) {
+    const current = currentBeltHrid(firstSeen);
+    if (!itemDetailMap) return firstSeen;
+    if (itemDetailMap[current]) return current;
+    const other = otherBeltHrid(current);
+    return other && itemDetailMap[other] ? other : firstSeen;
+}
+
+/**
  * Aggregate fill records into per-item and per-week realized figures.
  *
  * Average-cost matching, chronological per item+enhancement: buys grow a pool
@@ -387,7 +402,7 @@ export function weekStartOf(t) {
  *   Per week: `{weekStart, boughtQty, boughtCoins, soldQty, soldCoinsNet,
  *   matchedSellQty, realizedProfit, unmatchedRevenue}` with the same null rule.
  */
-export function aggregateLedger(records) {
+export function aggregateLedger(records, itemDetailMap = null) {
     const sorted = (Array.isArray(records) ? records.filter((record) => record && record.itemHrid) : []).sort(
         (a, b) => a.t - b.t
     );
@@ -398,12 +413,11 @@ export function aggregateLedger(records) {
     const itemFor = (record) => {
         // A belt filled before the 2026-12-13 rename groups with its fills after it, so a buy under the old name
         // is the cost a sell under the new one is matched against
-        const itemHrid = currentBeltHrid(record.itemHrid);
-        const key = `${itemHrid}:${record.enhancementLevel || 0}`;
+        const key = `${currentBeltHrid(record.itemHrid)}:${record.enhancementLevel || 0}`;
         let item = items.get(key);
         if (!item) {
             item = {
-                itemHrid,
+                itemHrid: record.itemHrid, // first seen; the row exposes the name the item map knows (below)
                 enhancementLevel: record.enhancementLevel || 0,
                 boughtQty: 0,
                 boughtCoins: 0,
@@ -487,7 +501,7 @@ export function aggregateLedger(records) {
         totals.realizedProfit += item.matchedQty > 0 ? item.realizedProfit : 0;
         totals.unmatchedRevenue += item.unmatchedRevenue;
         return {
-            itemHrid: item.itemHrid,
+            itemHrid: exposedHrid(item.itemHrid, itemDetailMap),
             enhancementLevel: item.enhancementLevel,
             boughtQty: item.boughtQty,
             boughtCoins: item.boughtCoins,

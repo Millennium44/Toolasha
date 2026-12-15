@@ -321,13 +321,28 @@ describe('aggregateLedger', () => {
     }
 
     test('a belt bought under its old hrid and sold under its new one is one item with the sale matched', () => {
-        const { items } = aggregateLedger([
+        const records = [
             record({ itemHrid: '/items/large_talisman_belt', quantity: 1, price: 1000, coins: 1000 }),
             record({ itemHrid: '/items/orions_belt', side: 'sell', quantity: 1, price: 1500, coins: 1440, t: t(6) }),
-        ]);
-        expect(items).toHaveLength(1);
-        expect(items[0]).toMatchObject({ itemHrid: '/items/orions_belt', boughtQty: 1, soldQty: 1, matchedQty: 1 });
-        expect(items[0].realizedProfit).toBe(440);
+        ];
+        const both = aggregateLedger(records, { '/items/large_talisman_belt': {}, '/items/orions_belt': {} }).items;
+        expect(both).toHaveLength(1);
+        expect(both[0]).toMatchObject({ itemHrid: '/items/orions_belt', boughtQty: 1, soldQty: 1, matchedQty: 1 });
+        expect(both[0].realizedProfit).toBe(440);
+    });
+
+    test('the grouped belt row exposes a name the item map has: only the old one on a server before the rename', () => {
+        const records = [
+            record({ itemHrid: '/items/large_talisman_belt', quantity: 1, price: 1000, coins: 1000 }),
+            record({ itemHrid: '/items/orions_belt', side: 'sell', quantity: 1, price: 1500, coins: 1440, t: t(6) }),
+        ];
+        const old = aggregateLedger(records, { '/items/large_talisman_belt': {} }).items;
+        expect(old).toHaveLength(1);
+        expect(old[0].itemHrid).toBe('/items/large_talisman_belt');
+        // No map at all: the hrid first seen
+        expect(aggregateLedger(records).items[0].itemHrid).toBe('/items/large_talisman_belt');
+        // Only the new name known
+        expect(aggregateLedger(records, { '/items/orions_belt': {} }).items[0].itemHrid).toBe('/items/orions_belt');
     });
 
     test('buys and sells aggregate into per-item quantities and averages', () => {
