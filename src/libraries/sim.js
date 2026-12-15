@@ -18,7 +18,7 @@
 
 import combatSim from '../features/combat-sim/combat-sim.js';
 import labSim from '../features/combat-sim/lab-sim.js';
-import combatSimUI from '../features/combat-sim/combat-sim-ui.js';
+import combatSimUI, { profitGapMark } from '../features/combat-sim/combat-sim-ui.js';
 import * as combatSimAdapter from '../features/combat-sim/combat-sim-adapter.js';
 import * as abilityTimingCalculator from '../features/combat-sim/ability-timing-calculator.js';
 import * as combatSimRunner from '../features/combat-sim/combat-sim-runner.js';
@@ -56,7 +56,8 @@ if (typeof unsafeWindow !== 'undefined') {
 toolashaRoot.Sim = {
     combatSim,
     labSim,
-    combatSimUI,
+    // The default export, plus the named profit mark the Switch weapon panel (combat bundle) imports from it
+    combatSimUI: Object.assign(combatSimUI, { profitGapMark }),
     combatSimAdapter,
     // The ability tooltip's effective cooldown/cast time. Its home is here because
     // it reconstructs a Player; the combat bundle reads it through this global.
