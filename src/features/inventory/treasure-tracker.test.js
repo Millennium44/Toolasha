@@ -2418,3 +2418,34 @@ describe('cowbellWorth, for the alchemy "Instead of" lines', () => {
         expect(treasureTracker.cowbellWorth()).toBeGreaterThan(0);
     });
 });
+
+describe('the folded header status line', () => {
+    afterEach(() => {
+        treasureTracker._lastTotals = null;
+    });
+
+    test('says nothing before a draw, then the opened count and the actual against expected value', () => {
+        treasureTracker._lastTotals = null;
+        expect(treasureTracker._minimizedSummary()).toBeNull();
+        treasureTracker._lastTotals = { opened: 12, actualValue: 2_500_000, expectedValue: 2_000_000, ratio: 1.25 };
+        const line = treasureTracker._minimizedSummary();
+        expect(line).toContain('12 opened \u00b7 2.50M of 2.00M');
+        expect(line).toContain(formatReturn(1.25).text);
+        treasureTracker._lastTotals = { opened: 0, actualValue: 0, expectedValue: 0, ratio: null };
+        expect(treasureTracker._minimizedSummary()).toContain('Nothing opened yet');
+    });
+
+    test('a draw with chest rows keeps its totals, an empty draw clears them', () => {
+        treasureTracker.contentEl = document.createElement('div');
+        treasureTracker._refreshToggles = () => {};
+        treasureTracker._waitForChestData = () => {};
+        treasureTracker._summary = () => ({ rows: [], totals: { opened: 3 } });
+        treasureTracker._lastTotals = { opened: 9 };
+        treasureTracker._render();
+        expect(treasureTracker._lastTotals).toBeNull();
+        delete treasureTracker._summary;
+        delete treasureTracker._waitForChestData;
+        delete treasureTracker._refreshToggles;
+        treasureTracker.contentEl = null;
+    });
+});

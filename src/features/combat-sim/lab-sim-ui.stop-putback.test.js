@@ -741,3 +741,45 @@ describe('an Upgrade run stopped or failed before any row puts the previous view
         expect(ui._restoredUpgradeAt).toBeNull();
     });
 });
+
+describe('folded header status line', () => {
+    const line = () => ui.panel.querySelector('.toolasha-minimize-summary');
+
+    beforeEach(async () => {
+        ui.buildPanel();
+        await settle();
+    });
+
+    afterEach(() => {
+        ui.destroy();
+    });
+
+    test('says No run yet when blank, then the status line; hidden while expanded', () => {
+        expect(line().style.display).toBe('none');
+        ui._setStatus('');
+        expect(ui._minimizedSummary()).toBe('No run yet');
+        ui._setStatus('Simulation complete \u2014 62% win rate at level 40.');
+        ui.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('Simulation complete \u2014 62% win rate at level 40.');
+        expect(ui.panel.textContent).not.toContain('could not be drawn');
+    });
+
+    test('a run in flight reads its visible progress bar', () => {
+        ui.isRunning = true;
+        ui.panel.querySelector('#mwi-labsim-progress').style.display = 'block';
+        ui.panel.querySelector('#mwi-labsim-progress-text').textContent = '42% \u00b7 1m left';
+        ui._setStatus('Running');
+        expect(ui._minimizedSummary()).toBe('Running 42% \u00b7 Running');
+        ui.isRunning = false;
+    });
+
+    test('a throwing read shows nothing', () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(ui, '_minimizedSummary').mockImplementation(() => {
+            throw new Error('boom');
+        });
+        ui.minimizeCtl.setCollapsed(true);
+        expect(line().style.display).toBe('none');
+        errors.mockRestore();
+    });
+});

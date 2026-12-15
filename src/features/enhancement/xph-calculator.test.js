@@ -89,7 +89,7 @@ vi.mock('../../utils/panel-z-index.js', () => ({
 }));
 
 vi.mock('../../utils/panel-minimize.js', () => ({
-    attachMinimize: () => ({ destroy: () => {} }),
+    attachMinimize: () => ({ refreshSummary: () => {}, destroy: () => {} }),
 }));
 
 vi.mock('../../utils/command-registry.js', () => ({
@@ -133,9 +133,16 @@ let calculateItemXPH;
 let capXPHRowProfit;
 let profitCellHTML;
 let compareXPHRows;
+let xphCalculator;
 
 beforeAll(async () => {
-    ({ calculateItemXPH, capXPHRowProfit, profitCellHTML, compareXPHRows } = await import('./xph-calculator.js'));
+    ({
+        calculateItemXPH,
+        capXPHRowProfit,
+        profitCellHTML,
+        compareXPHRows,
+        default: xphCalculator,
+    } = await import('./xph-calculator.js'));
 });
 
 const itemDetails = { name: 'Test Sword', itemLevel: 10, enhancementCosts: [{ itemHrid: MATERIAL, count: 1 }] };
@@ -450,5 +457,21 @@ describe('ordering rows by a cost-derived column', () => {
         const byXp = [row('a', { xph: 10, costPartial: true }), row('b', { xph: 20 })];
         expect(order(byXp, 'xph', false)).toEqual(['b', 'a']);
         expect(order(byXp, 'xph', true)).toEqual(['a', 'b']);
+    });
+});
+
+describe('the folded header status line', () => {
+    afterEach(() => {
+        xphCalculator.lastResults = [];
+    });
+
+    test('says No run yet, then the count and the best XP/hr row', () => {
+        expect(xphCalculator._minimizedSummary()).toBe('No run yet');
+        xphCalculator.lastResults = [
+            { name: 'Sword', xph: 1200 },
+            { name: 'Helmet', xph: 15000 },
+            { name: 'Ring', xph: 900 },
+        ];
+        expect(xphCalculator._minimizedSummary()).toBe('3 items \u00b7 best Helmet 15.0K XP/h');
     });
 });

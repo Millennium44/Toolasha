@@ -46,6 +46,8 @@ function listShape(select) {
  * @param {string} [definition.accent] - Accepted so callers keep working; the frame, header and title no longer
  *   take a color from it (the game's own look is neutral)
  * @param {number} [definition.refreshMs] - How often to redraw
+ * @param {Function} [definition.summary] - `() => string|null`, the one-line status shown in the header while the
+ *   panel is folded (see attachMinimize). Nothing is shown when it is absent, throws or returns null.
  * @param {Function} [definition.header] - `(slot) => void`, fills a small slot in the header beside the title.
  *   Redrawn with the body and, unlike it, while the panel is minimized too: the header is what a minimized
  *   panel still shows. Absent by default, and then there is no slot
@@ -60,6 +62,7 @@ export function createPanel({
     accent: _accent,
     refreshMs = DEFAULT_REFRESH_MS,
     header: drawHeader = null,
+    summary = null,
 }) {
     // Not a constant: a panel that can be pointed at more than one subject has
     // to be able to say which one it is currently about
@@ -295,6 +298,7 @@ export function createPanel({
             panelKey: id,
             beforeEl: close,
             defaultHeight: size.height,
+            summary,
             // Expanding shows a body that stopped refreshing while folded, so
             // it is redrawn on the way out rather than a refresh interval later.
             onToggle: (collapsed) => {

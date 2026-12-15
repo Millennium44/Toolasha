@@ -2019,6 +2019,7 @@ class TreasureTracker {
             panelKey: PANEL_GEOMETRY_KEY,
             beforeEl: this.headerEl.lastElementChild,
             accent: COLORS.text,
+            summary: () => this._minimizedSummary(),
         });
 
         this._render();
@@ -2534,6 +2535,8 @@ class TreasureTracker {
         this.contentEl.replaceChildren();
 
         const { rows, totals } = this._summary();
+        // What the folded header says, kept from this draw
+        this._lastTotals = rows.length ? totals : null;
         if (!rows.length) {
             const empty = document.createElement('div');
             empty.style.color = COLORS.textDim;
@@ -2604,6 +2607,21 @@ class TreasureTracker {
      * @param {Object} totals - From `tallyTotals`
      * @returns {HTMLElement}
      */
+    /**
+     * The folded header's line: the totals row's figures, from the last draw.
+     * @returns {string|null}
+     * @private
+     */
+    _minimizedSummary() {
+        const totals = this._lastTotals;
+        if (!totals) return null;
+        const verdict = formatReturn(totals.ratio);
+        const opened = totals.opened ? `${totals.opened} opened` : 'Nothing opened yet';
+        return `${opened} \u00b7 ${formatLargeNumber(Math.round(totals.actualValue))} of ${formatLargeNumber(
+            Math.round(totals.expectedValue)
+        )} \u2014 ${verdict.text}`;
+    }
+
     _totalsRow(totals) {
         const wrapper = document.createElement('div');
         Object.assign(wrapper.style, {
