@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Minimized panels show a status line
+
+A folded panel now shows one line of status, such as the Combat Sim's run or last result, the next consumable to run out, or Best Items' top pick. Best Items can now be minimized, and folded dialogs no longer darken the screen or block clicks.
+
 ### Shrine planner walks you through buying and converting
 
 A Next step button walks the shrine plan one game action per press: it buys missing materials on the market, opens the right guild credit exchange and exchanges (using what you hold first), then buys the planned shrine levels. A "⧉ Shrine planner" button on Guild → Shop opens the planner in its own movable, resizable panel.
