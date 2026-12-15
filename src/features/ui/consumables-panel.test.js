@@ -2400,12 +2400,30 @@ describe('folded header status line', () => {
             { at: now, secondsLeft: 3 * 3600 + 12 * 60, name: 'Tea' },
         ];
         expect(line().style.display).toBe('none');
+        // The tick re-reads stock (covered below); this one pins the countdown of what was drawn
+        vi.spyOn(consumablesPanel, '_refreshRunOuts').mockImplementation(() => {});
         consumablesPanel.minimizeCtl.setCollapsed(true);
         expect(line().textContent).toBe('Donut runs out in 3h');
         vi.advanceTimersByTime(3600 * 1000);
         consumablesPanel.minimizeCtl.refreshSummary();
         expect(line().textContent).toBe('Donut runs out in 2h');
         expect(consumablesPanel.panel.textContent).not.toContain('could not be drawn');
+    });
+
+    test('stock topped up while folded moves the run-out on the tick, without drawing the body', () => {
+        consumablesPanel._tab = 'combat';
+        let secondsLeft = 3600;
+        vi.spyOn(consumablesPanel, '_players').mockImplementation(() => [
+            { forecasts: [{ name: 'Donut', secondsLeft, rateKnown: true }], isCurrent: true },
+        ]);
+        consumablesPanel._runOutSections = [{ at: Date.now(), secondsLeft: 3600, name: 'Donut' }];
+        consumablesPanel.minimizeCtl.setCollapsed(true);
+        const render = vi.spyOn(consumablesPanel, '_render');
+        expect(line().textContent).toBe('Donut runs out in 1h');
+        secondsLeft = 5 * 3600;
+        vi.advanceTimersByTime(5000);
+        expect(line().textContent).toBe('Donut runs out in 5h');
+        expect(render).not.toHaveBeenCalled();
     });
 
     test('says All stocked when no section has a run-out, and nothing when never drawn', () => {

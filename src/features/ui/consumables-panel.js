@@ -2886,6 +2886,32 @@ class ConsumablesPanel {
         return `${what} in ${shortDuration(soonest.left)}`;
     }
 
+    /**
+     * Re-collect `_runOutSections` from current stock without drawing the body: the same forecasts and the
+     * same first-to-run-out pick the sections use, for the tab on screen.
+     * @private
+     */
+    _refreshRunOuts() {
+        const running = runningActionTypeHrid();
+        const tab = this._shownTab(running);
+        const sections = [];
+        this._runOutSections = sections;
+        if (tab === 'skilling') {
+            const skilling = this._shownSkill(running);
+            if (!skilling) return;
+            const view = skillingConsumables(skilling);
+            if (!view.ready || !view.forecasts.length || view.frozen) return;
+            const orderListings = dataManager.getMarketListings?.();
+            const soonest = firstToRunOut(view.forecasts.map((entry) => withBuyOrders(entry, orderListings)));
+            if (soonest) this._noteRunOut(soonest);
+        } else if (tab !== 'labyrinth') {
+            for (const player of this._players()) {
+                const soonest = firstToRunOut(player.forecasts);
+                if (soonest) this._noteRunOut(soonest);
+            }
+        }
+    }
+
     _create() {
         this.panel = document.createElement('div');
         this.panel.id = PANEL_ID;
@@ -2970,7 +2996,16 @@ class ConsumablesPanel {
      */
     _tick() {
         if (document.hidden) return;
-        if (this.minimizeCtl?.collapsed) return;
+        if (this.minimizeCtl?.collapsed) {
+            // No body draw, but stock moves: re-read just the run-outs the folded line counts down from
+            try {
+                this._refreshRunOuts();
+            } catch (error) {
+                console.error('[ConsumablesPanel] Refreshing the folded run-outs failed:', error);
+            }
+            this.minimizeCtl.refreshSummary?.();
+            return;
+        }
 
         const active = document.activeElement;
         if (this.panel?.contains(active) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) return;
