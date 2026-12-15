@@ -22,6 +22,7 @@ const keep = vi.hoisted(() => ({
     listeners: new Set(),
     failNext: false,
     failChoiceNext: false,
+    onSetKept: null,
     choices: {},
     choiceWrites: [],
     loadGate: null,
@@ -129,7 +130,8 @@ vi.mock('../market/self-use-wanted.js', () => {
                     entries[hrid] = { ...entry, at: 1 };
                 return entries;
             },
-            setChoice: async (hrid, mode) => {
+            setChoice: async (hrid, mode, owner) => {
+                if (owner && owner !== game.owner) return false;
                 if (keep.failChoiceNext) {
                     keep.failChoiceNext = false;
                     return false;
@@ -145,6 +147,7 @@ vi.mock('../market/self-use-wanted.js', () => {
             },
             isMarked: (hrid) => (keep.byChar[game.owner] || []).includes(hrid),
             setKept: async (hrid, mark) => {
+                const after = keep.onSetKept;
                 if (keep.failNext) {
                     keep.failNext = false;
                     return null;
@@ -155,6 +158,7 @@ vi.mock('../market/self-use-wanted.js', () => {
                 keep.byChar[game.owner] = [...list];
                 keep.writes.push({ owner: game.owner, hrid, mark });
                 notify();
+                after?.();
                 return list.has(hrid);
             },
             clearChoices: async () => {
@@ -214,6 +218,7 @@ beforeEach(() => {
     keep.listeners = new Set();
     keep.failNext = false;
     keep.failChoiceNext = false;
+    keep.onSetKept = null;
     keep.choices = {};
     keep.choiceWrites = [];
     keep.loadGate = null;
@@ -307,11 +312,11 @@ describe('the Keep list tab', () => {
         expect(keep.writes).toHaveLength(writes);
     });
 
-    test('pressing the choice already shown writes nothing', async () => {
+    test('pressing the choice already shown still writes the mark: the stored marks decide, not the screen', async () => {
         await openKeepList();
         row(FRENZY).querySelector('[data-mwi-keeplist-toggle="keep"]').click();
         await settle();
-        expect(keep.writes).toEqual([]);
+        expect(keep.writes).toEqual([{ owner: 'c1', hrid: FRENZY, mark: false }]);
     });
 
     test('a write that did not save leaves the screen as stored and says so', async () => {
@@ -371,7 +376,7 @@ describe('the Keep list tab', () => {
             await press(FRENZY, 'retransmute');
             expect(keep.writes).toEqual([]);
             await press(FRENZY, 'keep');
-            expect(keep.writes).toEqual([]);
+            expect(keep.writes).toEqual([{ owner: 'c1', hrid: FRENZY, mark: false }]);
             expect(keep.choices.c1).toEqual({});
             expect(pressed(FRENZY)).toBe('keep');
         });
@@ -390,6 +395,41 @@ describe('the Keep list tab', () => {
             await press(SHELL, 'retransmute');
             expect(pressed(SHELL)).toBe('ignore');
             expect(text()).toContain('Not saved');
+        });
+
+        test('each way a press can end says what happened', async () => {
+            await openKeepList();
+            // The mark did not save: nothing else is touched
+            await press(FRENZY, 'retransmute');
+            keep.failNext = true;
+            await press(FRENZY, 'sell');
+            expect(text()).toContain('Not saved: your keep list is unchanged.');
+            expect(keep.choices.c1[FRENZY].mode).toBe('retransmute');
+            // The mark saved, the old choice could not be cleared
+            keep.failChoiceNext = true;
+            await press(FRENZY, 'sell');
+            expect(keep.byChar.c1).toContain(FRENZY);
+            expect(text()).toContain(
+                'mark was saved, but the earlier Retransmute / Ignore choice could not be cleared'
+            );
+            // A choice that did not save
+            keep.failChoiceNext = true;
+            await press(SHELL, 'ignore');
+            expect(text()).toContain('Retransmute / Ignore choice is unchanged');
+            expect(text()).not.toContain('could not be drawn');
+        });
+
+        test('a switch landing during a Keep press never stamps the newcomer: the mark landed for the first character', async () => {
+            await openKeepList();
+            keep.byChar.c2 = [];
+            keep.onSetKept = () => {
+                game.owner = 'c2';
+            };
+            await press(SHELL, 'keep');
+            expect(keep.writes.at(-1)).toEqual({ owner: 'c1', hrid: SHELL, mark: false });
+            expect(keep.choiceWrites.filter((w) => w.owner === 'c2')).toEqual([]);
+            expect(keep.choices.c2).toBeUndefined();
+            expect(text()).toContain('The character changed');
         });
 
         test('a profile with no choices record shows only the marks, and the filters list each effective choice', async () => {

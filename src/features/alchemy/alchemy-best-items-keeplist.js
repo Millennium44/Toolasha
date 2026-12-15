@@ -26,6 +26,14 @@ const MARK_MEANING_KEY = 'selfUse_markMeaning';
 /** How long typing in the search box settles before the list redraws */
 const SEARCH_DEBOUNCE_MS = 200;
 
+/** What the tab says when a press did not fully save */
+const PRESS_FAILURES = {
+    mark: 'Not saved: your keep list is unchanged.',
+    choice: 'Not saved: your Retransmute / Ignore choice is unchanged.',
+    clear: 'Your Keep / Sell mark was saved, but the earlier Retransmute / Ignore choice could not be cleared.',
+    switched: 'The character changed: only the first character got the mark; nothing was written for this one.',
+};
+
 /** The Show filters and the effective choice each one lists */
 const FILTER_CHOICE = { kept: 'keep', sold: 'sell', retransmute: 'retransmute', ignore: 'ignore' };
 
@@ -296,24 +304,30 @@ export class AlchemyKeepListPanel {
             return;
         }
         const own = choice === 'retransmute' || choice === 'ignore';
+        // Keep and Sell always write the mark: the cached marks may be stale, and the stored ones decide
+        if (own && this.choices[hrid] === choice) return;
         const mark = own ? null : markFor(choice === 'keep', markMeaning());
-        if (own ? this.choices[hrid] === choice : this.marks.has(hrid) === mark && !this.choices[hrid]) return;
         this.busy.add(hrid);
         this.message = '';
         this.render();
-        let saved = false;
+        let failure = null;
         try {
             if (own) {
-                saved = await selfUseWanted.setChoice(hrid, choice);
-            } else {
-                const markSaved = this.marks.has(hrid) === mark || (await selfUseWanted.setKept(hrid, mark)) !== null;
-                saved = markSaved && (await selfUseWanted.setChoice(hrid, null));
+                if (!(await selfUseWanted.setChoice(hrid, choice, owner))) failure = 'choice';
+            } else if ((await selfUseWanted.setKept(hrid, mark)) === null) {
+                failure = 'mark';
+            } else if (owner !== currentCharacter()) {
+                // The mark landed for the character it was pressed on; the newcomer's record is never touched
+                failure = 'switched';
+            } else if (!(await selfUseWanted.setChoice(hrid, null, owner))) {
+                failure = 'clear';
             }
         } catch (error) {
             console.error('[AlchemyKeepList] Saving a choice failed:', error);
+            failure = failure || (own ? 'choice' : 'mark');
         }
         this.busy.delete(hrid);
-        if (!saved) this.message = 'Not saved: your keep list is unchanged.';
+        if (failure) this.message = PRESS_FAILURES[failure];
         // What is stored, not what was pressed
         await this.reload();
     }
