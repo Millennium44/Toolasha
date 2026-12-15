@@ -541,10 +541,17 @@ export class AlchemyLookupPanel {
         // What the folded header says: the best route's saving, or the plain buy price
         {
             const name = itemName(target);
-            const savings = (getIt.rows || []).map((row) => row.savingPerUnit).filter((v) => Number.isFinite(v));
+            const rows = getIt.rows || [];
+            const priced = rows.filter((row) => Number.isFinite(row.savingPerUnit));
+            const best = priced.reduce((top, row) => (top && top.savingPerUnit >= row.savingPerUnit ? top : row), null);
+            // A saving worked out with some input unpriced is a floor, as in the table
             if (getIt.targetAsk === null) this.summaryText = `${name} \u2014 no buy price`;
-            else if (savings.length > 0) this.summaryText = `${name} \u2014 best saves ${signed(Math.max(...savings))}`;
-            else this.summaryText = `${name} \u2014 buy it at ${money(getIt.targetAsk)}`;
+            else if (best) {
+                this.summaryText = `${name} \u2014 best saves ${best.partlyUnpriced ? '\u2265' : ''}${signed(best.savingPerUnit)}`;
+            } else {
+                const partly = rows.some((row) => row.partlyUnpriced);
+                this.summaryText = `${name} \u2014 buy it at ${money(getIt.targetAsk)}${partly ? ' (some routes partly unpriced)' : ''}`;
+            }
         }
         const held = this.hooks.heldOf?.(target) ?? 0;
         const head = el('div', 'font-weight: 600; margin-bottom: 4px;');

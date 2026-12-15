@@ -504,4 +504,23 @@ describe('the folded dialog header', () => {
         expect(line().textContent).toMatch(/^Lookup: Provoke \u2014 (best saves|buy it at|no buy price)/);
         expect(panelText()).not.toContain('could not be drawn');
     });
+    test('a best saving built on a partly unpriced route keeps its floor mark; buying says so when routes are partly unpriced', async () => {
+        openLookup();
+        await pick('provoke');
+        const panel = bestItems.lookupPanel;
+        const row = (savingPerUnit, partlyUnpriced) => ({ savingPerUnit, partlyUnpriced, sources: [] });
+        const draw = (rows) => {
+            panel.getItEl.replaceChildren();
+            try {
+                panel.drawGetIt({ itemHrid: TARGET, getIt: { want: 5, targetAsk: 1000, buyCost: 5000, rows } });
+            } catch {
+                // The table below the summary is not what this checks
+            }
+            return panel.summaryText;
+        };
+        expect(draw([row(100, false), row(900, true)])).toBe('Provoke \u2014 best saves \u2265+900');
+        expect(draw([row(900, false), row(100, true)])).toBe('Provoke \u2014 best saves +900');
+        expect(draw([row(null, true)])).toBe('Provoke \u2014 buy it at 1.0K (some routes partly unpriced)');
+        expect(draw([row(null, false)])).toBe('Provoke \u2014 buy it at 1.0K');
+    });
 });
