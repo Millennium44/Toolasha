@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Auto all keeps trying on a busy tab
+
+When the item menu redrew several times before its All button appeared, Auto all gave up early and left the count at 1; it now keeps its later tries.
+
 ### Belts saved under their old name are found everywhere
 
 After the belt rename, a belt traded, pinned or excluded under its old name now shows as one item: the trade ledger matches its buy and sale, its last buy and sell price shows, a pin can be removed, and a net worth exclusion adds no second row.
