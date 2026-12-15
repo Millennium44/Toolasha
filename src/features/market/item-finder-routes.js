@@ -230,30 +230,56 @@ export function decomposeRoute(sourceHrid, result, outputs, { buy, sell }) {
  * What a quantity of a row comes to: the net per item times the units, with a bought input re-priced
  * for that many (up the order book the player has seen, within a week's volume, as the Collection
  * Optimizer prices a bought source). Time is per item times the units; unknown stays unknown.
+ *
+ * A recipe's ingredients the player already holds are not bought: the total is the cash still to spend, each
+ * held unit taken off at the price the row charged it, and `held` lists what is used (one pool per item, so
+ * two lines of one ingredient never spend the same stack twice). Their value is consumed, not paid; the panel
+ * says so. A row that is incomplete stays so even when its unpriced ingredient is held.
  * @param {Object} row - A route row
  * @param {number} need - Units still needed
  * @param {Function|null} quote - `createBuyQuote()`
- * @returns {{total: number|null, seconds: number|null, note: string|null}}
+ * @param {((hrid: string) => number)|null} [heldOf] - +0 copies of an item in the inventory
+ * @returns {{total: number|null, seconds: number|null, note: string|null,
+ *   held: Array<{itemHrid: string, units: number, value: number}>}}
  */
-export function evaluateRow(row, need, quote = null) {
+export function evaluateRow(row, need, quote = null, heldOf = null) {
     const seconds = row.secondsPerItem === null || row.secondsPerItem === undefined ? null : row.secondsPerItem * need;
-    if (!row.perItem || row.incomplete || row.locked) return { total: null, seconds, note: null };
-    if (!(need > 0)) return { total: 0, seconds: 0, note: null };
+    if (!row.perItem || row.incomplete || row.locked) return { total: null, seconds, note: null, held: [] };
+    if (!(need > 0)) return { total: 0, seconds: 0, note: null, held: [] };
     let total = row.perItem.net * need;
+    const held = [];
+    if (heldOf && Array.isArray(row.inputs)) {
+        const pool = new Map();
+        for (const input of row.inputs) {
+            const have = pool.has(input.itemHrid)
+                ? pool.get(input.itemHrid)
+                : Math.max(0, Number(heldOf(input.itemHrid)) || 0);
+            const units = Math.min(have, input.unitsPerItem * need);
+            pool.set(input.itemHrid, have - units);
+            if (!(units > 0)) continue;
+            total -= units * input.unitPrice;
+            const seen = held.find((entry) => entry.itemHrid === input.itemHrid);
+            if (seen) {
+                seen.units += units;
+                seen.value += units * input.unitPrice;
+            } else held.push({ itemHrid: input.itemHrid, units, value: units * input.unitPrice });
+        }
+    }
+    const done = (result) => ({ ...result, held });
     let note = null;
     const purchase = row.purchase;
     // A buy order on the bid waits for sellers at its own price: every unit costs the bid, and the wait is
     // what is unknown (the time column says so). Walking the asks would price it as a buy-now order
-    if (purchase?.waits) return { total, seconds, note: 'buy order: fills as sellers come' };
+    if (purchase?.waits) return done({ total, seconds, note: 'buy order: fills as sellers come' });
     if (quote && purchase?.hrid && purchase.ask > 0 && purchase.perItem > 0) {
         const units = purchase.perItem * need;
         const result = quote({ hrid: purchase.hrid, ask: purchase.ask }, units);
         if (result && !result.feasible) {
-            return {
+            return done({
                 total: null,
                 seconds,
                 note: result.unpriced ? 'more than the order book shows' : 'more than the market trades in a week',
-            };
+            });
         }
         if (result && Number.isFinite(result.gold)) {
             const extra = result.gold - units * purchase.ask;
@@ -261,7 +287,7 @@ export function evaluateRow(row, need, quote = null) {
             if (extra > 0.5) note = 'priced up the order book';
         }
     }
-    return { total, seconds, note };
+    return done({ total, seconds, note });
 }
 
 /**
@@ -949,9 +975,22 @@ export function craftRow(data, itemHrid, { sell, nameOf, ironCow = false, unquot
             secondsPerItem,
         };
     }
+    // Units of each ingredient one item made takes, at the price the gross charged it, so a quantity can be
+    // drawn from what the player holds ({@link evaluateRow}); coins are cash either way
+    const inputs =
+        hourly > 0
+            ? materials
+                  .filter((entry) => entry?.itemHrid && entry.itemHrid !== COIN_HRID && Number(entry.amount) > 0)
+                  .map((entry) => ({
+                      itemHrid: entry.itemHrid,
+                      unitsPerItem: (Number(entry.amount) * hourly) / perHour,
+                      unitPrice: Number(entry.askPrice) || 0,
+                  }))
+            : [];
     return {
         ...base,
         perItem: { gross, credit, net: gross - credit },
+        inputs,
         partialCredit: Boolean(bonus?.partlyUnpriced),
         unquotedCredit: creditHasUnquoted(bonus?.yields?.keys?.(), itemHrid, sell, unquoted),
         secondsPerItem,

@@ -32,6 +32,7 @@ import {
     createFinderQuote,
     evaluateRow,
     findItemRoutes,
+    formatYield,
     ownedCount,
     sortRows,
 } from './item-finder-routes.js';
@@ -482,9 +483,12 @@ class ItemFinder {
         for (const note of notes) root.appendChild(el('div', note, { color: MUTED, fontSize: '11px' }));
 
         const quote = createFinderQuote();
+        // Ingredients already in the bag are used before any is bought: read at each draw, so a craft or a
+        // purchase since the routes were built counts
+        const heldOf = (hrid) => ownedCount(dataManager.characterItems, hrid);
         const rows = this.result.rows
             .filter((row) => !this.hidden.has(row.kind))
-            .map((row) => ({ ...row, evaluation: evaluateRow(row, need, quote) }));
+            .map((row) => ({ ...row, evaluation: evaluateRow(row, need, quote, heldOf) }));
         for (const row of sortRows(rows, this.sort)) root.appendChild(this.drawRow(row, need));
 
         const combat = this.hidden.has('combat') ? [] : this.result.combat;
@@ -550,6 +554,15 @@ class ItemFinder {
         }
         if (row.unquotedCredit && row.perItem && !row.incomplete) {
             detail.push('credit leaves out an unquoted item: net is an upper bound');
+        }
+        if (row.evaluation.held?.length) {
+            const used = row.evaluation.held.map(
+                (entry) =>
+                    `${formatYield(entry.units)} ${dataManager.getItemDetails?.(entry.itemHrid)?.name || entry.itemHrid}`
+            );
+            const value = row.evaluation.held.reduce((sum, entry) => sum + entry.value, 0);
+            // Cash still to spend is the total; what the held stock would have cost is said, not added
+            detail.push(`uses ${used.join(', ')} held (${formatKMB(value)} at your Buy side, not in the total)`);
         }
         if (row.incomplete) detail.push(row.incomplete);
         if (Number.isFinite(row.estimate)) detail.push(`≈ ${formatKMB(row.estimate)}/ea at estimated prices`);

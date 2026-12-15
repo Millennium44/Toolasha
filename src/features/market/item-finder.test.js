@@ -385,6 +385,24 @@ describe('Item Finder panel', () => {
         }
     });
 
+    test('ingredients in the bag are used first: the total is cash, and the row says what it uses', async () => {
+        state.result.rows[1].inputs = [{ itemHrid: '/items/milk', unitsPerItem: 2, unitPrice: 10 }];
+        state.gameData.itemDetailMap['/items/milk'] = { name: 'Milk' };
+        state.characterItems.push({
+            itemHrid: '/items/milk',
+            count: 6,
+            enhancementLevel: 0,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        itemFinder.pick(CHEESE);
+        await flush();
+        itemFinder.quantity = 10;
+        itemFinder.drawResults();
+        // need 6: 60 a cheese is 360, less 6 held milk at 10
+        expect(text()).toContain('300 for 6');
+        expect(text()).toContain('uses 6 Milk held (60 at your Buy side, not in the total)');
+    });
+
     test.each([
         'profitCalc_ironCowValuation',
         'profitCalc_craftUpgradeItems',

@@ -226,7 +226,14 @@ vi.mock('./profit-calculator.js', () => ({
                 totalTeaCostPerHour: 1000,
                 prosperityCoinsPerHour: 0,
                 materialCosts: [
-                    { itemHrid: '/items/milk', baseAmount: 5, amount: 5, missingPrice: game.craftUnpriced },
+                    {
+                        itemHrid: '/items/milk',
+                        baseAmount: 5,
+                        amount: 5,
+                        askPrice: 10,
+                        totalCost: 50,
+                        missingPrice: game.craftUnpriced,
+                    },
                 ],
                 teaCosts: [],
                 baseRequirement: game.craftLocked ? 50 : 1,
@@ -425,7 +432,7 @@ describe('evaluateRow', () => {
     const row = { kind: 'buy', perItem: { gross: 100, credit: 0, net: 100 }, secondsPerItem: 0 };
 
     test('net per item times what is still needed', () => {
-        expect(evaluateRow(row, 3)).toEqual({ total: 300, seconds: 0, note: null });
+        expect(evaluateRow(row, 3)).toEqual({ total: 300, seconds: 0, note: null, held: [] });
     });
 
     test('an incomplete or locked row has no total, whatever the quantity', () => {
@@ -481,6 +488,59 @@ describe('sortRows', () => {
     test('nothing left to buy: equal totals fall back to the cheaper per item', () => {
         const zero = (id, net) => ({ id, perItem: { net }, evaluation: { total: 0, seconds: 0 } });
         expect(sortRows([zero('dear', 9), zero('cheap', 3)], 'cost').map((r) => r.id)).toEqual(['cheap', 'dear']);
+    });
+});
+
+describe('held ingredients', () => {
+    // A recipe that takes 2 Milk and 1 Rennet a cheese, both bought at 10; Milk is listed twice (two lines)
+    const row = {
+        kind: 'craft',
+        perItem: { gross: 30, credit: 0, net: 30 },
+        secondsPerItem: 10,
+        inputs: [
+            { itemHrid: '/items/milk', unitsPerItem: 1, unitPrice: 10 },
+            { itemHrid: '/items/rennet', unitsPerItem: 1, unitPrice: 10 },
+            { itemHrid: '/items/milk', unitsPerItem: 1, unitPrice: 10 },
+        ],
+    };
+    const bag = { '/items/milk': 3, '/items/rennet': 100 };
+    const heldOf = (hrid) => bag[hrid] || 0;
+
+    test('held ingredients are used first: the total is the cash still to spend', () => {
+        const result = evaluateRow(row, 4, null, heldOf);
+        // 4 cheese need 8 milk (3 held) and 4 rennet (all held): 5 milk bought
+        expect(result.total).toBe(50);
+        expect(result.held).toEqual([
+            { itemHrid: '/items/milk', units: 3, value: 30 },
+            { itemHrid: '/items/rennet', units: 4, value: 40 },
+        ]);
+    });
+
+    test('one stack is never spent by two lines of the same ingredient', () => {
+        const result = evaluateRow(row, 1, null, heldOf);
+        // 1 cheese: 2 milk, both held, 1 rennet held
+        expect(result.total).toBe(0);
+        expect(result.held.find((entry) => entry.itemHrid === '/items/milk').units).toBe(2);
+    });
+
+    test('nothing held, or no inventory reader: full price', () => {
+        expect(evaluateRow(row, 4, null, () => 0).total).toBe(120);
+        expect(evaluateRow(row, 4).total).toBe(120);
+    });
+
+    test('an incomplete row stays incomplete even when its ingredients are held', () => {
+        expect(evaluateRow({ ...row, incomplete: 'no price for Rennet' }, 4, null, heldOf).total).toBeNull();
+    });
+
+    test('a recipe row carries its ingredients per item made, at the price it charged them', async () => {
+        game.inventory = [];
+        const { rows } = await findItemRoutes('/items/cheese');
+        const craft = byLabel(rows, 'craft');
+        // 5 milk an action, 100 actions and 100 cheese an hour
+        expect(craft.inputs).toEqual([{ itemHrid: '/items/milk', unitsPerItem: 5, unitPrice: 10 }]);
+        expect(evaluateRow(craft, 2, null, (hrid) => (hrid === '/items/milk' ? 4 : 0)).total).toBeCloseTo(
+            60 * 2 - 4 * 10
+        );
     });
 });
 
