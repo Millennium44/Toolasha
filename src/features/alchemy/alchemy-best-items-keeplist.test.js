@@ -148,6 +148,12 @@ vi.mock('../market/self-use-wanted.js', () => {
     };
 });
 
+vi.mock('../../utils/panel-geometry.js', () => ({
+    clampPanelToViewport: () => null,
+    saveCollapsed: async () => {},
+    wasCollapsed: async () => false,
+    savedSize: async () => null,
+}));
 const FRENZY = '/items/frenzy';
 const SHELL = '/items/spike_shell';
 const ESSENCE = '/items/alchemy_essence';
@@ -420,5 +426,36 @@ describe('the Keep list tab', () => {
         expect(keep.writes).toEqual([]);
         expect(keep.byChar.c1).toEqual([SHELL]);
         expect(pressed(FRENZY)).toBe('sell');
+    });
+});
+
+describe('the folded dialog header', () => {
+    const line = () => q('.toolasha-minimize-summary');
+
+    test('names the Keep list tab with its sold and kept counts, only while folded', async () => {
+        await openKeepList();
+        expect(line().style.display).toBe('none');
+        bestItems.minimizeCtl.setCollapsed(true);
+        // Spike Shell is marked, and a mark means sold under the default meaning
+        expect(line().textContent).toBe('Keep list: 1 sold \u00b7 2 kept');
+        expect(line().style.display).not.toBe('none');
+        // A redraw while folded leaves the body folded
+        bestItems.renderTable();
+        expect(q('[data-mwi-best-panel]').style.display).toBe('none');
+        bestItems.minimizeCtl.setCollapsed(false);
+        expect(line().style.display).toBe('none');
+        expect(text()).not.toContain('could not be drawn');
+    });
+
+    test('a throwing read shows nothing and the header survives', async () => {
+        await openKeepList();
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(bestItems, 'minimizedSummary').mockImplementation(() => {
+            throw new Error('boom');
+        });
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().style.display).toBe('none');
+        expect(bestItems.minimizeCtl.button.isConnected).toBe(true);
+        errors.mockRestore();
     });
 });

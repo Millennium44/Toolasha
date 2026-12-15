@@ -75,6 +75,7 @@ import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../.
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
 import { AlchemyKeepListPanel } from './alchemy-best-items-keeplist.js';
+import { attachMinimize } from '../../utils/panel-minimize.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -634,6 +635,8 @@ class AlchemyBestItems {
             this.endCheckProgress(null);
             this.unmountPanels();
             if (this.modal?.parentNode) this.modal.remove();
+            this.minimizeCtl?.destroy();
+            this.minimizeCtl = null;
             this.modal = null;
             this.cachedRankings = {};
             // An opening still waiting on storage must not draw into a modal that is gone
@@ -1239,6 +1242,20 @@ class AlchemyBestItems {
         // Back on the Lookup tab: the keep list, prices or held counts may have moved while it was away,
         // and leaving it cancelled any lookup in flight
         else if (id === 'lookup' && switched) this.lookupPanel?.refresh();
+    }
+
+    /**
+     * The folded header's line: the open tab and its key figure, read from what the tab last drew.
+     * @returns {string|null}
+     */
+    minimizedSummary() {
+        if (!this.modal || this.modal.style.display === 'none') return null;
+        if (this.panel === 'lookup') return `Lookup: ${this.lookupPanel?.summaryText || 'no item chosen'}`;
+        if (this.panel === 'keeplist') return `Keep list: ${this.keepListPanel?.summaryText || 'loading'}`;
+        const typeLabel = this.currentType.charAt(0).toUpperCase() + this.currentType.slice(1);
+        const top = this.topRow;
+        if (!top || top.type !== this.currentType) return `${typeLabel}: no items`;
+        return `${typeLabel}: ${top.name} \u00b7 ${formatKMB(top.profitPerHour)}/hr`;
     }
 
     /**
@@ -2076,6 +2093,20 @@ class AlchemyBestItems {
         content.appendChild(panelContainer);
 
         this.modal.appendChild(content);
+        // Minimize folds the dialog to its header; the status line names the tab and its key figure
+        this.minimizeCtl = attachMinimize({
+            panel: content,
+            header,
+            body: [controls, searchRow, filterRow, checkProgress, tableContainer, panelContainer],
+            panelKey: 'alchemyBestItemsModal',
+            beforeEl: closeBtn,
+            accent: GAME_COLORS.text,
+            summary: () => this.minimizedSummary(),
+            // Redraws skipped while folded are caught up on the way back
+            onToggle: (collapsed) => {
+                if (!collapsed && this.modal) this.renderTable();
+            },
+        });
         markToolashaSurface(this.modal, 'modal');
         document.body.appendChild(this.modal);
         this.updatePricingSelects();
@@ -2083,6 +2114,8 @@ class AlchemyBestItems {
 
     renderTable() {
         if (!this.modal) return;
+        // A folded dialog draws nothing (a redraw would unhide its body); unfolding redraws
+        if (this.minimizeCtl?.collapsed) return;
         if (this.panel) {
             this.renderPanel();
             return;
@@ -2181,6 +2214,15 @@ class AlchemyBestItems {
         // They are drawn after it, unranked, only while "Show hidden" is on
         const visibleSorted = sorted.filter((r) => !this.isHidden(this.currentType, r.itemHrid));
         const hiddenSorted = sorted.filter((r) => this.isHidden(this.currentType, r.itemHrid));
+        // Kept for the folded header's line
+        const topItem = visibleSorted[0];
+        this.topRow = topItem
+            ? {
+                  type: this.currentType,
+                  name: topItem.name || dataManager.getItemDetails(topItem.itemHrid)?.name || topItem.itemHrid,
+                  profitPerHour: topItem.profitPerHour,
+              }
+            : null;
         if (hiddenSorted.length === 0) this.showHidden = false;
         const showHidden = this.showHidden;
         const hiddenToggle = this.modal.querySelector('[data-mwi-hidden-toggle]');

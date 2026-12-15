@@ -230,6 +230,12 @@ vi.mock('../market/tooltip-prices.js', () => ({
 }));
 
 const yielding = vi.hoisted(() => ({ calls: 0, onYield: null }));
+vi.mock('../../utils/panel-geometry.js', () => ({
+    clampPanelToViewport: () => null,
+    saveCollapsed: async () => {},
+    wasCollapsed: async () => false,
+    savedSize: async () => null,
+}));
 vi.mock('../../utils/yield-to-browser.js', () => ({
     yieldToBrowser: async () => {
         yielding.calls += 1;
@@ -3483,5 +3489,62 @@ describe('the Retransmute/hr sort', () => {
         } finally {
             bestItems.unsubscribePricingChanges();
         }
+    });
+});
+
+describe('the folded dialog header on a ranking tab', () => {
+    const line = () => bestItems.modal.querySelector('.toolasha-minimize-summary');
+    const row = (name, profitPerHour) => ({
+        itemHrid: `/items/${name}`,
+        name,
+        itemLevel: 10,
+        itemPrice: 0,
+        profitPerHour,
+        xpPerHour: 1,
+        catalyst: null,
+        profitData: null,
+    });
+
+    function draw(rows) {
+        bestItems.createModal();
+        bestItems.modal.style.display = 'flex';
+        bestItems.currentType = 'coinify';
+        bestItems.cachedRankings.coinify = rows;
+        bestItems.renderTable();
+    }
+
+    test('names the tab and the top row, only while folded', () => {
+        draw([row('donut', 1_200_000), row('cake', 3_400_000)]);
+        expect(line().style.display).toBe('none');
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('Coinify: cake \u00b7 3.4M/hr');
+        bestItems.minimizeCtl.setCollapsed(false);
+        expect(line().style.display).toBe('none');
+        expect(bestItems.modal.querySelector('[data-mwi-best-table]').textContent).not.toContain('could not be drawn');
+    });
+
+    test('an empty ranking says no items, and a redraw while folded leaves the body folded', () => {
+        draw([]);
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('Coinify: no items');
+        bestItems.cachedRankings.coinify = [row('donut', 5)];
+        bestItems.renderTable();
+        expect(bestItems.modal.querySelector('[data-mwi-best-table]').style.display).toBe('none');
+        bestItems.minimizeCtl.setCollapsed(false);
+        expect(bestItems.modal.querySelectorAll('tbody tr').length).toBe(1);
+    });
+
+    test('a closed dialog and a throwing read show nothing', () => {
+        draw([row('donut', 5)]);
+        bestItems.modal.style.display = 'none';
+        expect(bestItems.minimizedSummary()).toBeNull();
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        bestItems.modal.style.display = 'flex';
+        vi.spyOn(bestItems, 'minimizedSummary').mockImplementation(() => {
+            throw new Error('boom');
+        });
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().style.display).toBe('none');
+        errors.mockRestore();
     });
 });

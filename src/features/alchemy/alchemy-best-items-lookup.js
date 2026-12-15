@@ -122,6 +122,8 @@ export class AlchemyLookupPanel {
         this.hooks = hooks;
         this.root = null;
         this.itemHrid = null;
+        /** One line for the folded dialog's header, set by the last draw */
+        this.summaryText = '';
         this.want = 1;
         this.goldOverride = null;
         /** This lookup's own choices, by output hrid: 'keep', 'sell', 'ignore' or 'retransmute'. Never saved */
@@ -486,6 +488,7 @@ export class AlchemyLookupPanel {
         const result = this.result;
         const status = this.statusEl;
         status.textContent = '';
+        this.summaryText = '';
         if (!this.itemHrid && result?.status !== 'unknown') {
             status.textContent =
                 'Type an item to see every alchemy route to it and what it turns into. English item names.';
@@ -535,6 +538,14 @@ export class AlchemyLookupPanel {
         const host = this.getItEl;
         const getIt = result.getIt;
         const target = result.itemHrid;
+        // What the folded header says: the best route's saving, or the plain buy price
+        {
+            const name = itemName(target);
+            const savings = (getIt.rows || []).map((row) => row.savingPerUnit).filter((v) => Number.isFinite(v));
+            if (getIt.targetAsk === null) this.summaryText = `${name} \u2014 no buy price`;
+            else if (savings.length > 0) this.summaryText = `${name} \u2014 best saves ${signed(Math.max(...savings))}`;
+            else this.summaryText = `${name} \u2014 buy it at ${money(getIt.targetAsk)}`;
+        }
         const held = this.hooks.heldOf?.(target) ?? 0;
         const head = el('div', 'font-weight: 600; margin-bottom: 4px;');
         if (!(getIt.want > 0)) {

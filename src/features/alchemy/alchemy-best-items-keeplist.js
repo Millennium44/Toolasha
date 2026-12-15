@@ -102,6 +102,8 @@ export class AlchemyKeepListPanel {
         this.marks = null;
         this.owner = null;
         this.search = '';
+        /** One line for the folded dialog's header, set by the last draw */
+        this.summaryText = '';
         this.filter = 'all';
         this.sort = 'name';
         this.busy = new Set();
@@ -373,6 +375,7 @@ export class AlchemyKeepListPanel {
                 : 'Marks mean "keep these, sell the rest" (Settings). Changes here are saved to your keep list.';
         this.tableEl.replaceChildren();
         this.countEl.textContent = '';
+        this.summaryText = '';
         this.statusEl.textContent = this.message;
         const clear = this.root.querySelector('[data-mwi-keeplist-clear]');
         try {
@@ -397,6 +400,11 @@ export class AlchemyKeepListPanel {
                 this.statusEl.textContent = 'No item comes out of alchemy.';
                 return;
             }
+            const marked = rows.filter((row) => this.marks.has(row.hrid)).length;
+            this.summaryText =
+                meaning === 'sell'
+                    ? `${marked} sold \u00b7 ${rows.length - marked} kept`
+                    : `${marked} kept \u00b7 ${rows.length - marked} sold`;
             const visible = this.visibleRows(rows, meaning);
             this.countEl.textContent = `${visible.length} of ${rows.length} items`;
             if (visible.length === 0) {

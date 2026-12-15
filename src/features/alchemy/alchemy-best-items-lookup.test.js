@@ -150,6 +150,12 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
 const TARGET = '/items/provoke';
 const BOOK = '/items/elusiveness';
 const BOOK_B = '/items/vampirism';
+vi.mock('../../utils/panel-geometry.js', () => ({
+    clampPanelToViewport: () => null,
+    saveCollapsed: async () => {},
+    wasCollapsed: async () => false,
+    savedSize: async () => null,
+}));
 const FRENZY = '/items/frenzy';
 const SHELL = '/items/spike_shell';
 const NOPRICE = '/items/mystery';
@@ -481,5 +487,21 @@ describe('the Lookup tab', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('the folded dialog header', () => {
+    const line = () => q('.toolasha-minimize-summary');
+
+    test('names the Lookup tab and its item while folded, and says so before an item is chosen', async () => {
+        openLookup();
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('Lookup: no item chosen');
+        bestItems.minimizeCtl.setCollapsed(false);
+        expect(line().style.display).toBe('none');
+        await pick('provoke');
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toMatch(/^Lookup: Provoke \u2014 (best saves|buy it at|no buy price)/);
+        expect(panelText()).not.toContain('could not be drawn');
     });
 });
