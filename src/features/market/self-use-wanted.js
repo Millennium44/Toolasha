@@ -33,6 +33,14 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { registerSyncMerge, onSyncPullApplied } from '../../utils/sync-merge-registry.js';
+import {
+    CHOICES_KEY_PREFIX,
+    RECORD_MODES,
+    isReadableChoices,
+    mergeChoiceRecords,
+    readChoices,
+    toChoicesRecord,
+} from './self-use-choices.js';
 
 /** Storage key base; the key is `${STORAGE_KEY_PREFIX}_${characterId}` */
 export const STORAGE_KEY_PREFIX = 'selfUseWanted';
@@ -160,6 +168,139 @@ registerSyncMerge({
     liveSafe: true,
 });
 
+registerSyncMerge({
+    store: 'settings',
+    base: CHOICES_KEY_PREFIX,
+    merge: mergeChoiceRecords,
+    label: 'Self-use choices',
+    // Every writer is a `storage.update` read-fold-write on the stored value; the cache is display only
+    liveSafe: true,
+});
+
+// ---- The Retransmute / Ignore choices (self-use-choices.js): a record of their own, never the marks ----
+
+/** @type {Object<string, {mode: string|null, at: number}>|null} The current character's entries */
+let choicesCache = null;
+
+/** Which character `choicesCache` belongs to */
+let choicesCharId = null;
+
+/** Bumped on every adoption, so a read that started before one knows it is stale */
+let choicesGeneration = 0;
+
+/**
+ * The storage key of one character's choices.
+ * @param {string} charId
+ * @returns {string}
+ */
+function choicesKeyFor(charId) {
+    return `${CHOICES_KEY_PREFIX}_${charId}`;
+}
+
+/**
+ * Make entries the choices cache for a character.
+ * @param {string} charId
+ * @param {Object} entries
+ */
+function adoptChoices(charId, entries) {
+    choicesCache = entries;
+    choicesCharId = charId;
+    choicesGeneration += 1;
+}
+
+/**
+ * Load the current character's choices, reloading whenever the character changed since the cache was filled. A
+ * failed read answers no choices and caches nothing, so the next call reads again.
+ * @returns {Promise<Object>} The entries
+ */
+async function loadChoices() {
+    watchOtherTabs();
+    const charId = currentCharId();
+    if (choicesCache !== null && choicesCharId === charId) return choicesCache;
+    const generation = choicesGeneration;
+    let entries = {};
+    try {
+        entries = readChoices(await storage.getJSON(choicesKeyFor(charId), 'settings', null));
+    } catch (error) {
+        console.error('[SelfUseWanted] Reading the saved choices failed:', error);
+        return {};
+    }
+    // A switch during the read must not file these under the newcomer; a change adopted meanwhile is newer
+    if (charId !== currentCharId()) return entries;
+    if (generation !== choicesGeneration && choicesCache !== null && choicesCharId === charId) return choicesCache;
+    if (generation !== choicesGeneration) return entries;
+    adoptChoices(charId, entries);
+    return entries;
+}
+
+/**
+ * Re-read the cached character's choices after another tab or a sync pull wrote them, and tell listeners.
+ * @returns {Promise<void>}
+ */
+async function reloadChoices() {
+    const charId = choicesCharId;
+    if (charId === null) return;
+    const generation = choicesGeneration;
+    try {
+        const entries = readChoices(await storage.getJSON(choicesKeyFor(charId), 'settings', null));
+        if (charId !== currentCharId() || charId !== choicesCharId) return;
+        if (generation !== choicesGeneration) return reloadChoices();
+        adoptChoices(charId, entries);
+        notify();
+    } catch (error) {
+        console.error('[SelfUseWanted] Reload of the saved choices failed:', error);
+    }
+}
+
+/**
+ * Set or clear one item's saved Retransmute / Ignore choice in one read-check-write (`storage.update`), checked
+ * against what is stored: the character is captured first and re-checked inside the transaction and after it (a
+ * switch writes nothing and files nothing under the newcomer), and a record stamped by a newer build is left alone.
+ * @param {string} itemHrid
+ * @param {'retransmute'|'ignore'|null} mode - Null clears the item's choice
+ * @returns {Promise<boolean>} Whether it was saved
+ */
+async function writeChoice(itemHrid, mode) {
+    if (mode !== null && !RECORD_MODES.includes(mode)) return false;
+    const charId = currentCharId();
+    watchOtherTabs();
+    let refused = false;
+    try {
+        const outcome = await storage.update(
+            choicesKeyFor(charId),
+            (current) => {
+                if (charId !== currentCharId()) {
+                    refused = true;
+                    return undefined;
+                }
+                // Nothing stored is an empty record; one this build cannot read is never overwritten
+                if (current !== undefined && current !== null && !isReadableChoices(current)) {
+                    refused = true;
+                    return undefined;
+                }
+                const items = readChoices(current);
+                // Clearing what has no choice writes nothing: no stamp for an item that never had one
+                if (mode === null && (!items[itemHrid] || items[itemHrid].mode === null)) return undefined;
+                items[itemHrid] = { mode, at: Date.now() };
+                return toChoicesRecord(items);
+            },
+            'settings'
+        );
+        if (refused || charId !== currentCharId() || !outcome) {
+            if (refused || charId !== currentCharId()) {
+                console.warn('[SelfUseWanted] Saved choice not written: the character changed or the record is newer');
+            }
+            return false;
+        }
+        adoptChoices(charId, readChoices(outcome.value));
+        notify();
+        return true;
+    } catch (error) {
+        console.error('[SelfUseWanted] Saving a choice failed:', error);
+        return false;
+    }
+}
+
 /**
  * Load the current character's list, reloading whenever the character changed
  * since the cache was filled.
@@ -231,8 +372,11 @@ function watchOtherTabs() {
     // value), so a re-read of the stored list is the whole refresh.
     if (!unsubscribePulls) {
         unsubscribePulls = onSyncPullApplied((written) => {
-            if (cache === null || cacheCharId === null) return;
             const keys = written?.settings;
+            if (Array.isArray(keys) && choicesCharId !== null && keys.includes(choicesKeyFor(choicesCharId))) {
+                reloadChoices();
+            }
+            if (cache === null || cacheCharId === null) return;
             if (Array.isArray(keys) && keys.includes(keyFor(cacheCharId))) return reloadFromStorage();
         });
     }
@@ -240,6 +384,15 @@ function watchOtherTabs() {
     unsubscribeWrites = storage.onWrite(({ storeName, keys, origin } = {}) => {
         if (origin !== 'remote' && storeName !== null) return;
         if (storeName !== null && storeName !== 'settings') return;
+        if (
+            choicesCharId !== null &&
+            (storeName === null ||
+                !Array.isArray(keys) ||
+                keys.length === 0 ||
+                keys.includes(choicesKeyFor(choicesCharId)))
+        ) {
+            reloadChoices();
+        }
         if (cache === null || cacheCharId === null) return;
         if (Array.isArray(keys) && keys.length > 0 && !keys.includes(keyFor(cacheCharId))) return;
         reloadFromStorage();
@@ -260,6 +413,9 @@ function stopWatching() {
     cache = null;
     cacheCharId = null;
     cacheGeneration += 1;
+    choicesCache = null;
+    choicesCharId = null;
+    choicesGeneration += 1;
 }
 
 /**
@@ -298,7 +454,7 @@ async function reloadFromStorage() {
 
 /** Tell every listener the list changed, and relabel the chips on screen */
 function notify() {
-    if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined' && cache !== null) {
         for (const chip of document.querySelectorAll(`.${KEEP_CHIP_CLASS}`)) {
             const hrid = chip.getAttribute('data-item-hrid');
             if (hrid) chip.textContent = keepChipLabel(cache?.includes(hrid) ?? false);
@@ -441,6 +597,30 @@ const selfUseWanted = {
     },
 
     /**
+     * The current character's saved Retransmute / Ignore choices, loaded if needed.
+     * @returns {Promise<Object<string, {mode: string|null, at: number}>>}
+     */
+    loadChoices,
+
+    /**
+     * One item's saved Retransmute / Ignore choice from the cache, synchronously.
+     * @param {string} itemHrid
+     * @returns {'retransmute'|'ignore'|null} Null: no saved choice, the item's mark gives Keep or Sell
+     */
+    getChoice(itemHrid) {
+        if (choicesCache === null || choicesCharId !== currentCharId()) return null;
+        return choicesCache[itemHrid]?.mode ?? null;
+    },
+
+    /**
+     * Save, or clear with null, one item's Retransmute / Ignore choice. Never touches the marks.
+     * @param {string} itemHrid
+     * @param {'retransmute'|'ignore'|null} mode
+     * @returns {Promise<boolean>} Whether it was saved
+     */
+    setChoice: writeChoice,
+
+    /**
      * Mark or unmark one item.
      * @param {string} itemHrid
      * @param {boolean} keep
@@ -495,6 +675,7 @@ const selfUseWanted = {
         cache = null;
         cacheCharId = null;
         cacheGeneration = 0;
+        choicesGeneration = 0;
         localGeneration = 0;
         reloadSeq = 0;
         adoptedReloadSeq = 0;

@@ -24,7 +24,12 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
-import { RETRANSMUTE_SETTING, retransmuteBookValue, warmBookTerms } from '../../utils/retransmute-value.js';
+import {
+    RETRANSMUTE_SETTING,
+    canRetransmuteItem,
+    retransmuteBookValue,
+    warmBookTerms,
+} from '../../utils/retransmute-value.js';
 import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate, outputPricing } from '../../utils/self-use-alchemy.js';
 import {
     GOLD_RATE_SETTING,
@@ -468,15 +473,21 @@ function initialModeOf(hrid) {
 }
 
 /**
- * Where an output starts in the Lookup panel: Keep only when the player explicitly marked it to keep; a marked
+ * Where an output starts in the Lookup panel: a saved Ignore, or Retransmute where the item can be transmuted,
+ * first; else Keep only when the player explicitly marked it to keep; a marked
  * output in `sell` meaning starts on Sell; an unmarked one starts on `auto` (the better of Sell and Retransmute,
  * Sell where nothing can be retransmuted). `initialModeOf` and `isKeptForSelfUse` stay as they are for every other
  * reader: in `sell` meaning they call every unmarked output kept.
  * @param {string} hrid
- * @returns {'keep'|'sell'|'auto'}
+ * @returns {'keep'|'sell'|'auto'|'ignore'|'retransmute'}
  */
 function startModeOf(hrid) {
     try {
+        // A saved Retransmute / Ignore choice (the Keep list tab) comes first. Retransmute only where the item can
+        // be transmuted; elsewhere the entry reads as no choice and the mark decides
+        const saved = selfUseWanted.getChoice?.(hrid) ?? null;
+        if (saved === 'ignore') return 'ignore';
+        if (saved === 'retransmute' && canRetransmuteItem(hrid)) return 'retransmute';
         if (!selfUseWanted.isMarked(hrid)) return 'auto';
         return isKeptForSelfUse(hrid) ? 'keep' : 'sell';
     } catch (error) {
@@ -563,6 +574,7 @@ async function lookup(itemHrid, options = {}) {
     const owner = dataManager.getCurrentCharacterId();
     try {
         await selfUseWanted.load();
+        await selfUseWanted.loadChoices?.();
     } catch (error) {
         console.error('[AlchemyLookup] Loading the keep list failed:', error);
     }
@@ -655,6 +667,7 @@ const alchemyLookup = {
     lookup,
     bookPrice,
     keepListRows,
+    canRetransmuteItem,
 };
 
 export default alchemyLookup;

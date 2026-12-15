@@ -293,7 +293,9 @@ export class AlchemyLookupPanel {
         const best = alchemyLookup.startModeOf(hrid);
         if (this.allRows === 'sell' || this.allRows === 'keep') return this.allRows;
         // Retransmute where a row offers it, else that row's own start
-        if (this.allRows === 'retransmute') return `${alchemyLookup.RETRANSMUTE_ELSE}${best}`;
+        if (this.allRows === 'retransmute') {
+            return best === 'retransmute' ? best : `${alchemyLookup.RETRANSMUTE_ELSE}${best}`;
+        }
         return best;
     }
 

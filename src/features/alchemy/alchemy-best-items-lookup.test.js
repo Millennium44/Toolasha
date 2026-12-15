@@ -18,6 +18,7 @@ const fakes = vi.hoisted(() => ({
     lookups: [],
     keepListWrites: 0,
     keptByList: new Set(),
+    choices: {},
     inventoryListeners: [],
     reservationListeners: [],
     nav: [],
@@ -84,6 +85,8 @@ vi.mock('../market/self-use-wanted.js', () => ({
             return null;
         },
         isMarked: (hrid) => fakes.keptByList.has(hrid),
+        loadChoices: async () => ({}),
+        getChoice: (hrid) => fakes.choices[hrid] ?? null,
     },
     isKeptForSelfUse: (hrid) => fakes.keptByList.has(hrid),
     keptSignature: () => '',
@@ -273,6 +276,7 @@ beforeEach(() => {
     fakes.mode = 'standard';
     fakes.keepListWrites = 0;
     fakes.keptByList = new Set();
+    fakes.choices = {};
     fakes.held = {};
     fakes.inventoryListeners = [];
     fakes.reservationListeners = [];
@@ -595,6 +599,55 @@ describe('the Lookup tab', () => {
             button.click();
             expect(fakes.shopping[0].items).toEqual([{ itemHrid: TARGET, name: 'Provoke', count: 3 }]);
             expect(fakes.shopping[0].options).toEqual({ heading: 'Alchemy: Provoke' });
+        });
+    });
+
+    describe('saved Retransmute / Ignore choices seed the outputs', () => {
+        const startOf = (hrid) => bestItems.lookupPanel.modeOf(hrid);
+
+        test('a saved Ignore starts the output on Ignore, with its buttons showing it', async () => {
+            fakes.choices = { [FRENZY]: 'ignore' };
+            openLookup();
+            await pick('Provoke');
+            expect(startOf(FRENZY)).toBe('ignore');
+            qa('[data-mwi-lookup-source]')
+                .find((r) => r.textContent.includes('Elusiveness'))
+                .click();
+            const line = q(`[data-mwi-lookup-line="${FRENZY}"]`);
+            expect(line.querySelector('[aria-pressed="true"]').getAttribute('data-mwi-lookup-mode')).toBe('ignore');
+            expect(line.textContent).toContain('ignored (0)');
+            // A press on this screen is this screen's own, and the saved choice is not written
+            line.querySelector('[data-mwi-lookup-mode="sell"]').click();
+            await settle();
+            expect(startOf(FRENZY)).toBe('sell');
+            expect(fakes.keepListWrites).toBe(0);
+        });
+
+        test('a saved Retransmute starts there only for an item that can be transmuted, else the mark decides', async () => {
+            fakes.choices = { [FRENZY]: 'retransmute', [SHELL]: 'retransmute' };
+            game.items = {
+                ...ITEMS,
+                [SHELL]: {
+                    name: 'Spike Shell',
+                    alchemyDetail: {
+                        transmuteSuccessRate: 0.5,
+                        transmuteDropTable: [{ itemHrid: FRENZY, minCount: 1, maxCount: 1, dropRate: 1 }],
+                    },
+                },
+            };
+            openLookup();
+            await pick('Provoke');
+            expect(startOf(SHELL)).toBe('retransmute');
+            expect(startOf(FRENZY)).toBe('auto');
+            // All rows: Retransmute keeps a saved Retransmute as it is rather than nesting it
+            await bestItems.lookupPanel.setAllRows('retransmute');
+            expect(startOf(SHELL)).toBe('retransmute');
+            expect(startOf(FRENZY)).toBe(`${'retransmute-else:'}auto`);
+            // Keep marked in the saved list still wins over nothing: no entry, a mark that means keep
+            fakes.choices = {};
+            fakes.keptByList = new Set([FRENZY]);
+            await bestItems.lookupPanel.setAllRows('best');
+            expect(startOf(FRENZY)).toBe('keep');
         });
     });
 

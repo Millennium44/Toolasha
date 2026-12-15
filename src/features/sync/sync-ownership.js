@@ -330,6 +330,8 @@ export const OWNED_KEY_PREFIXES = [
     'alchemyProtectedCategories_',
     // The self-use keep list (`features/market/self-use-wanted.js`)
     'selfUseWanted_',
+    // The saved Retransmute / Ignore choices beside it (`features/market/self-use-choices.js`)
+    'selfUseChoices_',
     'enhancementItemPins',
     'enhancementTracker_',
     'networth_exclusions_',

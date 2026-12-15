@@ -26,6 +26,9 @@ const MARK_MEANING_KEY = 'selfUse_markMeaning';
 /** How long typing in the search box settles before the list redraws */
 const SEARCH_DEBOUNCE_MS = 200;
 
+/** The Show filters and the effective choice each one lists */
+const FILTER_CHOICE = { kept: 'keep', sold: 'sell', retransmute: 'retransmute', ignore: 'ignore' };
+
 export const SORTS = {
     name: 'Name',
     kept: 'Kept / sold',
@@ -100,6 +103,8 @@ export class AlchemyKeepListPanel {
         this.root = null;
         /** The marks on screen and whose they are; null until a load for the current character resolved */
         this.marks = null;
+        /** The saved Retransmute / Ignore choices on screen, by item (never the marks) */
+        this.choices = {};
         this.owner = null;
         this.search = '';
         this.filter = 'all';
@@ -142,6 +147,8 @@ export class AlchemyKeepListPanel {
             ['all', 'All'],
             ['kept', 'Kept'],
             ['sold', 'Sold'],
+            ['retransmute', 'Retransmute'],
+            ['ignore', 'Ignored'],
         ]) {
             const button = el('button', '', label);
             button.type = 'button';
@@ -214,6 +221,7 @@ export class AlchemyKeepListPanel {
         this.searchTimer = null;
         this.loadSeq++;
         this.marks = null;
+        this.choices = {};
         this.owner = null;
         this.busy.clear();
     }
@@ -238,13 +246,16 @@ export class AlchemyKeepListPanel {
         if (owner !== this.owner) {
             // Never show (or press against) one character's marks under another
             this.marks = null;
+            this.choices = {};
             this.owner = null;
         }
         this.render();
         if (!owner) return;
         let list;
+        let entries = {};
         try {
             list = await selfUseWanted.load();
+            entries = (await selfUseWanted.loadChoices?.()) ?? {};
         } catch (error) {
             console.error('[AlchemyKeepList] Loading the keep list failed:', error);
             if (seq === this.loadSeq) {
@@ -258,35 +269,46 @@ export class AlchemyKeepListPanel {
         if (owner !== currentCharacter()) return this.reload();
         this.owner = owner;
         this.marks = new Set(Array.isArray(list) ? list : []);
+        this.choices = {};
+        for (const [hrid, entry] of Object.entries(entries)) if (entry?.mode) this.choices[hrid] = entry.mode;
         this.render();
     }
 
     /**
-     * Press Keep or Sell on one item: set the mark that gives that choice under the meaning now.
+     * Press Keep, Sell, Retransmute or Ignore on one item. Keep and Sell set the mark that gives that choice under
+     * the meaning now (as they always did), then clear the item's Retransmute / Ignore entry; Retransmute and Ignore
+     * write only that entry and leave the marks alone. The mark is written first and the entry cleared only if it
+     * saved, so a failure between the two leaves what is stored, never a half-inverted choice.
      * @param {string} hrid
-     * @param {boolean} keep
+     * @param {'keep'|'sell'|'retransmute'|'ignore'} choice
      * @returns {Promise<void>}
      */
-    async press(hrid, keep) {
+    async press(hrid, choice) {
         if (this.busy.has(hrid) || this.marks === null) return;
         const owner = currentCharacter();
         if (!owner || owner !== this.owner) {
             await this.reload();
             return;
         }
-        const mark = markFor(keep, markMeaning());
-        if (this.marks.has(hrid) === mark) return;
+        const own = choice === 'retransmute' || choice === 'ignore';
+        const mark = own ? null : markFor(choice === 'keep', markMeaning());
+        if (own ? this.choices[hrid] === choice : this.marks.has(hrid) === mark && !this.choices[hrid]) return;
         this.busy.add(hrid);
         this.message = '';
         this.render();
-        let saved = null;
+        let saved = false;
         try {
-            saved = await selfUseWanted.setKept(hrid, mark);
+            if (own) {
+                saved = await selfUseWanted.setChoice(hrid, choice);
+            } else {
+                const markSaved = this.marks.has(hrid) === mark || (await selfUseWanted.setKept(hrid, mark)) !== null;
+                saved = markSaved && (await selfUseWanted.setChoice(hrid, null));
+            }
         } catch (error) {
-            console.error('[AlchemyKeepList] Saving a mark failed:', error);
+            console.error('[AlchemyKeepList] Saving a choice failed:', error);
         }
         this.busy.delete(hrid);
-        if (saved === null) this.message = 'Not saved: your keep list is unchanged.';
+        if (!saved) this.message = 'Not saved: your keep list is unchanged.';
         // What is stored, not what was pressed
         await this.reload();
     }
@@ -330,14 +352,14 @@ export class AlchemyKeepListPanel {
      */
     visibleRows(rows, meaning) {
         const kept = (hrid) => (meaning === 'sell' ? !this.marks.has(hrid) : this.marks.has(hrid));
-        const withState = rows.map((row) => ({
-            ...row,
-            kept: kept(row.hrid),
-            owned: this.hooks.heldOf?.(row.hrid) ?? 0,
-        }));
+        // The effective choice: a saved Retransmute / Ignore entry, else the mark's Keep or Sell
+        const withState = rows.map((row) => {
+            const choice = this.choices[row.hrid] ?? (kept(row.hrid) ? 'keep' : 'sell');
+            return { ...row, choice, kept: choice === 'keep', owned: this.hooks.heldOf?.(row.hrid) ?? 0 };
+        });
         const filtered = withState.filter(
             (row) =>
-                (this.filter === 'all' || (this.filter === 'kept') === row.kept) &&
+                (this.filter === 'all' || FILTER_CHOICE[this.filter] === row.choice) &&
                 (!this.search || row.name.toLowerCase().includes(this.search))
         );
         // Unpriced rows sort last whichever way; names break ties
@@ -418,7 +440,7 @@ export class AlchemyKeepListPanel {
     table(rows) {
         const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
         const head = el('tr', `color: ${GAME_COLORS.textDim};`);
-        for (const label of ['Item', 'Made by (alchemy)', 'Owned', 'Buy', 'Sell (tax)', 'Keep or sell']) {
+        for (const label of ['Item', 'Made by (alchemy)', 'Owned', 'Buy', 'Sell (tax)', 'Your choice']) {
             head.appendChild(el('th', label === 'Item' || label.startsWith('Made') ? CELL_LEFT : CELL, label));
         }
         table.appendChild(head);
@@ -435,16 +457,23 @@ export class AlchemyKeepListPanel {
             tr.appendChild(el('td', CELL, price(row.buy)));
             tr.appendChild(el('td', CELL, price(row.sell)));
             const toggles = el('td', CELL);
-            for (const keep of [true, false]) {
-                const button = el('button', '', keep ? 'Keep' : 'Sell');
+            for (const [choice, label] of [
+                ['keep', 'Keep'],
+                ['sell', 'Sell'],
+                ['retransmute', 'Retransmute'],
+                ['ignore', 'Ignore'],
+            ]) {
+                // Retransmute only where the item can be transmuted, as on the Lookup's output buttons
+                if (choice === 'retransmute' && !alchemyLookup.canRetransmuteItem?.(row.hrid)) continue;
+                const button = el('button', '', label);
                 button.type = 'button';
-                button.setAttribute('data-mwi-keeplist-toggle', keep ? 'keep' : 'sell');
-                button.setAttribute('aria-pressed', String(row.kept === keep));
+                button.setAttribute('data-mwi-keeplist-toggle', choice);
+                button.setAttribute('aria-pressed', String(row.choice === choice));
                 styleGameButton(button, 'quiet', true);
                 button.style.padding = '1px 8px';
-                setButtonVariant(button, row.kept === keep ? 'primary' : 'quiet');
+                setButtonVariant(button, row.choice === choice ? 'primary' : 'quiet');
                 button.disabled = this.busy.has(row.hrid);
-                button.addEventListener('click', () => this.press(row.hrid, keep));
+                button.addEventListener('click', () => this.press(row.hrid, choice));
                 toggles.appendChild(button);
             }
             tr.appendChild(toggles);
