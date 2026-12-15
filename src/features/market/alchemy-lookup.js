@@ -191,6 +191,7 @@ function modePricing(modeOf, goldPerHour = 0) {
  *   runs        = want / target per action
  *   cost        = want × (cost per unit + time cost per unit) − held discount
  *   inputUnits  = copies of the source the runs use up, net of those a transmute returns
+ *   inputPerRun = the same for one whole run (a run is done whole: Repeat is a whole number)
  *   held        = copies of the source you hold, used first and charged at their bid after tax, for the
  *                 copies the runs use up net of those a transmute returns
  *                 (what selling them would pay) instead of the buy price; never free
@@ -237,7 +238,8 @@ export function computeGetIt(targetHrid, deps) {
         const returnedPerAction = (evaluation.lines || [])
             .filter((line) => line.role === 'self')
             .reduce((sum, line) => sum + line.units, 0);
-        const inputUnits = Math.max(0, runs * ((basis?.bulk ?? 1) - returnedPerAction));
+        const inputPerRun = Math.max(0, (basis?.bulk ?? 1) - returnedPerAction);
+        const inputUnits = runs * inputPerRun;
         const held = Math.max(0, Number(heldOf(source.sourceHrid)) || 0);
         const heldUsed = Math.min(held, inputUnits);
         const heldValue = sellOf(source.sourceHrid);
@@ -262,6 +264,7 @@ export function computeGetIt(targetHrid, deps) {
             extrasValue: runs * evaluation.creditPerAction,
             held,
             inputUnits,
+            inputPerRun,
             heldUsed,
             heldDiscount,
             totalCost,

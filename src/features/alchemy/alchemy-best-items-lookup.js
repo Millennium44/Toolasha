@@ -561,7 +561,9 @@ export class AlchemyLookupPanel {
         };
         const runs = Math.ceil(row.runs - 1e-9);
         const source = itemName(row.sourceHrid);
-        const shortfall = Math.ceil((row.inputUnits ?? 0) - (row.held ?? 0) - 1e-9);
+        // Whole runs are what Set up fills in, so whole runs are what the stock has to cover
+        const wholeNeed = Math.ceil(runs * (row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
+        const shortfall = Math.max(0, wholeNeed - Math.floor(row.held ?? 0));
         const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false;
         const buy = () =>
             this.hooks.buy(
@@ -606,7 +608,7 @@ export class AlchemyLookupPanel {
         if (canBuy && shortfall > 0) {
             make(
                 `Buy ${qtyText(shortfall)}`,
-                `You hold ${qtyText(row.held)} of the ${qtyText(Math.ceil(row.inputUnits))} ${source} ` +
+                `You hold ${qtyText(row.held)} of the ${qtyText(wholeNeed)} ${source} ` +
                     'these runs use. Opens the market buy for the rest.',
                 'data-mwi-lookup-buy',
                 buy

@@ -561,6 +561,38 @@ describe('the Lookup tab', () => {
             expect(fakes.nav).toEqual([]);
         });
 
+        test('the shortfall covers the whole runs Set up fills, not the fractional need', async () => {
+            // Ten per action: Provoke at 2 a run means 1 wanted is half a run, but Repeat 1 spends 9 net books
+            fakes.run = (itemHrid) => ({
+                itemHrid,
+                actionsPerHour: 100,
+                successRate: 1,
+                requirementCosts: [
+                    { itemHrid, count: 10 },
+                    { itemHrid: '/items/coin', count: 100, costPerAction: 100 },
+                ],
+                catalystCostPerHour: 0,
+                totalTeaCostPerHour: 0,
+                dropRevenues: [],
+            });
+            openLookup();
+            await pick('Provoke');
+            const row = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            expect(row.runs).toBeLessThan(1);
+            expect(row.inputUnits).toBeLessThan(row.inputPerRun);
+            const need = Math.ceil(row.inputPerRun - 1e-9);
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(
+                `Buy ${need}.0, then set up`
+            );
+            fakes.held[BOOK] = 3;
+            bestItems.subscribePricingChanges();
+            for (const cb of fakes.inventoryListeners) cb();
+            await new Promise((resolve) => setTimeout(resolve, 900));
+            await settle();
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}.0`);
+            bestItems.unsubscribePricingChanges();
+        });
+
         test('with no stock and no buying (Iron Cow) Set up is disabled and says why', async () => {
             fakes.mode = 'ironcow';
             openLookup();
