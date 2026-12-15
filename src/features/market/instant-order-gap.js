@@ -153,22 +153,10 @@ export function walkAsks(asks, limit, quantity) {
 }
 
 /**
- * The ask levels without the player's own sell listings, which a buy never fills against.
- * @param {Array<{listingId?: number, price: number, quantity: number}>|undefined} asks
- * @param {Set<*>} ownIds - Ids of the player's own market listings
- * @returns {Array} The other players' asks
- */
-export function otherPlayersAsks(asks, ownIds) {
-    const list = Array.isArray(asks) ? asks : [];
-    if (!ownIds || ownIds.size === 0) return list;
-    return list.filter((ask) => !(ask && ask.listingId !== undefined && ownIds.has(ask.listingId)));
-}
-
-/**
  * The price that gets the most of an order filled: the lowest ask level whose running total of units (cheapest
  * first) covers the quantity, or, when no visible level does or it lies above the dialog's tradable-range Max, the
  * Max with whatever fills there.
- * @param {Array<{price: number, quantity: number}>|undefined} asks - Other players' asks
+ * @param {Array<{price: number, quantity: number}>|undefined} asks - Every ask, the player's own included
  * @param {number} quantity - Units wanted
  * @param {number} limit - The price the form is set to
  * @param {number|null} max - The dialog's tradable-range Max, null when it names none
@@ -472,8 +460,8 @@ class InstantOrderGap {
             modal.querySelector(`.${FILL_ALL_CLASS}`)?.remove();
             return;
         }
-        const ownIds = new Set((dataManager.getMarketListings?.() || []).map((listing) => listing?.id));
-        const asks = otherPlayersAsks(book.asks, ownIds);
+        // Every ask counts, the player's own included: the game fills a buy order against the player's own resting asks
+        const asks = book.asks;
         const el = existing || document.createElement('div');
         if (!existing) {
             el.className = FILL_CLASS;

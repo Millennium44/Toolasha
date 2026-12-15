@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => ({
     lastBooks: null,
     lastBooksAt: 0,
     ironCow: false,
-    ownListings: [],
     priceWrites: [],
 }));
 
@@ -23,7 +22,6 @@ vi.mock('../../core/data-manager.js', () => ({
         off: (event, handler) => mocks.listeners[event]?.delete(handler),
         getLastOrderBooks: () => mocks.lastBooks,
         getLastOrderBooksAt: () => mocks.lastBooksAt,
-        getMarketListings: () => mocks.ownListings,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
@@ -50,7 +48,6 @@ const {
     walkAsks,
     fillText,
     fillAllTarget,
-    otherPlayersAsks,
 } = await import('./instant-order-gap.js');
 
 const deliver = (itemHrid, ask, bid, extra = {}) => {
@@ -536,7 +533,6 @@ describe('Fill all button', () => {
         mocks.listeners = {};
         mocks.lastBooks = null;
         mocks.ironCow = false;
-        mocks.ownListings = [];
         mocks.priceWrites = [];
         instantOrderGap.initialize();
     });
@@ -594,14 +590,12 @@ describe('Fill all button', () => {
         expect(fillAllTarget(ASKS, 5000, 100, 110)).toBeNull();
     });
 
-    test('own asks are left out of the walk and the target', () => {
-        expect(otherPlayersAsks(ASKS, new Set([2, 3])).map((a) => a.listingId)).toEqual([1, 4]);
-        mocks.ownListings = [{ id: 3 }];
-        deliverBook();
+    test('own asks count: the game fills a buy order against them', () => {
+        deliverBook(ASKS.map((ask) => ({ ...ask, own: ask.listingId === 3 })));
         const modal = openDialog({ range: 'Tradable range: 50 - 200' });
-        // 700 at 100, 200 own at 120 skipped, 500 at 130: all 1,000 fill at 130
+        // 700 at 100 + 200 at 120 + 100 of the 500 at 130: all 1,000 fill at 130 with the own ask at 120 counted
         expect(button(modal).textContent).toBe('Fill all 1,000 at 130');
-        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).toContain('300 stay as a buy order at 100');
+        expect(fillAllTarget(ASKS, 900, 100, 200)).toEqual({ price: 120, filled: 900, capped: false });
     });
 
     test('shows under the Avg line in Buy Now and New Buy Listing, then pressing sets the price and the Avg recomputes', () => {
