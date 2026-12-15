@@ -101,6 +101,26 @@ function el(tag, css = '', text = '') {
 const CELL = 'padding: 3px 6px; text-align: right; white-space: nowrap;';
 const CELL_LEFT = 'padding: 3px 6px; text-align: left;';
 
+/**
+ * Phone layout. Six columns do not fit a 356 px dialog (the table measured 470 px, its Sell, Retransmute
+ * and Ignore buttons past the edge), so at 600 px or narrower each row becomes a small card: the item on
+ * its own line, the made-by note under it, the three figures side by side with their column names, and
+ * the mark buttons wrapping on a line of their own. Desktop keeps the table; inline-style cells need the
+ * !important.
+ */
+export const KEEPLIST_NARROW_CSS = `
+@media (max-width: 600px) {
+    .mwi-keeplist-table { display: block; width: 100%; }
+    .mwi-keeplist-table tr { display: flex; flex-wrap: wrap; align-items: baseline; }
+    .mwi-keeplist-table tr.mwi-keeplist-head { display: none; }
+    .mwi-keeplist-table td { white-space: normal !important; text-align: left !important; }
+    .mwi-keeplist-table td.mwi-keeplist-item { flex: 1 1 100%; font-weight: 600; padding-bottom: 0 !important; }
+    .mwi-keeplist-table td.mwi-keeplist-made { flex: 1 1 100%; padding-top: 0 !important; }
+    .mwi-keeplist-table td[data-label]::before { content: attr(data-label) ': '; opacity: 0.6; }
+    .mwi-keeplist-table td.mwi-keeplist-choice { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px; }
+}
+`;
+
 export class AlchemyKeepListPanel {
     /**
      * @param {Object} hooks
@@ -474,7 +494,9 @@ export class AlchemyKeepListPanel {
      */
     table(rows) {
         const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
+        table.className = 'mwi-keeplist-table';
         const head = el('tr', `color: ${GAME_COLORS.textDim};`);
+        head.className = 'mwi-keeplist-head';
         for (const label of ['Item', 'Made by (alchemy)', 'Owned', 'Buy', 'Sell (tax)', 'Your choice']) {
             head.appendChild(el('th', label === 'Item' || label.startsWith('Made') ? CELL_LEFT : CELL, label));
         }
@@ -486,12 +508,23 @@ export class AlchemyKeepListPanel {
             if (row.transmuteSources) madeBy.push(`Transmute ${row.transmuteSources}`);
             if (row.decomposeSources) madeBy.push(`Decompose ${row.decomposeSources}`);
             if (row.bonusDrop) madeBy.push('Bonus drop of any action');
-            tr.appendChild(el('td', CELL_LEFT, row.name));
-            tr.appendChild(el('td', `${CELL_LEFT} color: ${GAME_COLORS.textDim};`, madeBy.join(', ')));
-            tr.appendChild(el('td', CELL, String(row.owned)));
-            tr.appendChild(el('td', CELL, price(row.buy)));
-            tr.appendChild(el('td', CELL, price(row.sell)));
+            const nameCell = el('td', CELL_LEFT, row.name);
+            nameCell.className = 'mwi-keeplist-item';
+            const madeCell = el('td', `${CELL_LEFT} color: ${GAME_COLORS.textDim};`, madeBy.join(', '));
+            madeCell.className = 'mwi-keeplist-made';
+            tr.append(nameCell, madeCell);
+            for (const [label, text] of [
+                ['Owned', String(row.owned)],
+                ['Buy', price(row.buy)],
+                ['Sell', price(row.sell)],
+            ]) {
+                const cell = el('td', CELL, text);
+                // The phone layout drops the header row, so each figure carries its own column name
+                cell.setAttribute('data-label', label);
+                tr.appendChild(cell);
+            }
             const toggles = el('td', CELL);
+            toggles.className = 'mwi-keeplist-choice';
             for (const [choice, label] of [
                 ['keep', 'Keep'],
                 ['sell', 'Sell'],

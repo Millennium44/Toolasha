@@ -207,20 +207,32 @@ export function attachMinimize({
     // under them (two lines, then an ellipsis). Desktop keeps the single line between title and buttons.
     let summaryWrapped = false;
     let headerWrapBefore = '';
+    // Where the line sat before it moved, so it goes back to the same place
+    let summaryHome = null;
     function placeSummary(wrap) {
         if (!summaryEl || wrap === summaryWrapped) return;
         summaryWrapped = wrap;
         if (wrap) {
             headerWrapBefore = header.style.flexWrap;
             header.style.flexWrap = 'wrap';
+            summaryHome = { parent: summaryEl.parentNode, next: summaryEl.nextSibling };
             header.appendChild(summaryEl);
-            Object.assign(summaryEl.style, { flex: '1 0 100%', margin: '2px 0 0', whiteSpace: 'normal' });
+            // order: last, even in a header that reorders its other children for a phone
+            Object.assign(summaryEl.style, {
+                flex: '1 0 100%',
+                margin: '2px 0 0',
+                whiteSpace: 'normal',
+                order: '9',
+            });
             summaryEl.style.setProperty('-webkit-line-clamp', '2');
             summaryEl.style.setProperty('-webkit-box-orient', 'vertical');
         } else {
             header.style.flexWrap = headerWrapBefore;
-            button.parentNode?.insertBefore(summaryEl, button);
-            Object.assign(summaryEl.style, { flex: '1 1 0', margin: '0 8px', whiteSpace: 'nowrap' });
+            const home = summaryHome?.parent?.isConnected ? summaryHome : null;
+            if (home) home.parent.insertBefore(summaryEl, home.next?.parentNode === home.parent ? home.next : null);
+            else button.parentNode?.insertBefore(summaryEl, button);
+            summaryHome = null;
+            Object.assign(summaryEl.style, { flex: '1 1 0', margin: '0 8px', whiteSpace: 'nowrap', order: '' });
             summaryEl.style.removeProperty('-webkit-line-clamp');
             summaryEl.style.removeProperty('-webkit-box-orient');
         }

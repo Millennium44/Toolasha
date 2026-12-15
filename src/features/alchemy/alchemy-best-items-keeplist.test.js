@@ -652,3 +652,38 @@ describe('the folded dialog header', () => {
         errors.mockRestore();
     });
 });
+
+// happy-dom does no layout or media queries, so the phone layout is asserted as rules and hooks present:
+// the measured widths (header inside the 356 px box, no sideways scroll) were checked by hand on a phone
+describe('the phone layout hooks', () => {
+    test('the dialog carries a 600 px media query for the header and the keep list rows', async () => {
+        await openKeepList();
+        const css = q('style[data-mwi-best-style]').textContent;
+        expect(css).toContain('@media (max-width: 600px)');
+        expect(css).toContain('.mwi-best-hdr { flex-wrap: wrap');
+        expect(css).toContain('.mwi-best-hdr-title');
+        expect(css).toContain('text-overflow: ellipsis');
+        expect(css).toContain('.mwi-keeplist-choice');
+        expect(q('.mwi-best-hdr .mwi-best-hdr-title')).not.toBeNull();
+        expect(q('.mwi-best-hdr .mwi-best-hdr-close')).not.toBeNull();
+        expect(qa('.mwi-best-hdr-select')).toHaveLength(2);
+        expect(q('style[data-mwi-best-style]').parentElement).toBe(bestItems.modal.firstElementChild);
+    });
+
+    test('each row is tagged so the card layout can pick out its cells and the mark buttons', async () => {
+        await openKeepList();
+        expect(q('table.mwi-keeplist-table')).not.toBeNull();
+        expect(q('tr.mwi-keeplist-head')).not.toBeNull();
+        const cells = [...row(FRENZY).children];
+        expect(cells.map((c) => c.className)).toEqual([
+            'mwi-keeplist-item',
+            'mwi-keeplist-made',
+            '',
+            '',
+            '',
+            'mwi-keeplist-choice',
+        ]);
+        expect(cells.slice(2, 5).map((c) => c.getAttribute('data-label'))).toEqual(['Owned', 'Buy', 'Sell']);
+        expect(cells[5].querySelectorAll('[data-mwi-keeplist-toggle]').length).toBeGreaterThanOrEqual(3);
+    });
+});

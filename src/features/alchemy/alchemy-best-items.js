@@ -76,7 +76,7 @@ import selfUseWanted from '../market/self-use-wanted.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
-import { AlchemyKeepListPanel } from './alchemy-best-items-keeplist.js';
+import { AlchemyKeepListPanel, KEEPLIST_NARROW_CSS } from './alchemy-best-items-keeplist.js';
 import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
 
 /** The setting that remembers which sort the table was last left on */
@@ -233,6 +233,16 @@ function currentOwner() {
 function isKnownType(type) {
     return typeof type === 'string' && ALCHEMY_TYPES.includes(type);
 }
+
+/** Phone header rules for the dialog; a media query, so desktop keeps the one-row header */
+const BEST_ITEMS_PHONE_CSS = `
+@media (max-width: 600px) {
+    .mwi-best-hdr { flex-wrap: wrap; gap: 6px; }
+    .mwi-best-hdr-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mwi-best-hdr .toolasha-minimize-btn, .mwi-best-hdr-close { order: 1; flex: none; }
+    .mwi-best-hdr-select { order: 2; margin-left: 0 !important; margin-right: 0 !important; }
+}
+`;
 
 class AlchemyBestItems {
     constructor() {
@@ -1799,8 +1809,10 @@ class AlchemyBestItems {
         header.style.cssText =
             'display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;';
 
+        header.className = 'mwi-best-hdr';
         const title = document.createElement('h3');
         title.style.cssText = `margin: 0; color: ${GAME_COLORS.text};`;
+        title.className = 'mwi-best-hdr-title';
         title.setAttribute('data-mwi-best-title', 'true');
         header.appendChild(title);
 
@@ -1816,17 +1828,20 @@ class AlchemyBestItems {
             cssText: `${pricingSelectCss} margin-left: auto;`,
             onChoose: (choice) => this.choosePricingSide('buy', choice),
         });
+        buySelect.classList.add('mwi-best-hdr-select');
         buySelect.setAttribute('data-mwi-best-pricing-buy', 'true');
         header.appendChild(buySelect);
         const sellSelect = createPricingSideSelect('sell', {
             cssText: pricingSelectCss,
             onChoose: (choice) => this.choosePricingSide('sell', choice),
         });
+        sellSelect.classList.add('mwi-best-hdr-select');
         sellSelect.setAttribute('data-mwi-best-pricing-sell', 'true');
         header.appendChild(sellSelect);
 
         const closeBtn = document.createElement('button');
         closeBtn.textContent = '\u2715';
+        closeBtn.className = 'mwi-best-hdr-close';
         styleGameButton(closeBtn, 'icon');
         closeBtn.style.fontSize = '20px';
         closeBtn.addEventListener('click', () => this.closeModal());
@@ -2134,6 +2149,13 @@ class AlchemyBestItems {
         panelContainer.style.display = 'none';
         content.appendChild(panelContainer);
 
+        // Phone width: title, minimize and close share the first row (the title shrinks to an ellipsis), the
+        // price dropdowns take the row under them. The header wraps rather than overflowing the dialog.
+        const phoneStyle = document.createElement('style');
+        phoneStyle.setAttribute('data-mwi-best-style', 'true');
+        phoneStyle.textContent = BEST_ITEMS_PHONE_CSS + KEEPLIST_NARROW_CSS;
+        // Inside the card, not beside it: the modal's first child is the card
+        content.appendChild(phoneStyle);
         this.modal.appendChild(content);
         // Minimize folds the dialog to its header; the status line names the tab and its key figure
         this.minimizeCtl = attachMinimize({
