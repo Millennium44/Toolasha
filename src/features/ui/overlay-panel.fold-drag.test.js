@@ -135,4 +135,33 @@ describe('dragging the folded bar through the real makeDraggable', () => {
         text.dispatchEvent(ptr('click', 120, 110));
         expect(overlayPanel.folded).toBe(false);
     });
+
+    test('the click lands on the header (pointer capture): a plain one unfolds, a drag or a button does not', async () => {
+        rowValues.values = { a: '10', b: '', c: '', d: '', e: '' };
+        overlayPanel.settings.order = ['a'];
+        overlayPanel.settings.visible = { a: true };
+        overlayPanel.show();
+        await flush();
+        overlayPanel._setFolded(true);
+        const header = overlayPanel.headerEl;
+        const text = overlayPanel.statusEl;
+
+        // Dragged more than 4 px, click delivered to the header as the browser does after capture
+        text.dispatchEvent(ptr('pointerdown', 120, 110));
+        document.dispatchEvent(ptr('pointermove', 180, 110));
+        document.dispatchEvent(ptr('pointerup', 180, 110));
+        header.dispatchEvent(ptr('click', 180, 110));
+        expect(overlayPanel.folded).toBe(true);
+
+        // A header button's click is the button's
+        const gear = [...header.querySelectorAll('button')].find((b) => b.textContent === '⚙');
+        gear.dispatchEvent(ptr('click', 5, 5));
+        expect(overlayPanel.folded).toBe(true);
+        overlayPanel.closePicker();
+
+        text.dispatchEvent(ptr('pointerdown', 120, 110));
+        document.dispatchEvent(ptr('pointerup', 120, 110));
+        header.dispatchEvent(ptr('click', 120, 110));
+        expect(overlayPanel.folded).toBe(false);
+    });
 });

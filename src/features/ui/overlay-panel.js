@@ -1833,16 +1833,18 @@ class OverlayPanel {
             overflow: 'hidden',
         });
         titleGroup.append(title, status);
+        // On the header, not the group: makeDraggable captures the pointer on the header, so after a press on the
+        // text the browser sends the click to the header and a listener on the group never hears it
         let pressAt = null;
-        titleGroup.addEventListener('pointerdown', (event) => {
+        header.addEventListener('pointerdown', (event) => {
             pressAt = { x: event.clientX, y: event.clientY };
         });
-        titleGroup.addEventListener('click', (event) => {
+        header.addEventListener('click', (event) => {
             if (!this.folded) return;
             const moved = pressAt && Math.hypot(event.clientX - pressAt.x, event.clientY - pressAt.y) > 4;
             pressAt = null;
-            // A drag of the folded bar ends in a click on it; that is a move, not an unfold
-            if (moved) return;
+            // A button has its own job, and a drag of the folded bar ends in a click on it: a move, not an unfold
+            if (moved || event.target?.closest?.('button')) return;
             this._setFolded(false);
         });
         this.titleGroup = titleGroup;
