@@ -34,6 +34,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
+import { serverNow } from '../../core/server-clock.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import {
     clearRecord,
@@ -495,7 +496,8 @@ export async function archiveSession(snapshot) {
         await sessions.load();
         // Stamped here, not taken from the snapshot: a run live at a Clear
         // last snapshotted before it, and is archived after
-        const archivedAt = Date.now();
+        // On the server's clock, as a Clear is, so a slow device's archive is not read as older than a Clear
+        const archivedAt = serverNow();
         await sessions.update((history) =>
             storedShape(withSession(entriesOf(history), { ...snapshot, archivedAt }), clearedAtOf(history))
         );

@@ -30,6 +30,7 @@
 import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import storage from '../core/storage.js';
+import { serverNow } from '../core/server-clock.js';
 import { summarizeCalibration, DEFAULT_MIN_SAMPLES } from '../features/insights/calibration-math.js';
 import { escapeHtml } from './html-escape.js';
 import { entriesOf } from './cleared-record.js';
@@ -314,7 +315,8 @@ export function getCalibrationGroup(actionType, { actionHrid = null, difficultyT
     const key = `${type}|${actionHrid || ''}|${difficultyTier ?? ''}`;
     if (cache.summaries.has(key)) return cache.summaries.get(key);
 
-    const cutoff = Date.now() - BADGE_WINDOW_MS;
+    // Records are stamped on the server's clock (see utils/cleared-record.js)
+    const cutoff = serverNow() - BADGE_WINDOW_MS;
     // Combat pairs measured in gear other than the forecast's (or not signed at all) measure a different build
     const gearMatched = type === 'combat';
     const matching = records.filter(

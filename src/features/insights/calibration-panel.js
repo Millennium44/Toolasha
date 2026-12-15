@@ -18,6 +18,7 @@
  */
 
 import config from '../../core/config.js';
+import { localTimeOf } from '../../core/server-clock.js';
 import { formatTailPercent, describeAttemptOutcome } from '../enhancement/attempt-percentile.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { row, blank, ROW_COLORS, signedPercent, shortDuration } from '../../utils/overlay-format.js';
@@ -691,8 +692,8 @@ function drawRecent(body, all) {
         // A combat pair's provenance flag travels with the pair: a row measured
         // against a stale or different-gear sim must not read like the others
         const tooltip = isCombat
-            ? `${new Date(record.t).toLocaleString()}\n${combatProvenance(record)}`
-            : new Date(record.t).toLocaleString();
+            ? `${new Date(localTimeOf(record.t)).toLocaleString()}\n${combatProvenance(record)}`
+            : new Date(localTimeOf(record.t)).toLocaleString();
         card.appendChild(
             panelLine(
                 isCombat ? combatZoneLabel(record) : `${titleCase(record.actionType)} ×${record.actionCount}`,
@@ -743,7 +744,7 @@ function drawEnhancing(body, observations) {
                 `${entry.itemName || entry.itemHrid} +${entry.targetLevel}`,
                 `${entry.observedAttempts} att · ${formatTailPercent(entry.tailProbability)} take ≥`,
                 ROW_COLORS.dim,
-                `${sentence}\n${new Date(entry.t).toLocaleString()}`
+                `${sentence}\n${new Date(localTimeOf(entry.t)).toLocaleString()}`
             )
         );
     }

@@ -176,6 +176,7 @@ import replayCheck, {
     NOISE_QUIET_PCT,
 } from './combat-replay-check.js';
 import combatRecorder from './combat-recorder.js';
+import { noteServerStamp, resetServerClock } from '../../core/server-clock.js';
 import { resetRecordTargetCache } from './combat-record-control.js';
 import { ROW_COLORS } from '../../utils/overlay-format.js';
 import recording from '../../utils/__fixtures__/combat-run.json';
@@ -3879,5 +3880,61 @@ describe('a cross-device sync pull combines the replay-check records', () => {
 
             expect(registration.merge(local, incoming).entries.map((entry) => entry.ratio)).toEqual([0.9, 1.1]);
         }
+    });
+});
+
+describe('stamps taken on the server clock', () => {
+    const SERVER = 1_900_000_000_000;
+    const MONTH = 30 * 24 * 60 * 60 * 1000;
+    const comparison = () =>
+        compareRun(
+            aggregateObservations([evenObservation({ fights: 6, damageDealt: 900 })]),
+            predictFromSim({
+                simulatedTime: 3600 * 1e9,
+                encounters: 360,
+                deaths: {},
+                totalDamageDealt: { player1: 360_000, '/monsters/fly': 36_000 },
+                warnings: [],
+            })
+        );
+    /** This device's clock is `skew` ahead of the server's, and has heard the server say so */
+    const clockOut = (skew) => {
+        resetServerClock();
+        vi.setSystemTime(SERVER + skew);
+        noteServerStamp(SERVER, SERVER + skew);
+    };
+
+    beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+    afterEach(() => {
+        vi.useRealTimers();
+        resetServerClock();
+    });
+
+    test.each([-300_000, 300_000])('an observation and a check carry the server time, on a clock %i ms out', (skew) => {
+        clockOut(skew);
+        const observed = observeRecording(recording, { zoneHrid: '/actions/combat/fly', difficultyTier: 0 });
+        expect(observed.recordedAt).toBe(SERVER);
+        expect(historyEntry(comparison()).at).toBe(SERVER);
+    });
+
+    test.each([
+        // Fast device: by its own clock the entry looks over a month old, by the server's it is not
+        [300_000, SERVER - MONTH + 120_000, true],
+        // Slow device: by its own clock the entry looks inside the month, by the server's it is outside
+        [-300_000, SERVER - MONTH - 120_000, false],
+    ])('the history window is read on that clock too (skew %i ms)', (skew, at, kept) => {
+        clockOut(skew);
+        expect(pruneHistory([{ at, dps: 1 }]).length).toBe(kept ? 1 : 0);
+    });
+
+    test('a clock a few seconds out is left as it is', () => {
+        clockOut(8_000);
+        expect(observeRecording(recording, { zoneHrid: '/z', difficultyTier: 0 }).recordedAt).toBe(SERVER + 8_000);
+    });
+
+    test('an empty history is empty', () => {
+        clockOut(300_000);
+        expect(pruneHistory([])).toEqual([]);
+        expect(pruneHistory(null)).toEqual([]);
     });
 });

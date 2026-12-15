@@ -86,6 +86,7 @@ const {
 } = await import('./combat-session-history.js');
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { entriesOf } = await import('../../utils/cleared-record.js');
+const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
 
 const session = (start, names = ['Millennium44'], loot = {}, experience = {}) => ({
     combatStartTime: start,
@@ -797,5 +798,72 @@ describe('the bound the gold-sources panel reports', () => {
     test('its fallback cap is the real one, so a caller that forgets to pass it still reports an honest limit', async () => {
         const { DEFAULT_SESSION_CAP } = await import('../networth/gold-sources.js');
         expect(DEFAULT_SESSION_CAP).toBe(MAX_SESSIONS);
+    });
+});
+
+describe('a run archived against a Clear made on a device with another clock', () => {
+    const T = Date.parse('2026-08-05T00:00:00Z');
+    const KEY = 'combatSessionHistory_char1';
+    const stored = () => entriesOf(storageMock.storeFor('combatStats').get(KEY));
+    const starts = (list) => list.map((s) => s.combatStartTime);
+    const stampedOnce = () => stored()[0]?.archivedAt;
+
+    beforeEach(async () => {
+        storageMock.reset();
+        game.characterId = 'char1';
+        resetServerClock();
+        // Cleared well before the fixtures' dates, so nothing earlier is carried into the test
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-08-01T00:00:00Z'));
+        await clearSessions();
+        vi.useRealTimers();
+        storageMock.reset();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        resetServerClock();
+    });
+
+    /** This device's clock reads `skew` ahead of the server's, and has heard the server say so */
+    const clockAheadBy = (skew, serverMs) => {
+        resetServerClock();
+        vi.setSystemTime(serverMs + skew);
+        noteServerStamp(serverMs, serverMs + skew);
+    };
+
+    test.each([
+        ['behind by five minutes', -300_000],
+        ['ahead by five minutes', 300_000],
+    ])('a run archived after the Clear survives it, on a device %s', async (_label, skew) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        // A fast device presses Clear at server time T
+        clockAheadBy(300_000, T);
+        await clearSessions();
+        // The other device archives a run two seconds later, by the server's clock
+        clockAheadBy(skew, T + 2_000);
+        await archiveSession(session('2026-08-04T23:59:00Z'));
+
+        expect(stampedOnce()).toBe(T + 2_000);
+        expect(starts(await loadSessions())).toEqual(['2026-08-04T23:59:00Z']);
+    });
+
+    test.each([-8_000, 8_000])(
+        'a clock a few seconds out (%i ms) is left as it is, as the server clock leaves it',
+        async (skew) => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            clockAheadBy(skew, T + 2_000);
+            await archiveSession(session('2026-08-04T23:59:00Z'));
+
+            expect(stampedOnce()).toBe(T + 2_000 + skew);
+        }
+    );
+
+    test('an empty list takes the first run and stamps it', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        clockAheadBy(-300_000, T);
+        expect(await loadSessions()).toEqual([]);
+        await archiveSession(session('2026-08-04T23:00:00Z'));
+        expect(stampedOnce()).toBe(T);
     });
 });

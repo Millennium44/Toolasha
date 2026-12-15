@@ -3,6 +3,7 @@ import {
     observeMessage,
     clockOffsetMs,
     serverNow,
+    localTimeOf,
     resetServerClock,
     noteServerStamp,
     CORRECTION_THRESHOLD_MS,
@@ -90,4 +91,30 @@ describe('server clock', () => {
         expect(clockOffsetMs()).toBe(20);
         expect(serverNow()).toBe(Date.now());
     });
+});
+
+describe('localTimeOf', () => {
+    beforeEach(() => {
+        resetServerClock();
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    test('is the identity on a clock within the threshold, and for an empty clock', () => {
+        expect(localTimeOf(SERVER - 5_000)).toBe(SERVER - 5_000);
+        noteServerStamp(SERVER - 8_000, SERVER);
+        expect(localTimeOf(SERVER - 5_000)).toBe(SERVER - 5_000);
+    });
+
+    test.each([-2 * HOUR, 2 * HOUR])(
+        'puts a server stamp back on a clock %i ms out, as it read at the time',
+        (skew) => {
+            vi.setSystemTime(SERVER + skew);
+            noteServerStamp(SERVER, SERVER + skew);
+            const stamp = serverNow();
+            expect(stamp).toBe(SERVER);
+            expect(localTimeOf(stamp)).toBe(SERVER + skew);
+        }
+    );
 });

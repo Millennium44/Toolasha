@@ -7,7 +7,7 @@
  * on its current leg — the earlier legs were draws against earlier predictions.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     characterId: 'char-1',
@@ -51,6 +51,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 const { EnhancementCalibration, mergeEnhancementRecords } = await import('./enhancement-calibration.js');
+const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
 
 /**
  * A completed session whose prediction carries its distribution.
@@ -442,5 +443,38 @@ describe('Clear survives a sync pull', () => {
         const merged = mergeEnhancementRecords([dated('mine', 5_000)], [dated('theirs', 6_000)]);
         expect(merged.clearedAt).toBe(0);
         expect(merged.entries.map((r) => r.id)).toEqual(['mine', 'theirs']);
+    });
+});
+
+describe('a record stamped on the server clock', () => {
+    const SERVER = Date.parse('2026-08-04T12:00:00Z');
+
+    afterEach(() => {
+        vi.useRealTimers();
+        resetServerClock();
+    });
+
+    test.each([-300_000, 300_000])('moves the session end onto it, on a device %i ms out', async (skew) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        resetServerClock();
+        vi.setSystemTime(SERVER + skew);
+        noteServerStamp(SERVER, SERVER + skew);
+        // The session's own clock is this device's: the end it noted reads `skew` ahead of the server's
+        await calibration.recordCompletion(completedSession({ endTime: SERVER + skew - 5_000 }));
+
+        const [record] = await calibration.getRecords();
+        expect(record.t).toBe(SERVER - 5_000);
+    });
+
+    test('a clock a few seconds out, or a session with no end yet, stamps as before', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        resetServerClock();
+        vi.setSystemTime(SERVER + 8_000);
+        noteServerStamp(SERVER, SERVER + 8_000);
+        await calibration.recordCompletion(completedSession({ endTime: SERVER + 3_000 }));
+        await calibration.recordCompletion(completedSession({ id: 'session_2', endTime: 0 }));
+
+        const records = await calibration.getRecords();
+        expect(records.map((record) => record.t).sort()).toEqual([SERVER + 3_000, SERVER + 8_000].sort());
     });
 });

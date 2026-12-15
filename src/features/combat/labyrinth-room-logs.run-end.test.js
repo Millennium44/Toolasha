@@ -39,6 +39,7 @@ vi.mock('../../core/websocket.js', () => ({
 }));
 
 const { labyrinthRoomLogs } = await import('./labyrinth-room-logs.js');
+const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
 
 const skillList = (foraging) => [
     { skillHrid: '/skills/foraging', level: 80, experience: foraging },
@@ -152,5 +153,58 @@ describe('a room left uncleared while the run stays open', () => {
 
         expect(labyrinthRoomLogs.activeSession).not.toBeNull();
         expect(labyrinthRoomLogs.sessions).toEqual([]);
+    });
+});
+
+describe('a room logged on a device whose clock is out', () => {
+    const T = Date.parse('2026-11-02T00:10:00Z');
+
+    afterEach(() => {
+        vi.useRealTimers();
+        resetServerClock();
+    });
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        skills.list = skillList(1_000_000);
+        labyrinthRoomLogs.persist = () => {};
+        labyrinthRoomLogs.renderIfOpen = () => {};
+        labyrinthRoomLogs.sessions = [];
+        labyrinthRoomLogs.activeSession = null;
+        labyrinthRoomLogs.pendingReport = null;
+        labyrinthRoomLogs.labContext = null;
+        labyrinthRoomLogs.fight = null;
+        labyrinthRoomLogs.roomData = null;
+        labyrinthRoomLogs.isInitialized = false;
+        labyrinthRoomLogs.xpBaseline = labyrinthRoomLogs.totalExperience();
+    });
+
+    test.each([-300_000, 300_000])(
+        'stamps the room on the server clock, and its length is still its length (skew %i ms)',
+        (skew) => {
+            resetServerClock();
+            vi.setSystemTime(T + skew);
+            noteServerStamp(T, T + skew);
+
+            labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: running });
+            labyrinthRoomLogs.onRoomProgress(progress);
+            expect(labyrinthRoomLogs.activeSession.startedAt).toBe(T);
+
+            vi.setSystemTime(T + skew + 30_000);
+            labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: ending });
+
+            const logged = labyrinthRoomLogs.sessions[0];
+            expect(logged.startedAt).toBe(T);
+            expect(logged.endedAt).toBe(T + 30_000);
+        }
+    );
+
+    test('a clock a few seconds out is left as it is', () => {
+        resetServerClock();
+        vi.setSystemTime(T + 8_000);
+        noteServerStamp(T, T + 8_000);
+        labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: running });
+        labyrinthRoomLogs.onRoomProgress(progress);
+        expect(labyrinthRoomLogs.activeSession.startedAt).toBe(T + 8_000);
     });
 });

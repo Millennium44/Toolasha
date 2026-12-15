@@ -41,6 +41,7 @@ import {
     withClearClamps,
 } from '../../utils/cleared-record.js';
 import dataManager from '../../core/data-manager.js';
+import { serverNow } from '../../core/server-clock.js';
 import {
     SessionState,
     getCurrentLegCounters,
@@ -278,7 +279,8 @@ class EnhancementCalibration {
             // One observation per session and target: an extended session is a
             // new prediction and may become a second observation
             id: `${session.id}:${session.targetLevel}`,
-            t: session.endTime || Date.now(),
+            // The session's own clock is this device's; the record is on the server's, as a Clear is
+            t: session.endTime ? session.endTime + (serverNow() - Date.now()) : serverNow(),
             itemHrid: session.itemHrid,
             itemName: session.itemName,
             targetLevel: session.targetLevel,

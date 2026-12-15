@@ -20,6 +20,8 @@
  * The means are still reported, because they are what a player recognises.
  */
 
+import { serverNow, localTimeOf } from '../../core/server-clock.js';
+
 /** A gap this large, held across enough runs, is worth pointing at */
 export const DEFAULT_GAP_PERCENT = 15;
 
@@ -126,7 +128,7 @@ export function summarizeCalibration(records, options = {}) {
     const {
         minSamples = DEFAULT_MIN_SAMPLES,
         gapPercent = DEFAULT_GAP_PERCENT,
-        now = Date.now(),
+        now = serverNow(),
         windowMs = null,
     } = options;
 
@@ -855,14 +857,15 @@ function localDayKey(timestamp) {
     return `${d.getFullYear()}-${month}-${day}`;
 }
 
-export function dailySeries(records, { now = Date.now(), days = 7 } = {}) {
+export function dailySeries(records, { now = serverNow(), days = 7 } = {}) {
     const cutoff = now - days * 24 * 60 * 60 * 1000;
     const buckets = new Map();
 
     for (const record of records || []) {
         if (!record || !Number.isFinite(record.predicted) || !Number.isFinite(actualOf(record))) continue;
         if (!record.t || record.t < cutoff) continue;
-        const day = localDayKey(record.t);
+        // Stamped on the server's clock: placed in the day this device's own clock was in
+        const day = localDayKey(localTimeOf(record.t));
         if (!buckets.has(day)) buckets.set(day, []);
         buckets.get(day).push(record);
     }

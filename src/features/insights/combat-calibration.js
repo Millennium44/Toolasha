@@ -43,6 +43,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import { serverNow } from '../../core/server-clock.js';
 import webSocketHook from '../../core/websocket.js';
 // Through the default export rather than as named imports: the combat sim is a
 // bundle of its own, and a cross-bundle named import compiles to a property
@@ -268,7 +269,7 @@ class CombatCalibration {
                 id: `combat|${key}`,
                 actionHrid: context.actionHrid,
                 actionType: 'combat',
-                t: Date.now(),
+                t: serverNow(),
                 durationSec,
                 actionCount: session.battleId || 0,
                 predicted: context.predicted,

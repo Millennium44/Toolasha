@@ -90,6 +90,17 @@ export function serverNow() {
     return offset !== null && Math.abs(offset) > CORRECTION_THRESHOLD_MS ? now - offset : now;
 }
 
+/**
+ * A stamp taken with {@link serverNow}, as this device's own clock reads that moment: for showing it, or placing it
+ * in a local day. The inverse of the correction, so a record made a minute ago still reads a minute ago on a
+ * device whose clock is wrong.
+ * @param {number} serverMs - Epoch milliseconds on the server's clock
+ * @returns {number} Epoch milliseconds on this device's clock
+ */
+export function localTimeOf(serverMs) {
+    return serverMs + (Date.now() - serverNow());
+}
+
 /** Forget everything learned (tests, and nothing else) */
 export function resetServerClock() {
     currentMin = Infinity;
