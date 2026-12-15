@@ -259,6 +259,8 @@ function modalPrice(modal) {
     const input = row.querySelector('input');
     if (input) return parseItemCount(input.value, 0);
     const text = row.querySelector('div[class*="MarketplacePanel_priceDisplay"]')?.textContent;
+    // An abbreviated display ("470K") would parse as 470: an unknown price, not a small one
+    if (/[a-z]/i.test(String(text || ''))) return 0;
     const price = parseGameNumber(text, 0);
     return price > 0 ? price : 0;
 }
@@ -537,6 +539,9 @@ class InstantOrderGap {
         const quantity = quantityInput?.value;
         withPriceInput(modal, (input) => {
             if (!modal.isConnected) return;
+            // The exact live price, read after waking the control: never write a price that is not a raise
+            const live = parseItemCount(input.value, NaN);
+            if (!Number.isFinite(live) || !(price > live)) return;
             setReactInputValue(input, String(price), { focus: false, dispatchChange: true });
             // The game takes the price (and redraws You Pay) on Enter or blur, not on the typed draft
             commitPriceInput(input);

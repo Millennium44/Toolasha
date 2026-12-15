@@ -644,4 +644,28 @@ describe('Fill all button', () => {
         mocks.ironCow = true;
         expect(button(openDialog({ range: 'Tradable range: 50 - 200' }))).toBeNull();
     });
+
+    test('an abbreviated price display is an unknown price: no fill line and no button', () => {
+        deliverBook();
+        document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">Buy Now</div>
+            <div class="MarketplacePanel_priceInputs__x"><div class="MarketplacePanel_priceDisplay__x">100K</div></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="1,000" /></div>
+            <div>Tradable range: 50 - 200</div></div>`;
+        const modal = document.querySelector('.modal');
+        instantOrderGap.handleModal(modal);
+        instantOrderGap.refresh(modal);
+        expect(modal.querySelector('.mwi-buy-listing-fill')).toBeNull();
+        expect(button(modal)).toBeNull();
+    });
+
+    test('pressing never writes a price at or below the exact live price', () => {
+        deliverBook();
+        const modal = openDialog({ range: 'Tradable range: 50 - 200' });
+        expect(button(modal).textContent).toBe('Fill all 1,000 at 130');
+        // The price moved up since the button was drawn
+        modal.querySelector('[class*="priceInputs"] input').value = '140';
+        button(modal).click();
+        expect(mocks.priceWrites).toEqual([]);
+        expect(mocks.commits).toBe(0);
+    });
 });
