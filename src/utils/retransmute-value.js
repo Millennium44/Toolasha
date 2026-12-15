@@ -102,6 +102,16 @@ function tableOf(hrid) {
 }
 
 /**
+ * Whether an item can be transmuted at all (it has a transmute table and a chance of success): the rule that
+ * decides where a Retransmute choice is offered. Static, so it needs no prices or gold rate.
+ * @param {string} itemHrid
+ * @returns {boolean}
+ */
+export function canRetransmuteItem(itemHrid) {
+    return tableOf(itemHrid) !== null;
+}
+
+/**
  * Whether any output of an item's transmute is itself a book that can be transmuted, so a retransmute figure is
  * possible at all (a plain input such as milk has none, and needs no note about the gold rate).
  * @param {string} itemHrid

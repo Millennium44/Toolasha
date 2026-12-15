@@ -18,8 +18,14 @@ const fakes = vi.hoisted(() => ({
     lookups: [],
     keepListWrites: 0,
     keptByList: new Set(),
+    choices: {},
     inventoryListeners: [],
     reservationListeners: [],
+    nav: [],
+    fill: true,
+    toasts: [],
+    shopping: [],
+    mode: 'standard',
 }));
 const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
 
@@ -49,6 +55,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => new Map(),
         getBuffStateVersion: () => 0,
         getCurrentCharacterId: () => game.owner,
+        getCurrentCharacterGameMode: () => fakes.mode,
         on: (event, cb) => event === 'items_updated' && fakes.inventoryListeners.push(cb),
         off: (event, cb) => {
             fakes.inventoryListeners = fakes.inventoryListeners.filter((c) => c !== cb);
@@ -80,6 +87,8 @@ vi.mock('../market/self-use-wanted.js', () => ({
             return null;
         },
         isMarked: (hrid) => fakes.keptByList.has(hrid),
+        loadChoices: async () => ({}),
+        getChoice: (hrid) => fakes.choices[hrid] ?? null,
     },
     isKeptForSelfUse: (hrid) => fakes.keptByList.has(hrid),
     keptSignature: () => '',
@@ -92,6 +101,24 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
             fakes.reservationListeners = fakes.reservationListeners.filter((c) => c !== cb);
         };
     },
+}));
+vi.mock('../../utils/item-navigation.js', () => ({ getGameObject: () => ({}), navigateToMarketplace: () => true }));
+vi.mock('../../utils/alchemy-navigation.js', () => ({
+    openAlchemyOnItem: (_game, ctx) => {
+        fakes.nav.push({ step: 'open', ...ctx });
+        return true;
+    },
+    selectAlchemyTab: async (type) => {
+        fakes.nav.push({ step: 'tab', type });
+    },
+    fillAlchemyCount: async (itemHrid, count) => {
+        fakes.nav.push({ step: 'fill', itemHrid, count });
+        return fakes.fill;
+    },
+}));
+vi.mock('../../utils/toast.js', () => ({ showToast: (message, options) => fakes.toasts.push({ message, options }) }));
+vi.mock('../../utils/shopping-list.js', () => ({
+    openShoppingList: (items, options) => fakes.shopping.push({ items, options }),
 }));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => 'sprite.svg' } }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
@@ -132,7 +159,13 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                 fakes.lookups.push({ hrid, want: opts.want });
                 if (!game.loaded) return { status: 'notLoaded', itemHrid: hrid };
                 const sources = fakes.sources[hrid] ?? [];
-                const deps = { ...priceDeps(), modeOf: opts.modeOf, heldOf: opts.heldOf, goldPerHour: 0 };
+                const deps = {
+                    ...priceDeps(),
+                    modeOf: opts.modeOf,
+                    selfModeOf: opts.selfModeOf,
+                    heldOf: opts.heldOf,
+                    goldPerHour: 0,
+                };
                 return {
                     status: 'ok',
                     itemHrid: hrid,
@@ -241,8 +274,14 @@ beforeEach(() => {
     fakes.prices = JSON.parse(JSON.stringify(PRICES));
     fakes.volumes = {};
     fakes.lookups = [];
+    fakes.nav = [];
+    fakes.fill = true;
+    fakes.toasts = [];
+    fakes.shopping = [];
+    fakes.mode = 'standard';
     fakes.keepListWrites = 0;
     fakes.keptByList = new Set();
+    fakes.choices = {};
     fakes.held = {};
     fakes.inventoryListeners = [];
     fakes.reservationListeners = [];
@@ -303,6 +342,495 @@ describe('the Lookup tab', () => {
         expect(qa('[data-mwi-lookup-source]')[0].textContent).toContain('≤');
         expect(q('[data-mwi-lookup-use="transmute"]')).not.toBeNull();
         expect(fakes.lookups.at(-1)).toEqual({ hrid: TARGET, want: 20 });
+    });
+
+    describe('the tidied GET IT table', () => {
+        const verdict = () => q('[data-mwi-lookup-verdict]')?.textContent ?? '';
+        const sourceKeys = () => qa('[data-mwi-lookup-source]').map((r) => r.getAttribute('data-mwi-lookup-source'));
+
+        test('a winning option is named above GET IT with the ranking figure, and the columns are merged', async () => {
+            openLookup();
+            await pick('Provoke');
+            expect(panelText()).not.toContain('could not be drawn');
+            const best = bestItems.lookupPanel.result.getIt.rows[0];
+            expect(best.netSaved).toBeGreaterThan(0);
+            expect(verdict()).toMatch(/^Best: Transmute Elusiveness → saves ≥?[\d.]+K? vs buying at 10\.0K \(/);
+            expect(verdict()).toContain('5.0 runs');
+            // The verdict sits above the GET IT header
+            const host = q('[data-mwi-lookup-verdict]').parentElement;
+            expect(host.firstChild).toBe(q('[data-mwi-lookup-verdict]'));
+
+            const headers =
+                qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th').length &&
+                [...qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th')].map(
+                    (th) => th.textContent
+                );
+            expect(headers).toEqual([
+                '#',
+                'Source',
+                'Action',
+                'Cost/ea',
+                'Saves vs buying',
+                'Runs · time',
+                'Side outputs',
+                '',
+            ]);
+            const row = qa('[data-mwi-lookup-source]')[0];
+            expect(row.children).toHaveLength(8);
+            expect(row.children[5].textContent).toMatch(/^5\.0 runs · /);
+            expect(row.children[4].textContent).toMatch(/^≥?\+/);
+            // The per-unit figure and the held discount are in the hover
+            expect(row.children[4].title).toContain('Per unit:');
+            expect([...row.closest('table').querySelectorAll('th')][6].title).toContain('other drops');
+        });
+
+        test('the long paragraph moved into the info tooltip, text kept', async () => {
+            fakes.held = { [BOOK]: 3 };
+            openLookup();
+            await pick('Provoke');
+            const info = q('[data-mwi-lookup-getit-info]');
+            expect(info.title).toContain('You hold 0');
+            expect(info.title).toContain('Buying cost is the best listing');
+            expect(panelText()).not.toContain('Buying cost is the best listing');
+        });
+
+        test('own stock is a small badge on the source, not text in the name', async () => {
+            fakes.held = { [BOOK_B]: 50 };
+            openLookup();
+            await pick('Provoke');
+            const row = qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Vampirism'));
+            expect(row.querySelector('[data-mwi-lookup-own]').textContent).toBe('own 50');
+            expect(row.textContent).not.toContain('(hold');
+            const other = qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Elusiveness'));
+            expect(other.querySelector('[data-mwi-lookup-own]')).toBeNull();
+        });
+
+        test('losing options fold under a toggle, collapsed by default, and the state outlives an item change', async () => {
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            await pick('Provoke');
+            const result = bestItems.lookupPanel.result.getIt;
+            expect(result.rows.filter((r) => r.netSaved < 0)).toHaveLength(1);
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`]);
+            const toggle = () => q('[data-mwi-lookup-worse-toggle]');
+            expect(toggle().textContent).toBe('▸ 1 worse option');
+
+            toggle().click();
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`, `transmute|${BOOK_B}`]);
+            expect(toggle().textContent).toBe('▾ 1 worse option');
+            const loser = qa('[data-mwi-lookup-source]')[1];
+            expect(loser.style.opacity).toBe('0.55');
+            expect(qa('[data-mwi-lookup-source]')[0].style.opacity).toBe('');
+            // A folded row still expands like any other
+            loser.click();
+            expect(q('[data-mwi-lookup-outputs]')).not.toBeNull();
+
+            // The fold stays open for the panel's session
+            await pick('Provoke');
+            expect(toggle().textContent).toBe('▾ 1 worse option');
+            toggle().click();
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`]);
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('with an unpriced side output, "buy it" is not declared and that row is not folded as worse', async () => {
+            // Elusiveness drops the unpriced Mystery: its saving is only a lower bound
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            await pick('Provoke');
+            expect(verdict()).toContain('Buying looks best on priced outputs; some side outputs are unpriced');
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`]);
+            expect(q('[data-mwi-lookup-worse-toggle]').textContent).toBe('▸ 1 worse option');
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('no option beats buying: the verdict says to buy it, and the toggle counts every loser', async () => {
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            // Every output priced: nothing is left to add to the savings
+            game.items = {
+                ...ITEMS,
+                [BOOK]: {
+                    ...ITEMS[BOOK],
+                    alchemyDetail: {
+                        transmuteDropTable: ITEMS[BOOK].alchemyDetail.transmuteDropTable.filter(
+                            (drop) => drop.itemHrid !== NOPRICE
+                        ),
+                    },
+                },
+            };
+            openLookup();
+            await pick('Provoke');
+            expect(verdict()).toMatch(/^Best: buy it at 10\.0K/);
+            expect(sourceKeys()).toEqual([]);
+            expect(q('[data-mwi-lookup-worse-toggle]').textContent).toBe('▸ 2 worse options');
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('no real buy price: no verdict and no fold, the saving is a dash', async () => {
+            delete fakes.prices[TARGET];
+            openLookup();
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-verdict]')).toBeNull();
+            expect(q('[data-mwi-lookup-worse-toggle]')).toBeNull();
+            expect(qa('[data-mwi-lookup-source]')[0].children[4].textContent).toBe('—');
+        });
+    });
+
+    describe('USE IT: the returned copy and the result line', () => {
+        const useRow = () => q('[data-mwi-lookup-use="transmute"]');
+        const selfLine = () => q(`[data-mwi-lookup-use="transmute"] + tr [data-mwi-lookup-line="${TARGET}"]`);
+        const modeOfSelf = () => selfLine().querySelector('[aria-pressed="true"]').getAttribute('data-mwi-lookup-mode');
+        const choicesCell = () => useRow().children[3].textContent;
+        const resultLine = () => q('[data-mwi-lookup-choices-line]');
+
+        test('the returned item has the four choices, starts on Keep and its value follows the press', async () => {
+            openLookup();
+            await pick('Provoke');
+            const before = choicesCell();
+            useRow().click();
+            expect(selfLine().textContent).toContain('returned, at its input price');
+            expect(modeOfSelf()).toBe('keep');
+            const modes = [...selfLine().querySelectorAll('[data-mwi-lookup-mode]')].map((b) =>
+                b.getAttribute('data-mwi-lookup-mode')
+            );
+            expect(modes).toEqual(expect.arrayContaining(['keep', 'sell', 'ignore']));
+            const keepValue = selfLine().textContent;
+
+            selfLine().querySelector('[data-mwi-lookup-mode="sell"]').click();
+            await settle();
+            expect(modeOfSelf()).toBe('sell');
+            expect(selfLine().textContent).toContain('sell, after tax');
+            expect(choicesCell()).not.toBe(before);
+
+            selfLine().querySelector('[data-mwi-lookup-mode="ignore"]').click();
+            await settle();
+            expect(selfLine().textContent).toContain('ignored (0)');
+            expect(choicesCell()).not.toBe(before);
+
+            selfLine().querySelector('[data-mwi-lookup-mode="keep"]').click();
+            await settle();
+            expect(selfLine().textContent).toBe(keepValue);
+            expect(choicesCell()).toBe(before);
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('All rows applies to the returned copy too, and Best leaves it on Keep', async () => {
+            openLookup();
+            await pick('Provoke');
+            const before = choicesCell();
+            await bestItems.lookupPanel.setAllRows('sell');
+            useRow().click();
+            expect(modeOfSelf()).toBe('sell');
+            expect(choicesCell()).not.toBe(before);
+            const sold = choicesCell();
+            await bestItems.lookupPanel.setAllRows('keep');
+            expect(modeOfSelf()).toBe('keep');
+            // A press on the returned copy wins over the bulk choice
+            await bestItems.lookupPanel.setAllRows('sell');
+            selfLine().querySelector('[data-mwi-lookup-mode="keep"]').click();
+            await settle();
+            expect(modeOfSelf()).toBe('keep');
+            await bestItems.lookupPanel.setAllRows('best');
+            expect(modeOfSelf()).toBe('keep');
+            expect(sold).not.toBe(before);
+        });
+
+        test('an untouched lookup values the returned copy exactly as before the choices existed', async () => {
+            openLookup();
+            await pick('Provoke');
+            const { actions } = bestItems.lookupPanel.result.useIt;
+            const line = actions[0].choices.lines.find((l) => l.role === 'self');
+            expect(line.kept).toBe(true);
+            expect(line.value).toBeCloseTo(line.qty * actions[0].choices.inputPrice, 6);
+        });
+
+        test('the result line repeats the Your choices figures and follows each press', async () => {
+            openLookup();
+            await pick('Provoke');
+            useRow().click();
+            const sameFigures = () => {
+                const [perAction, perHour] = [useRow().children[3].textContent, useRow().children[4].textContent];
+                const text = resultLine().textContent;
+                expect(text).toContain(`With your choices: ${perAction} /action`);
+                expect(text).toContain(`${perHour.replace(' (below your gold rate)', '')} /hr`);
+            };
+            sameFigures();
+            const first = resultLine().textContent;
+            selfLine().querySelector('[data-mwi-lookup-mode="ignore"]').click();
+            await settle();
+            expect(resultLine().textContent).not.toBe(first);
+            sameFigures();
+        });
+    });
+
+    describe('Set up and Buy on GET IT rows', () => {
+        const verdict = () => q('[data-mwi-lookup-verdict]')?.textContent ?? '';
+        const verdictGain = () => q('[data-mwi-lookup-verdict]').textContent.match(/(?:saves|worth) (≥?[\d.]+K?)/)[1];
+        const rowFor = (name) => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes(name));
+
+        test('Set up navigates to the source on its tab and fills the runs, never pressing anything else', async () => {
+            fakes.held[BOOK] = 5;
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            const row = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            rowFor('Elusiveness').querySelector('[data-mwi-lookup-setup]').click();
+            await settle();
+            expect(fakes.nav).toEqual([
+                { step: 'open', itemHrid: BOOK, actionType: 'transmute' },
+                { step: 'tab', type: 'transmute' },
+                { step: 'fill', itemHrid: BOOK, count: Math.ceil(row.runs - 1e-9) },
+            ]);
+            // The modal gets out of the way, and the row click did not also expand it
+            expect(bestItems.modal.style.display).toBe('none');
+        });
+
+        test('a source you hold none of offers "Buy N, then set up", which only opens the buy', async () => {
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            const bookRow = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            const need = Math.ceil(bookRow.runs - 1e-9) * bookRow.inputBulk;
+            const row = rowFor('Elusiveness');
+            expect(row.querySelector('[data-mwi-lookup-setup]')).toBeNull();
+            const button = row.querySelector('[data-mwi-lookup-buy]');
+            expect(button.textContent).toBe(`Buy ${need}, then set up`);
+            expect(button.title).toContain('Nothing is set up afterwards');
+            button.click();
+            expect(fakes.shopping[0].items).toEqual([{ itemHrid: BOOK, name: 'Elusiveness', count: need }]);
+            expect(fakes.nav).toEqual([]);
+        });
+
+        test('the shortfall covers the whole runs Set up fills, not the fractional need', async () => {
+            // Ten per action: Provoke at 2 a run means 1 wanted is half a run, but Repeat 1 needs 10 books in hand (9 net)
+            fakes.run = (itemHrid) => ({
+                itemHrid,
+                actionsPerHour: 100,
+                successRate: 1,
+                requirementCosts: [
+                    { itemHrid, count: 10 },
+                    { itemHrid: '/items/coin', count: 100, costPerAction: 100 },
+                ],
+                catalystCostPerHour: 0,
+                totalTeaCostPerHour: 0,
+                dropRevenues: [],
+            });
+            openLookup();
+            await pick('Provoke');
+            const row = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            expect(row.runs).toBeLessThan(1);
+            expect(row.inputUnits).toBeLessThan(row.inputPerRun);
+            // Net consumption (9) is for valuation; what the player must hold is the gross 10
+            expect(row.inputPerRun).toBeLessThan(row.inputBulk);
+            const need = 10;
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(
+                `Buy ${need}, then set up`
+            );
+            fakes.held[BOOK] = 3;
+            bestItems.subscribePricingChanges();
+            for (const cb of fakes.inventoryListeners) cb();
+            await new Promise((resolve) => setTimeout(resolve, 900));
+            await settle();
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}.0`);
+            bestItems.unsubscribePricingChanges();
+        });
+
+        test('with no stock and no buying (Iron Cow) Set up is disabled and says why', async () => {
+            fakes.mode = 'ironcow';
+            openLookup();
+            await pick('Provoke');
+            const row = rowFor('Elusiveness');
+            const button = row.querySelector('[data-mwi-lookup-setup]');
+            expect(button.disabled).toBe(true);
+            expect(button.title).toBe('You hold none of Elusiveness; get some first');
+            button.click();
+            expect(fakes.nav).toEqual([]);
+            expect(row.querySelector('[data-mwi-lookup-buy]')).toBeNull();
+        });
+
+        test('a held set-up that cannot select the item says so in a toast', async () => {
+            fakes.held[BOOK] = 5;
+            fakes.fill = false;
+            openLookup();
+            await pick('Provoke');
+            rowFor('Elusiveness').querySelector('[data-mwi-lookup-setup]').click();
+            await settle();
+            expect(fakes.toasts).toEqual([
+                { message: "Couldn't select Elusiveness in Alchemy — pick it yourself", options: { kind: 'warn' } },
+            ]);
+        });
+
+        test('Buy offers only the shortfall, through the shopping list, and goes when the bag covers it', async () => {
+            bestItems.subscribePricingChanges();
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            const getRow = () => bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            const need = Math.ceil(getRow().runs - 1e-9) * getRow().inputBulk;
+            expect(need).toBeGreaterThan(1);
+            const button = rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]');
+            expect(button.textContent).toBe(`Buy ${need}, then set up`);
+            button.click();
+            expect(fakes.shopping).toEqual([
+                {
+                    items: [{ itemHrid: BOOK, name: 'Elusiveness', count: need }],
+                    options: { heading: 'Alchemy: Provoke' },
+                },
+            ]);
+
+            // Holding some lowers the shortfall; holding all of it removes the button
+            // Buy closed the modal; look again
+            openLookup();
+            await pick('Provoke');
+            const moveBag = async (count) => {
+                fakes.held[BOOK] = count;
+                for (const cb of fakes.inventoryListeners) cb();
+                await new Promise((resolve) => setTimeout(resolve, 900));
+                await settle();
+            };
+            await moveBag(3);
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}`);
+            await moveBag(1000);
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]')).toBeNull();
+            bestItems.unsubscribePricingChanges();
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-setup]')).not.toBeNull();
+        });
+
+        test('an Iron Cow character reads market value, not buying, with the same figures', async () => {
+            openLookup();
+            await pick('Provoke');
+            const normal = bestItems.lookupPanel.result.getIt.rows[0].netSaved;
+            const gain = verdictGain();
+            expect(verdict()).toContain('vs buying at');
+            fakes.mode = 'ironcow';
+            await pick('Vampirism');
+            await pick('Provoke');
+            expect(verdict()).toMatch(
+                /^Best: Transmute Elusiveness → worth ≥?[\d.]+K? more than its market value of 10\.0K/
+            );
+            expect(verdict()).not.toContain('buying');
+            expect(verdictGain()).toBe(gain);
+            expect(panelText()).toContain('valued at the market price: 10.0K ea');
+            expect(panelText()).not.toContain('at your Buy price');
+            const heads = [...qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th')].map(
+                (th) => th.textContent
+            );
+            expect(heads).toContain('Saves vs market value');
+            expect(heads).not.toContain('Saves vs buying');
+            const savesHead = [...qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th')][4];
+            expect(savesHead.title).toContain('against its market value');
+            expect(savesHead.title).not.toContain('buying');
+            expect(bestItems.lookupPanel.result.getIt.rows[0].netSaved).toBe(normal);
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('the fold toggle title follows the wording too', async () => {
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-worse-toggle]').title).toBe('Sources that cost more than buying it');
+            fakes.mode = 'ironcow';
+            await pick('Vampirism');
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-worse-toggle]').title).toBe('Sources that are worth less than its market value');
+        });
+
+        test('an Iron Cow character gets no Buy button anywhere', async () => {
+            fakes.mode = 'ironcow';
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-buy]')).toBeNull();
+            expect(q('[data-mwi-lookup-setup]')).not.toBeNull();
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-buy-target]')).toBeNull();
+        });
+
+        test('the "buy it" verdict carries a Buy for the target itself, net of what is held', async () => {
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '5';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            fakes.held[TARGET] = 2;
+            await pick('Provoke');
+            const button = q('[data-mwi-lookup-buy-target]');
+            expect(button.textContent).toBe('Buy 3.0');
+            button.click();
+            expect(fakes.shopping[0].items).toEqual([{ itemHrid: TARGET, name: 'Provoke', count: 3 }]);
+            expect(fakes.shopping[0].options).toEqual({ heading: 'Alchemy: Provoke' });
+        });
+    });
+
+    describe('saved Retransmute / Ignore choices seed the outputs', () => {
+        const startOf = (hrid) => bestItems.lookupPanel.modeOf(hrid);
+
+        test('a saved Ignore starts the output on Ignore, with its buttons showing it', async () => {
+            fakes.choices = { [FRENZY]: 'ignore' };
+            openLookup();
+            await pick('Provoke');
+            expect(startOf(FRENZY)).toBe('ignore');
+            qa('[data-mwi-lookup-source]')
+                .find((r) => r.textContent.includes('Elusiveness'))
+                .click();
+            const line = q(`[data-mwi-lookup-line="${FRENZY}"]`);
+            expect(line.querySelector('[aria-pressed="true"]').getAttribute('data-mwi-lookup-mode')).toBe('ignore');
+            expect(line.textContent).toContain('ignored (0)');
+            // A press on this screen is this screen's own, and the saved choice is not written
+            line.querySelector('[data-mwi-lookup-mode="sell"]').click();
+            await settle();
+            expect(startOf(FRENZY)).toBe('sell');
+            expect(fakes.keepListWrites).toBe(0);
+        });
+
+        test('All rows Retransmute over a saved Ignore ignores the output where no retransmute applies', async () => {
+            fakes.choices = { [FRENZY]: 'ignore' };
+            openLookup();
+            await pick('Provoke');
+            await bestItems.lookupPanel.setAllRows('retransmute');
+            expect(startOf(FRENZY)).toBe('retransmute-else:ignore');
+            qa('[data-mwi-lookup-source]')
+                .find((r) => r.textContent.includes('Elusiveness'))
+                .click();
+            const line = q(`[data-mwi-lookup-line="${FRENZY}"]`);
+            expect(line.textContent).toContain('ignored (0)');
+            expect(line.querySelector('[aria-pressed="true"]').getAttribute('data-mwi-lookup-mode')).toBe('ignore');
+        });
+
+        test('a saved Retransmute starts there only for an item that can be transmuted, else the mark decides', async () => {
+            fakes.choices = { [FRENZY]: 'retransmute', [SHELL]: 'retransmute' };
+            game.items = {
+                ...ITEMS,
+                [SHELL]: {
+                    name: 'Spike Shell',
+                    alchemyDetail: {
+                        transmuteSuccessRate: 0.5,
+                        transmuteDropTable: [{ itemHrid: FRENZY, minCount: 1, maxCount: 1, dropRate: 1 }],
+                    },
+                },
+            };
+            openLookup();
+            await pick('Provoke');
+            expect(startOf(SHELL)).toBe('retransmute');
+            expect(startOf(FRENZY)).toBe('auto');
+            // All rows: Retransmute keeps a saved Retransmute as it is rather than nesting it
+            await bestItems.lookupPanel.setAllRows('retransmute');
+            expect(startOf(SHELL)).toBe('retransmute');
+            expect(startOf(FRENZY)).toBe(`${'retransmute-else:'}auto`);
+            // Keep marked in the saved list still wins over nothing: no entry, a mark that means keep
+            fakes.choices = {};
+            fakes.keptByList = new Set([FRENZY]);
+            await bestItems.lookupPanel.setAllRows('best');
+            expect(startOf(FRENZY)).toBe('keep');
+        });
     });
 
     test('Ignore and Keep, pressed on the real buttons, recompute the row and never write the keep list', async () => {
@@ -427,23 +955,23 @@ describe('the Lookup tab', () => {
         openLookup();
         await pick('Provoke');
         const bookRow = () => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Vampirism'));
-        expect(bookRow().textContent).not.toContain('(hold');
-        const before = bookRow().lastChild.textContent;
+        expect(bookRow().textContent).not.toContain('own ');
+        const before = bookRow().children[4].textContent;
 
         // The bag moves (items_updated), under the default Profit sort
         fakes.held[BOOK_B] = 50;
         for (const cb of fakes.inventoryListeners) cb();
         await new Promise((resolve) => setTimeout(resolve, 900));
         await settle();
-        expect(bookRow().textContent).toContain('(hold 50)');
-        expect(bookRow().lastChild.textContent).not.toBe(before);
+        expect(bookRow().textContent).toContain('own 50');
+        expect(bookRow().children[4].textContent).not.toBe(before);
 
         // A plan claims them (no items_updated)
         fakes.held[BOOK_B] = 0;
         for (const cb of fakes.reservationListeners) cb();
         await new Promise((resolve) => setTimeout(resolve, 900));
         await settle();
-        expect(bookRow().textContent).not.toContain('(hold');
+        expect(bookRow().textContent).not.toContain('own ');
         bestItems.unsubscribePricingChanges();
     });
 

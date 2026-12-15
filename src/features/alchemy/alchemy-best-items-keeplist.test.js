@@ -21,6 +21,10 @@ const keep = vi.hoisted(() => ({
     byChar: {},
     listeners: new Set(),
     failNext: false,
+    failChoiceNext: false,
+    onSetKept: null,
+    choices: {},
+    choiceWrites: [],
     loadGate: null,
     loads: 0,
     writes: [],
@@ -98,6 +102,8 @@ vi.mock('../market/alchemy-lookup.js', () => ({
         keepListRows: () => (game.loaded ? rows.list : null),
         defaultGoldRate: () => 0,
         initialModeOf: () => 'sell',
+        // Only books with a transmute table: not the bonus drop
+        canRetransmuteItem: (hrid) => hrid !== '/items/alchemy_essence',
         searchItems: () => [],
         resolveItem: () => null,
         lookup: async () => null,
@@ -118,8 +124,30 @@ vi.mock('../market/self-use-wanted.js', () => {
                 if (keep.loadGate) await keep.loadGate;
                 return [...(keep.byChar[owner] || [])];
             },
+            loadChoices: async () => {
+                const entries = {};
+                for (const [hrid, entry] of Object.entries(keep.choices[game.owner] || {}))
+                    entries[hrid] = { ...entry, at: 1 };
+                return entries;
+            },
+            setChoice: async (hrid, mode, owner) => {
+                if (owner && owner !== game.owner) return false;
+                if (keep.failChoiceNext) {
+                    keep.failChoiceNext = false;
+                    return false;
+                }
+                const own = { ...(keep.choices[game.owner] || {}) };
+                const basis = (keep.byChar[game.owner] || []).includes(hrid) ? 'marked' : 'unmarked';
+                if (mode === null) delete own[hrid];
+                else own[hrid] = { mode, basis };
+                keep.choices[game.owner] = own;
+                keep.choiceWrites.push({ owner: game.owner, hrid, mode });
+                notify();
+                return true;
+            },
             isMarked: (hrid) => (keep.byChar[game.owner] || []).includes(hrid),
             setKept: async (hrid, mark) => {
+                const after = keep.onSetKept;
                 if (keep.failNext) {
                     keep.failNext = false;
                     return null;
@@ -130,7 +158,14 @@ vi.mock('../market/self-use-wanted.js', () => {
                 keep.byChar[game.owner] = [...list];
                 keep.writes.push({ owner: game.owner, hrid, mark });
                 notify();
+                after?.();
                 return list.has(hrid);
+            },
+            clearChoices: async () => {
+                keep.choices[game.owner] = {};
+                keep.choiceWrites.push({ owner: game.owner, cleared: true });
+                notify();
+                return true;
             },
             clear: async () => {
                 keep.byChar[game.owner] = [];
@@ -182,6 +217,10 @@ beforeEach(() => {
     keep.byChar = { c1: [SHELL], c2: [FRENZY] };
     keep.listeners = new Set();
     keep.failNext = false;
+    keep.failChoiceNext = false;
+    keep.onSetKept = null;
+    keep.choices = {};
+    keep.choiceWrites = [];
     keep.loadGate = null;
     keep.loads = 0;
     keep.writes = [];
@@ -273,11 +312,11 @@ describe('the Keep list tab', () => {
         expect(keep.writes).toHaveLength(writes);
     });
 
-    test('pressing the choice already shown writes nothing', async () => {
+    test('pressing the choice already shown still writes the mark: the stored marks decide, not the screen', async () => {
         await openKeepList();
         row(FRENZY).querySelector('[data-mwi-keeplist-toggle="keep"]').click();
         await settle();
-        expect(keep.writes).toEqual([]);
+        expect(keep.writes).toEqual([{ owner: 'c1', hrid: FRENZY, mark: false }]);
     });
 
     test('a write that did not save leaves the screen as stored and says so', async () => {
@@ -288,6 +327,160 @@ describe('the Keep list tab', () => {
         expect(keep.byChar.c1).toEqual([SHELL]);
         expect(pressed(SHELL)).toBe('sell');
         expect(text()).toContain('Not saved');
+    });
+
+    describe('Retransmute and Ignore beside Keep and Sell', () => {
+        const press = async (hrid, choice) => {
+            row(hrid).querySelector(`[data-mwi-keeplist-toggle="${choice}"]`).click();
+            await settle();
+        };
+
+        test('Retransmute and Ignore write only their own record: the marks are never touched', async () => {
+            await openKeepList();
+            await press(FRENZY, 'retransmute');
+            await press(SHELL, 'ignore');
+            expect(keep.choices.c1).toEqual({
+                [FRENZY]: { mode: 'retransmute', basis: 'unmarked' },
+                [SHELL]: { mode: 'ignore', basis: 'marked' },
+            });
+            expect(keep.writes).toEqual([]);
+            expect(keep.byChar.c1).toEqual([SHELL]);
+            expect(pressed(FRENZY)).toBe('retransmute');
+            expect(pressed(SHELL)).toBe('ignore');
+            expect(text()).not.toContain('could not be drawn');
+        });
+
+        test('Retransmute is offered only where the item can be transmuted', async () => {
+            await openKeepList();
+            const buttons = (hrid) =>
+                [...row(hrid).querySelectorAll('[data-mwi-keeplist-toggle]')].map((b) =>
+                    b.getAttribute('data-mwi-keeplist-toggle')
+                );
+            expect(buttons(FRENZY)).toEqual(['keep', 'sell', 'retransmute', 'ignore']);
+            expect(buttons(ESSENCE)).toEqual(['keep', 'sell', 'ignore']);
+        });
+
+        test('Keep after Retransmute clears the entry and sets the mark as today', async () => {
+            await openKeepList();
+            await press(SHELL, 'retransmute');
+            expect(pressed(SHELL)).toBe('retransmute');
+            await press(SHELL, 'keep');
+            // Under the default meaning Keep removes the mark, then the entry goes
+            expect(keep.byChar.c1).toEqual([]);
+            expect(keep.choices.c1).toEqual({});
+            expect(pressed(SHELL)).toBe('keep');
+        });
+
+        test('Keep pressed on an item whose mark already says Keep still clears a Retransmute entry', async () => {
+            await openKeepList();
+            await press(FRENZY, 'retransmute');
+            expect(keep.writes).toEqual([]);
+            await press(FRENZY, 'keep');
+            expect(keep.writes).toEqual([{ owner: 'c1', hrid: FRENZY, mark: false }]);
+            expect(keep.choices.c1).toEqual({});
+            expect(pressed(FRENZY)).toBe('keep');
+        });
+
+        test('a failed mark write leaves the entry alone, and a failed entry write leaves the screen as stored', async () => {
+            await openKeepList();
+            await press(SHELL, 'ignore');
+            keep.failNext = true;
+            await press(SHELL, 'keep');
+            expect(keep.choices.c1).toEqual({ [SHELL]: { mode: 'ignore', basis: 'marked' } });
+            expect(keep.byChar.c1).toEqual([SHELL]);
+            expect(pressed(SHELL)).toBe('ignore');
+            expect(text()).toContain('Not saved');
+
+            keep.failChoiceNext = true;
+            await press(SHELL, 'retransmute');
+            expect(pressed(SHELL)).toBe('ignore');
+            expect(text()).toContain('Not saved');
+        });
+
+        test('each way a press can end says what happened', async () => {
+            await openKeepList();
+            // The mark did not save: nothing else is touched
+            await press(FRENZY, 'retransmute');
+            keep.failNext = true;
+            await press(FRENZY, 'sell');
+            expect(text()).toContain('Not saved: your keep list is unchanged.');
+            expect(keep.choices.c1[FRENZY].mode).toBe('retransmute');
+            // The mark saved, the old choice could not be cleared
+            keep.failChoiceNext = true;
+            await press(FRENZY, 'sell');
+            expect(keep.byChar.c1).toContain(FRENZY);
+            expect(text()).toContain(
+                'mark was saved, but the earlier Retransmute / Ignore choice could not be cleared'
+            );
+            // A choice that did not save
+            keep.failChoiceNext = true;
+            await press(SHELL, 'ignore');
+            expect(text()).toContain('Retransmute / Ignore choice is unchanged');
+            expect(text()).not.toContain('could not be drawn');
+        });
+
+        test('a switch landing during a Keep press never stamps the newcomer: the mark landed for the first character', async () => {
+            await openKeepList();
+            keep.byChar.c2 = [];
+            keep.onSetKept = () => {
+                game.owner = 'c2';
+            };
+            await press(SHELL, 'keep');
+            expect(keep.writes.at(-1)).toEqual({ owner: 'c1', hrid: SHELL, mark: false });
+            expect(keep.choiceWrites.filter((w) => w.owner === 'c2')).toEqual([]);
+            expect(keep.choices.c2).toBeUndefined();
+            expect(text()).toContain('The character changed');
+        });
+
+        test('a profile with no choices record shows only the marks, and the filters list each effective choice', async () => {
+            await openKeepList();
+            expect(pressed(SHELL)).toBe('sell');
+            expect(pressed(FRENZY)).toBe('keep');
+            await press(FRENZY, 'retransmute');
+            q('[data-mwi-keeplist-filter="retransmute"]').click();
+            expect(qa('[data-mwi-keeplist-row]').map((r) => r.getAttribute('data-mwi-keeplist-row'))).toEqual([FRENZY]);
+            q('[data-mwi-keeplist-filter="kept"]').click();
+            expect(qa('[data-mwi-keeplist-row]').map((r) => r.getAttribute('data-mwi-keeplist-row'))).toEqual([
+                ESSENCE,
+            ]);
+        });
+
+        test('a newer mark from anywhere (tooltip chip, settings list) retires an older choice on screen', async () => {
+            await openKeepList();
+            await press(FRENZY, 'retransmute');
+            expect(pressed(FRENZY)).toBe('retransmute');
+            // The K chip marks it: under the default meaning that is Sell
+            keep.byChar.c1 = [SHELL, FRENZY];
+            for (const cb of keep.listeners) cb();
+            await settle();
+            expect(pressed(FRENZY)).toBe('sell');
+        });
+
+        test('Clear all counts the choices in its confirm and clears them with the marks', async () => {
+            await openKeepList();
+            await press(FRENZY, 'retransmute');
+            let asked = '';
+            vi.stubGlobal('confirm', (message) => {
+                asked = message;
+                return true;
+            });
+            q('[data-mwi-keeplist-clear]').click();
+            await settle();
+            expect(asked).toContain('1 marks and 1 Retransmute / Ignore choices');
+            expect(keep.byChar.c1).toEqual([]);
+            expect(keep.choices.c1).toEqual({});
+            expect(pressed(FRENZY)).toBe('keep');
+        });
+
+        test("one character's choices are never shown under another", async () => {
+            keep.choices = { c1: { [FRENZY]: { mode: 'ignore', basis: 'unmarked' } }, c2: {} };
+            await openKeepList();
+            expect(pressed(FRENZY)).toBe('ignore');
+            game.owner = 'c2';
+            for (const cb of keep.listeners) cb();
+            await settle();
+            expect(pressed(FRENZY)).toBe('sell');
+        });
     });
 
     test('a change made elsewhere (a tooltip K chip) redraws the open tab; closing stops listening', async () => {
