@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Next keeps placing beacons while the route redraws
+
+After a reveal, Next no longer waits for the route to be redrawn when its next step is a beacon, so exit beacons go in back to back. Rooms, shrouds and queue steps still wait for the new route.
+
 ### Labyrinth runs are no longer recorded twice
 
 About half of all labyrinth runs were also filed as a second, empty "ended early" run because the game spells the start time two ways. Each run is now recorded once, and old duplicates are read past.
