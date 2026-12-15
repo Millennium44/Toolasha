@@ -76,6 +76,34 @@ function deferred() {
 }
 
 describe('EnhancementTracker completion ownership', () => {
+    test.each([
+        ['startSession', () => enhancementTracker.startSession('/items/sword', 1, 3)],
+        ['resumeSessionById', () => enhancementTracker.resumeSessionById('done')],
+        ['extendSessionTarget', () => enhancementTracker.extendSessionTarget('done', 3)],
+    ])('%s does not file its session id under a character that arrived during the save', async (_name, act) => {
+        const finished = createSession('/items/sword', 'Sword', 0, 1, 0);
+        finished.id = 'done';
+        finished.state = SessionState.COMPLETED;
+        await loadWith(finished);
+        const saving = deferred();
+        mocks.saveSessions.mockReturnValueOnce(saving.promise);
+        mocks.saveCurrentSessionId.mockClear();
+
+        const acting = act();
+        mocks.characterId = 'c2';
+        saving.resolve();
+        await acting;
+
+        expect(mocks.saveCurrentSessionId).not.toHaveBeenCalled();
+    });
+
+    test('startSession still records its id when the character is unchanged', async () => {
+        await loadWith(createSession('/items/sword', 'Sword', 0, 1, 0));
+        mocks.saveCurrentSessionId.mockClear();
+        const id = await enhancementTracker.startSession('/items/sword', 1, 3);
+        expect(mocks.saveCurrentSessionId).toHaveBeenCalledWith(id);
+    });
+
     test('keeps a new session active while recording the previous completed run', async () => {
         const finished = createSession('/items/sword', 'Sword', 0, 1, 0);
         finished.id = 'finished';
