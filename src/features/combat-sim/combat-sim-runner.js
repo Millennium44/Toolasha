@@ -734,9 +734,12 @@ export function splitTaskRemaining(playerDTOs, taskDamageMode, chunks, index) {
  *   respawn in an open zone. Omit for the engine's own (the live server's 150 s). When given, the respawn
  *   also keeps the player's buffs (the test server's rule).
  * @param {Function} [onProgress] - Called with (percent: 0-100)
+ * @param {Object} [options]
+ * @param {AbortSignal} [options.signal] - Stops this run's chunks. A run with a signal belongs to its owner: another
+ *   run starting (`cancelActiveSimulations`) leaves it alone, and the owner aborts it on its own teardown
  * @returns {Promise<Object>} Merged SimResult
  */
-export async function runSimulation(params, onProgress, { preempt = true, workers = 0 } = {}) {
+export async function runSimulation(params, onProgress, { preempt = true, workers = 0, signal = null } = {}) {
     const { gameData, playerDTOs, zoneHrid, difficultyTier, hours, communityBuffs, seed } = params;
     const taskDamageMode = normalizeTaskDamageMode(params.taskDamageMode ?? params.isTaskFight);
 
@@ -817,10 +820,14 @@ export async function runSimulation(params, onProgress, { preempt = true, worker
             seed: deriveSeed(seed, i),
         };
 
-        return runWorkerChunk(message, (percent) => {
-            workerProgress[i] = percent;
-            reportProgress();
-        });
+        return runWorkerChunk(
+            message,
+            (percent) => {
+                workerProgress[i] = percent;
+                reportProgress();
+            },
+            signal ? { signal } : {}
+        );
     });
 
     const results = await Promise.all(promises);

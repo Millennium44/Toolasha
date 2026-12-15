@@ -1059,3 +1059,20 @@ describe('a payload the browser refuses to clone', () => {
         expect(built[0].terminateCount).toBe(1);
     });
 });
+
+describe('a run that carries its own stop signal', () => {
+    test('another run starting leaves it running; its own signal stops it', async () => {
+        const { built } = stubWorkerPool({ deferred: true });
+        const controller = new AbortController();
+        const owned = runSimulation(
+            { gameData: gameDataPayload(), zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 1 },
+            null,
+            { preempt: false, workers: 1, signal: controller.signal }
+        );
+        cancelActiveSimulations();
+        expect(built[0].terminated).toBe(false);
+        controller.abort();
+        await expect(owned).rejects.toThrow('Simulation canceled.');
+        expect(built[0].terminated).toBe(true);
+    });
+});

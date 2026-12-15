@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Switch weapon in the Combat Sim
+
+A "Switch weapon ▾" button beside the weapon slot compares your kit with one built around any weapon, or ranks every weapon style; off hand, abilities, coffee and style gear switch with it. Pick the tier and how gear is matched, run one zone or every zone, and see DPS, XP, profit, deaths and what the new kit costs to buy.
+
 ### Overlay panel folds to one bar
 
 A "—" button folds the Overlay panel to its header bar, which shows the first three tiles' values and keeps updating; docked, it gives the character column its height back. Click the bar or "+" to open it again; the fold survives a reload.

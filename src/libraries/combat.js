@@ -38,6 +38,10 @@ import partyProfileButton from '../features/combat/party-profile-button.js';
 // Registers the Build Score overlay row; the namespace is published so the sim bundle's party template tuner
 // reaches this one score cache (see singletonOwnership in rollup.config.js)
 import * as buildScoreRow from '../features/profile/build-score-row.js';
+// Switch weapon (Combat Sim > Configure). It lives here, not in the sim bundle, which sits at the @require size
+// ceiling; the sim UI reaches it through bundle-bridge's weaponSwitch()
+import { WeaponSwitchPanel } from '../features/combat-sim/weapon-switch-ui.js';
+import { sweepZonesFrom } from '../features/combat-sim/weapon-switch.js';
 // Registers the Sim Accuracy overlay row and its panel; the instance is read
 // by the zone uptime harness for the sim result the check retained
 import replayCheck, { dungeonWaveTiming } from '../features/combat/combat-replay-check.js';
@@ -123,6 +127,7 @@ if (typeof unsafeWindow !== 'undefined') {
 }
 
 toolashaRoot.Combat = {
+    weaponSwitch: { WeaponSwitchPanel, sweepZonesFrom },
     zoneIndices,
     loadoutEnhancementDisplay,
     loadoutSnapshot,
