@@ -546,6 +546,38 @@ describe('shrine planner walker and pop-out', () => {
         expect(popout()).not.toBeNull();
     });
 
+    test('Guild Shop: a credits grid drawn after the tab still gets its one button', () => {
+        for (const old of document.querySelectorAll('[class*="GuildPanel_shopTab"]')) old.remove();
+        const shop = document.createElement('div');
+        shop.className = 'GuildPanel_shopTab__18dJW';
+        document.body.appendChild(shop);
+        game.observers.GuildPanel_shopTab(shop);
+        expect(shopButtons()).toHaveLength(0);
+
+        const grid = document.createElement('div');
+        grid.className = 'GuildPanel_tileGrid__21UWA';
+        grid.innerHTML =
+            '<div class="GuildPanel_sectionHeader___R6-d"><div class="GuildPanel_sectionLabelRow__1T5JJ">' +
+            '<div class="GuildPanel_sectionLabel__3YKEf">Guild Credits</div></div></div>';
+        shop.appendChild(grid);
+        const row = grid.querySelector('[class*="GuildPanel_sectionLabelRow"]');
+        game.observers.GuildPanel_sectionLabelRow(row);
+        expect(shopButtons()).toHaveLength(1);
+        expect(row.lastElementChild).toBe(shopButtons()[0]);
+        game.observers.GuildPanel_sectionLabelRow(row);
+        game.observers.GuildPanel_shopTab(shop);
+        expect(shopButtons()).toHaveLength(1);
+    });
+
+    test('Guild Shop: a shop already on screen when the feature starts gets its button', () => {
+        for (const old of document.querySelectorAll('[class*="GuildPanel_shopTab"]')) old.remove();
+        const shop = shopTab();
+        guildCreditValue.cleanup();
+        expect(shopButtons()).toHaveLength(0);
+        guildCreditValue.initialize();
+        expect(shop.querySelectorAll('.mwi-shrine-shop-btn')).toHaveLength(1);
+    });
+
     test('Guild Shop button: gone on disable and with either setting off, back when turned on', () => {
         for (const old of document.querySelectorAll('[class*="GuildPanel_shopTab"]')) old.remove();
         shopTab();

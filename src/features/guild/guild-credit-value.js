@@ -1555,6 +1555,18 @@ class GuildCreditValue {
             this._mountShopPlannerButton(el)
         );
         this.unregisterObservers.push(unregisterShop);
+        // The credits grid can render after the tab itself (live: the tab's first sighting found no heading row), so
+        // the heading row is watched too, and the shop already on screen is caught up now
+        const unregisterShopRow = domObserver.onClass(
+            'GuildCreditValue-ShopPlannerRow',
+            'GuildPanel_sectionLabelRow',
+            (row) => {
+                const shop = row.closest?.(SHOP_TAB_SELECTOR);
+                if (shop) this._mountShopPlannerButton(shop);
+            }
+        );
+        this.unregisterObservers.push(unregisterShopRow);
+        for (const shop of document.querySelectorAll(SHOP_TAB_SELECTOR)) this._mountShopPlannerButton(shop);
         this.unregisterObservers.push(() => this._removeShopPlannerButtons());
 
         const unregisterTileSummary = domObserver.onClass(
