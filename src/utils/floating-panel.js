@@ -271,6 +271,32 @@ function restoreAnchor(panel, anchor) {
 }
 
 /**
+ * After a reset has restored the default size, pull the panel back inside the window. A panel shrunk and
+ * placed near the right or bottom edge grows from its left/top corner, so the larger default can push its
+ * right edge or its grip off screen, with nothing left to double-tap or drag. Moves it left or up by just the
+ * overhang, never past the window's own left/top. Fixed panels without a transform only; a centered panel or
+ * one that fits is left alone. Display only: the placement is not saved.
+ *
+ * @param {HTMLElement} panel - The panel that was just reset
+ */
+function keepInsideViewport(panel) {
+    if (typeof window === 'undefined' || typeof getComputedStyle !== 'function') return;
+    const style = getComputedStyle(panel);
+    if (style.position !== 'fixed') return;
+    if (style.transform && style.transform !== 'none') return;
+    const rect = panel.getBoundingClientRect();
+    if (!(rect.width > 0) || !(rect.height > 0)) return;
+    const overRight = rect.left + rect.width - window.innerWidth;
+    const overBottom = rect.top + rect.height - window.innerHeight;
+    if (!(overRight > 0) && !(overBottom > 0)) return;
+    // Both axes are written, since the panel may be anchored by right/bottom and `auto` needs a left/top
+    panel.style.left = `${Math.max(0, overRight > 0 ? rect.left - overRight : rect.left)}px`;
+    panel.style.top = `${Math.max(0, overBottom > 0 ? rect.top - overBottom : rect.top)}px`;
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
+}
+
+/**
  * Give a panel a corner you can drag to resize it.
  *
  * A grip rather than CSS `resize: both`, because the native handle needs the
@@ -413,6 +439,7 @@ export function makeResizable(panel, { minWidth = 200, minHeight = 80, onResize,
         // First, so an onReset that sets its own placement has the last word
         if (restoreAnchor(panel, anchor)) anchor = null;
         onReset?.();
+        keepInsideViewport(panel);
     };
 
     grip.addEventListener('pointerdown', onPointerDown);

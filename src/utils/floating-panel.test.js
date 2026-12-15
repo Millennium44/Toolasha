@@ -11,7 +11,7 @@
  * would fail against the mouse-event code outright.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('./panel-z-index.js', () => ({ bringPanelToFront: () => {} }));
 vi.mock('./mobile.js', () => ({ hasCoarsePointer: vi.fn(() => false) }));
@@ -550,5 +550,55 @@ describe('panelHeightCap', () => {
         expect(panelHeightCap(600, 0.82)).toBe(
             'min(600px, calc(var(--toolasha-visual-viewport-height, 100vh) * 0.82))'
         );
+    });
+});
+
+describe('a size reset keeps the panel inside the window', () => {
+    const viewport = (w, h) => {
+        vi.stubGlobal('innerWidth', w);
+        vi.stubGlobal('innerHeight', h);
+    };
+    afterEach(() => vi.unstubAllGlobals());
+    const setup = ({ left, top, width, height }) => {
+        panel.style.position = 'fixed';
+        panel.style.left = `${left}px`;
+        panel.style.top = `${top}px`;
+        const onReset = vi.fn(() => {
+            // The default size is bigger than the shrunk one, growing from the same left/top
+            panel.getBoundingClientRect = () => ({
+                left: parseFloat(panel.style.left),
+                top: parseFloat(panel.style.top),
+                width,
+                height,
+            });
+        });
+        makeResizable(panel, { onReset });
+        return panel.lastElementChild;
+    };
+    const reset = (grip) => grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+
+    test('moves a panel whose default size overhangs the right edge left (412 px phone)', () => {
+        viewport(412, 924);
+        const grip = setup({ left: 93, top: 100, width: 379, height: 600 });
+        reset(grip);
+        expect(parseFloat(panel.style.left)).toBe(33);
+        expect(parseFloat(panel.style.left) + 379).toBeLessThanOrEqual(412);
+        expect(panel.style.top).toBe('100px');
+    });
+
+    test('moves it up when the bottom overhangs, and never past the top-left corner', () => {
+        viewport(412, 500);
+        const grip = setup({ left: 10, top: 300, width: 379, height: 600 });
+        reset(grip);
+        expect(panel.style.top).toBe('0px');
+        expect(panel.style.left).toBe('10px');
+    });
+
+    test('leaves a panel that fits where it is', () => {
+        viewport(1280, 900);
+        const grip = setup({ left: 93, top: 100, width: 379, height: 600 });
+        reset(grip);
+        expect(panel.style.left).toBe('93px');
+        expect(panel.style.top).toBe('100px');
     });
 });
