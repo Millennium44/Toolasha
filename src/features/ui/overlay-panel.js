@@ -3298,6 +3298,7 @@ class OverlayPanel {
         if (!this._isDocked()) {
             this.panel.style.width = `${DEFAULT_PANEL.width}px`;
             this.panel.style.height = `${DEFAULT_PANEL.height}px`;
+            if (this.folded) this._holdFold();
         }
         this.panel.style.fontSize = `${this._baseFontPx()}px`;
         // The design size is a desktop's; on a phone it is wider than the screen
@@ -3430,6 +3431,8 @@ class OverlayPanel {
         if (Object.keys(geometry).length) await saveGeometry(GEOMETRY_KEY, geometry);
         // Kept for when it floats, but not worn while docked: the column decides that panel's box
         if (!this._isDocked()) await restoreGeometry(this.panel, GEOMETRY_KEY, { width: 220, height: 120 });
+        // The restore wrote the full height back: keep the bar header-only and unfold to this one
+        if (this.folded && !this._isDocked()) this._holdFold();
 
         // The arriving layout brings its own column count and its own text
         // scale, and neither is picked up by drawing alone: the grid reads the

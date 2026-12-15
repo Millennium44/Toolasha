@@ -13,7 +13,13 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const geometry = vi.hoisted(() => ({ deferNextRestore: false, pending: [], saved: {}, saves: [] }));
+const geometry = vi.hoisted(() => ({
+    deferNextRestore: false,
+    pending: [],
+    restoreHeight: null,
+    saved: {},
+    saves: [],
+}));
 const rowValues = vi.hoisted(() => ({ values: {} }));
 
 const dialog = vi.hoisted(() => ({ answer: null }));
@@ -48,6 +54,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     wasCollapsed: async () => false,
     savedSize: async () => null,
     restoreGeometry: async (panel) => {
+        if (geometry.restoreHeight) panel.style.height = geometry.restoreHeight;
         if (!geometry.deferNextRestore) return;
         geometry.deferNextRestore = false;
         await new Promise((resolve) => geometry.pending.push(resolve));
@@ -132,6 +139,7 @@ const bar = () => overlayPanel.statusEl.textContent;
 beforeEach(() => {
     geometry.saved = {};
     geometry.saves = [];
+    geometry.restoreHeight = null;
     rowValues.values = { a: '10', b: '', c: '20 gold', d: '30', e: '40' };
     overlayPanel.settings.docked = false;
     overlayPanel.settings.dockHeightPx = null;
@@ -355,5 +363,38 @@ describe('folding the overlay to its title bar', () => {
         } finally {
             mobile.mode = 'off';
         }
+    });
+
+    test('a layout applied while folded stays header-only and unfolds to the layout height', async () => {
+        overlayPanel.show();
+        await flush();
+        overlayPanel.panel.style.height = '320px';
+        foldButton().click();
+
+        geometry.restoreHeight = '555px';
+        await overlayPanel._applyLayout(
+            { settings: { version: 2, order: ['d'], visible: { d: true }, columns: 2 }, geometry: { height: 555 } },
+            'Layout'
+        );
+        expect(overlayPanel.folded).toBe(true);
+        expect(overlayPanel.panel.style.height).toBe('auto');
+
+        foldButton().click();
+        expect(overlayPanel.panel.style.height).toBe('555px');
+    });
+
+    test('Reset while folded stays header-only and unfolds to the default height', async () => {
+        overlayPanel.show();
+        await flush();
+        overlayPanel.panel.style.height = '700px';
+        foldButton().click();
+
+        dialog.answer = 'reset';
+        await overlayPanel._resetLayout();
+        expect(overlayPanel.folded).toBe(true);
+        expect(overlayPanel.panel.style.height).toBe('auto');
+
+        foldButton().click();
+        expect(overlayPanel.panel.style.height).toBe('320px');
     });
 });
