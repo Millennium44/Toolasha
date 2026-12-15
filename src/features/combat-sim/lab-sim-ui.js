@@ -2183,6 +2183,7 @@ class LabSimUI {
             panelKey: GEOMETRY_KEY,
             beforeEl: header.querySelector('#mwi-labsim-close'),
             accent: '#aaa',
+            summary: () => this._minimizedSummary(),
         });
 
         // Event listeners
@@ -3990,6 +3991,31 @@ class LabSimUI {
             console.error('[LabSimUI] Failed to show skilling tab:', error);
             this._setStatus('Failed to load skilling tab: ' + error.message);
         }
+    }
+
+    /**
+     * The one-line status shown in the header while the panel is folded: the progress of a run in flight, else
+     * the status line the last run left ("Simulation complete ... win rate ..."). Reads what the panel already shows.
+     * @returns {string|null}
+     * @private
+     */
+    _minimizedSummary() {
+        if (!this.panel) return null;
+        const status = this.panel.querySelector('#mwi-labsim-status')?.textContent?.trim() || '';
+        if (this.isRunning || this._upgradeRunning || this._skillingRunning || this._runStarting) {
+            let progress = '';
+            for (const id of ['progress', 'upgrade-progress', 'skilling-progress']) {
+                const box = this.panel.querySelector(`#mwi-labsim-${id}`);
+                if (!box || box.style.display === 'none') continue;
+                const text = box.querySelector('span[id$="progress-text"]')?.textContent?.trim();
+                if (text) {
+                    progress = text.split('·')[0].trim();
+                    break;
+                }
+            }
+            return ['Running', progress, status ? `· ${status}` : ''].filter(Boolean).join(' ');
+        }
+        return status || 'No run yet';
     }
 
     /** @private */

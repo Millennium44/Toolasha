@@ -1176,3 +1176,36 @@ describe('the DPs header’s team total', () => {
         expect(dpsPanel.panel.textContent).toContain('DPS 3000.0');
     });
 });
+
+describe('the folded header status line', () => {
+    afterEach(() => {
+        deathsPanel.hide?.({ remember: false });
+    });
+
+    test('IHurt sums the server death counts; the other panels hand over no line', () => {
+        state.stats = {
+            players: [
+                { name: 'Ally', deathCount: 2 },
+                { name: 'You', deathCount: 4 },
+            ],
+        };
+        expect(deathsPanel.summary()).toBe('6 deaths \u00b7 2 players');
+        state.stats = { players: [{ name: 'You', deathCount: 1 }] };
+        expect(deathsPanel.summary()).toBe('1 death \u00b7 1 player');
+        state.stats = null;
+        expect(deathsPanel.summary()).toBe('No combat data yet');
+        expect(dpsPanel.summary).toBeNull();
+        expect(profitPanel.summary).toBeNull();
+    });
+
+    test('a folded IHurt panel shows the line in its header and nothing once unfolded', () => {
+        state.stats = { players: [{ name: 'You', deathCount: 3 }] };
+        deathsPanel.show({ remember: false });
+        const line = deathsPanel.panel.querySelector('.toolasha-minimize-summary');
+        expect(line.style.display).toBe('none');
+        deathsPanel.minimizeCtl.setCollapsed(true);
+        expect(line.textContent).toBe('3 deaths \u00b7 1 player');
+        deathsPanel.minimizeCtl.setCollapsed(false);
+        expect(line.style.display).toBe('none');
+    });
+});

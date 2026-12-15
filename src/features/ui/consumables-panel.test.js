@@ -2379,3 +2379,52 @@ describe('the dungeon run history is read after startup', () => {
         expect(consumablesPanel._dungeonHistory).toEqual([clear('Den')]);
     });
 });
+
+describe('folded header status line', () => {
+    const line = () => consumablesPanel.panel.querySelector('.toolasha-minimize-summary');
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        consumablesPanel.show({ remember: false });
+    });
+
+    afterEach(() => {
+        consumablesPanel.hide({ remember: false });
+        vi.useRealTimers();
+    });
+
+    test('names the soonest run-out of the drawn sections and counts it down while folded', () => {
+        const now = Date.now();
+        consumablesPanel._runOutSections = [
+            { at: now, secondsLeft: 3 * 3600, name: 'Donut' },
+            { at: now, secondsLeft: 3 * 3600 + 12 * 60, name: 'Tea' },
+        ];
+        expect(line().style.display).toBe('none');
+        consumablesPanel.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('Donut runs out in 3h');
+        vi.advanceTimersByTime(3600 * 1000);
+        consumablesPanel.minimizeCtl.refreshSummary();
+        expect(line().textContent).toBe('Donut runs out in 2h');
+        expect(consumablesPanel.panel.textContent).not.toContain('could not be drawn');
+    });
+
+    test('says All stocked when no section has a run-out, and nothing when never drawn', () => {
+        consumablesPanel._runOutSections = [];
+        expect(consumablesPanel._minimizedSummary()).toBe('All stocked');
+        consumablesPanel._runOutSections = null;
+        expect(consumablesPanel._minimizedSummary()).toBeNull();
+    });
+
+    test('a render collects the sections afresh and a throwing read shows nothing', () => {
+        consumablesPanel._runOutSections = [{ at: Date.now(), secondsLeft: 60, name: 'Stale' }];
+        consumablesPanel._render({ force: true });
+        expect(consumablesPanel._runOutSections.some((s) => s.name === 'Stale')).toBe(false);
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(consumablesPanel, '_minimizedSummary').mockImplementation(() => {
+            throw new Error('boom');
+        });
+        consumablesPanel.minimizeCtl.setCollapsed(true);
+        expect(line().style.display).toBe('none');
+        errors.mockRestore();
+    });
+});

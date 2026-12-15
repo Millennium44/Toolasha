@@ -361,6 +361,56 @@ describe('snapshot freshness', () => {
     });
 });
 
+describe('the folded header status line', () => {
+    const snap = (id, name, actions) => ({
+        characterId: id,
+        characterName: name,
+        timestamp: Date.now() - 60 * 1000,
+        totalQueueSeconds: actions.length ? 7200 : 0,
+        hasInfiniteAction: false,
+        actions,
+    });
+    const busy = [{ actionName: 'Milking', estimatedSeconds: 7200, isInfinite: false }];
+    const line = () => document.querySelector('#toolasha-qm-status');
+    const fold = () => document.querySelector('#toolasha-qm-toggle').click();
+
+    test('counts the idle characters while folded, and hides while expanded', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [snap(1, 'A', busy), snap(2, 'B', []), snap(3, 'C', [])];
+        await queueMonitorUI.initialize();
+        expect(line().style.display).toBe('none');
+        fold();
+        expect(line().textContent).toBe('2 of 3 idle');
+        expect(line().style.display).not.toBe('none');
+        fold();
+        expect(line().style.display).toBe('none');
+        expect(document.body.textContent).not.toContain('could not be drawn');
+    });
+
+    test('says all busy, and says there are no characters when none is listed', async () => {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [snap(1, 'A', busy)];
+        await queueMonitorUI.initialize();
+        fold();
+        expect(line().textContent).toBe('All 1 busy');
+        game.snapshots = [];
+        queueMonitorUI._updateDisplay();
+        expect(line().textContent).toBe('No other characters');
+    });
+
+    test('a throwing read shows nothing', async () => {
+        game.snapshots = [snap(1, 'A', busy)];
+        await queueMonitorUI.initialize();
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(queueMonitorUI, '_minimizedSummary').mockImplementation(() => {
+            throw new Error('boom');
+        });
+        fold();
+        expect(line().style.display).toBe('none');
+        errors.mockRestore();
+    });
+});
+
 afterEach(() => {
     queueMonitorUI.disable();
     vi.useRealTimers();

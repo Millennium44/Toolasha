@@ -20,6 +20,55 @@ import { saveCollapsed, wasCollapsed, savedSize, clampPanelToViewport } from './
 const MINIMIZE_GLYPH = '–'; // en dash
 /** Shown when the panel is minimized (click to bring the body back). */
 const RESTORE_GLYPH = '□'; // white square
+/** How often a collapsed panel's summary is re-read while its tab is visible. */
+const SUMMARY_INTERVAL_MS = 2000;
+
+/**
+ * Let the game be used around a folded modal dialog.
+ *
+ * A modal's full-screen backdrop is dark and swallows every click; a dialog folded to its header strip should be
+ * a small card in the corner instead. While folded the backdrop goes transparent and click-through (the dialog
+ * itself stays clickable) and the card sits at the top; unfolding puts the backdrop back as it was.
+ *
+ * @param {HTMLElement|null} modal - The backdrop element
+ * @param {HTMLElement|null} content - The dialog inside it
+ * @param {boolean} collapsed - The new folded state (an `onToggle` argument)
+ */
+export function foldModalBackdrop(modal, content, collapsed) {
+    if (!modal || !content) return;
+    const props = [
+        [modal, 'background', 'transparent'],
+        [modal, 'pointer-events', 'none'],
+        [modal, 'align-items', 'flex-start'],
+        [content, 'pointer-events', 'auto'],
+        [content, 'margin-top', '12px'],
+    ];
+    if (collapsed) {
+        if (modal.dataset.mwiFolded === 'true') return;
+        const saved = {};
+        for (const [el, prop, value] of props) {
+            saved[`${el === modal ? 'm' : 'c'}:${prop}`] = el.style.getPropertyValue(prop);
+            el.style.setProperty(prop, value);
+        }
+        modal.dataset.mwiFolded = 'true';
+        modal.dataset.mwiFoldedSaved = JSON.stringify(saved);
+        return;
+    }
+    if (modal.dataset.mwiFolded !== 'true') return;
+    let saved = {};
+    try {
+        saved = JSON.parse(modal.dataset.mwiFoldedSaved || '{}');
+    } catch {
+        saved = {};
+    }
+    for (const [el, prop] of props) {
+        const was = saved[`${el === modal ? 'm' : 'c'}:${prop}`];
+        if (was) el.style.setProperty(prop, was);
+        else el.style.removeProperty(prop);
+    }
+    delete modal.dataset.mwiFolded;
+    delete modal.dataset.mwiFoldedSaved;
+}
 
 /**
  * Give a panel a minimize button that folds it to its header.
@@ -37,9 +86,12 @@ const RESTORE_GLYPH = '□'; // white square
  *   when there is no remembered size (e.g. reopened already-minimized)
  * @param {string} [options.accent] - Button ink
  * @param {Function} [options.onToggle] - Called with the new collapsed boolean
+ * @param {Function} [options.summary] - Returns a one-line status string (or null) shown in the header
+ *   while the panel is collapsed. Re-read on collapse, every couple of seconds while collapsed and the tab
+ *   is visible, and when the caller calls `refreshSummary()`. A throw or a null/empty answer shows nothing.
  * @param {boolean} [options.restore=true] - Restore the persisted collapsed
  *   state on attach. Pass false for a panel that manages its own open lifecycle.
- * @returns {{button: HTMLElement, collapsed: boolean, setCollapsed: Function, destroy: Function}}
+ * @returns {{button: HTMLElement, collapsed: boolean, setCollapsed: Function, refreshSummary: Function, destroy: Function}}
  */
 export function attachMinimize({
     panel,
@@ -50,6 +102,7 @@ export function attachMinimize({
     defaultHeight = null,
     accent = '#e8ecf5',
     onToggle = null,
+    summary = null,
     restore = true,
 }) {
     let collapsed = false;
@@ -90,6 +143,72 @@ export function attachMinimize({
         marginRight: '2px',
     });
 
+    // The collapsed-header status line. Built only when the caller supplies a summary.
+    let summaryEl = null;
+    let summaryTimer = null;
+    if (typeof summary === 'function') {
+        summaryEl = document.createElement('span');
+        summaryEl.className = 'toolasha-minimize-summary';
+        Object.assign(summaryEl.style, {
+            display: 'none',
+            flex: '1 1 0',
+            minWidth: '0',
+            margin: '0 8px',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: '12px',
+            fontWeight: 'normal',
+            color: '#9aa3b8',
+            cursor: 'pointer',
+        });
+        // Same as clicking the restore button: unfold.
+        summaryEl.addEventListener('click', (event) => {
+            event.stopPropagation();
+            interacted = true;
+            apply(false);
+        });
+    }
+
+    function stopSummaryTimer() {
+        if (summaryTimer != null) {
+            clearInterval(summaryTimer);
+            summaryTimer = null;
+        }
+    }
+
+    function refreshSummary() {
+        if (!summaryEl) return;
+        let text = null;
+        if (collapsed) {
+            try {
+                text = summary();
+            } catch (error) {
+                console.error('[PanelMinimize] Summary failed:', error);
+            }
+        }
+        const line = typeof text === 'string' ? text.trim() : '';
+        summaryEl.textContent = line;
+        summaryEl.title = line;
+        summaryEl.style.display = collapsed && line ? '' : 'none';
+    }
+
+    function syncSummary() {
+        if (!summaryEl) return;
+        refreshSummary();
+        stopSummaryTimer();
+        if (!collapsed) return;
+        summaryTimer = setInterval(() => {
+            // A closed panel stops its own timer: nothing else disposes it.
+            if (!panel.isConnected) {
+                stopSummaryTimer();
+                return;
+            }
+            if (typeof document !== 'undefined' && document.hidden) return;
+            refreshSummary();
+        }, SUMMARY_INTERVAL_MS);
+    }
+
     function grips() {
         return panel.querySelectorAll('.toolasha-resize-grip');
     }
@@ -113,6 +232,7 @@ export function attachMinimize({
             panel.dataset.minimized = collapsed ? 'true' : 'false';
             if (persist && panelKey) saveCollapsed(panelKey, collapsed);
             if (onToggle) onToggle(collapsed);
+            syncSummary();
             return;
         }
         if (collapsed) {
@@ -145,6 +265,7 @@ export function attachMinimize({
         }
         panel.dataset.minimized = collapsed ? 'true' : 'false';
         if (persist && panelKey) saveCollapsed(panelKey, collapsed);
+        syncSummary();
         if (onToggle) onToggle(collapsed);
         if (!collapsed) holdInWindow();
     }
@@ -181,6 +302,9 @@ export function attachMinimize({
         header.appendChild(button);
     }
 
+    // The status line sits just before the buttons, after the title.
+    if (summaryEl) button.parentNode.insertBefore(summaryEl, button);
+
     if (restore && panelKey) {
         // Fire-and-forget: reading storage has no business holding up the panel's
         // first paint. If it was left minimized, fold it a moment later — which is
@@ -212,6 +336,11 @@ export function attachMinimize({
             interacted = true;
             apply(Boolean(value));
         },
-        destroy: () => button.remove(),
+        refreshSummary,
+        destroy: () => {
+            stopSummaryTimer();
+            summaryEl?.remove();
+            button.remove();
+        },
     };
 }

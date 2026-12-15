@@ -121,9 +121,24 @@ class RiskOfRuinUI {
         // live order-book widget to read — null whenever the last run had no revenue distribution
         // to key off (enhancement mode, or no successful run yet).
         this.lastDepthCapContext = null;
+        // The last finished run's headline, for the folded header; cleared when a run starts
+        this.lastRuin = null;
         // Bumped by every run start and every teardown, so a calculation that was still simulating
         // when the panel was disabled (or the character changed) can tell it no longer owns the panel
         this.runGeneration = 0;
+    }
+
+    /**
+     * The folded header's line: the last run's ruin probability, or what the panel is waiting on.
+     * @returns {string|null}
+     * @private
+     */
+    _minimizedSummary() {
+        if (this.lastRuin) {
+            return `Ruin ${formatPercentage(this.lastRuin.probability, 2)} \u00b7 ${formatWithSeparator(this.lastRuin.trials)} trials`;
+        }
+        const status = this.panel?.querySelector('#mwi-ror-status')?.textContent?.trim();
+        return status === 'Calculating\u2026' ? 'Calculating\u2026' : 'No result yet';
     }
 
     /**
@@ -472,6 +487,7 @@ class RiskOfRuinUI {
             panelKey: PANEL_KEY,
             beforeEl: close,
             accent: GAME_COLORS.text,
+            summary: () => this._minimizedSummary(),
         });
         this.detachDrag = makeDraggable(this.panel, header, (position) => {
             saveGeometry(PANEL_KEY, { left: parseFloat(position.left), top: parseFloat(position.top) });
@@ -730,6 +746,7 @@ class RiskOfRuinUI {
         const status = this.panel.querySelector('#mwi-ror-status');
         const results = this.panel.querySelector('#mwi-ror-results');
         status.textContent = 'Calculating…';
+        this.lastRuin = null;
         results.innerHTML = '';
 
         this.timerRegistry.scheduleTimeout(() => {
@@ -1129,6 +1146,7 @@ class RiskOfRuinUI {
     }
 
     _renderResults(container, simResult, minActions) {
+        this.lastRuin = { probability: simResult.ruinProbability, trials: simResult.trials };
         const ci = wilsonConfidenceInterval(simResult.ruinCount, simResult.trials);
         const peakStep = findPeakExposureStep(simResult.ruinStepCounts);
 
@@ -1448,6 +1466,7 @@ class RiskOfRuinUI {
 
     disable() {
         this.runGeneration++;
+        this.lastRuin = null;
         this._clearDepthCapContext();
         unregisterCommand('Risk of Ruin');
         this.timerRegistry.clearAll();
