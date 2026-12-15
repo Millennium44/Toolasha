@@ -366,6 +366,15 @@ export function loadoutSnapshot() {
 }
 
 /**
+ * The Switch weapon panel class and its zone helper (Combat Sim > Configure). They are compiled into the combat
+ * bundle, not the sim bundle that draws the Configure tab.
+ * @returns {{WeaponSwitchPanel: Function, sweepZonesFrom: Function}|null} The pair, or null when the combat bundle is absent
+ */
+export function weaponSwitch() {
+    return toolashaRoot()?.Combat?.weaponSwitch || null;
+}
+
+/**
  * The dungeon run history store. The combat bundle's copy is the one the
  * tracker writes to; another bundle's would read an empty list.
  * @returns {Object|null} The store, or null when the combat bundle is absent

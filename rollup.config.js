@@ -394,6 +394,18 @@ const simExternalGlobals = new Map([
     [normalize(join(__dirname, 'src/features/combat-sim/engine/wilson.js')), 'Toolasha.Sim.wilson'],
     [normalize(join(__dirname, 'src/features/combat-sim/engine/game-data.js')), 'Toolasha.Sim.gameData'],
     [normalize(join(__dirname, 'src/features/combat-sim/engine/monster.js')), 'Toolasha.Sim.monster'],
+    // The Switch weapon panel lives in the combat bundle (the sim bundle sits at the @require ceiling) and reaches
+    // these sim-side modules through the Sim globals rather than carrying a second copy of each.
+    [normalize(join(__dirname, 'src/features/combat-sim/upgrade-advisor.js')), 'Toolasha.Sim.upgradeAdvisor'],
+    [normalize(join(__dirname, 'src/features/combat-sim/food-optimizer.js')), 'Toolasha.Sim.foodOptimizer'],
+    [normalize(join(__dirname, 'src/features/combat-sim/build-guide.js')), 'Toolasha.Sim.buildGuide'],
+    [normalize(join(__dirname, 'src/features/combat-sim/self-enhance-ladder.js')), 'Toolasha.Sim.selfEnhanceLadder'],
+    [
+        normalize(join(__dirname, 'src/features/combat-sim/sim-performance-settings.js')),
+        'Toolasha.Sim.simPerformanceSettings',
+    ],
+    [normalize(join(__dirname, 'src/features/combat-sim/engine/task-damage-mode.js')), 'Toolasha.Sim.taskDamageMode'],
+    [normalize(join(__dirname, 'src/features/combat-sim/engine/rng.js')), 'Toolasha.Sim.rng'],
 ]);
 
 // Combat feature modules imported cross-library (by ui)

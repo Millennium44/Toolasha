@@ -25,6 +25,25 @@ import * as combatSimRunner from '../features/combat-sim/combat-sim-runner.js';
 import * as wilson from '../features/combat-sim/engine/wilson.js';
 import * as gameData from '../features/combat-sim/engine/game-data.js';
 import Monster from '../features/combat-sim/engine/monster.js';
+// Reached by the Switch weapon panel, which the combat bundle carries. Named imports, not namespaces, so the
+// rest of each module still tree-shakes out of this bundle (it sits at the @require size ceiling).
+import {
+    getAbilityCombatStyle,
+    getPlayerCombatStyle,
+    hasCombatStats,
+    isAbilityCompatible,
+    meetsLevelRequirements,
+    offensiveStyles,
+    weaponStyleGroup,
+    computeMetrics,
+    saleTaxRateOf,
+} from '../features/combat-sim/upgrade-advisor.js';
+import { buildBuffDrinkPools } from '../features/combat-sim/food-optimizer.js';
+import { buildGuidePlan } from '../features/combat-sim/build-guide.js';
+import { MARKETPLACE_LOCATION } from '../features/combat-sim/self-enhance-ladder.js';
+import { maxConcurrentSims } from '../features/combat-sim/sim-performance-settings.js';
+import { TASK_DAMAGE_OFF } from '../features/combat-sim/engine/task-damage-mode.js';
+import { deriveSeed, randomSeed } from '../features/combat-sim/engine/rng.js';
 
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
@@ -45,6 +64,23 @@ toolashaRoot.Sim = {
     combatSimRunner,
     wilson,
     gameData,
+    upgradeAdvisor: {
+        getAbilityCombatStyle,
+        getPlayerCombatStyle,
+        hasCombatStats,
+        isAbilityCompatible,
+        meetsLevelRequirements,
+        offensiveStyles,
+        weaponStyleGroup,
+        computeMetrics,
+        saleTaxRateOf,
+    },
+    foodOptimizer: { buildBuffDrinkPools },
+    buildGuide: { buildGuidePlan },
+    selfEnhanceLadder: { MARKETPLACE_LOCATION },
+    simPerformanceSettings: { maxConcurrentSims },
+    taskDamageMode: { TASK_DAMAGE_OFF },
+    rng: { deriveSeed, randomSeed },
     // The class itself, not a namespace around it. A default import compiles to
     // the global value directly — `import Monster from …` becomes
     // `Toolasha.Sim.monster` — so wrapping it hands a `{default}` object to

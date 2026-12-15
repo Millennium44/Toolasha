@@ -16,6 +16,7 @@ import {
     loadoutSnapshot,
     marketWatchTarget,
     marketWatchItem,
+    weaponSwitch,
 } from '../../utils/bundle-bridge.js';
 // No bundled fallbacks for the two handoffs below. They used to be imported as
 // standalone-build fallbacks, but the standalone build loads every library into
@@ -293,8 +294,6 @@ import {
     PRICING_QUICK_SETTINGS_KEYS,
     PRICING_QUICK_SETTINGS_TOOLTIP_KEYS,
 } from '../ui/pricing-quick-settings.js';
-import { WeaponSwitchPanel } from './weapon-switch-ui.js';
-import { sweepZonesFrom } from './weapon-switch.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 
 const PANEL_ID = 'mwi-combat-sim-panel';
@@ -4931,10 +4930,14 @@ class CombatSimUI {
         configureContent.appendChild(editorArea);
         this._weaponSwitch?.detach();
         // Below the equipment, so opening it never pushes the loadout off screen
-        this._weaponSwitch = new WeaponSwitchPanel({
-            mount: configureContent,
-            getContext: (hrid) => this._weaponSwitchContext(hrid),
-        });
+        // The panel is compiled into the combat bundle (this one is at the @require size ceiling)
+        const WeaponSwitchPanel = weaponSwitch()?.WeaponSwitchPanel;
+        this._weaponSwitch = WeaponSwitchPanel
+            ? new WeaponSwitchPanel({
+                  mount: configureContent,
+                  getContext: (hrid) => this._weaponSwitchContext(hrid),
+              })
+            : null;
 
         // Results tab content (hidden by default)
         const resultsContent = document.createElement('div');
@@ -9665,7 +9668,7 @@ class CombatSimUI {
         this.panel
             ?.querySelectorAll('#mwi-csim-zone-checklist .mwi-csim-zone-cb:checked')
             .forEach((cb) => ticked.push(cb.dataset.hrid));
-        return sweepZonesFrom(getCombatZones(), ticked);
+        return weaponSwitch().sweepZonesFrom(getCombatZones(), ticked);
     }
 
     _weaponSwitchContext(hrid) {
