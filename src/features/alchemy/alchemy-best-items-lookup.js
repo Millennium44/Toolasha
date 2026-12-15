@@ -576,7 +576,8 @@ export class AlchemyLookupPanel {
         const runs = Math.ceil(row.runs - 1e-9);
         const source = itemName(row.sourceHrid);
         // Whole runs are what Set up fills in, so whole runs are what the stock has to cover
-        const wholeNeed = Math.ceil(runs * (row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
+        // the gross recipe requirement: Repeat cannot start without every copy in hand, returns come later
+        const wholeNeed = Math.ceil(runs * (row.inputBulk ?? row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
         const shortfall = Math.max(0, wholeNeed - Math.floor(row.held ?? 0));
         const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false;
         const buy = () =>

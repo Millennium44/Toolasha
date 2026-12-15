@@ -191,7 +191,8 @@ function modePricing(modeOf, goldPerHour = 0) {
  *   runs        = want / target per action
  *   cost        = want × (cost per unit + time cost per unit) − held discount
  *   inputUnits  = copies of the source the runs use up, net of those a transmute returns
- *   inputPerRun = the same for one whole run (a run is done whole: Repeat is a whole number)
+ *   inputBulk   = copies one run needs in hand (the recipe's requirement, before any return)
+ *   inputPerRun = the net consumption for one whole run (a run is done whole: Repeat is a whole number)
  *   held        = copies of the source you hold, used first and charged at their bid after tax, for the
  *                 copies the runs use up net of those a transmute returns
  *                 (what selling them would pay) instead of the buy price; never free
@@ -265,6 +266,7 @@ export function computeGetIt(targetHrid, deps) {
             held,
             inputUnits,
             inputPerRun,
+            inputBulk: basis?.bulk ?? 1,
             heldUsed,
             heldDiscount,
             totalCost,

@@ -593,9 +593,8 @@ describe('the Lookup tab', () => {
             q('[data-mwi-lookup-want]').value = '20';
             q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
             await pick('Provoke');
-            const need = Math.ceil(
-                bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK).inputUnits - 1e-9
-            );
+            const bookRow = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            const need = Math.ceil(bookRow.runs - 1e-9) * bookRow.inputBulk;
             const row = rowFor('Elusiveness');
             expect(row.querySelector('[data-mwi-lookup-setup]')).toBeNull();
             const button = row.querySelector('[data-mwi-lookup-buy]');
@@ -607,7 +606,7 @@ describe('the Lookup tab', () => {
         });
 
         test('the shortfall covers the whole runs Set up fills, not the fractional need', async () => {
-            // Ten per action: Provoke at 2 a run means 1 wanted is half a run, but Repeat 1 spends 9 net books
+            // Ten per action: Provoke at 2 a run means 1 wanted is half a run, but Repeat 1 needs 10 books in hand (9 net)
             fakes.run = (itemHrid) => ({
                 itemHrid,
                 actionsPerHour: 100,
@@ -625,9 +624,11 @@ describe('the Lookup tab', () => {
             const row = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
             expect(row.runs).toBeLessThan(1);
             expect(row.inputUnits).toBeLessThan(row.inputPerRun);
-            const need = Math.ceil(row.inputPerRun - 1e-9);
+            // Net consumption (9) is for valuation; what the player must hold is the gross 10
+            expect(row.inputPerRun).toBeLessThan(row.inputBulk);
+            const need = 10;
             expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(
-                `Buy ${need}.0, then set up`
+                `Buy ${need}, then set up`
             );
             fakes.held[BOOK] = 3;
             bestItems.subscribePricingChanges();
@@ -670,7 +671,7 @@ describe('the Lookup tab', () => {
             q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
             await pick('Provoke');
             const getRow = () => bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
-            const need = Math.ceil(getRow().inputUnits - 1e-9);
+            const need = Math.ceil(getRow().runs - 1e-9) * getRow().inputBulk;
             expect(need).toBeGreaterThan(1);
             const button = rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]');
             expect(button.textContent).toBe(`Buy ${need}, then set up`);
