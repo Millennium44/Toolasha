@@ -316,7 +316,7 @@ export class AlchemyKeepListPanel {
         try {
             if (own) {
                 if (!(await selfUseWanted.setChoice(hrid, choice, owner))) failure = 'choice';
-            } else if ((await selfUseWanted.setKept(hrid, mark)) === null) {
+            } else if ((await selfUseWanted.setKept(hrid, mark, owner)) === null) {
                 failure = 'mark';
             } else if (owner !== currentCharacter()) {
                 // The mark landed for the character it was pressed on; the newcomer's record is never touched
@@ -359,8 +359,9 @@ export class AlchemyKeepListPanel {
         let saved = false;
         let choicesSaved = true;
         try {
-            saved = await selfUseWanted.clear();
-            if (saved) choicesSaved = (await selfUseWanted.clearChoices?.()) !== false;
+            // Both carry the character the confirm was for: a switch in between clears nobody else's
+            saved = await selfUseWanted.clear(owner);
+            if (saved) choicesSaved = (await selfUseWanted.clearChoices?.(owner)) !== false;
         } catch (error) {
             console.error('[AlchemyKeepList] Clearing the keep list failed:', error);
         }

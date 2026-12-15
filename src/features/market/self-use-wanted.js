@@ -564,10 +564,12 @@ async function retireOldMarks(charId) {
  * again after it: a switch landing in between writes nothing, and the result
  * is never filed under the newcomer.
  * @param {(list: Array<string>) => Array<string>} change
+ * @param {string} [owner] - The character the caller meant: a different current character refuses the write
  * @returns {Promise<Array<string>|null>} The saved list, null when the character changed or the write failed
  */
-async function update(change) {
+async function update(change, owner) {
     const charId = currentCharId();
+    if (owner !== undefined && owner !== null && owner !== charId) return null;
     const key = keyFor(charId);
     watchOtherTabs();
     let switched = false;
@@ -599,6 +601,11 @@ async function update(change) {
     // older choice another device has not synced here yet
     const flipped = [...next.filter((h) => !before.includes(h)), ...before.filter((h) => !next.includes(h))];
     if (flipped.length > 0) await stampClears(charId, flipped);
+    // A switch while the choices were stamped: the caller must not go on to act for the newcomer
+    if (charId !== currentCharId()) {
+        console.warn('[SelfUseWanted] Keep list saved, but the character changed before it finished');
+        return null;
+    }
     notify();
     return next;
 }
@@ -702,10 +709,12 @@ const selfUseWanted = {
 
     /**
      * Retire every saved Retransmute / Ignore choice of the current character (Clear all).
+     * @param {string} [owner] - The character the caller meant: a different current character refuses the clear
      * @returns {Promise<boolean>} Whether it was saved
      */
-    async clearChoices() {
+    async clearChoices(owner) {
         const charId = currentCharId();
+        if (owner !== undefined && owner !== null && owner !== charId) return false;
         let refused = false;
         try {
             const outcome = await storage.update(
@@ -753,10 +762,11 @@ const selfUseWanted = {
      * Mark or unmark one item.
      * @param {string} itemHrid
      * @param {boolean} keep
+     * @param {string} [owner] - The character the caller meant (see `update`)
      * @returns {Promise<boolean|null>} Whether it is now marked, null when nothing was saved
      */
-    async setKept(itemHrid, keep) {
-        const saved = await update((list) => (keep ? [...list, itemHrid] : list.filter((h) => h !== itemHrid)));
+    async setKept(itemHrid, keep, owner) {
+        const saved = await update((list) => (keep ? [...list, itemHrid] : list.filter((h) => h !== itemHrid)), owner);
         return saved ? saved.includes(itemHrid) : null;
     },
 
@@ -774,10 +784,11 @@ const selfUseWanted = {
 
     /**
      * Unmark everything for the current character.
+     * @param {string} [owner] - The character the caller meant (see `update`)
      * @returns {Promise<boolean>} Whether it was saved
      */
-    async clear() {
-        return (await update(() => [])) !== null;
+    async clear(owner) {
+        return (await update(() => [], owner)) !== null;
     },
 
     /**

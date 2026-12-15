@@ -263,6 +263,30 @@ describe('which character a write is for', () => {
     });
 });
 
+describe('a switch during Clear all', () => {
+    test("never clears the newcomer's choices, and the marks' clear reports it", async () => {
+        state.stored.selfUseWanted_main = { v: 2, items: [FRENZY] };
+        const alt = { v: 1, items: { [PROVOKE]: { mode: 'ignore', basis: 'unmarked', at: NOW } } };
+        state.stored.selfUseChoices_alt = structuredClone(alt);
+        // The switch lands while the marks' clear is being written
+        state.onAfterMutate = () => {
+            state.charId = 'alt';
+        };
+        // As the keep list's Clear all runs it: the choices are cleared only when the marks were
+        const cleared = await selfUseWanted.clear('main');
+        state.onAfterMutate = null;
+        if (cleared) await selfUseWanted.clearChoices();
+        expect(cleared).toBe(false);
+        expect(state.stored.selfUseChoices_alt).toEqual(alt);
+        // An owner that is no longer current is refused outright
+        expect(await selfUseWanted.clearChoices('main')).toBe(false);
+        expect(await selfUseWanted.clear('main')).toBe(false);
+        expect(await selfUseWanted.setKept(FRENZY, true, 'main')).toBeNull();
+        expect(state.stored.selfUseChoices_alt).toEqual(alt);
+        expect(state.stored.selfUseWanted_alt).toBeUndefined();
+    });
+});
+
 describe('stamps', () => {
     test('a press beats what this device last saw, even when its clock is behind', async () => {
         state.stored.selfUseChoices_main = {
