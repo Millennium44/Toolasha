@@ -557,36 +557,59 @@ export class AlchemyLookupPanel {
                 onPress();
             });
             group.appendChild(button);
+            return button;
         };
         const runs = Math.ceil(row.runs - 1e-9);
+        const source = itemName(row.sourceHrid);
+        const shortfall = Math.ceil((row.inputUnits ?? 0) - (row.held ?? 0) - 1e-9);
+        const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false;
+        const buy = () =>
+            this.hooks.buy(
+                [{ itemHrid: row.sourceHrid, name: source, count: shortfall }],
+                `Alchemy: ${itemName(target)}`
+            );
+        const ownsNone = !(row.held > 0);
+        if (this.hooks.setUp && ownsNone) {
+            // Alchemy can only open on a stack in the bag: with none held there is nothing to select
+            if (canBuy && shortfall > 0) {
+                make(
+                    `Buy ${qtyText(shortfall)}, then set up`,
+                    `You hold none of ${source}. Opens the market buy for ${qtyText(shortfall)}. Nothing is set up ` +
+                        'afterwards: once the stock arrives, press Set up.',
+                    'data-mwi-lookup-buy',
+                    buy
+                );
+            } else {
+                const button = make(
+                    'Set up',
+                    `You hold none of ${source}; get some first`,
+                    'data-mwi-lookup-setup',
+                    () => {}
+                );
+                button.disabled = true;
+            }
+            return group;
+        }
         if (this.hooks.setUp) {
             const catalyst = row.result?.winningCatalystHrid;
             make(
                 'Set up',
-                `Opens Alchemy on ${itemName(row.sourceHrid)} (${ACTION_LABELS[row.actionType] || row.actionType} ` +
+                `Opens Alchemy on ${source} (${ACTION_LABELS[row.actionType] || row.actionType} ` +
                     `tab) and fills Repeat with ${qtyText(runs)}. It does not press Start. ` +
                     (catalyst
                         ? `This row assumes ${itemName(catalyst)}: put it in the catalyst slot yourself.`
-                        : 'This row assumes no catalyst.') +
-                    (row.held > 0
-                        ? ''
-                        : ' You hold none, so pick the item in the panel; the count is filled once it shows.'),
+                        : 'This row assumes no catalyst.'),
                 'data-mwi-lookup-setup',
                 () => this.hooks.setUp({ itemHrid: row.sourceHrid, actionType: row.actionType, runs })
             );
         }
-        const shortfall = Math.ceil((row.inputUnits ?? 0) - (row.held ?? 0) - 1e-9);
-        if (this.hooks.buy && this.hooks.canBuy?.() !== false && shortfall > 0) {
+        if (canBuy && shortfall > 0) {
             make(
                 `Buy ${qtyText(shortfall)}`,
-                `You hold ${qtyText(row.held)} of the ${qtyText(Math.ceil(row.inputUnits))} ${itemName(row.sourceHrid)} ` +
+                `You hold ${qtyText(row.held)} of the ${qtyText(Math.ceil(row.inputUnits))} ${source} ` +
                     'these runs use. Opens the market buy for the rest.',
                 'data-mwi-lookup-buy',
-                () =>
-                    this.hooks.buy(
-                        [{ itemHrid: row.sourceHrid, name: itemName(row.sourceHrid), count: shortfall }],
-                        `Alchemy: ${itemName(target)}`
-                    )
+                buy
             );
         }
         return group;

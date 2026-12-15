@@ -22,6 +22,8 @@ const fakes = vi.hoisted(() => ({
     inventoryListeners: [],
     reservationListeners: [],
     nav: [],
+    fill: true,
+    toasts: [],
     shopping: [],
     mode: 'standard',
 }));
@@ -111,9 +113,10 @@ vi.mock('../../utils/alchemy-navigation.js', () => ({
     },
     fillAlchemyCount: async (itemHrid, count) => {
         fakes.nav.push({ step: 'fill', itemHrid, count });
-        return true;
+        return fakes.fill;
     },
 }));
+vi.mock('../../utils/toast.js', () => ({ showToast: (message, options) => fakes.toasts.push({ message, options }) }));
 vi.mock('../../utils/shopping-list.js', () => ({
     openShoppingList: (items, options) => fakes.shopping.push({ items, options }),
 }));
@@ -272,6 +275,8 @@ beforeEach(() => {
     fakes.volumes = {};
     fakes.lookups = [];
     fakes.nav = [];
+    fakes.fill = true;
+    fakes.toasts = [];
     fakes.shopping = [];
     fakes.mode = 'standard';
     fakes.keepListWrites = 0;
@@ -521,6 +526,7 @@ describe('the Lookup tab', () => {
         const rowFor = (name) => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes(name));
 
         test('Set up navigates to the source on its tab and fills the runs, never pressing anything else', async () => {
+            fakes.held[BOOK] = 5;
             openLookup();
             q('[data-mwi-lookup-want]').value = '20';
             q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
@@ -537,6 +543,49 @@ describe('the Lookup tab', () => {
             expect(bestItems.modal.style.display).toBe('none');
         });
 
+        test('a source you hold none of offers "Buy N, then set up", which only opens the buy', async () => {
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            const need = Math.ceil(
+                bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK).inputUnits - 1e-9
+            );
+            const row = rowFor('Elusiveness');
+            expect(row.querySelector('[data-mwi-lookup-setup]')).toBeNull();
+            const button = row.querySelector('[data-mwi-lookup-buy]');
+            expect(button.textContent).toBe(`Buy ${need}, then set up`);
+            expect(button.title).toContain('Nothing is set up afterwards');
+            button.click();
+            expect(fakes.shopping[0].items).toEqual([{ itemHrid: BOOK, name: 'Elusiveness', count: need }]);
+            expect(fakes.nav).toEqual([]);
+        });
+
+        test('with no stock and no buying (Iron Cow) Set up is disabled and says why', async () => {
+            fakes.mode = 'ironcow';
+            openLookup();
+            await pick('Provoke');
+            const row = rowFor('Elusiveness');
+            const button = row.querySelector('[data-mwi-lookup-setup]');
+            expect(button.disabled).toBe(true);
+            expect(button.title).toBe('You hold none of Elusiveness; get some first');
+            button.click();
+            expect(fakes.nav).toEqual([]);
+            expect(row.querySelector('[data-mwi-lookup-buy]')).toBeNull();
+        });
+
+        test('a held set-up that cannot select the item says so in a toast', async () => {
+            fakes.held[BOOK] = 5;
+            fakes.fill = false;
+            openLookup();
+            await pick('Provoke');
+            rowFor('Elusiveness').querySelector('[data-mwi-lookup-setup]').click();
+            await settle();
+            expect(fakes.toasts).toEqual([
+                { message: "Couldn't select Elusiveness in Alchemy — pick it yourself", options: { kind: 'warn' } },
+            ]);
+        });
+
         test('Buy offers only the shortfall, through the shopping list, and goes when the bag covers it', async () => {
             bestItems.subscribePricingChanges();
             openLookup();
@@ -547,7 +596,7 @@ describe('the Lookup tab', () => {
             const need = Math.ceil(getRow().inputUnits - 1e-9);
             expect(need).toBeGreaterThan(1);
             const button = rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]');
-            expect(button.textContent).toBe(`Buy ${need}`);
+            expect(button.textContent).toBe(`Buy ${need}, then set up`);
             button.click();
             expect(fakes.shopping).toEqual([
                 {

@@ -29,6 +29,7 @@ import {
 import { getGameObject } from '../../utils/item-navigation.js';
 import { openAlchemyOnItem, selectAlchemyTab, fillAlchemyCount } from '../../utils/alchemy-navigation.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
+import { showToast } from '../../utils/toast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import {
     CAPE_BASE_VALUE_MIRROR,
@@ -1141,13 +1142,20 @@ class AlchemyBestItems {
         const owner = currentOwner();
         const game = getGameObject();
         if (!game || !itemHrid) return false;
+        const failed = () => {
+            if (owner === currentOwner()) {
+                const name = dataManager.getItemDetails(itemHrid)?.name || 'the item';
+                showToast(`Couldn't select ${name} in Alchemy — pick it yourself`, { kind: 'warn' });
+            }
+            return false;
+        };
         const stillWanted = () => owner === currentOwner() && this.isInitialized;
         const schedule = (fn, ms) => this.timers.scheduleTimeout(fn, ms);
-        if (!openAlchemyOnItem(game, { itemHrid, actionType })) return false;
+        if (!openAlchemyOnItem(game, { itemHrid, actionType })) return failed();
         // Out of the way so the Alchemy panel is in view
         this.closeModal();
         await selectAlchemyTab(actionType, schedule, stillWanted);
-        return fillAlchemyCount(itemHrid, runs, schedule, stillWanted);
+        return (await fillAlchemyCount(itemHrid, runs, schedule, stillWanted)) || failed();
     }
 
     /**

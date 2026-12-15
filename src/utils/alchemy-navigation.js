@@ -111,7 +111,8 @@ function selectedAlchemyItem(panel) {
 export async function fillAlchemyCount(itemHrid, count, schedule, stillWanted = () => true) {
     const wanted = Math.max(0, Math.ceil(Number(count) || 0));
     if (!itemHrid || wanted <= 0) return false;
-    for (let i = 0; i < 20; i++) {
+    // About three seconds for the panel to mount and show the item
+    for (let i = 0; i < 30; i++) {
         if (!stillWanted()) return false;
         const panel = document.querySelector(ALCHEMY_PANEL_SELECTOR);
         const input = panel ? findActionInput(panel) : null;
