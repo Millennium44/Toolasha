@@ -207,3 +207,16 @@ describe('belt rename: removing', () => {
         ]);
     });
 });
+
+describe('belt rename: adding', () => {
+    test('excluding a belt under its new hrid adds no second row beside one saved under its old hrid', async () => {
+        state.charId = 'beltchar-add';
+        state.stored['networth_exclusions_beltchar-add'] = [{ type: 'item', value: '/items/large_talisman_belt' }];
+        await initExclusions();
+        await addExclusion('item', '/items/orions_belt');
+        expect(getExclusions()).toEqual([{ type: 'item', value: '/items/large_talisman_belt' }]);
+        // A different type with the same value is still its own row
+        await addExclusion('category', '/items/orions_belt');
+        expect(getExclusions()).toHaveLength(2);
+    });
+});

@@ -207,7 +207,9 @@ export async function addExclusion(type, value) {
         return;
     }
     if (!list) return;
-    if (!list.some((e) => e.type === type && e.value === value)) {
+    // An item already excluded under a belt's other hrid is the same row (isExcluded and removeExclusion agree)
+    const same = (e) => e.type === type && (type === 'item' ? sameItemHrid(e.value, value) : e.value === value);
+    if (!list.some(same)) {
         list.push({ type, value });
         owner.unsaved.note(rowId(type, value), { type, value, added: true });
         // Fire-and-forget: persist in background so the UI updates instantly
