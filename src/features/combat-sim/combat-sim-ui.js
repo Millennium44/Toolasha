@@ -789,6 +789,14 @@ const UPGRADE_RESULTS_KEY = 'combatSimUpgradeResults';
 /** The status line the Upgrade tab shows when nothing is running */
 const UPGRADE_IDLE_STATUS = 'Select a player and click Analyze.';
 
+/** The status-line prompts that describe what a tab is for while nothing runs. */
+const IDLE_STATUS_PROMPTS = new Set([
+    'Select a zone and click Simulate.',
+    'Search for a combat drop item, then click Seek.',
+    UPGRADE_IDLE_STATUS,
+    'Select a zone in Configure tab first.',
+]);
+
 /**
  * Storage key for the Ability Swaps "Aura only" sub-option.
  *
@@ -8693,12 +8701,20 @@ class CombatSimUI {
     /**
      * Switch between the panel's tabs.
      * @param {string} requested - 'configure', 'results', 'seek', 'upgrade' or 'party'
+     * @param {{keepFolded?: boolean}} [options] - keepFolded: a run finishing on its own must not unfold the panel
      * @private
      */
-    _switchTab(requested) {
+    _switchTab(requested, { keepFolded = false } = {}) {
         // A minimized panel hides the tab bar with the panes, so a switch made for the player (opening the sim for
-        // another character, a run moving to Results) unfolds it first; otherwise one pane shows under no tab bar
-        if (this.panel?.dataset.minimized === 'true') this.minimizeCtl?.setCollapsed(false);
+        // another character, a run starting on Results) unfolds it first; otherwise one pane shows under no tab bar.
+        // A run that finishes by itself only notes the tab: unfolding re-applies it (see onToggle)
+        if (this.panel?.dataset.minimized === 'true') {
+            if (keepFolded) {
+                this._activeMainTab = requested === 'party' && !this._partyFinder ? 'configure' : requested;
+                return;
+            }
+            this.minimizeCtl?.setCollapsed(false);
+        }
         // The Party tab only exists while its setting is on
         const tab = requested === 'party' && !this._partyFinder ? 'configure' : requested;
         this._activeMainTab = tab;
@@ -9133,7 +9149,7 @@ class CombatSimUI {
             // Show the newly run sim's details
             this._activeDetailIndex = this._simHistory.length - 1;
             this._displayResults(simResult, hours, gameData);
-            this._switchTab('results');
+            this._switchTab('results', { keepFolded: true });
             const mode = config.getSettingValue('profitCalc_pricingMode', 'hybrid');
             const modeLabel = config.getPricingModeDisplayLabel(mode);
             const missingNote = missingMembers.length
@@ -9585,7 +9601,7 @@ class CombatSimUI {
             }
 
             if (!this._isCurrentRun(ownerId, startToken)) return;
-            this._switchTab('results');
+            this._switchTab('results', { keepFolded: true });
             this._setStatus(
                 `All zones complete in ${totalElapsed}: ${zoneCount} zones · ${formatWithSeparator(hours)} hours each` +
                     (soloVsParty ? ' · solo zones + party dungeons' : '') +
@@ -12452,7 +12468,9 @@ class CombatSimUI {
             else if (this.isRunning && shown('seek-progress')) barId = 'seek-progress';
             else if (this.isRunning || this._runStarting) barId = 'progress-container';
             const progress = barId ? barText(barId).split('·')[0].trim() : '';
-            const what = this.panel.querySelector('#mwi-csim-status')?.textContent?.trim();
+            // The status line keeps its idle prompt until a run writes its own text; that prompt says nothing of a run
+            const said = this.panel.querySelector('#mwi-csim-status')?.textContent?.trim();
+            const what = IDLE_STATUS_PROMPTS.has(said) ? '' : said;
             return ['Running', progress, what ? `· ${what}` : ''].filter(Boolean).join(' ');
         }
         const entry = this._simHistory[this._simHistory.length - 1];

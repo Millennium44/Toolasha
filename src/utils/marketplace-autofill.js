@@ -349,7 +349,11 @@ export function withPriceInput(modal, apply) {
 export function commitPriceInput(input) {
     setTimeout(() => {
         if (!input?.isConnected) return;
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        // Marked, so a watcher for the player's own confirm (the Enter that submits the form) can tell this
+        // price commit is not one: `isTrusted` is false for it, but also for the tests' stand-ins of a player's Enter
+        event.mwiPriceCommit = true;
+        input.dispatchEvent(event);
     }, 0);
 }
 

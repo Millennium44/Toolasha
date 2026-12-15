@@ -15,6 +15,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 
 const artwork = vi.hoisted(() => ({ navigate: vi.fn() }));
+const world = vi.hoisted(() => ({ sellTotal: 100_000 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     visibleTabsContainer: () => null,
     insertTabInOrder: () => {},
@@ -55,7 +56,7 @@ vi.mock('../../utils/stale-capital.js', () => {
         buildStaleCapital: () => ({
             sellRows: [row],
             buyRows: [{ ...row, isSell: false }],
-            sellTotal: 100_000,
+            sellTotal: world.sellTotal,
             buyTotal: 100_000,
         }),
     };
@@ -172,6 +173,20 @@ describe('the folded stale capital dialog', () => {
         staleCapitalView.minimizeCtl.setCollapsed(true);
         expect(line.textContent).toBe('100.0K in 1 sell \u00b7 100.0K in 1 buy');
         expect(content.textContent).not.toContain('could not be drawn');
+    });
+
+    test("a dialog reopened while folded shows this open's figures at once, not the last open's", () => {
+        const content = open();
+        const line = content.querySelector('.toolasha-minimize-summary');
+        staleCapitalView.minimizeCtl.setCollapsed(true);
+        staleCapitalView.closeModal();
+        world.sellTotal = 5_000_000;
+        try {
+            staleCapitalView.openModal();
+            expect(line.textContent).toBe('5.0M in 1 sell \u00b7 100.0K in 1 buy');
+        } finally {
+            world.sellTotal = 100_000;
+        }
     });
 
     test('with no result yet the line shows nothing', () => {

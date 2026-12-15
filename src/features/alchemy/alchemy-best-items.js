@@ -2164,13 +2164,14 @@ class AlchemyBestItems {
 
     renderTable() {
         if (!this.modal) return;
-        // A folded dialog draws nothing (a redraw would unhide its body); unfolding redraws
-        if (this.minimizeCtl?.collapsed) return;
+        // A folded dialog draws nothing (a redraw would unhide its body); unfolding redraws. The ranking is still
+        // worked out so the folded line follows the prices, the filters and the character
+        const folded = Boolean(this.minimizeCtl?.collapsed);
         if (this.panel) {
-            this.renderPanel();
+            if (!folded) this.renderPanel();
             return;
         }
-        this.showRanking();
+        if (!folded) this.showRanking();
 
         const rankings = this.cachedRankings[this.currentType] || [];
 
@@ -2276,6 +2277,10 @@ class AlchemyBestItems {
                   unpriced: Boolean(unpricedOutputNote(this.chainView(topItem)?.profitData)),
               }
             : null;
+        if (folded) {
+            this.minimizeCtl.refreshSummary();
+            return;
+        }
         if (hiddenSorted.length === 0) this.showHidden = false;
         const showHidden = this.showHidden;
         const hiddenToggle = this.modal.querySelector('[data-mwi-hidden-toggle]');

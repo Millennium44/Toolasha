@@ -1700,7 +1700,7 @@ export class ShrineWalker {
             if (modal && submitsHere(modal, event.target.closest('button'))) this._markBuySent(step);
         };
         const onKey = (event) => {
-            if (event.key !== 'Enter' || this.buyStep !== step || step.pressed) return;
+            if (event.key !== 'Enter' || event.mwiPriceCommit || this.buyStep !== step || step.pressed) return;
             const modal = event.target?.closest?.(MODAL_SELECTOR);
             if (modal && submitsHere(modal, findBuyConfirmButton(modal))) this._markBuySent(step);
         };

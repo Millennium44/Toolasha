@@ -1221,6 +1221,31 @@ describe('folded header status line', () => {
         ui.isRunning = false;
     });
 
+    test('a run that has not written its own status never shows the idle prompt in the folded line', () => {
+        ui.isRunning = true;
+        ui.panel.querySelector('#mwi-csim-progress-container').style.display = 'block';
+        ui.panel.querySelector('#mwi-csim-progress-text').textContent = '0%';
+        ui._setStatus('Select a zone and click Simulate.');
+        expect(ui._minimizedSummary()).toBe('Running 0%');
+        ui._setStatus('Select a player and click Analyze.');
+        expect(ui._minimizedSummary()).toBe('Running 0%');
+        ui.isRunning = false;
+    });
+
+    test('a run finishing on its own leaves a folded panel folded, a switch for the player unfolds it', () => {
+        ui.minimizeCtl.setCollapsed(true);
+        ui._switchTab('results', { keepFolded: true });
+        expect(ui.panel.dataset.minimized).toBe('true');
+        expect(ui.panel.querySelector('#mwi-csim-results-content').style.display).toBe('none');
+        // Unfolding shows the tab the finished run moved to
+        ui.minimizeCtl.setCollapsed(false);
+        expect(ui._activeMainTab).toBe('results');
+        expect(ui.panel.querySelector('#mwi-csim-results-content').style.display).not.toBe('none');
+        ui.minimizeCtl.setCollapsed(true);
+        ui._switchTab('configure');
+        expect(ui.panel.dataset.minimized).toBe('false');
+    });
+
     test('the last result reads the newest history entry: DPS, profit a day, deaths an hour', () => {
         ui._simHistory = [
             {

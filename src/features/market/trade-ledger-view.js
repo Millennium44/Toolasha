@@ -316,6 +316,8 @@ class TradeLedgerView {
         // numbers with nothing saying so
         this.fillTimes = null;
         this.renderContent();
+        // A dialog reopened folded would show the last open's line until the next tick
+        this.minimizeCtl?.refreshSummary();
 
         // The listing log lives in IndexedDB and the rest of the modal does
         // not need it, so the fill-time section fills itself in when it

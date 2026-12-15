@@ -355,6 +355,20 @@ describe('Buy never buys without the player, or the wrong thing', () => {
         expect(gameClicks).toBe(0);
     });
 
+    test("Toolasha's own price commit is not the player's confirm", async () => {
+        await startWalk();
+        const row = document.createElement('div');
+        row.className = 'MarketplacePanel_priceInputs__y';
+        row.innerHTML = '<input value="100">';
+        document.querySelector('.MarketplacePanel_quantityInputs__y').parentElement.appendChild(row);
+        // What commitPriceInput dispatches (the autofill module is mocked here)
+        const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true });
+        enter.mwiPriceCommit = true;
+        row.querySelector('input').dispatchEvent(enter);
+        await tick(10);
+        expect(mainLabel()).not.toBe('Sent…');
+    });
+
     test('the setting turned off after the step began refuses the press', async () => {
         await startWalk();
         settings.values.market_consumableBuyOpenRecommended = false;
