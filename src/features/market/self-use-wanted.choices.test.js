@@ -320,6 +320,16 @@ describe('a newer mark retires an older choice', () => {
         expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBeNull();
     });
 
+    test('Clear all stamps each live entry later than its copy elsewhere, so a fold without the floor keeps it', async () => {
+        await selfUseWanted.setChoice(FRENZY, 'retransmute');
+        const elsewhere = structuredClone(state.stored.selfUseChoices_main);
+        expect(await selfUseWanted.clearChoices()).toBe(true);
+        // A build that does not know the floor drops it on its next write
+        const { clearedAt: _dropped, ...withoutFloor } = state.stored.selfUseChoices_main;
+        expect(readChoices(mergeChoiceRecords(withoutFloor, elsewhere))[FRENZY].mode).toBeNull();
+        expect(readChoices(mergeChoiceRecords(elsewhere, withoutFloor))[FRENZY].mode).toBeNull();
+    });
+
     test('Clear all beats an older choice another device has not synced here yet', async () => {
         // Nothing saved on this device at all
         vi.setSystemTime(NOW + 100);

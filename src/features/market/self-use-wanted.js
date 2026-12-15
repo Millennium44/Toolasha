@@ -719,9 +719,11 @@ const selfUseWanted = {
                     // A floor past every entry stored here, so a choice another device made before this Clear all
                     // and has not synced yet is cleared too when it arrives (no per-item stamp could name it)
                     let floor = Math.max(readClearedAt(current) + 1, Date.now());
-                    for (const entry of Object.values(items)) floor = Math.max(floor, entry.at);
+                    for (const entry of Object.values(items)) floor = Math.max(floor, entry.at + 1);
+                    // Each live entry is also stamped cleared at the floor, later than its live copy elsewhere, so a
+                    // build that does not know the floor (and drops it on its next write) still folds the clear in
                     for (const hrid of Object.keys(items)) {
-                        if (items[hrid].mode !== null) items[hrid] = { mode: null, at: items[hrid].at };
+                        if (items[hrid].mode !== null) items[hrid] = { mode: null, at: floor };
                     }
                     return toChoicesRecord(items, floor);
                 },
