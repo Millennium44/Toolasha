@@ -36,6 +36,7 @@ import { registerSyncMerge, onSyncPullApplied } from '../../utils/sync-merge-reg
 import {
     CHOICES_KEY_PREFIX,
     RECORD_MODES,
+    entryApplies,
     isReadableChoices,
     mergeChoiceRecords,
     readChoices,
@@ -264,6 +265,10 @@ async function writeChoice(itemHrid, mode) {
     if (mode !== null && !RECORD_MODES.includes(mode)) return false;
     const charId = currentCharId();
     watchOtherTabs();
+    // The mark the item carries now is the basis the choice is made on
+    const marks = await load();
+    if (charId !== currentCharId()) return false;
+    const basis = marks.includes(itemHrid) ? 'marked' : 'unmarked';
     let refused = false;
     try {
         const outcome = await storage.update(
@@ -281,7 +286,7 @@ async function writeChoice(itemHrid, mode) {
                 const items = readChoices(current);
                 // Clearing what has no choice writes nothing: no stamp for an item that never had one
                 if (mode === null && (!items[itemHrid] || items[itemHrid].mode === null)) return undefined;
-                items[itemHrid] = { mode, at: Date.now() };
+                items[itemHrid] = mode === null ? { mode, at: Date.now() } : { mode, basis, at: Date.now() };
                 return toChoicesRecord(items);
             },
             'settings'
@@ -609,7 +614,43 @@ const selfUseWanted = {
      */
     getChoice(itemHrid) {
         if (choicesCache === null || choicesCharId !== currentCharId()) return null;
-        return choicesCache[itemHrid]?.mode ?? null;
+        const entry = choicesCache[itemHrid];
+        return entryApplies(entry, this.isMarked(itemHrid)) ? entry.mode : null;
+    },
+
+    /**
+     * Retire every saved Retransmute / Ignore choice of the current character (Clear all).
+     * @returns {Promise<boolean>} Whether it was saved
+     */
+    async clearChoices() {
+        const charId = currentCharId();
+        let refused = false;
+        try {
+            const outcome = await storage.update(
+                choicesKeyFor(charId),
+                (current) => {
+                    if (charId !== currentCharId() || (current != null && !isReadableChoices(current))) {
+                        refused = true;
+                        return undefined;
+                    }
+                    const items = readChoices(current);
+                    const live = Object.keys(items).filter((hrid) => items[hrid].mode !== null);
+                    if (live.length === 0) return undefined;
+                    for (const hrid of live) items[hrid] = { mode: null, at: Math.max(items[hrid].at + 1, Date.now()) };
+                    return toChoicesRecord(items);
+                },
+                'settings'
+            );
+            if (refused || !outcome) return false;
+            if (charId === currentCharId()) {
+                adoptChoices(charId, readChoices(outcome.value));
+                notify();
+            }
+            return true;
+        } catch (error) {
+            console.error('[SelfUseWanted] Clearing the saved choices failed:', error);
+            return false;
+        }
     },
 
     /**

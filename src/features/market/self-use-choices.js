@@ -6,11 +6,12 @@
  * never touch the marks. This file is the pure part: the record's shape, reading it safely, and the sync fold.
  *
  * Stored per character in the settings store as `selfUseChoices_<characterId>`:
- *   `{ v: 1, items: { [itemHrid]: { mode: 'retransmute' | 'ignore' | null, at: <ms> } } }`
+ *   `{ v: 1, items: { [itemHrid]: { mode: 'retransmute' | 'ignore' | null, basis: 'marked' | 'unmarked', at: <ms> } } }`
  * `mode: null` is a cleared choice (Keep or Sell was pressed after it): it stays as a stamped entry so the sync
  * fold lets the newer clear beat an older Retransmute on another device, instead of the union bringing it back.
  *
- * Effective choice = the entry's mode when it has one, else the keep-list mark's Keep or Sell.
+ * `basis` is whether the item carried a mark when the choice was made. Effective choice = the entry's mode while the
+ * mark still matches its basis, else the keep-list mark's Keep or Sell.
  *
  * An older build does not know the key: its sync does not own the prefix, so it neither uploads, restores nor
  * reads it, and the marks it does read are exactly what they were. A newer build reading an old profile finds no
@@ -26,6 +27,21 @@ export const CHOICES_VERSION = 1;
 
 /** The choices the record holds (Keep and Sell are the marks') */
 export const RECORD_MODES = ['retransmute', 'ignore'];
+
+/** What the item's keep-list mark was when the choice was made: the choice applies only while that still holds */
+export const BASES = ['marked', 'unmarked'];
+
+/**
+ * Whether a saved entry still applies: it has a mode and the item's mark is as it was when the choice was made.
+ * Any later mark change (the tooltip chip, the settings list, Clear all, another device, an older build) retires
+ * the entry silently, so a newer Keep or Sell mark always beats an older Retransmute or Ignore.
+ * @param {{mode: string|null, basis?: string}|undefined} entry
+ * @param {boolean} marked - Whether the item carries a mark now
+ * @returns {boolean}
+ */
+export function entryApplies(entry, marked) {
+    return Boolean(entry?.mode) && entry.basis === (marked ? 'marked' : 'unmarked');
+}
 
 /**
  * Whether a stored value is a record this build can read and write.
@@ -56,7 +72,9 @@ export function readChoices(raw) {
         if (!hrid.startsWith('/items/') || !entry || typeof entry !== 'object') continue;
         if (entry.mode !== null && !RECORD_MODES.includes(entry.mode)) continue;
         if (!Number.isFinite(entry.at)) continue;
-        out[hrid] = { mode: entry.mode, at: entry.at };
+        if (entry.mode !== null && !BASES.includes(entry.basis)) continue;
+        out[hrid] =
+            entry.mode === null ? { mode: null, at: entry.at } : { mode: entry.mode, basis: entry.basis, at: entry.at };
     }
     return out;
 }

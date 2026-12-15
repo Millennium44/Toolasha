@@ -63,7 +63,10 @@ describe('saving a choice', () => {
         expect(await selfUseWanted.setChoice(PROVOKE, 'ignore')).toBe(true);
         expect(state.stored.selfUseChoices_main).toEqual({
             v: 1,
-            items: { [FRENZY]: { mode: 'retransmute', at: NOW }, [PROVOKE]: { mode: 'ignore', at: NOW } },
+            items: {
+                [FRENZY]: { mode: 'retransmute', basis: 'marked', at: NOW },
+                [PROVOKE]: { mode: 'ignore', basis: 'unmarked', at: NOW },
+            },
         });
         expect(state.stored.selfUseWanted_main).toEqual({ v: 2, items: [FRENZY] });
         expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
@@ -99,12 +102,17 @@ describe('saving a choice', () => {
     });
 
     test('a character switch landing inside the write saves nothing and files nothing under the newcomer', async () => {
-        state.stored.selfUseChoices_alt = { v: 1, items: { [PROVOKE]: { mode: 'ignore', at: NOW } } };
+        state.stored.selfUseChoices_alt = {
+            v: 1,
+            items: { [PROVOKE]: { mode: 'ignore', basis: 'unmarked', at: NOW } },
+        };
         state.onUpdateRead = () => {
             state.charId = 'alt';
         };
         expect(await selfUseWanted.setChoice(FRENZY, 'retransmute')).toBe(false);
-        expect(state.stored.selfUseChoices_alt.items).toEqual({ [PROVOKE]: { mode: 'ignore', at: NOW } });
+        expect(state.stored.selfUseChoices_alt.items).toEqual({
+            [PROVOKE]: { mode: 'ignore', basis: 'unmarked', at: NOW },
+        });
         expect(state.stored.selfUseChoices_main).toBeUndefined();
         expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
     });
@@ -119,7 +127,11 @@ describe('saving a choice', () => {
     });
 
     test('a record stamped by a newer build is read as empty and never overwritten', async () => {
-        state.stored.selfUseChoices_main = { v: 2, items: { [FRENZY]: { mode: 'ignore', at: NOW } }, extra: true };
+        state.stored.selfUseChoices_main = {
+            v: 2,
+            items: { [FRENZY]: { mode: 'ignore', basis: 'unmarked', at: NOW } },
+            extra: true,
+        };
         expect(await selfUseWanted.loadChoices()).toEqual({});
         expect(await selfUseWanted.setChoice(FRENZY, 'retransmute')).toBe(false);
         expect(state.stored.selfUseChoices_main.v).toBe(2);
@@ -131,27 +143,62 @@ describe('saving a choice', () => {
             readChoices({
                 v: 1,
                 items: {
-                    [FRENZY]: { mode: 'ignore', at: 5 },
+                    [FRENZY]: { mode: 'ignore', basis: 'marked', at: 5 },
+                    '/items/nobasis': { mode: 'ignore', at: 5 },
                     '/items/a': { mode: 'sell', at: 5 },
                     '/items/b': { mode: 'ignore' },
                     nonsense: { mode: 'ignore', at: 5 },
                     '/items/c': null,
                 },
             })
-        ).toEqual({ [FRENZY]: { mode: 'ignore', at: 5 } });
+        ).toEqual({ [FRENZY]: { mode: 'ignore', basis: 'marked', at: 5 } });
     });
 
     test("another tab's write reaches the cache and the listeners", async () => {
         await selfUseWanted.loadChoices();
         const heard = vi.fn();
         selfUseWanted.onChange(heard);
-        state.stored.selfUseChoices_main = { v: 1, items: { [FRENZY]: { mode: 'retransmute', at: NOW } } };
+        state.stored.selfUseChoices_main = {
+            v: 1,
+            items: { [FRENZY]: { mode: 'retransmute', basis: 'unmarked', at: NOW } },
+        };
         for (const listener of state.writeListeners) {
             listener({ storeName: 'settings', keys: ['selfUseChoices_main'], origin: 'remote' });
         }
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
         expect(heard).toHaveBeenCalled();
+    });
+});
+
+describe('a newer mark retires an older choice', () => {
+    test('the entry applies while the mark is as it was, and any later mark change retires it', async () => {
+        await selfUseWanted.setChoice(FRENZY, 'retransmute');
+        expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
+        // The tooltip K chip marks it
+        await selfUseWanted.setKept(FRENZY, true);
+        expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
+        // The entry is still stored (another build never sees a deletion), but never applies against its basis
+        expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBe('retransmute');
+        // Unmarking it again restores the old basis: a new press is the way to choose, but the entry would read again
+        await selfUseWanted.setChoice(FRENZY, 'ignore');
+        expect(state.stored.selfUseChoices_main.items[FRENZY].basis).toBe('marked');
+        expect(selfUseWanted.getChoice(FRENZY)).toBe('ignore');
+        await selfUseWanted.clear();
+        expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
+    });
+
+    test('clearChoices stamps every live entry as cleared', async () => {
+        await selfUseWanted.setChoice(FRENZY, 'retransmute');
+        await selfUseWanted.setChoice(PROVOKE, 'ignore');
+        expect(await selfUseWanted.clearChoices()).toBe(true);
+        expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
+        expect(selfUseWanted.getChoice(PROVOKE)).toBeNull();
+        expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBeNull();
+        // Nothing live: nothing written
+        const before = JSON.stringify(state.stored);
+        expect(await selfUseWanted.clearChoices()).toBe(true);
+        expect(JSON.stringify(state.stored)).toBe(before);
     });
 });
 
@@ -162,12 +209,21 @@ describe('sync', () => {
     });
 
     test('the fold keeps the newer stamp per item, a clear included, and never lets an unreadable record win', () => {
-        const a = { v: 1, items: { [FRENZY]: { mode: 'retransmute', at: 1 }, [PROVOKE]: { mode: 'ignore', at: 9 } } };
-        const b = { v: 1, items: { [FRENZY]: { mode: null, at: 2 }, '/items/x': { mode: 'ignore', at: 3 } } };
+        const a = {
+            v: 1,
+            items: {
+                [FRENZY]: { mode: 'retransmute', basis: 'marked', at: 1 },
+                [PROVOKE]: { mode: 'ignore', basis: 'marked', at: 9 },
+            },
+        };
+        const b = {
+            v: 1,
+            items: { [FRENZY]: { mode: null, at: 2 }, '/items/x': { mode: 'ignore', basis: 'marked', at: 3 } },
+        };
         expect(mergeChoiceRecords(a, b).items).toEqual({
             [FRENZY]: { mode: null, at: 2 },
-            [PROVOKE]: { mode: 'ignore', at: 9 },
-            '/items/x': { mode: 'ignore', at: 3 },
+            [PROVOKE]: { mode: 'ignore', basis: 'marked', at: 9 },
+            '/items/x': { mode: 'ignore', basis: 'marked', at: 3 },
         });
         expect(mergeChoiceRecords(b, a).items[FRENZY]).toEqual({ mode: null, at: 2 });
         expect(mergeChoiceRecords(a, undefined)).toBe(a);

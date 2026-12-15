@@ -125,8 +125,8 @@ vi.mock('../market/self-use-wanted.js', () => {
             },
             loadChoices: async () => {
                 const entries = {};
-                for (const [hrid, mode] of Object.entries(keep.choices[game.owner] || {}))
-                    entries[hrid] = { mode, at: 1 };
+                for (const [hrid, entry] of Object.entries(keep.choices[game.owner] || {}))
+                    entries[hrid] = { ...entry, at: 1 };
                 return entries;
             },
             setChoice: async (hrid, mode) => {
@@ -135,8 +135,9 @@ vi.mock('../market/self-use-wanted.js', () => {
                     return false;
                 }
                 const own = { ...(keep.choices[game.owner] || {}) };
+                const basis = (keep.byChar[game.owner] || []).includes(hrid) ? 'marked' : 'unmarked';
                 if (mode === null) delete own[hrid];
-                else own[hrid] = mode;
+                else own[hrid] = { mode, basis };
                 keep.choices[game.owner] = own;
                 keep.choiceWrites.push({ owner: game.owner, hrid, mode });
                 notify();
@@ -155,6 +156,12 @@ vi.mock('../market/self-use-wanted.js', () => {
                 keep.writes.push({ owner: game.owner, hrid, mark });
                 notify();
                 return list.has(hrid);
+            },
+            clearChoices: async () => {
+                keep.choices[game.owner] = {};
+                keep.choiceWrites.push({ owner: game.owner, cleared: true });
+                notify();
+                return true;
             },
             clear: async () => {
                 keep.byChar[game.owner] = [];
@@ -327,7 +334,10 @@ describe('the Keep list tab', () => {
             await openKeepList();
             await press(FRENZY, 'retransmute');
             await press(SHELL, 'ignore');
-            expect(keep.choices.c1).toEqual({ [FRENZY]: 'retransmute', [SHELL]: 'ignore' });
+            expect(keep.choices.c1).toEqual({
+                [FRENZY]: { mode: 'retransmute', basis: 'unmarked' },
+                [SHELL]: { mode: 'ignore', basis: 'marked' },
+            });
             expect(keep.writes).toEqual([]);
             expect(keep.byChar.c1).toEqual([SHELL]);
             expect(pressed(FRENZY)).toBe('retransmute');
@@ -371,7 +381,7 @@ describe('the Keep list tab', () => {
             await press(SHELL, 'ignore');
             keep.failNext = true;
             await press(SHELL, 'keep');
-            expect(keep.choices.c1).toEqual({ [SHELL]: 'ignore' });
+            expect(keep.choices.c1).toEqual({ [SHELL]: { mode: 'ignore', basis: 'marked' } });
             expect(keep.byChar.c1).toEqual([SHELL]);
             expect(pressed(SHELL)).toBe('ignore');
             expect(text()).toContain('Not saved');
@@ -395,8 +405,35 @@ describe('the Keep list tab', () => {
             ]);
         });
 
+        test('a newer mark from anywhere (tooltip chip, settings list) retires an older choice on screen', async () => {
+            await openKeepList();
+            await press(FRENZY, 'retransmute');
+            expect(pressed(FRENZY)).toBe('retransmute');
+            // The K chip marks it: under the default meaning that is Sell
+            keep.byChar.c1 = [SHELL, FRENZY];
+            for (const cb of keep.listeners) cb();
+            await settle();
+            expect(pressed(FRENZY)).toBe('sell');
+        });
+
+        test('Clear all counts the choices in its confirm and clears them with the marks', async () => {
+            await openKeepList();
+            await press(FRENZY, 'retransmute');
+            let asked = '';
+            vi.stubGlobal('confirm', (message) => {
+                asked = message;
+                return true;
+            });
+            q('[data-mwi-keeplist-clear]').click();
+            await settle();
+            expect(asked).toContain('1 marks and 1 Retransmute / Ignore choices');
+            expect(keep.byChar.c1).toEqual([]);
+            expect(keep.choices.c1).toEqual({});
+            expect(pressed(FRENZY)).toBe('keep');
+        });
+
         test("one character's choices are never shown under another", async () => {
-            keep.choices = { c1: { [FRENZY]: 'ignore' }, c2: {} };
+            keep.choices = { c1: { [FRENZY]: { mode: 'ignore', basis: 'unmarked' } }, c2: {} };
             await openKeepList();
             expect(pressed(FRENZY)).toBe('ignore');
             game.owner = 'c2';

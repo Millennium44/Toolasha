@@ -270,7 +270,12 @@ export class AlchemyKeepListPanel {
         this.owner = owner;
         this.marks = new Set(Array.isArray(list) ? list : []);
         this.choices = {};
-        for (const [hrid, entry] of Object.entries(entries)) if (entry?.mode) this.choices[hrid] = entry.mode;
+        // An entry applies only while the item's mark is as it was when the choice was made
+        for (const [hrid, entry] of Object.entries(entries)) {
+            if (entry?.mode && entry.basis === (this.marks.has(hrid) ? 'marked' : 'unmarked')) {
+                this.choices[hrid] = entry.mode;
+            }
+        }
         this.render();
     }
 
@@ -327,7 +332,8 @@ export class AlchemyKeepListPanel {
                 ? 'Every alchemy output will then count as kept (valued at what you would pay for it).'
                 : 'Every alchemy output will then count as sold (valued after tax).';
         const ok = globalThis.confirm?.(
-            `Clear all ${this.marks.size} marks for this character? ${effect} This cannot be undone.`
+            `Clear all ${this.marks.size} marks and ${Object.keys(this.choices).length} Retransmute / Ignore choices ` +
+                `for this character? ${effect} This cannot be undone.`
         );
         if (!ok) return;
         if (owner !== currentCharacter()) {
@@ -335,12 +341,18 @@ export class AlchemyKeepListPanel {
             return;
         }
         let saved = false;
+        let choicesSaved = true;
         try {
             saved = await selfUseWanted.clear();
+            if (saved) choicesSaved = (await selfUseWanted.clearChoices?.()) !== false;
         } catch (error) {
             console.error('[AlchemyKeepList] Clearing the keep list failed:', error);
         }
-        this.message = saved ? '' : 'Not cleared: your keep list is unchanged.';
+        this.message = !saved
+            ? 'Not cleared: your keep list is unchanged.'
+            : choicesSaved
+              ? ''
+              : 'Your marks were cleared, but the Retransmute / Ignore choices could not be.';
         await this.reload();
     }
 
@@ -414,7 +426,7 @@ export class AlchemyKeepListPanel {
                 if (clear) clear.disabled = true;
                 return;
             }
-            if (clear) clear.disabled = this.marks.size === 0;
+            if (clear) clear.disabled = this.marks.size === 0 && Object.keys(this.choices).length === 0;
             if (rows.length === 0) {
                 this.statusEl.textContent = 'No item comes out of alchemy.';
                 return;
