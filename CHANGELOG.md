@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shrine walker no longer mistakes a price fix for your Buy press
+
+When the buy form's price was raised to cover the order, the shrine walker (and the consumables panel's Buy) read that as your confirm and showed "Sent…" without buying. They now wait for the real press.
+
+### Buy Now reads prices shown with a non-English unit as unknown
+
+A price shown as "10万" no longer reads as 10; the pay line and Fill all hide until the price is known.
+
+### Folded panels keep their status line current
+
+The Combat Sim's folded line shows just the run's progress and stays folded when a run ends. Folded Best Items, Stale capital, Trade ledger and consumables lines now follow their data instead of showing the last unfolded view.
+
 ### Switch weapon in the Combat Sim
 
 A "Switch weapon ▾" button beside the weapon slot compares your kit with one built around any weapon, or ranks every weapon style; off hand, abilities, coffee and style gear switch with it. Pick the tier and how gear is matched, run one zone or every zone, and see DPS, XP, profit, deaths and what the new kit costs to buy.
