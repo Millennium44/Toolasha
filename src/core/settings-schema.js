@@ -3188,7 +3188,7 @@ export const settingsGroups = {
                     return !talismansActive();
                 },
                 help:
-                    'Test server only. Adds a Talismans section to the Optimizer tab: ranks every skilling talisman line ' +
+                    'Needs talismans. Adds a Talismans section to the Optimizer tab: ranks every skilling talisman line ' +
                     'for an action, recommends a set (Practical, Ideal or within an orb budget), and finds the best next ' +
                     'target for talismans you own. Off: the section is not drawn.',
             },
@@ -4026,7 +4026,7 @@ export const settingsGroups = {
                 get hidden() {
                     return !talismansActive();
                 },
-                help: 'Test server only. Adds a Talisman lines section to the Upgrade tab: ranks every combat talisman line by what it adds to your build (by sim in the chosen zone) and recommends a set (Practical, Ideal or within an orb budget). Off: section hidden.',
+                help: 'Needs talismans. Adds a Talisman lines section to the Upgrade tab: ranks every combat talisman line by what it adds to your build (by sim in the chosen zone) and recommends a set (Practical, Ideal or within an orb budget). Off: section hidden.',
             },
             combatSim_talismanBalanceXp: {
                 id: 'combatSim_talismanBalanceXp',
@@ -4692,7 +4692,7 @@ export const settingsGroups = {
                 get hidden() {
                     return !talismansActive();
                 },
-                help: 'Test server only. Beside each modifier line in the talisman window, the value your worn Talisman Belt turns it into (Talisman Power included), for example +4.5% → +5.66%',
+                help: 'Needs talismans. Beside each modifier line in the talisman window, the value your worn Talisman Belt turns it into (Talisman Power included), for example +4.5% → +5.66%',
             },
             talismanRerollAdvisor: {
                 id: 'talismanRerollAdvisor',
@@ -4703,7 +4703,7 @@ export const settingsGroups = {
                     return !talismansActive();
                 },
                 help:
-                    'Test server only. Pick up to six lines, how many you need and which are required. Shows the next ' +
+                    'Needs talismans. Pick up to six lines, how many you need and which are required. Shows the next ' +
                     'move (which orb, when to lock a line, or a new roll), the average orbs spent and a coin cost ' +
                     'only when every orb has a price. Do next step presses the advised button, one action per click.',
             },
@@ -4946,7 +4946,7 @@ export const settingsGroups = {
                     return !talismansActive();
                 },
                 help:
-                    'Test server only. Marks the selected loadout in the Loadouts panel when it names a talisman that ' +
+                    'Needs talismans. Marks the selected loadout in the Loadouts panel when it names a talisman that ' +
                     'no longer exists, puts one in a slot its belt lacks, mixes combat and skilling talismans, or ' +
                     'carries the same Special line in two slots. Such talismans do nothing when the loadout is ' +
                     're-equipped.',
