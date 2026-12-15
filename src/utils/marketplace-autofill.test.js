@@ -625,6 +625,26 @@ describe('raising the buy price until it covers the quantity', () => {
         expect(view.quantityValue()).toBe('24');
     });
 
+    test('commits the written price with Enter so the game takes the draft as the price', () => {
+        vi.useFakeTimers();
+        try {
+            cacheAsks(LADDER);
+            const manager = createAutofillManager('Test-Observer');
+            manager.setQuantity(24, { itemHrid: ITEM });
+            manager.initialize();
+
+            const view = buildBuyNowModal({ price: '470,000', available: 15 });
+            const keys = [];
+            view.modal.addEventListener('keydown', (event) => keys.push(event.key));
+            observerState.handlers['Test-Observer'](view.modal);
+            expect(keys).toEqual([]);
+            vi.advanceTimersByTime(1);
+            expect(keys).toEqual(['Enter']);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('wakes a sleeping price control and writes into the input it reveals', () => {
         vi.useFakeTimers();
         try {

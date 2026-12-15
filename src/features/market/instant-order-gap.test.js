@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     lastBooksAt: 0,
     ironCow: false,
     priceWrites: [],
+    commits: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -29,6 +30,9 @@ vi.mock('../../utils/marketplace-autofill.js', () => ({
     findQuantityInput: (modal) => modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input'),
     modalItemHrid: () => mocks.modalItem,
     // The real helper wakes the price control; here the row's input is written straight away
+    commitPriceInput: () => {
+        mocks.commits += 1;
+    },
     withPriceInput: (modal, apply) => apply(modal.querySelector('div[class*="MarketplacePanel_priceInputs"] input')),
 }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => mocks.ironCow }));
@@ -540,6 +544,7 @@ describe('Fill all button', () => {
         mocks.lastBooks = null;
         mocks.ironCow = false;
         mocks.priceWrites = [];
+        mocks.commits = 0;
         instantOrderGap.initialize();
     });
     afterEach(() => {
@@ -611,6 +616,8 @@ describe('Fill all button', () => {
         expect(button(modal).textContent).toBe('Fill all 1,000 at 130');
         button(modal).click();
         expect(mocks.priceWrites).toEqual(['130']);
+        // Committed like Enter/blur, so the game's own You Pay follows the price
+        expect(mocks.commits).toBe(1);
         expect(modal.querySelector('.mwi-buy-listing-fill').textContent).not.toContain('stay as a buy order');
         // Everything fills now: the button goes away
         expect(button(modal)).toBeNull();

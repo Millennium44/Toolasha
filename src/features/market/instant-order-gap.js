@@ -25,7 +25,12 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { nextPriceUp } from '../../utils/market-values.js';
-import { findQuantityInput, modalItemHrid, withPriceInput } from '../../utils/marketplace-autofill.js';
+import {
+    commitPriceInput,
+    findQuantityInput,
+    modalItemHrid,
+    withPriceInput,
+} from '../../utils/marketplace-autofill.js';
 import { parseGameNumber, parseItemCount } from '../../utils/number-parser.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { tradableRangeFrom } from '../../utils/tradable-range.js';
@@ -533,6 +538,8 @@ class InstantOrderGap {
         withPriceInput(modal, (input) => {
             if (!modal.isConnected) return;
             setReactInputValue(input, String(price), { focus: false, dispatchChange: true });
+            // The game takes the price (and redraws You Pay) on Enter or blur, not on the typed draft
+            commitPriceInput(input);
             // A price change can make the game re-derive the quantity; put back what was asked for
             const after = findQuantityInput(modal);
             if (after && quantity !== undefined && after.value !== quantity) {
