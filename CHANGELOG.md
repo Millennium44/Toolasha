@@ -14,6 +14,10 @@ After the belt rename, a belt traded, pinned or excluded under its old name now 
 
 A saved Combat Sim trigger search made before a patch's rules arrived is no longer shown as current; talisman settings now say "Needs talismans" instead of "Test server only".
 
+### Keep and Sell marks from two devices both survive a sync
+
+When two devices each changed different items' Keep/Sell marks before syncing, one side's changes were lost; marks now merge item by item, the later change winning.
+
 ### Weapon switcher results stay put while you play
 
 A Compare or Rank on your own character no longer loses its result each time a drop, coins or fight XP arrives; only a change to held gear or ability books redoes it.
