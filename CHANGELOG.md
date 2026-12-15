@@ -10,6 +10,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 After a reveal, Next no longer waits for the route to be redrawn when its next step is a beacon, so exit beacons go in back to back. Rooms, shrouds and queue steps still wait for the new route.
 
+### Minimized panels readable on a phone
+
+On a narrow screen a minimized panel's status line, and the folded Overlay's, now sit on their own row under the title and buttons instead of being cut to a few letters.
+
+### Best Items dialog fits a phone
+
+On a phone the dialog keeps its title, Minimize and close on one row with the Buy and Sell choices below, and the Keep list shows each item as a card, so nothing needs sideways scrolling.
+
+### Resetting a panel's size keeps it on screen
+
+Double-tapping a panel's resize grip now moves it back inside the window when its default size would push it off the edge.
+
 ### Labyrinth runs are no longer recorded twice
 
 About half of all labyrinth runs were also filed as a second, empty "ended early" run because the game spells the start time two ways. Each run is now recorded once, and old duplicates are read past.
