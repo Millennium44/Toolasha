@@ -259,11 +259,15 @@ async function reloadChoices() {
  * switch writes nothing and files nothing under the newcomer), and a record stamped by a newer build is left alone.
  * @param {string} itemHrid
  * @param {'retransmute'|'ignore'|null} mode - Null clears the item's choice
- * @returns {Promise<boolean>} Whether it was saved
+ * @param {string} [owner] - The character the caller meant: a different current character refuses the write, so a
+ *   press that outlived a switch never stamps the newcomer's record
+ * @returns {Promise<boolean>} Whether it was saved (a write that landed for the owner counts, even when the
+ *   character changed right after)
  */
-async function writeChoice(itemHrid, mode) {
+async function writeChoice(itemHrid, mode, owner) {
     if (mode !== null && !RECORD_MODES.includes(mode)) return false;
     const charId = currentCharId();
+    if (owner !== undefined && owner !== null && owner !== charId) return false;
     watchOtherTabs();
     // The mark the item carries now is the basis the choice is made on
     const marks = await load();
@@ -286,19 +290,24 @@ async function writeChoice(itemHrid, mode) {
                 const items = readChoices(current);
                 // Clearing what has no choice writes nothing: no stamp for an item that never had one
                 if (mode === null && (!items[itemHrid] || items[itemHrid].mode === null)) return undefined;
-                items[itemHrid] = mode === null ? { mode, at: Date.now() } : { mode, basis, at: Date.now() };
+                // Later than anything this record already says about the item, whatever the clocks do
+                const at = Math.max((items[itemHrid]?.at ?? 0) + 1, Date.now());
+                items[itemHrid] = mode === null ? { mode, at } : { mode, basis, at };
                 return toChoicesRecord(items);
             },
             'settings'
         );
-        if (refused || charId !== currentCharId() || !outcome) {
-            if (refused || charId !== currentCharId()) {
+        if (refused || !outcome) {
+            if (refused) {
                 console.warn('[SelfUseWanted] Saved choice not written: the character changed or the record is newer');
             }
             return false;
         }
-        adoptChoices(charId, readChoices(outcome.value));
-        notify();
+        // It landed for the character it was meant for; a switch since then only means nothing is adopted here
+        if (charId === currentCharId()) {
+            adoptChoices(charId, readChoices(outcome.value));
+            notify();
+        }
         return true;
     } catch (error) {
         console.error('[SelfUseWanted] Saving a choice failed:', error);

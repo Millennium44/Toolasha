@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
     charId: 'main',
     stored: {},
     onUpdateRead: null,
+    onAfterMutate: null,
     failWrites: false,
     writeListeners: new Set(),
 }));
@@ -21,6 +22,7 @@ vi.mock('../../core/storage.js', () => ({
             const current = state.stored[key];
             state.onUpdateRead?.();
             const next = mutate(current, key in state.stored);
+            if (key.startsWith('selfUseChoices_')) state.onAfterMutate?.();
             if (state.failWrites) return null;
             if (next === undefined) return { written: false, value: current };
             state.stored[key] = next;
@@ -49,6 +51,7 @@ beforeEach(() => {
     state.charId = 'main';
     state.stored = {};
     state.onUpdateRead = null;
+    state.onAfterMutate = null;
     state.failWrites = false;
     state.writeListeners = new Set();
     selfUseWanted._reset();
@@ -78,7 +81,7 @@ describe('saving a choice', () => {
         expect(await selfUseWanted.setKept(FRENZY, false)).toBe(false);
         expect(await selfUseWanted.setChoice(FRENZY, null)).toBe(true);
         expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
-        expect(state.stored.selfUseChoices_main.items[FRENZY]).toEqual({ mode: null, at: NOW });
+        expect(state.stored.selfUseChoices_main.items[FRENZY]).toEqual({ mode: null, at: NOW + 1 });
         // Clearing an item with no choice is already what was asked for: it succeeds and writes nothing
         const before = JSON.stringify(state.stored);
         expect(await selfUseWanted.setChoice(FRENZY, null)).toBe(true);
@@ -168,6 +171,40 @@ describe('saving a choice', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
         expect(heard).toHaveBeenCalled();
+    });
+});
+
+describe('which character a write is for', () => {
+    test('a write meant for another character than the current one is refused and stamps nobody', async () => {
+        state.charId = 'alt';
+        expect(await selfUseWanted.setChoice(FRENZY, null, 'main')).toBe(false);
+        expect(await selfUseWanted.setChoice(FRENZY, 'ignore', 'main')).toBe(false);
+        expect(state.stored.selfUseChoices_main).toBeUndefined();
+        expect(state.stored.selfUseChoices_alt).toBeUndefined();
+    });
+
+    test('a write that landed for the owner is saved even when the character changed right after', async () => {
+        state.onAfterMutate = () => {
+            state.charId = 'alt';
+        };
+        expect(await selfUseWanted.setChoice(FRENZY, 'ignore', 'main')).toBe(true);
+        expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBe('ignore');
+        expect(state.stored.selfUseChoices_alt).toBeUndefined();
+        // Nothing of it is shown under the newcomer
+        expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
+    });
+});
+
+describe('stamps', () => {
+    test('a press beats what this device last saw, even when its clock is behind', async () => {
+        state.stored.selfUseChoices_main = {
+            v: 1,
+            items: { [FRENZY]: { mode: 'ignore', basis: 'unmarked', at: NOW + 60_000 } },
+        };
+        await selfUseWanted.setChoice(FRENZY, 'retransmute');
+        expect(state.stored.selfUseChoices_main.items[FRENZY].at).toBe(NOW + 60_001);
+        await selfUseWanted.setChoice(FRENZY, null);
+        expect(state.stored.selfUseChoices_main.items[FRENZY]).toEqual({ mode: null, at: NOW + 60_002 });
     });
 });
 
