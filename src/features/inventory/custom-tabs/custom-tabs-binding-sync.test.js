@@ -195,6 +195,55 @@ describe('binding enhancement sync vs equipped copies', () => {
     });
 });
 
+describe('binding enhancement sync resolves the loadout by its recorded id', () => {
+    async function reload(config) {
+        ui.cleanup();
+        storageMock.reset();
+        storageMock.storeFor('settings').set('char1_inventoryTabs_config', config);
+        ui = new CustomTabsUI();
+        await ui.initialize();
+    }
+
+    test('a renamed exact loadout keeps its pinned copy when a highest-owned one takes its old name', async () => {
+        const config = boundConfig();
+        config.tabs[0].loadoutBindingIds = { Boss: { id: 's1', sig: bindingSignature([`${SWORD}+5`]) } };
+        await reload(config);
+        // s1 (what the tab was bound from) is exact and now named Old Boss; s2 took the name Boss
+        loadoutSnapshotMock.snapshots = {
+            s1: { name: 'Old Boss', useExactEnhancement: true, equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] },
+            s2: { name: 'Boss', useExactEnhancement: false, equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] },
+        };
+        dm.characterItems = [{ itemHrid: SWORD, enhancementLevel: 20, count: 1 }];
+
+        ui._checkBindingEnhancements({ endCharacterItems: [{ itemHrid: SWORD, enhancementLevel: 20 }] });
+
+        expect(ui._config.tabs[0].loadoutBindings.Boss).toEqual([`${SWORD}+5`]);
+        expect(ui._config.tabs[0].items).toEqual([`${SWORD}+5`]);
+    });
+
+    test('two tabs bound to one name swap only the tab whose loadout is highest-owned', async () => {
+        const config = boundConfig();
+        config.tabs[0].loadoutBindingIds = { Boss: { id: 's1', sig: bindingSignature([`${SWORD}+5`]) } };
+        config.tabs.push({
+            ...structuredClone(config.tabs[0]),
+            id: 'gear2',
+            name: 'Gear 2',
+            loadoutBindingIds: { Boss: { id: 's2', sig: bindingSignature([`${SWORD}+5`]) } },
+        });
+        await reload(config);
+        loadoutSnapshotMock.snapshots = {
+            s1: { name: 'Old Boss', useExactEnhancement: true, equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] },
+            s2: { name: 'Boss', useExactEnhancement: false, equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] },
+        };
+        dm.characterItems = [{ itemHrid: SWORD, enhancementLevel: 20, count: 1 }];
+
+        ui._checkBindingEnhancements({ endCharacterItems: [{ itemHrid: SWORD, enhancementLevel: 20 }] });
+
+        expect(ui._config.tabs[0].loadoutBindings.Boss).toEqual([`${SWORD}+5`]);
+        expect(ui._config.tabs[1].loadoutBindings.Boss).toEqual([`${SWORD}+20`]);
+    });
+});
+
 describe('removing a loadout-bound item by hand', () => {
     const SHIELD = '/items/shield';
 
