@@ -430,11 +430,6 @@ export function createPersistedRecord({
      */
     const queuedSaves = new Set();
     /**
-     * Plain saves from asked-for to settled (their write landed or failed), each with a `done` promise. A save
-     * of a past generation is a departing one: see `_departingSettled`.
-     */
-    const openSaves = new Set();
-    /**
      * Bumped by `reset()`. A load or save that started before a reset finds
      * the number changed when its probe returns and stands down: otherwise a
      * save in flight across a character switch would fold the departing
@@ -682,21 +677,42 @@ export function createPersistedRecord({
         },
 
         /**
-         * The saves a character switch overtook, for a key: asked for under it before the last `reset()`, and not
-         * yet landed or failed. A load of that key reads disk without them.
+         * The plain saves of a key that this record's current generation did not ask for: a character switch
+         * overtook them (or another handle of the same key made them), and they have not landed or failed. A
+         * load of the key reads disk without them.
          * @param {string} [forKey] - The storage key, default the current one
          * @returns {Promise<void>|null} Settles when every such save has; null when there is none
          * @private
          */
         _departingSettled(forKey = key()) {
             const open = [];
-            for (const meta of openSaves) if (meta.askedIn !== generation && meta.key === forKey) open.push(meta.done);
+            for (const meta of openSavesByKey.get(`${store}:${forKey}`) || []) {
+                if (meta.owner !== record || meta.askedIn !== generation) open.push(meta.done);
+            }
             return open.length ? Promise.all(open).then(() => {}) : null;
         },
 
-        /** @returns {string} The storage key the record is on now */
-        _key() {
-            return key();
+        /**
+         * Land the departing saves of the current key, so a read that follows sees them. Each round flushes
+         * storage's debounce queue (the departing copy is queued behind it, and a save waiting its turn queues
+         * its own write only once the one before has landed), then gives the chain a turn. A save that fails or
+         * is dropped still settles, and a bound ends a wait nothing can finish (a restore holding the queue).
+         * @returns {Promise<boolean>} Whether none is left
+         * @private
+         */
+        async _awaitDeparting() {
+            const forKey = key();
+            for (let round = 0; round < DEPARTING_WAIT_ROUNDS; round += 1) {
+                const pending = record._departingSettled(forKey);
+                if (!pending) return true;
+                try {
+                    if (typeof storage.flushAll === 'function') await storage.flushAll();
+                } catch (error) {
+                    console.warn(`[${label}] Flushing before reading ${base} failed:`, error);
+                }
+                await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, 0))]);
+            }
+            return !record._departingSettled(forKey);
         },
 
         /** @returns {boolean} Whether a readable load has completed */
@@ -867,10 +883,14 @@ export function createPersistedRecord({
             const meta = { askedIn, key: askedKey, snapshot: undefined };
             if (!overwrite && !isAtomic()) {
                 queuedSaves.add(meta);
-                openSaves.add(meta);
+                meta.owner = record;
                 meta.done = new Promise((resolve) => {
                     meta.finish = resolve;
                 });
+                const slot = `${store}:${askedKey}`;
+                if (!openSavesByKey.has(slot)) openSavesByKey.set(slot, new Set());
+                openSavesByKey.get(slot).add(meta);
+                meta.slot = slot;
             }
             let handOff;
             const handedOff = new Promise((resolve) => {
@@ -947,7 +967,11 @@ export function createPersistedRecord({
                     return false;
                 } finally {
                     queuedSaves.delete(meta);
-                    openSaves.delete(meta);
+                    if (meta.slot) {
+                        const open = openSavesByKey.get(meta.slot);
+                        open?.delete(meta);
+                        if (open?.size === 0) openSavesByKey.delete(meta.slot);
+                    }
                     meta.finish?.();
                     handOff();
                     if (runningHandoffs.get(record) === handedOff) runningHandoffs.delete(record);
@@ -1076,6 +1100,12 @@ export function createPersistedRecord({
     return record;
 }
 
+/** Open plain saves by `store:key`, across every handle: a departing save is found by the load that follows it */
+const openSavesByKey = new Map();
+
+/** How many flush-and-wait rounds a load gives the departing saves of its key */
+const DEPARTING_WAIT_ROUNDS = 50;
+
 /**
  * A persisted record for a user-curated list: a watchlist, a favourites map,
  * a checkbox state.
@@ -1111,7 +1141,7 @@ export function createPersistedRecord({
 export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, threeWay = false, ...options }) {
     if (threeWay && !keepMerging) return createThreeWayRecord({ merge, threeWay, ...options });
     let trustMemory = false;
-    /** Bumped by every load and reset, so a late step of an older load knows it has been overtaken */
+    /** Bumped by every load and reset, so a load that was overtaken leaves the trust flag to the newer one */
     let epoch = 0;
     const record = createPersistedRecord({
         ...options,
@@ -1127,23 +1157,13 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
     record.load = async (options) => {
         const mine = ++epoch;
         trustMemory = false;
-        // A switch away and back (A, B, A) within the write delay leaves A's departing copy unlanded, and this
-        // load reads the disk without it. Trusting memory then would let the next save write memory whole over
-        // what the departing copy lands: the edits it carries are lost. So memory is not trusted until that copy
-        // has settled and been read back in; meanwhile saves fold, and a removal made in that window can return,
-        // which is the mild side
-        const before = record._departingSettled();
+        // A switch away and back (A, B, A) within the write delay leaves A's departing copy unlanded. Reading the
+        // disk before it lands, then trusting memory, wrote memory whole over what the copy lands, and the edits
+        // it carries were lost. So the load lands it first and reads after: the owner adopts the full record
+        await record._awaitDeparting();
         const readable = await load(options);
-        const waiting = readable ? before || record._departingSettled() : null;
-        if (waiting) {
-            waiting.then(async () => {
-                if (mine !== epoch) return;
-                const reread = await load();
-                if (mine === epoch) trustMemory = reread;
-            });
-            return readable;
-        }
-        if (mine === epoch) trustMemory = readable;
+        // Still unlanded (the wait was cut short): keep merging, which can only bring a removal back
+        if (mine === epoch) trustMemory = readable && !record._departingSettled();
         return readable;
     };
     record.reset = () => {

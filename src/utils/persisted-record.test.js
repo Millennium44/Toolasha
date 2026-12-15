@@ -1778,10 +1778,12 @@ describe('a scoped curated record switched A to B and back to A within the hold'
 describe('a curated record that trusts memory, switched A to B and back to A within the write delay', () => {
     const settings = () => storageMock.storeFor('settings');
     const tick = () => new Promise((r) => setTimeout(r, 0));
-    /** Hold the next storage.set until released, as a debounced write is held for its delay */
+    afterEach(() => storageMock.flushAll.mockImplementation(async () => {}));
+    /** Hold the next storage.set until released, as a debounced write is held for its delay; a flush releases it */
     const holdNextSet = (outcome) => {
         let release;
         const held = new Promise((r) => (release = r));
+        storageMock.flushAll.mockImplementation(async () => release());
         const realSet = storageMock.set.getMockImplementation();
         storageMock.set.mockImplementationOnce(async (...args) => {
             await held;
@@ -1793,7 +1795,7 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
     const run = async ({ firstSetFails = false, third = { z: true } } = {}) => {
         const record = createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
         await record.load();
-        const release = holdNextSet(firstSetFails ? false : undefined);
+        holdNextSet(firstSetFails ? false : undefined);
         record.set({ ...record.get(), x: true });
         const first = record.save();
         await tick();
@@ -1802,9 +1804,10 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
         // To B and back to A: the load reads the disk before either write has landed
         record.reset();
         await record.load();
+        // The load landed the departing copy first, so the owner adopts all of it before its next edit
+        expect(record.get()).toEqual({ ...record.get(), x: true, y: true });
         record.set({ ...record.get(), ...third });
         const last = record.save();
-        release();
         await Promise.all([first, second, last]);
         await tick();
         await record.flushed();
@@ -1847,13 +1850,52 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
         expect(settings().get('sort')).toEqual({ z: true });
     });
 
+    test('a fresh handle on the same key (an owner that rebuilds its record) reads after the old one landed', async () => {
+        settings().set('sort', { a: 1 });
+        const make = () => createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
+        const old = make();
+        await old.load();
+        holdNextSet();
+        old.set({ ...old.get(), x: true });
+        const pending = old.save();
+        const fresh = make();
+        await fresh.load();
+        expect(fresh.get()).toEqual({ a: 1, x: true });
+        await pending;
+    });
+
+    test('a wait nothing can finish is cut short: the load still returns, and keeps merging', async () => {
+        settings().set('sort', { a: 1 });
+        const record = createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
+        await record.load();
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        // A flush that cannot land it, as while a restore holds the queue
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return realSet(...args);
+        });
+        record.set({ ...record.get(), x: true });
+        const first = record.save();
+        record.reset();
+        expect(await record.load()).toBe(true);
+        record.set({ ...record.get(), z: true });
+        const last = record.save();
+        release();
+        await Promise.all([first, last]);
+        await tick();
+        // Memory was not trusted, so the departing edit was folded, not overwritten
+        expect(settings().get('sort')).toEqual({ a: 1, x: true, z: true });
+    });
+
     test('a scoped record: the same switch, with another character between', async () => {
         dataManagerMock.characterId = 'char1';
         settings().set('sorts_char1', { a: 1 });
         settings().set('sorts_char2', { q: 1 });
         const record = createCuratedRecord({ base: 'sorts', empty: () => ({}), label: 'T' });
         await record.load();
-        const release = holdNextSet();
+        holdNextSet();
         record.set({ ...record.get(), x: true });
         const first = record.save();
         await tick();
@@ -1867,7 +1909,6 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
         await record.load();
         record.set({ ...record.get(), z: true });
         const last = record.save();
-        release();
         await Promise.all([first, second, last]);
         await tick();
         expect(settings().get('sorts_char1')).toEqual({ a: 1, x: true, y: true, z: true });

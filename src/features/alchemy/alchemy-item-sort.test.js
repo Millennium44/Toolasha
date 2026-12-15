@@ -37,6 +37,7 @@ const storageMock = vi.hoisted(() => {
             return true;
         }),
         getAllKeys: vi.fn(async (store = 'settings') => Array.from(storeFor(store).keys())),
+        flushAll: vi.fn(async () => {}),
     };
 });
 
@@ -685,19 +686,23 @@ describe('alchemy item sort', () => {
             await held;
             return realSet(...args);
         });
+        // The debounce queue: a flush lands the held write
+        storageMock.flushAll.mockImplementation(async () => release());
         alchemyItemSort.order = { coinify: 'profit' };
         const first = alchemyItemSort.saveOrder();
         await new Promise((r) => setTimeout(r, 0));
         alchemyItemSort.order = { ...alchemyItemSort.order, decompose: 'xp' };
         const second = alchemyItemSort.saveOrder();
-        // The switch away and back: the load reads the disk before either write has landed
+        // The switch away and back: the load lands the departing copy, then reads it
         await alchemyItemSort.loadOrder();
+        expect(alchemyItemSort.order).toEqual({ coinify: 'profit', decompose: 'xp' });
+        await Promise.all([first, second]);
+        await alchemyItemSort.flushOrderWrites();
+        // A choice made after all of that is written beside the others
         alchemyItemSort.order = { ...alchemyItemSort.order, unrefine: 'profit' };
-        const third = alchemyItemSort.saveOrder();
-        release();
-        await Promise.all([first, second, third]);
-        await new Promise((r) => setTimeout(r, 0));
+        await alchemyItemSort.saveOrder();
         await alchemyItemSort.flushOrderWrites();
         expect(stored()).toEqual({ coinify: 'profit', decompose: 'xp', unrefine: 'profit' });
+        storageMock.flushAll.mockImplementation(async () => {});
     });
 });
