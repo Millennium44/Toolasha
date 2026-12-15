@@ -11,7 +11,7 @@
  * the panel is put back after React rebuilds that column.
  */
 
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
 
 const geometry = vi.hoisted(() => ({
     deferNextRestore: false,
