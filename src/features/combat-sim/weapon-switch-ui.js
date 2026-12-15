@@ -212,7 +212,7 @@ export function budgetLine(budget, gameData) {
 
 /**
  * A short signature of what a run was built from: the party's builds, zone, tier, hours, community buffs and the
- * pricing basis (mode and patient ticks).
+ * pricing basis (mode and patient ticks), and the character's items and abilities (what Holdings and costs read).
  * @param {Object|null} ctx
  * @returns {string}
  */
@@ -227,6 +227,9 @@ export function inputSignature(ctx) {
         ctx.priceBasis,
         ctx.sweepZones,
         ctx.sweepHours,
+        // What the pricing and Holdings read: gear held, ability levels and books
+        ctx.items,
+        ctx.abilities,
     ]);
     let hash = 0;
     for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;

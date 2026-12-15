@@ -58,6 +58,7 @@ import {
     budgetLine,
     buyCostText,
     costLineHtml,
+    inputSignature,
     kitSaleHtml,
     netText,
 } from './weapon-switch-ui.js';
@@ -839,5 +840,20 @@ describe('Zones: all zones, best for each kit', () => {
         expect(row.textContent).toContain('Best zone: Zone One T0 (stopped: best of 1 of 2 zones)');
         expect(text()).toContain('Not run (stopped)');
         expect(text().match(/Stopped/g)).toHaveLength(1);
+    });
+});
+
+describe('inputSignature', () => {
+    test('a change to the held items or abilities changes the signature', () => {
+        const base = {
+            playerDTOs: [{ name: 'A' }],
+            zoneHrid: '/z',
+            items: [{ itemHrid: '/items/a', count: 1 }],
+            abilities: [],
+        };
+        const same = inputSignature({ ...base, items: [{ itemHrid: '/items/a', count: 1 }] });
+        expect(inputSignature(base)).toBe(same);
+        expect(inputSignature({ ...base, items: [{ itemHrid: '/items/a', count: 2 }] })).not.toBe(same);
+        expect(inputSignature({ ...base, abilities: [{ abilityHrid: '/abilities/x', level: 3 }] })).not.toBe(same);
     });
 });
