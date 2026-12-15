@@ -27,7 +27,9 @@ import {
     visibleTabsContainer,
 } from '../../utils/marketplace-tabs.js';
 import { getGameObject } from '../../utils/item-navigation.js';
-import { openAlchemyOnItem, selectAlchemyTab } from '../../utils/alchemy-navigation.js';
+import { openAlchemyOnItem, selectAlchemyTab, fillAlchemyCount } from '../../utils/alchemy-navigation.js';
+import { openShoppingList } from '../../utils/shopping-list.js';
+import { showToast } from '../../utils/toast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import {
     CAPE_BASE_VALUE_MIRROR,
@@ -53,7 +55,7 @@ import {
     PRICING_SIDE_TOOLTIP_SETTING_KEYS,
     syncPricingSideSelect,
 } from '../../utils/pricing-side-select.js';
-import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
+import { IRONCOW_VALUATION_SETTING, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { appendMeasuredRate } from './alchemy-measured-rate.js';
 import { HIDDEN_KEY_PREFIX, EVENTS_FIELD, applyHiddenChange } from './alchemy-best-items-hidden.js';
 import { ALCHEMY_TYPES, rankAlchemyType, getAlchemyBaseXP, calcXpPerAction } from './alchemy-rankings.js';
@@ -1134,6 +1136,42 @@ class AlchemyBestItems {
     }
 
     /**
+     * Lookup "Set up": open Alchemy on a source item and tab, then fill the Repeat count. Navigates and fills
+     * only; Start is never pressed and the catalyst slot is left as it is.
+     * @param {{itemHrid: string, actionType: string, runs: number}} info
+     * @returns {Promise<boolean>} Whether the count was filled
+     */
+    async setUpSource({ itemHrid, actionType, runs }) {
+        const owner = currentOwner();
+        const game = getGameObject();
+        if (!game || !itemHrid) return false;
+        const failed = () => {
+            if (owner === currentOwner()) {
+                const name = dataManager.getItemDetails(itemHrid)?.name || 'the item';
+                showToast(`Couldn't select ${name} in Alchemy — pick it yourself`, { kind: 'warn' });
+            }
+            return false;
+        };
+        const stillWanted = () => owner === currentOwner() && this.isInitialized;
+        const schedule = (fn, ms) => this.timers.scheduleTimeout(fn, ms);
+        if (!openAlchemyOnItem(game, { itemHrid, actionType })) return failed();
+        // Out of the way so the Alchemy panel is in view
+        this.closeModal();
+        await selectAlchemyTab(actionType, schedule, stillWanted);
+        return (await fillAlchemyCount(itemHrid, runs, schedule, stillWanted)) || failed();
+    }
+
+    /**
+     * Lookup "Buy": the shopping list on the marketplace for a shortfall.
+     * @param {Array<{itemHrid: string, name: string, count: number}>} items
+     * @param {string} heading
+     */
+    buyForLookup(items, heading) {
+        openShoppingList(items, { heading });
+        this.closeModal();
+    }
+
+    /**
      * Pin a "Return to Best Items" tab into the marketplace's tab strip, once the strip exists.
      * Replaces an earlier one. Removed when the player leaves the marketplace, presses it, or on disable().
      * @param {{type: string, scrollTop: number}} ctx - Where to come back to
@@ -1320,6 +1358,9 @@ class AlchemyBestItems {
             if (!this.lookupPanel) {
                 this.lookupPanel = new AlchemyLookupPanel({
                     heldOf: (hrid) => this.heldCount(hrid),
+                    setUp: (info) => this.setUpSource(info),
+                    buy: (items, heading) => this.buyForLookup(items, heading),
+                    canBuy: () => !isIronCowCharacter(),
                     startProgress: (owner) => this.startCheckProgress(owner),
                     reportProgress: (owner, done, total) => this.reportCheckProgress(owner, done, total),
                     endProgress: (owner) => this.endCheckProgress(owner),

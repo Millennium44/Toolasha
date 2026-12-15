@@ -114,6 +114,10 @@ export class AlchemyLookupPanel {
     /**
      * @param {Object} hooks
      * @param {(hrid: string) => number} hooks.heldOf - Copies held, less claims
+     * @param {(info: {itemHrid: string, actionType: string, runs: number}) => void} [hooks.setUp] - Open Alchemy on a
+     *   source and fill its Repeat count (never presses Start)
+     * @param {(items: Array<Object>, heading: string) => void} [hooks.buy] - Put a shopping list on the market
+     * @param {() => boolean} [hooks.canBuy] - False for a character that cannot buy (Iron Cow)
      * @param {(owner: Object) => void} [hooks.startProgress] - The modal's "Checking market volume…" line
      * @param {(owner: Object, done: number, total: number) => void} [hooks.reportProgress]
      * @param {(owner: Object) => void} [hooks.endProgress]
@@ -131,6 +135,8 @@ export class AlchemyLookupPanel {
         /** The All rows choice every row starts from: 'best', 'sell', 'retransmute' or 'keep'. Never saved */
         this.allRows = 'best';
         this.expanded = new Set();
+        /** The worse-options fold under GET IT is open. Kept for the panel's session, not per item */
+        this.worseOpen = false;
         this.result = null;
         this.token = 0;
         this.timer = null;
@@ -289,8 +295,24 @@ export class AlchemyLookupPanel {
         const best = alchemyLookup.startModeOf(hrid);
         if (this.allRows === 'sell' || this.allRows === 'keep') return this.allRows;
         // Retransmute where a row offers it, else that row's own start
-        if (this.allRows === 'retransmute') return `${alchemyLookup.RETRANSMUTE_ELSE}${best}`;
+        if (this.allRows === 'retransmute') {
+            return best === 'retransmute' ? best : `${alchemyLookup.RETRANSMUTE_ELSE}${best}`;
+        }
         return best;
+    }
+
+    /**
+     * Where the returned copy of the searched item starts in USE IT: its own press, else the All rows choice,
+     * else null (Keep at its input price, as it always was). Retransmute falls back to Keep where it is not offered.
+     * @param {string} hrid
+     * @returns {string|null}
+     */
+    selfModeOf(hrid) {
+        const own = this.modes.get(hrid);
+        if (own) return own;
+        if (this.allRows === 'sell' || this.allRows === 'keep') return this.allRows;
+        if (this.allRows === 'retransmute') return `${alchemyLookup.RETRANSMUTE_ELSE}keep`;
+        return null;
     }
 
     /**
@@ -362,6 +384,7 @@ export class AlchemyLookupPanel {
                 want: this.want ?? 0,
                 goldPerHour: this.goldOverride,
                 modeOf: (hrid) => this.modeOf(hrid),
+                selfModeOf: (hrid) => this.selfModeOf(hrid),
                 heldOf: (hrid) => this.hooks.heldOf?.(hrid) ?? 0,
                 isCurrent: () => token === this.token && Boolean(this.root),
             });
@@ -531,6 +554,116 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * The Set up and Buy buttons of one GET IT row. Neither presses anything in the game that spends: Set up
+     * navigates and fills the Repeat count, Buy opens the market buy for the shortfall.
+     * @param {Object} row - A GET IT row
+     * @param {string} target - The item looked up
+     * @returns {HTMLElement}
+     */
+    rowButtons(row, target) {
+        const group = el('span', 'display: inline-flex; gap: 4px;');
+        const make = (label, title, attr, onPress) => {
+            const button = el('button', '', label);
+            button.type = 'button';
+            button.title = title;
+            button.setAttribute(attr, 'true');
+            styleGameButton(button, 'quiet', true);
+            button.style.padding = '1px 6px';
+            button.addEventListener('click', (event) => {
+                event.stopPropagation();
+                onPress();
+            });
+            group.appendChild(button);
+            return button;
+        };
+        const runs = Math.ceil(row.runs - 1e-9);
+        const source = itemName(row.sourceHrid);
+        // Whole runs are what Set up fills in, so whole runs are what the stock has to cover
+        // the gross recipe requirement: Repeat cannot start without every copy in hand, returns come later
+        const wholeNeed = Math.ceil(runs * (row.inputBulk ?? row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
+        const shortfall = Math.max(0, wholeNeed - Math.floor(row.held ?? 0));
+        const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false;
+        const buy = () =>
+            this.hooks.buy(
+                [{ itemHrid: row.sourceHrid, name: source, count: shortfall }],
+                `Alchemy: ${itemName(target)}`
+            );
+        const ownsNone = !(row.held > 0);
+        if (this.hooks.setUp && ownsNone) {
+            // Alchemy can only open on a stack in the bag: with none held there is nothing to select
+            if (canBuy && shortfall > 0) {
+                make(
+                    `Buy ${qtyText(shortfall)}, then set up`,
+                    `You hold none of ${source}. Opens the market buy for ${qtyText(shortfall)}. Nothing is set up ` +
+                        'afterwards: once the stock arrives, press Set up.',
+                    'data-mwi-lookup-buy',
+                    buy
+                );
+            } else {
+                const button = make(
+                    'Set up',
+                    `You hold none of ${source}; get some first`,
+                    'data-mwi-lookup-setup',
+                    () => {}
+                );
+                button.disabled = true;
+            }
+            return group;
+        }
+        if (this.hooks.setUp) {
+            const catalyst = row.result?.winningCatalystHrid;
+            make(
+                'Set up',
+                `Opens Alchemy on ${source} (${ACTION_LABELS[row.actionType] || row.actionType} ` +
+                    `tab) and fills Repeat with ${qtyText(runs)}. It does not press Start. ` +
+                    (catalyst
+                        ? `This row assumes ${itemName(catalyst)}: put it in the catalyst slot yourself.`
+                        : 'This row assumes no catalyst.'),
+                'data-mwi-lookup-setup',
+                () => this.hooks.setUp({ itemHrid: row.sourceHrid, actionType: row.actionType, runs })
+            );
+        }
+        if (canBuy && shortfall > 0) {
+            make(
+                `Buy ${qtyText(shortfall)}`,
+                `You hold ${qtyText(row.held)} of the ${qtyText(wholeNeed)} ${source} ` +
+                    'these runs use. Opens the market buy for the rest.',
+                'data-mwi-lookup-buy',
+                buy
+            );
+        }
+        return group;
+    }
+
+    /**
+     * The one-line answer above GET IT, from the figure the ranking uses (`netSaved`).
+     * @param {Object} getIt
+     * @returns {string|null} Null when no real buy price or no costed source gives anything to say
+     */
+    verdictText(getIt) {
+        // A character that cannot buy (Iron Cow) compares against the market value, same figures
+        const valued = this.hooks.canBuy?.() === false;
+        if (getIt.targetAsk === null || !getIt.rows?.length || getIt.buyCost === null) return null;
+        const best = getIt.rows[0];
+        const price = money(getIt.buyCost);
+        if (best.netSaved === null || !(best.netSaved > 0)) {
+            // An unpriced side output only ever adds to a saving, so "nothing beats buying" is not known yet
+            if (getIt.rows.some((row) => row.partlyUnpriced)) {
+                return `${valued ? 'Market value' : 'Buying'} looks best on priced outputs; some side outputs are unpriced`;
+            }
+            return valued ? `Best: no route beats its market value of ${price}` : `Best: buy it at ${price}`;
+        }
+        const gain = `${best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)}`;
+        return (
+            `Best: ${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → ` +
+            (valued
+                ? `worth ${gain} more than its market value of ${price} `
+                : `saves ${gain} vs buying at ${price} `) +
+            `(${qtyText(Math.ceil(best.runs))} runs · ${timeReadable(best.seconds)})`
+        );
+    }
+
+    /**
      * The GET IT part: every source of the item for the amount wanted.
      * @param {Object} result
      */
@@ -563,11 +696,14 @@ export class AlchemyLookupPanel {
         head.textContent =
             getIt.targetAsk === null
                 ? `GET IT — ${qtyText(getIt.want)} ${itemName(target)}: no real buy price, so no saving can be shown`
-                : `GET IT — buying ${qtyText(getIt.want)} at your Buy price: ${money(getIt.targetAsk)} ea = ` +
-                  `${money(getIt.buyCost)}`;
-        host.appendChild(head);
-        const notes = el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`);
-        notes.textContent =
+                : this.hooks.canBuy?.() === false
+                  ? `GET IT — ${qtyText(getIt.want)} valued at the market price: ${money(getIt.targetAsk)} ea = ` +
+                    `${money(getIt.buyCost)}`
+                  : `GET IT — buying ${qtyText(getIt.want)} at your Buy price: ${money(getIt.targetAsk)} ea = ` +
+                    `${money(getIt.buyCost)}`;
+        const info = el('span', `cursor: help; margin-left: 6px; color: ${GAME_COLORS.textDim};`, 'ⓘ');
+        info.setAttribute('data-mwi-lookup-getit-info', 'true');
+        info.title =
             `You hold ${qtyText(held)}. Buying cost is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
@@ -577,7 +713,37 @@ export class AlchemyLookupPanel {
                 : result.goldPerHour > 0
                   ? ''
                   : ' Retransmute needs a gold rate.');
-        host.appendChild(notes);
+        head.appendChild(info);
+        const verdict = this.verdictText(getIt);
+        if (verdict) {
+            const line = el('div', `font-weight: 600; margin-bottom: 4px; color: ${GAME_COLORS.good};`, verdict);
+            line.setAttribute('data-mwi-lookup-verdict', 'true');
+            const shortfall = Math.ceil(getIt.want - held - 1e-9);
+            if (
+                (verdict.startsWith('Best: buy it') ||
+                    verdict.startsWith('Buying looks best') ||
+                    verdict.startsWith('Market value looks best')) &&
+                this.hooks.buy &&
+                this.hooks.canBuy?.() !== false &&
+                shortfall > 0
+            ) {
+                const buy = el('button', 'margin-left: 8px;', `Buy ${qtyText(shortfall)}`);
+                buy.type = 'button';
+                buy.title = `You hold ${qtyText(held)}. Opens the market buy for the rest.`;
+                buy.setAttribute('data-mwi-lookup-buy-target', 'true');
+                styleGameButton(buy, 'quiet', true);
+                buy.style.padding = '1px 6px';
+                buy.addEventListener('click', () =>
+                    this.hooks.buy(
+                        [{ itemHrid: target, name: itemName(target), count: shortfall }],
+                        `Alchemy: ${itemName(target)}`
+                    )
+                );
+                line.appendChild(buy);
+            }
+            host.appendChild(line);
+        }
+        host.appendChild(head);
 
         if (getIt.rows.length === 0) {
             const empty = el('div', `color: ${GAME_COLORS.textDim};`);
@@ -612,42 +778,77 @@ export class AlchemyLookupPanel {
 
         const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
         const thead = el('tr', `color: ${GAME_COLORS.textDim};`);
-        for (const label of ['#', 'Source', 'Action', 'Cost/ea', 'Saved/ea', 'Runs', 'Time', 'Extras', 'Net saved']) {
+        for (const label of [
+            '#',
+            'Source',
+            'Action',
+            'Cost/ea',
+            this.hooks.canBuy?.() === false ? 'Saves vs market value' : 'Saves vs buying',
+            'Runs · time',
+            'Side outputs',
+            '',
+        ]) {
             const th = el('th', label === 'Source' || label === 'Action' ? CELL_LEFT : CELL, label);
             if (label === 'Cost/ea') th.title = 'Per unit, the source at its buy price, time at the gold rate';
-            if (label === 'Net saved') {
+            if (label.startsWith('Saves vs')) {
                 th.title =
-                    'For the amount wanted, against buying it; copies of the source you hold are charged at ' +
-                    'their sell price after tax';
+                    `For the amount wanted, against ${this.hooks.canBuy?.() === false ? 'its market value' : 'buying it'}; copies of the source you hold are charged at ` +
+                    'their sell price after tax. The list is ranked by this figure.';
+            }
+            if (label === 'Side outputs') {
+                th.title =
+                    'What the other drops of the runs are worth, already counted in the cost. Hover a figure ' +
+                    'for the part that would take over a day of market volume to sell.';
             }
             thead.appendChild(th);
         }
         table.appendChild(thead);
-        getIt.rows.forEach((row, index) => {
+        // A saving that is only a lower bound (an unpriced side output) is never called worse
+        const worse = (row) => row.netSaved !== null && row.netSaved < 0 && !row.partlyUnpriced;
+        const draw = (row, index, dim) => {
             const key = `${row.actionType}|${row.sourceHrid}`;
             const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');
+            if (dim) tr.style.opacity = '0.55';
             tr.setAttribute('data-mwi-lookup-source', key);
             tr.title = 'Show every output, the spend, and the Keep / Sell / Retransmute / Ignore choices';
             const bound = row.partlyUnpriced ? '≤' : '';
             const resale = row.lines.map((line) => this.resaleNote(line)).filter((note) => note?.flagged);
+            const sourceCell = el('td', CELL_LEFT, itemName(row.sourceHrid));
+            if (row.held > 0) {
+                const badge = el(
+                    'span',
+                    `margin-left: 6px; padding: 0 5px; border-radius: 8px; font-size: 0.68rem; ` +
+                        `color: ${GAME_COLORS.textDim}; border: 1px solid ${GAME_COLORS.textDim};`,
+                    `own ${qtyText(row.held)}`
+                );
+                badge.setAttribute('data-mwi-lookup-own', 'true');
+                sourceCell.appendChild(badge);
+            }
             const cells = [
                 [`${this.expanded.has(key) ? '▾' : '▸'} ${index + 1}`, CELL_LEFT],
-                [`${itemName(row.sourceHrid)}${row.held > 0 ? ` (hold ${qtyText(row.held)})` : ''}`, CELL_LEFT],
+                null,
                 [ACTION_LABELS[row.actionType] || row.actionType, CELL_LEFT],
                 [`${bound}${money(row.effectiveCost)}`, CELL],
-                [
-                    row.savingPerUnit === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.savingPerUnit)}`,
-                    CELL,
-                ],
-                [qtyText(Math.ceil(row.runs)), CELL],
-                [timeReadable(row.seconds), CELL],
-                [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
                 [row.netSaved === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.netSaved)}`, CELL],
+                [`${qtyText(Math.ceil(row.runs))} runs · ${timeReadable(row.seconds)}`, CELL],
+                [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
+                [''],
             ];
-            for (const [text, css] of cells) tr.appendChild(el('td', css, text));
-            const net = tr.lastChild;
+            for (const cell of cells) {
+                tr.appendChild(cell ? el('td', cell[1] ?? CELL, cell[0]) : sourceCell);
+            }
+            tr.lastChild.appendChild(this.rowButtons(row, target));
+            const net = tr.children[4];
             if (row.netSaved !== null) net.style.color = row.netSaved > 0 ? GAME_COLORS.good : GAME_COLORS.bad;
-            if (resale.length) tr.children[7].title = 'Some extras would take over a day of market volume to sell';
+            net.title =
+                row.savingPerUnit === null
+                    ? 'No real buy price to compare with'
+                    : `Per unit: ${signed(row.savingPerUnit)}. ` +
+                      (row.heldDiscount > 0
+                          ? `Copies you hold are charged at their sell price: ${signed(row.heldDiscount)} more. `
+                          : '') +
+                      `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.`;
+            if (resale.length) tr.children[6].title = 'Some extras would take over a day of market volume to sell';
             tr.addEventListener('click', () => {
                 if (this.expanded.has(key)) this.expanded.delete(key);
                 else this.expanded.add(key);
@@ -657,12 +858,41 @@ export class AlchemyLookupPanel {
             if (this.expanded.has(key)) {
                 const detail = el('tr');
                 const td = el('td', 'padding: 4px 6px 8px 24px;');
-                td.colSpan = 9;
+                td.colSpan = 8;
                 td.appendChild(this.outputsTable(row, { forWant: true }));
                 detail.appendChild(td);
                 table.appendChild(detail);
             }
+        };
+        const losers = [];
+        getIt.rows.forEach((row, index) => {
+            if (worse(row)) losers.push([row, index]);
+            else draw(row, index, false);
         });
+        if (losers.length > 0) {
+            const toggle = el(
+                'tr',
+                `cursor: pointer; color: ${GAME_COLORS.textDim}; border-top: 1px solid rgba(255,255,255,0.06);`
+            );
+            toggle.setAttribute('data-mwi-lookup-worse-toggle', 'true');
+            const td = el(
+                'td',
+                CELL_LEFT,
+                `${this.worseOpen ? '▾' : '▸'} ${losers.length} worse option${losers.length === 1 ? '' : 's'}`
+            );
+            td.colSpan = 8;
+            toggle.appendChild(td);
+            toggle.title =
+                this.hooks.canBuy?.() === false
+                    ? 'Sources that are worth less than its market value'
+                    : 'Sources that cost more than buying it';
+            toggle.addEventListener('click', () => {
+                this.worseOpen = !this.worseOpen;
+                this.render();
+            });
+            table.appendChild(toggle);
+            if (this.worseOpen) for (const [row, index] of losers) draw(row, index, true);
+        }
         host.appendChild(table);
     }
 
@@ -671,9 +901,11 @@ export class AlchemyLookupPanel {
      * @param {Object} row - A GET IT row or a USE IT figure
      * @param {Object} options
      * @param {boolean} options.forWant - Quantities for the amount wanted (else per action)
+     * @param {{goldPerHour: number, below: boolean}|null} [options.summary] - USE IT: end with the one-line result
+     * @param {boolean} [options.selfChoices] - The returned copy of the item itself has the four choices (USE IT)
      * @returns {HTMLElement}
      */
-    outputsTable(row, { forWant }) {
+    outputsTable(row, { forWant, selfChoices = false, summary = null }) {
         const wrap = el('div');
         wrap.setAttribute('data-mwi-lookup-outputs', 'true');
         const setup = [];
@@ -699,6 +931,10 @@ export class AlchemyLookupPanel {
             const worth = el('td', CELL);
             if (line.role === 'target') {
                 how.textContent = 'target';
+            } else if (line.role === 'self' && selfChoices) {
+                // The searched item, returned by its own action: Keep (its input price) until pressed
+                how.appendChild(this.modeButtons(line.itemHrid, line));
+                worth.textContent = this.outputWorthText(line, 'returned, at its input price');
             } else if (line.role === 'self') {
                 how.textContent = 'returned, at its input price';
                 worth.textContent = signed(line.value);
@@ -707,17 +943,7 @@ export class AlchemyLookupPanel {
                 worth.textContent = signed(line.value);
             } else {
                 how.appendChild(this.modeButtons(line.itemHrid, line));
-                if (line.ignored) worth.textContent = 'ignored (0)';
-                else if (line.value === null) worth.textContent = 'no price';
-                else if (line.retransmuted) {
-                    // A partial retransmute figure leaves some book of the chain out: a lower bound
-                    worth.textContent =
-                        `↻ ${line.partial ? '≥' : ''}${money(line.unit)} retransmute → ` +
-                        `${line.partial ? '≥' : ''}${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
-                } else {
-                    const side = line.kept ? 'buy' : 'sell, after tax';
-                    worth.textContent = `${money(line.unit)} ${side} → ${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
-                }
+                worth.textContent = this.outputWorthText(line);
                 const note = forWant ? this.resaleNote(line) : null;
                 if (note) {
                     const flag = el(
@@ -749,7 +975,42 @@ export class AlchemyLookupPanel {
             table.appendChild(tr);
         }
         wrap.appendChild(table);
+        if (summary) {
+            const bound = row.partlyUnpriced ? '≥' : '';
+            const rate =
+                summary.goldPerHour > 0
+                    ? ` (${summary.below ? 'below' : 'above'} your ${money(summary.goldPerHour)}/hr gold rate)`
+                    : '';
+            const line = el(
+                'div',
+                `margin-top: 4px; font-weight: 600; color: ${summary.below ? GAME_COLORS.bad : GAME_COLORS.good};`,
+                `With your choices: ${bound}${signed(row.netPerAction)} /action · ` +
+                    `${bound}${signed(row.netPerHour)} /hr${rate}`
+            );
+            line.setAttribute('data-mwi-lookup-choices-line', 'true');
+            wrap.appendChild(line);
+        }
         return wrap;
+    }
+
+    /**
+     * What one output line is worth, in words, under the choice it was valued by.
+     * @param {Object} line - The merged output line
+     * @param {string} [keptLabel] - What a kept line says instead of "buy"
+     * @returns {string}
+     */
+    outputWorthText(line, keptLabel = 'buy') {
+        if (line.ignored) return 'ignored (0)';
+        if (line.value === null) return 'no price';
+        if (line.retransmuted) {
+            // A partial retransmute figure leaves some book of the chain out: a lower bound
+            return (
+                `↻ ${line.partial ? '≥' : ''}${money(line.unit)} retransmute → ` +
+                `${line.partial ? '≥' : ''}${signed(line.value)}${line.partial ? ' (part priced)' : ''}`
+            );
+        }
+        const side = line.kept ? keptLabel : 'sell, after tax';
+        return `${money(line.unit)} ${side} → ${signed(line.value)}${line.partial ? ' (part priced)' : ''}`;
     }
 
     /**
@@ -888,7 +1149,13 @@ export class AlchemyLookupPanel {
                 const detail = el('tr');
                 const td = el('td', 'padding: 4px 6px 8px 24px;');
                 td.colSpan = 5;
-                td.appendChild(this.outputsTable(action.choices, { forWant: false }));
+                td.appendChild(
+                    this.outputsTable(action.choices, {
+                        forWant: false,
+                        selfChoices: true,
+                        summary: { goldPerHour: result.goldPerHour, below: action.belowGoldRate },
+                    })
+                );
                 detail.appendChild(td);
                 table.appendChild(detail);
             }

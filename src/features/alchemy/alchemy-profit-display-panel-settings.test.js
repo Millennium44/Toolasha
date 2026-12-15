@@ -58,6 +58,7 @@ vi.mock('../../utils/retransmute-value.js', () => ({
         return { status: 'noFigure' };
     },
     hasRetransmutableOutput: () => false,
+    canRetransmuteItem: () => false,
     describeRetransmutePolicy: () => '',
 }));
 vi.mock('../../utils/experience-parser.js', () => ({

@@ -56,6 +56,7 @@ vi.mock('../../utils/retransmute-value.js', () => ({
     },
     retransmuteBookValue: () => null,
     hasRetransmutableOutput: () => retransmute.outputs,
+    canRetransmuteItem: () => false,
     describeRetransmutePolicy: () => 'Retransmuted: revive\nSold: insanity',
 }));
 
