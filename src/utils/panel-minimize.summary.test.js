@@ -117,3 +117,40 @@ describe('attachMinimize summary', () => {
         expect(() => ctl.refreshSummary()).not.toThrow();
     });
 });
+
+describe('attachMinimize summary on a phone-width viewport', () => {
+    const realWidth = window.innerWidth;
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+        vi.useRealTimers();
+        window.innerWidth = realWidth;
+        document.body.replaceChildren();
+    });
+
+    // happy-dom does no layout, so this asserts the rules a browser lays out, not the measured widths
+    test('wraps the status onto its own full-width row, clamped to two lines', () => {
+        window.innerWidth = 412;
+        const { ctl, line, header, close } = build(() => 'Latest trade: something long');
+        ctl.setCollapsed(true);
+        expect(header.style.flexWrap).toBe('wrap');
+        expect(line().parentNode).toBe(header);
+        expect(header.lastElementChild).toBe(line());
+        expect(line().style.flex).toContain('100%');
+        expect(line().style.whiteSpace).toBe('normal');
+        // happy-dom rejects the -webkit-box display a browser accepts, so the clamp itself is not asserted
+        expect(close.nextElementSibling).toBe(line());
+        ctl.setCollapsed(false);
+        expect(header.style.flexWrap).toBe('');
+        expect(line().style.display).toBe('none');
+    });
+
+    test('desktop width keeps the single line between the title and the buttons', () => {
+        window.innerWidth = 1280;
+        const { ctl, line, header } = build(() => 'Running');
+        ctl.setCollapsed(true);
+        expect(header.style.flexWrap).toBe('');
+        expect(line().style.whiteSpace).toBe('nowrap');
+        expect(line().nextElementSibling).not.toBeNull();
+        expect(line().style.display).toBe('');
+    });
+});

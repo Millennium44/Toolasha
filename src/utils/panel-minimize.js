@@ -20,6 +20,8 @@ import { saveCollapsed, wasCollapsed, savedSize, clampPanelToViewport } from './
 const MINIMIZE_GLYPH = '–'; // en dash
 /** Shown when the panel is minimized (click to bring the body back). */
 const RESTORE_GLYPH = '□'; // white square
+// Phone widths: at or below this viewport width the status wraps onto its own row
+const NARROW_VIEWPORT_PX = 600;
 /** How often a collapsed panel's summary is re-read while its tab is visible. */
 const SUMMARY_INTERVAL_MS = 2000;
 
@@ -177,6 +179,10 @@ export function attachMinimize({
         }
     }
 
+    function isNarrowViewport() {
+        return typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= NARROW_VIEWPORT_PX;
+    }
+
     function refreshSummary() {
         if (!summaryEl) return;
         let text = null;
@@ -190,7 +196,34 @@ export function attachMinimize({
         const line = typeof text === 'string' ? text.trim() : '';
         summaryEl.textContent = line;
         summaryEl.title = line;
-        summaryEl.style.display = collapsed && line ? '' : 'none';
+        const shown = collapsed && Boolean(line);
+        const wrap = shown && isNarrowViewport();
+        placeSummary(wrap);
+        // -webkit-box is what lets the wrapped line clamp to two lines with an ellipsis
+        summaryEl.style.display = !shown ? 'none' : wrap ? '-webkit-box' : '';
+    }
+
+    // On a phone the title and buttons leave the status a sliver, so it drops onto its own full-width row
+    // under them (two lines, then an ellipsis). Desktop keeps the single line between title and buttons.
+    let summaryWrapped = false;
+    let headerWrapBefore = '';
+    function placeSummary(wrap) {
+        if (!summaryEl || wrap === summaryWrapped) return;
+        summaryWrapped = wrap;
+        if (wrap) {
+            headerWrapBefore = header.style.flexWrap;
+            header.style.flexWrap = 'wrap';
+            header.appendChild(summaryEl);
+            Object.assign(summaryEl.style, { flex: '1 0 100%', margin: '2px 0 0', whiteSpace: 'normal' });
+            summaryEl.style.setProperty('-webkit-line-clamp', '2');
+            summaryEl.style.setProperty('-webkit-box-orient', 'vertical');
+        } else {
+            header.style.flexWrap = headerWrapBefore;
+            button.parentNode?.insertBefore(summaryEl, button);
+            Object.assign(summaryEl.style, { flex: '1 1 0', margin: '0 8px', whiteSpace: 'nowrap' });
+            summaryEl.style.removeProperty('-webkit-line-clamp');
+            summaryEl.style.removeProperty('-webkit-box-orient');
+        }
     }
 
     function syncSummary() {
