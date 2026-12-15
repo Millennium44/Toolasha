@@ -676,4 +676,28 @@ describe('alchemy item sort', () => {
         expect(tileHrids(grid)).toEqual(original);
         expect(menu.querySelectorAll(RATE_SELECTOR).length).toBe(0);
     });
+    test('a switch away and back within the write delay does not lose the choices made just before it', async () => {
+        const stored = () => storageMock.storeFor('settings').get('alchemyItemSortOrder');
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return realSet(...args);
+        });
+        alchemyItemSort.order = { coinify: 'profit' };
+        const first = alchemyItemSort.saveOrder();
+        await new Promise((r) => setTimeout(r, 0));
+        alchemyItemSort.order = { ...alchemyItemSort.order, decompose: 'xp' };
+        const second = alchemyItemSort.saveOrder();
+        // The switch away and back: the load reads the disk before either write has landed
+        await alchemyItemSort.loadOrder();
+        alchemyItemSort.order = { ...alchemyItemSort.order, unrefine: 'profit' };
+        const third = alchemyItemSort.saveOrder();
+        release();
+        await Promise.all([first, second, third]);
+        await new Promise((r) => setTimeout(r, 0));
+        await alchemyItemSort.flushOrderWrites();
+        expect(stored()).toEqual({ coinify: 'profit', decompose: 'xp', unrefine: 'profit' });
+    });
 });

@@ -430,6 +430,11 @@ export function createPersistedRecord({
      */
     const queuedSaves = new Set();
     /**
+     * Plain saves from asked-for to settled (their write landed or failed), each with a `done` promise. A save
+     * of a past generation is a departing one: see `_departingSettled`.
+     */
+    const openSaves = new Set();
+    /**
      * Bumped by `reset()`. A load or save that started before a reset finds
      * the number changed when its probe returns and stands down: otherwise a
      * save in flight across a character switch would fold the departing
@@ -676,6 +681,24 @@ export function createPersistedRecord({
             pulledRecords.delete(record);
         },
 
+        /**
+         * The saves a character switch overtook, for a key: asked for under it before the last `reset()`, and not
+         * yet landed or failed. A load of that key reads disk without them.
+         * @param {string} [forKey] - The storage key, default the current one
+         * @returns {Promise<void>|null} Settles when every such save has; null when there is none
+         * @private
+         */
+        _departingSettled(forKey = key()) {
+            const open = [];
+            for (const meta of openSaves) if (meta.askedIn !== generation && meta.key === forKey) open.push(meta.done);
+            return open.length ? Promise.all(open).then(() => {}) : null;
+        },
+
+        /** @returns {string} The storage key the record is on now */
+        _key() {
+            return key();
+        },
+
         /** @returns {boolean} Whether a readable load has completed */
         isLoaded() {
             return loaded;
@@ -842,7 +865,13 @@ export function createPersistedRecord({
             // even while the record generation has not observed that switch.
             const overwriteKey = overwrite ? key() : null;
             const meta = { askedIn, key: askedKey, snapshot: undefined };
-            if (!overwrite && !isAtomic()) queuedSaves.add(meta);
+            if (!overwrite && !isAtomic()) {
+                queuedSaves.add(meta);
+                openSaves.add(meta);
+                meta.done = new Promise((resolve) => {
+                    meta.finish = resolve;
+                });
+            }
             let handOff;
             const handedOff = new Promise((resolve) => {
                 handOff = resolve;
@@ -918,6 +947,8 @@ export function createPersistedRecord({
                     return false;
                 } finally {
                     queuedSaves.delete(meta);
+                    openSaves.delete(meta);
+                    meta.finish?.();
                     handOff();
                     if (runningHandoffs.get(record) === handedOff) runningHandoffs.delete(record);
                     saving = false;
@@ -1080,6 +1111,8 @@ export function createPersistedRecord({
 export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, threeWay = false, ...options }) {
     if (threeWay && !keepMerging) return createThreeWayRecord({ merge, threeWay, ...options });
     let trustMemory = false;
+    /** Bumped by every load and reset, so a late step of an older load knows it has been overtaken */
+    let epoch = 0;
     const record = createPersistedRecord({
         ...options,
         merge: (stored, memory) => (trustMemory && !keepMerging ? memory : merge(stored, memory)),
@@ -1092,12 +1125,29 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
     });
     const { load, reset } = record;
     record.load = async (options) => {
+        const mine = ++epoch;
         trustMemory = false;
+        // A switch away and back (A, B, A) within the write delay leaves A's departing copy unlanded, and this
+        // load reads the disk without it. Trusting memory then would let the next save write memory whole over
+        // what the departing copy lands: the edits it carries are lost. So memory is not trusted until that copy
+        // has settled and been read back in; meanwhile saves fold, and a removal made in that window can return,
+        // which is the mild side
+        const before = record._departingSettled();
         const readable = await load(options);
-        trustMemory = readable;
+        const waiting = readable ? before || record._departingSettled() : null;
+        if (waiting) {
+            waiting.then(async () => {
+                if (mine !== epoch) return;
+                const reread = await load();
+                if (mine === epoch) trustMemory = reread;
+            });
+            return readable;
+        }
+        if (mine === epoch) trustMemory = readable;
         return readable;
     };
     record.reset = () => {
+        epoch += 1;
         trustMemory = false;
         reset();
     };

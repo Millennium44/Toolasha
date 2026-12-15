@@ -1774,3 +1774,103 @@ describe('a scoped curated record switched A to B and back to A within the hold'
         expect(settings.get('sorts_char2')).toEqual({ z: 1 });
     });
 });
+
+describe('a curated record that trusts memory, switched A to B and back to A within the write delay', () => {
+    const settings = () => storageMock.storeFor('settings');
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    /** Hold the next storage.set until released, as a debounced write is held for its delay */
+    const holdNextSet = (outcome) => {
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return outcome === false ? false : realSet(...args);
+        });
+        return () => release();
+    };
+    /** Two edits, the switch away and back, a third edit, then the writes land */
+    const run = async ({ firstSetFails = false, third = { z: true } } = {}) => {
+        const record = createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
+        await record.load();
+        const release = holdNextSet(firstSetFails ? false : undefined);
+        record.set({ ...record.get(), x: true });
+        const first = record.save();
+        await tick();
+        record.set({ ...record.get(), y: true });
+        const second = record.save();
+        // To B and back to A: the load reads the disk before either write has landed
+        record.reset();
+        await record.load();
+        record.set({ ...record.get(), ...third });
+        const last = record.save();
+        release();
+        await Promise.all([first, second, last]);
+        await tick();
+        await record.flushed();
+        return record;
+    };
+
+    test('the edits the departing copy lands are not dropped by the next save', async () => {
+        settings().set('sort', { a: 1 });
+        await run();
+        expect(settings().get('sort')).toEqual({ a: 1, x: true, y: true, z: true });
+    });
+
+    test('an item toggled twice keeps its last state', async () => {
+        settings().set('sort', { a: 1 });
+        await run({ third: { x: false } });
+        expect(settings().get('sort')).toEqual({ a: 1, x: false, y: true });
+    });
+
+    test('an empty stored record', async () => {
+        await run();
+        expect(settings().get('sort')).toEqual({ x: true, y: true, z: true });
+    });
+
+    test('memory is trusted again once the departing copy has settled: a removal then sticks', async () => {
+        settings().set('sort', { a: 1 });
+        const record = await run();
+        expect(record.get()).toEqual({ a: 1, x: true, y: true, z: true });
+        record.set({ z: true });
+        await record.save();
+        expect(settings().get('sort')).toEqual({ z: true });
+    });
+
+    test('a departing write that fails: the next save still lands, and memory is trusted again', async () => {
+        settings().set('sort', { a: 1 });
+        const record = await run({ firstSetFails: true });
+        // The first write failed; the departing copy of both edits still landed behind it
+        expect(settings().get('sort')).toEqual({ a: 1, x: true, y: true, z: true });
+        record.set({ z: true });
+        await record.save();
+        expect(settings().get('sort')).toEqual({ z: true });
+    });
+
+    test('a scoped record: the same switch, with another character between', async () => {
+        dataManagerMock.characterId = 'char1';
+        settings().set('sorts_char1', { a: 1 });
+        settings().set('sorts_char2', { q: 1 });
+        const record = createCuratedRecord({ base: 'sorts', empty: () => ({}), label: 'T' });
+        await record.load();
+        const release = holdNextSet();
+        record.set({ ...record.get(), x: true });
+        const first = record.save();
+        await tick();
+        record.set({ ...record.get(), y: true });
+        const second = record.save();
+        dataManagerMock.characterId = 'char2';
+        record.reset();
+        await record.load();
+        dataManagerMock.characterId = 'char1';
+        record.reset();
+        await record.load();
+        record.set({ ...record.get(), z: true });
+        const last = record.save();
+        release();
+        await Promise.all([first, second, last]);
+        await tick();
+        expect(settings().get('sorts_char1')).toEqual({ a: 1, x: true, y: true, z: true });
+        expect(settings().get('sorts_char2')).toEqual({ q: 1 });
+    });
+});
