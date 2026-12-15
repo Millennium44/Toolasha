@@ -1232,6 +1232,20 @@ describe('folded header status line', () => {
         ui.isRunning = false;
     });
 
+    test('a run finishing on its own leaves a folded panel folded, a switch for the player unfolds it', () => {
+        ui.minimizeCtl.setCollapsed(true);
+        ui._switchTab('results', { keepFolded: true });
+        expect(ui.panel.dataset.minimized).toBe('true');
+        expect(ui.panel.querySelector('#mwi-csim-results-content').style.display).toBe('none');
+        // Unfolding shows the tab the finished run moved to
+        ui.minimizeCtl.setCollapsed(false);
+        expect(ui._activeMainTab).toBe('results');
+        expect(ui.panel.querySelector('#mwi-csim-results-content').style.display).not.toBe('none');
+        ui.minimizeCtl.setCollapsed(true);
+        ui._switchTab('configure');
+        expect(ui.panel.dataset.minimized).toBe('false');
+    });
+
     test('the last result reads the newest history entry: DPS, profit a day, deaths an hour', () => {
         ui._simHistory = [
             {
