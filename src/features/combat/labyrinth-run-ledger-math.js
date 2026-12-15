@@ -34,7 +34,7 @@ export function isMeasuredRun(run) {
  * finished run a second time under the other spelling, on the restocked pile:
  * a twin "ending" with the whole carry left over. Those stored twins are not
  * rewritten; they are read past here. The earliest ending of a run stands — the
- * later one is the re-send. Keys that are not timestamps are left alone.
+ * later one is the re-send, except that an ending closed by inference never outranks a measured one. Keys that are not timestamps are left alone.
  *
  * @param {Array<Object>} runs - Ledger records, newest first
  * @returns {Array<Object>}
@@ -50,7 +50,14 @@ export function distinctRuns(runs) {
         const stamp = stampOf(run);
         if (!stamp) continue;
         const kept = firstEnding.get(stamp);
-        if (!kept || (Number(run?.endedAt) || 0) < (Number(kept?.endedAt) || 0)) firstEnding.set(stamp, run);
+        // A measured ending beats a phantom the old truncation filed (endedByInference, nothing spent) whatever
+        // the order; between two of a kind the earliest stands
+        const better =
+            !kept ||
+            (!!kept.endedByInference && !run?.endedByInference) ||
+            (!!kept.endedByInference === !!run?.endedByInference &&
+                (Number(run?.endedAt) || 0) < (Number(kept?.endedAt) || 0));
+        if (better) firstEnding.set(stamp, run);
     }
     return list.filter((run) => {
         const stamp = stampOf(run);

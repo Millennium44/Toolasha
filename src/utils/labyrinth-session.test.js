@@ -26,6 +26,21 @@ describe('naming a run from startedAt', () => {
         expect(labyrinthSessionKey(state, null)).toBe(key);
     });
 
+    test('a sub-millisecond fraction rounds to the millisecond the way the server does', () => {
+        // Measured live 2026-12-15: the opening message spells .854633075, every later one .855
+        expect(labyrinthRunStamp('2026-12-15T14:50:25.854633075Z')).toBe(labyrinthRunStamp('2026-12-15T14:50:25.855Z'));
+        // Exactly half a millisecond rounds up; just under stays down
+        expect(labyrinthRunStamp('2026-12-15T14:50:25.8545Z')).toBe(labyrinthRunStamp('2026-12-15T14:50:25.855Z'));
+        expect(labyrinthRunStamp('2026-12-15T14:50:25.854499999Z')).toBe(labyrinthRunStamp('2026-12-15T14:50:25.854Z'));
+        // A carry runs into the next second
+        expect(labyrinthRunStamp('2026-12-15T14:50:25.9996Z')).toBe(labyrinthRunStamp('2026-12-15T14:50:26.000Z'));
+        expect(labyrinthRunStamp('2026-12-15T23:59:59.999999999Z')).toBe(labyrinthRunStamp('2026-12-16T00:00:00Z'));
+        // Two genuinely different runs one second apart stay apart
+        expect(labyrinthRunStamp('2026-12-15T14:50:25.854633075Z')).not.toBe(
+            labyrinthRunStamp('2026-12-15T14:50:26.854633075Z')
+        );
+    });
+
     test('a different run is a different name; no stamp is no name; a non-date stamp is kept as is', () => {
         expect(labyrinthRunStamp('2026-10-12T21:36:06.404Z')).not.toBe(labyrinthRunStamp('2026-11-02T00:09:55.006Z'));
         expect(labyrinthRunStamp(undefined)).toBe('');

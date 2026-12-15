@@ -71,8 +71,15 @@ export function labyrinthSessionKey(state, fallbackKey, inLabyrinthFight = true)
  */
 export function labyrinthRunStamp(startedAt) {
     if (startedAt === null || startedAt === undefined || startedAt === '') return '';
-    const ms = Date.parse(String(startedAt));
-    return Number.isFinite(ms) ? String(ms) : String(startedAt);
+    const text = String(startedAt);
+    // Date.parse truncates a sub-millisecond fraction, but the server ROUNDS to the millisecond it stores
+    // (measured 2026-12-15: ...25.854633075Z in the opening message, ...25.855Z afterwards). Cut the fraction to
+    // milliseconds, then add one when the next digit is 5 or more (half up); epoch arithmetic carries into the
+    // next second on its own. A ±1 ms tolerance was rejected: it would make a genuine run one millisecond away
+    // the same run, and merging two runs loses one, where a leftover twin is only a repeat.
+    const match = /^(.*\.\d{3})(\d)\d*(Z|[+-]\d{2}:?\d{2})?$/.exec(text);
+    const ms = match ? Date.parse(`${match[1]}${match[3] ?? ''}`) + (Number(match[2]) >= 5 ? 1 : 0) : Date.parse(text);
+    return Number.isFinite(ms) ? String(ms) : text;
 }
 
 /**

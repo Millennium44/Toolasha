@@ -85,6 +85,7 @@ const {
     torchesPerFloor,
     sparkText,
     measuredRuns,
+    distinctRuns,
 } = await import('./labyrinth-run-ledger-math.js');
 
 describe('the grid arithmetic, straight from the game guide', () => {
@@ -157,6 +158,21 @@ describe('foldSighting', () => {
         expect(b.state.run.start.torch).toBe(400);
         const done = foldSighting(b.state, buildLabyrinthUpdated('exit').labyrinth, 3000);
         expect(done.ended).toMatchObject({ key: a.state.run.key });
+    });
+
+    test('a run opened at nanoseconds that rounds up is one run, not a run and its inferred end', () => {
+        // Measured live 2026-12-15 (character 30404): .854633075 then .855 filed a phantom endedByInference run
+        const opening = active({ startedAt: '2026-12-15T14:50:25.854633075Z' });
+        const later = active({ startedAt: '2026-12-15T14:50:25.855Z', currentFloor: 4 });
+        const a = foldSighting(start, opening, 1000);
+        const b = foldSighting(a.state, later, 2000);
+        expect(b.ended).toBeNull();
+        expect(b.state.run.key).toBe('2026-12-15T14:50:25.854633075Z');
+        const done = foldSighting(b.state, { isActive: false }, 3000);
+        expect(done.ended.endedByInference).toBeFalsy();
+        // A run one second later is a different run, closed by inference
+        const next = foldSighting(b.state, active({ startedAt: '2026-12-15T14:50:26.855Z' }), 4000);
+        expect(next.ended).toMatchObject({ endedByInference: true });
     });
 
     test('a run joined mid-way keeps its floor-of-a-measurement out of the average', () => {
@@ -654,6 +670,18 @@ describe('measuredRuns', () => {
 
     test('keeps only runs watched from the door to the end, once each, newest first', () => {
         expect(measuredRuns(ledger).map((r) => r.left.torch)).toEqual([16, 0, 39]);
+    });
+
+    test('a stored phantom twin yields to the real run it duplicated, in either order', () => {
+        const phantom = run({
+            key: '2026-12-15T14:50:25.854633075Z',
+            endedAt: 1000,
+            endedByInference: true,
+            left: carried,
+        });
+        const real = run({ key: '2026-12-15T14:50:25.855Z', endedAt: 5000, left: { torch: 16, shroud: 1, beacon: 0 } });
+        expect(distinctRuns([real, phantom])).toEqual([real]);
+        expect(distinctRuns([phantom, real])).toEqual([real]);
     });
 
     test('a joined-mid-way run is not a measured run', () => {
