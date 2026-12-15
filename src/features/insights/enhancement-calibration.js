@@ -37,6 +37,7 @@ import {
     clearedAtOf,
     clearedRecord,
     entriesOf,
+    entryStamp,
     mergeClearable,
     withClearClamps,
 } from '../../utils/cleared-record.js';
@@ -280,7 +281,7 @@ class EnhancementCalibration {
             // new prediction and may become a second observation
             id: `${session.id}:${session.targetLevel}`,
             // The session's own clock is this device's; the record is on the server's, as a Clear is
-            t: session.endTime ? session.endTime + (serverNow() - Date.now()) : serverNow(),
+            t: entryStamp(session.endTime ? session.endTime + (serverNow() - Date.now()) : serverNow()),
             itemHrid: session.itemHrid,
             itemName: session.itemName,
             targetLevel: session.targetLevel,

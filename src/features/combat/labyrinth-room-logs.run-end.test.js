@@ -199,6 +199,26 @@ describe('a room logged on a device whose clock is out', () => {
         }
     );
 
+    test.each([-300_000, 300_000])(
+        'a skew learned partway through a room does not stretch or clamp its length (skew %i ms)',
+        (skew) => {
+            resetServerClock();
+            vi.setSystemTime(T + skew);
+            labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: running });
+            labyrinthRoomLogs.onRoomProgress(progress);
+
+            // The first server stamp arrives with the room open
+            vi.setSystemTime(T + skew + 10_000);
+            noteServerStamp(T + 10_000, T + skew + 10_000);
+
+            vi.setSystemTime(T + skew + 30_000);
+            labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: ending });
+
+            const logged = labyrinthRoomLogs.sessions[0];
+            expect(logged.endedAt - logged.startedAt).toBe(30_000);
+        }
+    );
+
     test('a clock a few seconds out is left as it is', () => {
         resetServerClock();
         vi.setSystemTime(T + 8_000);

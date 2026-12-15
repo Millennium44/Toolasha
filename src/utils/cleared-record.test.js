@@ -29,9 +29,12 @@ import {
     clearRecord,
     clearedAtOf,
     clearedRecord,
+    clearStamp,
     entriesOf,
+    entryStamp,
     mergeClearable,
     resetClearClamps,
+    resetOwnClear,
 } from './cleared-record.js';
 import { noteServerStamp, resetServerClock } from '../core/server-clock.js';
 
@@ -379,5 +382,51 @@ describe('a clear on a device whose clock runs fast (server clock)', () => {
         expect(out.entries).toHaveLength(101);
         expect(warn).toHaveBeenCalled();
         warn.mockRestore();
+    });
+});
+
+describe("an entry recorded after this device's own Clear", () => {
+    const SERVER = 1_900_000_000_000;
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        resetServerClock();
+        resetOwnClear();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        resetServerClock();
+        resetOwnClear();
+    });
+
+    test.each([90_000, 240_000])(
+        'is never stamped before it, when the offset was learned after the Clear (clock %i ms fast)',
+        (fast) => {
+            vi.setSystemTime(SERVER + fast);
+            // Cleared before any server stamp has been seen: stamped on this device's own, fast, clock
+            const clear = clearStamp();
+            expect(clear).toBe(SERVER + fast);
+            vi.setSystemTime(SERVER + fast + 5_000);
+            noteServerStamp(SERVER + 5_000, SERVER + fast + 5_000);
+            // The server's own now is behind the Clear
+            expect(entryStamp()).toBe(clear + 1);
+            // Once the server's time has passed the Clear, it is the server's again
+            vi.setSystemTime(SERVER + fast + fast + 10_000);
+            expect(entryStamp()).toBe(SERVER + fast + 10_000);
+        }
+    );
+
+    test('a Clear far ahead of the server holds nothing up: it is clamped, not believed', () => {
+        vi.setSystemTime(SERVER + 3_600_000);
+        clearStamp();
+        noteServerStamp(SERVER, SERVER + 3_600_000);
+        expect(entryStamp()).toBe(SERVER);
+    });
+
+    test('with no Clear, or a Clear behind the server, an entry is stamped as the server says', () => {
+        vi.setSystemTime(SERVER);
+        expect(entryStamp()).toBe(SERVER);
+        clearStamp();
+        vi.setSystemTime(SERVER + 4_000);
+        expect(entryStamp()).toBe(SERVER + 4_000);
     });
 });

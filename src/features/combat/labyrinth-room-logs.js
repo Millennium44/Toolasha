@@ -24,7 +24,6 @@
 import config from '../../core/config.js';
 import { runInBackground } from '../../utils/background-work.js';
 import storage from '../../core/storage.js';
-import { serverNow } from '../../core/server-clock.js';
 import { makeResizable } from '../../utils/floating-panel.js';
 import { saveGeometry, restoreGeometry, clearSize } from '../../utils/panel-geometry.js';
 import { characterKey } from '../../utils/character-key.js';
@@ -54,7 +53,14 @@ import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { ROOM_TRAVEL_SECONDS } from './labyrinth-formulas.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { clearRecord, clearStamp, clearedAtOf, mergeClearable, withClearClamps } from '../../utils/cleared-record.js';
+import {
+    clearRecord,
+    clearStamp,
+    clearedAtOf,
+    entryStamp,
+    mergeClearable,
+    withClearClamps,
+} from '../../utils/cleared-record.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
@@ -267,6 +273,17 @@ export function floorSummary(sessions) {
     };
 }
 
+/**
+ * Now, on the clock a room's stamps were taken on: this device's clock plus the skew to the server's pinned when the
+ * room opened. Stamps that ordering and a Clear compare are on the server's clock, and every length is a difference
+ * of two of them, so a skew learned partway through a room (the first server stamp arriving) cannot stretch it.
+ * @param {Object} [session] - A room log
+ * @returns {number} Epoch milliseconds
+ */
+function sessionNow(session) {
+    return Date.now() + (Number(session?.clockSkew) || 0);
+}
+
 class LabyrinthRoomLogs {
     constructor() {
         this.isInitialized = false;
@@ -385,7 +402,8 @@ class LabyrinthRoomLogs {
         if (gained <= 0) return;
 
         const pending = this.pendingReport;
-        const target = this.activeSession || (pending && serverNow() - pending.endedAt < XP_GRACE_MS ? pending : null);
+        const target =
+            this.activeSession || (pending && sessionNow(pending) - pending.endedAt < XP_GRACE_MS ? pending : null);
         if (!target) return;
 
         target.xp = Math.max(0, (Number(target.xp) || 0) + gained);
@@ -852,6 +870,7 @@ class LabyrinthRoomLogs {
         const existing = this.reuseSession(sessionKey);
         if (existing) return existing;
 
+        const clockSkew = entryStamp() - Date.now();
         const room = context.room || {};
         const skillHrid = String(room.skillHrid || '');
         const roomLevel = Math.max(0, Math.floor(Number(room.recommendedLevel) || 0));
@@ -870,7 +889,8 @@ class LabyrinthRoomLogs {
             actionCount: 0,
             successCount: 0,
             doubleCount: 0,
-            startedAt: serverNow(),
+            clockSkew,
+            startedAt: Date.now() + clockSkew,
             endedAt: 0,
             successRate: snapshot.successRate,
             doubleChance: snapshot.doubleChance,
@@ -956,7 +976,7 @@ class LabyrinthRoomLogs {
         if (session.mode !== 'skilling') return false;
         if (!Array.isArray(session.attempts)) session.attempts = [];
         const prev = session.lastSnapshot;
-        const now = serverNow();
+        const now = sessionNow(session);
         const open = session.attempts[session.attempts.length - 1];
         const isOpen = open && !open.endedAt;
         const reset = !!prev && !!isOpen && snapshot.actionCounter < (Number(prev.actionCounter) || 0);
@@ -1098,7 +1118,7 @@ class LabyrinthRoomLogs {
      *   monsterMaxHp, monsterHp, attrState, lastAtkCounter}`
      */
     openFight(session, start) {
-        const now = serverNow();
+        const now = sessionNow(session);
         this.fight = {
             session,
             roomKey: session.roomKey,
@@ -1350,7 +1370,7 @@ class LabyrinthRoomLogs {
         // The fight's clock: opened at the new_battle snapshot (or first seen
         // tick) and read at the last tick, so the stale wait and any retry gap
         // after the ending never bill to the fight
-        const now = serverNow();
+        const now = sessionNow(fight.session);
         if (fight.firstUpdateAt === null) fight.firstUpdateAt = now;
         fight.lastTickAt = now;
 
@@ -1407,6 +1427,7 @@ class LabyrinthRoomLogs {
         const existing = this.reuseSession(sessionKey);
         if (existing) return existing;
 
+        const clockSkew = entryStamp() - Date.now();
         const monsterHrid = String(room.monsterHrid || '');
         const roomLevel = Math.max(0, Math.floor(Number(room.recommendedLevel) || 0));
         const forecast = this.forecastFor(monsterHrid, roomLevel, 'combat');
@@ -1425,7 +1446,8 @@ class LabyrinthRoomLogs {
             predicted: forecast && Number.isFinite(forecast.clearChance) ? forecast.clearChance : null,
             xp: 0,
             entryCount: Math.max(0, Math.floor(Number(room.entryCount) || 0)),
-            startedAt: serverNow(),
+            clockSkew,
+            startedAt: Date.now() + clockSkew,
             endedAt: 0,
             actions: [],
             cleared: false,
@@ -1475,7 +1497,7 @@ class LabyrinthRoomLogs {
         }
         if (!fight) return;
 
-        const resolvedAt = serverNow();
+        const resolvedAt = sessionNow(fight.session);
         // In-fight time runs from the battle's start to its last tick — never
         // to now, which would bill up to the stale wait plus any retry or UI
         // delay to the fight. Wall-clock only when no tick was ever seen.
@@ -1586,7 +1608,7 @@ class LabyrinthRoomLogs {
         if (!session) return;
         this.activeSession = null;
 
-        session.endedAt = serverNow();
+        session.endedAt = sessionNow(session);
         session.completed = this.isSessionComplete(session);
         if (!session.completed && reason !== 'room_complete') {
             session.incomplete = true;
@@ -3261,7 +3283,7 @@ class LabyrinthRoomLogs {
         name.textContent = session.roomLevel > 0 ? `${session.skillName} Lv.${session.roomLevel}` : session.skillName;
         header.appendChild(name);
 
-        const endedAt = session.endedAt || serverNow();
+        const endedAt = session.endedAt || sessionNow(session);
         const seconds = Math.max(0, Math.round((endedAt - session.startedAt) / 1000));
         const time = document.createElement('span');
         time.style.cssText = 'opacity:0.8; font-weight:600;';
@@ -3397,7 +3419,7 @@ class LabyrinthRoomLogs {
             );
         }
 
-        const seconds = Math.max(0, ((session.endedAt || serverNow()) - session.startedAt) / 1000);
+        const seconds = Math.max(0, ((session.endedAt || sessionNow(session)) - session.startedAt) / 1000);
         const expected = session.forecast?.expectedSeconds;
         if (session.completed && Number.isFinite(expected) && expected > 0) {
             parts.push(`${Math.round(seconds)}s vs ${Math.round(expected)}s est`);
@@ -3432,7 +3454,7 @@ class LabyrinthRoomLogs {
             lines.push(`${session.successCount} of ${actions} actions succeeded, ${session.doubleCount} doubled`);
         }
 
-        const seconds = Math.max(0, ((session.endedAt || serverNow()) - session.startedAt) / 1000);
+        const seconds = Math.max(0, ((session.endedAt || sessionNow(session)) - session.startedAt) / 1000);
         if (Number.isFinite(forecast.expectedSeconds) && forecast.expectedSeconds > 0) {
             lines.push(`Expected to take ${Math.round(forecast.expectedSeconds)}s; took ${Math.round(seconds)}s`);
         }
@@ -3473,7 +3495,7 @@ class LabyrinthRoomLogs {
         const shape = failureShape(tally);
         if (shape) parts.push(shape);
 
-        const seconds = Math.max(0, ((session.endedAt || serverNow()) - session.startedAt) / 1000);
+        const seconds = Math.max(0, ((session.endedAt || sessionNow(session)) - session.startedAt) / 1000);
         const xp = Math.max(0, Number(session.xp) || 0);
         if (xp > 0 && seconds > 0) parts.push(`${formatKMB((xp / seconds) * 3600)} xp/h`);
 
@@ -3500,7 +3522,7 @@ class LabyrinthRoomLogs {
                 `The server has counted ${session.entryCount} entries for this room, including earlier sessions`
             );
         }
-        const seconds = Math.max(0, ((session.endedAt || serverNow()) - session.startedAt) / 1000);
+        const seconds = Math.max(0, ((session.endedAt || sessionNow(session)) - session.startedAt) / 1000);
         const xp = Math.max(0, Number(session.xp) || 0);
         if (xp > 0) {
             lines.push(

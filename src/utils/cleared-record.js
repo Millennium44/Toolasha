@@ -199,16 +199,40 @@ export function withClearClamps(record) {
     return record;
 }
 
+/** The latest Clear stamped on this device: entries recorded after it are never stamped before it, see `entryStamp` */
+let lastOwnClear = 0;
+
 /**
- * The moment to stamp a Clear with: the earlier of this device's clock and the server's. The entries a clear is
- * compared against carry their recording device's own `Date.now()`, so a Clear stamped ahead of this device's
- * clock (a slow device on the server's time) dropped its own entries until its clock caught up, and one stamped ahead
- * of the server (a fast device on its own clock) dropped every other device's. The earlier of the two does neither;
- * the price is mild: an entry another device recorded just before the Clear can come back.
+ * The moment to stamp a Clear with: the earlier of this device's clock and the server's. Entries are stamped with
+ * {@link entryStamp} (the server's clock), so a Clear stamped ahead of the server (a fast device that has not learned
+ * the offset yet) dropped every other device's entries until that time arrived. The earlier of the two does not drop
+ * them; the price is mild: an entry another device recorded just before the Clear can come back.
  * @returns {number} Epoch milliseconds
  */
 export function clearStamp() {
-    return Math.min(Date.now(), serverNow());
+    const stamp = Math.min(Date.now(), serverNow());
+    if (stamp > lastOwnClear) lastOwnClear = stamp;
+    return stamp;
+}
+
+/**
+ * The moment to stamp an entry a Clear is compared against: the server's clock, and never before a Clear this device
+ * stamped. A device pressing Clear before it has learned the server's offset stamps it on its own, fast, clock;
+ * once the offset is learned `serverNow()` is behind that Clear, and the entries recorded after it would be dropped by
+ * it. Held at the Clear, they are kept. Only a Clear within {@link CLEAR_FUTURE_TOLERANCE_MS} of the server holds
+ * entries up: a farther one is clamped to the server's time on its first fold, and pinning entries to it would put
+ * them far ahead. The price is mild: such an entry survives a later Clear of another device by up to that long.
+ * @param {number} [at] - The stamp to hold, default the server's now
+ * @returns {number} Epoch milliseconds
+ */
+export function entryStamp(at = serverNow()) {
+    const floor = lastOwnClear > 0 && lastOwnClear <= serverNow() + CLEAR_FUTURE_TOLERANCE_MS ? lastOwnClear + 1 : 0;
+    return Math.max(at, floor);
+}
+
+/** Forget the Clear this device stamped (tests, and nothing else) */
+export function resetOwnClear() {
+    lastOwnClear = 0;
 }
 
 /**

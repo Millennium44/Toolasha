@@ -231,6 +231,7 @@ import {
     clearedAtOf,
     clearedRecord,
     entriesOf,
+    entryStamp,
     mergeClearable,
     withClearClamps,
 } from '../../utils/cleared-record.js';
@@ -1107,7 +1108,7 @@ export function observeRecording(recording, context = {}) {
     return {
         attributionVersion: OBSERVATION_VERSION,
         // The server's clock, as a Clear is stamped on: see utils/cleared-record.js
-        recordedAt: context.recordedAt ?? serverNow(),
+        recordedAt: context.recordedAt ?? entryStamp(),
         recordingId: recording?.recordingId ?? null,
         segment: recording?.segment ?? null,
         zoneHrid: context.zoneHrid ?? null,
@@ -1965,7 +1966,7 @@ export function deviationHints(comparison, observed) {
  * @param {number} [at] - When it was run
  * @returns {Object|null} Null when the check produced no deviation to record
  */
-export function historyEntry(comparison, at = serverNow()) {
+export function historyEntry(comparison, at = entryStamp()) {
     const dps = comparison?.metrics?.find((metric) => metric.key === 'dps');
     if (!dps || dps.deviationPct === null) return null;
 

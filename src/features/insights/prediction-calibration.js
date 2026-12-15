@@ -64,11 +64,11 @@ import {
     clearedAtOf,
     clearedRecord,
     entriesOf,
+    entryStamp,
     mergeClearable,
     withClearClamps,
 } from '../../utils/cleared-record.js';
 import dataManager from '../../core/data-manager.js';
-import { serverNow } from '../../core/server-clock.js';
 import webSocketHook from '../../core/websocket.js';
 import { calculateGatheringProfit } from '../actions/gathering-profit.js';
 import { calculateProductionProfit } from '../actions/production-profit.js';
@@ -443,7 +443,7 @@ class PredictionCalibration {
             id,
             actionHrid: entry.actionHrid,
             actionType: actionTypeOf(entry.actionHrid),
-            t: new Date(entry.endTime).getTime() || serverNow(),
+            t: new Date(entry.endTime).getTime() || entryStamp(),
             durationSec,
             actionCount: entry.actionCount || 0,
             predicted: forecast.predicted,
@@ -693,7 +693,7 @@ class PredictionCalibration {
             actionHrid,
             actionType: actionTypeOf(actionHrid),
             // The server's clock, as a Clear is stamped on: see utils/cleared-record.js
-            t: serverNow(),
+            t: entryStamp(),
             durationSec,
             actionCount,
             predicted: forecast.predicted,

@@ -87,6 +87,7 @@ const {
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { entriesOf } = await import('../../utils/cleared-record.js');
 const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+const { resetOwnClear } = await import('../../utils/cleared-record.js');
 
 const session = (start, names = ['Millennium44'], loot = {}, experience = {}) => ({
     combatStartTime: start,
@@ -858,6 +859,22 @@ describe('a run archived against a Clear made on a device with another clock', (
             expect(stampedOnce()).toBe(T + 2_000 + skew);
         }
     );
+
+    test("a run archived after this device's own Clear survives it, though the offset was learned after the Clear", async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        resetServerClock();
+        resetOwnClear();
+        // Pressed on a clock three minutes fast, before the server's time was known
+        vi.setSystemTime(T + 180_000);
+        await clearSessions();
+        // The server's time is learned, and a run is archived two seconds later
+        vi.setSystemTime(T + 182_000);
+        noteServerStamp(T + 2_000, T + 182_000);
+        await archiveSession(session('2026-08-04T23:59:00Z'));
+
+        expect(starts(await loadSessions())).toEqual(['2026-08-04T23:59:00Z']);
+        resetOwnClear();
+    });
 
     test('an empty list takes the first run and stamps it', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
