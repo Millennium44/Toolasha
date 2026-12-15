@@ -40,6 +40,7 @@ import {
     isReadableChoices,
     mergeChoiceRecords,
     readChoices,
+    readClearedAt,
     toChoicesRecord,
 } from './self-use-choices.js';
 
@@ -321,12 +322,14 @@ async function writeChoice(itemHrid, mode, owner) {
                     return undefined;
                 }
                 const items = readChoices(current);
+                const floor = readClearedAt(current);
                 // A clear is always stamped, even for an item this device holds no entry for: an older Ignore or
                 // Retransmute made on another device that has not synced here yet must lose to this later press
                 // Later than anything this record already says about the item, whatever the clocks do
-                const at = Math.max((items[itemHrid]?.at ?? 0) + 1, Date.now());
+                // and past the last Clear all, which would otherwise read it as cleared
+                const at = Math.max((items[itemHrid]?.at ?? 0) + 1, floor + 1, Date.now());
                 items[itemHrid] = mode === null ? { mode, at } : { mode, basis, at };
-                return toChoicesRecord(items);
+                return toChoicesRecord(items, floor);
             },
             'settings'
         );
@@ -617,7 +620,7 @@ async function stampClears(charId, hrids) {
                 const items = readChoices(current);
                 const now = Date.now();
                 for (const hrid of hrids) items[hrid] = { mode: null, at: Math.max((items[hrid]?.at ?? 0) + 1, now) };
-                return toChoicesRecord(items);
+                return toChoicesRecord(items, readClearedAt(current));
             },
             'settings'
         );
@@ -713,10 +716,14 @@ const selfUseWanted = {
                         return undefined;
                     }
                     const items = readChoices(current);
-                    const live = Object.keys(items).filter((hrid) => items[hrid].mode !== null);
-                    if (live.length === 0) return undefined;
-                    for (const hrid of live) items[hrid] = { mode: null, at: Math.max(items[hrid].at + 1, Date.now()) };
-                    return toChoicesRecord(items);
+                    // A floor past every entry stored here, so a choice another device made before this Clear all
+                    // and has not synced yet is cleared too when it arrives (no per-item stamp could name it)
+                    let floor = Math.max(readClearedAt(current) + 1, Date.now());
+                    for (const entry of Object.values(items)) floor = Math.max(floor, entry.at);
+                    for (const hrid of Object.keys(items)) {
+                        if (items[hrid].mode !== null) items[hrid] = { mode: null, at: items[hrid].at };
+                    }
+                    return toChoicesRecord(items, floor);
                 },
                 'settings'
             );

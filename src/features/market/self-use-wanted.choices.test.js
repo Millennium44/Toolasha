@@ -318,10 +318,28 @@ describe('a newer mark retires an older choice', () => {
         expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
         expect(selfUseWanted.getChoice(PROVOKE)).toBeNull();
         expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBeNull();
-        // Nothing live: nothing written
-        const before = JSON.stringify(state.stored);
+    });
+
+    test('Clear all beats an older choice another device has not synced here yet', async () => {
+        // Nothing saved on this device at all
+        vi.setSystemTime(NOW + 100);
         expect(await selfUseWanted.clearChoices()).toBe(true);
-        expect(JSON.stringify(state.stored)).toBe(before);
+        // Another device's Ignore, made before the Clear all, arrives either way round
+        const older = { v: 1, items: { [PROVOKE]: { mode: 'ignore', basis: 'unmarked', at: NOW } } };
+        const pulled = mergeChoiceRecords(state.stored.selfUseChoices_main, older);
+        const pushed = mergeChoiceRecords(older, state.stored.selfUseChoices_main);
+        expect(readChoices(pulled)[PROVOKE]?.mode ?? null).toBeNull();
+        expect(readChoices(pushed)[PROVOKE]?.mode ?? null).toBeNull();
+        state.stored.selfUseChoices_main = pulled;
+        selfUseWanted._reset();
+        await selfUseWanted.loadChoices();
+        expect(selfUseWanted.getChoice(PROVOKE)).toBeNull();
+        // A choice made after the Clear all, here or there, still applies, even from a clock behind it
+        vi.setSystemTime(NOW + 50);
+        expect(await selfUseWanted.setChoice(FRENZY, 'retransmute')).toBe(true);
+        expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
+        const newer = { v: 1, items: { [PROVOKE]: { mode: 'ignore', basis: 'unmarked', at: NOW + 200 } } };
+        expect(readChoices(mergeChoiceRecords(state.stored.selfUseChoices_main, newer))[PROVOKE].mode).toBe('ignore');
     });
 });
 
