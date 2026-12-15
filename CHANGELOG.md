@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Buy Now shows what you actually pay
+
+Buy Now and New Buy Listing now say what you actually pay once cheaper listings fill first, how much comes back, and how many stay as a buy order. A "Fill all N at X" button raises the price just enough to fill everything, and Toolasha's price raises now update the game's own "You Pay".
+
+### Action countdown no longer freezes
+
+The live countdown on the action bar no longer stops partway through an action when the game redraws the bar.
+
+### Buy supplies stays off the trial screen
+
+The Buy supplies button no longer appears on guild trial battles.
+
 ### Shrine planner walks you through buying and converting
 
 A Next step button walks the shrine plan one game action per press: it buys missing materials on the market, opens the right guild credit exchange and exchanges (using what you hold first), then buys the planned shrine levels. A "⧉ Shrine planner" button on Guild → Shop opens the planner in its own movable, resizable panel.
