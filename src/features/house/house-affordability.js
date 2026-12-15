@@ -165,6 +165,12 @@ export function isRoomTracked(houseRoomHrid) {
 /** Counts this tab's saves, so only the newest one to answer replaces the in-memory list */
 let untrackedWriteSeq = 0;
 
+/**
+ * Bumped by every change made through {@link setRoomTracked}. A stored-list read that started before the
+ * latest bump is older than the player's change and must not replace the in-memory list with it.
+ */
+let untrackedChangeGen = 0;
+
 /** Each room's newest save: a failed save takes back its own change only when nothing newer set that room */
 const roomWriteSeq = new Map();
 
@@ -196,6 +202,7 @@ export async function setRoomTracked(houseRoomHrid, tracked) {
     if (tracked) untracked.delete(houseRoomHrid);
     else untracked.add(houseRoomHrid);
     const seq = ++untrackedWriteSeq;
+    untrackedChangeGen += 1;
     roomWriteSeq.set(houseRoomHrid, seq);
 
     let result = null;
@@ -260,6 +267,7 @@ export async function loadUntrackedRooms() {
     // character is the one that gets to decide whether its answer still
     // applies once it comes back.
     const charId = dataManager.getCurrentCharacterId();
+    const genAtStart = untrackedChangeGen;
     // Called at module scope, which is long before the database is open. Read
     // there unguarded it came back with the default — every room counted, and a
     // "Database not available" line in the console saying so.
@@ -273,6 +281,10 @@ export async function loadUntrackedRooms() {
         // new one would otherwise overwrite the new character's set with the
         // old one's, silently applying the wrong exclusions to the wrong house.
         if (dataManager.getCurrentCharacterId() !== charId) return untracked;
+        // A room was switched after this read started: its answer predates that change, and applying it
+        // would drop the change from memory so the next toggle saves a list without it. The change's own
+        // save (or its failure path) sets the list.
+        if (read.ok && untrackedKnownFor === charId && genAtStart !== untrackedChangeGen) return untracked;
         if (read.ok) {
             untracked = Array.isArray(read.value) ? new Set(read.value) : new Set();
             untrackedOnDisk = new Set(untracked);

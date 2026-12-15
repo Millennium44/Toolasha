@@ -354,6 +354,29 @@ describe('a room switched in another tab', () => {
         storageState.failRead = false;
     });
 
+    test('a read that started before an untick does not put the older stored list back over it', async () => {
+        storageState.data.set('housesUntracked_char1', []);
+        await loadUntrackedRooms();
+
+        // A second load (character_initialized firing after the module-scope one) is parked mid-read
+        let release;
+        storageState.delays.set('housesUntracked_char1', new Promise((resolve) => (release = resolve)));
+        const slowLoad = loadUntrackedRooms();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        // The player unticks while it is in flight; that save lands
+        storageState.delays.clear();
+        await setRoomTracked('/house_rooms/dojo', false);
+        expect(isRoomTracked('/house_rooms/dojo')).toBe(false);
+
+        // The parked read answers with the list as it was before the untick
+        storageState.data.set('housesUntracked_char1', []);
+        release();
+        await slowLoad;
+
+        expect(isRoomTracked('/house_rooms/dojo')).toBe(false);
+    });
+
     test('an untick here keeps the room another tab unticked since this tab read the list', async () => {
         // This tab read a list with nothing switched off
         storageState.data.set('housesUntracked_char1', []);
