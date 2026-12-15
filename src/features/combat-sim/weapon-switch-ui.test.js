@@ -319,6 +319,57 @@ describe('Switch weapon panel', () => {
         expect(runs.calls[0].signal.aborted).toBe(true);
     });
 
+    // Stop while any one of the kits is still being built, whichever it is: the run must end, never start
+    test.each(['one', 'all'])('Stop pressed while a kit is being built ends the run (zones: %s)', async (zones) => {
+        const actual = await vi.importActual('./weapon-switch.js');
+        runs.sweep = async (params) => ({ figures: new Map(), stopped: params.signal.aborted, hours: 100, runs: 0 });
+        runs.impl = async (params) => ({ metrics: new Map(), stopped: params.signal.aborted, hours: 100 });
+        const setSelect = (selector, value) => {
+            const select = mount.querySelector(selector);
+            select.value = value;
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+        // Every style wearable, so the last one in the loop is a build, not a greyed row
+        party[0].magicLevel = 100;
+        let total = 0;
+        for (let hold = 0; hold <= total; hold++) {
+            panel.detach();
+            mount.remove();
+            runs.calls = [];
+            runs.sweeps = [];
+            mount = document.createElement('div');
+            document.body.appendChild(mount);
+            panel = new WeaponSwitchPanel({ mount, getContext: context });
+            let release = null;
+            let count = 0;
+            runs.build = async (...args) => {
+                count++;
+                if (hold && count === hold) await new Promise((resolve) => (release = resolve));
+                return actual.buildKitForMatch(...args);
+            };
+            panel.open('player1');
+            press('[data-switch-mode="rank"]');
+            if (zones === 'all') setSelect('[data-switch-zones]', 'all');
+            press('[data-switch-run="rank"]');
+            await flush();
+            if (!hold) {
+                total = count;
+                expect(total).toBeGreaterThan(1);
+                continue;
+            }
+            expect(release).toBeTypeOf('function');
+            press('[data-switch-stop]');
+            release();
+            await flush();
+            const started = zones === 'all' ? runs.sweeps : runs.calls;
+            // Either it never started, or it started already stopped
+            for (const call of started) expect(call.signal.aborted).toBe(true);
+            expect(mount.querySelector('[data-switch-stop]')).toBeNull();
+            expect(mount.querySelector('[data-switch-run="rank"]')).not.toBeNull();
+            expect(text()).not.toContain('Simulating');
+        }
+    });
+
     test('Rank fills each row as its kit finishes, and the button counts what runs', async () => {
         panel.open('player1');
         press('[data-switch-mode="rank"]');

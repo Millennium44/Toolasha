@@ -1157,6 +1157,8 @@ export class WeaponSwitchPanel {
         const controller = new AbortController();
         const run = { controller, key };
         this._run = run;
+        // A Stop pressed while the kits were still being built has no run to abort yet: carry it over
+        if (this._buildStopped) controller.abort();
         const concurrency = Math.max(1, Math.min(kits.length, maxConcurrentSims()));
         this._status = `Simulating 0 of ${kits.length}…`;
         this.render();
