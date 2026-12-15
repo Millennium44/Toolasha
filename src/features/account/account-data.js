@@ -81,9 +81,10 @@ function usableName(name) {
 /**
  * Fold two copies of the names map, per character id: no id on either side is dropped, a name that cannot be
  * shown never beats one that can, and where both sides hold a name the `incoming` one wins (the sync registry's
- * contract; a pull keeps this device's through `localWinsOnPull`). The entries carry no stamp, so which of two
- * different names is newer cannot be told: the cost is a renamed character showing its old name until it logs in
- * again, which rewrites its own entry.
+ * contract), on a pull as on an upload. A pull that kept this device's name instead would leave it differing from
+ * the gist, and the loop guard would owe a push every cycle, two devices trading the name back and forth. The
+ * entries carry no stamp, so which of two different names is newer cannot be told: the cost is a renamed
+ * character showing its old name until it logs in again, which rewrites its own entry.
  * @param {*} local - This device's copy
  * @param {*} incoming - The other copy
  * @returns {Object<string, string>} The merged map
@@ -105,7 +106,6 @@ registerSyncMerge({
     store: SETTINGS_STORE,
     key: NAMES_KEY,
     merge: mergeAccountNames,
-    localWinsOnPull: true,
     liveSafe: true,
     label: 'Account character names',
 });
