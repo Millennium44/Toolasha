@@ -12343,17 +12343,21 @@ class CombatSimUI {
     _minimizedSummary() {
         if (!this.panel) return null;
         if (this.isRunning || this._upgradeRunning || this._runStarting) {
-            // Whichever bar is on screen carries the run's progress: "42%", "42% · 3m left" or "3 / 8"
-            let progress = '';
-            for (const id of ['progress-container', 'seek-progress', 'upgrade-progress']) {
+            // The active bar carries the run's progress: "42%", "42% · 3m left" or "3 / 8". Folding hides the
+            // main bar's own container (it is one of the folded bodies), so it cannot be told by its display:
+            // the seek and upgrade bars sit inside hidden panes and keep theirs, and a run that is neither of
+            // those is the main bar's
+            const barText = (id) =>
+                this.panel.querySelector(`#mwi-csim-${id} span[id$="progress-text"]`)?.textContent?.trim() || '';
+            const shown = (id) => {
                 const box = this.panel.querySelector(`#mwi-csim-${id}`);
-                if (!box || box.style.display === 'none') continue;
-                const text = box.querySelector('span[id$="progress-text"]')?.textContent?.trim();
-                if (text) {
-                    progress = text.split('·')[0].trim();
-                    break;
-                }
-            }
+                return Boolean(box) && box.style.display !== 'none';
+            };
+            let barId = null;
+            if (this._upgradeRunning && shown('upgrade-progress')) barId = 'upgrade-progress';
+            else if (this.isRunning && shown('seek-progress')) barId = 'seek-progress';
+            else if (this.isRunning || this._runStarting) barId = 'progress-container';
+            const progress = barId ? barText(barId).split('·')[0].trim() : '';
             const what = this.panel.querySelector('#mwi-csim-status')?.textContent?.trim();
             return ['Running', progress, what ? `· ${what}` : ''].filter(Boolean).join(' ');
         }

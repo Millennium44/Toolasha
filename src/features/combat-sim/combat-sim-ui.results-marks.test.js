@@ -1210,6 +1210,17 @@ describe('folded header status line', () => {
         ui._upgradeRunning = false;
     });
 
+    test('a run folded mid-flight still shows its percentage although folding hides the bar', () => {
+        ui.isRunning = true;
+        ui.panel.querySelector('#mwi-csim-progress-container').style.display = 'block';
+        ui.panel.querySelector('#mwi-csim-progress-text').textContent = '42% · 3m left';
+        ui._setStatus('Simulating Fly');
+        ui.minimizeCtl.setCollapsed(true);
+        expect(ui.panel.querySelector('#mwi-csim-progress-container').style.display).toBe('none');
+        expect(line().textContent).toBe('Running 42% · Simulating Fly');
+        ui.isRunning = false;
+    });
+
     test('the last result reads the newest history entry: DPS, profit a day, deaths an hour', () => {
         ui._simHistory = [
             {
