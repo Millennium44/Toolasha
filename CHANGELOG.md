@@ -26,6 +26,10 @@ Double-tapping a panel's resize grip now moves it back inside the window when it
 
 When a device still on a build older than 3.65 pushed its copy, a device on a newer build could have its newest list and setting edits replaced by that stale copy. Your own edits are now kept, and the older device's new history entries still come through.
 
+### Quick character switches keep your edits
+
+Switching characters and back within a few seconds could drop the choices you had just made, such as alchemy sort marks or watchlist rows; they are now kept. Entries recorded after a Clear on another device, such as combat replays and labyrinth room logs, are no longer swept away by a clock that runs ahead.
+
 ### Labyrinth runs are no longer recorded twice
 
 About half of all labyrinth runs were also filed as a second, empty "ended early" run because the game spells the start time two ways. Each run is now recorded once, and old duplicates are read past.
