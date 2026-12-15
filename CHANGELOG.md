@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Shrine planner walks you through buying and converting
 
-A Next step button walks the shrine plan one press at a time: it opens the market on each missing material, then picks the item, fills the count and presses Exchange in the guild credit window, using what you already hold first. A ⧉ button opens the planner in its own movable, resizable panel.
+A Next step button walks the shrine plan one game action per press: it buys missing materials on the market, opens the right guild credit exchange and exchanges (using what you hold first), then buys the planned shrine levels. A "⧉ Shrine planner" button on Guild → Shop opens the planner in its own movable, resizable panel.
 
 ### Test-patch features switch on with the game data
 
