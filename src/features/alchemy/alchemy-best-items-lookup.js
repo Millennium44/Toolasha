@@ -728,7 +728,7 @@ export class AlchemyLookupPanel {
             if (label === 'Cost/ea') th.title = 'Per unit, the source at its buy price, time at the gold rate';
             if (label.startsWith('Saves vs')) {
                 th.title =
-                    'For the amount wanted, against buying it; copies of the source you hold are charged at ' +
+                    `For the amount wanted, against ${this.hooks.canBuy?.() === false ? 'its market value' : 'buying it'}; copies of the source you hold are charged at ` +
                     'their sell price after tax. The list is ranked by this figure.';
             }
             if (label === 'Side outputs') {
@@ -817,7 +817,10 @@ export class AlchemyLookupPanel {
             );
             td.colSpan = 8;
             toggle.appendChild(td);
-            toggle.title = 'Sources that cost more than buying it';
+            toggle.title =
+                this.hooks.canBuy?.() === false
+                    ? 'Sources that are worth less than its market value'
+                    : 'Sources that cost more than buying it';
             toggle.addEventListener('click', () => {
                 this.worseOpen = !this.worseOpen;
                 this.render();

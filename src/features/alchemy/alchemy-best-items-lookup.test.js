@@ -595,8 +595,22 @@ describe('the Lookup tab', () => {
             );
             expect(heads).toContain('Saves vs market value');
             expect(heads).not.toContain('Saves vs buying');
+            const savesHead = [...qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th')][4];
+            expect(savesHead.title).toContain('against its market value');
+            expect(savesHead.title).not.toContain('buying');
             expect(bestItems.lookupPanel.result.getIt.rows[0].netSaved).toBe(normal);
             expect(panelText()).not.toContain('could not be drawn');
+        });
+
+        test('the fold toggle title follows the wording too', async () => {
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-worse-toggle]').title).toBe('Sources that cost more than buying it');
+            fakes.mode = 'ironcow';
+            await pick('Vampirism');
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-worse-toggle]').title).toBe('Sources that are worth less than its market value');
         });
 
         test('an Iron Cow character gets no Buy button anywhere', async () => {
