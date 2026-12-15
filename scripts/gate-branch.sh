@@ -66,6 +66,7 @@ done
 # the script still gets it): a formatting slip stops here instead of after the suite and both builds.
 if ! bash "$repo_root/scripts/fast-check.sh" origin/main; then
     echo "[gate-branch] gates exit code: 1 (fast check failed; full gates not run)"
+    echo "GATES FAILED $ref (fast check)"
     exit 1
 fi
 
@@ -78,4 +79,7 @@ if [ "$code" -eq 0 ] && grep -q '^All gates passed\.' "$log"; then
     gates_write_stamp
 fi
 echo "[gate-branch] gates exit code: $code"
+# One unmistakable last line: a wrapper that echoes its own exit code (`gate-branch.sh x; echo $?`) once read
+# as a pass while the gates had failed (2026-12-15). Read this line, never the wrapper.
+if [ "$code" -eq 0 ]; then echo "GATES PASSED $ref $sha"; else echo "GATES FAILED $ref $sha"; fi
 exit "$code"
