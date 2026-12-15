@@ -1551,9 +1551,12 @@ class GuildCreditValue {
         this.unregisterObservers.push(unregisterTrial);
 
         // Guild > Shop: a "⧉ Shrine planner" button beside the Guild Credits heading, opening the pop-out
-        const unregisterShop = domObserver.onClass('GuildCreditValue-ShopPlanner', 'GuildPanel_shopTab', (el) =>
-            this._mountShopPlannerButton(el)
-        );
+        // Coming back to the shop also makes its tiles reachable: every open copy of the walker redraws, or a step
+        // blocked on "open Guild → Shop" (drawn while the marketplace was up) stays disabled
+        const unregisterShop = domObserver.onClass('GuildCreditValue-ShopPlanner', 'GuildPanel_shopTab', (el) => {
+            this._mountShopPlannerButton(el);
+            this._walker.rerender();
+        });
         this.unregisterObservers.push(unregisterShop);
         // The credits grid can render after the tab itself (live: the tab's first sighting found no heading row), so
         // the heading row is watched too, and the shop already on screen is caught up now
@@ -1562,7 +1565,9 @@ class GuildCreditValue {
             'GuildPanel_sectionLabelRow',
             (row) => {
                 const shop = row.closest?.(SHOP_TAB_SELECTOR);
-                if (shop) this._mountShopPlannerButton(shop);
+                if (!shop) return;
+                this._mountShopPlannerButton(shop);
+                this._walker.rerender();
             }
         );
         this.unregisterObservers.push(unregisterShopRow);

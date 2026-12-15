@@ -457,6 +457,52 @@ describe('shrine planner walker and pop-out', () => {
         );
     });
 
+    test('back on Guild → Shop after the marketplace, the blocked walker comes back to life', () => {
+        game.inventory = [{ itemHrid: IRON, itemLocationHrid: '/item_locations/inventory', count: 250 }];
+        const modal = openModal();
+        setTarget(modal, FORCE, 3);
+        modal.querySelector('.mwi-shrine-popout-btn').click();
+        modal.remove();
+        for (const handler of game.listeners.items_updated || []) handler();
+        vi.advanceTimersByTime(100);
+        const next = () => barOf(popout()).querySelector('.mwi-shrine-walk-next');
+        expect(next().disabled).toBe(true);
+
+        // The shop tab renders, then its credits grid (the game's tile keyed by the credit hrid)
+        const root = document.createElement('div');
+        root.id = 'root';
+        document.body.appendChild(root);
+        const shop = document.createElement('div');
+        shop.className = 'GuildPanel_shopTab__18dJW';
+        document.body.appendChild(shop);
+        game.observers.GuildPanel_shopTab(shop);
+        const grid = document.createElement('div');
+        grid.className = 'GuildPanel_tileGrid__21UWA';
+        grid.innerHTML =
+            '<div class="GuildPanel_sectionHeader___R6-d"><div class="GuildPanel_sectionLabelRow__1T5JJ">' +
+            '<div class="GuildPanel_sectionLabel__3YKEf">Guild Credits</div></div></div>' +
+            '<div class="GuildPanel_guildTile__2zFmu"></div>';
+        shop.appendChild(grid);
+        const tile = grid.querySelector('[class*="GuildPanel_guildTile"]');
+        const node = (stateNode, extra = {}) => ({
+            stateNode,
+            memoizedProps: {},
+            child: null,
+            sibling: null,
+            ...extra,
+        });
+        const tileFiber = node(tile, { key: TRADE, memoizedProps: { onClick: () => {} } });
+        const gridFiber = node(grid, { child: tileFiber });
+        const shopFiber = node(shop, { child: gridFiber });
+        root._reactRootContainer = { current: node(null, { child: shopFiber }) };
+        game.observers.GuildPanel_sectionLabelRow(grid.querySelector('[class*="GuildPanel_sectionLabelRow"]'));
+
+        expect(next().disabled).toBe(false);
+        expect(barOf(popout()).querySelector('.mwi-shrine-walk-status').textContent).toContain(
+            'open the Trade exchange, then exchange 250 Iron Bar'
+        );
+    });
+
     test('closing the pop-out, or turning the feature off, releases its panel and listeners', () => {
         const modal = openModal();
         const before = (game.listeners.items_updated || []).length;
