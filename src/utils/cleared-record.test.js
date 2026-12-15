@@ -427,6 +427,33 @@ describe("an entry recorded after this device's own Clear", () => {
         expect(entryStamp()).toBeGreaterThan(stamps[2]);
     });
 
+    test('the floor survives a reload: a stored Clear read back holds entries up, and the fold keeps them', () => {
+        vi.setSystemTime(SERVER + 180_000);
+        const clear = clearStamp();
+        // The reload: page memory is gone, the stored record is not
+        resetOwnClear();
+        const stored = clearedRecord([{ id: 'old', at: clear - 10_000 }], clear);
+        const fold = mergeClearable(union, (entry) => entry.at, { label: 'reload' });
+        fold(stored, clearedRecord([], 0));
+        vi.setSystemTime(SERVER + 185_000);
+        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+        const at = entryStamp();
+        expect(at).toBe(clear + 1);
+        const folded = fold(stored, clearedRecord([{ id: 'new', at }], 0));
+        expect(entriesOf(folded).map((entry) => entry.id)).toEqual(['new']);
+    });
+
+    test('another tab holding a stored future Clear it did not make floors its entries too', () => {
+        vi.setSystemTime(SERVER + 185_000);
+        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+        const clear = SERVER + 180_000;
+        const fold = mergeClearable(union, (entry) => entry.at, { label: 'tab' });
+        fold(clearedRecord([], clear), clearedRecord([], 0));
+        const at = entryStamp();
+        expect(at).toBe(clear + 1);
+        expect(entriesOf(fold(clearedRecord([], clear), clearedRecord([{ id: 'new', at }], 0))).length).toBe(1);
+    });
+
     test('a Clear far ahead of the server holds nothing up: it is clamped, not believed', () => {
         vi.setSystemTime(SERVER + 3_600_000);
         clearStamp();

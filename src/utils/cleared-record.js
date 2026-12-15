@@ -203,6 +203,8 @@ export function withClearClamps(record) {
 let lastOwnClear = 0;
 /** The last stamp `entryStamp` held at a Clear, so the next one is later */
 let lastHeld = 0;
+/** The latest clear epoch any record read here carried: a Clear made before a reload, or in another tab */
+let heldClear = 0;
 
 /**
  * The moment to stamp a Clear with: the earlier of this device's clock and the server's. Entries are stamped with
@@ -219,7 +221,7 @@ export function clearStamp() {
 
 /**
  * The moment to stamp an entry a Clear is compared against: the server's clock, and never before a Clear this device
- * stamped. A device pressing Clear before it has learned the server's offset stamps it on its own, fast, clock;
+ * stamped or any record it has read carries (so a reload, or another tab, keeps the floor). A device pressing Clear before it has learned the server's offset stamps it on its own, fast, clock;
  * once the offset is learned `serverNow()` is behind that Clear, and the entries recorded after it would be dropped by
  * it. Held at the Clear, they are kept. Only a Clear within {@link CLEAR_FUTURE_TOLERANCE_MS} of the server holds
  * entries up: a farther one is clamped to the server's time on its first fold, and pinning entries to it would put
@@ -228,7 +230,8 @@ export function clearStamp() {
  * @returns {number} Epoch milliseconds
  */
 export function entryStamp(at = serverNow()) {
-    const floor = lastOwnClear > 0 && lastOwnClear <= serverNow() + CLEAR_FUTURE_TOLERANCE_MS ? lastOwnClear + 1 : 0;
+    const latest = Math.max(lastOwnClear, heldClear);
+    const floor = latest > 0 && latest <= serverNow() + CLEAR_FUTURE_TOLERANCE_MS ? latest + 1 : 0;
     if (at >= floor) return at;
     // Held at the Clear: each stamp one past the last, so records keyed by their stamp (a room by run and start, a
     // check by its time) keep distinct entries, in order. Held across every record, since a Clear anywhere only
@@ -241,6 +244,7 @@ export function entryStamp(at = serverNow()) {
 export function resetOwnClear() {
     lastOwnClear = 0;
     lastHeld = 0;
+    heldClear = 0;
 }
 
 /**
@@ -309,7 +313,11 @@ export function entriesOf(value) {
  */
 export function clearedAtOf(value) {
     if (Array.isArray(value)) return 0;
-    return Number(value?.clearedAt) || 0;
+    const at = Number(value?.clearedAt) || 0;
+    // Every record read here (a load folds the stored one, a save folds again) tells the floor of `entryStamp` about
+    // the Clear it carries: the floor must not live only in the page that pressed Clear
+    if (at > heldClear) heldClear = at;
+    return at;
 }
 
 /**
