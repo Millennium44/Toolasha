@@ -23,13 +23,22 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { nextPriceUp } from '../../utils/market-values.js';
-import { findQuantityInput, modalItemHrid } from '../../utils/marketplace-autofill.js';
+import {
+    commitPriceInput,
+    findQuantityInput,
+    modalItemHrid,
+    withPriceInput,
+} from '../../utils/marketplace-autofill.js';
 import { parseGameNumber, parseItemCount } from '../../utils/number-parser.js';
+import { setReactInputValue } from '../../utils/react-input.js';
+import { tradableRangeFrom } from '../../utils/tradable-range.js';
 
 const SETTING = 'market_instantOrderGap';
 const LINE_CLASS = 'mwi-instant-order-gap';
 const FILL_CLASS = 'mwi-buy-listing-fill';
+const FILL_ALL_CLASS = 'mwi-buy-listing-fill-all';
 // Price levels named in the fill line before the rest are folded into "+N more"
 const MAX_LEVELS_SHOWN = 4;
 // A bad book can put the two prices very far apart; there is no point counting every step
@@ -149,6 +158,53 @@ export function walkAsks(asks, limit, quantity) {
 }
 
 /**
+ * The price that gets the most of an order filled: the lowest ask level whose running total of units (cheapest
+ * first) covers the quantity, or, when no visible level does or it lies above the dialog's tradable-range Max, the
+ * Max with whatever fills there.
+ * @param {Array<{price: number, quantity: number}>|undefined} asks - Every ask, the player's own included
+ * @param {number} quantity - Units wanted
+ * @param {number} limit - The price the form is set to
+ * @param {number|null} max - The dialog's tradable-range Max, null when it names none
+ * @returns {{price: number, filled: number, capped: boolean, visible?: boolean}|null} null when no price above `limit` fills more
+ */
+export function fillAllTarget(asks, quantity, limit, max) {
+    const levels = new Map();
+    for (const ask of Array.isArray(asks) ? asks : []) {
+        if (!ask || !(ask.price > 0) || !(ask.quantity > 0)) continue;
+        levels.set(ask.price, (levels.get(ask.price) || 0) + ask.quantity);
+    }
+    const prices = [...levels.keys()].sort((a, b) => a - b);
+    let running = 0;
+    let cover = null;
+    for (const price of prices) {
+        running += levels.get(price);
+        if (running >= quantity) {
+            cover = price;
+            break;
+        }
+    }
+    if (cover !== null && (max === null || cover <= max)) {
+        return cover > limit ? { price: cover, filled: quantity, capped: false } : null;
+    }
+    if (max === null || !(max > limit)) return null;
+    const filled = walkAsks(asks, max, quantity).filled;
+    if (!(filled > walkAsks(asks, limit, quantity).filled)) return null;
+    // No visible level covers it: the book only shows its top rows, so what fills at Max is what is visible
+    return { price: max, filled, capped: true, visible: cover === null };
+}
+
+/**
+ * @param {{price: number, filled: number, capped: boolean}} target
+ * @param {number} quantity
+ * @returns {string} The button's label
+ */
+export function fillAllLabel(target, quantity) {
+    return target.capped
+        ? `Fill ${formatWithSeparator(target.filled)}${target.visible ? ' visible' : ''} at ${formatWithSeparator(target.price)} (max)`
+        : `Fill all ${formatWithSeparator(quantity)} at ${formatWithSeparator(target.price)}`;
+}
+
+/**
  * A coin amount for the fill line: whole figures under a million, then K/M/B with up to two decimals, trailing zeros dropped.
  * @param {number} value
  * @returns {string}
@@ -167,8 +223,22 @@ function coinText(value) {
  */
 export function fillText(walk, limit) {
     if (walk.filled <= 0) return { text: 'None fill now', title: '' };
-    let text = `Avg ${coinText(walk.cost / walk.filled)}`;
-    if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+    const avg = coinText(walk.cost / walk.filled);
+    let text;
+    if (walk.rest > 0 && !walk.askAbove) {
+        // Every visible ask is used and the book shows only its top rows: more may fill beyond it, so no held figure
+        text = `Fills ${formatWithSeparator(walk.filled)} for ${coinText(walk.cost)} (avg ${avg}) from the visible book`;
+        if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+        text += ` \u00b7 ${formatWithSeparator(walk.rest)} more may fill beyond it or stay as a buy order`;
+    } else if (walk.rest > 0) {
+        // Units no ask takes stay as an open buy order at the limit, paid for up front (measured live)
+        text = `Fills ${formatWithSeparator(walk.filled)} now for ${coinText(walk.cost)} (avg ${avg})`;
+        if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+        text += ` \u00b7 ${formatWithSeparator(walk.rest)} stay as a buy order at ${coinText(limit)} (${coinText(walk.rest * limit)} held)`;
+    } else {
+        text = `You actually pay ${coinText(walk.cost)} \u00b7 avg ${avg}`;
+        if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+    }
     const shown = walk.levels
         .slice(0, MAX_LEVELS_SHOWN)
         .map((l) => `${formatWithSeparator(l.quantity)} @ ${coinText(l.price)}`);
@@ -195,8 +265,19 @@ function modalPrice(modal) {
     const input = row.querySelector('input');
     if (input) return parseItemCount(input.value, 0);
     const text = row.querySelector('div[class*="MarketplacePanel_priceDisplay"]')?.textContent;
+    // An abbreviated display ("470K") would parse as 470: an unknown price, not a small one
+    if (/[a-z]/i.test(String(text || ''))) return 0;
     const price = parseGameNumber(text, 0);
     return price > 0 ? price : 0;
+}
+
+/**
+ * The Max of the dialog's tradable range.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {number|null} null when the dialog names no range
+ */
+function modalMax(modal) {
+    return tradableRangeFrom(modal.textContent || '')?.max ?? null;
 }
 
 /**
@@ -332,11 +413,15 @@ class InstantOrderGap {
         const itemHrid = modalItemHrid(modal);
         const level = modalEnhancementLevel(modal);
         const cached = itemHrid ? this.orderBooks.get(itemHrid) : null;
-        let books = cached && Date.now() - cached.receivedAt <= MAX_BOOK_AGE_MS ? cached.books : null;
-        if (!books && kind === 'listing') books = lastBookFor(itemHrid);
+        const books = cached && Date.now() - cached.receivedAt <= MAX_BOOK_AGE_MS ? cached.books : null;
+        const fillBooks = books || (kind === 'listing' || kind === 'buy' ? lastBookFor(itemHrid) : null);
         if (kind === 'listing') {
             existing?.remove();
-            this.refreshFill(modal, books && books.itemHrid === itemHrid ? bookAtLevel(books.orderBooks, level) : null);
+            this.refreshFill(
+                modal,
+                fillBooks && fillBooks.itemHrid === itemHrid ? bookAtLevel(fillBooks.orderBooks, level) : null,
+                kind
+            );
             return;
         }
         const gap =
@@ -344,6 +429,14 @@ class InstantOrderGap {
                 ? measureGap(bookAtLevel(books.orderBooks, level), level)
                 : null;
 
+        if (kind === 'buy') {
+            this.refreshFill(
+                modal,
+                fillBooks && fillBooks.itemHrid === itemHrid ? bookAtLevel(fillBooks.orderBooks, level) : null,
+                kind,
+                gap && gap.steps >= MIN_STEPS_TO_WARN
+            );
+        }
         if (!gap || gap.steps < MIN_STEPS_TO_WARN) {
             existing?.remove();
             return;
@@ -361,6 +454,13 @@ class InstantOrderGap {
             if (quantityRow) quantityRow.insertAdjacentElement('beforebegin', el);
             else modal.appendChild(el);
         }
+        // The Buy Now fill line sits right under the step line, whichever of the two was drawn first
+        const fillLine = kind === 'buy' ? modal.querySelector(`.${FILL_CLASS}`) : null;
+        if (fillLine && fillLine.previousElementSibling !== el) el.insertAdjacentElement('afterend', fillLine);
+        // The fill-all button stays right under the fill line
+        const fillAll = modal.querySelector(`.${FILL_ALL_CLASS}`);
+        if (fillLine && fillAll && fillLine.nextElementSibling !== fillAll)
+            fillLine.insertAdjacentElement('afterend', fillAll);
         el.textContent = gapText(kind, { steps: gap.steps, each: gap.ask - gap.bid }, quantity);
     }
 
@@ -368,15 +468,20 @@ class InstantOrderGap {
      * Draw, update or remove the fill line of a New Buy Listing form.
      * @param {HTMLElement} modal - Modal container element
      * @param {{asks?: Array<{price: number, quantity: number}>}|null} book - The form item's book at the form's level
+     * @param {'listing'|'buy'} kind
+     * @param {boolean} [stepLine=false] - Buy Now: the step line is showing, so the fill line goes under it
      */
-    refreshFill(modal, book) {
+    refreshFill(modal, book, kind, stepLine = false) {
         const existing = modal.querySelector(`.${FILL_CLASS}`);
         const quantity = parseItemCount(findQuantityInput(modal)?.value, 0);
         const limit = modalPrice(modal);
         if (!book || !(quantity > 0) || !(limit > 0)) {
             existing?.remove();
+            modal.querySelector(`.${FILL_ALL_CLASS}`)?.remove();
             return;
         }
+        // Every ask counts, the player's own included: the game fills a buy order against the player's own resting asks
+        const asks = book.asks;
         const el = existing || document.createElement('div');
         if (!existing) {
             el.className = FILL_CLASS;
@@ -386,17 +491,77 @@ class InstantOrderGap {
                 (node) => !node.querySelector('div, span') && /^\s*You Pay/.test(node.textContent || '')
             );
             const quantityRow = modal.querySelector('div[class*="MarketplacePanel_quantityInputs"]');
-            const anchor = youPay || quantityRow;
+            const anchor = (stepLine && modal.querySelector(`.${LINE_CLASS}`)) || youPay || quantityRow;
             if (anchor) anchor.insertAdjacentElement('afterend', el);
             else modal.appendChild(el);
         }
-        const { text, title } = fillText(walkAsks(book.asks, limit, quantity), limit);
+        const walk = walkAsks(asks, limit, quantity);
+        const { text, title } = fillText(walk, limit);
         el.textContent = text;
         el.title = title;
+        const target = walk.rest > 0 ? fillAllTarget(asks, quantity, limit, modalMax(modal)) : null;
+        this.refreshFillAll(modal, el, target, quantity);
+    }
+
+    /**
+     * Draw, update or remove the button under the fill line that sets the price at which the order fills.
+     * @param {HTMLElement} modal - Modal container element
+     * @param {HTMLElement} fillLine - The fill line it sits under
+     * @param {ReturnType<typeof fillAllTarget>} target - null removes the button
+     * @param {number} quantity
+     */
+    refreshFillAll(modal, fillLine, target, quantity) {
+        const existing = modal.querySelector(`.${FILL_ALL_CLASS}`);
+        if (!target || isIronCowCharacter()) {
+            existing?.remove();
+            return;
+        }
+        const button = existing || document.createElement('button');
+        if (!existing) {
+            button.type = 'button';
+            button.className = FILL_ALL_CLASS;
+            button.style.cssText = `display: block; margin: 4px auto; padding: 3px 10px; font-size: 13px; cursor: pointer; color: ${config.COLOR_INFO}; background: transparent; border: 1px solid ${config.COLOR_INFO}; border-radius: 4px;`;
+            button.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                this.pressFillAll(modal, Number(button.dataset.price));
+            });
+        }
+        if (fillLine.nextElementSibling !== button) fillLine.insertAdjacentElement('afterend', button);
+        button.dataset.price = String(target.price);
+        const label = fillAllLabel(target, quantity);
+        if (button.textContent !== label) button.textContent = label;
+    }
+
+    /**
+     * Set the form's price to the button's price, the way the game's own price control does: wake the price
+     * control, write its input through React. Never presses Buy or Post.
+     * @param {HTMLElement} modal - Modal container element
+     * @param {number} price
+     */
+    pressFillAll(modal, price) {
+        if (!(price > 0)) return;
+        const quantityInput = findQuantityInput(modal);
+        const quantity = quantityInput?.value;
+        withPriceInput(modal, (input) => {
+            if (!modal.isConnected) return;
+            // The exact live price, read after waking the control: never write a price that is not a raise
+            const live = parseItemCount(input.value, NaN);
+            if (!Number.isFinite(live) || !(price > live)) return;
+            setReactInputValue(input, String(price), { focus: false, dispatchChange: true });
+            // The game takes the price (and redraws You Pay) on Enter or blur, not on the typed draft
+            commitPriceInput(input);
+            // A price change can make the game re-derive the quantity; put back what was asked for
+            const after = findQuantityInput(modal);
+            if (after && quantity !== undefined && after.value !== quantity) {
+                setReactInputValue(after, quantity, { focus: false });
+            }
+            this.refresh(modal);
+        });
     }
 
     disable() {
-        document.querySelectorAll(`.${LINE_CLASS}, .${FILL_CLASS}`).forEach((el) => el.remove());
+        document.querySelectorAll(`.${LINE_CLASS}, .${FILL_CLASS}, .${FILL_ALL_CLASS}`).forEach((el) => el.remove());
         this.cleanupRegistry.cleanupAll();
         this.processedModals = new WeakSet();
         this.openModals = new Map();

@@ -13,6 +13,7 @@
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
+import { GAME } from '../../utils/selectors.js';
 import { showToast } from '../../utils/toast.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
@@ -81,12 +82,35 @@ function createButton() {
 }
 
 /**
+ * Take our button (and its holder) out of one block and show the heading again.
+ * @param {Element} grid - The BattlePanel_combatConsumables element
+ */
+function removeButton(grid) {
+    grid.querySelectorAll(`.${BUTTON_CLASS}`).forEach((el) => {
+        if (el.parentElement?.previousElementSibling?.hasAttribute(HIDDEN_LABEL_ATTR)) el.parentElement.remove();
+        else el.remove();
+    });
+    grid.querySelectorAll(`[${HIDDEN_LABEL_ATTR}]`).forEach((label) => {
+        label.style.display = '';
+        label.removeAttribute(HIDDEN_LABEL_ATTR);
+    });
+}
+
+/**
  * Replace the "Consumables" heading with the button, once per rendered block. With no heading found nothing
  * is added. `disable()` takes the button out and shows the heading again.
  * @param {Element} grid - The BattlePanel_combatConsumables element
  */
 export function injectButton(grid) {
-    if (!grid || !hasGameClass(grid, 'BattlePanel_combatConsumables') || grid.querySelector(`.${BUTTON_CLASS}`)) return;
+    if (!grid || !hasGameClass(grid, 'BattlePanel_combatConsumables')) return;
+    // A spectated guild trial draws the same battle panel inside the Guild panel; it has no supplies to buy.
+    // Same structural test as combat-unit-buff-bars.js's isTrialArea. A block that turns out to be the
+    // trial's after we injected gets its heading back.
+    if (grid.closest?.(GAME.GUILD_PANEL)) {
+        removeButton(grid);
+        return;
+    }
+    if (grid.querySelector(`.${BUTTON_CLASS}`)) return;
     // The game says this character cannot trade: there is nothing to buy supplies from
     if (isIronCowCharacter()) return;
     // No heading, no button: never guess a spot in a block that is not the real consumables block

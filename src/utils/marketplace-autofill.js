@@ -320,7 +320,7 @@ function modalEnhancementLevel(modal) {
  * @param {HTMLElement} modal - Modal container element
  * @param {Function} apply - Called with the live input, now or once it wakes
  */
-function withPriceInput(modal, apply) {
+export function withPriceInput(modal, apply) {
     const row = priceRow(modal);
     if (!row) return;
     const input = row.querySelector('input');
@@ -333,6 +333,24 @@ function withPriceInput(modal, apply) {
         const revealed = row.querySelector('input');
         if (revealed) apply(revealed);
     }, PRICE_WAKE_MS);
+}
+
+/**
+ * Commit the price a woken price input holds, the way the game's own control does.
+ *
+ * The game keeps what is typed in the price input as a draft and only takes it as the order's price (which is
+ * what "You Pay" and the availability line read, and where the price is snapped to a valid step) when the
+ * input is committed: Enter or blur (`handleCommitPriceInput`). A write that stops at the draft shows the new
+ * price in the box while the dialog still prices the order at the old one. Enter is dispatched on a timer so
+ * the draft written just before has been taken into the game's state.
+ *
+ * @param {HTMLInputElement} input - The price input just written
+ */
+export function commitPriceInput(input) {
+    setTimeout(() => {
+        if (!input?.isConnected) return;
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    }, 0);
 }
 
 /**
@@ -371,6 +389,7 @@ function stepPriceToCover(modal, listings, quantity, target, budget) {
         if (current === null || !Number.isFinite(wanted) || !(wanted > current)) return;
 
         setReactInputValue(input, String(wanted), { focus: false, dispatchChange: true });
+        commitPriceInput(input);
         // A price change can make the game re-derive the quantity, so the amount
         // that was asked for is written back after every step.
         fillQuantity(modal, quantity);
