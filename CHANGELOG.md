@@ -240,7 +240,7 @@ In areas that drop several items, the action bar counted only the first one: Far
 
 ### Action bar and rate fixes
 
-- The live action countdown no longer freezes when the game redraws the bar.
+- The live action countdown no longer freezes when the game redraws the bar, or while a guild trial's fight is open.
 - Gathering stats and max-craftable counts redraw on a house, seal, guild or achievement buff change.
 - Production income counts Invigoration, and tea and gear advice counts Epiphany.
 - Pinned actions refresh once a minute old, and "Can produce" counts Artisan.

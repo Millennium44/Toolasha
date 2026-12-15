@@ -53,7 +53,7 @@ const { default: domObserver } = await import('../../core/dom-observer.js');
 /** @returns {HTMLElement} A progress-bar text element attached to the document */
 function mountBar() {
     document.body.innerHTML =
-        '<div class="ProgressBar_progressBar"><div class="ProgressBar_text"><span>5.0s</span></div></div>';
+        '<div class="Header_currentAction__3IaOm"><div class="ProgressBar_progressBar"><div class="ProgressBar_text"><span>5.0s</span></div></div></div>';
     return document.querySelector('.ProgressBar_text');
 }
 
@@ -216,10 +216,11 @@ describe('tick loop lifetime', () => {
  */
 function mountAnimatedBar({ text, scaleX, duration }) {
     document.body.innerHTML =
+        '<div class="Header_currentAction__3IaOm">' +
         '<div class="ProgressBar_progressBar__abc">' +
         '<div class="ProgressBar_innerBarContainer__def"><div class="ProgressBar_innerBar__ghi"></div></div>' +
         `<div class="ProgressBar_text__jkl"><span>${text}</span></div>` +
-        '</div>';
+        '</div></div>';
 
     vi.stubGlobal('getComputedStyle', (el) => ({
         transform: `matrix(${scaleX}, 0, 0, 1, 0, 0)`,
@@ -297,10 +298,11 @@ describe('trusting the animation', () => {
 function mountChangeableBar(initial) {
     const state = { ...initial };
     document.body.innerHTML =
+        '<div class="Header_currentAction__3IaOm">' +
         '<div class="ProgressBar_progressBar__abc">' +
         '<div class="ProgressBar_innerBarContainer__def"><div class="ProgressBar_innerBar__ghi"></div></div>' +
         `<div class="ProgressBar_text__jkl"><span>${state.text}</span></div>` +
-        '</div>';
+        '</div></div>';
     const span = document.querySelector('[class*="ProgressBar_text"] span');
 
     vi.stubGlobal('getComputedStyle', (el) => ({
@@ -396,5 +398,72 @@ describe('a bar printing progress rather than a total', () => {
 
         expect(actionCountdown.textTotalTime).toBe(8.5);
         expect(bar.span.textContent).toBe('4.3s / 8.5s');
+    });
+});
+
+/**
+ * Adds a combat unit's ability-cast bar, as a guild trial's battle view in Guild > In Progress
+ * draws one per unit. It carries the same `ProgressBar_text` class as the action bar.
+ * @param {string} name - The cast bar's label
+ * @param {{before?: boolean}} [options] - Put it ahead of the action bar in document order
+ * @returns {HTMLElement} The cast bar's text element
+ */
+function mountCastBar(name, { before = false } = {}) {
+    const unit = document.createElement('div');
+    unit.className = 'GuildPanel_guildPanel__x';
+    unit.innerHTML =
+        '<div class="CombatUnit_combatUnit__1m3XT"><div class="ProgressBar_progressBar__Os8fm">' +
+        `<div class="ProgressBar_text__102Yn"><span>${name}</span></div></div></div>`;
+    if (before) document.body.prepend(unit);
+    else document.body.append(unit);
+    return unit.querySelector('[class*="ProgressBar_text"]');
+}
+
+describe('only the action bar is counted down', () => {
+    test('a combat unit cast bar seen after the action bar does not take the countdown', () => {
+        const bar = mountBar();
+        actionCountdown.initialize();
+        actionCountdown.totalTime = 5;
+        actionCountdown.lastCompletedAt = Date.now();
+
+        const cast = mountCastBar("Nature's Veil");
+        handlers.classCallback(cast);
+        vi.advanceTimersByTime(300);
+
+        expect(actionCountdown.textEl).toBe(bar);
+        expect(bar.querySelector('span').textContent).toMatch(/s \/ 5\.0s$/);
+        expect(cast.querySelector('span').textContent).toBe("Nature's Veil");
+    });
+
+    test('the catch-up scan skips a cast bar earlier in the page', () => {
+        handlers.domReady = false;
+        const bar = mountBar();
+        mountCastBar('Auto Attack', { before: true });
+        actionCountdown.initialize();
+
+        handlers.readyCallback();
+        expect(actionCountdown.textEl).toBe(bar);
+    });
+
+    test('a replaced action bar is rebound past a cast bar earlier in the page', () => {
+        mountBar();
+        actionCountdown.initialize();
+        const swapped = mountBar();
+        mountCastBar('Entangle', { before: true });
+
+        vi.advanceTimersByTime(200);
+        expect(actionCountdown.textEl).toBe(swapped);
+    });
+
+    test('with only cast bars on screen the loop stays stopped', () => {
+        const bar = mountBar();
+        actionCountdown.initialize();
+        bar.remove();
+        const cast = mountCastBar('Auto Attack');
+
+        vi.advanceTimersByTime(200);
+        handlers.actionCompleted();
+        expect(actionCountdown.timerId).toBeNull();
+        expect(cast.querySelector('span').textContent).toBe('Auto Attack');
     });
 });

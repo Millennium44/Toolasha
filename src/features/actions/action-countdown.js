@@ -72,6 +72,26 @@ function parsePrintedTotal(text) {
     return match ? parseFloat(match[1]) : NaN;
 }
 
+/**
+ * The game's current-action area in the header, which holds the one bar this counts down.
+ *
+ * `ProgressBar_text` is the game's generic progress-bar class, not the action bar's: every combat
+ * unit's ability-cast bar ("Auto Attack", "Entangle") carries it too. A guild trial's battle view in
+ * Guild > In Progress draws a grid of them, and binding to whichever one appeared last left the
+ * action bar frozen on its last readout while the countdown drove a cast bar.
+ */
+const ACTION_AREA_SELECTOR = '[class*="Header_currentAction"]';
+const ACTION_BAR_TEXT_SELECTOR = `${ACTION_AREA_SELECTOR} [class*="ProgressBar_text"]`;
+
+/**
+ * Whether a progress-bar readout belongs to the action bar rather than another panel's bar.
+ * @param {Element} el - A `ProgressBar_text` element
+ * @returns {boolean} True when it sits in the header's current-action area
+ */
+function isActionBarText(el) {
+    return !!el?.closest?.(ACTION_AREA_SELECTOR);
+}
+
 class ActionCountdown {
     constructor() {
         this.initialized = false;
@@ -123,14 +143,14 @@ class ActionCountdown {
         dataManager.on('action_completed', this.actionCompletedHandler);
 
         this.unregisterObserver = domObserver.onClass('ActionCountdown', 'ProgressBar_text', (el) => {
-            this._onProgressBarText(el);
+            if (isActionBarText(el)) this._onProgressBarText(el);
         });
 
         // @run-at document-start: a progress bar rendered before the shared observer attaches to
         // document.body is invisible to the class watcher, so the catch-up scan waits for the
         // observer's actual-ready signal (immediate if it is already attached).
         this.unregisterReady = domObserver.onReady('ActionCountdownCatchUp', () => {
-            const existing = document.querySelector('[class*="ProgressBar_text"]');
+            const existing = document.querySelector(ACTION_BAR_TEXT_SELECTOR);
             if (existing) {
                 this._onProgressBarText(existing);
             }
@@ -185,7 +205,7 @@ class ActionCountdown {
      */
     _rebindTextEl() {
         if (this.textEl?.isConnected) return true;
-        const found = document.querySelector('[class*="ProgressBar_text"]');
+        const found = document.querySelector(ACTION_BAR_TEXT_SELECTOR);
         if (!found) return false;
         this._onProgressBarText(found);
         return true;
