@@ -24,7 +24,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { findEnhanceItemMenu, menuTiles, tileItemHrid, ENHANCE_BUCKET } from './enhancement-item-selector.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
-import { togglePin, orderTiles, sameOrder, mergePins } from '../../utils/item-picker-pins.js';
+import { togglePin, orderTiles, sameOrder, mergePins, isPinned as isPinnedHrid } from '../../utils/item-picker-pins.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 
 export { togglePin, orderTiles, sameOrder, mergePins };
@@ -263,7 +263,7 @@ class EnhancementItemPins {
         const itemHrid = tileItemHrid(tile);
         if (!itemHrid) return;
 
-        const isPinned = pinned.includes(itemHrid);
+        const isPinned = isPinnedHrid(pinned, itemHrid);
         // The pin hangs off whichever element the grid can actually move, which
         // is a wrapper around the tile rather than the tile itself — so the
         // hover rule is keyed to a class of ours rather than the game's

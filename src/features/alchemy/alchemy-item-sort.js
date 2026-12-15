@@ -81,7 +81,7 @@ import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { calcXpPerAction } from './alchemy-rankings.js';
 import { findAlchemizeMenu, activeAlchemyAction, menuTiles, tileItemHrid } from './alchemy-item-selector.js';
 import alchemyItemPins from './alchemy-item-pins.js';
-import { orderTiles, sameOrder } from '../../utils/item-picker-pins.js';
+import { orderTiles, sameOrder, pinRanks } from '../../utils/item-picker-pins.js';
 import { tileEnhancementLevel } from '../../utils/item-selector-dom.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
@@ -557,7 +557,7 @@ class AlchemyItemSort {
      * @returns {{fixed: HTMLElement[], front: HTMLElement[], rest: HTMLElement[]}}
      */
     pinBuckets(tiles, action) {
-        const pinnedRank = new Map(alchemyItemPins.pinnedFor(action).map((hrid, index) => [hrid, index]));
+        const pinnedRank = pinRanks(alchemyItemPins.pinnedFor(action));
 
         const fixed = []; // the "Remove" cell, standing for no item
         const front = [];

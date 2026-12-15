@@ -11,6 +11,36 @@
  * arguments — so it is safe to load into more than one production bundle.
  */
 
+import { otherBeltHrid, sameItemHrid } from './talisman-belt-aliases.js';
+
+/**
+ * Whether an item is pinned, a belt under either of its names (the 2026-12-13 rename).
+ * @param {string[]} pinned - Pinned hrids
+ * @param {string} itemHrid - Item
+ * @returns {boolean}
+ */
+export function isPinned(pinned, itemHrid) {
+    return (pinned || []).some((hrid) => sameItemHrid(hrid, itemHrid));
+}
+
+/**
+ * Pin position by hrid, with a belt's other name at the same position so a tile under the name the game lists
+ * now finds a pin saved under the old one. A name pinned itself keeps its own position.
+ * @param {string[]} pinned - Pinned hrids, in pin order
+ * @returns {Map<string, number>}
+ */
+export function pinRanks(pinned) {
+    const rank = new Map();
+    (pinned || []).forEach((hrid, index) => {
+        if (!rank.has(hrid)) rank.set(hrid, index);
+    });
+    (pinned || []).forEach((hrid, index) => {
+        const other = otherBeltHrid(hrid);
+        if (other && !rank.has(other)) rank.set(other, index);
+    });
+    return rank;
+}
+
 /**
  * Add or remove an item from one bucket's pins.
  *
@@ -27,7 +57,10 @@ export function togglePin(pins, bucket, itemHrid) {
     if (!bucket || !itemHrid) return pins || {};
 
     const current = (pins || {})[bucket] || [];
-    const next = current.includes(itemHrid) ? current.filter((hrid) => hrid !== itemHrid) : [...current, itemHrid];
+    // A belt pinned under its other hrid (the 2026-12-13 rename) is the same pin: toggling it unpins that name
+    const next = isPinned(current, itemHrid)
+        ? current.filter((hrid) => !sameItemHrid(hrid, itemHrid))
+        : [...current, itemHrid];
 
     return { ...pins, [bucket]: next };
 }
@@ -48,7 +81,7 @@ export function togglePin(pins, bucket, itemHrid) {
  */
 export function orderTiles(tiles, pinned, hridOf) {
     const list = tiles || [];
-    const rank = new Map((pinned || []).map((hrid, index) => [hrid, index]));
+    const rank = pinRanks(pinned);
 
     // The "Remove" cell shares the grid and stands for no item. It keeps the
     // first slot rather than being swept along with the unpinned items, so
@@ -101,4 +134,4 @@ export function mergePins(stored, memory) {
     return out;
 }
 
-export default { togglePin, orderTiles, sameOrder, mergePins };
+export default { togglePin, orderTiles, sameOrder, mergePins, isPinned, pinRanks };
