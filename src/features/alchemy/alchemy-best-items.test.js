@@ -3553,6 +3553,20 @@ describe('the folded dialog header on a ranking tab', () => {
         expect(bestItems.modal.querySelectorAll('tbody tr').length).toBe(1);
     });
 
+    test('a ranking that moves while folded moves the line with it, and the body stays folded', () => {
+        draw([row('donut', 1_200_000)]);
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('Coinify: donut \u00b7 1.2M/hr');
+        bestItems.cachedRankings.coinify = [row('donut', 1_200_000), row('cake', 3_400_000)];
+        bestItems.renderTable();
+        expect(line().textContent).toBe('Coinify: cake \u00b7 3.4M/hr');
+        expect(bestItems.modal.querySelector('[data-mwi-best-table]').style.display).toBe('none');
+        // Another character's market: the old top row must not outlive the ranking it came from
+        bestItems.cachedRankings.coinify = [];
+        bestItems.renderTable();
+        expect(line().textContent).toBe('Coinify: no items');
+    });
+
     test('a closed dialog and a throwing read show nothing', () => {
         draw([row('donut', 5)]);
         bestItems.modal.style.display = 'none';
