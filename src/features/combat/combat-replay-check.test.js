@@ -177,6 +177,7 @@ import replayCheck, {
 } from './combat-replay-check.js';
 import combatRecorder from './combat-recorder.js';
 import { noteServerStamp, resetServerClock } from '../../core/server-clock.js';
+import { clearStamp, resetOwnClear } from '../../utils/cleared-record.js';
 import { resetRecordTargetCache } from './combat-record-control.js';
 import { ROW_COLORS } from '../../utils/overlay-format.js';
 import recording from '../../utils/__fixtures__/combat-run.json';
@@ -3930,6 +3931,20 @@ describe('stamps taken on the server clock', () => {
     test('a clock a few seconds out is left as it is', () => {
         clockOut(8_000);
         expect(observeRecording(recording, { zoneHrid: '/z', difficultyTier: 0 }).recordedAt).toBe(SERVER + 8_000);
+    });
+
+    test("two checks inside the window after this device's own Clear keep distinct stamps, in order", () => {
+        resetServerClock();
+        resetOwnClear();
+        vi.setSystemTime(SERVER + 180_000);
+        clearStamp();
+        vi.setSystemTime(SERVER + 185_000);
+        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+        const first = historyEntry(comparison());
+        const second = historyEntry(comparison());
+        expect(second.at).toBeGreaterThan(first.at);
+        expect(pruneHistory([first, second]).map((entry) => entry.at)).toEqual([first.at, second.at]);
+        resetOwnClear();
     });
 
     test('an empty history is empty', () => {

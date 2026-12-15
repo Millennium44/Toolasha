@@ -201,6 +201,8 @@ export function withClearClamps(record) {
 
 /** The latest Clear stamped on this device: entries recorded after it are never stamped before it, see `entryStamp` */
 let lastOwnClear = 0;
+/** The last stamp `entryStamp` held at a Clear, so the next one is later */
+let lastHeld = 0;
 
 /**
  * The moment to stamp a Clear with: the earlier of this device's clock and the server's. Entries are stamped with
@@ -227,12 +229,18 @@ export function clearStamp() {
  */
 export function entryStamp(at = serverNow()) {
     const floor = lastOwnClear > 0 && lastOwnClear <= serverNow() + CLEAR_FUTURE_TOLERANCE_MS ? lastOwnClear + 1 : 0;
-    return Math.max(at, floor);
+    if (at >= floor) return at;
+    // Held at the Clear: each stamp one past the last, so records keyed by their stamp (a room by run and start, a
+    // check by its time) keep distinct entries, in order. Held across every record, since a Clear anywhere only
+    // ever moves entries later, which is the mild side
+    lastHeld = Math.max(floor, lastHeld + 1);
+    return lastHeld;
 }
 
 /** Forget the Clear this device stamped (tests, and nothing else) */
 export function resetOwnClear() {
     lastOwnClear = 0;
+    lastHeld = 0;
 }
 
 /**

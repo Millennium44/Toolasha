@@ -3027,7 +3027,9 @@ function drawProvenance(body, observed) {
         )
     );
     drawSuggestion(card, observed);
-    card.appendChild(panelLine('Recorded', formatRelativeTime(serverNow() - observed.recordedAt) + ' ago'));
+    card.appendChild(
+        panelLine('Recorded', formatRelativeTime(Math.max(0, serverNow() - observed.recordedAt)) + ' ago')
+    );
     card.appendChild(panelLine('Kills', String(observed.kills)));
     if (observed.deaths) card.appendChild(panelLine('Deaths', String(observed.deaths), ROW_COLORS.bad));
     if (observed.truncated) {
@@ -3568,7 +3570,7 @@ function drawHistory(body, history) {
         const exploratory = exploring ? ' · exploratory' : '';
         card.appendChild(
             panelLine(
-                formatRelativeTime(serverNow() - entry.at) + ' ago',
+                formatRelativeTime(Math.max(0, serverNow() - entry.at)) + ' ago',
                 `${magnitude}${band} on ${entry.fights} fights — ${zoneName(entry.zoneHrid)}${cohort}${exploratory}`,
                 verdictColor(exploring ? 'insufficient' : entry.verdict),
                 'Damage per second against the prediction, as it stood when the check was run. Rows in the same ' +
@@ -3612,7 +3614,7 @@ function drawCaveats(body, observed) {
         body.appendChild(
             panelNote(
                 'This recording predates loadout snapshots, so gear is read as it is worn now, not as it was ' +
-                    `${formatRelativeTime(serverNow() - observed.recordedAt)} ago when the fight was recorded. ` +
+                    `${formatRelativeTime(Math.max(0, serverNow() - observed.recordedAt))} ago when the fight was recorded. ` +
                     'Change a weapon, a level or a house room between the two and the deviation is that change.'
             )
         );

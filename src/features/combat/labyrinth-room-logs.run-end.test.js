@@ -40,6 +40,7 @@ vi.mock('../../core/websocket.js', () => ({
 
 const { labyrinthRoomLogs } = await import('./labyrinth-room-logs.js');
 const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+const { clearStamp, resetOwnClear } = await import('../../utils/cleared-record.js');
 
 const skillList = (foraging) => [
     { skillHrid: '/skills/foraging', level: 80, experience: foraging },
@@ -218,6 +219,24 @@ describe('a room logged on a device whose clock is out', () => {
             expect(logged.endedAt - logged.startedAt).toBe(30_000);
         }
     );
+
+    test("two rooms opened inside the window after this device's own Clear keep distinct starts, in order", () => {
+        resetServerClock();
+        resetOwnClear();
+        vi.setSystemTime(T + 180_000);
+        clearStamp();
+        vi.setSystemTime(T + 185_000);
+        noteServerStamp(T + 5_000, T + 185_000);
+        for (const floor of [10, 11]) {
+            labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: { ...running, currentFloor: floor } });
+            labyrinthRoomLogs.onRoomProgress(progress);
+            labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: { ...ending, currentFloor: floor } });
+        }
+        const starts = labyrinthRoomLogs.sessions.map((session) => session.startedAt).reverse();
+        expect(starts).toHaveLength(2);
+        expect(starts[1]).toBeGreaterThan(starts[0]);
+        resetOwnClear();
+    });
 
     test('a clock a few seconds out is left as it is', () => {
         resetServerClock();

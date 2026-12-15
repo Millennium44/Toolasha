@@ -870,7 +870,8 @@ class LabyrinthRoomLogs {
         const existing = this.reuseSession(sessionKey);
         if (existing) return existing;
 
-        const clockSkew = entryStamp() - Date.now();
+        const openedAt = entryStamp();
+        const clockSkew = openedAt - Date.now();
         const room = context.room || {};
         const skillHrid = String(room.skillHrid || '');
         const roomLevel = Math.max(0, Math.floor(Number(room.recommendedLevel) || 0));
@@ -890,7 +891,7 @@ class LabyrinthRoomLogs {
             successCount: 0,
             doubleCount: 0,
             clockSkew,
-            startedAt: Date.now() + clockSkew,
+            startedAt: openedAt,
             endedAt: 0,
             successRate: snapshot.successRate,
             doubleChance: snapshot.doubleChance,
@@ -1427,7 +1428,8 @@ class LabyrinthRoomLogs {
         const existing = this.reuseSession(sessionKey);
         if (existing) return existing;
 
-        const clockSkew = entryStamp() - Date.now();
+        const openedAt = entryStamp();
+        const clockSkew = openedAt - Date.now();
         const monsterHrid = String(room.monsterHrid || '');
         const roomLevel = Math.max(0, Math.floor(Number(room.recommendedLevel) || 0));
         const forecast = this.forecastFor(monsterHrid, roomLevel, 'combat');
@@ -1447,7 +1449,7 @@ class LabyrinthRoomLogs {
             xp: 0,
             entryCount: Math.max(0, Math.floor(Number(room.entryCount) || 0)),
             clockSkew,
-            startedAt: Date.now() + clockSkew,
+            startedAt: openedAt,
             endedAt: 0,
             actions: [],
             cleared: false,

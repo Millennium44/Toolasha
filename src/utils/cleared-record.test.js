@@ -415,6 +415,18 @@ describe("an entry recorded after this device's own Clear", () => {
         }
     );
 
+    test('stamps held at the Clear stay distinct and only go up', () => {
+        vi.setSystemTime(SERVER + 180_000);
+        const clear = clearStamp();
+        vi.setSystemTime(SERVER + 185_000);
+        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+        const stamps = [entryStamp(), entryStamp(), entryStamp()];
+        expect(stamps).toEqual([clear + 1, clear + 2, clear + 3]);
+        // Once the server's time passes them it is the server's again, and still later than the last held
+        vi.setSystemTime(SERVER + 185_000 + 200_000);
+        expect(entryStamp()).toBeGreaterThan(stamps[2]);
+    });
+
     test('a Clear far ahead of the server holds nothing up: it is clamped, not believed', () => {
         vi.setSystemTime(SERVER + 3_600_000);
         clearStamp();

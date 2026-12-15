@@ -702,11 +702,21 @@ export function createPersistedRecord({
          */
         async _awaitDeparting() {
             const forKey = key();
-            for (let round = 0; round < DEPARTING_WAIT_ROUNDS; round += 1) {
+            const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+            const startedWaiting = clock();
+            // Time as well as rounds: a hidden tab runs a timer once a second or less, and a load must not
+            // sit out fifty of them
+            for (
+                let round = 0;
+                round < DEPARTING_WAIT_ROUNDS && clock() - startedWaiting < DEPARTING_WAIT_MS;
+                round += 1
+            ) {
                 const pending = record._departingSettled(forKey);
                 if (!pending) return true;
                 try {
-                    if (typeof storage.flushAll === 'function') await storage.flushAll();
+                    // A failed write stays queued without spending its give-up budget: every owner loops here at
+                    // once on a switch, and one transient failure must not be what drops another feature's value
+                    if (typeof storage.flushAll === 'function') await storage.flushAll({ countFailures: false });
                 } catch (error) {
                     console.warn(`[${label}] Flushing before reading ${base} failed:`, error);
                 }
@@ -1106,6 +1116,9 @@ const openSavesByKey = new Map();
 /** How many flush-and-wait rounds a load gives the departing saves of its key */
 const DEPARTING_WAIT_ROUNDS = 50;
 
+/** How long a load gives the departing saves of its key before it reads without them */
+const DEPARTING_WAIT_MS = 1500;
+
 /**
  * A persisted record for a user-curated list: a watchlist, a favourites map,
  * a checkbox state.
@@ -1143,6 +1156,8 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
     let trustMemory = false;
     /** Bumped by every load and reset, so a load that was overtaken leaves the trust flag to the newer one */
     let epoch = 0;
+    /** Bumped by every reset: a load that waited across one is the departing character's */
+    let resets = 0;
     const record = createPersistedRecord({
         ...options,
         merge: (stored, memory) => (trustMemory && !keepMerging ? memory : merge(stored, memory)),
@@ -1156,11 +1171,14 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
     const { load, reset } = record;
     record.load = async (options) => {
         const mine = ++epoch;
+        const switches = resets;
         trustMemory = false;
         // A switch away and back (A, B, A) within the write delay leaves A's departing copy unlanded. Reading the
         // disk before it lands, then trusting memory, wrote memory whole over what the copy lands, and the edits
         // it carries were lost. So the load lands it first and reads after: the owner adopts the full record
         await record._awaitDeparting();
+        // A switch landed during the wait: this load belongs to the character that left
+        if (switches !== resets) return false;
         const readable = await load(options);
         // Still unlanded (the wait was cut short): keep merging, which can only bring a removal back
         if (mine === epoch) trustMemory = readable && !record._departingSettled();
@@ -1168,6 +1186,7 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
     };
     record.reset = () => {
         epoch += 1;
+        resets += 1;
         trustMemory = false;
         reset();
     };

@@ -1793,6 +1793,7 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
     };
     /** Two edits, the switch away and back, a third edit, then the writes land */
     const run = async ({ firstSetFails = false, third = { z: true } } = {}) => {
+        const onDisk = { ...settings().get('sort') };
         const record = createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
         await record.load();
         holdNextSet(firstSetFails ? false : undefined);
@@ -1805,7 +1806,7 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
         record.reset();
         await record.load();
         // The load landed the departing copy first, so the owner adopts all of it before its next edit
-        expect(record.get()).toEqual({ ...record.get(), x: true, y: true });
+        expect(record.get()).toEqual({ ...onDisk, x: true, y: true });
         record.set({ ...record.get(), ...third });
         const last = record.save();
         await Promise.all([first, second, last]);
@@ -1887,6 +1888,30 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
         await tick();
         // Memory was not trusted, so the departing edit was folded, not overwritten
         expect(settings().get('sort')).toEqual({ a: 1, x: true, z: true });
+    });
+
+    test('the wait flushes without spending the give-up budget, and a switch during it ends the load', async () => {
+        settings().set('sort', { a: 1 });
+        const record = createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
+        await record.load();
+        // Held, and a flush does not land it: the load is still waiting when the next switch comes
+        let release;
+        const held = new Promise((r) => (release = r));
+        const realSet = storageMock.set.getMockImplementation();
+        storageMock.set.mockImplementationOnce(async (...args) => {
+            await held;
+            return realSet(...args);
+        });
+        record.set({ ...record.get(), x: true });
+        const first = record.save();
+        record.reset();
+        const loading = record.load();
+        await tick();
+        record.reset();
+        release();
+        expect(await loading).toBe(false);
+        expect(storageMock.flushAll).toHaveBeenCalledWith({ countFailures: false });
+        await first;
     });
 
     test('a scoped record: the same switch, with another character between', async () => {
