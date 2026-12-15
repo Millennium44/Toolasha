@@ -210,6 +210,20 @@ function adoptChoices(charId, entries) {
 }
 
 /**
+ * Read one character's choices record, telling a failed read from an absent record.
+ * @param {string} charId
+ * @returns {Promise<Object|null>} The entries ({} when nothing is stored), null when the read could not be made
+ */
+async function readChoicesFromStorage(charId) {
+    const key = choicesKeyFor(charId);
+    const probed = await storage.tryGet(key, 'settings');
+    if (!probed) return null;
+    if (!probed.found) return {};
+    const raw = typeof storage.parseJSON === 'function' ? storage.parseJSON(probed.value, key, null) : probed.value;
+    return readChoices(raw);
+}
+
+/**
  * Load the current character's choices, reloading whenever the character changed since the cache was filled. A
  * failed read answers no choices and caches nothing, so the next call reads again.
  * @returns {Promise<Object>} The entries
@@ -219,13 +233,14 @@ async function loadChoices() {
     const charId = currentCharId();
     if (choicesCache !== null && choicesCharId === charId) return choicesCache;
     const generation = choicesGeneration;
-    let entries = {};
+    let entries = null;
     try {
-        entries = readChoices(await storage.getJSON(choicesKeyFor(charId), 'settings', null));
+        entries = await readChoicesFromStorage(charId);
     } catch (error) {
         console.error('[SelfUseWanted] Reading the saved choices failed:', error);
-        return {};
     }
+    // A failed read is not an empty record: nothing is cached, so the next call reads again
+    if (entries === null) return {};
     // A switch during the read must not file these under the newcomer; a change adopted meanwhile is newer
     if (charId !== currentCharId()) return entries;
     if (generation !== choicesGeneration && choicesCache !== null && choicesCharId === charId) return choicesCache;
@@ -243,7 +258,9 @@ async function reloadChoices() {
     if (charId === null) return;
     const generation = choicesGeneration;
     try {
-        const entries = readChoices(await storage.getJSON(choicesKeyFor(charId), 'settings', null));
+        const entries = await readChoicesFromStorage(charId);
+        // A failed re-read leaves what is cached as it is
+        if (entries === null) return;
         if (charId !== currentCharId() || charId !== choicesCharId) return;
         if (generation !== choicesGeneration) return reloadChoices();
         adoptChoices(charId, entries);

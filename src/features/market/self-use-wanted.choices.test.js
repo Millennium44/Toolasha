@@ -12,12 +12,18 @@ const state = vi.hoisted(() => ({
     onUpdateRead: null,
     onAfterMutate: null,
     failWrites: false,
+    failReads: false,
     writeListeners: new Set(),
 }));
 
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async (key, _store, fallback) => (key in state.stored ? state.stored[key] : fallback),
+        tryGet: async (key) => {
+            if (state.failReads) return null;
+            return key in state.stored ? { found: true, value: state.stored[key] } : { found: false, value: null };
+        },
+        parseJSON: (raw) => raw,
         update: async (key, mutate) => {
             const current = state.stored[key];
             state.onUpdateRead?.();
@@ -53,6 +59,7 @@ beforeEach(() => {
     state.onUpdateRead = null;
     state.onAfterMutate = null;
     state.failWrites = false;
+    state.failReads = false;
     state.writeListeners = new Set();
     selfUseWanted._reset();
     vi.setSystemTime(NOW);
@@ -181,6 +188,31 @@ describe('saving a choice', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
         expect(heard).toHaveBeenCalled();
+    });
+});
+
+describe('a failed read', () => {
+    test('is not cached as no choices: the next read retries and finds the stored record', async () => {
+        state.stored.selfUseChoices_main = {
+            v: 1,
+            items: { [FRENZY]: { mode: 'ignore', basis: 'unmarked', at: NOW } },
+        };
+        state.failReads = true;
+        expect(await selfUseWanted.loadChoices()).toEqual({});
+        expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
+        state.failReads = false;
+        expect((await selfUseWanted.loadChoices())[FRENZY].mode).toBe('ignore');
+        expect(selfUseWanted.getChoice(FRENZY)).toBe('ignore');
+    });
+
+    test('a failed re-read after another tab wrote leaves the cached choices as they were', async () => {
+        await selfUseWanted.setChoice(FRENZY, 'ignore');
+        state.failReads = true;
+        for (const listener of state.writeListeners) {
+            listener({ storeName: 'settings', keys: ['selfUseChoices_main'], origin: 'remote' });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(selfUseWanted.getChoice(FRENZY)).toBe('ignore');
     });
 });
 
