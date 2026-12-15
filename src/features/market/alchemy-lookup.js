@@ -152,12 +152,17 @@ function retransmuteEnabled() {
  */
 function modePricing(modeOf, goldPerHour = 0) {
     const goldRate = Math.max(0, Number(goldPerHour) || 0);
-    return {
+    const pricing = {
         isWanted: (hrid) => {
             const mode = modeOf(hrid);
             return mode === 'keep' || mode === `${RETRANSMUTE_ELSE}keep`;
         },
-        isIgnored: (hrid) => modeOf(hrid) === 'ignore',
+        // `retransmute-else:ignore` is retransmuted where that is offered and ignored where it is not
+        isIgnored: (hrid, result) => {
+            const mode = modeOf(hrid);
+            if (mode === 'ignore') return true;
+            return mode === `${RETRANSMUTE_ELSE}ignore` && !pricing.retransmuteOf(hrid, result)?.chosen;
+        },
         retransmuteOf: (hrid, result) => {
             // Off in settings: nothing is offered, `auto` never resolves to it and a stored choice is a sale
             if (!(goldRate > 0) || !retransmuteEnabled()) return null;
@@ -174,6 +179,7 @@ function modePricing(modeOf, goldPerHour = 0) {
             return { value: book.retransmute, partial: book.partial, chosen };
         },
     };
+    return pricing;
 }
 
 /**

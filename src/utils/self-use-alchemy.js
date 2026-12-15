@@ -155,7 +155,8 @@ function bonusDrops(result) {
  * @param {(hrid: string) => boolean} [opts.isWanted] - Kept outputs; absent means every output is kept
  * @param {(hrid: string) => number|null} [opts.sellOf] - What selling one unit realizes, after tax
  * @param {Function} [opts.sellContainerValue] - A crate's opened value with its contents sold after tax
- * @param {(hrid: string) => boolean} [opts.isIgnored] - Outputs a what-if leaves out: valued at a flagged 0
+ * @param {(hrid: string, result?: Object) => boolean} [opts.isIgnored] - Outputs a what-if leaves out: valued at a
+ *   flagged 0 (handed the run's result, for an ignore that only applies where a retransmute does not)
  * @param {(hrid: string, result: Object) => ({value: number, partial: boolean, chosen: boolean}|null)} [opts.retransmuteOf]
  *   - A what-if "retransmute this output": null when the output cannot be retransmuted under the run's setup
  *   (`result`), else its figure (`value` per copy, may be negative; `partial` a lower bound) and whether this
@@ -172,7 +173,7 @@ export function outputPricing(
     const retransmute = typeof retransmuteOf === 'function' ? retransmuteOf(hrid, result) : null;
     const offered = retransmute ? { retransmutable: true } : {};
     // A what-if "ignore this output": a deliberate zero, never an unpriced gap
-    if (typeof isIgnored === 'function' && isIgnored(hrid)) {
+    if (typeof isIgnored === 'function' && isIgnored(hrid, result)) {
         return { priceOf: () => 0, containerValue: () => 0, kept: false, marked: false, ignored: true, ...offered };
     }
     // A what-if "retransmute this output": what transmuting it again is worth, a lower bound when partial

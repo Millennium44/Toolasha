@@ -623,6 +623,20 @@ describe('the Lookup tab', () => {
             expect(fakes.keepListWrites).toBe(0);
         });
 
+        test('All rows Retransmute over a saved Ignore ignores the output where no retransmute applies', async () => {
+            fakes.choices = { [FRENZY]: 'ignore' };
+            openLookup();
+            await pick('Provoke');
+            await bestItems.lookupPanel.setAllRows('retransmute');
+            expect(startOf(FRENZY)).toBe('retransmute-else:ignore');
+            qa('[data-mwi-lookup-source]')
+                .find((r) => r.textContent.includes('Elusiveness'))
+                .click();
+            const line = q(`[data-mwi-lookup-line="${FRENZY}"]`);
+            expect(line.textContent).toContain('ignored (0)');
+            expect(line.querySelector('[aria-pressed="true"]').getAttribute('data-mwi-lookup-mode')).toBe('ignore');
+        });
+
         test('a saved Retransmute starts there only for an item that can be transmuted, else the mark decides', async () => {
             fakes.choices = { [FRENZY]: 'retransmute', [SHELL]: 'retransmute' };
             game.items = {
