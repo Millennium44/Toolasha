@@ -746,6 +746,16 @@ describe('the Lookup tab', () => {
             expect(q('[data-mwi-lookup-worse-toggle]').title).toBe('Sources that are worth less than its market value');
         });
 
+        test('an Iron Cow character is not told it buys: the info tooltip and the USE IT basis say market value', async () => {
+            fakes.mode = 'ironcow';
+            openLookup();
+            await pick('Provoke');
+            const info = q('[data-mwi-lookup-getit-info]');
+            expect(info.title).toContain('Market value is the best listing');
+            expect(info.title).not.toContain('Buying cost');
+            expect(q('[data-mwi-lookup-useit]').textContent).not.toContain('bought at');
+        });
+
         test('an Iron Cow character gets no Buy button anywhere', async () => {
             fakes.mode = 'ironcow';
             openLookup();

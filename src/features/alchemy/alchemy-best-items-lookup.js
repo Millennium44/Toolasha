@@ -704,7 +704,7 @@ export class AlchemyLookupPanel {
         const info = el('span', `cursor: help; margin-left: 6px; color: ${GAME_COLORS.textDim};`, 'ⓘ');
         info.setAttribute('data-mwi-lookup-getit-info', 'true');
         info.title =
-            `You hold ${qtyText(held)}. Buying cost is the best listing × amount; deeper listings may cost more. ` +
+            `You hold ${qtyText(held)}. ${this.hooks.canBuy?.() === false ? 'Market value' : 'Buying cost'} is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
             'and Retransmute pays more (Sell where retransmuting is not offered).' +
@@ -1115,7 +1115,7 @@ export class AlchemyLookupPanel {
             useIt.ownBasis === 'held'
                 ? `Your choices: a copy you hold at its sell price after tax (${money(useIt.itemSell)}).`
                 : useIt.ownBasis === 'bought'
-                  ? `Your choices: bought at ${money(useIt.itemAsk)}.`
+                  ? `Your choices: ${this.hooks.canBuy?.() === false ? 'valued at the market price' : 'bought at'} ${money(useIt.itemAsk)}.`
                   : 'No real price for the item: nothing can be worked out.';
         host.appendChild(el('div', `color: ${GAME_COLORS.textDim}; font-size: 0.72rem; margin-bottom: 4px;`, basis));
         host.appendChild(this.allRowsBar(result));
