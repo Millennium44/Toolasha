@@ -2963,7 +2963,8 @@ export const settingsGroups = {
                 label: 'Enable net worth history chart',
                 type: 'checkbox',
                 default: true,
-                help: 'Records hourly net worth snapshots and shows a chart icon next to Total Net Worth. Disable to stop tracking and hide the chart button.',
+                help: 'Records hourly net worth snapshots and shows a chart icon next to Total Net Worth. Disable to stop tracking and hide the chart button (takes effect after a refresh).',
+                requiresRefresh: true,
                 requires: 'networth',
             },
             networth_forecast: {
