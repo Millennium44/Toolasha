@@ -130,7 +130,9 @@ echo passed
     }
 }
 
-describe('land-stack check_revert_pairs', () => {
+// Each case builds a throwaway repo with about fifteen git calls through bash, which on Windows
+// sits right at the default 5 s and fails the gates whenever the machine is busy.
+describe('land-stack check_revert_pairs', { timeout: 20_000 }, () => {
     const fix = { subject: 'fix: item finder notes a chest key priced at craft cost', as: 'fix' };
     const other = { subject: 'fix: something else' };
 
