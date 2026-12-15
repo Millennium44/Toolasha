@@ -1350,7 +1350,6 @@ class OverlayPanel {
             this.statusEl.textContent = '';
         }
         if (this.titleGroup) {
-            this.titleGroup.style.cursor = folded ? 'pointer' : '';
             this.titleGroup.title = folded ? 'Unfold the overlay' : '';
         }
 
