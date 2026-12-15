@@ -117,7 +117,8 @@ registerSyncMerge({
     base: STORAGE_KEY,
     merge: mergeLedgers,
     label: 'Labyrinth run ledger',
-    // Every write goes through `ledgerRecord.update`, a plain persisted record that folds stored under memory
+    // A live save goes through `ledgerRecord.update`, a plain persisted record that folds stored under memory;
+    // a write for a departed character goes through `_appendUnder`, a storage transaction on that key
     liveSafe: true,
 });
 
@@ -331,6 +332,7 @@ class LabyrinthRunLedger {
         if (owner !== this.ledgerOwner) {
             ledgerRecord.reset();
             this.ledgerOwner = owner;
+            this.ledgerEpoch = (this.ledgerEpoch || 0) + 1;
         }
         return ledgerRecord;
     }
@@ -436,11 +438,16 @@ class LabyrinthRunLedger {
         // Resolved now, while the character whose run ended is still the current one
         const ownerKey = characterKey(STORAGE_KEY);
         const ledger = this._ledger();
+        const epoch = this.ledgerEpoch;
         await ledger.load();
         // The character changed while the read was out. The record resolves its key when the write runs, so
         // going on would put this run, and with it the ring just read for the departing character, under the
         // arriving character's key. The run is written under the key it belongs to instead, never dropped.
-        if ((dataManager.getCurrentCharacterId?.() || null) !== owner) return this._appendUnder(ownerKey, ended);
+        // A switch away and back (another caller's `_ledger` reset the record in between) leaves the same id but
+        // another character's ring in memory, so the epoch is compared as well as the id.
+        if ((dataManager.getCurrentCharacterId?.() || null) !== owner || this.ledgerEpoch !== epoch) {
+            return this._appendUnder(ownerKey, ended);
+        }
         const next = foldEnding(ledger.get(), ended);
         if (!next) return false;
         return ledger.update(() => next);
