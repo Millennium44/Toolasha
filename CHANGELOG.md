@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy Lookup is easier to read and act on
+
+A "Best:" line leads, losing options fold away and one column shows what each route saves. The returned item gets Keep/Sell/Retransmute/Ignore with a "With your choices" total, Set up opens Alchemy on the source with the count filled, and Buy gets what you are short. The Keep list adds Retransmute and Ignore.
+
 ### Shrine planner walks you through buying and converting
 
 A Next step button walks the shrine plan one game action per press: it buys missing materials on the market, opens the right guild credit exchange and exchanges (using what you hold first), then buys the planned shrine levels. A "⧉ Shrine planner" button on Guild → Shop opens the planner in its own movable, resizable panel.
