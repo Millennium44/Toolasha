@@ -629,6 +629,10 @@ export class AlchemyLookupPanel {
         const best = getIt.rows[0];
         const price = money(getIt.buyCost);
         if (best.netSaved === null || !(best.netSaved > 0)) {
+            // An unpriced side output only ever adds to a saving, so "nothing beats buying" is not known yet
+            if (getIt.rows.some((row) => row.partlyUnpriced)) {
+                return `${valued ? 'Market value' : 'Buying'} looks best on priced outputs; some side outputs are unpriced`;
+            }
             return valued ? `Best: no route beats its market value of ${price}` : `Best: buy it at ${price}`;
         }
         const gain = `${best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)}`;
@@ -683,7 +687,9 @@ export class AlchemyLookupPanel {
             line.setAttribute('data-mwi-lookup-verdict', 'true');
             const shortfall = Math.ceil(getIt.want - held - 1e-9);
             if (
-                verdict.startsWith('Best: buy it') &&
+                (verdict.startsWith('Best: buy it') ||
+                    verdict.startsWith('Buying looks best') ||
+                    verdict.startsWith('Market value looks best')) &&
                 this.hooks.buy &&
                 this.hooks.canBuy?.() !== false &&
                 shortfall > 0
@@ -764,7 +770,8 @@ export class AlchemyLookupPanel {
             thead.appendChild(th);
         }
         table.appendChild(thead);
-        const worse = (row) => row.netSaved !== null && row.netSaved < 0;
+        // A saving that is only a lower bound (an unpriced side output) is never called worse
+        const worse = (row) => row.netSaved !== null && row.netSaved < 0 && !row.partlyUnpriced;
         const draw = (row, index, dim) => {
             const key = `${row.actionType}|${row.sourceHrid}`;
             const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');

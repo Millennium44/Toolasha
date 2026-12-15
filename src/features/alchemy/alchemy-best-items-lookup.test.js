@@ -433,9 +433,33 @@ describe('the Lookup tab', () => {
             expect(panelText()).not.toContain('could not be drawn');
         });
 
+        test('with an unpriced side output, "buy it" is not declared and that row is not folded as worse', async () => {
+            // Elusiveness drops the unpriced Mystery: its saving is only a lower bound
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            await pick('Provoke');
+            expect(verdict()).toContain('Buying looks best on priced outputs; some side outputs are unpriced');
+            expect(sourceKeys()).toEqual([`transmute|${BOOK}`]);
+            expect(q('[data-mwi-lookup-worse-toggle]').textContent).toBe('▸ 1 worse option');
+            expect(panelText()).not.toContain('could not be drawn');
+        });
+
         test('no option beats buying: the verdict says to buy it, and the toggle counts every loser', async () => {
             fakes.prices[BOOK].ask = 5000;
             fakes.prices[BOOK_B].ask = 5000;
+            // Every output priced: nothing is left to add to the savings
+            game.items = {
+                ...ITEMS,
+                [BOOK]: {
+                    ...ITEMS[BOOK],
+                    alchemyDetail: {
+                        transmuteDropTable: ITEMS[BOOK].alchemyDetail.transmuteDropTable.filter(
+                            (drop) => drop.itemHrid !== NOPRICE
+                        ),
+                    },
+                },
+            };
             openLookup();
             await pick('Provoke');
             expect(verdict()).toMatch(/^Best: buy it at 10\.0K/);
