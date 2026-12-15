@@ -33,6 +33,7 @@ import {
     buildSlicer,
 } from './weapon-switch.js';
 import { randomSeed } from './engine/rng.js';
+import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
 import { profitGapMark } from './combat-sim-ui.js';
 import { saleTaxRateOf } from './upgrade-advisor.js';
 import { maxConcurrentSims } from './sim-performance-settings.js';
@@ -212,6 +213,27 @@ export function budgetLine(budget, gameData) {
 }
 
 /**
+ * The rows of the bag a run reads, in a stable order: equipment and ability books only (what `Holdings` keeps), not
+ * the marketplace's. The whole bag changes with every drop and coin, so a signature over it would orphan a result
+ * within seconds of a character playing.
+ * @param {Array<Object>|null} items
+ * @param {Object} [details] - `itemDetailMap`
+ * @returns {Array|null}
+ */
+function heldSignature(items, details) {
+    if (!Array.isArray(items)) return items ?? null;
+    return items
+        .filter(
+            (row) =>
+                row?.itemHrid &&
+                row.itemLocationHrid !== MARKETPLACE_LOCATION &&
+                (!details || details[row.itemHrid]?.equipmentDetail || details[row.itemHrid]?.abilityBookDetail)
+        )
+        .map((row) => [row.itemHrid, row.enhancementLevel || 0, row.count ?? 1])
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]));
+}
+
+/**
  * A short signature of what a run was built from: the party's builds, zone, tier, hours, community buffs and the
  * pricing basis (mode and patient ticks), and the character's items and abilities (what Holdings and costs read).
  * @param {Object|null} ctx
@@ -229,8 +251,8 @@ export function inputSignature(ctx) {
         ctx.sweepZones,
         ctx.sweepHours,
         // What the pricing and Holdings read: gear held, ability levels and books
-        ctx.items,
-        ctx.abilities,
+        heldSignature(ctx.items, ctx.gameData?.itemDetailMap),
+        (ctx.abilities || []).map((entry) => [entry?.abilityHrid, entry?.level]),
     ]);
     let hash = 0;
     for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;

@@ -879,4 +879,52 @@ describe('inputSignature', () => {
         expect(inputSignature({ ...base, items: [{ itemHrid: '/items/a', count: 2 }] })).not.toBe(same);
         expect(inputSignature({ ...base, abilities: [{ abilityHrid: '/abilities/x', level: 3 }] })).not.toBe(same);
     });
+
+    test('drops, coins and ability experience while playing do not change it; gear and books do', () => {
+        const gameData = {
+            itemDetailMap: {
+                '/items/bow': { equipmentDetail: {} },
+                '/items/book': { abilityBookDetail: {} },
+                '/items/coin': {},
+                '/items/log': {},
+            },
+        };
+        const base = {
+            gameData,
+            playerDTOs: [{ name: 'A' }],
+            zoneHrid: '/z',
+            items: [
+                { itemHrid: '/items/coin', count: 100 },
+                { itemHrid: '/items/bow', count: 1, enhancementLevel: 3 },
+                { itemHrid: '/items/book', count: 2 },
+            ],
+            abilities: [{ abilityHrid: '/abilities/x', level: 3, experience: 10 }],
+        };
+        const playing = {
+            ...base,
+            items: [
+                { itemHrid: '/items/log', count: 5 },
+                { itemHrid: '/items/book', count: 2 },
+                { itemHrid: '/items/coin', count: 900 },
+                { itemHrid: '/items/bow', count: 1, enhancementLevel: 3 },
+            ],
+            abilities: [{ abilityHrid: '/abilities/x', level: 3, experience: 99 }],
+        };
+        expect(inputSignature(playing)).toBe(inputSignature(base));
+        const bought = { ...base, items: [...base.items, { itemHrid: '/items/bow', count: 1, enhancementLevel: 3 }] };
+        expect(inputSignature(bought)).not.toBe(inputSignature(base));
+        const listed = {
+            ...base,
+            items: [
+                ...base.items,
+                {
+                    itemHrid: '/items/bow',
+                    count: 1,
+                    enhancementLevel: 3,
+                    itemLocationHrid: '/item_locations/marketplace',
+                },
+            ],
+        };
+        expect(inputSignature(listed)).toBe(inputSignature(base));
+    });
 });
