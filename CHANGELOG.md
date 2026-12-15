@@ -10,6 +10,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A "Switch weapon ▾" button beside the weapon slot compares your kit with one built around any weapon, or ranks every weapon style; off hand, abilities, coffee and style gear switch with it. Pick the tier and how gear is matched, run one zone or every zone, and see DPS, XP, profit, deaths and what the new kit costs to buy.
 
+### Overlay panel folds to one bar
+
+A "—" button folds the Overlay panel to its header bar, which shows the first three tiles' values and keeps updating; docked, it gives the character column its height back. Click the bar or "+" to open it again; the fold survives a reload.
+
+### Buy Now shows what you actually pay
+
+Buy Now and New Buy Listing now say what you actually pay once cheaper listings fill first, how much comes back, and how many stay as a buy order. A "Fill all N at X" button raises the price just enough to fill everything, and Toolasha's price raises now update the game's own "You Pay".
+
+### Action countdown no longer freezes
+
+The live countdown on the action bar no longer stops partway through an action when the game redraws the bar.
+
+### Buy supplies stays off the trial screen
+
+The Buy supplies button no longer appears on guild trial battles.
+
 ### Minimized panels show a status line
 
 A folded panel now shows one line of status, such as the Combat Sim's run or last result, the next consumable to run out, or Best Items' top pick. Best Items can now be minimized, and folded dialogs no longer darken the screen or block clicks.

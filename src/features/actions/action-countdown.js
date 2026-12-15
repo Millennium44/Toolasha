@@ -174,8 +174,27 @@ class ActionCountdown {
         }
     }
 
+    /**
+     * Bind to the readout in the document now, when the one we hold is gone.
+     *
+     * The class watcher only hears about elements inserted by childList
+     * mutations whose class is already set (it observes no attributes), so a
+     * readout the game swaps or re-classes can go unreported while a visible
+     * one exists. Looking it up directly is the backstop.
+     * @returns {boolean} True when a connected readout is bound afterwards
+     */
+    _rebindTextEl() {
+        if (this.textEl?.isConnected) return true;
+        const found = document.querySelector('[class*="ProgressBar_text"]');
+        if (!found) return false;
+        this._onProgressBarText(found);
+        return true;
+    }
+
     _onActionCompleted() {
         this.lastCompletedAt = Date.now();
+        // A stopped loop (or a readout the game replaced) restarts within one action
+        if (!this.textEl?.isConnected && this._rebindTextEl()) return;
         // The bar's `--duration` only changes when a new action starts, so it is
         // re-read once here rather than on every tick
         this.cachedDuration = null;
@@ -224,10 +243,12 @@ class ActionCountdown {
     }
 
     _tick() {
-        // No bar to drive: let the loop end. The ProgressBar_text class watcher
-        // restarts it when the game renders a new one, so there is no point
-        // paying for a wake-up (and two style reads) in the meantime.
+        // The readout we hold left the DOM. Look for the one on screen before
+        // giving up: the class watcher does not report every replacement.
+        // Only when none exists does the loop end (the watcher and the next
+        // action_completed restart it), so it never sleeps while a bar shows.
         if (!this.textEl || !this.textEl.isConnected) {
+            if (this._rebindTextEl()) return;
             this._stopLoop();
             return;
         }

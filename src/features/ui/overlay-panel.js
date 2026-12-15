@@ -539,6 +539,13 @@ class OverlayPanel {
         this.panel = null;
         /** The container the docked panel was put into, so it can be put back */
         this.dockHost = null;
+        /** Folded to its header bar. Kept here so a rebuild (dock toggle, late dock host) re-applies it at once */
+        this.folded = false;
+        /** Whether the stored fold has been read for this session, and whether a press has outranked that read */
+        this.foldLoaded = false;
+        this.foldTouched = false;
+        /** The floating height to give back on unfolding */
+        this.foldRestore = null;
         /** Re-measures the panel when the window changes shape */
         this.onWindowResize = null;
         /** Watches the panel's own box, which changes without a window resize */
@@ -807,6 +814,11 @@ class OverlayPanel {
             this.openPressed = false;
             this.loadRun++;
             this.loading = null;
+            // Read again on the next start: the stored fold may have changed while the feature was off
+            this.folded = false;
+            this.foldLoaded = false;
+            this.foldTouched = false;
+            this.foldRestore = null;
         } catch (error) {
             console.error('[Overlay Panel] Disable failed part-way:', error);
         } finally {
@@ -1084,6 +1096,10 @@ class OverlayPanel {
         if (host) this._placeDocked(host);
         else this._placeFloating();
 
+        // Before the first draw, so a folded panel never flashes its full size; the stored value is read after
+        this._applyFold();
+        this._loadFold();
+
         this._renderBody();
         // Again after drawing: how tall the tiles came out is the thing a docked
         // panel sizes itself to, and it is not known until they are laid out
@@ -1112,7 +1128,8 @@ class OverlayPanel {
      * see `_refitPreset`.
      */
     _checkPresetFit() {
-        if (!this.panel) return;
+        // A folded panel's scroller has no width to measure; unfolding runs this again
+        if (!this.panel || this.folded) return;
         this._applyColumns();
         this._refitPreset(this.columns);
     }
@@ -1159,12 +1176,13 @@ class OverlayPanel {
      * turns any two-value oscillation into an unbounded storm of full rebuilds.
      */
     _onPanelResized() {
-        if (this.redrawing || this.resizePending) return;
+        if (this.redrawing || this.resizePending || this.folded) return;
 
         this.resizePending = true;
         const run = () => {
             this.resizePending = false;
-            if (!this.panel || !this.scrollEl) return;
+            // Folded, the scroller is display:none and measures 0: columns worked out from that are wrong
+            if (!this.panel || !this.scrollEl || this.folded) return;
 
             const width = this.scrollEl.offsetWidth || 0;
             // A pixel of deadband: sub-pixel layout and zoom both produce widths
@@ -1292,6 +1310,124 @@ class OverlayPanel {
     }
 
     /**
+     * Fold the panel to its header bar, or bring the tiles back.
+     * @param {boolean} value - True to fold
+     */
+    _setFolded(value) {
+        const next = Boolean(value);
+        this.foldTouched = true;
+        if (next === this.folded) return;
+        this.folded = next;
+        this._applyFold();
+        // Geometry record, beside position and size and never through clearGeometry; shared by both layouts
+        // and by floating and docked alike
+        saveGeometry(GEOMETRY_KEY, { folded: next });
+    }
+
+    /**
+     * Make the panel on screen match `this.folded`. Idempotent: called on every build and on every change.
+     *
+     * The tiles are hidden, not destroyed, and keep drawing so the bar can say what they show. Floating, the
+     * panel keeps its position and width and drops to its header's height; docked, `_fitDock` gives the
+     * column its height back.
+     */
+    _applyFold() {
+        const panel = this.panel;
+        if (!panel) return;
+        const folded = this.folded;
+        const wasFolded = panel.dataset.folded === 'true';
+        panel.dataset.folded = folded ? 'true' : 'false';
+        if (this.scrollEl) this.scrollEl.style.display = folded ? 'none' : '';
+        for (const el of panel.querySelectorAll('[data-overlay-dock-bar], .toolasha-resize-grip')) {
+            el.style.display = folded ? 'none' : '';
+        }
+        if (this.foldBtn) {
+            this.foldBtn.textContent = folded ? '+' : '—';
+            this.foldBtn.title = folded ? 'Unfold the overlay' : 'Fold the overlay to its title bar';
+        }
+        if (this.statusEl) {
+            this.statusEl.style.display = folded ? '' : 'none';
+            this.statusEl.textContent = '';
+        }
+        if (this.titleGroup) {
+            this.titleGroup.title = folded ? 'Unfold the overlay' : '';
+        }
+
+        if (folded) {
+            if (this._isDocked()) this._fitDock();
+            else this._holdFold();
+            this._refreshFoldStatus();
+            return;
+        }
+
+        // A panel just built unfolded has nothing to put back
+        if (!wasFolded) return;
+
+        if (this._isDocked()) this._fitDock();
+        else if (this.foldRestore !== null) {
+            panel.style.height = this.foldRestore;
+            this.foldRestore = null;
+            this._clampToViewport();
+        }
+        // The grid was not measured while folded, and every tile was hidden for the fit pass
+        this._applyColumns();
+        for (const tile of this.tiles.values()) this.fitDirty.add(tile);
+        this._renderBody();
+        this._checkPresetFit();
+        this._placePicker();
+    }
+
+    /** Shrink a floating panel to its header, remembering the height it had. Safe to repeat. */
+    _holdFold() {
+        const panel = this.panel;
+        if (!panel) return;
+        if (panel.style.height !== 'auto') {
+            this.foldRestore = panel.style.height;
+            panel.style.height = 'auto';
+        }
+    }
+
+    /** Read the stored fold once per session; a press made meanwhile outranks it. */
+    async _loadFold() {
+        if (this.foldLoaded) return;
+        const panel = this.panel;
+        try {
+            const all = await allGeometry();
+            if (this.panel !== panel || !panel?.isConnected || this.foldLoaded) return;
+            this.foldLoaded = true;
+            if (this.foldTouched) return;
+            const saved = all?.[GEOMETRY_KEY]?.folded === true;
+            if (saved === this.folded) return;
+            this.folded = saved;
+            this._applyFold();
+        } catch (error) {
+            console.error('[OverlayPanel] Reading the stored fold failed:', error);
+        }
+    }
+
+    /**
+     * The folded bar's figures: the shown values of the first three tiles in layout order, each as the tile
+     * draws it. A tile with nothing to show yet (blank, a placeholder, a failed draw) is skipped, so the next
+     * one stands in. Only touches the DOM when the text changed.
+     */
+    _refreshFoldStatus() {
+        if (!this.folded || !this.statusEl) return;
+        const values = [];
+        if (this.canvasEl && this.tiles.size) {
+            for (const row of this._visibleRows()) {
+                const tile = this.tiles.get(row.key);
+                if (!tile || tile._wasEmpty !== false) continue;
+                const text = (tile._content?.textContent || '').replace(/\s+/g, ' ').trim();
+                if (!text) continue;
+                values.push(text);
+                if (values.length === 3) break;
+            }
+        }
+        const text = values.map((value) => ` · ${value}`).join('');
+        if (this.statusEl.textContent !== text) this.statusEl.textContent = text;
+    }
+
+    /**
      * Hold the floating panel inside the window.
      *
      * A saved geometry is a statement about the window it was saved in, and the
@@ -1388,6 +1524,8 @@ class OverlayPanel {
             },
         });
         restoreGeometry(this.panel, GEOMETRY_KEY, { width: 220, height: 120 }).then(() => {
+            // The saved height lands after the fold was applied: take it as the height to unfold to
+            if (this.folded) this._holdFold();
             // The geometry that lands here was measured in whatever window it
             // was saved in, which on a phone is a window that no longer exists
             this._clampToViewport();
@@ -1471,6 +1609,12 @@ class OverlayPanel {
         const available = Math.max(DOCK_HEIGHT.min + DOCK_MIN_BODY, window.innerHeight - top - DOCK_BOTTOM_GAP);
         const height = `${Math.round(available)}px`;
         if (this.dockHost.style.height !== height) this.dockHost.style.height = height;
+
+        // Folded: the bar is one row of the column and the tab body takes the rest
+        if (this.folded) {
+            if (this.panel.style.height !== 'auto') this.panel.style.height = 'auto';
+            return;
+        }
 
         const asked = this.settings.dockHeightPx === null ? this._contentHeight() : this._dockHeight();
         const wanted = `${Math.round(Math.min(Math.max(DOCK_HEIGHT.min, asked), available - DOCK_MIN_BODY))}px`;
@@ -1566,6 +1710,7 @@ class OverlayPanel {
      */
     _makeDockResizable() {
         const bar = document.createElement('div');
+        bar.dataset.overlayDockBar = '';
         bar.title = 'Drag to give the overlay more or less of the column';
         Object.assign(bar.style, {
             height: '5px',
@@ -1666,6 +1811,45 @@ class OverlayPanel {
         title.textContent = 'Overlay';
         title.style.fontWeight = 'bold';
         title.style.color = COLORS.accent;
+        title.style.flex = '0 0 auto';
+
+        // Folded, the bar reads "Overlay · v1 · v2 · v3" and a click on it unfolds
+        const status = document.createElement('span');
+        Object.assign(status.style, {
+            display: 'none',
+            minWidth: '0',
+            flex: '0 1 auto',
+            overflow: 'hidden',
+            whiteSpace: 'nowrap',
+            textOverflow: 'ellipsis',
+            color: COLORS.text,
+        });
+        const titleGroup = document.createElement('div');
+        Object.assign(titleGroup.style, {
+            display: 'flex',
+            minWidth: '0',
+            flex: '1 1 auto',
+            gap: '0',
+            overflow: 'hidden',
+        });
+        titleGroup.append(title, status);
+        // On the header, not the group: makeDraggable captures the pointer on the header, so after a press on the
+        // text the browser sends the click to the header and a listener on the group never hears it
+        let pressAt = null;
+        header.addEventListener('pointerdown', (event) => {
+            pressAt = { x: event.clientX, y: event.clientY };
+        });
+        header.addEventListener('click', (event) => {
+            if (!this.folded) return;
+            const moved = pressAt && Math.hypot(event.clientX - pressAt.x, event.clientY - pressAt.y) > 4;
+            pressAt = null;
+            // A button has its own job, and a drag of the folded bar ends in a click on it: a move, not an unfold
+            if (moved || event.target?.closest?.('button')) return;
+            this._setFolded(false);
+        });
+        this.titleGroup = titleGroup;
+        this.statusEl = status;
+        this.foldBtn = this._iconButton('—', 'Fold the overlay to its title bar', () => this._setFolded(!this.folded));
 
         const buttons = document.createElement('div');
         buttons.style.display = 'flex';
@@ -1702,9 +1886,9 @@ class OverlayPanel {
 
         // No dock button on a phone: the column it targets is not on screen there, so a request would
         // wait (the hourglass) for a host that never appears. The stored choice is untouched.
-        if (isMobileMode()) buttons.append(this.lockBtn, gearBtn, closeBtn);
-        else buttons.append(this.lockBtn, dockBtn, gearBtn, closeBtn);
-        header.appendChild(title);
+        if (isMobileMode()) buttons.append(this.foldBtn, this.lockBtn, gearBtn, closeBtn);
+        else buttons.append(this.foldBtn, this.lockBtn, dockBtn, gearBtn, closeBtn);
+        header.appendChild(titleGroup);
         header.appendChild(buttons);
 
         // A docked panel has nowhere to be dragged to — it is a row of the
@@ -3116,6 +3300,7 @@ class OverlayPanel {
         if (!this._isDocked()) {
             this.panel.style.width = `${DEFAULT_PANEL.width}px`;
             this.panel.style.height = `${DEFAULT_PANEL.height}px`;
+            if (this.folded) this._holdFold();
         }
         this.panel.style.fontSize = `${this._baseFontPx()}px`;
         // The design size is a desktop's; on a phone it is wider than the screen
@@ -3248,6 +3433,8 @@ class OverlayPanel {
         if (Object.keys(geometry).length) await saveGeometry(GEOMETRY_KEY, geometry);
         // Kept for when it floats, but not worn while docked: the column decides that panel's box
         if (!this._isDocked()) await restoreGeometry(this.panel, GEOMETRY_KEY, { width: 220, height: 120 });
+        // The restore wrote the full height back: keep the bar header-only and unfold to this one
+        if (this.folded && !this._isDocked()) this._holdFold();
 
         // The arriving layout brings its own column count and its own text
         // scale, and neither is picked up by drawing alone: the grid reads the
@@ -3346,7 +3533,8 @@ class OverlayPanel {
      * and this is a single small write on resize.
      */
     _applyColumns() {
-        if (!this.canvasEl) return;
+        // Folded, the scroller measures 0 and the count worked out from that would be wrong
+        if (!this.canvasEl || this.folded) return;
         const columns = this._columns();
         if (columns === this.columns) return;
 
@@ -3412,6 +3600,7 @@ class OverlayPanel {
         } finally {
             this.redrawing = false;
         }
+        if (this.folded) this._refreshFoldStatus();
     }
 
     /**
@@ -4505,6 +4694,11 @@ class OverlayPanel {
         this.pickerEl?.remove();
         this.pickerEl = null;
         this.headerEl = null;
+        this.titleGroup = null;
+        this.statusEl = null;
+        this.foldBtn = null;
+        // The next panel measures its own height; one held from this panel's box is not its to give back
+        this.foldRestore = null;
 
         if (this.onWindowResize) {
             window.removeEventListener('resize', this.onWindowResize);
