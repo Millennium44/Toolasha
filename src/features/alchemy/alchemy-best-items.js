@@ -238,9 +238,9 @@ function isKnownType(type) {
 const BEST_ITEMS_PHONE_CSS = `
 @media (max-width: 600px) {
     .mwi-best-hdr { flex-wrap: wrap; gap: 6px; }
-    .mwi-best-hdr-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mwi-best-hdr-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .mwi-best-hdr .toolasha-minimize-btn, .mwi-best-hdr-close { order: 1; flex: none; }
-    .mwi-best-hdr-select { order: 2; margin-left: 0 !important; margin-right: 0 !important; }
+    .mwi-best-hdr-select { order: 2; flex: 1 1 45%; min-width: 0; margin-left: 0 !important; margin-right: 0 !important; }
 }
 `;
 

@@ -663,6 +663,9 @@ describe('the phone layout hooks', () => {
         expect(css).toContain('.mwi-best-hdr { flex-wrap: wrap');
         expect(css).toContain('.mwi-best-hdr-title');
         expect(css).toContain('text-overflow: ellipsis');
+        // The selects each ask for 45% of the row, so they cannot sit beside the title and buttons
+        expect(css).toContain('.mwi-best-hdr-select { order: 2; flex: 1 1 45%');
+        expect(css).toContain('.mwi-best-hdr-title { flex: 1 1 auto; min-width: 0');
         expect(css).toContain('.mwi-keeplist-choice');
         expect(q('.mwi-best-hdr .mwi-best-hdr-title')).not.toBeNull();
         expect(q('.mwi-best-hdr .mwi-best-hdr-close')).not.toBeNull();
