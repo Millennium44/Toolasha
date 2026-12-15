@@ -789,6 +789,14 @@ const UPGRADE_RESULTS_KEY = 'combatSimUpgradeResults';
 /** The status line the Upgrade tab shows when nothing is running */
 const UPGRADE_IDLE_STATUS = 'Select a player and click Analyze.';
 
+/** The status-line prompts that describe what a tab is for while nothing runs. */
+const IDLE_STATUS_PROMPTS = new Set([
+    'Select a zone and click Simulate.',
+    'Search for a combat drop item, then click Seek.',
+    UPGRADE_IDLE_STATUS,
+    'Select a zone in Configure tab first.',
+]);
+
 /**
  * Storage key for the Ability Swaps "Aura only" sub-option.
  *
@@ -12452,7 +12460,9 @@ class CombatSimUI {
             else if (this.isRunning && shown('seek-progress')) barId = 'seek-progress';
             else if (this.isRunning || this._runStarting) barId = 'progress-container';
             const progress = barId ? barText(barId).split('·')[0].trim() : '';
-            const what = this.panel.querySelector('#mwi-csim-status')?.textContent?.trim();
+            // The status line keeps its idle prompt until a run writes its own text; that prompt says nothing of a run
+            const said = this.panel.querySelector('#mwi-csim-status')?.textContent?.trim();
+            const what = IDLE_STATUS_PROMPTS.has(said) ? '' : said;
             return ['Running', progress, what ? `· ${what}` : ''].filter(Boolean).join(' ');
         }
         const entry = this._simHistory[this._simHistory.length - 1];
