@@ -288,8 +288,8 @@ async function writeChoice(itemHrid, mode, owner) {
                     return undefined;
                 }
                 const items = readChoices(current);
-                // Clearing what has no choice writes nothing: no stamp for an item that never had one
-                if (mode === null && (!items[itemHrid] || items[itemHrid].mode === null)) return undefined;
+                // A clear is always stamped, even for an item this device holds no entry for: an older Ignore or
+                // Retransmute made on another device that has not synced here yet must lose to this later press
                 // Later than anything this record already says about the item, whatever the clocks do
                 const at = Math.max((items[itemHrid]?.at ?? 0) + 1, Date.now());
                 items[itemHrid] = mode === null ? { mode, at } : { mode, basis, at };

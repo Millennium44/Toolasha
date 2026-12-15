@@ -82,11 +82,21 @@ describe('saving a choice', () => {
         expect(await selfUseWanted.setChoice(FRENZY, null)).toBe(true);
         expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
         expect(state.stored.selfUseChoices_main.items[FRENZY]).toEqual({ mode: null, at: NOW + 1 });
-        // Clearing an item with no choice is already what was asked for: it succeeds and writes nothing
-        const before = JSON.stringify(state.stored);
+        // A repeat clear is stamped again, later than the last
+        vi.setSystemTime(NOW + 5);
         expect(await selfUseWanted.setChoice(FRENZY, null)).toBe(true);
-        expect(await selfUseWanted.setChoice('/items/never_chosen', null)).toBe(true);
-        expect(JSON.stringify(state.stored)).toBe(before);
+        expect(state.stored.selfUseChoices_main.items[FRENZY]).toEqual({ mode: null, at: NOW + 5 });
+    });
+
+    test('a Keep or Sell press stamps a clear for an item with no local entry, so a synced older choice loses', async () => {
+        expect(await selfUseWanted.setChoice(PROVOKE, null)).toBe(true);
+        expect(state.stored.selfUseChoices_main.items[PROVOKE]).toEqual({ mode: null, at: NOW });
+        // Another device's older Ignore arrives through the sync fold
+        const older = { v: 1, items: { [PROVOKE]: { mode: 'ignore', basis: 'unmarked', at: NOW - 60_000 } } };
+        const folded = mergeChoiceRecords(state.stored.selfUseChoices_main, older);
+        expect(folded.items[PROVOKE]).toEqual({ mode: null, at: NOW });
+        // And the clear is owner-checked like any write
+        expect(await selfUseWanted.setChoice(PROVOKE, null, 'someone-else')).toBe(false);
     });
 
     test('a profile with no choices record (an old one) reads as no choices', async () => {
