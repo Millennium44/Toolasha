@@ -332,6 +332,27 @@ describe('what the hourly snapshot writes, as the sync write counter reads it (#
     });
 });
 
+describe('shrine value in a snapshot', () => {
+    const takeWith = async (guildShrines) => {
+        const data = fakeNetworthData();
+        data.fixedAssets.guildShrines = guildShrines;
+        networthHistory.history = [point(1, 100)];
+        networthHistory.networthFeature = { currentData: data };
+        await networthHistory.takeSnapshot();
+        return networthHistory.history[networthHistory.history.length - 1];
+    };
+
+    test('a shrine value the game has not sent yet is not recorded as 0', async () => {
+        const last = await takeWith({ totalCost: 0, tokens: 0, breakdown: [], known: false });
+        expect(last).not.toHaveProperty('guildShrines');
+    });
+
+    test('a known shrine value, including a true 0, is recorded', async () => {
+        const last = await takeWith({ totalCost: 0, tokens: 0, breakdown: [], known: true });
+        expect(last.guildShrines).toBe(0);
+    });
+});
+
 describe('the compact series is stored one record per month', () => {
     /** Every series record `set()` was asked to write */
     const seriesWrites = () => storageMock.set.mock.calls.filter(([key]) => String(key).startsWith('networthSeries_'));

@@ -667,8 +667,9 @@ class NetworthHistory {
         // would be a claim — "this account has no shrines" — and the snapshots
         // taken before the calculator knew about shrines cannot make it. The
         // chart draws a missing field as a gap, which is the honest reading.
+        // `known: false` is the calculator's "buff map not hydrated yet" answer, whose totalCost is a placeholder 0.
         const shrineCost = data.fixedAssets.guildShrines?.totalCost;
-        if (Number.isFinite(shrineCost)) {
+        if (Number.isFinite(shrineCost) && data.fixedAssets.guildShrines.known !== false) {
             snapshot.guildShrines = Math.round(shrineCost);
         }
 
