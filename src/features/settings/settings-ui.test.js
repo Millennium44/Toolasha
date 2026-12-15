@@ -416,6 +416,13 @@ vi.mock('../../core/storage.js', () => ({
             if (next !== undefined) mocks.store.set(key, next);
             return { written: next !== undefined, value: mocks.store.get(key) };
         },
+        updateMany: async (_store, keys, mutate) => {
+            const values = Object.fromEntries(keys.map((key) => [key, mocks.store.get(key)]));
+            const entries = mutate({ ...values });
+            if (entries === undefined) return { values, written: [] };
+            for (const [key, value] of Object.entries(entries)) mocks.store.set(key, value);
+            return { values: { ...values, ...entries }, written: Object.keys(entries) };
+        },
         delete: async (key) => {
             mocks.store.delete(key);
             return true;

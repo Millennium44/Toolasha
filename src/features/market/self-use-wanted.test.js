@@ -45,6 +45,17 @@ vi.mock('../../core/storage.js', () => ({
             state.stored[key] = next;
             return { written: true, value: next };
         },
+        // One transaction over several keys, the way core/storage.js runs it
+        updateMany: async (store, keys, mutate) => {
+            const values = {};
+            for (const key of keys) values[key] = state.stored[key];
+            state.onRead?.();
+            const entries = mutate({ ...values });
+            if (entries === undefined) return { values, written: [] };
+            for (const key of Object.keys(entries)) state.writes.push({ key, store });
+            Object.assign(state.stored, entries);
+            return { values: { ...values, ...entries }, written: Object.keys(entries) };
+        },
         onWrite: (listener) => {
             state.writeListeners.add(listener);
             return () => state.writeListeners.delete(listener);
@@ -265,7 +276,7 @@ describe('marking items', () => {
     test('toggle adds an hrid for the current character, persists it, and removes it again', async () => {
         expect(await selfUseWanted.toggle('/items/frenzy')).toBe(true);
         expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/frenzy']));
-        expect(state.writes.at(-1)).toEqual({ key: 'selfUseWanted_main', store: 'settings' });
+        expect(state.writes).toContainEqual({ key: 'selfUseWanted_main', store: 'settings' });
         expect(selfUseWanted.isMarked('/items/frenzy')).toBe(true);
 
         expect(await selfUseWanted.toggle('/items/frenzy')).toBe(false);

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy Lookup choices hold up across tabs and devices
+
+A Retransmute or Ignore choice now records the right Keep/Sell mark even when another tab just changed it; flipping a mark back no longer revives an older choice; and Keep list Clear all also clears choices another device has not synced yet.
+
 ### Shrine walker no longer mistakes a price fix for your Buy press
 
 When the buy form's price was raised to cover the order, the shrine walker (and the consumables panel's Buy) read that as your confirm and showed "Sent…" without buying. They now wait for the real press.
