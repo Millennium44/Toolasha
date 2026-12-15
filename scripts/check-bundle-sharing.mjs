@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/rank-badge-data.js',
+        // The leaderboard rank badges (guild) and the chat history extender and persistence (ui) skip the badge text
+        'Frozen constants and pure parsing functions; no module state to share.',
+    ],
+    [
         'src/utils/patch-gate.js',
         // Every feature gated on the 12-04 patch rules or on talismans (drops, xp, skilling success, advisors, settings)
         'Pure predicates over the host and the init data; no module state to share.',

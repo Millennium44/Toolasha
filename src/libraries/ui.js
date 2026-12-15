@@ -115,16 +115,8 @@ import enhancementItemPins from '../features/enhancement/enhancement-item-pins.j
 import enhancementProtectionMarketplace from '../features/enhancement/enhancement-protection-marketplace.js';
 import wideEnhancingPanel from '../features/enhancement/wide-enhancing-panel.js';
 
-// Risk of Ruin
-import riskOfRuinUI from '../features/risk-of-ruin/risk-of-ruin-ui.js';
-
 // Insights
 import predictionCalibration from '../features/insights/index.js';
-
-// Leaderboard
-import leaderboardXPTracker from '../features/leaderboard/leaderboard-xp-tracker.js';
-import leaderboardXPDisplay from '../features/leaderboard/leaderboard-xp-display.js';
-import leaderboardRankBadges from '../features/leaderboard/leaderboard-rank-badges.js';
 
 // Notifications
 import emptyQueueNotification from '../features/notifications/empty-queue-notification.js';
@@ -181,11 +173,6 @@ import * as schemaCanary from '../core/schema-canary.js';
 import * as gearStatsCheck from '../core/gear-stats-check.js';
 import { consumablesPanel } from '../features/ui/consumables-panel.js';
 import { combatLevelPanel } from '../features/ui/combat-level-panel.js';
-
-// Iron Bell Farming. It composes the gathering and alchemy profit calculators,
-// both of which the market bundle already owns and hands out as globals, so
-// living here costs this bundle nothing but the panel itself.
-import ironCowFarmPanel from '../features/ironcow/ironcow-panel.js';
 
 // Header pill for gear that contradicts the running action. Lives in this
 // bundle because the labyrinth-run predicate it suppresses on is already here.
@@ -286,11 +273,7 @@ toolashaRoot.UI = {
     enhancementItemPins,
     enhancementProtectionMarketplace,
     wideEnhancingPanel,
-    riskOfRuinUI,
     predictionCalibration,
-    leaderboardXPTracker,
-    leaderboardXPDisplay,
-    leaderboardRankBadges,
     emptyQueueNotification,
     communityBuffAlerts,
     labyrinthRunAlerts,
@@ -321,7 +304,6 @@ toolashaRoot.UI = {
     selectorAudit,
     consumablesPanel,
     combatLevelPanel,
-    ironCowFarmPanel,
     equipmentMismatchWarning,
     talismanWindowValues,
     talismanRerollAdvisor,

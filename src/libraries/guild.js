@@ -35,6 +35,14 @@ import '../features/guild/guild-trials-row.js';
 // Guild Trial Simulator (it reaches the sim engine through Toolasha.Sim)
 import guildTrialSim from '../features/combat-sim/guild-trial-sim.js';
 
+// Moved out of the ui bundle, which sat near the 2,097,152 byte @require ceiling (#1419). None has a
+// caller in another bundle beyond the entrypoint's registry and bundle-bridge's riskOfRuinUI() and ironCowFarmPanel().
+import riskOfRuinUI from '../features/risk-of-ruin/risk-of-ruin-ui.js';
+import leaderboardXPTracker from '../features/leaderboard/leaderboard-xp-tracker.js';
+import leaderboardXPDisplay from '../features/leaderboard/leaderboard-xp-display.js';
+import leaderboardRankBadges from '../features/leaderboard/leaderboard-rank-badges.js';
+import ironCowFarmPanel from '../features/ironcow/ironcow-panel.js';
+
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
 window.Toolasha = toolashaRoot;
@@ -66,6 +74,11 @@ toolashaRoot.Guild = {
     guildMemberSkills,
     guildTrialDamage,
     guildTrialSim,
+    riskOfRuinUI,
+    leaderboardXPTracker,
+    leaderboardXPDisplay,
+    leaderboardRankBadges,
+    ironCowFarmPanel,
 };
 
 // Console-driven debug tools, kept out of the feature namespaces because

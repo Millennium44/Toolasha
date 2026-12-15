@@ -175,16 +175,16 @@ export function marketUndercutAlerts() {
 /**
  * The Risk of Ruin panel, for its last depth-cap context.
  *
- * Reached through the global rather than imported: the panel is a ui-bundle
+ * Reached through the global rather than imported: the panel is a guild-bundle
  * feature, and importing its module from the market bundle bundled a SECOND
  * copy of the singleton there — whose module-level setting listener
  * initialized alongside the real one and injected a second "Risk of Ruin"
  * tab on every live (multi-bundle) install. Dev single-bundle builds never
  * showed it.
- * @returns {Object|null} The panel singleton, or null when the ui bundle is absent
+ * @returns {Object|null} The panel singleton, or null when the guild bundle is absent
  */
 export function riskOfRuinUI() {
-    return toolashaRoot()?.UI?.riskOfRuinUI || null;
+    return toolashaRoot()?.Guild?.riskOfRuinUI || null;
 }
 
 /**
@@ -657,10 +657,10 @@ export function skillTtlRow() {
 
 /**
  * The Iron Bell farming panel.
- * @returns {Object|null} The panel, or null when the ui bundle is absent
+ * @returns {Object|null} The panel, or null when the guild bundle is absent
  */
 export function ironCowFarmPanel() {
-    return toolashaRoot()?.UI?.ironCowFarmPanel || null;
+    return toolashaRoot()?.Guild?.ironCowFarmPanel || null;
 }
 
 /**

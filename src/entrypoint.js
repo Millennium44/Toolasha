@@ -2904,7 +2904,7 @@ function registerFeatures() {
             key: 'riskOfRuin',
             name: 'Risk of Ruin Calculator',
             category: 'Risk of Ruin',
-            module: UI.riskOfRuinUI,
+            module: Guild.riskOfRuinUI,
             async: false,
         },
         {
@@ -2977,7 +2977,7 @@ function registerFeatures() {
             key: 'leaderboardXPTracker',
             name: 'Leaderboard XP Tracker',
             category: 'Leaderboard',
-            module: UI.leaderboardXPTracker,
+            module: Guild.leaderboardXPTracker,
             async: false,
             liveStop: true,
         },
@@ -2985,14 +2985,14 @@ function registerFeatures() {
             key: 'leaderboardXPDisplay',
             name: 'Leaderboard XP Display',
             category: 'Leaderboard',
-            module: UI.leaderboardXPDisplay,
+            module: Guild.leaderboardXPDisplay,
             async: false,
         },
         {
             key: 'leaderboardRankBadges',
             name: 'Leaderboard Rank Badges',
             category: 'Leaderboard',
-            module: UI.leaderboardRankBadges,
+            module: Guild.leaderboardRankBadges,
             async: true,
             // A select, not a switch: the module reads its own setting and
             // watches it, so changing the dropdown takes effect without a
@@ -3245,7 +3245,7 @@ function registerFeatures() {
             key: 'ironCowFarm',
             name: 'Iron Bell Farming',
             category: 'General',
-            module: UI.ironCowFarmPanel,
+            module: Guild.ironCowFarmPanel,
             async: true,
             // Waits only on its own stored loop and overrides, and reopens its
             // own panel; nothing else touches either.
