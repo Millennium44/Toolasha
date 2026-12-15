@@ -516,6 +516,27 @@ describe('the Lookup tab', () => {
             expect(panelText()).not.toContain('could not be drawn');
         });
 
+        test('All rows applies to the returned copy too, and Best leaves it on Keep', async () => {
+            openLookup();
+            await pick('Provoke');
+            const before = choicesCell();
+            await bestItems.lookupPanel.setAllRows('sell');
+            useRow().click();
+            expect(modeOfSelf()).toBe('sell');
+            expect(choicesCell()).not.toBe(before);
+            const sold = choicesCell();
+            await bestItems.lookupPanel.setAllRows('keep');
+            expect(modeOfSelf()).toBe('keep');
+            // A press on the returned copy wins over the bulk choice
+            await bestItems.lookupPanel.setAllRows('sell');
+            selfLine().querySelector('[data-mwi-lookup-mode="keep"]').click();
+            await settle();
+            expect(modeOfSelf()).toBe('keep');
+            await bestItems.lookupPanel.setAllRows('best');
+            expect(modeOfSelf()).toBe('keep');
+            expect(sold).not.toBe(before);
+        });
+
         test('an untouched lookup values the returned copy exactly as before the choices existed', async () => {
             openLookup();
             await pick('Provoke');

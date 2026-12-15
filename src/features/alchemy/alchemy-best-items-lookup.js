@@ -300,6 +300,20 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * Where the returned copy of the searched item starts in USE IT: its own press, else the All rows choice,
+     * else null (Keep at its input price, as it always was). Retransmute falls back to Keep where it is not offered.
+     * @param {string} hrid
+     * @returns {string|null}
+     */
+    selfModeOf(hrid) {
+        const own = this.modes.get(hrid);
+        if (own) return own;
+        if (this.allRows === 'sell' || this.allRows === 'keep') return this.allRows;
+        if (this.allRows === 'retransmute') return `${alchemyLookup.RETRANSMUTE_ELSE}keep`;
+        return null;
+    }
+
+    /**
      * Set every row's starting choice for this lookup and drop the rows' own presses.
      * @param {'best'|'sell'|'retransmute'|'keep'} choice
      * @returns {Promise<void>}
@@ -368,7 +382,7 @@ export class AlchemyLookupPanel {
                 want: this.want ?? 0,
                 goldPerHour: this.goldOverride,
                 modeOf: (hrid) => this.modeOf(hrid),
-                selfModeOf: (hrid) => this.modes.get(hrid) ?? null,
+                selfModeOf: (hrid) => this.selfModeOf(hrid),
                 heldOf: (hrid) => this.hooks.heldOf?.(hrid) ?? 0,
                 isCurrent: () => token === this.token && Boolean(this.root),
             });
