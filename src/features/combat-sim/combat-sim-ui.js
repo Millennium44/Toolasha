@@ -96,7 +96,7 @@ import { characterKey, readScoped, writeScoped } from '../../utils/character-key
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { BASKET_B_STAMPS, COMBAT_SIM_KEYS, StoredValueMemo, pulledNames, stampBasketB } from './sim-sync-keys.js';
-import { scriptVersion, simBuild } from '../../utils/script-version.js';
+import { simBuild } from '../../utils/script-version.js';
 import {
     ALL_ZONES_SNAPSHOT_KEY,
     ALL_ZONES_SNAPSHOT_STORE,
@@ -740,9 +740,11 @@ const TRIGGER_CHOICES_KEY = 'combatSimTriggerChoices';
  * settings. A remembered result taken under other prices is not offered as unchanged.
  * @returns {Object}
  */
-function triggerPricingStamp() {
+export function triggerPricingStamp() {
     return {
-        scriptVersion: scriptVersion(),
+        // simBuild, not the bare version: a result simulated under the old patch rules is foreign once the game data
+        // carries the patch, with no new script version to tell them apart
+        scriptVersion: simBuild(),
         gameVersion: dataManager.getInitClientData?.()?.gameVersion ?? null,
         fetchedAt: marketAPI?.lastFetchTimestamp ?? null,
         mode: config.getSettingValue?.('profitCalc_pricingMode') ?? null,

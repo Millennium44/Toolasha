@@ -910,6 +910,7 @@ const {
     withWipeRules,
     levelHoursPerStep,
     formatCompactHours,
+    triggerPricingStamp,
 } = await import('./combat-sim-ui.js');
 const { candidateKey } = await import('./upgrade-advisor.js');
 const { planBestiaryRoute } = await import('../../utils/bestiary-plan.js');
@@ -4188,6 +4189,16 @@ describe('persisted consumable rates name the character explicitly', () => {
             expect(stored.scriptVersion).toBe('9.9.9+patch+tal');
             const byZone = await readScoped('simConsumableRatesByZone', 'combatExport', {});
             expect(byZone['/actions/combat/fly|0'].scriptVersion).toBe('9.9.9+patch+tal');
+        } finally {
+            delete globalThis.GM_info;
+        }
+    });
+
+    test('the trigger search stamp carries the patch rules, so a result from before the patch is not replayed', () => {
+        globalThis.GM_info = { script: { version: '9.9.9' } };
+        try {
+            // this suite runs as the test server, so the patch rules and talismans apply
+            expect(triggerPricingStamp().scriptVersion).toBe('9.9.9+patch+tal');
         } finally {
             delete globalThis.GM_info;
         }
