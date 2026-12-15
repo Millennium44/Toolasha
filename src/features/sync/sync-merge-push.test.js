@@ -1678,6 +1678,183 @@ describe('a lower-counter gist an interval pull stands down on', () => {
     });
 });
 
+describe("an older build's stale copy under a counter it did not raise (#1354)", () => {
+    // Worst failure: A loses its own newest edit to the older build's stale copy. Mild: the older build's own
+    // change to a whole-value key is lost, as it was before. A build from before 3.65 pushes its whole local copy
+    // with its own counter plus one, no `basedOn`, and no merge first: whatever A changed since that build last
+    // pulled comes back at its old value
+    const LIST = 'tabOrder_market';
+
+    /**
+     * Two devices in step, then A edits a list and a whole key and pushes `aPushes` times; B (the older build)
+     * still holds the copy from before. Returns the stale text B holds and A's counter.
+     */
+    async function staleSetup(aPushes) {
+        const { a, b } = await syncedPair();
+        await as(a, async () => {
+            a.db.settings[LIST] = ['m1', 'm2'];
+            a.db.settings.playerColors = { from: 'base' };
+            expect((await auto.push()).ok).toBe(true);
+        });
+        await as(b, auto.startup);
+        expect(b.db.settings[LIST]).toEqual(['m1', 'm2']);
+        const stale = gist.state.payload;
+        const bSeq = b.db.settings.toolasha_sync_lastSyncedSeq;
+        await as(a, async () => {
+            a.db.settings[LIST] = ['m2', 'm1', 'm3'];
+            a.db.settings.playerColors = { from: 'a-new' };
+            expect((await auto.push()).ok).toBe(true);
+        });
+        for (let n = 1; n < aPushes; n += 1) {
+            await as(a, async () => {
+                a.db.xpHistory.testHistory_c1 = [...a.db.xpHistory.testHistory_c1, `a-${n}`];
+                expect((await auto.push()).ok).toBe(true);
+            });
+        }
+        return { a, b, stale, bSeq, aSeq: a.db.settings.toolasha_sync_lastSyncedSeq };
+    }
+
+    /** B's plain push of its stale copy plus a history entry of its own, as a pre-3.65 build writes it */
+    function olderBuildWrites(stale, syncSeq) {
+        const payload = JSON.parse(stale);
+        payload.exportedAt = new Date(BASE_MS + elapsed + 30 * 1000).toISOString();
+        payload.stores.xpHistory.testHistory_c1 = [...payload.stores.xpHistory.testHistory_c1, 'b-entry'];
+        // Its own whole-key change, which is lost as it was before (mild)
+        payload.stores.settings.charmPanelFolds = 'b-own';
+        const { basedOn: _based, hash: _hash, bytes: _bytes, ...manifest } = gist.state.manifest;
+        gist.etag += 1;
+        gist.state = {
+            manifest: { ...manifest, exportedAt: payload.exportedAt, ...(syncSeq === null ? {} : { syncSeq }) },
+            payload: JSON.stringify(payload),
+        };
+        if (syncSeq === null) delete gist.state.manifest.syncSeq;
+        gist.revisions.push({ version: `v${gist.etag}`, ...gist.state });
+    }
+
+    /** A's state and the gist both hold A's edits and B's entry; later ticks write nothing */
+    async function expectSettled(a, list = ['m2', 'm1', 'm3']) {
+        expect(gistStores().settings[LIST]).toEqual(list);
+        expect(gistStores().settings.playerColors).toEqual({ from: 'a-new' });
+        expect(gistStores().xpHistory.testHistory_c1).toContain('b-entry');
+        await as(a, auto.startup);
+        expect(a.db.settings[LIST]).toEqual(list);
+        expect(a.db.settings.playerColors).toEqual({ from: 'a-new' });
+        expect(a.db.xpHistory.testHistory_c1).toContain('b-entry');
+        const writes = gist.writes;
+        for (let tick = 0; tick < 3; tick += 1) {
+            await as(a, async () => {
+                await auto.pull();
+                await auto.push();
+            });
+        }
+        expect(gist.writes).toBe(writes);
+        expect(a.db.settings[LIST]).toEqual(list);
+    }
+
+    test("(a) a lower counter: A's silent pull and push keep B's entry and A's newer whole keys", async () => {
+        const { a, stale, bSeq, aSeq } = await staleSetup(3);
+        expect(bSeq + 1).toBeLessThan(aSeq);
+        olderBuildWrites(stale, bSeq + 1);
+
+        await as(a, async () => {
+            await auto.pull();
+            expect((await auto.push()).ok).toBe(true);
+        });
+        // Above every counter, so B takes it at its next pull
+        expect(gist.state.manifest.syncSeq).toBeGreaterThan(aSeq);
+        await expectSettled(a);
+    });
+
+    test("(b) A's newest list edit, made after its last push, survives B's stale copy of that list", async () => {
+        const { a, stale, bSeq } = await staleSetup(3);
+        olderBuildWrites(stale, bSeq + 1);
+        await as(a, async () => {
+            a.db.settings[LIST] = ['m3'];
+            // The pull meets the moved gist with A changed: it stands down, the push merges
+            expect((await auto.pull()).reason).toBe('conflict');
+            expect((await auto.push()).ok).toBe(true);
+        });
+        await expectSettled(a, ['m3']);
+    });
+
+    test("(b) a reload before A's push: the startup pull keeps A's list edit and takes B's entry", async () => {
+        const { a, stale, bSeq } = await staleSetup(3);
+        olderBuildWrites(stale, bSeq + 1);
+        await as(a, async () => {
+            a.db.settings[LIST] = ['m3'];
+            expect((await auto.pull()).reason).toBe('conflict');
+        });
+        await as(a, auto.startup);
+        expect(a.db.settings[LIST]).toEqual(['m3']);
+        expect(a.db.settings.playerColors).toEqual({ from: 'a-new' });
+        expect(a.db.xpHistory.testHistory_c1).toContain('b-entry');
+        await as(a, async () => expect((await auto.push()).ok).toBe(true));
+        await expectSettled(a, ['m3']);
+    });
+
+    test("(d) A's push meets the lowered counter before any pull: it merges and keeps A's edit", async () => {
+        const { a, stale, bSeq } = await staleSetup(3);
+        olderBuildWrites(stale, bSeq + 1);
+        await as(a, async () => {
+            a.db.settings[LIST] = ['m3'];
+            expect((await auto.push()).ok).toBe(true);
+        });
+        await expectSettled(a, ['m3']);
+    });
+
+    test('(e) the same counter as A holds (B one exchange behind): A keeps its edits and takes the entry', async () => {
+        const { a, stale, bSeq, aSeq } = await staleSetup(1);
+        expect(bSeq + 1).toBe(aSeq);
+        olderBuildWrites(stale, bSeq + 1);
+        await as(a, async () => {
+            await auto.pull();
+            expect((await auto.push()).ok).toBe(true);
+        });
+        expect(gist.state.manifest.syncSeq).toBeGreaterThan(aSeq);
+        await expectSettled(a);
+    });
+
+    test('(e) the same counter, met first by a pressed pull: A keeps its edits', async () => {
+        const { a, stale, bSeq } = await staleSetup(1);
+        olderBuildWrites(stale, bSeq + 1);
+        await as(a, () => syncManager.pull());
+        expect(a.db.settings[LIST]).toEqual(['m2', 'm1', 'm3']);
+        expect(a.db.settings.playerColors).toEqual({ from: 'a-new' });
+        expect(a.db.xpHistory.testHistory_c1).toContain('b-entry');
+        await as(a, async () => expect((await auto.push()).ok).toBe(true));
+        await expectSettled(a);
+    });
+
+    test('a build with no counter at all, writing its stale copy: A keeps its edits', async () => {
+        const { a, stale } = await staleSetup(1);
+        olderBuildWrites(stale, null);
+        await as(a, async () => {
+            await auto.pull();
+            expect((await auto.push()).ok).toBe(true);
+        });
+        await expectSettled(a);
+    });
+
+    test('(c) a higher counter from a current build is taken as before: the other device wins its own edit', async () => {
+        const { a, b } = await staleSetup(1);
+        await as(b, async () => {
+            await auto.startup();
+            b.db.settings[LIST] = ['b1'];
+            b.db.settings.playerColors = { from: 'b' };
+            b.db.xpHistory.testHistory_c1 = [...b.db.xpHistory.testHistory_c1, 'b-entry'];
+            expect((await auto.push()).ok).toBe(true);
+        });
+        expect(gist.state.manifest.basedOn).toBeTruthy();
+        await as(a, auto.pull);
+        expect(a.db.settings[LIST]).toEqual(['b1']);
+        expect(a.db.settings.playerColors).toEqual({ from: 'b' });
+        expect(a.db.xpHistory.testHistory_c1).toContain('b-entry');
+        const writes = gist.writes;
+        await as(a, auto.push);
+        expect(gist.writes).toBe(writes);
+    });
+});
+
 describe('the merge path through gzip and encryption', () => {
     test('an encrypted, compressed gist is read, merged and sent back sealed the same way', async () => {
         // The real gzip and WebCrypto; fake timers would starve their promises

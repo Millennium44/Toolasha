@@ -889,6 +889,72 @@ describe('a device that never chose a layout follows the gist', () => {
     });
 
     /**
+     * A build from before 3.65 pushes its whole stale copy with its own counter plus one, below this device's
+     * (#1354). Worst failure: this device's newest edit replaced by that stale copy. Mild: the older build's own
+     * change to a key both hold is lost, as it was before.
+     */
+    describe('a stale copy an older build wrote under a lower counter', () => {
+        function shared(value, extra = {}) {
+            const payload = JSON.parse(textOf('common'));
+            payload.stores.settings.actionSortMode_shared = { value };
+            Object.assign(payload.stores.settings, extra);
+            return JSON.stringify(payload);
+        }
+
+        /** Written straight into the gist, as a build that never reads the gist's counter writes it */
+        async function unraisedPush(text, syncSeq) {
+            const { serverKind } = await import('./sync-server.js');
+            const { ciphertext, ...envelope } = await encryptBytes(await gzipText(text), 'mine');
+            const chunks = chunkPayload(ciphertext);
+            const manifest = manifestFor(text, {
+                server: serverKind(),
+                chunks: chunks.length,
+                compressed: 'gzip',
+                encrypted: { v: 1, ...envelope },
+                exportedAt: '2026-12-02T12:00:00.000Z',
+                syncSeq,
+            });
+            await commit({
+                [MANIFEST_FILE]: { content: JSON.stringify(manifest) },
+                ...Object.fromEntries(
+                    chunks.map((chunk, index) => [
+                        `toolasha-data-${String(index).padStart(3, '0')}.json`,
+                        { content: chunk },
+                    ])
+                ),
+            });
+        }
+
+        test.each([
+            ['a large chunk gist', false, false],
+            ['a small chunk gist', true, false],
+            ['a split gist the older build wrote chunks over', true, true],
+        ])('%s: the push keeps this device’s edit and the older build’s new key', async (_c, inline, split) => {
+            gist.inlineManifest = inline;
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            // This device pushed its edit at counter 9
+            const exchanged = shared('mine, pushed');
+            const seen = split
+                ? await splitPush(exchanged, { syncSeq: 9 })
+                : await olderBuildPush(exchanged, { syncSeq: 9 });
+            joinedAt(seen, split);
+            device.records.set('toolasha_sync_lastHash', contentHash(exchanged));
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(exchanged));
+
+            // The older build, last in step before that edit, writes its stale copy and a key of its own
+            await unraisedPush(shared('before', { actionSortMode_older: { value: 'added there' } }), 3);
+            // This device edits again, and its automatic push meets that write before any pull
+            device.localText = shared('mine, newer');
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+
+            const { settings } = JSON.parse(await headPayload()).stores;
+            expect(settings.actionSortMode_shared).toEqual({ value: 'mine, newer' });
+            expect(settings.actionSortMode_older).toEqual({ value: 'added there' });
+            expect(headManifest().syncSeq).toBeGreaterThan(9);
+        });
+    });
+
+    /**
      * The manifest's record of which builds write the gist. Worst failure: the record lists only new builds
      * while an older one still writes. Mild: the record starts again and its answer waits a window longer.
      */

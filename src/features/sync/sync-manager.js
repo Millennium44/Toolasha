@@ -1308,9 +1308,13 @@ class SyncManager {
         }
 
         const baseline = await readBookkeeping(KEY_BASELINE, null);
+        // A stale copy from a build that does not raise the counter: this device's whole-value keys are kept
+        const ownSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
         let merged;
         try {
-            merged = await mergeForUploadSliced(localText, remote.payload, baseline);
+            merged = await mergeForUploadSliced(localText, remote.payload, baseline, {
+                keepLocal: writtenUnraised(remote.manifest, ownSeq),
+            });
         } catch (error) {
             this._logStuckOnce('unmergeable', error);
             if (!unattended) {
@@ -2518,11 +2522,17 @@ class SyncManager {
         // Settled here as old news, it was marked current, and the next automatic push then took it as unmoved
         // and wrote over it
         const movedLower = !replaced && Boolean(seen) && movedBelow({ ...seen, syncSeq: remoteSeq }, known, lastSeq);
+        const lastHash = await readBookkeeping(KEY_LAST_HASH, null);
+        // Content this device has not exchanged, written by a build that does not raise the counter (see
+        // `writtenUnraised`): a stale whole copy, not old news, and not a newer one either. Weighed below with this
+        // device's whole-value keys kept, so the older build's additions land and nothing of this device's is lost
+        const unraised = !replaced && writtenUnraised(manifest, lastSeq) && (await remoteContentHash()) !== lastHash;
         if (
             !retryHeld &&
             !takeUnapplied &&
             !replaced &&
             !movedLower &&
+            !unraised &&
             !isNewer(remoteAt, lastSyncedAt, remoteSeq, lastSeq)
         ) {
             // Settled: nothing in this version is news to this device. Deletes an earlier pull could not
@@ -2548,7 +2558,6 @@ class SyncManager {
         // over a write that replaced it (see `_restoreReplaced`) — holds nothing
         // to apply, whatever its counter says. Settled the way a merge that adds
         // nothing settles: the counter taken, nothing imported, no reload asked
-        const lastHash = await readBookkeeping(KEY_LAST_HASH, null);
         if (!retryHeld && !takeUnapplied && Boolean(lastHash) && (await remoteContentHash()) === lastHash) {
             await retryPendingDisplacedDeletes();
             await this._remember({
@@ -2625,6 +2634,8 @@ class SyncManager {
 
         /** Whether the union this pull produces is sent straight back up */
         let pushBack = false;
+        /** Whether the player chose "Apply the GitHub copy here only", which replaces this device's values */
+        let gistChosen = false;
 
         // The silent paths never ask: a modal they raised sat unanswered
         // behind the game while `busy` stayed held — the "auto-sync randomly
@@ -2641,10 +2652,12 @@ class SyncManager {
             // A gist that replaced this device's push can carry its counter, so
             // the push would not find it ahead: the note sends it to the merge.
             // So can one that moved to a counter below this device's: with its
-            // version recorded here, the push no longer sees it as moved either
+            // version recorded here, the push no longer sees it as moved either.
+            // And one a build that does not raise the counter wrote at this
+            // device's own counter, which the push reads as no newer
             const standDown = {
                 ...(seen ? { [KEY_GIST_VERSION]: seen } : {}),
-                ...(replaced || movedLower ? { [KEY_UNAPPLIED]: { since: remoteAt } } : {}),
+                ...(replaced || movedLower || unraised ? { [KEY_UNAPPLIED]: { since: remoteAt } } : {}),
             };
             if (Object.keys(standDown).length) await rememberLocal(standDown);
             console.warn('[Sync] Silent pull found both sides changed; the next automatic push merges them.');
@@ -2685,7 +2698,11 @@ class SyncManager {
             if (answer === 'push') return this._doPush(false, opToken);
             if (answer !== 'pull' && answer !== 'merge') return { ok: true, skipped: true, reason: 'cancelled' };
             pushBack = answer === 'merge';
+            gistChosen = answer === 'pull';
         }
+        // A stale copy from a build that does not raise the counter keeps this device's whole-value keys, and its
+        // settings by their stamps, unless the player chose the GitHub copy
+        const keepLocal = unraised && !gistChosen;
 
         // The download's hash is in hand by here (most pulls took it above), so nothing after the import
         // waits on it: a held-back marker is recorded in the same turn as the takeover check before it
@@ -2712,8 +2729,9 @@ class SyncManager {
         }
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
         const appliedResult = await applyPayload(payload, {
-            mode: silent ? 'merge' : 'pull',
+            mode: silent || keepLocal ? 'merge' : 'pull',
             baseline,
+            keepLocal,
             retryHeld,
             // Which records the marker says were held, when it says
             heldKeys: retryHeld && Array.isArray(held?.keys) ? held.keys : null,
@@ -4889,6 +4907,30 @@ function movedBelow(listed, seen, ownSeq) {
     const listedSeq = readSeq(listed?.syncSeq);
     if (listedSeq === null || ownSeq === null || ownSeq === undefined) return false;
     return listedSeq < ownSeq && listingMoved(listed, seen);
+}
+
+/**
+ * Whether a gist's manifest is a write by a build that does not raise the counter over the gist's (#1354): before
+ * 3.65 a push wrote its own counter plus one, no `basedOn`, and its whole local copy with no merge first. Every
+ * value another device changed since that build last pulled then comes back at its old value, and the baseline
+ * reads that as the gist's change. Such a write is told by:
+ *
+ * - a counter below this device's. Every build since 3.65 writes one above the gist's, so that is a write that
+ *   never saw what this device took (a build that could not read the counter, a revision put back by hand);
+ * - this device's own counter, or none, with no `basedOn` and no record of builds (`devices`). Every build since
+ *   3.65 names the version it was decided against, and every build since 3.98 the builds that write the gist, so a
+ *   tie without either is not two current devices pushing from the same base, which the stamps decide.
+ *
+ * The caller also checks the content is not what this device last exchanged.
+ * @param {Object|null} manifest - The gist's manifest
+ * @param {number|null} ownSeq - This device's counter
+ * @returns {boolean} True for a write whose whole-value keys must not replace this device's
+ */
+function writtenUnraised(manifest, ownSeq) {
+    if (ownSeq === null || ownSeq === undefined || !manifest || typeof manifest !== 'object') return false;
+    const seq = readSeq(manifest.syncSeq);
+    if (seq !== null && seq < ownSeq) return true;
+    return (seq === null || seq === ownSeq) && !manifest.basedOn && !manifest.devices;
 }
 
 /**

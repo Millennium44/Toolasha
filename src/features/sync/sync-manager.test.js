@@ -3463,7 +3463,8 @@ describe('automatic pushes merge into the upload, never into this device', () =>
         stored.map.toolasha_sync_lastHash = 'h:{"local":1}';
         payload.text = '{"local":2}';
         gist.read = {
-            manifest: { exportedAt: remoteAt, chunks: 1, syncSeq: 6, hash: `h:${remotePayload}` },
+            // As a current build writes it: the version it was decided against beside the counter
+            manifest: { exportedAt: remoteAt, chunks: 1, syncSeq: 6, hash: `h:${remotePayload}`, basedOn: 'v-base' },
             payload: remotePayload,
         };
     });
