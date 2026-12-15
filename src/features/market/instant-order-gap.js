@@ -265,8 +265,8 @@ function modalPrice(modal) {
     const input = row.querySelector('input');
     if (input) return parseItemCount(input.value, 0);
     const text = row.querySelector('div[class*="MarketplacePanel_priceDisplay"]')?.textContent;
-    // An abbreviated display ("470K") would parse as 470: an unknown price, not a small one
-    if (/[a-z]/i.test(String(text || ''))) return 0;
+    // An abbreviated display ("470K", or a CJK unit) would parse as 470: an unknown price, not a small one
+    if (/\p{L}/u.test(String(text || ''))) return 0;
     const price = parseGameNumber(text, 0);
     return price > 0 ? price : 0;
 }

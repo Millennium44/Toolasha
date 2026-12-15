@@ -658,6 +658,19 @@ describe('Fill all button', () => {
         expect(button(modal)).toBeNull();
     });
 
+    test('a price display abbreviated with a non-Latin unit is an unknown price too', () => {
+        deliverBook();
+        document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">Buy Now</div>
+            <div class="MarketplacePanel_priceInputs__x"><div class="MarketplacePanel_priceDisplay__x">10\u4e07</div></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="1,000" /></div>
+            <div>Tradable range: 50 - 200</div></div>`;
+        const modal = document.querySelector('.modal');
+        instantOrderGap.handleModal(modal);
+        instantOrderGap.refresh(modal);
+        expect(modal.querySelector('.mwi-buy-listing-fill')).toBeNull();
+        expect(button(modal)).toBeNull();
+    });
+
     test('pressing never writes a price at or below the exact live price', () => {
         deliverBook();
         const modal = openDialog({ range: 'Tradable range: 50 - 200' });
