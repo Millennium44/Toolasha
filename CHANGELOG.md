@@ -22,6 +22,10 @@ On a phone the dialog keeps its title, Minimize and close on one row with the Bu
 
 Double-tapping a panel's resize grip now moves it back inside the window when its default size would push it off the edge.
 
+### Sync keeps your edits when an old build syncs
+
+When a device still on a build older than 3.65 pushed its copy, a device on a newer build could have its newest list and setting edits replaced by that stale copy. Your own edits are now kept, and the older device's new history entries still come through.
+
 ### Labyrinth runs are no longer recorded twice
 
 About half of all labyrinth runs were also filed as a second, empty "ended early" run because the game spells the start time two ways. Each run is now recorded once, and old duplicates are read past.
