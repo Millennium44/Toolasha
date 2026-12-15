@@ -1308,7 +1308,7 @@ class SyncManager {
         }
 
         const baseline = await readBookkeeping(KEY_BASELINE, null);
-        // A stale copy from a build that does not raise the counter: this device's whole-value keys are kept
+        // A stale copy from a build older than 3.65: this device's whole-value keys are kept
         const ownSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
         let merged;
         try {
@@ -1498,8 +1498,11 @@ class SyncManager {
         // Folded without the baseline, every key the replaced pushes moved would take their copy over this
         // device's newer one. This write has replaced them already, so they go back, as for a failed fold
         let baseline;
+        // This device's counter before this write is recorded: what a replaced write is weighed against
+        let ownSeq;
         try {
             baseline = await readBookkeeping(KEY_BASELINE, null);
+            ownSeq = readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
         } catch (error) {
             console.warn(
                 '[Sync] Could not read the baseline to fold in the replaced pushes; putting them back:',
@@ -1523,7 +1526,10 @@ class SyncManager {
                 const replaced = await this._readRemote(token, gistId, null, null, version, {
                     refuseOtherServer: true,
                 });
-                const folded = await mergeForUploadSliced(text, replaced.payload, baseline);
+                // A stale copy from a build older than 3.65 keeps this device's whole-value keys, as the merge does
+                const folded = await mergeForUploadSliced(text, replaced.payload, baseline, {
+                    keepLocal: writtenUnraised(replaced.manifest, ownSeq),
+                });
                 text = folded.text;
                 // A replaced push in chunks may be an older build's: the rewrite puts it back readable to it
                 if (!isSplitManifest(replaced.manifest)) replacedChunks = true;
@@ -2523,8 +2529,8 @@ class SyncManager {
         // and wrote over it
         const movedLower = !replaced && Boolean(seen) && movedBelow({ ...seen, syncSeq: remoteSeq }, known, lastSeq);
         const lastHash = await readBookkeeping(KEY_LAST_HASH, null);
-        // Content this device has not exchanged, written by a build that does not raise the counter (see
-        // `writtenUnraised`): a stale whole copy, not old news, and not a newer one either. Weighed below with this
+        // Content this device has not exchanged, pushed whole by a build older than 3.65 (see `writtenUnraised`):
+        // a stale copy, not old news, and not a newer one either. Weighed below with this
         // device's whole-value keys kept, so the older build's additions land and nothing of this device's is lost
         const unraised = !replaced && writtenUnraised(manifest, lastSeq) && (await remoteContentHash()) !== lastHash;
         if (
@@ -2700,7 +2706,7 @@ class SyncManager {
             pushBack = answer === 'merge';
             gistChosen = answer === 'pull';
         }
-        // A stale copy from a build that does not raise the counter keeps this device's whole-value keys, and its
+        // A stale copy from a build older than 3.65 keeps this device's whole-value keys, and its
         // settings by their stamps, unless the player chose the GitHub copy
         const keepLocal = unraised && !gistChosen;
 
@@ -4910,16 +4916,16 @@ function movedBelow(listed, seen, ownSeq) {
 }
 
 /**
- * Whether a gist's manifest is a write by a build that does not raise the counter over the gist's (#1354): before
- * 3.65 a push wrote its own counter plus one, no `basedOn`, and its whole local copy with no merge first. Every
- * value another device changed since that build last pulled then comes back at its old value, and the baseline
- * reads that as the gist's change. Such a write is told by:
+ * Whether a gist's manifest is a stale whole copy from a build older than 3.65 (#1354). Such a build pushed its
+ * own counter plus one, without raising it over the gist's, and its whole local copy with no merge first: every
+ * value another device changed since that build last pulled comes back at its old value, and the baseline reads
+ * that as the gist's change.
  *
- * - a counter below this device's. Every build since 3.65 writes one above the gist's, so that is a write that
- *   never saw what this device took (a build that could not read the counter, a revision put back by hand);
- * - this device's own counter, or none, with no `basedOn` and no record of builds (`devices`). Every build since
- *   3.65 names the version it was decided against, and every build since 3.98 the builds that write the gist, so a
- *   tie without either is not two current devices pushing from the same base, which the stamps decide.
+ * Told by a counter at or below this device's, or none, on a manifest with no `basedOn` and no record of builds
+ * (`devices`). Every build since 3.65 names the version its write was decided against, and every build since 3.98
+ * the builds that write the gist. A newer build's write with a counter below this device's (one that could not
+ * read a large gist's counter, before 3.99) was merged first, so its values are real edits and the usual merge
+ * takes them; a tie from one is two devices pushing from the same base, which the stamps decide.
  *
  * The caller also checks the content is not what this device last exchanged.
  * @param {Object|null} manifest - The gist's manifest
@@ -4928,9 +4934,9 @@ function movedBelow(listed, seen, ownSeq) {
  */
 function writtenUnraised(manifest, ownSeq) {
     if (ownSeq === null || ownSeq === undefined || !manifest || typeof manifest !== 'object') return false;
+    if (manifest.basedOn || manifest.devices) return false;
     const seq = readSeq(manifest.syncSeq);
-    if (seq !== null && seq < ownSeq) return true;
-    return (seq === null || seq === ownSeq) && !manifest.basedOn && !manifest.devices;
+    return seq === null || seq <= ownSeq;
 }
 
 /**

@@ -952,6 +952,26 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(settings.actionSortMode_older).toEqual({ value: 'added there' });
             expect(headManifest().syncSeq).toBeGreaterThan(9);
         });
+
+        test('one that lands between the listing and the write is folded back without its stale values', async () => {
+            gist.inlineManifest = true;
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            const exchanged = shared('mine, pushed');
+            joinedAt(await olderBuildPush(exchanged, { syncSeq: 9 }), false);
+            device.records.set('toolasha_sync_lastHash', contentHash(exchanged));
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(exchanged));
+            device.localText = shared('mine, newer');
+            // The older build's stale copy lands after this push listed the gist, and the write replaces it
+            gist.beforePatch = async () => {
+                gist.beforePatch = null;
+                await unraisedPush(shared('before', { actionSortMode_older: { value: 'added there' } }), 3);
+            };
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+
+            const { settings } = JSON.parse(await headPayload()).stores;
+            expect(settings.actionSortMode_shared).toEqual({ value: 'mine, newer' });
+            expect(settings.actionSortMode_older).toEqual({ value: 'added there' });
+        });
     });
 
     /**

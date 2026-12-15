@@ -308,7 +308,7 @@ registerSyncMerge({
 });
 
 // A real fold with a scalar it cannot combine (`sortBy`), registered the way a page load does
-await import('../../utils/watchlist.js');
+const { removeFromWatchlist, withRemovals } = await import('../../utils/watchlist.js');
 // The detail snapshots' retention window, registered the way a page load does
 await import('../networth/networth-history.js');
 
@@ -1684,6 +1684,9 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
     // with its own counter plus one, no `basedOn`, and no merge first: whatever A changed since that build last
     // pulled comes back at its old value
     const LIST = 'tabOrder_market';
+    // A registered list: rows fold, a removal is a tombstone, and its sort order is a scalar one side wins
+    const WATCH = 'watchlist_c1';
+    const row = (id) => ({ hrid: `/items/${id}`, name: id, source: null, addedAt: BASE_MS });
 
     /**
      * Two devices in step, then A edits a list and a whole key and pushes `aPushes` times; B (the older build)
@@ -1694,6 +1697,13 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
         await as(a, async () => {
             a.db.settings[LIST] = ['m1', 'm2'];
             a.db.settings.playerColors = { from: 'base' };
+            a.db.settings[WATCH] = {
+                entries: [row('r1'), row('r2')],
+                zones: {},
+                chests: {},
+                sortBy: 'name',
+                direction: 'asc',
+            };
             expect((await auto.push()).ok).toBe(true);
         });
         await as(b, auto.startup);
@@ -1703,6 +1713,15 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
         await as(a, async () => {
             a.db.settings[LIST] = ['m2', 'm1', 'm3'];
             a.db.settings.playerColors = { from: 'a-new' };
+            // A takes a row off its watchlist and sorts it another way, and changes a setting
+            const list = a.db.settings[WATCH];
+            a.db.settings[WATCH] = {
+                ...list,
+                entries: removeFromWatchlist(list.entries, '/items/r2'),
+                removed: withRemovals(list.removed, ['/items/r2'], BASE_MS + elapsed),
+                sortBy: 'price',
+            };
+            changeSetting(a, 'Y', true);
             expect((await auto.push()).ok).toBe(true);
         });
         for (let n = 1; n < aPushes; n += 1) {
@@ -1731,14 +1750,21 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
         gist.revisions.push({ version: `v${gist.etag}`, ...gist.state });
     }
 
+    /** Every edit of A's in one copy: the list, the whole key, the watchlist's removal and sort, the setting */
+    function expectAEdits(settings, list) {
+        expect(settings[LIST]).toEqual(list);
+        expect(settings.playerColors).toEqual({ from: 'a-new' });
+        expect(settings[WATCH].entries.map((entry) => entry.hrid)).toEqual(['/items/r1']);
+        expect(settings[WATCH].sortBy).toBe('price');
+        expect(settings[MAP].Y.isTrue).toBe(true);
+    }
+
     /** A's state and the gist both hold A's edits and B's entry; later ticks write nothing */
     async function expectSettled(a, list = ['m2', 'm1', 'm3']) {
-        expect(gistStores().settings[LIST]).toEqual(list);
-        expect(gistStores().settings.playerColors).toEqual({ from: 'a-new' });
+        expectAEdits(gistStores().settings, list);
         expect(gistStores().xpHistory.testHistory_c1).toContain('b-entry');
         await as(a, auto.startup);
-        expect(a.db.settings[LIST]).toEqual(list);
-        expect(a.db.settings.playerColors).toEqual({ from: 'a-new' });
+        expectAEdits(a.db.settings, list);
         expect(a.db.xpHistory.testHistory_c1).toContain('b-entry');
         const writes = gist.writes;
         for (let tick = 0; tick < 3; tick += 1) {
@@ -1763,6 +1789,16 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
         // Above every counter, so B takes it at its next pull
         expect(gist.state.manifest.syncSeq).toBeGreaterThan(aSeq);
         await expectSettled(a);
+
+        // The older build pushes its stale copy again: one more merged push, then settled again, no loop
+        olderBuildWrites(stale, bSeq + 1);
+        const writes = gist.writes;
+        await as(a, async () => {
+            await auto.pull();
+            await auto.push();
+        });
+        expect(gist.writes).toBe(writes + 1);
+        await expectSettled(a);
     });
 
     test("(b) A's newest list edit, made after its last push, survives B's stale copy of that list", async () => {
@@ -1785,8 +1821,7 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
             expect((await auto.pull()).reason).toBe('conflict');
         });
         await as(a, auto.startup);
-        expect(a.db.settings[LIST]).toEqual(['m3']);
-        expect(a.db.settings.playerColors).toEqual({ from: 'a-new' });
+        expectAEdits(a.db.settings, ['m3']);
         expect(a.db.xpHistory.testHistory_c1).toContain('b-entry');
         await as(a, async () => expect((await auto.push()).ok).toBe(true));
         await expectSettled(a, ['m3']);
@@ -1818,8 +1853,7 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
         const { a, stale, bSeq } = await staleSetup(1);
         olderBuildWrites(stale, bSeq + 1);
         await as(a, () => syncManager.pull());
-        expect(a.db.settings[LIST]).toEqual(['m2', 'm1', 'm3']);
-        expect(a.db.settings.playerColors).toEqual({ from: 'a-new' });
+        expectAEdits(a.db.settings, ['m2', 'm1', 'm3']);
         expect(a.db.xpHistory.testHistory_c1).toContain('b-entry');
         await as(a, async () => expect((await auto.push()).ok).toBe(true));
         await expectSettled(a);
@@ -1833,6 +1867,24 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
             expect((await auto.push()).ok).toBe(true);
         });
         await expectSettled(a);
+    });
+
+    test('a lower counter from a build that merged first (it names its base) is taken by the usual merge', async () => {
+        // A 3.65 to 3.98 build on a large gist could not read the counter and wrote its own plus one, but it
+        // merged first: its values are real edits, and A takes them
+        const { a, b, aSeq } = await staleSetup(3);
+        await as(b, async () => {
+            await auto.startup();
+            b.db.settings.playerColors = { from: 'b' };
+            expect((await auto.push()).ok).toBe(true);
+        });
+        expect(gist.state.manifest.basedOn).toBeTruthy();
+        gist.state = { ...gist.state, manifest: { ...gist.state.manifest, syncSeq: aSeq - 1 } };
+        gist.etag += 1;
+        gist.revisions.push({ version: `v${gist.etag}`, ...gist.state });
+        await as(a, auto.pull);
+        expect(a.db.settings.playerColors).toEqual({ from: 'b' });
+        expect(a.db.settings[LIST]).toEqual(['m2', 'm1', 'm3']);
     });
 
     test('(c) a higher counter from a current build is taken as before: the other device wins its own edit', async () => {
