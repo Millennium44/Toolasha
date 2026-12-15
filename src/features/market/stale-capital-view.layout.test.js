@@ -35,6 +35,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
 vi.mock('./mooket/market-price-store.js', () => ({ default: { get: () => null } }));
 vi.mock('../../utils/panel-geometry.js', () => ({
+    clampPanelToViewport: () => null,
     saveCollapsed: () => {},
     wasCollapsed: async () => false,
     savedSize: async () => null,
@@ -91,8 +92,8 @@ describe('the stale capital dialog fits a phone-width screen', () => {
         const group = minimize.parentElement;
         expect(group.querySelectorAll('button')).toHaveLength(2);
         expect(group.lastElementChild.textContent).toBe('✕');
-        // The header's own children are just the title and that group
-        expect(group.parentElement.children).toHaveLength(2);
+        // The header's own children are the title, the folded status line and that group
+        expect(group.parentElement.children).toHaveLength(3);
     });
 
     test('each side table scrolls sideways inside its own box', () => {
@@ -140,5 +141,42 @@ describe('the stale capital dialog fits a phone-width screen', () => {
         expect(content.querySelectorAll('.toolasha-item-label')).toHaveLength(0);
         expect(content.textContent).toContain('No open sell listings.');
         expect(content.textContent).toContain('No open buy orders.');
+    });
+});
+
+describe('the folded stale capital dialog', () => {
+    afterEach(() => {
+        staleCapitalView.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('a folded card gives the game back its screen and clicks, and unfolding restores the backdrop', () => {
+        const content = open();
+        const modal = staleCapitalView.modal;
+        const before = modal.style.background;
+        staleCapitalView.minimizeCtl.setCollapsed(true);
+        expect(modal.style.background).toBe('transparent');
+        expect(modal.style.pointerEvents).toBe('none');
+        expect(content.style.pointerEvents).toBe('auto');
+        staleCapitalView.minimizeCtl.setCollapsed(false);
+        expect(modal.style.background).toBe(before);
+        expect(modal.style.pointerEvents).toBe('');
+        expect(content.style.pointerEvents).toBe('');
+    });
+
+    test('the status line sums both sides, sits after the title, and shows only while folded', () => {
+        const content = open();
+        const line = content.querySelector('.toolasha-minimize-summary');
+        expect(line.previousElementSibling.tagName).toBe('H2');
+        expect(line.style.display).toBe('none');
+        staleCapitalView.minimizeCtl.setCollapsed(true);
+        expect(line.textContent).toBe('100.0K in 1 sell \u00b7 100.0K in 1 buy');
+        expect(content.textContent).not.toContain('could not be drawn');
+    });
+
+    test('with no result yet the line shows nothing', () => {
+        open();
+        staleCapitalView.result = null;
+        expect(staleCapitalView.minimizedSummary()).toBeNull();
     });
 });

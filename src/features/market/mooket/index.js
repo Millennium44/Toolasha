@@ -677,6 +677,7 @@ class MarketHistoryPanel {
             panelKey: PANEL_ID,
             beforeEl: this.closeButton,
             accent: '#e7e7e7',
+            summary: () => this.minimizedSummary(),
             // Force a draw on the way back up: an item picked while folded was skipped by showItem, and
             // a draw that was already in flight may have changed which of the bodies should show
             onToggle: (collapsed) => {
@@ -1332,6 +1333,16 @@ class MarketHistoryPanel {
     }
 
     // ---------------------------------------------------------------- chart
+
+    /**
+     * The folded header's line: the item the chart is on.
+     * @returns {string|null}
+     */
+    minimizedSummary() {
+        if (!this.current) return 'No item chosen';
+        const name = dataManager.getItemDetails?.(this.current.itemHrid)?.name || this.current.itemHrid;
+        return this.current.enhancementLevel > 0 ? `${name} +${this.current.enhancementLevel}` : name;
+    }
 
     async showItem(itemHrid, enhancementLevel) {
         this.current = { itemHrid, enhancementLevel };

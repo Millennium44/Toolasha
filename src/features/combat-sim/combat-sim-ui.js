@@ -5375,6 +5375,7 @@ class CombatSimUI {
             panelKey: GEOMETRY_KEY,
             beforeEl: header.querySelector('#mwi-csim-close'),
             accent: '#aaa',
+            summary: () => this._minimizedSummary(),
             // Unfolding puts back the panes as they were when folded; a switch made while folded may have moved
             // the active tab since, so show that one
             onToggle: (collapsed) => {
@@ -12427,6 +12428,52 @@ class CombatSimUI {
      * @param {string} text
      * @private
      */
+    /**
+     * The one-line status shown in the header while the panel is folded. Reads state the panel already holds:
+     * the progress bars and status line of a run in flight, else the newest history entry's cached metrics.
+     * @returns {string|null}
+     * @private
+     */
+    _minimizedSummary() {
+        if (!this.panel) return null;
+        if (this.isRunning || this._upgradeRunning || this._runStarting) {
+            // The active bar carries the run's progress: "42%", "42% · 3m left" or "3 / 8". Folding hides the
+            // main bar's own container (it is one of the folded bodies), so it cannot be told by its display:
+            // the seek and upgrade bars sit inside hidden panes and keep theirs, and a run that is neither of
+            // those is the main bar's
+            const barText = (id) =>
+                this.panel.querySelector(`#mwi-csim-${id} span[id$="progress-text"]`)?.textContent?.trim() || '';
+            const shown = (id) => {
+                const box = this.panel.querySelector(`#mwi-csim-${id}`);
+                return Boolean(box) && box.style.display !== 'none';
+            };
+            let barId = null;
+            if (this._upgradeRunning && shown('upgrade-progress')) barId = 'upgrade-progress';
+            else if (this.isRunning && shown('seek-progress')) barId = 'seek-progress';
+            else if (this.isRunning || this._runStarting) barId = 'progress-container';
+            const progress = barId ? barText(barId).split('·')[0].trim() : '';
+            const what = this.panel.querySelector('#mwi-csim-status')?.textContent?.trim();
+            return ['Running', progress, what ? `· ${what}` : ''].filter(Boolean).join(' ');
+        }
+        const entry = this._simHistory[this._simHistory.length - 1];
+        if (entry?.metrics && entry.simResult) {
+            const parts = [];
+            if (Number.isFinite(entry.metrics.dps)) parts.push(`${formatKMB(Math.round(entry.metrics.dps))} DPS`);
+            if (Number.isFinite(entry.metrics.profitPerHr)) {
+                // The results' own qualifier (floor, ceiling, both, estimate), as plain text
+                const mark = profitFigureMark(entry.metrics)
+                    .replace(/<[^>]*>/g, '')
+                    .replace(/&nbsp;/g, '');
+                parts.push(`${mark}${formatKMB(Math.round(entry.metrics.profitPerHr * 24))}/day`);
+            }
+            const deaths = entry.simResult.deaths?.[entry.metricsTab] ?? 0;
+            if (entry.hours > 0) parts.push(`${Number((deaths / entry.hours).toFixed(2))} deaths/h`);
+            if (parts.length) return `Last: ${parts.join(' · ')}`;
+        }
+        if (this._allZonesResults?.length) return `Last: all zones, ${this._allZonesResults.length} results`;
+        return 'No run yet';
+    }
+
     _setStatus(text) {
         const status = this.panel?.querySelector('#mwi-csim-status');
         if (status) status.textContent = text;

@@ -29,7 +29,7 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { MARKET_TAB_WATCH_SEL } from '../../utils/selectors.js';
 import { visibleTabsContainer, navigateToMarketplace, insertTabInOrder } from '../../utils/marketplace-tabs.js';
-import { attachMinimize } from '../../utils/panel-minimize.js';
+import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
@@ -392,13 +392,27 @@ class StaleCapitalView {
             panelKey: PANEL_KEY,
             beforeEl: closeBtn,
             accent: '#e8ecf5',
+            summary: () => this.minimizedSummary(),
+            // A folded card leaves the game usable behind it
+            onToggle: (collapsed) => foldModalBackdrop(this.modal, content, collapsed),
         });
+        header.firstElementChild?.after(header.querySelector('.toolasha-minimize-summary'));
 
         this.modal.addEventListener('click', (e) => {
             if (e.target === this.modal) {
                 this.closeModal();
             }
         });
+    }
+
+    /**
+     * The folded header's line, from the result the modal last drew.
+     * @returns {string|null}
+     */
+    minimizedSummary() {
+        if (!this.result) return null;
+        const { sellTotal, buyTotal, sellRows, buyRows } = this.result;
+        return `${formatKMB(sellTotal)} in ${sellRows.length} sell \u00b7 ${formatKMB(buyTotal)} in ${buyRows.length} buy`;
     }
 
     /**

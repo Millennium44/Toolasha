@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A "Switch weapon ▾" button beside the weapon slot compares your kit with one built around any weapon, or ranks every weapon style; off hand, abilities, coffee and style gear switch with it. Pick the tier and how gear is matched, run one zone or every zone, and see DPS, XP, profit, deaths and what the new kit costs to buy.
 
+### Minimized panels show a status line
+
+A folded panel now shows one line of status, such as the Combat Sim's run or last result, the next consumable to run out, or Best Items' top pick. Best Items can now be minimized, and folded dialogs no longer darken the screen or block clicks.
+
 ### Alchemy Lookup is easier to read and act on
 
 A "Best:" line leads, losing options fold away and one column shows what each route saves. The returned item gets Keep/Sell/Retransmute/Ignore with a "With your choices" total, Set up opens Alchemy on the source with the count filled, and Buy gets what you are short. The Keep list adds Retransmute and Ignore.
