@@ -24,8 +24,13 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import selfUseWanted, { isKeptForSelfUse } from './self-use-wanted.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
-import { RETRANSMUTE_SETTING, retransmuteBookValue, warmBookTerms } from '../../utils/retransmute-value.js';
-import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate } from '../../utils/self-use-alchemy.js';
+import {
+    RETRANSMUTE_SETTING,
+    canRetransmuteItem,
+    retransmuteBookValue,
+    warmBookTerms,
+} from '../../utils/retransmute-value.js';
+import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate, outputPricing } from '../../utils/self-use-alchemy.js';
 import {
     GOLD_RATE_SETTING,
     bookPrice,
@@ -147,12 +152,17 @@ function retransmuteEnabled() {
  */
 function modePricing(modeOf, goldPerHour = 0) {
     const goldRate = Math.max(0, Number(goldPerHour) || 0);
-    return {
+    const pricing = {
         isWanted: (hrid) => {
             const mode = modeOf(hrid);
             return mode === 'keep' || mode === `${RETRANSMUTE_ELSE}keep`;
         },
-        isIgnored: (hrid) => modeOf(hrid) === 'ignore',
+        // `retransmute-else:ignore` is retransmuted where that is offered and ignored where it is not
+        isIgnored: (hrid, result) => {
+            const mode = modeOf(hrid);
+            if (mode === 'ignore') return true;
+            return mode === `${RETRANSMUTE_ELSE}ignore` && !pricing.retransmuteOf(hrid, result)?.chosen;
+        },
         retransmuteOf: (hrid, result) => {
             // Off in settings: nothing is offered, `auto` never resolves to it and a stored choice is a sale
             if (!(goldRate > 0) || !retransmuteEnabled()) return null;
@@ -169,6 +179,7 @@ function modePricing(modeOf, goldPerHour = 0) {
             return { value: book.retransmute, partial: book.partial, chosen };
         },
     };
+    return pricing;
 }
 
 /**
@@ -179,6 +190,9 @@ function modePricing(modeOf, goldPerHour = 0) {
  * held copies are counted. Per source, for `want` units:
  *   runs        = want / target per action
  *   cost        = want × (cost per unit + time cost per unit) − held discount
+ *   inputUnits  = copies of the source the runs use up, net of those a transmute returns
+ *   inputBulk   = copies one run needs in hand (the recipe's requirement, before any return)
+ *   inputPerRun = the net consumption for one whole run (a run is done whole: Repeat is a whole number)
  *   held        = copies of the source you hold, used first and charged at their bid after tax, for the
  *                 copies the runs use up net of those a transmute returns
  *                 (what selling them would pay) instead of the buy price; never free
@@ -225,7 +239,8 @@ export function computeGetIt(targetHrid, deps) {
         const returnedPerAction = (evaluation.lines || [])
             .filter((line) => line.role === 'self')
             .reduce((sum, line) => sum + line.units, 0);
-        const inputUnits = Math.max(0, runs * ((basis?.bulk ?? 1) - returnedPerAction));
+        const inputPerRun = Math.max(0, (basis?.bulk ?? 1) - returnedPerAction);
+        const inputUnits = runs * inputPerRun;
         const held = Math.max(0, Number(heldOf(source.sourceHrid)) || 0);
         const heldUsed = Math.min(held, inputUnits);
         const heldValue = sellOf(source.sourceHrid);
@@ -249,6 +264,9 @@ export function computeGetIt(targetHrid, deps) {
             successRate: evaluation.successRate,
             extrasValue: runs * evaluation.creditPerAction,
             held,
+            inputUnits,
+            inputPerRun,
+            inputBulk: basis?.bulk ?? 1,
             heldUsed,
             heldDiscount,
             totalCost,
@@ -336,7 +354,26 @@ export function computeUseIt(itemHrid, deps) {
             itemAsk === null
                 ? null
                 : bestRun(candidates, run(itemAsk, { isWanted: () => false, isIgnored: () => false }));
-        const choices = ownBasis === null ? null : bestRun(candidates, run(ownPrice, modePricing(modeOf, goldPerHour)));
+        // The returned copy of the item itself is a choice of its own: Keep (its input price) until pressed
+        const selfOutput =
+            typeof deps.selfModeOf === 'function'
+                ? (hrid, result, input) => {
+                      const mode = deps.selfModeOf(hrid) || 'keep';
+                      const picked = modePricing(() => mode, goldPerHour);
+                      return outputPricing(hrid, {
+                          priceOf: () => input,
+                          sellOf,
+                          isWanted: picked.isWanted,
+                          isIgnored: picked.isIgnored,
+                          retransmuteOf: picked.retransmuteOf,
+                          result,
+                      });
+                  }
+                : undefined;
+        const choices =
+            ownBasis === null
+                ? null
+                : bestRun(candidates, run(ownPrice, { ...modePricing(modeOf, goldPerHour), selfOutput }));
         const shape = (pick, inputPrice) =>
             pick
                 ? {
@@ -447,15 +484,21 @@ function initialModeOf(hrid) {
 }
 
 /**
- * Where an output starts in the Lookup panel: Keep only when the player explicitly marked it to keep; a marked
+ * Where an output starts in the Lookup panel: a saved Ignore, or Retransmute where the item can be transmuted,
+ * first; else Keep only when the player explicitly marked it to keep; a marked
  * output in `sell` meaning starts on Sell; an unmarked one starts on `auto` (the better of Sell and Retransmute,
  * Sell where nothing can be retransmuted). `initialModeOf` and `isKeptForSelfUse` stay as they are for every other
  * reader: in `sell` meaning they call every unmarked output kept.
  * @param {string} hrid
- * @returns {'keep'|'sell'|'auto'}
+ * @returns {'keep'|'sell'|'auto'|'ignore'|'retransmute'}
  */
 function startModeOf(hrid) {
     try {
+        // A saved Retransmute / Ignore choice (the Keep list tab) comes first. Retransmute only where the item can
+        // be transmuted; elsewhere the entry reads as no choice and the mark decides
+        const saved = selfUseWanted.getChoice?.(hrid) ?? null;
+        if (saved === 'ignore') return 'ignore';
+        if (saved === 'retransmute' && canRetransmuteItem(hrid)) return 'retransmute';
         if (!selfUseWanted.isMarked(hrid)) return 'auto';
         return isKeptForSelfUse(hrid) ? 'keep' : 'sell';
     } catch (error) {
@@ -524,6 +567,8 @@ export async function warmRetransmute(itemHrid, prepared, goldPerHour, isCurrent
  * @param {number} options.want
  * @param {number|null} [options.goldPerHour] - Null for the gold-rate setting
  * @param {(hrid: string) => string} options.modeOf - Each output's what-if mode
+ * @param {(hrid: string) => string|null} [options.selfModeOf] - The player's pick for the returned copy of the item
+ *   itself in USE IT (null: Keep, its input price)
  * @param {(hrid: string) => number} [options.heldOf] - Copies held
  * @param {() => boolean} [options.isCurrent] - False once the caller moved on
  * @returns {Promise<Object|null>} `{status, itemHrid, getIt, useIt, sourceCount, goldPerHour}`; null when
@@ -540,6 +585,7 @@ async function lookup(itemHrid, options = {}) {
     const owner = dataManager.getCurrentCharacterId();
     try {
         await selfUseWanted.load();
+        await selfUseWanted.loadChoices?.();
     } catch (error) {
         console.error('[AlchemyLookup] Loading the keep list failed:', error);
     }
@@ -564,6 +610,7 @@ async function lookup(itemHrid, options = {}) {
         containerValue,
         sellContainerValue,
         modeOf: options.modeOf ?? initialModeOf,
+        selfModeOf: options.selfModeOf,
         heldOf: options.heldOf,
         goldPerHour,
     };
@@ -631,6 +678,7 @@ const alchemyLookup = {
     lookup,
     bookPrice,
     keepListRows,
+    canRetransmuteItem,
 };
 
 export default alchemyLookup;

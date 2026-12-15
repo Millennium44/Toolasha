@@ -225,6 +225,7 @@ async function settle() {
 }
 
 const q = (selector) => bestItems.modal.querySelector(selector);
+const infoText = () => q('[data-mwi-lookup-getit-info]')?.title ?? '';
 const qa = (selector) => [...bestItems.modal.querySelectorAll(selector)];
 const panelText = () => q('[data-mwi-lookup]')?.textContent ?? '';
 
@@ -321,16 +322,16 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(pressed(FRENZY)).toBe('retransmute');
         expect(line(FRENZY).textContent).toContain('↻');
         expect(line(FRENZY).textContent).toContain('retransmute →');
-        const again = sourceRow().children[8].textContent;
+        const again = sourceRow().children[4].textContent;
 
         await press(FRENZY, 'sell');
         expect(pressed(FRENZY)).toBe('sell');
         expect(line(FRENZY).textContent).toContain('sell, after tax');
-        expect(sourceRow().children[8].textContent).not.toBe(again);
+        expect(sourceRow().children[4].textContent).not.toBe(again);
 
         await press(FRENZY, 'retransmute');
         expect(pressed(FRENZY)).toBe('retransmute');
-        expect(sourceRow().children[8].textContent).toBe(again);
+        expect(sourceRow().children[4].textContent).toBe(again);
         expect(fakes.keepListWrites).toBe(0);
         expect(panelText()).not.toContain('could not be drawn');
     });
@@ -380,12 +381,12 @@ describe('the Retransmute choice on the Lookup tab', () => {
         await pick('Provoke');
         await typeGold('30k');
         sourceRow().click();
-        const soldAt = sourceRow().children[8].textContent;
+        const soldAt = sourceRow().children[4].textContent;
         await press(FRENZY, 'retransmute');
         expect(pressed(FRENZY)).toBe('retransmute');
         // 1,500 each against 1,620 sold: the extras are worth less, so the net saved is lower
         expect(line(FRENZY).textContent).toContain('1.5K retransmute');
-        const forced = sourceRow().children[8].textContent;
+        const forced = sourceRow().children[4].textContent;
         expect(forced).not.toBe(soldAt);
         expect(parseFloat(forced.replace(/[^\d.-]/g, ''))).toBeLessThan(parseFloat(soldAt.replace(/[^\d.-]/g, '')));
     });
@@ -408,13 +409,13 @@ describe('the Retransmute choice on the Lookup tab', () => {
         sourceRow().click();
         expect(buttons(FRENZY)).toEqual(['keep', 'sell', 'ignore']);
         expect(pressed(FRENZY)).toBe('sell');
-        expect(panelText()).toContain('Retransmute needs a gold rate');
+        expect(infoText()).toContain('Retransmute needs a gold rate');
         expect(books.asked).toEqual([]);
 
         // A rate typed into the box brings it back, and the note goes
         await typeGold('10k');
         expand();
-        expect(panelText()).not.toContain('Retransmute needs a gold rate');
+        expect(infoText()).not.toContain('Retransmute needs a gold rate');
         expect(buttons(FRENZY)).toContain('retransmute');
     });
 
@@ -449,7 +450,7 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(buttons(FRENZY)).toEqual(['keep', 'sell', 'ignore']);
         expect(pressed(FRENZY)).toBe('sell');
         expect(line(FRENZY).textContent).not.toContain('↻');
-        expect(panelText()).toContain('Retransmute is turned off in settings (Alchemy panel: Retransmute figure');
+        expect(infoText()).toContain('Retransmute is turned off in settings (Alchemy panel: Retransmute figure');
 
         // And a fresh lookup defaults exactly as it did before: Sell
         await pick('Vampirism');
@@ -500,7 +501,7 @@ describe('the Retransmute choice on the Lookup tab', () => {
         // Retransmuting pays more, but the player marked Frenzy to sell
         expect(pressed(FRENZY)).toBe('sell');
         expect(buttons(FRENZY)).toContain('retransmute');
-        expect(panelText()).toContain('starts on Keep only if you marked it to keep');
+        expect(infoText()).toContain('starts on Keep only if you marked it to keep');
     });
 
     const allRows = (choice) => q(`[data-mwi-lookup-allrows-choice="${choice}"]`);
@@ -517,7 +518,7 @@ describe('the Retransmute choice on the Lookup tab', () => {
         await pick('Provoke');
         sourceRow().click();
         expect(allRowsPressed()).toBe('best');
-        const best = sourceRow().children[8].textContent;
+        const best = sourceRow().children[4].textContent;
         await press(FRENZY, 'keep');
         expect(bestItems.lookupPanel.modes.size).toBe(1);
 
@@ -526,24 +527,24 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(bestItems.lookupPanel.modes.size).toBe(0);
         expect(pressed(FRENZY)).toBe('sell');
         expect(pressed(SHELL)).toBe('sell');
-        const sold = sourceRow().children[8].textContent;
+        const sold = sourceRow().children[4].textContent;
         expect(sold).not.toBe(best);
 
         await pressAll('retransmute');
         expect(pressed(FRENZY)).toBe('retransmute');
         // A row that does not offer it falls back to Best (Sell here)
         expect(pressed(SHELL)).toBe('sell');
-        expect(sourceRow().children[8].textContent).toBe(best);
+        expect(sourceRow().children[4].textContent).toBe(best);
 
         await pressAll('keep');
         expect(pressed(FRENZY)).toBe('keep');
         expect(pressed(SHELL)).toBe('keep');
-        expect(sourceRow().children[8].textContent).not.toBe(best);
+        expect(sourceRow().children[4].textContent).not.toBe(best);
 
         await pressAll('best');
         expect(allRowsPressed()).toBe('best');
         expect(pressed(FRENZY)).toBe('retransmute');
-        expect(sourceRow().children[8].textContent).toBe(best);
+        expect(sourceRow().children[4].textContent).toBe(best);
         expect(fakes.keepListWrites).toBe(0);
     });
 
@@ -597,15 +598,15 @@ describe('the Retransmute choice on the Lookup tab', () => {
         expect(line(FRENZY).textContent).toContain('≥');
         expect(line(FRENZY).textContent).toContain('(part priced)');
         // GET IT's Extras and Net saved carry the bound, as USE IT's figure does
-        expect(sourceRow().children[7].textContent).toContain('≥');
-        expect(sourceRow().children[8].textContent).toContain('≥');
+        expect(sourceRow().children[6].textContent).toContain('≥');
+        expect(sourceRow().children[4].textContent).toContain('≥');
         expect(choices()).toContain('≥');
     });
 
     test('the choice is per lookup: it starts again when the item changes, and the header names all four', async () => {
         openLookup();
         await pick('Provoke');
-        expect(panelText()).toContain('Keep, Sell, Retransmute or Ignore');
+        expect(infoText()).toContain('Keep, Sell, Retransmute or Ignore');
         sourceRow().click();
         await press(FRENZY, 'sell');
         expect(bestItems.lookupPanel.modes.get(FRENZY)).toBe('sell');
