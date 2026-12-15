@@ -51,7 +51,7 @@ vi.mock('../../utils/panel-minimize.js', () => ({
     attachMinimize: ({ beforeEl }) => {
         const button = document.createElement('button');
         beforeEl.before(button);
-        return { button, collapsed: false, setCollapsed: vi.fn(), destroy: () => button.remove() };
+        return { button, collapsed: false, setCollapsed: vi.fn(), refreshSummary: () => {}, destroy: () => button.remove() };
     },
 }));
 vi.mock('../../utils/panel-escape.js', () => ({ registerEscapeClose: () => ({ raise: vi.fn(), release: vi.fn() }) }));

@@ -120,7 +120,7 @@ vi.mock('../../../utils/persisted-record.js', () => ({
     mergeById: () => (a) => a,
 }));
 vi.mock('../../../utils/panel-minimize.js', () => ({
-    attachMinimize: () => ({ destroy: () => {} }),
+    attachMinimize: () => ({ refreshSummary: () => {}, destroy: () => {} }),
 }));
 vi.mock('../../../utils/marketplace-tabs.js', () => ({
     navigateToMarketplace: () => {},

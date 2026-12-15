@@ -5358,6 +5358,7 @@ class CombatSimUI {
             panelKey: GEOMETRY_KEY,
             beforeEl: header.querySelector('#mwi-csim-close'),
             accent: '#aaa',
+            summary: () => this._minimizedSummary(),
             // Unfolding puts back the panes as they were when folded; a switch made while folded may have moved
             // the active tab since, so show that one
             onToggle: (collapsed) => {
@@ -12333,6 +12334,44 @@ class CombatSimUI {
      * @param {string} text
      * @private
      */
+    /**
+     * The one-line status shown in the header while the panel is folded. Reads state the panel already holds:
+     * the progress bars and status line of a run in flight, else the newest history entry's cached metrics.
+     * @returns {string|null}
+     * @private
+     */
+    _minimizedSummary() {
+        if (!this.panel) return null;
+        if (this.isRunning || this._upgradeRunning || this._runStarting) {
+            // Whichever bar is on screen carries the run's progress: "42%", "42% · 3m left" or "3 / 8"
+            let progress = '';
+            for (const id of ['progress-container', 'seek-progress', 'upgrade-progress']) {
+                const box = this.panel.querySelector(`#mwi-csim-${id}`);
+                if (!box || box.style.display === 'none') continue;
+                const text = box.querySelector('span[id$="progress-text"]')?.textContent?.trim();
+                if (text) {
+                    progress = text.split('·')[0].trim();
+                    break;
+                }
+            }
+            const what = this.panel.querySelector('#mwi-csim-status')?.textContent?.trim();
+            return ['Running', progress, what ? `· ${what}` : ''].filter(Boolean).join(' ');
+        }
+        const entry = this._simHistory[this._simHistory.length - 1];
+        if (entry?.metrics && entry.simResult) {
+            const parts = [];
+            if (Number.isFinite(entry.metrics.dps)) parts.push(`${formatKMB(Math.round(entry.metrics.dps))} DPS`);
+            if (Number.isFinite(entry.metrics.profitPerHr)) {
+                parts.push(`${formatKMB(Math.round(entry.metrics.profitPerHr * 24))}/day`);
+            }
+            const deaths = entry.simResult.deaths?.[entry.metricsTab] ?? 0;
+            if (entry.hours > 0) parts.push(`${Number((deaths / entry.hours).toFixed(2))} deaths/h`);
+            if (parts.length) return `Last: ${parts.join(' · ')}`;
+        }
+        if (this._allZonesResults?.length) return `Last: all zones, ${this._allZonesResults.length} results`;
+        return 'No run yet';
+    }
+
     _setStatus(text) {
         const status = this.panel?.querySelector('#mwi-csim-status');
         if (status) status.textContent = text;

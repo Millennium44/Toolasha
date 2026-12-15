@@ -1169,3 +1169,68 @@ describe('Results: a running cost nothing prices is marked, never counted as fre
         expect(results.querySelector('[data-unpriced-ceiling]')).toBeNull();
     });
 });
+
+describe('folded header status line', () => {
+    const line = () => ui.panel.querySelector('.toolasha-minimize-summary');
+
+    beforeEach(() => {
+        ui.buildPanel();
+    });
+
+    afterEach(() => {
+        ui.destroy();
+    });
+
+    test('says No run yet before any run, and nothing while the panel is expanded', () => {
+        expect(ui._minimizedSummary()).toBe('No run yet');
+        expect(line().style.display).toBe('none');
+        ui.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('No run yet');
+        expect(line().style.display).not.toBe('none');
+        ui.minimizeCtl.setCollapsed(false);
+        expect(line().style.display).toBe('none');
+        expect(ui.panel.textContent).not.toContain('could not be drawn');
+    });
+
+    test('a run in flight reads the visible progress bar and the status line', () => {
+        ui.isRunning = true;
+        const container = ui.panel.querySelector('#mwi-csim-progress-container');
+        container.style.display = 'block';
+        ui.panel.querySelector('#mwi-csim-progress-text').textContent = '42% · 3m left';
+        ui._setStatus('Simulating Fly');
+        expect(ui._minimizedSummary()).toBe('Running 42% · Simulating Fly');
+        // An upgrade run reads its own bar
+        container.style.display = 'none';
+        ui.isRunning = false;
+        ui._upgradeRunning = true;
+        ui.panel.querySelector('#mwi-csim-upgrade-progress').style.display = 'block';
+        ui.panel.querySelector('#mwi-csim-upgrade-progress-text').textContent = '3 / 8';
+        ui._setStatus('');
+        expect(ui._minimizedSummary()).toBe('Running 3 / 8');
+        ui._upgradeRunning = false;
+    });
+
+    test('the last result reads the newest history entry: DPS, profit a day, deaths an hour', () => {
+        ui._simHistory = [
+            {
+                hours: 10,
+                metricsTab: 'player1',
+                metrics: { dps: 1600, profitPerHr: 2_000_000 },
+                simResult: { deaths: { player1: 4 } },
+            },
+        ];
+        expect(ui._minimizedSummary()).toBe('Last: 1.6K DPS · 48.0M/day · 0.4 deaths/h');
+        ui._simHistory = [];
+    });
+
+    test('an All Zones sweep is named, and a throwing read shows nothing', () => {
+        ui._allZonesResults = [{}, {}];
+        expect(ui._minimizedSummary()).toBe('Last: all zones, 2 results');
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        ui._simHistory = null;
+        ui.minimizeCtl.setCollapsed(true);
+        expect(line().style.display).toBe('none');
+        ui._simHistory = [];
+        errors.mockRestore();
+    });
+});

@@ -89,7 +89,7 @@ vi.mock('../../utils/panel-z-index.js', () => ({
 }));
 
 vi.mock('../../utils/panel-minimize.js', () => ({
-    attachMinimize: () => ({ destroy: () => {} }),
+    attachMinimize: () => ({ refreshSummary: () => {}, destroy: () => {} }),
 }));
 
 vi.mock('../../utils/command-registry.js', () => ({
