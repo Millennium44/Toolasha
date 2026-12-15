@@ -738,6 +738,41 @@ describe('same total cost', () => {
         expect(out.kit.match).toBe('budget');
     });
 
+    test('each weapon is budgeted from what its own kit sells: a one-hander keeps the off hand a two-hander sells', async () => {
+        const dto = {
+            ...slasher(),
+            abilities: [],
+            drinks: [],
+            equipment: {
+                [MAIN]: { hrid: '/items/regal_sword', enhancementLevel: 4 },
+                [OFF]: { hrid: '/items/neutral_shield', enhancementLevel: 0 },
+            },
+        };
+        const data = gameData();
+        prices.sell['/items/regal_sword|4'] = 100;
+        prices.sell['/items/neutral_shield|0'] = 100;
+        prices.buy['/items/cursed_bow|0'] = 150;
+        prices.buy['/items/sundering_crossbow|0'] = 150;
+        const run = (weapons) =>
+            buildKitForMatch(dto, weapons, data, {
+                match: 'budget',
+                makeHoldings: () => new Holdings({ dto, isSelf: true, items: [], abilities: [] }),
+                pricing: { gameData: data, isSelf: true, taxRate: 0 },
+                maxLevel: 0,
+            });
+        // The bow sells sword and shield (200): 150 fits
+        const bow = await run(['/items/cursed_bow']);
+        expect(bow.budget).toMatchObject({ value: 200, overBudget: false });
+        // A bow too dear to afford goes first, so the crossbow cannot borrow its probe's budget
+        prices.buy['/items/cursed_bow|0'] = 1000;
+        // The crossbow keeps the shield and sells only the sword (100): 150 does not, even behind the bow
+        const behind = await run(['/items/cursed_bow', '/items/sundering_crossbow']);
+        expect(behind.kit.weapon.hrid).toBe('/items/sundering_crossbow');
+        expect(behind.budget).toMatchObject({ value: 100, overBudget: true });
+        const only = await run(['/items/sundering_crossbow']);
+        expect(only.budget).toMatchObject({ value: 100, overBudget: true });
+    });
+
     test('nothing fits: the cheapest kit at +0, marked over budget', async () => {
         const dto = slasher();
         const data = gameData();

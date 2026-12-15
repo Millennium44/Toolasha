@@ -75,6 +75,8 @@ export function gameData() {
                 req('magic', 95)
             ),
             '/items/manticore_shield': weapon('Manticore Shield', OFF, 85, { rangedAccuracy: 0.1, armor: 10 }),
+            // No style at all: an off hand every weapon keeps
+            '/items/neutral_shield': weapon('Neutral Shield', OFF, 85, { armor: 10 }),
             '/items/vision_shield': weapon('Vision Shield', OFF, 85, { stabAccuracy: 0.1, armor: 10 }),
             '/items/maelstrom_plate_body': weapon('Maelstrom Plate Body', BODY, 95, { stabAccuracy: 0.1, armor: 30 }),
             '/items/kraken_tunic': weapon('Kraken Tunic', BODY, 95, { rangedDamage: 0.1 }, req('ranged', 95)),

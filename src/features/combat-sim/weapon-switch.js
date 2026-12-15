@@ -1265,19 +1265,33 @@ export async function buildKitForMatch(dto, weapons, gameData, options) {
         return { kit, cost: kit.ok ? priceSwitch(kit, pricing) : null };
     }
     const top = Math.max(0, Math.floor(options.maxLevel ?? maxEnhancementLevel(gameData)));
-    // The replaced pieces are the same at every level, so the budget is read off any build
-    const probe = await build(weapons[0], 0);
-    if (!probe.ok) return { kit: probe, cost: null };
-    const probeCost = priceSwitch(probe, pricing);
-    const budget = {
-        value: probeCost.sell,
-        partial: probeCost.unpricedSells.length > 0,
-        unpriced: probeCost.unpricedSells,
-        overBudget: false,
-        level: 0,
+    // What a kit sells is the same at every level of one weapon, but not between weapons: a two-hander sells the
+    // off hand a one-hander keeps. So each weapon's budget is read off its own +0 build, never the first one's.
+    const budgets = new Map();
+    const budgetOf = async (hrid) => {
+        if (!budgets.has(hrid)) {
+            const probe = await build(hrid, 0);
+            if (!probe.ok) {
+                budgets.set(hrid, { probe });
+            } else {
+                const probeCost = priceSwitch(probe, pricing);
+                const budget = {
+                    value: probeCost.sell,
+                    partial: probeCost.unpricedSells.length > 0,
+                    unpriced: probeCost.unpricedSells,
+                    overBudget: false,
+                    level: 0,
+                };
+                budgets.set(hrid, { probe, budget, ceiling: budget.value * (1 + BUDGET_TOLERANCE) });
+            }
+        }
+        return budgets.get(hrid);
     };
-    const ceiling = budget.value * (1 + BUDGET_TOLERANCE);
+    const first = await budgetOf(weapons[0]);
+    if (!first.probe.ok) return { kit: first.probe, cost: null };
     for (const hrid of weapons) {
+        const { probe, budget, ceiling } = await budgetOf(hrid);
+        if (!probe.ok) continue;
         for (let level = top; level >= 0; level--) {
             const kit = await build(hrid, level);
             if (!kit.ok) break;
@@ -1297,12 +1311,17 @@ export async function buildKitForMatch(dto, weapons, gameData, options) {
         if (!kit.ok) continue;
         const cost = priceSwitch(kit, pricing);
         const spend = cost.partial === 'atLeast' || cost.partial === 'both' ? Infinity : cost.buy + cost.learn;
-        if (!best || spend < best.spend) best = { kit, cost, spend };
+        if (!best || spend < best.spend) best = { kit, cost, spend, hrid };
     }
     return {
         kit: best.kit,
         cost: best.cost,
-        budget: { ...budget, overBudget: true, level: 0, abilities: abilityLevels(best.kit) },
+        budget: {
+            ...(await budgetOf(best.hrid)).budget,
+            overBudget: true,
+            level: 0,
+            abilities: abilityLevels(best.kit),
+        },
     };
 }
 
