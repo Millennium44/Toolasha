@@ -3530,6 +3530,18 @@ describe('the folded dialog header on a ranking tab', () => {
         expect(line().textContent).toBe('Coinify: cake \u00b7 \u22653.4M/hr (some outputs unpriced)');
     });
 
+    test('a chain sort shows the figure the Profit/hr column shows, not the single-step winner', () => {
+        draw([row('cake', 3_400_000)]);
+        bestItems.differentChainStep = () => ({ figure: 9_000_000 });
+        try {
+            bestItems.renderTable();
+            bestItems.minimizeCtl.setCollapsed(true);
+            expect(line().textContent).toBe('Coinify: cake \u00b7 9.0M/hr');
+        } finally {
+            delete bestItems.differentChainStep;
+        }
+    });
+
     test('an empty ranking says no items, and a redraw while folded leaves the body folded', () => {
         draw([]);
         bestItems.minimizeCtl.setCollapsed(true);

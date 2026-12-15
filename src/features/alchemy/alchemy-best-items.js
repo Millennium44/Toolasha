@@ -2229,7 +2229,8 @@ class AlchemyBestItems {
             ? {
                   type: this.currentType,
                   name: topItem.name || dataManager.getItemDetails(topItem.itemHrid)?.name || topItem.itemHrid,
-                  profitPerHour: topItem.profitPerHour,
+                  // The figure the table shows: a chain sort's own first step when it differs from the winner
+                  profitPerHour: this.rowProfitPerHour(topItem),
                   // The table marks a row whose outputs went unpriced: its profit is a floor
                   unpriced: Boolean(unpricedOutputNote(this.chainView(topItem)?.profitData)),
               }
