@@ -598,13 +598,20 @@ export class AlchemyLookupPanel {
      * @returns {string|null} Null when no real buy price or no costed source gives anything to say
      */
     verdictText(getIt) {
+        // A character that cannot buy (Iron Cow) compares against the market value, same figures
+        const valued = this.hooks.canBuy?.() === false;
         if (getIt.targetAsk === null || !getIt.rows?.length || getIt.buyCost === null) return null;
         const best = getIt.rows[0];
         const price = money(getIt.buyCost);
-        if (best.netSaved === null || !(best.netSaved > 0)) return `Best: buy it at ${price}`;
+        if (best.netSaved === null || !(best.netSaved > 0)) {
+            return valued ? `Best: no route beats its market value of ${price}` : `Best: buy it at ${price}`;
+        }
+        const gain = `${best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)}`;
         return (
-            `Best: ${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → saves ` +
-            `${best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)} vs buying at ${price} ` +
+            `Best: ${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → ` +
+            (valued
+                ? `worth ${gain} more than its market value of ${price} `
+                : `saves ${gain} vs buying at ${price} `) +
             `(${qtyText(Math.ceil(best.runs))} runs · ${timeReadable(best.seconds)})`
         );
     }
@@ -627,8 +634,11 @@ export class AlchemyLookupPanel {
         head.textContent =
             getIt.targetAsk === null
                 ? `GET IT — ${qtyText(getIt.want)} ${itemName(target)}: no real buy price, so no saving can be shown`
-                : `GET IT — buying ${qtyText(getIt.want)} at your Buy price: ${money(getIt.targetAsk)} ea = ` +
-                  `${money(getIt.buyCost)}`;
+                : this.hooks.canBuy?.() === false
+                  ? `GET IT — ${qtyText(getIt.want)} valued at the market price: ${money(getIt.targetAsk)} ea = ` +
+                    `${money(getIt.buyCost)}`
+                  : `GET IT — buying ${qtyText(getIt.want)} at your Buy price: ${money(getIt.targetAsk)} ea = ` +
+                    `${money(getIt.buyCost)}`;
         const info = el('span', `cursor: help; margin-left: 6px; color: ${GAME_COLORS.textDim};`, 'ⓘ');
         info.setAttribute('data-mwi-lookup-getit-info', 'true');
         info.title =
@@ -709,14 +719,14 @@ export class AlchemyLookupPanel {
             'Source',
             'Action',
             'Cost/ea',
-            'Saves vs buying',
+            this.hooks.canBuy?.() === false ? 'Saves vs market value' : 'Saves vs buying',
             'Runs · time',
             'Side outputs',
             '',
         ]) {
             const th = el('th', label === 'Source' || label === 'Action' ? CELL_LEFT : CELL, label);
             if (label === 'Cost/ea') th.title = 'Per unit, the source at its buy price, time at the gold rate';
-            if (label === 'Saves vs buying') {
+            if (label.startsWith('Saves vs')) {
                 th.title =
                     'For the amount wanted, against buying it; copies of the source you hold are charged at ' +
                     'their sell price after tax. The list is ranked by this figure.';

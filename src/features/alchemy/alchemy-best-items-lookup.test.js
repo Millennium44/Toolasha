@@ -516,6 +516,8 @@ describe('the Lookup tab', () => {
     });
 
     describe('Set up and Buy on GET IT rows', () => {
+        const verdict = () => q('[data-mwi-lookup-verdict]')?.textContent ?? '';
+        const verdictGain = () => q('[data-mwi-lookup-verdict]').textContent.match(/(?:saves|worth) (≥?[\d.]+K?)/)[1];
         const rowFor = (name) => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes(name));
 
         test('Set up navigates to the source on its tab and fills the runs, never pressing anything else', async () => {
@@ -570,6 +572,31 @@ describe('the Lookup tab', () => {
             expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]')).toBeNull();
             bestItems.unsubscribePricingChanges();
             expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-setup]')).not.toBeNull();
+        });
+
+        test('an Iron Cow character reads market value, not buying, with the same figures', async () => {
+            openLookup();
+            await pick('Provoke');
+            const normal = bestItems.lookupPanel.result.getIt.rows[0].netSaved;
+            const gain = verdictGain();
+            expect(verdict()).toContain('vs buying at');
+            fakes.mode = 'ironcow';
+            await pick('Vampirism');
+            await pick('Provoke');
+            expect(verdict()).toMatch(
+                /^Best: Transmute Elusiveness → worth ≥?[\d.]+K? more than its market value of 10\.0K/
+            );
+            expect(verdict()).not.toContain('buying');
+            expect(verdictGain()).toBe(gain);
+            expect(panelText()).toContain('valued at the market price: 10.0K ea');
+            expect(panelText()).not.toContain('at your Buy price');
+            const heads = [...qa('[data-mwi-lookup-source]')[0].closest('table').querySelectorAll('th')].map(
+                (th) => th.textContent
+            );
+            expect(heads).toContain('Saves vs market value');
+            expect(heads).not.toContain('Saves vs buying');
+            expect(bestItems.lookupPanel.result.getIt.rows[0].netSaved).toBe(normal);
+            expect(panelText()).not.toContain('could not be drawn');
         });
 
         test('an Iron Cow character gets no Buy button anywhere', async () => {
