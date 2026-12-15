@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Overlay panel folds to one bar
+
+A "—" button folds the Overlay panel to its header bar, which shows the first three tiles' values and keeps updating; docked, it gives the character column its height back. Click the bar or "+" to open it again; the fold survives a reload.
+
 ### Alchemy Lookup is easier to read and act on
 
 A "Best:" line leads, losing options fold away and one column shows what each route saves. The returned item gets Keep/Sell/Retransmute/Ignore with a "With your choices" total, Set up opens Alchemy on the source with the count filled, and Buy gets what you are short. The Keep list adds Retransmute and Ignore.
