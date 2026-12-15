@@ -725,6 +725,11 @@ export function createPersistedRecord({
             return !record._departingSettled(forKey);
         },
 
+        /** @returns {number} Bumped whenever something replaces the in-memory record */
+        _memoryVersion() {
+            return memoryVersion;
+        },
+
         /** @returns {boolean} Whether a readable load has completed */
         isLoaded() {
             return loaded;
@@ -1176,10 +1181,15 @@ export function createCuratedRecord({ merge = mergeMaps(), keepMerging = false, 
         // A switch away and back (A, B, A) within the write delay leaves A's departing copy unlanded. Reading the
         // disk before it lands, then trusting memory, wrote memory whole over what the copy lands, and the edits
         // it carries were lost. So the load lands it first and reads after: the owner adopts the full record
-        await record._awaitDeparting();
+        // No yield when nothing departs: a load starts reading in the call that asked for it, as it always did,
+        // so an edit made right after is still an edit made during the load
+        const version = record._memoryVersion();
+        if (record._departingSettled()) await record._awaitDeparting();
         // A switch landed during the wait: this load belongs to the character that left
         if (switches !== resets) return false;
-        const readable = await load(options);
+        // An edit made while it waited is not something an authoritative load may discard
+        const authoritative = options?.authoritative === true && record._memoryVersion() === version;
+        const readable = await load({ ...options, authoritative });
         // Still unlanded (the wait was cut short): keep merging, which can only bring a removal back
         if (mine === epoch) trustMemory = readable && !record._departingSettled();
         return readable;

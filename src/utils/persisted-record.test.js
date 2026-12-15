@@ -1914,6 +1914,21 @@ describe('a curated record that trusts memory, switched A to B and back to A wit
         await first;
     });
 
+    test('an edit made while an authoritative load waits for the departing copy is kept', async () => {
+        settings().set('sort', { a: 1 });
+        const record = createCuratedRecord({ base: 'sort', scoped: false, empty: () => ({}), label: 'T' });
+        await record.load();
+        holdNextSet();
+        record.set({ ...record.get(), x: true });
+        const first = record.save();
+        record.reset();
+        const loading = record.load({ authoritative: true });
+        record.set({ z: true });
+        await loading;
+        await first;
+        expect(record.get()).toEqual({ a: 1, x: true, z: true });
+    });
+
     test('a scoped record: the same switch, with another character between', async () => {
         dataManagerMock.characterId = 'char1';
         settings().set('sorts_char1', { a: 1 });
