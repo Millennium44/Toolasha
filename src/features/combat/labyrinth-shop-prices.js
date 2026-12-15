@@ -197,7 +197,9 @@ class LabyrinthShopPrices {
             // values do: under Vendor or Best the book says nothing about what the item is worth to it
             const price = ironCowBook(itemHrid) ?? marketAPI.getPrice(itemHrid);
             if (!price) {
-                return; // Not tradeable or no price data yet
+                // Not tradeable or no price data (now): a figure injected under an earlier valuation must not stay
+                itemEl.querySelector('.mwi-labyrinth-shop-price')?.remove();
+                return;
             }
 
             this.injectPrice(itemEl, price);
