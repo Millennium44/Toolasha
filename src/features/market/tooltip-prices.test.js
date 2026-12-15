@@ -344,6 +344,21 @@ vi.mock('../../core/storage.js', () => ({
             if (next !== undefined) keepState.kept = new Set(next.items);
             return { written: next !== undefined, value: { v: 2, items: [...keepState.kept] } };
         },
+        // The marks and the choices in one transaction: only the marks are kept here
+        updateMany: async (_store, keys, mutate) => {
+            const values = Object.fromEntries(
+                keys.map((key) => [
+                    key,
+                    key.startsWith('selfUseWanted_') ? { v: 2, items: [...keepState.kept] } : undefined,
+                ])
+            );
+            const entries = mutate({ ...values });
+            if (entries === undefined) return { values, written: [] };
+            for (const [key, value] of Object.entries(entries)) {
+                if (key.startsWith('selfUseWanted_')) keepState.kept = new Set(value.items);
+            }
+            return { values: { ...values, ...entries }, written: Object.keys(entries) };
+        },
     },
 }));
 vi.mock('../../utils/material-calculator.js', () => ({ calculateArtisanBonus: () => 0 }));

@@ -287,61 +287,50 @@ async function writeChoice(itemHrid, mode, owner) {
     const charId = currentCharId();
     if (owner !== undefined && owner !== null && owner !== charId) return false;
     watchOtherTabs();
-    // The mark the item carries now is the basis the choice is made on: read from storage, not the cache, which
-    // another tab's mark or a sync pull can have outrun (a stale basis retires the new choice the moment the cache
-    // catches up). A read that fails saves nothing rather than guess. The cache is still loaded: `getChoice` reads
-    // the mark from it
-    let marks;
+    // The cache is loaded: `getChoice` reads the mark from it
     try {
         await load();
-        if (charId !== currentCharId()) return false;
-        const probed = await storage.tryGet(keyFor(charId), 'settings');
-        if (!probed) {
-            console.error('[SelfUseWanted] Saved choice not written: the keep list could not be read');
-            return false;
-        }
-        marks = probed.found ? parseStored(probed.value) : [];
     } catch (error) {
-        console.error('[SelfUseWanted] Saved choice not written: reading the keep list failed:', error);
-        return false;
+        console.error('[SelfUseWanted] Loading the keep list failed:', error);
     }
     if (charId !== currentCharId()) return false;
-    const basis = marks.includes(itemHrid) ? 'marked' : 'unmarked';
+    const choicesKey = choicesKeyFor(charId);
     let refused = false;
     try {
-        const outcome = await storage.update(
-            choicesKeyFor(charId),
-            (current) => {
-                if (charId !== currentCharId()) {
-                    refused = true;
-                    return undefined;
-                }
+        // The mark and the choice are read and written in one transaction: the basis is the mark stored at this
+        // instant, never a cache another tab or a pull has outrun, and no mark change (which retires choices
+        // against it) can land between the read and the write
+        const outcome = await serialized(() =>
+            storage.updateMany('settings', [keyFor(charId), choicesKey], (values) => {
+                const current = values[choicesKey];
                 // Nothing stored is an empty record; one this build cannot read is never overwritten
-                if (current !== undefined && current !== null && !isReadableChoices(current)) {
+                if (charId !== currentCharId() || (current != null && !isReadableChoices(current))) {
                     refused = true;
                     return undefined;
                 }
+                const basis = parseStored(values[keyFor(charId)]).includes(itemHrid) ? 'marked' : 'unmarked';
                 const items = readChoices(current);
                 const floor = readClearedAt(current);
                 // A clear is always stamped, even for an item this device holds no entry for: an older Ignore or
-                // Retransmute made on another device that has not synced here yet must lose to this later press
-                // Later than anything this record already says about the item, whatever the clocks do
-                // and past the last Clear all, which would otherwise read it as cleared
+                // Retransmute made on another device that has not synced here yet must lose to this later press.
+                // Later than anything this record already says about the item, whatever the clocks do, and past
+                // the last Clear all, which would otherwise read it as cleared
                 const at = Math.max((items[itemHrid]?.at ?? 0) + 1, floor + 1, Date.now());
                 items[itemHrid] = mode === null ? { mode, at } : { mode, basis, at };
-                return toChoicesRecord(items, floor);
-            },
-            'settings'
+                return { [choicesKey]: toChoicesRecord(items, floor) };
+            })
         );
         if (refused || !outcome) {
             if (refused) {
                 console.warn('[SelfUseWanted] Saved choice not written: the character changed or the record is newer');
+            } else {
+                console.error('[SelfUseWanted] Saved choice could not be written');
             }
             return false;
         }
         // It landed for the character it was meant for; a switch since then only means nothing is adopted here
         if (charId === currentCharId()) {
-            adoptChoices(charId, readChoices(outcome.value));
+            adoptChoices(charId, readChoices(outcome.values[choicesKey]));
             notify();
         }
         return true;
@@ -540,14 +529,16 @@ function parseStored(raw) {
  */
 async function retireOldMarks(charId) {
     try {
-        await storage.update(
-            keyFor(charId),
-            (current) => {
-                if (charId !== currentCharId()) return undefined;
-                if (current === undefined || current === null || isStampedRecord(current)) return undefined;
-                return toRecord([]);
-            },
-            'settings'
+        await serialized(() =>
+            storage.update(
+                keyFor(charId),
+                (current) => {
+                    if (charId !== currentCharId()) return undefined;
+                    if (current === undefined || current === null || isStampedRecord(current)) return undefined;
+                    return toRecord([]);
+                },
+                'settings'
+            )
         );
     } catch (error) {
         console.error('[SelfUseWanted] Clearing pre-update marks failed:', error);
@@ -571,20 +562,39 @@ async function update(change, owner) {
     const charId = currentCharId();
     if (owner !== undefined && owner !== null && owner !== charId) return null;
     const key = keyFor(charId);
+    const choicesKey = choicesKeyFor(charId);
     watchOtherTabs();
     let switched = false;
-    let before = [];
-    const outcome = await storage.update(
-        key,
-        (current) => {
+    // The mark change and the retirement of the choices it overturns commit in one transaction: another tab's
+    // Retransmute / Ignore lands wholly before it (made against the old mark, so retired here) or wholly after it
+    // (made against the new mark, and stamped later), never in between
+    const outcome = await serialized(() =>
+        storage.updateMany('settings', [key, choicesKey], (values) => {
             if (charId !== currentCharId()) {
                 switched = true;
                 return undefined;
             }
-            before = parseStored(current);
-            return toRecord(change(before));
-        },
-        'settings'
+            const before = parseStored(values[key]);
+            const record = toRecord(change(before));
+            const next = record.items;
+            const out = { [key]: record };
+            const flipped = [...next.filter((h) => !before.includes(h)), ...before.filter((h) => !next.includes(h))];
+            const current = values[choicesKey];
+            // A choices record from a newer build is never overwritten; the marks still save
+            if (flipped.length === 0 || (current != null && !isReadableChoices(current))) return out;
+            // Each flipped item's choice is stamped cleared, unless it was made against the new mark: the basis
+            // alone would bring an older Retransmute / Ignore back once the mark is flipped back (K twice), and a
+            // stamp also beats an older choice another device has not synced here yet
+            const items = readChoices(current);
+            const now = Date.now();
+            for (const hrid of flipped) {
+                const entry = items[hrid];
+                if (entryApplies(entry, next.includes(hrid))) continue;
+                items[hrid] = { mode: null, at: Math.max((entry?.at ?? 0) + 1, now) };
+            }
+            out[choicesKey] = toChoicesRecord(items, readClearedAt(current));
+            return out;
+        })
     );
     if (switched || charId !== currentCharId()) {
         console.warn('[SelfUseWanted] Keep list not saved: the character changed while it was written');
@@ -594,51 +604,31 @@ async function update(change, owner) {
         console.error('[SelfUseWanted] Keep list could not be saved');
         return null;
     }
-    const next = parseStored(outcome.value);
+    const next = parseStored(outcome.values[key]);
     adopt(charId, next);
-    // Every item whose mark this change flipped gets its saved choice stamped cleared: the basis alone would
-    // bring an older Retransmute / Ignore back once the mark is flipped back (K twice), and a stamp also beats an
-    // older choice another device has not synced here yet
-    const flipped = [...next.filter((h) => !before.includes(h)), ...before.filter((h) => !next.includes(h))];
-    if (flipped.length > 0) await stampClears(charId, flipped);
-    // A switch while the choices were stamped: the caller must not go on to act for the newcomer
-    if (charId !== currentCharId()) {
-        console.warn('[SelfUseWanted] Keep list saved, but the character changed before it finished');
-        return null;
-    }
+    if (outcome.written.includes(choicesKey)) adoptChoices(charId, readChoices(outcome.values[choicesKey]));
     notify();
     return next;
 }
 
 /**
- * Stamp the saved choices of some items cleared, in one read-check-write. Never throws: the marks it follows have
- * been saved already, and a failure only leaves the basis to retire the entries.
- * @param {string} charId
- * @param {Array<string>} hrids
- * @returns {Promise<boolean>} Whether it was saved
+ * Run one storage write after every earlier one this module started: `updateMany` refuses a key another write of
+ * this tab still carries, so two quick presses would otherwise fail the second
+ * @template T
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T>}
  */
-async function stampClears(charId, hrids) {
-    try {
-        const outcome = await storage.update(
-            choicesKeyFor(charId),
-            (current) => {
-                if (charId !== currentCharId()) return undefined;
-                if (current !== undefined && current !== null && !isReadableChoices(current)) return undefined;
-                const items = readChoices(current);
-                const now = Date.now();
-                for (const hrid of hrids) items[hrid] = { mode: null, at: Math.max((items[hrid]?.at ?? 0) + 1, now) };
-                return toChoicesRecord(items, readClearedAt(current));
-            },
-            'settings'
-        );
-        if (!outcome) return false;
-        if (outcome.written && charId === currentCharId()) adoptChoices(charId, readChoices(outcome.value));
-        return true;
-    } catch (error) {
-        console.error('[SelfUseWanted] Clearing the saved choices of changed marks failed:', error);
-        return false;
-    }
+function serialized(run) {
+    const result = writeTail.then(run, run);
+    writeTail = result.then(
+        () => undefined,
+        () => undefined
+    );
+    return result;
 }
+
+/** The tail of the module's write queue (see `serialized`) */
+let writeTail = Promise.resolve();
 
 /**
  * Whether an item can come out of some decompose or transmute — the items a
@@ -717,26 +707,28 @@ const selfUseWanted = {
         if (owner !== undefined && owner !== null && owner !== charId) return false;
         let refused = false;
         try {
-            const outcome = await storage.update(
-                choicesKeyFor(charId),
-                (current) => {
-                    if (charId !== currentCharId() || (current != null && !isReadableChoices(current))) {
-                        refused = true;
-                        return undefined;
-                    }
-                    const items = readChoices(current);
-                    // A floor past every entry stored here, so a choice another device made before this Clear all
-                    // and has not synced yet is cleared too when it arrives (no per-item stamp could name it)
-                    let floor = Math.max(readClearedAt(current) + 1, Date.now());
-                    for (const entry of Object.values(items)) floor = Math.max(floor, entry.at + 1);
-                    // Each live entry is also stamped cleared at the floor, later than its live copy elsewhere, so a
-                    // build that does not know the floor (and drops it on its next write) still folds the clear in
-                    for (const hrid of Object.keys(items)) {
-                        if (items[hrid].mode !== null) items[hrid] = { mode: null, at: floor };
-                    }
-                    return toChoicesRecord(items, floor);
-                },
-                'settings'
+            const outcome = await serialized(() =>
+                storage.update(
+                    choicesKeyFor(charId),
+                    (current) => {
+                        if (charId !== currentCharId() || (current != null && !isReadableChoices(current))) {
+                            refused = true;
+                            return undefined;
+                        }
+                        const items = readChoices(current);
+                        // A floor past every entry stored here, so a choice another device made before this Clear all
+                        // and has not synced yet is cleared too when it arrives (no per-item stamp could name it)
+                        let floor = Math.max(readClearedAt(current) + 1, Date.now());
+                        for (const entry of Object.values(items)) floor = Math.max(floor, entry.at + 1);
+                        // Each live entry is also stamped cleared at the floor, later than its live copy elsewhere, so a
+                        // build that does not know the floor (and drops it on its next write) still folds the clear in
+                        for (const hrid of Object.keys(items)) {
+                            if (items[hrid].mode !== null) items[hrid] = { mode: null, at: floor };
+                        }
+                        return toChoicesRecord(items, floor);
+                    },
+                    'settings'
+                )
             );
             if (refused || !outcome) return false;
             if (charId === currentCharId()) {

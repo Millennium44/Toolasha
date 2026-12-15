@@ -45,6 +45,17 @@ vi.mock('../../core/storage.js', () => ({
             state.stored[key] = next;
             return { written: true, value: next };
         },
+        // One transaction over several keys, the way core/storage.js runs it
+        updateMany: async (store, keys, mutate) => {
+            const values = {};
+            for (const key of keys) values[key] = state.stored[key];
+            state.onRead?.();
+            const entries = mutate({ ...values });
+            if (entries === undefined) return { values, written: [] };
+            for (const key of Object.keys(entries)) state.writes.push({ key, store });
+            Object.assign(state.stored, entries);
+            return { values: { ...values, ...entries }, written: Object.keys(entries) };
+        },
         onWrite: (listener) => {
             state.writeListeners.add(listener);
             return () => state.writeListeners.delete(listener);

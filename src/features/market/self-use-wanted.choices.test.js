@@ -34,6 +34,18 @@ vi.mock('../../core/storage.js', () => ({
             state.stored[key] = next;
             return { written: true, value: next };
         },
+        // One transaction over several keys, the way core/storage.js runs it
+        updateMany: async (_store, keys, mutate) => {
+            const values = {};
+            for (const key of keys) values[key] = state.stored[key];
+            state.onUpdateRead?.();
+            const entries = mutate({ ...values });
+            if (keys.some((key) => key.startsWith('selfUseChoices_'))) state.onAfterMutate?.();
+            if (state.failWrites) return null;
+            if (entries === undefined) return { values, written: [] };
+            Object.assign(state.stored, entries);
+            return { values: { ...values, ...entries }, written: Object.keys(entries) };
+        },
         onWrite: (listener) => {
             state.writeListeners.add(listener);
             return () => state.writeListeners.delete(listener);
@@ -234,11 +246,53 @@ describe('the basis a choice is saved on', () => {
         expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
     });
 
-    test('a marks read that fails saves nothing rather than guess the basis', async () => {
+    test('a transaction that fails saves nothing rather than guess the basis', async () => {
         state.stored.selfUseWanted_main = { v: 2, items: [FRENZY] };
-        state.failReads = true;
+        state.failWrites = true;
         expect(await selfUseWanted.setChoice(FRENZY, 'ignore')).toBe(false);
         expect(state.stored.selfUseChoices_main).toBeUndefined();
+    });
+
+    test("another tab's choice made before a mark change is retired by it; one made after survives", async () => {
+        // Before: another tab saved Ignore against the unmarked item, then this tab marks it
+        state.stored.selfUseChoices_main = {
+            v: 1,
+            items: { [FRENZY]: { mode: 'ignore', basis: 'unmarked', at: NOW } },
+        };
+        vi.setSystemTime(NOW + 10);
+        expect(await selfUseWanted.setKept(FRENZY, true)).toBe(true);
+        expect(state.stored.selfUseChoices_main.items[FRENZY]).toEqual({ mode: null, at: NOW + 10 });
+        // After: another tab saves Retransmute against the new mark, stamped past the clock here, then this tab
+        // writes the same mark again (no flip) and a flip of another item
+        state.stored.selfUseChoices_main.items[FRENZY] = { mode: 'retransmute', basis: 'marked', at: NOW + 500 };
+        expect(await selfUseWanted.setKept(FRENZY, true)).toBe(true);
+        expect(await selfUseWanted.setKept(PROVOKE, true)).toBe(true);
+        expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBe('retransmute');
+    });
+
+    test('a choice already made against the new mark survives the flip that lands after it', async () => {
+        // The other tab's Retransmute against "marked" was committed first; the transaction that marks the item
+        // reads it, so it is left alone
+        state.stored.selfUseChoices_main = {
+            v: 1,
+            items: { [FRENZY]: { mode: 'retransmute', basis: 'marked', at: NOW + 500 } },
+        };
+        expect(await selfUseWanted.setKept(FRENZY, true)).toBe(true);
+        expect(state.stored.selfUseChoices_main.items[FRENZY]).toEqual({
+            mode: 'retransmute',
+            basis: 'marked',
+            at: NOW + 500,
+        });
+        await selfUseWanted.load();
+        expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
+    });
+
+    test('the mark and the retirement commit together: a failed transaction changes neither', async () => {
+        await selfUseWanted.setChoice(FRENZY, 'ignore');
+        state.failWrites = true;
+        expect(await selfUseWanted.setKept(FRENZY, true)).toBeNull();
+        expect(state.stored.selfUseWanted_main).toBeUndefined();
+        expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBe('ignore');
     });
 });
 
