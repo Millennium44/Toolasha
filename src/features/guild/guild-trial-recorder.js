@@ -538,8 +538,9 @@ class GuildTrialRecorder {
             // straight after this returns
             const breakdown = this._breakdown();
             const context = this._foldContext(breakdown, this.session);
-            // A session seeded across a reload knows its trial before the damage module does again
-            context.encounter ??= this.session.encounter ?? null;
+            // A session seeded across a reload knows its trial before the damage module does again. Never for a
+            // fold filed under a later week: the session's encounter is its own week's trial
+            if (!Number.isFinite(context.weekStart)) context.encounter ??= this.session.encounter ?? null;
             const fold = {
                 session: this.session,
                 context,
@@ -645,6 +646,29 @@ class GuildTrialRecorder {
     }
 
     /**
+     * The trial week the held fight belongs to: by its start (`trialCycleAnchor`) where known, else when it was
+     * last seen.
+     * @param {Object} breakdown - `guildTrialDamage.breakdown()`
+     * @returns {number|undefined} Week start in ms, or undefined when no fight states a time
+     */
+    _fightWeek(breakdown) {
+        const stamp = trialCycleAnchor(breakdown) ?? this._fightSeenAt(breakdown);
+        return Number.isFinite(stamp) && stamp > 0 ? trialWeekStart(stamp) : undefined;
+    }
+
+    /**
+     * The trial week a fold is filed under: a later week its fight moved it to, else its session's.
+     * @param {Object} pending - A fold, as armed by `stop`
+     * @returns {number} Week start in ms
+     */
+    _foldWeek(pending) {
+        if (Number.isFinite(pending?.context?.weekStart)) return pending.context.weekStart;
+        return Number.isFinite(pending?.session?.weekStart)
+            ? pending.session.weekStart
+            : trialWeekStart(pending.armedAt);
+    }
+
+    /**
      * What the damage module knew about the trial a session recorded.
      *
      * The encounter is the trial's identity in the ledger (see `accrueTrial`),
@@ -666,17 +690,29 @@ class GuildTrialRecorder {
      * way: it is what tells a test-server week's second cycle of an encounter
      * from its first, in the ledger and in {@link _takePriorSnapshots}.
      *
+     * A fight from a week after the session's (a session opened before the
+     * weekly reset, a fight that started after it, see {@link _fightWeek}) is
+     * attached too, but then `weekStart` names that later week and the fold is
+     * filed under it. Filed under the session's week instead, it would meet
+     * last week's trial of the same encounter in one ledger cycle, where the
+     * ledger reads one encounter as one trial and keeps one of the two.
+     *
      * @returns {{encounter: string|null, tier: number|null, roster: Array<string>, participants: number|null,
-     *   cycleAt: number|null}}
+     *   cycleAt: number|null, weekStart?: number}} `weekStart` only for a fight from a later week
      */
     _foldContext(breakdown, session) {
         const seen = this._fightSeenAt(breakdown);
+        const fightWeek = this._fightWeek(breakdown);
+        const laterWeek =
+            Number.isFinite(session?.weekStart) && fightWeek !== undefined && fightWeek > session.weekStart;
         const thisWeek =
-            (seen === undefined ||
+            (laterWeek ||
+                seen === undefined ||
                 !Number.isFinite(session?.weekStart) ||
                 trialWeekStart(seen) === session.weekStart) &&
             !this._fromEarlierCycle(breakdown, session);
         return {
+            ...(laterWeek && thisWeek ? { weekStart: fightWeek } : {}),
             encounter: thisWeek ? (breakdown?.encounter ?? null) : null,
             tier: breakdown?.tier ?? null,
             roster: thisWeek
@@ -716,6 +752,11 @@ class GuildTrialRecorder {
         if (pending.context.encounter && encounter !== pending.context.encounter) return false;
         // A skilling session knows no encounter, and last week's (or on the test server yesterday's) totals are not its own
         if (this._staleFight(breakdown, pending.session)) return false;
+        // Nor a later week's fight, unless the fold was filed under that week: its encounter would land in this one
+        const fightWeek = this._fightWeek(breakdown);
+        const foldWeek = this._foldWeek(pending);
+        const movedOn = Number.isFinite(pending.context?.weekStart);
+        if (fightWeek !== undefined && (fightWeek > foldWeek || (movedOn && fightWeek < foldWeek))) return false;
 
         const snapshots = pending.session.snapshots || (pending.session.snapshots = []);
         const last = snapshots[snapshots.length - 1] || null;
@@ -776,10 +817,7 @@ class GuildTrialRecorder {
 
         const encounter = pending.context?.encounter;
         if (!pending.gameEnded || !encounter) return false;
-        const week = Number.isFinite(pending.session?.weekStart)
-            ? pending.session.weekStart
-            : trialWeekStart(pending.armedAt);
-        if (trialWeekStart(now) !== week) return false;
+        if (trialWeekStart(now) !== this._foldWeek(pending)) return false;
         if (breakdown?.active && !Number.isFinite(breakdown?.endedAt)) return false;
         return !breakdown?.encounter || breakdown.encounter === encounter;
     }
@@ -846,9 +884,12 @@ class GuildTrialRecorder {
                 characterId: fold.characterId,
                 ...fold.context,
                 // The session learned its cycle while the fight was held; the
-                // breakdown at the close may already describe nothing
-                cycleAt: fold.context?.cycleAt ?? fold.session.cycleAt ?? null,
-                participation: this._participation(breakdown, fold.session),
+                // breakdown at the close may already describe nothing. Not for a
+                // fold filed under a later week: the session's cycle is its own week's
+                cycleAt: Number.isFinite(fold.context?.weekStart)
+                    ? (fold.context.cycleAt ?? null)
+                    : (fold.context?.cycleAt ?? fold.session.cycleAt ?? null),
+                participation: this._participation(breakdown, fold.session, fold.context?.weekStart),
                 retry: true,
                 stillWanted: () => Boolean(config.getSetting('guildTrialLedger')),
             });
@@ -879,10 +920,11 @@ class GuildTrialRecorder {
      *
      * @param {Object} breakdown - `guildTrialDamage.breakdown()`
      * @param {Object} [session] - The session being folded, for its trial week
+     * @param {number} [filedWeek] - The later week the fold is filed under, where its fight moved it
      * @returns {Object|null} Trial key → roster, or null when nothing states one
      * @private
      */
-    _participation(breakdown, session = this.session) {
+    _participation(breakdown, session = this.session, filedWeek = undefined) {
         try {
             const at = Date.now();
             const participation = signupParticipation(guildXPTracker.getMemberList?.() || [], {
@@ -895,7 +937,11 @@ class GuildTrialRecorder {
             // roster folded into this cycle would settle attendance off last
             // week's fight, so only entries stamped inside this session's own
             // trial week count here.
-            const week = Number.isFinite(session?.weekStart) ? session.weekStart : trialWeekStart(at);
+            const week = Number.isFinite(filedWeek)
+                ? filedWeek
+                : Number.isFinite(session?.weekStart)
+                  ? session.weekStart
+                  : trialWeekStart(at);
             for (const [encounter, entry] of Object.entries(breakdown?.storedStats || {})) {
                 const names = Object.keys(entry?.reported || {});
                 if (!encounter || !names.length) continue;
@@ -1114,8 +1160,10 @@ class GuildTrialRecorder {
         // see `_takePriorSnapshots`
         if (!this.session.encounter || !Number.isFinite(this.session.cycleAt)) {
             const context = this._foldContext(breakdown, this.session);
-            if (!this.session.encounter && context.encounter) this.session.encounter = context.encounter;
-            if (!Number.isFinite(this.session.cycleAt) && Number.isFinite(context.cycleAt)) {
+            // A later week's fight is not this session's identity: the session stays filed under its own week
+            const ownWeek = !Number.isFinite(context.weekStart);
+            if (ownWeek && !this.session.encounter && context.encounter) this.session.encounter = context.encounter;
+            if (ownWeek && !Number.isFinite(this.session.cycleAt) && Number.isFinite(context.cycleAt)) {
                 this.session.cycleAt = context.cycleAt;
             }
         }
@@ -1195,8 +1243,7 @@ class GuildTrialRecorder {
         // A trial the game ended keeps waiting for its week — see `_pendingStillOpen`,
         // which the first tick after the reload applies against the live breakdown
         if (!pendingReconcile.gameEnded || !pendingReconcile.context?.encounter) return false;
-        const week = Number.isFinite(session?.weekStart) ? session.weekStart : trialWeekStart(pendingReconcile.armedAt);
-        return trialWeekStart(Date.now()) === week;
+        return trialWeekStart(Date.now()) === this._foldWeek({ ...pendingReconcile, session });
     }
 
     /**

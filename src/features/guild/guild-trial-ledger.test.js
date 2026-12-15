@@ -994,6 +994,30 @@ describe('ledgerCsvRows', () => {
 });
 
 describe('the ledger on disk', () => {
+    test('a fold filed under a later week writes that week’s record, and leaves the session’s week alone', async () => {
+        const NEXT = WEEK + 7 * 86_400_000;
+        await recordFinishedTrial({
+            session: session([[player('Alice', { damage: 900 })]]),
+            guildName: 'g',
+            encounter: 'badger',
+        });
+        const lastWeek = structuredClone(disk.store[ledgerCycleKey('g', WEEK)]);
+
+        const written = await recordFinishedTrial({
+            session: session([[player('Alice', { damage: 400 })]], { startedAt: NEXT - 300_000, endedAt: NEXT + 1 }),
+            guildName: 'g',
+            encounter: 'badger',
+            weekStart: NEXT,
+        });
+
+        expect(written).toMatchObject({ weekStart: NEXT, trialId: `${NEXT}:${NEXT - 300_000}` });
+        expect(disk.store[ledgerCycleKey('g', WEEK)]).toEqual(lastWeek);
+        expect(disk.store[ledgerCycleKey('g', NEXT)]).toMatchObject({
+            weekStart: NEXT,
+            trials: [{ encounter: 'badger' }],
+        });
+    });
+
     test('a finished session writes exactly one cycle record, and reads back', async () => {
         const written = await recordFinishedTrial({
             session: session([[player('Alice', { damage: 900 }), player('Bob', { damage: 100 })]]),

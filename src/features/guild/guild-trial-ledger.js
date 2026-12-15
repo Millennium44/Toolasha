@@ -425,13 +425,22 @@ export function memberKey(name) {
  * @param {Array<string>} [context.roster] - Names the game stated for the party
  * @param {number|null} [context.participants] - Party size the game stated
  * @param {number|null} [context.cycleAt] - The fight's {@link trialCycleAnchor}
+ * @param {number|null} [context.weekStart] - The week to file under, where the fight ran in a later week than
+ *   the session opened in; the session's own week otherwise
  * @returns {{trialId: string, weekStart: number, at: number, encounter: string|null,
  *   tier: number|null, seconds: number, totals: Object, members: Array<Object>}|null}
  *   The contribution, or null when the session recorded nothing to fold
  */
 export function sessionContribution(
     session,
-    { encounter = null, tier = null, roster = [], participants = null, cycleAt = null } = {}
+    {
+        encounter = null,
+        tier = null,
+        roster = [],
+        participants = null,
+        cycleAt = null,
+        weekStart: filedWeek = null,
+    } = {}
 ) {
     const snapshots = Array.isArray(session?.snapshots) ? session.snapshots : [];
     const last = snapshots[snapshots.length - 1] || null;
@@ -441,7 +450,11 @@ export function sessionContribution(
     const at = Number.isFinite(session?.endedAt) ? session.endedAt : Number.isFinite(last?.t) ? last.t : null;
     if (!Number.isFinite(at)) return null;
 
-    const weekStart = Number.isFinite(session?.weekStart) ? session.weekStart : trialWeekStart(at);
+    const weekStart = Number.isFinite(filedWeek)
+        ? filedWeek
+        : Number.isFinite(session?.weekStart)
+          ? session.weekStart
+          : trialWeekStart(at);
     const seconds = Number(last?.seconds) || 0;
 
     const members = [];
@@ -1498,6 +1511,8 @@ export const LEDGER_READ_RETRY_MS = [5_000, 30_000, 120_000];
  * @param {Array<string>} [options.roster] - Names the game stated for the party
  * @param {number|null} [options.participants] - Party size the game stated
  * @param {number|null} [options.cycleAt] - The fight's {@link trialCycleAnchor}
+ * @param {number|null} [options.weekStart] - The week to file under when the fight ran in a later week than the
+ *   session opened in (see {@link sessionContribution})
  * @param {Object|null} [options.participation] - Trial key → roster, from
  *   {@link signupParticipation} and the server's own per-encounter stats. This
  *   is the only evidence the ledger ever gets about trials it did not watch,
@@ -1517,11 +1532,19 @@ export async function recordFinishedTrial({
     roster = [],
     participants = null,
     cycleAt = null,
+    weekStart = null,
     participation = null,
     retry = false,
     stillWanted = () => true,
 } = {}) {
-    const contribution = sessionContribution(session, { encounter, tier, roster, participants, cycleAt });
+    const contribution = sessionContribution(session, {
+        encounter,
+        tier,
+        roster,
+        participants,
+        cycleAt,
+        weekStart,
+    });
     if (!contribution) return null;
 
     const scope = ledgerScope(guildName, characterId);
