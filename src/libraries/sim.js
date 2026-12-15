@@ -42,8 +42,8 @@ import { buildBuffDrinkPools } from '../features/combat-sim/food-optimizer.js';
 import { buildGuidePlan } from '../features/combat-sim/build-guide.js';
 import { MARKETPLACE_LOCATION } from '../features/combat-sim/self-enhance-ladder.js';
 import { maxConcurrentSims } from '../features/combat-sim/sim-performance-settings.js';
-import { TASK_DAMAGE_OFF } from '../features/combat-sim/engine/task-damage-mode.js';
-import { deriveSeed, randomSeed } from '../features/combat-sim/engine/rng.js';
+import { TASK_DAMAGE_OFF, TASK_DAMAGE_PER_MONSTER } from '../features/combat-sim/engine/task-damage-mode.js';
+import { createSeededDraw, deriveSeed, randomSeed } from '../features/combat-sim/engine/rng.js';
 
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
@@ -79,8 +79,8 @@ toolashaRoot.Sim = {
     buildGuide: { buildGuidePlan },
     selfEnhanceLadder: { MARKETPLACE_LOCATION },
     simPerformanceSettings: { maxConcurrentSims },
-    taskDamageMode: { TASK_DAMAGE_OFF },
-    rng: { deriveSeed, randomSeed },
+    taskDamageMode: { TASK_DAMAGE_OFF, TASK_DAMAGE_PER_MONSTER },
+    rng: { createSeededDraw, deriveSeed, randomSeed },
     // The class itself, not a namespace around it. A default import compiles to
     // the global value directly — `import Monster from …` becomes
     // `Toolasha.Sim.monster` — so wrapping it hands a `{default}` object to
