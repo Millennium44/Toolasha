@@ -1260,7 +1260,7 @@ async function readMany(keys, storeName) {
  * @param {Record<string, *>|null} [baseline] - Hashes at the last exchange, or null for the plain fold
  * @param {Set<string>|null} [plainFold] - `baselineId`s that take the plain fold whatever the baseline says
  *   (records an earlier pull held back, being retried)
- * @param {boolean} [keepLocal=false] - The download is a stale copy a build that does not raise the counter wrote
+ * @param {((storeName: string, key: string) => boolean)|null} [keepLocal=null] - Keys of a stale copy a build that does not raise the counter wrote
  *   (see `applyPayload`): this device's copy is the side that wins what a fold cannot combine, as when only it moved
  * @returns {Promise<{merged: Array<{store: string, key: string, label: string}>,
  *   failed: Array<{store: string, key: string, label: string}>,
@@ -1270,7 +1270,7 @@ async function readMany(keys, storeName) {
  *   folds that added nothing, and per store the fold each folded key's write redoes against what is stored by
  *   then (see {@link refoldAgainstStored}), with transaction-time row counts used only after commit
  */
-async function mergeLocalHistories(payload, baseline = null, plainFold = null, keepLocal = false) {
+async function mergeLocalHistories(payload, baseline = null, plainFold = null, keepLocal = null) {
     const merged = [];
     const failed = [];
     const held = [];
@@ -1329,7 +1329,7 @@ async function mergeLocalHistories(payload, baseline = null, plainFold = null, k
                 const fold = (local, pulled = incoming) => {
                     if (gistUnmoved && was.local === was.gist) return local;
                     const localWins =
-                        (keepLocal || (gistUnmoved && valueHash(local) !== was.local)) &&
+                        (Boolean(keepLocal?.(storeName, key)) || (gistUnmoved && valueHash(local) !== was.local)) &&
                         registration.mergeForPull === registration.merge;
                     return localWins
                         ? registration.merge(pulled, local)
@@ -1496,7 +1496,7 @@ function refoldIfAppeared(fold) {
  *
  * @param {string} json - Payload text as produced by `buildPayloadJSON()`
  * @param {{mode?: 'pull'|'merge', baseline?: Record<string, string>|null, retryHeld?: boolean,
- *   heldKeys?: Array<{store: string, key: string}>|null, canContinue?: () => boolean, keepLocal?: boolean}}
+ *   heldKeys?: Array<{store: string, key: string}>|null, canContinue?: () => boolean, keepLocal?: boolean|Array<[string, string]>|null}}
  *   [options] - How settings
  *   both sides set are decided, this device's per-key hashes of the last exchange, whether this pull retries
  *   records an earlier one held back, and which ones: their folds ignore the baseline (every fold does when a
@@ -1519,9 +1519,11 @@ export async function applyPayload(
         retryHeld = false,
         heldKeys = null,
         canContinue = () => true,
-        keepLocal = false,
+        keepLocal: keepLocalOption = false,
     } = {}
 ) {
+    // `true` for every whole-value key, or the `[store, key]` pairs a folded restore named
+    const keepLocal = localKeeper(keepLocalOption);
     // Each phase is named for the PFormance stall ledger; observation only
     const phase = (name, fn) => syncPhase('pull', name, fn);
     const payload = await phase('parse', () => parsePayloadSliced(json));
@@ -2307,6 +2309,22 @@ function isSettingsMapKey(storeName, key) {
 /** One whole-value key's baseline id: store and key, joined by a character neither can hold */
 const baselineId = (storeName, key) => `${storeName}\u0000${key}`;
 
+/**
+ * The `keepLocal` option as a test of one key: every key for `true`, the listed ones for `[store, key]` pairs
+ * (a folded restore's, see sync-manager `UNRAISED_KEYS`), none otherwise.
+ * @param {boolean|Array<[string, string]>|null|undefined} option - The option
+ * @returns {((storeName: string, key: string) => boolean)|null} The test, or null when it keeps nothing
+ */
+function localKeeper(option) {
+    if (Array.isArray(option)) {
+        const ids = new Set(
+            option.filter((pair) => Array.isArray(pair)).map(([storeName, key]) => baselineId(storeName, key))
+        );
+        return ids.size ? (storeName, key) => ids.has(baselineId(storeName, key)) : null;
+    }
+    return option === true ? () => true : null;
+}
+
 /** A value's fingerprint for the baseline, the same whatever order its object keys were written in */
 const valueHash = (value) => hashPayload(stableStringify(value));
 
@@ -2657,7 +2675,8 @@ function comparableLocalValue(storeName, key, value) {
  *
  * @param {Record<string, string>|null} baseline - Hashes at the last exchange, or null outside merge mode
  * @param {Set<string>} [foldsSame] - `baselineId`s of folds that added nothing to their base
- * @param {boolean} [keepLocal=false] - Keep every whole-value key this device holds, whatever the baseline says
+ * @param {((storeName: string, key: string) => boolean)|null} [keepLocal=null] - Keep the whole-value keys it
+ *   answers yes for, whatever the baseline says
  *   (a stale copy from a build that does not raise the counter, see `applyPayload`)
  * @returns {Promise<{sameByStore: Map<string, Set<string>>, retentionDropped: boolean,
  *   displaced: Array<{store: string, key: string}>, tombstoneBase: Record<string, Record<string, *>>}>} Per store,
@@ -2665,7 +2684,7 @@ function comparableLocalValue(storeName, key, value) {
  *   local keys the download pushed out of a window; and, per store read whole, this device's tombstones for the
  *   records the download carries, as read here (null: none stored), for the import's write-time fold
  */
-async function weighAgainstLocal(payload, baseline, foldsSame = new Set(), keepLocal = false) {
+async function weighAgainstLocal(payload, baseline, foldsSame = new Set(), keepLocal = null) {
     const slice = createSlicer();
     const sameByStore = new Map();
     let retentionDropped = false;
@@ -2759,7 +2778,7 @@ async function weighAgainstLocal(payload, baseline, foldsSame = new Set(), keepL
                 if (!isWholeKey(storeName, key) || !Object.hasOwn(local || {}, key)) continue;
                 await slice();
                 if (
-                    keepLocal ||
+                    keepLocal?.(storeName, key) ||
                     keepMine(baselineId(storeName, key), local[key], entries[key], baseline, {
                         allowRestored: true,
                         storeName,
@@ -2941,7 +2960,8 @@ function cleaningRemoved(entries, cleaned) {
  * @param {Object} [options] - Fold options
  * @param {boolean} [options.revisionFold=false] - Fold two gist revisions rather than this device over the gist
  * @param {string|null} [options.scope=null] - For a revision fold, the newest revision's sync scope
- * @param {boolean} [options.keepLocal=false] - The gist is a stale copy a build that does not raise the counter
+ * @param {boolean|Array<[string, string]>} [options.keepLocal=false] - The gist (or, as `[store, key]` pairs,
+ *   those keys of it) is a stale copy a build that does not raise the counter
  *   wrote (#1354, see `applyPayload`): this device's value of every whole-value key both hold is kept, and this
  *   device is the side that wins what a fold cannot combine. Histories and settings maps fold as always
  * @returns {{text: string, remoteAdds: boolean, dropsFromRemote: boolean}} The merged payload; whether it holds
@@ -2960,7 +2980,7 @@ export function mergeForUpload(localText, remoteText, baseline, options = {}) {
  * @param {string} localText - This device's payload
  * @param {string} remoteText - The gist's payload
  * @param {Record<string, *>|null} baseline - Hashes at the last exchange
- * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean}} [options] - As for `mergeForUpload`
+ * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean|Array<[string, string]>}} [options] - As for `mergeForUpload`
  * @returns {Promise<{text: string, remoteAdds: boolean, dropsFromRemote: boolean}>} As `mergeForUpload` answers
  */
 export function mergeForUploadSliced(localText, remoteText, baseline, options = {}) {
@@ -2972,7 +2992,7 @@ export function mergeForUploadSliced(localText, remoteText, baseline, options = 
  * @param {string} localText - This device's payload
  * @param {string} remoteText - The gist's payload
  * @param {Record<string, *>|null} baseline - Hashes at the last exchange
- * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean}} [options] - As for `mergeForUpload`
+ * @param {{revisionFold?: boolean, scope?: string|null, keepLocal?: boolean|Array<[string, string]>}} [options] - As for `mergeForUpload`
  * @returns {Generator<void, {text: string, remoteAdds: boolean, dropsFromRemote: boolean}>} Steps; returns the
  *   result
  */
@@ -2980,8 +3000,9 @@ function* mergeForUploadSteps(
     localText,
     remoteText,
     baseline,
-    { revisionFold = false, scope = null, keepLocal = false } = {}
+    { revisionFold = false, scope = null, keepLocal: keepLocalOption = false } = {}
 ) {
+    const keepLocal = revisionFold ? null : localKeeper(keepLocalOption);
     const local = yield* parsePayloadSteps(localText);
     yield;
     const remote = yield* parsePayloadSteps(remoteText);
@@ -3082,7 +3103,7 @@ function* mergeForUploadSteps(
             const registration = mergeForKey(storeName, key);
             // A stale copy from a build that does not raise the counter: whatever it holds that differs is old
             const mineMoved =
-                (keepLocal && !revisionFold) ||
+                Boolean(keepLocal?.(storeName, key)) ||
                 keepMine(baselineId(storeName, key), value, theirs[key], exchanged, {
                     allowRestored: !registration,
                     storeName,

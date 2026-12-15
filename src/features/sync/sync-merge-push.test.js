@@ -1895,6 +1895,54 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
         expect(a.db.settings[LIST]).toEqual(['m2', 'm1', 'm3']);
     });
 
+    test('a folded restore of a stale copy and newer writes: the newer edit and A\u2019s own edit both survive', async () => {
+        const { a, stale, bSeq } = await staleSetup(1);
+        // Six writes land between A's listing and its write, one more than a write reads back, so A puts the
+        // newest five back folded together. The second oldest is the older build's stale copy; the others are a
+        // current build's, which changed the whole key `playerColors` and carry no copy of the list
+        gist.betweenListAndWrite = async () => {
+            const modern = JSON.parse(gist.state.payload);
+            delete modern.stores.settings[LIST];
+            modern.stores.settings.playerColors = { from: 'modern' };
+            for (let i = 1; i <= 6; i += 1) {
+                const based = `v${gist.etag}`;
+                const seq = gist.state.manifest.syncSeq;
+                if (i === 2) {
+                    olderBuildWrites(stale, bSeq + 1);
+                    continue;
+                }
+                gist.etag += 1;
+                gist.state = {
+                    manifest: {
+                        ...gist.state.manifest,
+                        syncSeq: Math.max(seq ?? 0, bSeq + 1) + 1,
+                        exportedAt: new Date(BASE_MS + elapsed - 1000 + i).toISOString(),
+                        basedOn: based,
+                        hash: undefined,
+                        bytes: undefined,
+                    },
+                    payload: JSON.stringify(modern),
+                };
+                gist.revisions.push({ version: `v${gist.etag}`, ...gist.state });
+            }
+        };
+        await as(a, async () => {
+            a.db.settings[LIST] = ['m3'];
+            expect((await auto.push()).ok).toBe(false);
+        });
+        // Put back: the list as the stale copy left it, the newer write's whole key
+        expect(gistStores().settings[LIST]).toEqual(['m1', 'm2']);
+        expect(gistStores().settings.playerColors).toEqual({ from: 'modern' });
+
+        await as(a, async () => expect((await auto.push()).ok).toBe(true));
+        expect(gistStores().settings[LIST]).toEqual(['m3']);
+        expect(gistStores().settings.playerColors).toEqual({ from: 'modern' });
+        expect(gistStores().xpHistory.testHistory_c1).toContain('b-entry');
+        await as(a, auto.startup);
+        expect(a.db.settings[LIST]).toEqual(['m3']);
+        expect(a.db.settings.playerColors).toEqual({ from: 'modern' });
+    });
+
     test('(c) a higher counter from a current build is taken as before: the other device wins its own edit', async () => {
         const { a, b } = await staleSetup(1);
         await as(b, async () => {

@@ -108,6 +108,7 @@ import {
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { flushPersistedRecords } from '../../utils/persisted-record.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
+import { mergeForKey } from '../../utils/sync-merge-registry.js';
 import {
     buildPullSummary,
     beginPullTiming,
@@ -218,6 +219,14 @@ const KEY_UNAPPLIED = 'toolasha_sync_unapplied';
  * know, and the next push by any build writes a manifest without it.
  */
 const UNRAISED_COPY = 'unraisedCopy';
+
+/**
+ * Manifest field: `[[store, key], ...]`, the whole-value keys whose value in this gist came from a pre-3.65 stale
+ * copy, when a folded restore (`_restoreFolded`) put back such a copy together with newer builds' writes. Those
+ * keys alone keep this device's value; a newer build's value of any other key is a real edit and is taken. An
+ * older build ignores it, and the next push by any build writes a manifest without it.
+ */
+const UNRAISED_KEYS = 'unraisedKeys';
 
 /**
  * The gist version (a `history` entry) this device's last push produced.
@@ -1320,7 +1329,7 @@ class SyncManager {
         let merged;
         try {
             merged = await mergeForUploadSliced(localText, remote.payload, baseline, {
-                keepLocal: writtenUnraised(remote.manifest, ownSeq),
+                keepLocal: keepLocalFor(remote.manifest, ownSeq),
             });
         } catch (error) {
             this._logStuckOnce('unmergeable', error);
@@ -1535,7 +1544,7 @@ class SyncManager {
                 });
                 // A stale copy from a build older than 3.65 keeps this device's whole-value keys, as the merge does
                 const folded = await mergeForUploadSliced(text, replaced.payload, baseline, {
-                    keepLocal: writtenUnraised(replaced.manifest, ownSeq),
+                    keepLocal: keepLocalFor(replaced.manifest, ownSeq),
                 });
                 text = folded.text;
                 // A replaced push in chunks may be an older build's: the rewrite puts it back readable to it
@@ -1894,9 +1903,10 @@ class SyncManager {
             const payloads = [];
             // Whether every replaced push was split: one in chunks may be an older build's, which must still read it
             let allSplit = isSplitManifest(newest.manifest);
-            // Whether any of them is a pre-3.65 stale copy: the restore then says so (see UNRAISED_COPY)
+            // Which of them are pre-3.65 stale copies: the restore says which keys took their value from one
+            // (see UNRAISED_COPY and UNRAISED_KEYS)
             const ownSeq = await this._ownSeqForRestore();
-            let staleCopy = writtenUnraised(newest.manifest, ownSeq);
+            const manifests = [];
             for (const olderVersion of older) {
                 const revision = await this._readRemote(token, gistId, null, null, olderVersion);
                 // Two game servers' writes are never folded together: the newest goes back as it was
@@ -1906,10 +1916,12 @@ class SyncManager {
                     return false;
                 }
                 if (!isSplitManifest(revision.manifest)) allSplit = false;
-                if (writtenUnraised(revision.manifest, ownSeq)) staleCopy = true;
+                manifests.push(revision.manifest);
                 payloads.push(revision.payload);
             }
+            manifests.push(newest.manifest);
             payloads.push(newest.payload);
+            const staleMarker = foldedStaleMarker(manifests, payloads, ownSeq);
             let text = payloads[0];
             for (const incoming of payloads.slice(1)) {
                 text = (await mergeForUploadSliced(text, incoming, null, { revisionFold: true, scope })).text;
@@ -1922,7 +1934,12 @@ class SyncManager {
                 layout.follows ? allSplit : layout.split
             );
             // The manifest is the newest revision's, repacked: its size, hash and encoding describe the new body
-            const { basedOn: _basedOn, ...manifest } = withoutLayoutFields(newest.manifest);
+            const {
+                basedOn: _basedOn,
+                [UNRAISED_COPY]: _copy,
+                [UNRAISED_KEYS]: _keys,
+                ...manifest
+            } = withoutLayoutFields(newest.manifest);
             await writeSyncGist(
                 token,
                 gistId,
@@ -1933,7 +1950,7 @@ class SyncManager {
                     hash: contentHash(text),
                     ...(compressed ? { compressed } : {}),
                     ...(encrypted ? { encrypted } : {}),
-                    ...(staleCopy ? { [UNRAISED_COPY]: true } : {}),
+                    ...staleMarker,
                 },
                 chunks,
                 0,
@@ -2740,7 +2757,8 @@ class SyncManager {
         }
         // A stale copy from a build older than 3.65 keeps this device's whole-value keys, and its
         // settings by their stamps, unless the player chose the GitHub copy
-        const keepLocal = unraised && !gistChosen;
+        // A folded restore names the keys a stale copy gave the gist: those alone (see UNRAISED_KEYS)
+        const keepLocal = gistChosen ? null : unraised ? true : unraisedKeysOf(manifest);
 
         // The download's hash is in hand by here (most pulls took it above), so nothing after the import
         // waits on it: a held-back marker is recorded in the same turn as the takeover check before it
@@ -4974,6 +4992,69 @@ function writtenUnraised(manifest, ownSeq) {
     if (manifest.basedOn || manifest.devices) return false;
     const seq = readSeq(manifest.syncSeq);
     return seq === null || seq <= ownSeq;
+}
+
+/**
+ * The whole-value keys a manifest names as a stale copy's (see {@link UNRAISED_KEYS}), or null when it names none.
+ * @param {Object|null} manifest - The gist's manifest
+ * @returns {Array<[string, string]>|null} `[store, key]` pairs
+ */
+function unraisedKeysOf(manifest) {
+    const listed = manifest?.[UNRAISED_KEYS];
+    if (!Array.isArray(listed)) return null;
+    const pairs = listed.filter(
+        (pair) => Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+    );
+    return pairs.length ? pairs : null;
+}
+
+/**
+ * What the merges keep of this device's over a gist: every whole-value key (`true`) for a stale copy, the keys
+ * a folded restore named, or nothing.
+ * @param {Object|null} manifest - The gist's manifest
+ * @param {number|null} ownSeq - This device's counter
+ * @returns {true|Array<[string, string]>|null} The `keepLocal` the payload merges take
+ */
+function keepLocalFor(manifest, ownSeq) {
+    return writtenUnraised(manifest, ownSeq) ? true : unraisedKeysOf(manifest);
+}
+
+/**
+ * The stale-copy marker a folded restore writes. Revisions fold oldest first, each later one winning a
+ * whole-value key both hold, so a key's value is that of the newest revision holding it. Every revision a stale
+ * copy: the whole result is one ({@link UNRAISED_COPY}). Otherwise only the whole-value keys whose newest holder is
+ * a stale copy (or names the key as one) are listed ({@link UNRAISED_KEYS}): a newer build's value is a real edit.
+ * @param {Array<Object>} manifests - The revisions' manifests, oldest first
+ * @param {Array<string>} payloads - Their payloads, in the same order
+ * @param {number|null} ownSeq - This device's counter
+ * @returns {Object} The manifest fields to add (none when nothing is stale)
+ */
+function foldedStaleMarker(manifests, payloads, ownSeq) {
+    const whole = manifests.map((manifest) => writtenUnraised(manifest, ownSeq));
+    if (whole.every(Boolean)) return { [UNRAISED_COPY]: true };
+    const named = manifests.map((manifest) => new Set((unraisedKeysOf(manifest) ?? []).map(([s, k]) => `${s}/${k}`)));
+    if (!whole.some(Boolean) && named.every((set) => set.size === 0)) return {};
+    const newest = new Map();
+    payloads.forEach((text, index) => {
+        const stores = JSON.parse(text)?.stores || {};
+        for (const [storeName, entries] of Object.entries(stores)) {
+            if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue;
+            for (const key of Object.keys(entries)) {
+                const stale = whole[index] || named[index].has(`${storeName}/${key}`);
+                newest.set(`${storeName}/${key}`, stale ? [storeName, key] : null);
+            }
+        }
+    });
+    const keys = [...newest.values()].filter(
+        (pair) =>
+            pair &&
+            !mergeForKey(pair[0], pair[1]) &&
+            !(
+                pair[0] === 'settings' &&
+                (pair[1].startsWith('script_settingsMap') || pair[1].startsWith('settings_changedAt_'))
+            )
+    );
+    return keys.length ? { [UNRAISED_KEYS]: keys } : {};
 }
 
 /**
