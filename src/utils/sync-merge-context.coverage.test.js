@@ -619,8 +619,8 @@ const FIXTURES = {
     'Self-use choices': {
         store: 'settings',
         key: `selfUseChoices_${CHAR}`,
-        a: { v: 1, items: { '/items/milk': { mode: 'ignore', at: EARLIER } } },
-        b: { v: 1, items: { '/items/holy_sword': { mode: 'retransmute', at: LATER } } },
+        a: { v: 1, items: { '/items/milk': { mode: 'ignore', basis: 'marked', at: EARLIER } } },
+        b: { v: 1, items: { '/items/holy_sword': { mode: 'retransmute', basis: 'marked', at: LATER } } },
     },
     'Personal trade prices': {
         store: 'settings',
