@@ -945,6 +945,12 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
     const pools = buildBuffDrinkPools(gameData);
     const drinks = [];
     const droppedDrinks = [];
+    // One coffee per buff, as the editor's consumable picker allows: Ranged Coffee beside Super Ranged Coffee is one buff
+    const buffOf = (hrid) => gameData?.itemDetailMap?.[hrid]?.consumableDetail?.buffs?.[0]?.uniqueHrid || hrid;
+    const heldBuffs = new Set();
+    (out.drinks || []).forEach((drink) => {
+        if (drink?.hrid && !drinkForFamily(drink.hrid, family, pools).swap) heldBuffs.add(buffOf(drink.hrid));
+    });
     out.drinks = (out.drinks || []).map((drink, index) => {
         if (!drink?.hrid) return drink;
         const { swap, unique, entry } = drinkForFamily(drink.hrid, family, pools);
@@ -952,10 +958,11 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
         // A trigger watches a coffee by its buff (Super Melee Coffee's is `melee_coffee`), so both names go
         droppedDrinks.push(drink.hrid);
         if (unique) droppedDrinks.push(unique);
-        if (!entry || (out.drinks || []).some((other) => other?.hrid === entry.hrid)) {
+        if (!entry || heldBuffs.has(buffOf(entry.hrid))) {
             drinks.push({ index, from: drink.hrid, to: null });
             return null;
         }
+        heldBuffs.add(buffOf(entry.hrid));
         drinks.push({ index, from: drink.hrid, to: entry.hrid });
         return { hrid: entry.hrid, triggers: entry.triggers || null };
     });

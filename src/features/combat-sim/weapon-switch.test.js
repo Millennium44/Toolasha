@@ -459,6 +459,27 @@ describe('the switched kit', () => {
         expect(kit.triggerResets.map((r) => r.condition)).toEqual(['/combat_trigger_conditions/melee_coffee']);
     });
 
+    test('two coffees of one old buff never become two of the new buff, nor sit beside a held one', () => {
+        const dto = slasher();
+        dto.drinks = [
+            { hrid: '/items/melee_coffee', triggers: null },
+            { hrid: '/items/super_melee_coffee', triggers: null },
+            null,
+        ];
+        const kit = buildSwitchedKit(dto, '/items/cursed_bow', gameData(), { holdings: self(dto)() });
+        expect(kit.dto.drinks.map((d) => d?.hrid ?? null)).toEqual(['/items/ranged_coffee', null, null]);
+        expect(kit.drinks.map((d) => d.to)).toEqual(['/items/ranged_coffee', null]);
+
+        const held = slasher();
+        held.drinks = [
+            { hrid: '/items/melee_coffee', triggers: null },
+            { hrid: '/items/super_ranged_coffee', triggers: null },
+            null,
+        ];
+        const kept = buildSwitchedKit(held, '/items/cursed_bow', gameData(), { holdings: self(held)() });
+        expect(kept.dto.drinks.map((d) => d?.hrid ?? null)).toEqual([null, '/items/super_ranged_coffee', null]);
+    });
+
     test('an all-style piece fits every family and is never sold', () => {
         const dto = slasher();
         const kit = buildSwitchedKit(dto, '/items/cursed_bow', gameData(), { holdings: self(dto)() });
