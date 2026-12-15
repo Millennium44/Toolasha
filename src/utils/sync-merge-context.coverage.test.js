@@ -234,6 +234,12 @@ const FIXTURES = {
         a: { [CHAR]: { mode: 'standard', at: EARLIER }, other: { mode: 'ironcow', at: EARLIER } },
         b: { [CHAR]: { mode: 'standard', at: LATER } },
     },
+    'Account character names': {
+        store: 'settings',
+        key: 'accountCharacterNames',
+        a: { [CHAR]: 'Ada', other: 'Bob' },
+        b: { [CHAR]: 'Ada', third: 'Cy' },
+    },
     'Character activity': {
         store: 'characterActivityStatus',
         key: `character_${CHAR}`,
