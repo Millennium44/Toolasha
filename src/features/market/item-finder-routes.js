@@ -16,7 +16,8 @@
  * - transmute: the calculator's setups through the optimizer's `transmuteSetups`.
  * - decompose: `calculateDecomposeProfit` per setup, the same basis (`alchemyRunBasis`) transmute uses.
  * - container: its drop table, plus the chest key a dungeon chest takes (`getKeyUnitCost`).
- * - shop: the coin price of an entry that sells the +0 item; never the test server's Tester tab.
+ * - shop: the coin price of an entry that sells the +0 item; never the test server's Tester tab. A line paid
+ *   in dungeon tokens is valued through the token's own shop (`calculateDungeonTokenValueDetail`).
  *
  * Everything a route yields besides the item is credited as it sells: the Sell side after the market
  * tax, once (`saleParts`, as the optimizer does); a crate nobody bids on is valued as its contents.
@@ -51,6 +52,7 @@ import { shopEntriesFor, isTesterShopEntry } from '../../utils/shop-index.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { zonesDroppingItem } from '../../utils/drop-sources.js';
+import { DUNGEON_TOKEN_HRIDS, calculateDungeonTokenValueDetail } from '../../utils/token-valuation.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 
 const COIN_HRID = '/items/coin';
@@ -487,15 +489,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                 secondsPerItem: 0,
             });
         } else {
-            const paid = offer.costs.map((cost) => `${cost.count} ${nameOf(cost.itemHrid)}`).join(' + ');
-            rows.push({
-                kind: 'shop',
-                label: 'Shop',
-                detail: `${paid}${offer.units > 1 ? ` for ${offer.units}` : ''}`,
-                incomplete: 'paid in tokens (not priced)',
-                perItem: null,
-                secondsPerItem: 0,
-            });
+            rows.push(tokenShopRow(offer, { nameOf, ironCow }));
         }
     }
 
@@ -724,6 +718,60 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
 
     const combat = combatZonesFor(itemHrid, gameData);
     return { rows, combat, ironCow, tradable, ironCowValuation: valuation };
+}
+
+/**
+ * A shop line paid in dungeon tokens (Griffin Leather for 600 Chimerical Tokens), priced through the token value
+ * the token tooltip and net worth use: what one token buys at its own shop's best line, on the side the pricing
+ * mode reads, untaxed as those show it. That is a value, not coins spent, and the row says so. Any other currency,
+ * a token nothing prices, or an Iron Cow (the value is a market price) leaves the row incomplete, never cheap; a
+ * token valued only through a value-map estimate is incomplete too, with the estimate shown as one.
+ * @param {{units: number, costs: Array<{itemHrid: string, count: number}>}} offer - From {@link shopOffers}
+ * @param {{nameOf: Function, ironCow: boolean}} deps
+ * @returns {Object} A shop row
+ */
+export function tokenShopRow(offer, { nameOf, ironCow = false }) {
+    const paid = offer.costs.map((cost) => `${cost.count} ${nameOf(cost.itemHrid)}`).join(' + ');
+    const base = {
+        kind: 'shop',
+        label: 'Shop',
+        detail: `${paid}${offer.units > 1 ? ` for ${offer.units}` : ''}`,
+        secondsPerItem: 0,
+    };
+    if (ironCow) return { ...base, incomplete: IRON_COW_UNPRICED, perItem: null };
+    let total = 0;
+    const unpriced = [];
+    const estimated = [];
+    const via = [];
+    for (const cost of offer.costs) {
+        if (cost.itemHrid === COIN_HRID) {
+            total += cost.count;
+            continue;
+        }
+        const detail = DUNGEON_TOKEN_HRIDS.has(cost.itemHrid) ? calculateDungeonTokenValueDetail(cost.itemHrid) : null;
+        if (!(detail?.value > 0) || !(cost.count > 0)) {
+            unpriced.push(cost.itemHrid);
+            continue;
+        }
+        if (detail.estimated) estimated.push(cost.itemHrid);
+        total += detail.value * cost.count;
+        via.push(`${nameOf(cost.itemHrid)} at ${formatYield(detail.value)} (${nameOf(detail.itemHrid)})`);
+    }
+    if (unpriced.length > 0) {
+        return { ...base, incomplete: `no value for ${unpriced.map(nameOf).join(', ')}`, perItem: null };
+    }
+    const each = total / offer.units;
+    const valued = `tokens valued, not coins: ${via.join(', ')}`;
+    if (estimated.length > 0) {
+        return {
+            ...base,
+            detail: `${base.detail} · ${valued}`,
+            incomplete: `${estimated.map(nameOf).join(', ')} valued only by an estimate`,
+            estimate: each,
+            perItem: null,
+        };
+    }
+    return { ...base, detail: `${base.detail} · ${valued}`, perItem: { gross: each, credit: 0, net: each } };
 }
 
 /** The action types whose single-input recipe is a Processing conversion, as gathering-profit.js reads them */

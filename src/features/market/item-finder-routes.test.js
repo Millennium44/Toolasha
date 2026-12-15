@@ -35,6 +35,8 @@ const game = vi.hoisted(() => ({
     drinks: [],
     /** Processing chance the milking drinks give (0: no Processing Tea) */
     processing: 0,
+    /** What one dungeon token is worth through its own shop, as the token tooltip reads it */
+    tokenValues: {},
 }));
 
 const ITEMS = vi.hoisted(() => ({
@@ -181,6 +183,10 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPrice: (hrid, _level, side) => game.custom[`${hrid}:${side}`] ?? null,
     getCustomPriceVersion: () => 0,
 }));
+vi.mock('../../utils/token-valuation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateDungeonTokenValueDetail: (hrid) => game.tokenValues[hrid] ?? null,
+}));
 vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => game.keyPrice }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -319,6 +325,7 @@ import {
     perTarget,
     sortRows,
     shopOffers,
+    tokenShopRow,
     processingSources,
     combatZonesFor,
     creditIsPartial,
@@ -348,6 +355,7 @@ beforeEach(() => {
     game.profitCalls = 0;
     game.drinks = [];
     game.processing = 0;
+    game.tokenValues = {};
 });
 
 const byLabel = (rows, kind, label) => rows.find((row) => row.kind === kind && (!label || row.label === label));
@@ -684,6 +692,58 @@ describe('containerRow', () => {
     });
 });
 
+describe('token shop lines', () => {
+    const nameOf = (hrid) => hrid.split('/').pop().replace(/_/g, ' ');
+    // The real line: Griffin Leather for 600 Chimerical Tokens (dungeon-craft-inputs.js)
+    const griffin = { units: 1, costs: [{ itemHrid: '/items/chimerical_token', count: 600 }] };
+
+    test('priced through the token value the tooltip uses, and the row says it is a value', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/chimerical_essence' };
+        const row = tokenShopRow(griffin, { nameOf });
+        expect(row.incomplete).toBeUndefined();
+        expect(row.perItem).toEqual({ gross: 24000, credit: 0, net: 24000 });
+        expect(row.detail).toMatch(/tokens valued, not coins: chimerical token at 40 \(chimerical essence\)/);
+    });
+
+    test('a token nothing prices is incomplete, never 0', () => {
+        const row = tokenShopRow(griffin, { nameOf });
+        expect(row.perItem).toBeNull();
+        expect(row.incomplete).toBe('no value for chimerical token');
+        expect(evaluateRow(row, 5).total).toBeNull();
+    });
+
+    test('a currency that is not a dungeon token is not priced, even beside a priced one', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/chimerical_essence' };
+        const row = tokenShopRow(
+            { units: 1, costs: [...griffin.costs, { itemHrid: '/items/task_token', count: 1 }] },
+            { nameOf }
+        );
+        expect(row.perItem).toBeNull();
+        expect(row.incomplete).toBe('no value for task token');
+    });
+
+    test('a token valued only by an estimate is incomplete, the figure shown as an estimate', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/x', estimated: true };
+        const row = tokenShopRow({ units: 2, costs: griffin.costs }, { nameOf });
+        expect(row.perItem).toBeNull();
+        expect(row.incomplete).toMatch(/estimate/);
+        expect(row.estimate).toBe(12000);
+    });
+
+    test('coins and tokens on one line add up; an Iron Cow gets no market-based token value', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/chimerical_essence' };
+        const mixed = { units: 1, costs: [...griffin.costs, { itemHrid: '/items/coin', count: 1000 }] };
+        expect(tokenShopRow(mixed, { nameOf }).perItem.net).toBe(25000);
+        expect(tokenShopRow(mixed, { nameOf, ironCow: true }).perItem).toBeNull();
+    });
+
+    test('in the finder, a priced token line is a costed Shop row', async () => {
+        game.tokenValues['/items/pirate_token'] = { value: 10, itemHrid: '/items/pirate_essence' };
+        const { rows } = await findItemRoutes('/items/cheese');
+        expect(rows.filter((row) => row.kind === 'shop').map((row) => row.perItem?.net)).toEqual([150, 300]);
+    });
+});
+
 describe('Processing routes', () => {
     test('the raw items Processing turns into an item, read the way the gathering calculator reads them', () => {
         expect([...processingSources('/items/cheese', GAME_DATA.actionDetailMap)]).toEqual(['/items/milk']);
@@ -733,7 +793,7 @@ describe('findItemRoutes', () => {
         expect(byLabel(rows, 'buy').perItem.net).toBe(100);
         expect(rows.filter((row) => row.kind === 'shop').map((row) => row.perItem?.net ?? row.incomplete)).toEqual([
             150,
-            'paid in tokens (not priced)',
+            'no value for pirate token',
         ]);
         expect(byLabel(rows, 'craft').perItem.net).toBe(60);
         const cow = byLabel(rows, 'gather', 'Cow');

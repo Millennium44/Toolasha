@@ -56,6 +56,8 @@ const PRICE_SETTING_KEYS = [
     'profitCalc_ironCowValuation',
     'profitCalc_craftUpgradeItems',
     'itemTooltip_detailedProfitFlat',
+    // Which side a dungeon token is valued on, for a shop line paid in tokens
+    'expectedValue_respectPricingMode',
 ];
 
 const INK = '#e8ecf5';
