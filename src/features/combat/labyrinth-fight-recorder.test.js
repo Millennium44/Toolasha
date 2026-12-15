@@ -5,7 +5,7 @@
  * bounded, persisted store.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const storageMock = vi.hoisted(() => {
     const stores = new Map();
@@ -65,6 +65,7 @@ import recorder, {
     attemptsFromRecordingFile,
 } from './labyrinth-fight-recorder.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
+import { noteServerStamp, resetServerClock } from '../../core/server-clock.js';
 import { replayBuildIdFor, replayBuildKey, legacyReplayBuildKey } from './labyrinth-replay-inputs.js';
 
 /**
@@ -1161,5 +1162,45 @@ describe('the exported file interns saved builds the way the stored pool does', 
             /Not a toolasha-labyrinth-recording/
         );
         expect(() => attemptsFromRecordingFile(null)).toThrow();
+    });
+});
+
+describe('a Reset made here, against a stored pool carrying a far-future clear epoch', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        resetServerClock();
+    });
+
+    test('takes precedence over it, however many fights it drops', async () => {
+        const T0 = Date.now();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(T0);
+        resetServerClock();
+        // The device knows the server's clock, so a far-future epoch can be told from a recent one
+        noteServerStamp(T0, T0);
+        const pool = Array.from({ length: 150 }, (_, i) => ({
+            ...attempt(),
+            recordId: `old-${i}`,
+            resolvedAt: T0 + 1_000 + i,
+        }));
+        // A fast device's Clear: an hour ahead of the server, with this pool's fights stored beside it
+        const stale = { clearedAt: T0 + 3_600_000, entries: pool, replayBuildFormat: REPLAY_BUILD_FORMAT };
+        seedStored(stale);
+        recorder.forget();
+        await recorder.load();
+        expect(recorder.recordingStatus().total).toBe(150);
+
+        vi.setSystemTime(T0 + 5_000);
+        recorder.clearRecording();
+        await settle();
+        expect(stored()).toEqual([]);
+        // The cleared write has not landed where a second tab reads: the pre-Clear copy is stored again
+        seedStored(stale);
+
+        vi.setSystemTime(T0 + 6_000);
+        recorder.noteAttempt(attempt({ recordId: 'after', resolvedAt: T0 + 6_000 }));
+        await settle();
+
+        expect(recorder.recordingStatus().total).toBe(1);
     });
 });

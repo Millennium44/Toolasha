@@ -63,6 +63,7 @@ import { createPersistedRecord, mergeById } from '../../utils/persisted-record.j
 import { copyReplayInputs, replayBuildKey, legacyReplayBuildKey, replayBuildIdFor } from './labyrinth-replay-inputs.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import {
+    clampClearEpoch,
     clearRecord,
     clearedAtOf,
     clearedRecord,
@@ -473,8 +474,13 @@ const record = withClearClamps(
             // Keep this local to persistence; sync still uses mergeAttempts below
             // and must refuse an unaccepted remote clear of a large pool.
             const heldClear = clearedAtOf(held);
+            // The stored epoch on the server's clock, as the fold reads it: a far-future one (a fast device's
+            // Clear) is clamped there, and compared raw it outranked a Reset made here after it was first seen.
+            // An epoch not yet judged (the remembered clamps are still being read) stays as stored
+            const storedRaw = clearedAtOf(stored);
+            const storedClear = clampClearEpoch(storedRaw) || storedRaw;
             const base =
-                heldClear > clearedAtOf(stored) &&
+                heldClear > storedClear &&
                 replayBuildFormatOf(stored) <= REPLAY_BUILD_FORMAT &&
                 replayBuildFormatOf(held) <= REPLAY_BUILD_FORMAT
                     ? { ...stored, entries: entriesOf(stored), clearedAt: heldClear }
