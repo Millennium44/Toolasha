@@ -193,7 +193,9 @@ function readMarks(raw) {
         }
     }
     const clearedAt = Number.isFinite(value.clearedAt) && value.clearedAt > 0 ? value.clearedAt : 0;
-    return { live: sanitize(value.items), stamps, clearedAt };
+    // A mark at or under the Unmark all floor reads unmarked; an unstamped one counts at 0, so any floor clears it
+    const live = sanitize(value.items).filter((hrid) => !(clearedAt > 0 && (stamps[hrid] ?? 0) <= clearedAt));
+    return { live, stamps, clearedAt };
 }
 
 /**
@@ -201,9 +203,9 @@ function readMarks(raw) {
  * stamp for the item is later decides whether it is marked (an unmark is a stamp too, so it holds against
  * an older mark), and a tie settles on the incoming side. An item a side has no stamp for counts at 0
  * there, marked or not as that side's `items` says, so a stamped change beats an unstamped one and two
- * unstamped sides settle on the incoming one. The later Unmark all floor unmarks every stamped mark at or
- * before it. The folded `items` are sorted, so both argument orders give the same record and two devices
- * never re-upload each other's ordering.
+ * unstamped sides settle on the incoming one. The later Unmark all floor unmarks every mark at or before
+ * it, an unstamped one too (it counts at 0). The folded `items` are sorted, so both argument orders give
+ * the same record and two devices never re-upload each other's ordering.
  *
  * When either side is a v2 record the incoming one is taken whole, as before per-item stamps: v2 is what an
  * older build writes, and its write drops every stamp, so a per-item fold would let this device's older
@@ -234,7 +236,8 @@ export function mergeMarkRecords(local, incoming) {
         const marked = incomingAt >= localAt ? theirs.live.includes(hrid) : mine.live.includes(hrid);
         const at = Math.max(localAt, incomingAt);
         if (at > 0) stamps[hrid] = at;
-        if (marked && !(at > 0 && at <= floor)) live.push(hrid);
+        // An unstamped mark counts at 0: any floor from either side unmarks it
+        if (marked && !(floor > 0 && at <= floor)) live.push(hrid);
     }
     return toRecord(live.sort(), stamps, floor);
 }
@@ -595,7 +598,7 @@ function notify() {
  */
 function parseStored(raw) {
     const value = decode(raw);
-    return isStampedRecord(value) ? sanitize(value.items) : [];
+    return readMarks(value).live;
 }
 
 /**

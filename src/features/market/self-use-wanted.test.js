@@ -669,6 +669,23 @@ describe('the sync fold goes per item (#1416)', () => {
         expect(mergeMarkRecords(after, cleared).items).toEqual(['/items/fierce_aura']);
     });
 
+    test('Unmark all also unmarks an unstamped inherited mark, in either order', async () => {
+        const cleared = v3([], undefined, 2000);
+        const other = v3(['/items/frenzy', '/items/puncture'], { '/items/puncture': 1000 });
+        expect(mergeMarkRecords(cleared, other).items).toEqual([]);
+        expect(mergeMarkRecords(other, cleared).items).toEqual([]);
+        // A stored record whose items still hold an unstamped mark at or under its floor reads it unmarked
+        state.stored.selfUseWanted_main = v3(
+            ['/items/frenzy', '/items/fierce_aura'],
+            { '/items/fierce_aura': 3000 },
+            2000
+        );
+        expect(await selfUseWanted.load()).toEqual(['/items/fierce_aura']);
+        // And a write over it does not carry the floored mark on
+        await selfUseWanted.setKept('/items/puncture', true);
+        expect([...state.stored.selfUseWanted_main.items].sort()).toEqual(['/items/fierce_aura', '/items/puncture']);
+    });
+
     test('a written record keeps the v2 reading: live marks only in items, a tombstone only in stamps', async () => {
         state.stored.selfUseWanted_main = rec(['/items/frenzy', '/items/puncture']);
         await selfUseWanted.setKept('/items/frenzy', false);
