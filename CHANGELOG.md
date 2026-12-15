@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Belts saved under their old name are found everywhere
+
+After the belt rename, a belt traded, pinned or excluded under its old name now shows as one item: the trade ledger matches its buy and sale, its last buy and sell price shows, a pin can be removed, and a net worth exclusion adds no second row.
+
+### Trigger search results follow the patch rules
+
+A saved Combat Sim trigger search made before a patch's rules arrived is no longer shown as current; talisman settings now say "Needs talismans" instead of "Test server only".
+
 ### Weapon switcher results stay put while you play
 
 A Compare or Rank on your own character no longer loses its result each time a drop, coins or fight XP arrives; only a change to held gear or ability books redoes it.
