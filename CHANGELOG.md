@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Weapon switcher results stay put while you play
+
+A Compare or Rank on your own character no longer loses its result each time a drop, coins or fight XP arrives; only a change to held gear or ability books redoes it.
+
+### Alchemy Lookup says "market value" for Iron Cow everywhere
+
+The info tooltip and the USE IT basis line no longer talk about buying for a character that cannot buy.
+
 ### Alchemy Lookup choices hold up across tabs and devices
 
 A Retransmute or Ignore choice now records the right Keep/Sell mark even when another tab just changed it; flipping a mark back no longer revives an older choice; and Keep list Clear all also clears choices another device has not synced yet.
