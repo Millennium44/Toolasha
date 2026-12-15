@@ -613,8 +613,8 @@ const FIXTURES = {
     'Self-use marks': {
         store: 'settings',
         key: `selfUseWanted_${CHAR}`,
-        a: { v: 2, items: ['/items/milk'], at: EARLIER },
-        b: { v: 2, items: ['/items/holy_sword'], at: LATER },
+        a: { v: 3, items: ['/items/milk'], stamps: { '/items/milk': EARLIER } },
+        b: { v: 3, items: ['/items/holy_sword'], stamps: { '/items/holy_sword': LATER } },
     },
     'Self-use choices': {
         store: 'settings',

@@ -103,6 +103,7 @@ beforeEach(() => {
 
 /** The stored shape of a list: the stamped record */
 const rec = (items) => ({ v: 2, items });
+const written = (items) => ({ v: 3, items });
 
 /** Another tab committed `value` under `key` and announced it */
 const otherTabWrites = (key, value, storeName = 'settings') => {
@@ -275,12 +276,12 @@ describe('marking items', () => {
 
     test('toggle adds an hrid for the current character, persists it, and removes it again', async () => {
         expect(await selfUseWanted.toggle('/items/frenzy')).toBe(true);
-        expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/frenzy']));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written(['/items/frenzy']));
         expect(state.writes).toContainEqual({ key: 'selfUseWanted_main', store: 'settings' });
         expect(selfUseWanted.isMarked('/items/frenzy')).toBe(true);
 
         expect(await selfUseWanted.toggle('/items/frenzy')).toBe(false);
-        expect(state.stored.selfUseWanted_main).toEqual(rec([]));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written([]));
         expect(selfUseWanted.isMarked('/items/frenzy')).toBe(false);
     });
 
@@ -294,7 +295,7 @@ describe('marking items', () => {
         await selfUseWanted.setKept('/items/frenzy', true);
         await selfUseWanted.setKept('/items/puncture', true);
         expect(await selfUseWanted.clear()).toBe(true);
-        expect(state.stored.selfUseWanted_main).toEqual(rec([]));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written([]));
     });
 
     test('a listener hears every change', async () => {
@@ -321,7 +322,7 @@ describe('changes land on what is stored', () => {
 
         await selfUseWanted.setKept('/items/frenzy', true);
 
-        expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/puncture', '/items/frenzy']));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written(['/items/puncture', '/items/frenzy']));
         expect(selfUseWanted.getCached()).toEqual(['/items/puncture', '/items/frenzy']);
     });
 
@@ -332,7 +333,7 @@ describe('changes land on what is stored', () => {
 
         await selfUseWanted.setKept('/items/puncture', false);
 
-        expect(state.stored.selfUseWanted_main).toEqual(rec([]));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written([]));
     });
 
     test('two quick removals both land', async () => {
@@ -342,7 +343,7 @@ describe('changes land on what is stored', () => {
             selfUseWanted.setKept('/items/frenzy', false),
             selfUseWanted.setKept('/items/puncture', false),
         ]);
-        expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/fierce_aura']));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written(['/items/fierce_aura']));
         expect(selfUseWanted.getCached()).toEqual(['/items/fierce_aura']);
     });
 });
@@ -354,8 +355,8 @@ describe('per character', () => {
         expect((await selfUseWanted.getSet()).has('/items/frenzy')).toBe(false);
         expect(selfUseWanted.isMarked('/items/frenzy')).toBe(false);
         await selfUseWanted.setKept('/items/puncture', true);
-        expect(state.stored.selfUseWanted_alt).toEqual(rec(['/items/puncture']));
-        expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/frenzy']));
+        expect(state.stored.selfUseWanted_alt).toMatchObject(written(['/items/puncture']));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written(['/items/frenzy']));
 
         state.charId = 'main';
         expect([...(await selfUseWanted.getSet())]).toEqual(['/items/frenzy']);
@@ -423,7 +424,7 @@ describe('what a K mark means', () => {
         state.meaning = 'keep';
         expect(isKeptForSelfUse('/items/frenzy')).toBe(true);
         // The stored marks themselves did not change
-        expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/frenzy']));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written(['/items/frenzy']));
     });
 
     test('a cache keyed on the signature changes with the mode and with the marks', () => {
@@ -470,7 +471,7 @@ describe('marks from before the default flipped to sell', () => {
         state.stored.selfUseWanted_main = OLD;
         await selfUseWanted.load();
         await settle();
-        expect(state.stored.selfUseWanted_main).toEqual(rec([]));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written([]));
     });
 
     test('a character with nothing stored is not given a record', async () => {
@@ -483,7 +484,7 @@ describe('marks from before the default flipped to sell', () => {
     test('a new mark over an old record starts a fresh list, not the old marks', async () => {
         state.stored.selfUseWanted_main = OLD;
         await selfUseWanted.setKept('/items/fierce_aura', true);
-        expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/fierce_aura']));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written(['/items/fierce_aura']));
     });
 
     test('new marks survive a second startup', async () => {
@@ -492,7 +493,7 @@ describe('marks from before the default flipped to sell', () => {
         selfUseWanted._reset();
         expect(await selfUseWanted.load()).toEqual(['/items/fierce_aura']);
         await settle();
-        expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/fierce_aura']));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written(['/items/fierce_aura']));
     });
 
     test('a record another tab stamped while the old one was being retired is left alone', async () => {
@@ -515,7 +516,7 @@ describe('legacy marks that appear after load', () => {
         otherTabWrites('selfUseWanted_main', ['/items/frenzy', '/items/puncture']);
         await settle();
         expect(selfUseWanted.getCached()).toEqual([]);
-        expect(state.stored.selfUseWanted_main).toEqual(rec([]));
+        expect(state.stored.selfUseWanted_main).toMatchObject(written([]));
     });
 
     test('a stamped record written by another tab is left as it is', async () => {
@@ -537,9 +538,9 @@ describe('the sync fold of the marks', () => {
         expect(mergeMarkRecords(NEW, JSON.stringify(OLD))).toBe(NEW);
     });
 
-    test('two stamped records settle on the incoming one; two old ones too', () => {
+    test('two v2 records (no stamps) settle on the incoming one; two old ones too', () => {
         const other = rec(['/items/fierce_aura']);
-        expect(mergeMarkRecords(NEW, other)).toBe(other);
+        expect(mergeMarkRecords(NEW, other)).toEqual({ v: 3, items: ['/items/fierce_aura'] });
         expect(mergeMarkRecords(OLD, ['/items/b'])).toEqual(['/items/b']);
     });
 
@@ -558,5 +559,116 @@ describe('the sync fold of the marks', () => {
         expect(folded).toEqual(rec([]));
         state.stored.selfUseWanted_main = folded;
         expect(await selfUseWanted.load()).toEqual([]);
+    });
+});
+
+describe('the sync fold goes per item (#1416)', () => {
+    const v3 = (items, stamps, clearedAt) => ({
+        v: 3,
+        items,
+        ...(stamps ? { stamps } : {}),
+        ...(clearedAt ? { clearedAt } : {}),
+    });
+
+    /** One device's record after it presses through the real writer, from a shared starting record */
+    async function deviceAfter(base, now, press) {
+        state.stored = { selfUseWanted_main: base };
+        selfUseWanted._reset();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+        try {
+            await press();
+        } finally {
+            clock.mockRestore();
+        }
+        return state.stored.selfUseWanted_main;
+    }
+
+    test('two devices that each changed a different item keep both changes, in either order', async () => {
+        const base = rec(['/items/frenzy', '/items/puncture']);
+        const a = await deviceAfter(base, 1000, () => selfUseWanted.setKept('/items/fierce_aura', true));
+        const b = await deviceAfter(base, 2000, () => selfUseWanted.setKept('/items/frenzy', false));
+        for (const folded of [mergeMarkRecords(a, b), mergeMarkRecords(b, a)]) {
+            expect([...folded.items].sort()).toEqual(['/items/fierce_aura', '/items/puncture']);
+        }
+    });
+
+    test('the same item changed on both: the later stamp wins, in either order', () => {
+        const marked = v3(['/items/frenzy'], { '/items/frenzy': 2000 });
+        const unmarked = v3([], { '/items/frenzy': 1000 });
+        expect(mergeMarkRecords(marked, unmarked).items).toEqual(['/items/frenzy']);
+        expect(mergeMarkRecords(unmarked, marked).items).toEqual(['/items/frenzy']);
+        const laterOff = v3([], { '/items/frenzy': 3000 });
+        expect(mergeMarkRecords(marked, laterOff).items).toEqual([]);
+        expect(mergeMarkRecords(laterOff, marked).items).toEqual([]);
+    });
+
+    test('an unmark holds against an older mark from the other device, and is not resurrected', async () => {
+        const base = rec(['/items/frenzy']);
+        const older = await deviceAfter(base, 1000, () => selfUseWanted.setKept('/items/puncture', true));
+        const removed = await deviceAfter(base, 2000, () => selfUseWanted.setKept('/items/frenzy', false));
+        expect(removed.stamps['/items/frenzy']).toBe(2000);
+        for (const folded of [mergeMarkRecords(older, removed), mergeMarkRecords(removed, older)]) {
+            expect(folded.items).toEqual(['/items/puncture']);
+            // The tombstone travels on, so a third copy holding the old mark still loses to it
+            expect(mergeMarkRecords(folded, base).items).toEqual(['/items/puncture']);
+            expect(mergeMarkRecords(base, folded).items).toEqual(['/items/puncture']);
+        }
+    });
+
+    test('a v2 record folds with a v3 one: stamped changes win, unstamped items follow the incoming side', () => {
+        const stamped = v3(['/items/frenzy', '/items/fierce_aura'], {
+            '/items/fierce_aura': 1000,
+            '/items/puncture': 1000,
+        });
+        // An older build's copy: it still has puncture (unmarked here later) and dropped frenzy
+        const old = rec(['/items/puncture']);
+        expect([...mergeMarkRecords(stamped, old).items].sort()).toEqual(['/items/fierce_aura']);
+        expect([...mergeMarkRecords(old, stamped).items].sort()).toEqual(['/items/fierce_aura', '/items/frenzy']);
+    });
+
+    test('a stored record from a newer build is kept; an incoming one is taken whole', () => {
+        const newer = { v: 4, items: ['/items/frenzy'], other: 1 };
+        const mine = v3(['/items/puncture'], { '/items/puncture': 1000 });
+        expect(mergeMarkRecords(newer, mine)).toBe(newer);
+        expect(mergeMarkRecords(mine, newer)).toBe(newer);
+    });
+
+    test('a mark is never written over a record from a newer build', async () => {
+        const newer = { v: 4, items: ['/items/frenzy'], other: 1 };
+        state.stored.selfUseWanted_main = newer;
+        expect(await selfUseWanted.setKept('/items/puncture', true)).toBeNull();
+        expect(state.stored.selfUseWanted_main).toBe(newer);
+        // Its marks still read
+        expect(await selfUseWanted.load()).toEqual(['/items/frenzy']);
+    });
+
+    test('folding a record with itself changes nothing, and a fold is stable', () => {
+        const a = v3(['/items/frenzy'], { '/items/frenzy': 1000, '/items/puncture': 2000 }, 500);
+        expect(mergeMarkRecords(a, a)).toEqual(a);
+        const folded = mergeMarkRecords(a, v3(['/items/fierce_aura'], { '/items/fierce_aura': 3000 }));
+        expect(mergeMarkRecords(folded, folded)).toEqual(folded);
+    });
+
+    test('Unmark all also unmarks what another device marked before it, but not after', async () => {
+        const base = rec(['/items/frenzy']);
+        const cleared = await deviceAfter(base, 2000, () => selfUseWanted.clear());
+        expect(cleared.items).toEqual([]);
+        expect(cleared.clearedAt).toBeGreaterThanOrEqual(2000);
+        const before = v3(['/items/frenzy', '/items/puncture'], { '/items/puncture': 1500 });
+        const after = v3(['/items/fierce_aura'], { '/items/fierce_aura': 9000 });
+        expect(mergeMarkRecords(cleared, before).items).toEqual([]);
+        expect(mergeMarkRecords(before, cleared).items).toEqual([]);
+        expect(mergeMarkRecords(cleared, after).items).toEqual(['/items/fierce_aura']);
+        expect(mergeMarkRecords(after, cleared).items).toEqual(['/items/fierce_aura']);
+    });
+
+    test('a written record keeps the v2 reading: live marks only in items, a tombstone only in stamps', async () => {
+        state.stored.selfUseWanted_main = rec(['/items/frenzy', '/items/puncture']);
+        await selfUseWanted.setKept('/items/frenzy', false);
+        const written = state.stored.selfUseWanted_main;
+        expect(written.v).toBeGreaterThanOrEqual(2);
+        expect(written.items).toEqual(['/items/puncture']);
+        // Only the flipped item is stamped: an untouched mark never overrules another device's later change
+        expect(Object.keys(written.stamps)).toEqual(['/items/frenzy']);
     });
 });

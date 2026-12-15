@@ -18,13 +18,20 @@
  * through {@link isKeptForSelfUse}; the stored marks do not change with the mode.
  *
  * Stored per character in the settings store as `selfUseWanted_<characterId>`, a stamped
- * record `{ v: 2, items: [item hrids] }`, which the gist sync carries
+ * record `{ v: 3, items: [item hrids], stamps?: {hrid: ms}, clearedAt?: ms }`, which the gist sync carries
  * (`features/sync/sync-ownership.js`). The stamp is what makes the default flip to `sell`
  * safe: marks written before it (a bare array, or JSON text of one) were made under the old
  * "keep these" meaning and would invert silently, so an unstamped record reads as no marks,
  * and the sync merge ({@link mergeMarkRecords}) never lets one replace a stamped record. An
  * older build reads the object as no list at all (it accepts only an array), so it neither
- * crashes nor sees the new marks under its old meaning. The settings panel's review list (ui
+ * crashes nor sees the new marks under its old meaning.
+ *
+ * `items` is always the live marks, so a build that knows only `{ v: 2, items }` (it accepts any
+ * `v >= 2`) reads a v3 record's marks unchanged. `stamps` holds when each item's mark last flipped,
+ * for marked items and for unmarked ones (a tombstone, so an older copy cannot bring a removed mark
+ * back), and `clearedAt` is the last Unmark all. The sync fold goes per item by those stamps. An
+ * older build's write keeps `items` and drops the rest, which only makes those items unstamped again.
+ * The settings panel's review list (ui
  * bundle) reaches this same instance through `Toolasha.Market.selfUseWanted`
  * (rollup externals), so its edits land in the cache the tooltip reads.
  */
@@ -107,8 +114,11 @@ function sanitize(value) {
     return [...new Set(value.filter((hrid) => typeof hrid === 'string' && hrid.startsWith('/items/')))];
 }
 
-/** The stamp a record written under the `sell` meaning carries */
+/** The stamp a record written under the `sell` meaning carries (any record at or above it has marks) */
 export const RECORD_VERSION = 2;
+
+/** The version this build writes: v2's `items` plus per-item `stamps` and a `clearedAt` floor */
+export const MARKS_VERSION = 3;
 
 /**
  * A stored value as a JSON-decoded object: JSON text from an older write is parsed.
@@ -136,28 +146,92 @@ export function isStampedRecord(raw) {
 }
 
 /**
- * A list as the record that is stored.
- * @param {Array<string>} list
- * @returns {{v: number, items: Array<string>}}
+ * Whether a stored value is a marks record written by a newer build than this one.
+ * @param {*} raw
+ * @returns {boolean}
  */
-function toRecord(list) {
-    return { v: RECORD_VERSION, items: sanitize(list) };
+export function isNewerMarks(raw) {
+    const value = decode(raw);
+    return isStampedRecord(value) && Number.isFinite(value.v) && value.v > MARKS_VERSION;
 }
 
 /**
- * The sync fold for the marks of one character: a stamped record beats an unstamped one in
- * either order, so a device still on an older build (or a gist it last wrote) cannot bring
- * back marks made under the old meaning, and a new mark is never lost to one. Two stamped
- * records, or two unstamped ones (both read as empty), settle on the incoming one, as a
- * whole-key write did before.
+ * Live marks, per-item stamps and the Unmark all floor as the record that is stored. Stamps are kept
+ * only for item hrids with a positive finite time, in key order, and empty fields are left out, so the
+ * same state always stores as the same record.
+ * @param {Array<string>} list - The live marks, in the order they are shown
+ * @param {Object<string, number>} [stamps]
+ * @param {number} [clearedAt]
+ * @returns {{v: number, items: Array<string>, stamps?: Object<string, number>, clearedAt?: number}}
+ */
+function toRecord(list, stamps = {}, clearedAt = 0) {
+    const record = { v: MARKS_VERSION, items: sanitize(list) };
+    const kept = {};
+    for (const hrid of Object.keys(stamps).sort()) {
+        const at = stamps[hrid];
+        if (hrid.startsWith('/items/') && Number.isFinite(at) && at > 0) kept[hrid] = at;
+    }
+    if (Object.keys(kept).length > 0) record.stamps = kept;
+    if (Number.isFinite(clearedAt) && clearedAt > 0) record.clearedAt = clearedAt;
+    return record;
+}
+
+/**
+ * A stored value's marks with their stamps. An unstamped record (a bare array, JSON text) has none; a v2
+ * record's marks carry no stamps (0), and so does any mark an older build wrote into a v3 record.
+ * @param {*} raw
+ * @returns {{live: Array<string>, stamps: Object<string, number>, clearedAt: number}}
+ */
+function readMarks(raw) {
+    const value = decode(raw);
+    if (!isStampedRecord(value)) return { live: [], stamps: {}, clearedAt: 0 };
+    const stamps = {};
+    if (value.stamps && typeof value.stamps === 'object' && !Array.isArray(value.stamps)) {
+        for (const [hrid, at] of Object.entries(value.stamps)) {
+            if (hrid.startsWith('/items/') && Number.isFinite(at) && at > 0) stamps[hrid] = at;
+        }
+    }
+    const clearedAt = Number.isFinite(value.clearedAt) && value.clearedAt > 0 ? value.clearedAt : 0;
+    return { live: sanitize(value.items), stamps, clearedAt };
+}
+
+/**
+ * The sync fold for the marks of one character, per item: the side whose stamp for the item is later
+ * decides whether it is marked (an unmark is a stamp too, so it holds against an older mark), and a tie
+ * settles on the incoming side. An item a side has no stamp for counts at 0 there, marked or not as that
+ * side's `items` says, so any stamped change beats an unstamped one and two unstamped sides settle on the
+ * incoming one, as the whole-key write did before. The later Unmark all floor unmarks every stamped mark
+ * at or before it; an unstamped mark (from an older build) is left to the per-item stamps.
+ *
+ * An unstamped value (a bare array or its JSON text: marks made under the old "keep these" meaning) never
+ * replaces a stamped record, in either order. A stored record from a newer build is kept, and an incoming
+ * one from a newer build is taken whole, as this build cannot fold what it does not know.
  * @param {*} local - This device's stored value
  * @param {*} incoming - The downloaded (or uploading) value
- * @returns {*} One of the two, as given
+ * @returns {*} The folded record, or one of the two as given
  */
 export function mergeMarkRecords(local, incoming) {
-    if (isStampedRecord(incoming)) return incoming;
-    if (isStampedRecord(local)) return local;
-    return incoming;
+    if (!isStampedRecord(incoming)) return isStampedRecord(local) ? local : incoming;
+    if (!isStampedRecord(local)) return incoming;
+    if (isNewerMarks(local)) return local;
+    if (isNewerMarks(incoming)) return incoming;
+    const mine = readMarks(local);
+    const theirs = readMarks(incoming);
+    const floor = Math.max(mine.clearedAt, theirs.clearedAt);
+    const stamps = {};
+    const live = [];
+    const seen = new Set();
+    for (const hrid of [...mine.live, ...theirs.live, ...Object.keys(mine.stamps), ...Object.keys(theirs.stamps)]) {
+        if (seen.has(hrid)) continue;
+        seen.add(hrid);
+        const localAt = mine.stamps[hrid] ?? 0;
+        const incomingAt = theirs.stamps[hrid] ?? 0;
+        const marked = incomingAt >= localAt ? theirs.live.includes(hrid) : mine.live.includes(hrid);
+        const at = Math.max(localAt, incomingAt);
+        if (at > 0) stamps[hrid] = at;
+        if (marked && !(at > 0 && at <= floor)) live.push(hrid);
+    }
+    return toRecord(live, stamps, floor);
 }
 
 registerSyncMerge({
@@ -556,15 +630,18 @@ async function retireOldMarks(charId) {
  * is never filed under the newcomer.
  * @param {(list: Array<string>) => Array<string>} change
  * @param {string} [owner] - The character the caller meant: a different current character refuses the write
- * @returns {Promise<Array<string>|null>} The saved list, null when the character changed or the write failed
+ * @param {{clearAll?: boolean}} [options] - `clearAll`: an Unmark all, which also moves the record's floor
+ * @returns {Promise<Array<string>|null>} The saved list, null when the character changed, the record is from a
+ *   newer build, or the write failed
  */
-async function update(change, owner) {
+async function update(change, owner, { clearAll = false } = {}) {
     const charId = currentCharId();
     if (owner !== undefined && owner !== null && owner !== charId) return null;
     const key = keyFor(charId);
     const choicesKey = choicesKeyFor(charId);
     watchOtherTabs();
     let switched = false;
+    let newer = false;
     // The mark change and the retirement of the choices it overturns commit in one transaction: another tab's
     // Retransmute / Ignore lands wholly before it (made against the old mark, so retired here) or wholly after it
     // (made against the new mark, and stamped later), never in between
@@ -574,11 +651,31 @@ async function update(change, owner) {
                 switched = true;
                 return undefined;
             }
-            const before = parseStored(values[key]);
-            const record = toRecord(change(before));
-            const next = record.items;
-            const out = { [key]: record };
+            // A record from a newer build is never overwritten (a rolled-back device); its marks still read
+            if (isNewerMarks(values[key])) {
+                newer = true;
+                return undefined;
+            }
+            const stored = readMarks(values[key]);
+            const before = stored.live;
+            const next = sanitize(change(before));
             const flipped = [...next.filter((h) => !before.includes(h)), ...before.filter((h) => !next.includes(h))];
+            // Each flipped item is stamped (an unmark too, as a tombstone), later than anything the record says
+            // about it and past the last Unmark all, whatever the clocks do. Only the flipped items: re-stamping
+            // the rest would let this press overrule another device's later change to them. An Unmark all also
+            // moves the floor past every stamp here, so a mark another device made before it, not synced yet, is
+            // unmarked when it arrives.
+            const now = Date.now();
+            const stamps = { ...stored.stamps };
+            let clearedAt = stored.clearedAt;
+            if (clearAll) {
+                clearedAt = Math.max(clearedAt + 1, now, ...Object.values(stamps).map((at) => at + 1));
+                for (const hrid of flipped) stamps[hrid] = clearedAt;
+            } else {
+                for (const hrid of flipped) stamps[hrid] = Math.max((stamps[hrid] ?? 0) + 1, clearedAt + 1, now);
+            }
+            const record = toRecord(next, stamps, clearedAt);
+            const out = { [key]: record };
             const current = values[choicesKey];
             // A choices record from a newer build is never overwritten; the marks still save
             if (flipped.length === 0 || (current != null && !isReadableChoices(current))) return out;
@@ -586,7 +683,6 @@ async function update(change, owner) {
             // alone would bring an older Retransmute / Ignore back once the mark is flipped back (K twice), and a
             // stamp also beats an older choice another device has not synced here yet
             const items = readChoices(current);
-            const now = Date.now();
             for (const hrid of flipped) {
                 const entry = items[hrid];
                 if (entryApplies(entry, next.includes(hrid))) continue;
@@ -596,6 +692,10 @@ async function update(change, owner) {
             return out;
         })
     );
+    if (newer) {
+        console.warn('[SelfUseWanted] Keep list not saved: the stored record is from a newer version');
+        return null;
+    }
     if (switched || charId !== currentCharId()) {
         console.warn('[SelfUseWanted] Keep list not saved: the character changed while it was written');
         return null;
@@ -780,7 +880,7 @@ const selfUseWanted = {
      * @returns {Promise<boolean>} Whether it was saved
      */
     async clear(owner) {
-        return (await update(() => [], owner)) !== null;
+        return (await update(() => [], owner, { clearAll: true })) !== null;
     },
 
     /**

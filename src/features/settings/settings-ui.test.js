@@ -2546,7 +2546,7 @@ describe('the self-use keep list review', () => {
         document.querySelector('[data-item-hrid="/items/frenzy"] .toolasha-selfuse-keep-remove').click();
         await settle();
         expect(rows()).toEqual(['/items/puncture']);
-        expect(mocks.store.get('selfUseWanted_char-1')).toEqual(rec(['/items/puncture']));
+        expect(mocks.store.get('selfUseWanted_char-1')).toMatchObject({ v: 3, items: ['/items/puncture'] });
         // Another character's list is not this panel's
         expect(mocks.store.get('selfUseWanted_char-2')).toEqual(rec(['/items/fierce_aura']));
     });
@@ -2627,7 +2627,7 @@ describe('the self-use keep list review', () => {
         await settingsUI.openSelfUseKeepList();
         document.querySelector('.toolasha-selfuse-keep-clear').click();
         await settle();
-        expect(mocks.store.get('selfUseWanted_char-1')).toEqual(rec([]));
+        expect(mocks.store.get('selfUseWanted_char-1')).toMatchObject({ v: 3, items: [] });
         expect(document.querySelector('.toolasha-selfuse-keep-empty')).not.toBe(null);
     });
 });
