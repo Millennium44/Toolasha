@@ -636,6 +636,31 @@ describe('leaderboard XP tracker', () => {
         expect(leaderboardXPTracker.getPreviousRank('M', 'total_level')).toBeNull();
     });
 
+    test('a Steam board keeps its value series apart from the global board of the same category', () => {
+        const read = (leaderboardType, xp) =>
+            game.handlers.leaderboard_updated({
+                leaderboardType,
+                leaderboardCategory: 'foraging',
+                guildTypeFilter: 'all',
+                gameModeFilter: 'all',
+                trialFilter: 'all',
+                leaderboard: { columnNames: ['Level', 'XP'], rows: [{ name: 'M', value1: 90, value2: xp, rank: 1 }] },
+            });
+        read('standard', 5000);
+        read('steam_standard', 100);
+        vi.setSystemTime(new Date('2026-01-01T01:00:00Z'));
+        read('standard', 6000);
+
+        // The global board keeps the bare key it always had, with only its own readings
+        expect(leaderboardXPTracker.playerXPHistory['foraging_M'].map((r) => r.xp)).toEqual([5000, 6000]);
+        expect(leaderboardXPTracker.playerXPHistory['foraging|steam_standard_M'].map((r) => r.xp)).toEqual([100]);
+
+        // Readers follow the board the last message showed
+        expect(leaderboardXPTracker.getLatestValue('M', 'foraging')).toBe(6000);
+        read('steam_standard', 100);
+        expect(leaderboardXPTracker.getLatestValue('M', 'foraging')).toBe(100);
+    });
+
     test('getBoardRecordTimes reads the latest rank reading per category for one board type only', () => {
         const steam = (category, rank) =>
             game.handlers.leaderboard_updated({
