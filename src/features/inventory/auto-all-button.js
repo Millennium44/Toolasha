@@ -98,23 +98,31 @@ class AutoAllButton {
             return;
         }
         this.scheduleAttempt(container, step + 1);
-        this.watchContent(container, step + 1);
+        this.watchContent(container);
     }
 
     /**
      * Try again as soon as the menu's content changes, rather than waiting for the next scheduled try
      * @param {Element} container - Container element
-     * @param {number} nextStep - The scheduled try this one stands in for
      */
-    watchContent(container, nextStep) {
+    watchContent(container) {
         if (this.contentObservers.has(container) || typeof MutationObserver !== 'function') return;
         const observer = new MutationObserver(() => {
             const pending = this.pendingTimers.get(container);
             if (pending === undefined) return;
+            // An early look at the changed menu, not one of the scheduled tries: a menu drawn in several
+            // commits would otherwise use up all the tries in the first few milliseconds and give up before
+            // the late All button is there. Only a finished menu ends the wait.
+            let result = DONE;
+            try {
+                result = container.isConnected ? this.processContainer(container) : DONE;
+            } catch (error) {
+                console.error('[AutoAllButton] Error processing container:', error);
+            }
+            if (result === RETRY) return;
             clearTimeout(pending);
             this.pendingTimers.delete(container);
             this.stopWatching(container);
-            this.attempt(container, nextStep);
         });
         observer.observe(container, { childList: true, subtree: true, characterData: true });
         this.contentObservers.set(container, observer);

@@ -238,6 +238,21 @@ describe('a menu drawn late (a busy tab)', () => {
         expect(click).toHaveBeenCalledOnce();
     });
 
+    test('several early redraws do not use up the tries before the button arrives', async () => {
+        const { container, all, click } = lateContainer();
+        state.callback(container, 'opened');
+        vi.advanceTimersByTime(50);
+        for (let i = 0; i < 5; i += 1) {
+            container.append(document.createElement('i'));
+            await Promise.resolve();
+        }
+        vi.advanceTimersByTime(300);
+        container.append(all);
+        vi.advanceTimersByTime(80);
+        await Promise.resolve();
+        expect(click).toHaveBeenCalledOnce();
+    });
+
     test('gives up after the 400 ms try and does not fill later', () => {
         const { container, all, click } = lateContainer();
         vi.stubGlobal('MutationObserver', undefined);
