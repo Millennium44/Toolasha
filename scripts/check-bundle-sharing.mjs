@@ -256,6 +256,13 @@ const ALLOWLIST = new Map([
         'stateless alchemy item-level lookup; no module state to share',
     ],
     [
+        'src/utils/market-modal.js',
+        // Pure DOM readers of the game's marketplace order modal and one selector constant, no imports and no
+        // module state. The Consumables panel's Buy walk (ui bundle) and the shrine walk's buy press (guild
+        // bundle) both check a buy form before pressing its confirm.
+        'stateless buy-form DOM readers; no module state to share',
+    ],
+    [
         'src/utils/server-notices.js',
         // Frozen key lists and a subscribe helper; each subscription keeps its listener in its own closure
         // and registers on the shared core websocket hook, so a second copy has no state of its own. Bulk

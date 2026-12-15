@@ -270,7 +270,14 @@ function watchForTabBar(items) {
         // is what a failed build leaves behind, and counting that as success is
         // what let one bad attempt stand until something else rebuilt the bar
         const built = tabs.filter((tab) => tab.hasAttribute('data-item-hrid'));
-        const present = built.length === items.length && built.every((tab) => document.body.contains(tab));
+        // Judged on which items the tabs are for, not how many there are: a list opened while the previous one's
+        // tabs are still up would otherwise keep a same-sized old list's tabs (a one-item list kept the last
+        // step's "Master Attack Charm" tab for "Advanced Melee Charm")
+        const builtHrids = built.map((tab) => tab.getAttribute('data-item-hrid'));
+        const present =
+            built.length === items.length &&
+            items.every((item, i) => builtHrids[i] === item.itemHrid) &&
+            built.every((tab) => document.body.contains(tab));
         if (reference && !present) addTabs(container, reference, items);
 
         if (Date.now() > until) {

@@ -65,6 +65,7 @@ const COMMAND_ELSEWHERE = {
     'combat/dungeon-tracker-ui-interactions.js': 'combat/dungeon-tracker-ui.js',
     'combat/party-luck-panel.js': 'combat/combat-drop-luck.js',
     'dev/health-status.js': 'ui/command-palette.js',
+    'guild/guild-shrine-popout.js': 'guild/guild-credit-value.js',
     'guild/guild-trial-scoreboard.js': 'guild/guild-trials.js',
     'profile/build-score-panel.js': 'profile/build-score-row.js',
     'queue-monitor/queue-monitor-ui.js': 'queue-monitor/queue-monitor.js',

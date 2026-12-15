@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Shrine planner walks you through buying and converting
+
+A Next step button walks the shrine plan one game action per press: it buys missing materials on the market, opens the right guild credit exchange and exchanges (using what you hold first), then buys the planned shrine levels. A "⧉ Shrine planner" button on Guild → Shop opens the planner in its own movable, resizable panel.
+
 ### Test-patch features switch on with the game data
 
 When the test-server patch reaches live, the sims' new combat rules, tier drops, skilling XP and success, talismans and belts turn on as soon as the game sends the new data, instead of only on the test server. Sim results saved under the old rules are recomputed once.

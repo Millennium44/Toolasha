@@ -10,7 +10,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
-import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
+import { getItemPrice, getItemPriceInfo, getItemPrices } from '../../utils/market-data.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
@@ -44,8 +44,9 @@ import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js'
 import { heldInInventory } from '../../utils/dungeon-key-forecast.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { parseItemCount } from '../../utils/number-parser.js';
-import { walkForQuantity, walkForBudget } from '../../utils/order-book.js';
-import { estimatedListingAge } from '../../utils/bundle-bridge.js';
+import { walkForQuantity, walkForBudget, estimateFillSeconds } from '../../utils/order-book.js';
+import { estimatedListingAge, queueLengthEstimator } from '../../utils/bundle-bridge.js';
+import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 import { renderTierBadge, TIER_BADGE_CLASS } from './guild-trial-tier-badge.js';
 import { maxGuildShrineLevel } from '../../utils/game-maximums.js';
 import {
@@ -56,6 +57,12 @@ import {
     explainGuildTokenValue,
 } from './guild-token-value.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
+import { ShrineWalker, findCreditTiles, SHOP_TAB_SELECTOR } from './guild-shrine-walk.js';
+import { openShrinePlannerPopout } from './guild-shrine-popout.js';
+import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+
+/** The Ctrl+K entry that opens the planner's pop-out */
+const PLANNER_COMMAND = 'Shrine Upgrade Planner';
 
 const CSS_CLASS = 'mwi-guild-credit-value';
 
@@ -238,6 +245,8 @@ const shrinePlanRecord = createCuratedRecord({
 // fires before `currentCharacterId` moves, so the write lands under the
 // departing character's key.
 dataManager.on('character_switching', async () => {
+    // A walk is one character's: a press in flight stands down and its done lines go
+    guildCreditValue._walker?.reset();
     await guildCreditValue.flushPendingPlanSave();
     shrinePlanRecord.reset();
 });
@@ -1460,8 +1469,33 @@ class GuildCreditValue {
         this._shrineItemsHandler = null;
         // Keeps the shrine planner's owed rows, shopping list and conversion
         // steps current while purchases land — see `_armPlannerObservers`.
-        this._plannerItemsHandler = null;
-        this._plannerTimer = null;
+        // One set of hooks per copy of the planner: 'modal' (inside the
+        // exchange window) and 'popout' (its own panel).
+        this._plannerHooks = {};
+        /** The planner's "Next step" walker, shared by both copies so a press outlives the window closing */
+        // Asked at every press and after every await of one: the module keeps running with its setting off (the
+        // registry's customCheck), so the walker has to check both switches itself
+        this._walker = new ShrineWalker({
+            isAllowed: () =>
+                Boolean(config.getSetting('guildCreditValue', true)) &&
+                Boolean(config.getSetting('guildShrineUpgradePlanner', true)),
+            market: this._walkerMarket(),
+            // Opening the marketplace closes the exchange window and its copy of the walker; the pop-out stays up
+            // for the confirm press
+            onBuyOpen: (slot) => {
+                if (slot !== 'popout') this.openPlannerPopout();
+            },
+        });
+        // A level the walker saw confirmed moves the targets' starting levels: both copies redraw from it
+        this._walker.onLevelConfirmed = () => {
+            for (const hook of Object.values(this._plannerHooks)) {
+                if (hook?.rebuild && hook.wrapper?.isConnected) hook.rebuild();
+            }
+        };
+        /** The pop-out panel's handle, while it is open */
+        this._popout = null;
+        /** Debounces the redraw of the other planner copy after an edit in one */
+        this._planSyncTimer = null;
         /** Item hrids whose holdings the last shrine render depended on */
         this._shrineWatchedHrids = null;
         /** Signature of the costs+holdings the last shrine render was built from */
@@ -1516,6 +1550,30 @@ class GuildCreditValue {
         );
         this.unregisterObservers.push(unregisterTrial);
 
+        // Guild > Shop: a "⧉ Shrine planner" button beside the Guild Credits heading, opening the pop-out
+        // Coming back to the shop also makes its tiles reachable: every open copy of the walker redraws, or a step
+        // blocked on "open Guild → Shop" (drawn while the marketplace was up) stays disabled
+        const unregisterShop = domObserver.onClass('GuildCreditValue-ShopPlanner', 'GuildPanel_shopTab', (el) => {
+            this._mountShopPlannerButton(el);
+            this._walker.rerender();
+        });
+        this.unregisterObservers.push(unregisterShop);
+        // The credits grid can render after the tab itself (live: the tab's first sighting found no heading row), so
+        // the heading row is watched too, and the shop already on screen is caught up now
+        const unregisterShopRow = domObserver.onClass(
+            'GuildCreditValue-ShopPlannerRow',
+            'GuildPanel_sectionLabelRow',
+            (row) => {
+                const shop = row.closest?.(SHOP_TAB_SELECTOR);
+                if (!shop) return;
+                this._mountShopPlannerButton(shop);
+                this._walker.rerender();
+            }
+        );
+        this.unregisterObservers.push(unregisterShopRow);
+        for (const shop of document.querySelectorAll(SHOP_TAB_SELECTOR)) this._mountShopPlannerButton(shop);
+        this.unregisterObservers.push(() => this._removeShopPlannerButtons());
+
         const unregisterTileSummary = domObserver.onClass(
             'GuildCreditValue-TileSummary',
             'GuildPanel_tileSummary',
@@ -1532,6 +1590,31 @@ class GuildCreditValue {
             this._pickerApply?.();
         });
         this.unregisterObservers.push(unregisterPicker);
+
+        // The pop-out outlives the exchange window, and the module keeps running with either switch off (its
+        // registry entry's customCheck), so turning either off closes the pop-out and stops a walk mid-press here
+        for (const key of ['guildCreditValue', 'guildShrineUpgradePlanner']) {
+            const unregister = config.onSettingChange?.(key, (enabled) => {
+                if (enabled) {
+                    for (const shop of document.querySelectorAll(SHOP_TAB_SELECTOR)) this._mountShopPlannerButton(shop);
+                    return;
+                }
+                this.closePlannerPopout();
+                this._walker.reset();
+                this._removeShopPlannerButtons();
+            });
+            if (unregister) this.unregisterObservers.push(unregister);
+        }
+
+        // The pop-out does not need the exchange window to show the plan or open the marketplace, only to exchange
+        registerCommand({
+            name: PLANNER_COMMAND,
+            hint: 'Shrine targets, what they still cost, and a step-by-step walk',
+            run: () => this.openPlannerPopout(),
+            when: () =>
+                config.getSetting('guildCreditValue', true) && config.getSetting('guildShrineUpgradePlanner', true),
+        });
+        this.unregisterObservers.push(() => unregisterCommand(PLANNER_COMMAND));
 
         this.initialized = true;
     }
@@ -1719,6 +1802,8 @@ class GuildCreditValue {
         if (config.getSetting('guildShrineUpgradePlanner', true)) {
             this._renderShrinePlanner(modalEl);
         }
+        // An exchange window opening is what unblocks the pop-out's exchange steps
+        this._walker.rerender();
     }
 
     /**
@@ -1781,46 +1866,177 @@ class GuildCreditValue {
      *   planner opened change its rows, caps and "not built" notes, which `refresh` does not redraw
      * @private
      */
-    _armPlannerObservers(wrapper, refresh, rebuild) {
-        this._disconnectPlannerObservers();
-        this._plannerItemsHandler = () => {
-            if (this._plannerTimer) clearTimeout(this._plannerTimer);
-            this._plannerTimer = setTimeout(() => {
-                this._plannerTimer = null;
+    _armPlannerObservers(wrapper, refresh, rebuild, slot = 'modal') {
+        this._disconnectPlannerObservers(slot);
+        const hook = { wrapper, rebuild, timer: null, itemsHandler: null, levelsHandler: null };
+        hook.itemsHandler = () => {
+            if (hook.timer) clearTimeout(hook.timer);
+            hook.timer = setTimeout(() => {
+                hook.timer = null;
                 if (!wrapper.isConnected) {
-                    this._disconnectPlannerObservers();
+                    this._disconnectPlannerObservers(slot, hook);
                     return;
                 }
                 refresh();
             }, SHRINE_RERENDER_DEBOUNCE_MS);
         };
-        dataManager.on('items_updated', this._plannerItemsHandler);
+        dataManager.on('items_updated', hook.itemsHandler);
         if (rebuild) {
-            this._plannerLevelsHandler = () => {
+            hook.levelsHandler = () => {
                 if (!wrapper.isConnected) {
-                    this._disconnectPlannerObservers();
+                    this._disconnectPlannerObservers(slot, hook);
                     return;
                 }
+                // A level the stored map has caught up with is the map's again; the redraw reads the trimmed set
+                this._walker.forgetConfirmedLevels((buffHrid) => dataManager.getCharacterGuildBuffLevel(buffHrid));
                 rebuild();
             };
-            dataManager.on('guild_shrine_levels_updated', this._plannerLevelsHandler);
+            dataManager.on('guild_shrine_levels_updated', hook.levelsHandler);
+        }
+        this._plannerHooks[slot] = hook;
+    }
+
+    /**
+     * Release a planner copy's inventory hook and any pending refresh.
+     * @param {string} [slot] - 'modal' or 'popout'; every copy when left out
+     * @param {Object} [only] - Release only if this is still the slot's hook (a stale copy must not drop a newer one)
+     */
+    _disconnectPlannerObservers(slot, only) {
+        const slots = slot ? [slot] : Object.keys(this._plannerHooks);
+        for (const key of slots) {
+            const hook = this._plannerHooks[key];
+            if (!hook || (only && hook !== only)) continue;
+            if (hook.timer) clearTimeout(hook.timer);
+            hook.timer = null;
+            if (hook.itemsHandler) dataManager.off('items_updated', hook.itemsHandler);
+            if (hook.levelsHandler) dataManager.off('guild_shrine_levels_updated', hook.levelsHandler);
+            delete this._plannerHooks[key];
+        }
+        if (!slot && this._planSyncTimer) {
+            clearTimeout(this._planSyncTimer);
+            this._planSyncTimer = null;
         }
     }
 
-    /** Release the planner's inventory hook and any pending refresh */
-    _disconnectPlannerObservers() {
-        if (this._plannerTimer) {
-            clearTimeout(this._plannerTimer);
-            this._plannerTimer = null;
+    /**
+     * A plan edit in one copy of the planner (a target, a token cover, the spend mode) redraws the other copy, so
+     * the window and the pop-out never show two different plans.
+     * @param {string} slot - The copy that was edited
+     */
+    _planEdited(slot) {
+        const other = slot === 'popout' ? 'modal' : 'popout';
+        if (!this._plannerHooks[other]) return;
+        if (this._planSyncTimer) clearTimeout(this._planSyncTimer);
+        this._planSyncTimer = setTimeout(() => {
+            this._planSyncTimer = null;
+            const hook = this._plannerHooks[other];
+            if (!hook?.rebuild) return;
+            if (!hook.wrapper.isConnected) {
+                this._disconnectPlannerObservers(other, hook);
+                return;
+            }
+            hook.rebuild();
+        }, SHRINE_RERENDER_DEBOUNCE_MS);
+    }
+
+    /**
+     * Open the planner in its own panel (or raise it). The copy in the exchange window stays.
+     * @returns {void}
+     */
+    /**
+     * The marketplace side of the walker's buy press, with the Consumables panel's Buy all rules: offered when the
+     * "open the recommended buy form" setting is on, the market bundle's shortcuts are loaded and the character is
+     * not an Iron Cow; the same market_consumableBuy* settings decide Buy Now or a buy order.
+     * @returns {Object}
+     */
+    _walkerMarket() {
+        const pressAllowed = () =>
+            Boolean(config.getSetting('market_consumableBuyOpenRecommended')) && !isIronCowCharacter();
+        return {
+            pressAllowed,
+            available: () => pressAllowed() && Boolean(window.Toolasha?.Market?.marketplaceShortcuts),
+            shortcuts: () => window.Toolasha?.Market?.marketplaceShortcuts || null,
+            navigate: (itemHrid) => navigateToMarketplace(itemHrid, 0),
+            autofill: this.autofillManager,
+            prices: (itemHrid) => getItemPrices(itemHrid),
+            settingValue: (key, fallback) => config.getSettingValue(key, fallback),
+            fillSeconds: (itemHrid, count) => {
+                try {
+                    const cached = queueLengthEstimator()?.orderBooksCache?.[itemHrid];
+                    // A buy order joins the bid side, so that is the queue it waits in
+                    return estimateFillSeconds((cached?.data || cached)?.orderBooks?.[0]?.bids, count);
+                } catch (error) {
+                    console.error('[Guild Credit Value] Reading the order book failed:', error);
+                    return null;
+                }
+            },
+            listings: () => dataManager.getMarketListings?.() || null,
+            onNotice: (handler) => onServerNotice(handler),
+            refusalKeys: SALE_REFUSAL_KEYS,
+        };
+    }
+
+    /**
+     * Put the "⧉ Shrine planner" button right of the Guild Shop's Guild Credits heading. The heading is the section
+     * header of the tile grid holding the credit tiles (found by their React keys, the credit hrids), or of the
+     * shop tab's first grid (where the game renders the credits) when the tree cannot be read; never by its text.
+     * One button per heading.
+     * @param {Element} shopEl - The `GuildPanel_shopTab` element
+     */
+    _mountShopPlannerButton(shopEl) {
+        if (!config.getSetting('guildCreditValue', true) || !config.getSetting('guildShrineUpgradePlanner', true)) {
+            return;
         }
-        if (this._plannerItemsHandler) {
-            dataManager.off('items_updated', this._plannerItemsHandler);
-            this._plannerItemsHandler = null;
+        if (!shopEl?.isConnected) return;
+        const tile = [...findCreditTiles().values()].find((el) => shopEl.contains(el));
+        const grid =
+            tile?.closest('[class*="GuildPanel_tileGrid"]') || shopEl.querySelector('[class*="GuildPanel_tileGrid"]');
+        const row = grid?.querySelector('[class*="GuildPanel_sectionLabelRow"]');
+        if (!row || row.querySelector('.mwi-shrine-shop-btn')) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mwi-shrine-shop-btn';
+        button.textContent = '⧉ Shrine planner';
+        button.title = 'Open the shrine upgrade planner in its own panel';
+        button.style.cssText =
+            'margin-left:8px; padding:1px 8px; background:rgba(196,181,253,0.12); ' +
+            'border:1px solid rgba(196,181,253,0.4); border-radius:4px; color:#c4b5fd; cursor:pointer; ' +
+            'font-size:12px; line-height:18px; vertical-align:middle;';
+        button.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.openPlannerPopout();
+        });
+        row.appendChild(button);
+    }
+
+    _removeShopPlannerButtons() {
+        if (typeof document === 'undefined') return;
+        for (const button of document.querySelectorAll('.mwi-shrine-shop-btn')) button.remove();
+    }
+
+    openPlannerPopout() {
+        if (!config.getSetting('guildCreditValue', true) || !config.getSetting('guildShrineUpgradePlanner', true)) {
+            return;
         }
-        if (this._plannerLevelsHandler) {
-            dataManager.off('guild_shrine_levels_updated', this._plannerLevelsHandler);
-            this._plannerLevelsHandler = null;
-        }
+        const wasOpen = this._popout?.isOpen();
+        this._popout = openShrinePlannerPopout(
+            {
+                onClose: () => {
+                    this._disconnectPlannerObservers('popout');
+                    this._walker.unmount('popout');
+                    this._popout = null;
+                },
+            },
+            this._popout
+        );
+        if (!wasOpen) this._renderShrinePlanner(null, { host: this._popout.body });
+    }
+
+    /** Close the pop-out, if open */
+    closePlannerPopout() {
+        this._popout?.close();
+        this._popout = null;
     }
 
     /**
@@ -1897,18 +2113,29 @@ class GuildCreditValue {
         }
     }
 
-    _renderShrinePlanner(modalEl) {
+    /**
+     * Build the shrine upgrade planner.
+     * @param {Element|null} modalEl - The exchange window, for the copy inside it
+     * @param {Object} [options]
+     * @param {Element} [options.host] - Build into this element instead (the pop-out's body)
+     */
+    _renderShrinePlanner(modalEl, { host = null } = {}) {
+        const slot = host ? 'popout' : 'modal';
+        const scope = host || modalEl;
+        if (!scope) return;
         // A rebuild (shrine levels arriving, the modal redrawing) replaces every input; one the player is typing
         // in is found again afterward, so its focus, the text typed so far and the caret survive
         const active = document.activeElement;
         const typing =
-            active?.dataset?.buffHrid && modalEl.querySelector('.mwi-shrine-planner')?.contains(active)
+            active?.dataset?.buffHrid && scope.querySelector('.mwi-shrine-planner')?.contains(active)
                 ? { buffHrid: active.dataset.buffHrid, value: active.value, ...caretOf(active) }
                 : null;
-        modalEl.querySelectorAll('.mwi-shrine-planner').forEach((el) => el.remove());
+        scope.querySelectorAll('.mwi-shrine-planner').forEach((el) => el.remove());
 
         const gameData = dataManager.getInitClientData();
         if (!gameData?.guildBuffDetailMap) return;
+        // Told to the other copy, which redraws from the saved plan
+        const planEdited = () => this._planEdited(slot);
 
         // Group buffs by shrine
         const byShrine = {};
@@ -1963,11 +2190,29 @@ class GuildCreditValue {
         `;
         const headerTitle = document.createElement('span');
         headerTitle.textContent = 'Shrine Upgrade Planner';
+        headerTitle.style.flex = '1';
         const headerArrow = document.createElement('span');
         headerArrow.textContent = '▶';
+        // The pop-out: the same planner in a movable, resizable panel that stays open when this window closes
+        const popoutBtn = document.createElement('button');
+        popoutBtn.type = 'button';
+        popoutBtn.className = 'mwi-shrine-popout-btn';
+        popoutBtn.textContent = '⧉';
+        popoutBtn.title = 'Open the planner in its own panel (it stays open when this window closes)';
+        popoutBtn.style.cssText =
+            'margin-right:6px; padding:0 5px; background:none; border:1px solid rgba(255,255,255,0.15); ' +
+            'border-radius:3px; color:#c4b5fd; cursor:pointer; font-size:11px; line-height:16px;';
+        popoutBtn.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.openPlannerPopout();
+        });
         header.appendChild(headerTitle);
+        header.appendChild(popoutBtn);
         header.appendChild(headerArrow);
         wrapper.appendChild(header);
+        // The pop-out has its own title bar and room to show everything: no fold, no 260px box
+        if (host) header.style.display = 'none';
 
         const body = document.createElement('div');
         // Bounded like the ranking table above: the game's exchange modal does not grow
@@ -1976,11 +2221,16 @@ class GuildCreditValue {
         // `overflow-x:hidden` is the backstop, not the mechanism: every row inside
         // wraps rather than extends, and this is here so a row that one day forgets
         // to still cannot put a horizontal scrollbar on the modal.
-        body.style.cssText =
-            'display:none; max-height:260px; overflow-y:auto; overflow-x:hidden; width:100%; box-sizing:border-box;';
+        // In the pop-out the panel body is the scroller: this one stays overflow:visible, since any other overflow
+        // (overflow-x:hidden included) would make it the sticky walker bar's scroll container and the bar would
+        // scroll away with it
+        body.style.cssText = host
+            ? 'display:block; overflow:visible; width:100%; box-sizing:border-box;'
+            : 'display:none; max-height:260px; overflow-y:auto; overflow-x:hidden; width:100%; box-sizing:border-box;';
         wrapper.appendChild(body);
 
         const applyCollapsed = (collapsed) => {
+            if (host) return;
             body.style.display = collapsed ? 'none' : 'block';
             headerArrow.textContent = collapsed ? '▶' : '▼';
         };
@@ -1997,6 +2247,12 @@ class GuildCreditValue {
         // below — so it is filled in afterwards.
         const suggestEl = document.createElement('div');
         suggestEl.className = 'mwi-shrine-next-buys';
+        // The walker's Next step button and status line go first, kept in view while the planner scrolls;
+        // filled in by recalculate(), below
+        const walkBarEl = document.createElement('div');
+        walkBarEl.className = 'mwi-shrine-walk-bar';
+        walkBarEl.style.display = 'none';
+        body.appendChild(walkBarEl);
         suggestEl.style.cssText =
             'margin-bottom:8px; padding:6px; border-radius:4px; border:1px solid rgba(255,255,255,0.1); background:rgba(0,0,0,0.2);';
         body.appendChild(suggestEl);
@@ -2018,6 +2274,10 @@ class GuildCreditValue {
         const matsEl = document.createElement('div');
         matsEl.className = 'mwi-shrine-plan-mats';
 
+        // The "Next step" walker over the plan below the totals: its own element, drawn by the shared walker
+        const walkEl = document.createElement('div');
+        walkEl.className = 'mwi-shrine-walk';
+
         const recalculate = () => {
             const plans = planInputs
                 .map(({ buffHrid, currentLevel, builtLevel, label, inputEl }) => ({
@@ -2037,6 +2297,7 @@ class GuildCreditValue {
             if (plans.length === 0) {
                 totalsEl.innerHTML =
                     '<div style="color:#6b7280; text-align:center; font-size:11px;">Set target levels above current to see costs</div>';
+                this._walker.mount(slot, walkEl, null, walkBarEl);
                 return;
             }
 
@@ -2186,6 +2447,7 @@ class GuildCreditValue {
                     if (coverBox.checked) plan.tokenCredits[itemHrid] = true;
                     else delete plan.tokenCredits[itemHrid];
                     savePlanSoon();
+                    planEdited();
                     // Both halves, like the spend-mode buttons: the still-needed
                     // box and the suggestions settle the same shortfall
                     recalculate();
@@ -2290,7 +2552,27 @@ class GuildCreditValue {
             const shoppingOwed = { ...marketOwed };
             for (const [itemHrid, owed] of Object.entries(budgeted.marketOwed))
                 shoppingOwed[itemHrid] = (shoppingOwed[itemHrid] || 0) + owed;
-            renderPlanFlow(shoppingOwed, budgeted.tokenOwed, itemDetailMap, inventory, budgeted.capped);
+            const flow = renderPlanFlow(shoppingOwed, budgeted.tokenOwed, itemDetailMap, inventory, budgeted.capped);
+            // The walker walks exactly what was just drawn: the shopping list, then the conversions
+            this._walker.mount(
+                slot,
+                walkEl,
+                {
+                    ...flow,
+                    // Every priced route into each credit, so the walk can spend held stock of any of them first
+                    conversions: buildTopConversions(itemDetailMap, Infinity),
+                    shoppingOwed,
+                    tokenOwed: budgeted.tokenOwed,
+                    levelTokens: tokens.total,
+                    levelTokensShort: tokenRow.owed,
+                    tokenHrid: tokenHrid || null,
+                    itemDetailMap,
+                    // The levels themselves, bought one a press once their costs are held
+                    levels: plans,
+                    guildBuffDetailMap: gameData.guildBuffDetailMap,
+                },
+                walkBarEl
+            );
         };
 
         /**
@@ -2325,10 +2607,11 @@ class GuildCreditValue {
             const missingMats = creditShortfallMaterials(marketOwed, topConversions, inventory);
             const steps = creditConversionPlan(marketOwed, topConversions, itemDetailMap);
             const tokenSteps = tokenConversionPlan(tokenOwed, itemDetailMap);
+            const flow = { missingMats, steps, tokenSteps, topConversions };
 
             if (missingMats.length > 0) renderMissingMatsButton(missingMats);
 
-            if (steps.length === 0 && tokenSteps.length === 0) return;
+            if (steps.length === 0 && tokenSteps.length === 0) return flow;
 
             const title = document.createElement('div');
             title.style.cssText = 'margin-top:5px; font-size:10px; color:#9ca3af;';
@@ -2373,6 +2656,7 @@ class GuildCreditValue {
                 line.title = `${step.itemCount.toLocaleString()} ${step.itemName} exchanges here for ${step.creditCount.toLocaleString()} ${step.creditName} — the ${step.owed.toLocaleString()} still owed, rounded up to whole exchanges`;
                 matsEl.appendChild(line);
             }
+            return flow;
         }
 
         /**
@@ -2486,7 +2770,8 @@ class GuildCreditValue {
             for (const { buffHrid, buff } of buffs.sort((a, b) => a.buffHrid.localeCompare(b.buffHrid))) {
                 const isCombat = buff.isCombat;
                 const buffLabel = isCombat ? 'Combat' : 'Skilling';
-                const currentLevel = dataManager.getCharacterGuildBuffLevel(buffHrid);
+                // The stored map can lag a level the walker saw the game confirm this session
+                const currentLevel = this._walker.levelOf(buffHrid, dataManager.getCharacterGuildBuffLevel(buffHrid));
                 const maxLevel = Math.max(...Object.keys(buff.levelCosts).map(Number));
                 // Buildings and shrines cap at level 20 in-game (Buildings tab:
                 // "Lv. x / 20") — a different ladder from the 21 trial tiers, and a
@@ -2523,6 +2808,7 @@ class GuildCreditValue {
                     if (Number.isFinite(value) && value > currentLevel) targets[buffHrid] = Math.min(value, capLevel);
                     else delete targets[buffHrid];
                     this._savePlanSoon();
+                    planEdited();
                 });
 
                 // The cost of this buff's next level only, for the suggestions
@@ -2567,6 +2853,7 @@ class GuildCreditValue {
         body.appendChild(grossEl);
         body.appendChild(totalsEl);
         body.appendChild(matsEl);
+        body.appendChild(walkEl);
 
         /**
          * "What should I buy next" — every buff's single next level, cheapest
@@ -2704,6 +2991,7 @@ class GuildCreditValue {
                     if (spendMode() === option) return;
                     planState().spendMode = option;
                     savePlanSoon();
+                    planEdited();
                     // Both halves, because both are drawn from the mode: the
                     // suggestions below and the still-needed box above
                     renderSuggestions();
@@ -3036,11 +3324,17 @@ class GuildCreditValue {
             })();
         }
 
-        // Insert after the advisor (or after the ranking table if no advisor)
-        const advisorEl = modalEl.querySelector('.mwi-exchange-advisor');
-        const rankingEl = modalEl.querySelector(`.${CSS_CLASS}`);
-        const insertAfter = advisorEl || rankingEl;
-        insertAfter?.insertAdjacentElement('afterend', wrapper);
+        if (host) {
+            host.appendChild(wrapper);
+        } else {
+            // Insert after the advisor (or after the ranking table if no advisor)
+            const advisorEl = modalEl.querySelector('.mwi-exchange-advisor');
+            const rankingEl = modalEl.querySelector(`.${CSS_CLASS}`);
+            const insertAfter = advisorEl || rankingEl;
+            insertAfter?.insertAdjacentElement('afterend', wrapper);
+        }
+        // Drawn before the wrapper was in the document; now it is, the walker can keep it
+        this._walker.rerender();
 
         if (typing) {
             const again = planInputs.find((p) => p.buffHrid === typing.buffHrid)?.inputEl;
@@ -3064,7 +3358,8 @@ class GuildCreditValue {
                 recalculate();
                 renderSuggestions();
             },
-            () => this._renderShrinePlanner(modalEl)
+            () => this._renderShrinePlanner(modalEl, { host }),
+            slot
         );
     }
 
@@ -3927,6 +4222,8 @@ class GuildCreditValue {
         this._disconnectShrineObservers();
         this._disconnectPlannerObservers();
         this._disconnectPickerObserver();
+        this.closePlannerPopout();
+        this._walker.reset();
         this._shrineWatchedHrids = null;
         this._shrineSignature = null;
         // A plan edited in the last few hundred milliseconds is written now
@@ -3958,6 +4255,12 @@ const guildCreditValue = new GuildCreditValue();
  * drive. Everything else goes through the planner.
  */
 export { shrinePlanRecord };
+
+/**
+ * The planner's shared walker, for tests that drive a confirmed shrine level through it.
+ * @returns {import('./guild-shrine-walk.js').ShrineWalker}
+ */
+export const shrineWalkerForTests = () => guildCreditValue._walker;
 
 export default {
     name: 'Guild Credit Value',

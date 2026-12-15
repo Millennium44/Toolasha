@@ -205,6 +205,20 @@ describe('opening a shopping list', () => {
     });
 });
 
+describe('a list opened while the last one is still up', () => {
+    test('a same-sized list for another item replaces the old tab', () => {
+        tabBar();
+        openShoppingList([{ itemHrid: '/items/master_attack_charm', name: 'Master Attack Charm', count: 1 }]);
+        vi.advanceTimersByTime(300);
+        expect(tabText()).toContain('Master Attack Charm');
+
+        openShoppingList([{ itemHrid: '/items/advanced_melee_charm', name: 'Advanced Melee Charm', count: 1 }]);
+        vi.advanceTimersByTime(300);
+        expect(tabText()).toContain('Advanced Melee Charm: 1');
+        expect(tabText()).not.toContain('Master Attack Charm');
+    });
+});
+
 describe('purchases move the badges', () => {
     const fireWs = (data) => {
         for (const fn of game.wsHandlers) fn(data);
