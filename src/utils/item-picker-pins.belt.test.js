@@ -26,3 +26,10 @@ describe('item picker pins across the 2026-12-13 belt rename', () => {
         expect(pinRanks([OLD]).get(NEW)).toBe(0);
     });
 });
+
+describe('mergePins across the belt rename', () => {
+    test('a pin held in memory under the other belt name is not added beside the stored one', async () => {
+        const { mergePins } = await import('./item-picker-pins.js');
+        expect(mergePins({ enhance: [OLD] }, { enhance: [NEW, '/items/x'] })).toEqual({ enhance: [OLD, '/items/x'] });
+    });
+});

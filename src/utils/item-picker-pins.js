@@ -128,7 +128,7 @@ export function mergePins(stored, memory) {
     const out = {};
     for (const bucket of new Set([...Object.keys(theirs), ...Object.keys(ours)])) {
         const base = Array.isArray(theirs[bucket]) ? theirs[bucket] : [];
-        const extra = (Array.isArray(ours[bucket]) ? ours[bucket] : []).filter((hrid) => !base.includes(hrid));
+        const extra = (Array.isArray(ours[bucket]) ? ours[bucket] : []).filter((hrid) => !isPinned(base, hrid));
         out[bucket] = [...base, ...extra];
     }
     return out;

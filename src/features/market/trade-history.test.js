@@ -317,6 +317,23 @@ describe('saves are gathered rather than made per fill', () => {
     });
 });
 
+describe('belt rename', () => {
+    test('a last price recorded under a belt old hrid is found under the new one, the newer side winning', () => {
+        tradeHistory.history = {
+            '/items/large_talisman_belt:0': { buy: 100, buyAt: 5, sell: 900, sellAt: 50 },
+            '/items/orions_belt:0': { buy: 120, buyAt: 20 },
+        };
+        expect(tradeHistory.getHistory('/items/orions_belt')).toEqual({ buy: 120, buyAt: 20, sell: 900, sellAt: 50 });
+        expect(tradeHistory.getHistory('/items/large_talisman_belt')).toEqual({
+            buy: 120,
+            buyAt: 20,
+            sell: 900,
+            sellAt: 50,
+        });
+        expect(tradeHistory.getHistory('/items/dragon_belt')).toBeNull();
+    });
+});
+
 describe('a write queued before a sync pull lands keeps both', () => {
     test('a price a pull stores between the probe and the write is folded in, not written over', async () => {
         tradeHistory.history = { '/items/mine:0': { sell: 1, sellAt: NOW } };

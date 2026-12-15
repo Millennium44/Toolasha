@@ -8,6 +8,7 @@ import storage from '../../core/storage.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import config from '../../core/config.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
+import { otherBeltHrid } from '../../utils/talisman-belt-aliases.js';
 
 /**
  * Two history maps folded into one, per item key and per side, with the newest
@@ -439,8 +440,23 @@ class TradeHistory {
      * @returns {Object|null} { buy, buyAt, sell, sellAt } or null if no history
      */
     getHistory(itemHrid, enhancementLevel = 0) {
-        const key = `${itemHrid}:${enhancementLevel}`;
-        return this.history[key] || null;
+        const own = this.history[`${itemHrid}:${enhancementLevel}`] || null;
+        // A belt traded before the 2026-12-13 rename is recorded under its old hrid: per side, the newer fill wins
+        const otherHrid = otherBeltHrid(itemHrid);
+        const other = otherHrid ? this.history[`${otherHrid}:${enhancementLevel}`] || null : null;
+        if (!other) return own;
+        if (!own) return other;
+        const merged = { ...own };
+        for (const [side, at] of [
+            ['buy', 'buyAt'],
+            ['sell', 'sellAt'],
+        ]) {
+            if (other[side] !== undefined && (own[side] === undefined || (other[at] || 0) > (own[at] || 0))) {
+                merged[side] = other[side];
+                merged[at] = other[at];
+            }
+        }
+        return merged;
     }
 
     /**
