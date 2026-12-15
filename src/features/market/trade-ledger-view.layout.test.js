@@ -37,6 +37,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getItemDetails: () => ({ name: 'Holy Cheese' }) },
 }));
 vi.mock('../../utils/panel-geometry.js', () => ({
+    clampPanelToViewport: () => null,
     saveCollapsed: () => {},
     wasCollapsed: async () => false,
     savedSize: async () => null,
@@ -144,5 +145,36 @@ describe('the ledger dialog fits a phone-width screen', () => {
         tradeLedgerView.renderItemTable();
         expect(content.querySelectorAll('.toolasha-item-label')).toHaveLength(0);
         expect(content.textContent).toContain('No item names match');
+    });
+});
+
+describe('the folded ledger dialog', () => {
+    afterEach(() => {
+        tradeLedgerView.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('a folded card gives the game back its screen and clicks, and unfolding restores the backdrop', () => {
+        const content = open();
+        const modal = tradeLedgerView.modal;
+        const before = modal.style.background;
+        tradeLedgerView.minimizeCtl.setCollapsed(true);
+        expect(modal.style.background).toBe('transparent');
+        expect(modal.style.pointerEvents).toBe('none');
+        expect(content.style.pointerEvents).toBe('auto');
+        tradeLedgerView.minimizeCtl.setCollapsed(false);
+        expect(modal.style.background).toBe(before);
+        expect(modal.style.pointerEvents).toBe('');
+    });
+
+    test('the status line reads the newest week, or says there are no trades', () => {
+        const content = open();
+        const line = content.querySelector('.toolasha-minimize-summary');
+        tradeLedgerView.minimizeCtl.setCollapsed(true);
+        expect(line.textContent).toBe('No trades yet');
+        tradeLedgerView.aggregates = { weeks: [{ soldCoinsNet: 2_500_000, realizedProfit: 120_000 }], items: [] };
+        tradeLedgerView.minimizeCtl.refreshSummary();
+        expect(line.textContent).toBe('Latest week: sold 2.5M net \u00b7 realized +120.0K');
+        expect(content.textContent).not.toContain('could not be drawn');
     });
 });

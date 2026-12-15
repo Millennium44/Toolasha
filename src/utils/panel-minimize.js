@@ -24,6 +24,53 @@ const RESTORE_GLYPH = '□'; // white square
 const SUMMARY_INTERVAL_MS = 2000;
 
 /**
+ * Let the game be used around a folded modal dialog.
+ *
+ * A modal's full-screen backdrop is dark and swallows every click; a dialog folded to its header strip should be
+ * a small card in the corner instead. While folded the backdrop goes transparent and click-through (the dialog
+ * itself stays clickable) and the card sits at the top; unfolding puts the backdrop back as it was.
+ *
+ * @param {HTMLElement|null} modal - The backdrop element
+ * @param {HTMLElement|null} content - The dialog inside it
+ * @param {boolean} collapsed - The new folded state (an `onToggle` argument)
+ */
+export function foldModalBackdrop(modal, content, collapsed) {
+    if (!modal || !content) return;
+    const props = [
+        [modal, 'background', 'transparent'],
+        [modal, 'pointer-events', 'none'],
+        [modal, 'align-items', 'flex-start'],
+        [content, 'pointer-events', 'auto'],
+        [content, 'margin-top', '12px'],
+    ];
+    if (collapsed) {
+        if (modal.dataset.mwiFolded === 'true') return;
+        const saved = {};
+        for (const [el, prop, value] of props) {
+            saved[`${el === modal ? 'm' : 'c'}:${prop}`] = el.style.getPropertyValue(prop);
+            el.style.setProperty(prop, value);
+        }
+        modal.dataset.mwiFolded = 'true';
+        modal.dataset.mwiFoldedSaved = JSON.stringify(saved);
+        return;
+    }
+    if (modal.dataset.mwiFolded !== 'true') return;
+    let saved = {};
+    try {
+        saved = JSON.parse(modal.dataset.mwiFoldedSaved || '{}');
+    } catch {
+        saved = {};
+    }
+    for (const [el, prop] of props) {
+        const was = saved[`${el === modal ? 'm' : 'c'}:${prop}`];
+        if (was) el.style.setProperty(prop, was);
+        else el.style.removeProperty(prop);
+    }
+    delete modal.dataset.mwiFolded;
+    delete modal.dataset.mwiFoldedSaved;
+}
+
+/**
  * Give a panel a minimize button that folds it to its header.
  *
  * @param {Object} options

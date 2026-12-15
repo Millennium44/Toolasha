@@ -3548,3 +3548,24 @@ describe('the folded dialog header on a ranking tab', () => {
         errors.mockRestore();
     });
 });
+
+describe('the folded Best Items dialog leaves the game usable', () => {
+    test('backdrop goes transparent and click-through, dropdowns hide, status line follows the title', () => {
+        bestItems.createModal();
+        bestItems.modal.style.display = 'flex';
+        const content = bestItems.modal.firstElementChild;
+        const title = bestItems.modal.querySelector('[data-mwi-best-title]');
+        const buy = bestItems.modal.querySelector('[data-mwi-best-pricing-buy]');
+        const before = bestItems.modal.style.background;
+        expect(title.nextElementSibling.className).toBe('toolasha-minimize-summary');
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(bestItems.modal.style.background).toBe('transparent');
+        expect(bestItems.modal.style.pointerEvents).toBe('none');
+        expect(content.style.pointerEvents).toBe('auto');
+        expect(buy.style.display).toBe('none');
+        bestItems.minimizeCtl.setCollapsed(false);
+        expect(bestItems.modal.style.background).toBe(before);
+        expect(bestItems.modal.style.pointerEvents).toBe('');
+        expect(buy.style.display).toBe('');
+    });
+});

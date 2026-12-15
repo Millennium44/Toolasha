@@ -75,7 +75,7 @@ import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../.
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
 import { AlchemyKeepListPanel } from './alchemy-best-items-keeplist.js';
-import { attachMinimize } from '../../utils/panel-minimize.js';
+import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
 
 /** The setting that remembers which sort the table was last left on */
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
@@ -2104,9 +2104,17 @@ class AlchemyBestItems {
             summary: () => this.minimizedSummary(),
             // Redraws skipped while folded are caught up on the way back
             onToggle: (collapsed) => {
+                // A folded card must not keep the dark backdrop or swallow clicks meant for the game, and the
+                // price dropdowns have no room beside the status line
+                foldModalBackdrop(this.modal, content, collapsed);
+                buySelect.style.display = collapsed ? 'none' : '';
+                sellSelect.style.display = collapsed ? 'none' : '';
                 if (!collapsed && this.modal) this.renderTable();
             },
         });
+        // The status line reads straight after the title
+        const statusLine = header.querySelector('.toolasha-minimize-summary');
+        if (statusLine) title.after(statusLine);
         markToolashaSurface(this.modal, 'modal');
         document.body.appendChild(this.modal);
         this.updatePricingSelects();
