@@ -495,6 +495,7 @@ class XPHCalculator {
             panelKey: PANEL_ID,
             beforeEl: header.querySelector('#mwi-xph-close'),
             accent: '#aaa',
+            summary: () => this._minimizedSummary(),
             // A panel that comes back from minimized to a saved height must not be held by the default cap
             onToggle: (collapsed) => {
                 if (!collapsed && this.panel?.style.height) this.panel.style.maxHeight = 'none';
@@ -723,6 +724,19 @@ class XPHCalculator {
         status.textContent =
             `${results.length} items · ${withCost} with cost data · ${withProfit} priced for profit.${partialNote}` +
             (sourceNote ? ` · ${sourceNote}` : '');
+    }
+
+    /**
+     * The folded header's line: how many items the last run ranked and the best XP/hr among them.
+     * Reads `lastResults`, which the run already built.
+     * @returns {string|null}
+     * @private
+     */
+    _minimizedSummary() {
+        const results = this.lastResults;
+        if (!Array.isArray(results) || results.length === 0) return 'No run yet';
+        const best = results.reduce((top, row) => (row.xph > (top?.xph ?? -Infinity) ? row : top), null);
+        return `${results.length} items \u00b7 best ${best.name} ${formatKMB(best.xph)} XP/h`;
     }
 
     _sort(col) {

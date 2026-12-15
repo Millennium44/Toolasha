@@ -374,8 +374,9 @@ class CombatPanel {
      * @param {Function} definition.draw - `(body) => void`, called on every refresh
      * @param {Function} [definition.controls] - `(bar) => void`, header buttons,
      *   redrawn with the body so a toggle shows the state it is actually in
+     * @param {Function} [definition.summary] - `() => string|null`, the folded header's status line
      */
-    constructor({ id, title, size, minSize, draw, controls }) {
+    constructor({ id, title, size, minSize, draw, controls, summary = null }) {
         this.id = id;
         this.title = title;
         this.size = size;
@@ -385,6 +386,7 @@ class CombatPanel {
         this.minSize = minSize || { width: 300, height: 180 };
         this.draw = draw;
         this.controls = controls;
+        this.summary = summary;
         this.panel = null;
         this.refreshId = null;
     }
@@ -512,6 +514,7 @@ class CombatPanel {
             beforeEl: close,
             defaultHeight: this.size.height,
             accent: COLORS.text,
+            summary: this.summary,
         });
 
         this.detachDrag = makeDraggable(this.panel, header, (position) => {
@@ -1491,6 +1494,13 @@ export const deathsPanel = new CombatPanel({
     id: 'deathsPanel',
     title: 'IHurt',
     size: { width: 460, height: 420 },
+    // The server's own death counts, as the body below reads them
+    summary: () => {
+        const players = combatStatsDataCollector.getLatestData?.()?.players;
+        if (!players?.length) return 'No combat data yet';
+        const deaths = players.reduce((sum, entry) => sum + (Number(entry.deathCount) || 0), 0);
+        return `${deaths} death${deaths === 1 ? '' : 's'} \u00b7 ${players.length} player${players.length === 1 ? '' : 's'}`;
+    },
     draw: (body) => {
         const taken = takenBreakdown();
         const data = combatStatsDataCollector.getLatestData?.();

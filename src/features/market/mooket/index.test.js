@@ -918,3 +918,18 @@ describe('observeMove', () => {
         expect(onMove).not.toHaveBeenCalled();
     });
 });
+
+describe('the folded header status line', () => {
+    afterEach(() => {
+        panel.current = null;
+    });
+
+    test('names the charted item with its level, or says none is chosen', () => {
+        panel.current = null;
+        expect(panel.minimizedSummary()).toBe('No item chosen');
+        panel.current = { itemHrid: '/items/holy_milk', enhancementLevel: 0 };
+        expect(panel.minimizedSummary()).toBe('/items/holy_milk');
+        panel.current = { itemHrid: '/items/holy_milk', enhancementLevel: 3 };
+        expect(panel.minimizedSummary()).toBe('/items/holy_milk +3');
+    });
+});

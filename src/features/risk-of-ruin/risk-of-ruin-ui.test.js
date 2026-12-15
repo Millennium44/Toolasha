@@ -1395,3 +1395,32 @@ describe('chest details with unpriced drops', () => {
         expect(html).not.toContain('priced drops only');
     });
 });
+
+describe('RiskOfRuinUI folded header status line', () => {
+    beforeEach(() => {
+        mocks.settings = { riskOfRuin: true, riskOfRuin_showLauncher: true };
+        mocks.openState = {};
+        document.body.innerHTML = '';
+        riskOfRuinUI.disable();
+    });
+
+    afterEach(() => {
+        riskOfRuinUI.disable();
+    });
+
+    test('says No result yet, then the last run ruin probability and trials; hidden while expanded', () => {
+        buildTabStrip();
+        riskOfRuinUI.initialize();
+        document.getElementById(`${LAUNCHER_ID}-open`).click();
+        const line = panel().querySelector('.toolasha-minimize-summary');
+        expect(line.style.display).toBe('none');
+        riskOfRuinUI.minimizeCtl.setCollapsed(true);
+        expect(line.textContent).toBe('No result yet');
+        riskOfRuinUI.lastRuin = { probability: 0.0123, trials: 10000 };
+        riskOfRuinUI.minimizeCtl.refreshSummary();
+        expect(line.textContent).toBe('Ruin 1.23% \u00b7 10,000 trials');
+        riskOfRuinUI.minimizeCtl.setCollapsed(false);
+        expect(line.style.display).toBe('none');
+        expect(panel().textContent).not.toContain('could not be drawn');
+    });
+});

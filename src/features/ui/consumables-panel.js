@@ -2857,6 +2857,35 @@ class ConsumablesPanel {
         document.getElementById(BUY_CHIP_ID)?.remove();
     }
 
+    /**
+     * Remember a drawn section's soonest run-out with the moment it was drawn, so the folded header can
+     * count it down without a render (a folded panel draws nothing).
+     * @param {{secondsLeft: number, name?: string}} soonest
+     * @private
+     */
+    _noteRunOut(soonest) {
+        if (!Number.isFinite(soonest?.secondsLeft)) return;
+        (this._runOutSections ||= []).push({ at: Date.now(), secondsLeft: soonest.secondsLeft, name: soonest.name });
+    }
+
+    /**
+     * The folded header's line: the shortest "runs out in" of the last drawn sections, or "All stocked".
+     * @returns {string|null}
+     * @private
+     */
+    _minimizedSummary() {
+        const sections = this._runOutSections;
+        if (!sections) return null;
+        let soonest = null;
+        for (const section of sections) {
+            const left = Math.max(0, section.secondsLeft - (Date.now() - section.at) / 1000);
+            if (!soonest || left < soonest.left) soonest = { left, name: section.name };
+        }
+        if (!soonest) return 'All stocked';
+        const what = soonest.name ? `${soonest.name} runs out` : 'Runs out';
+        return `${what} in ${shortDuration(soonest.left)}`;
+    }
+
     _create() {
         this.panel = document.createElement('div');
         this.panel.id = PANEL_ID;
@@ -2909,6 +2938,7 @@ class ConsumablesPanel {
             panelKey: GEOMETRY_KEY,
             beforeEl: header.lastElementChild,
             accent: COLORS.text,
+            summary: () => this._minimizedSummary(),
             onToggle: (collapsed) => {
                 if (collapsed) this._syncBuyWidget();
                 else this._render();
@@ -3041,6 +3071,8 @@ class ConsumablesPanel {
         // topped up stops being offered — on every pass, swap or no swap,
         // because the buy widget reads these queues rather than the DOM
         this._buyQueues = [];
+        // The first-to-run-out figure of each section this render draws, for the folded header
+        this._runOutSections = [];
 
         // From the live body, not the scratch div (which has no width) and not
         // the viewport: a docked or resized panel can be narrow on a wide screen
@@ -3326,6 +3358,7 @@ class ConsumablesPanel {
         const orderListings = dataManager.getMarketListings?.();
         const forecasts = view.forecasts.map((entry) => withBuyOrders(entry, orderListings));
         const soonest = firstToRunOut(forecasts);
+        if (soonest && !view.frozen) this._noteRunOut(soonest);
         const sides = costPerDaySides(forecasts);
         const need = refillAll(forecasts, this.target.seconds);
         const shortfall = forecasts
@@ -4278,6 +4311,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
         ];
 
         const soonest = firstToRunOut(player.forecasts);
+        if (soonest) this._noteRunOut(soonest);
         // The chest key is costed (it is a run cost, as in the combat stats) but is
         // not in `forecasts`, so it cannot be what stops the run
         const sides = costPerDaySides(player.chestKey ? [...player.forecasts, player.chestKey] : player.forecasts);

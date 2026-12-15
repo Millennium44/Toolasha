@@ -23,7 +23,7 @@ import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { MARKET_TAB_WATCH_SEL } from '../../utils/selectors.js';
 import { visibleTabsContainer, navigateToMarketplace, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
-import { attachMinimize } from '../../utils/panel-minimize.js';
+import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { styleGameButton, GAME_COLORS } from '../../utils/game-look.js';
@@ -518,13 +518,37 @@ class TradeLedgerView {
             panelKey: PANEL_KEY,
             beforeEl: closeBtn,
             accent: '#e8ecf5',
+            summary: () => this.minimizedSummary(),
+            // A folded card leaves the game usable behind it
+            onToggle: (collapsed) => foldModalBackdrop(this.modal, content, collapsed),
         });
+        header.firstElementChild?.after(header.querySelector('.toolasha-minimize-summary'));
 
         this.modal.addEventListener('click', (e) => {
             if (e.target === this.modal) {
                 this.closeModal();
             }
         });
+    }
+
+    /**
+     * The folded header's line: the newest week's sold and realized figures, from the aggregates the modal drew.
+     * @returns {string|null}
+     */
+    minimizedSummary() {
+        const week = this.aggregates?.weeks?.[0];
+        if (!week) return 'No trades yet';
+        const parts = [`Latest week: sold ${this.formatCoins(week.soldCoinsNet)} net`];
+        // The same qualifiers the week lines carry: a realized figure covers only the sales whose cost is known
+        if (week.realizedProfit !== null) {
+            const matched = week.unmatchedRevenue > 0 ? ' on matched sales' : '';
+            const unknown =
+                week.unmatchedRevenue > 0 ? ` (${this.formatCoins(week.unmatchedRevenue)} with unknown cost)` : '';
+            parts.push(`realized ${this.formatSigned(week.realizedProfit)}${matched}${unknown}`);
+        } else if (week.soldCoinsNet > 0) {
+            parts.push('realized \u2014 (no ledger-known cost)');
+        }
+        return parts.join(' \u00b7 ');
     }
 
     /**

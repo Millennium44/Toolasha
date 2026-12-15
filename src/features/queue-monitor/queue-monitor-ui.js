@@ -177,6 +177,8 @@ class QueueMonitorUI {
         `;
         header.innerHTML = `
             <span style="font-weight:600; font-size:12px; color:${GAME_COLORS.text};">Queue Monitor</span>
+            <span id="toolasha-qm-status" style="display:none; flex:1 1 0; min-width:0; margin:0 8px; overflow:hidden;
+                text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:#9aa3b8;"></span>
             <span style="display:flex; align-items:center; gap:8px;">
                 <button id="toolasha-qm-toggle" style="
                     background:none; border:none; color:#aaa; font-size:16px;
@@ -265,6 +267,7 @@ class QueueMonitorUI {
             this.bodyEl.style.display = this.collapsed ? 'none' : 'block';
             e.target.textContent = this.collapsed ? '+' : '−';
             this._applyPinned();
+            this._syncStatusLine();
             storage.set('queueMonitor_collapsed', this.collapsed, 'settings');
         });
 
@@ -401,7 +404,9 @@ class QueueMonitorUI {
         });
         const hiddenCount = all.length - snapshots.length;
 
+        this._idleCount = { idle: 0, total: snapshots.length };
         if (snapshots.length === 0) {
+            this._syncStatusLine();
             this.bodyEl.innerHTML = `<div style="color:#666; font-size:11px; text-align:center; padding:4px 0;">
                 No other character data yet.<br>Switch characters to capture queue state.
             </div>`;
@@ -445,6 +450,11 @@ class QueueMonitorUI {
                 dotColor = '#f39c12'; // Yellow — less than 30 min
             } else {
                 dotColor = '#2ecc71'; // Green — more than 30 min or infinite
+            }
+
+            // Idle: nothing queued, or the queue has run out (a lower bound or an infinite action may still run)
+            if (dotColor === '#e74c3c' || (snap.actions.length === 0 && !snap.hasUnknownAction)) {
+                this._idleCount.idle += 1;
             }
 
             // Time display
@@ -559,6 +569,8 @@ class QueueMonitorUI {
         });
         this._appendHiddenLine(hiddenCount);
 
+        this._syncStatusLine();
+
         // Attach click handlers for expand/collapse
         const charRows = this.bodyEl.querySelectorAll('[data-char-id]');
         for (const row of charRows) {
@@ -572,6 +584,33 @@ class QueueMonitorUI {
                 this._updateDisplay();
             });
         }
+    }
+
+    /**
+     * The folded header's line: how many of the other characters listed are idle, from the last draw.
+     * @returns {string|null}
+     */
+    _minimizedSummary() {
+        const count = this._idleCount;
+        if (!count || count.total === 0) return 'No other characters';
+        return count.idle === 0 ? `All ${count.total} busy` : `${count.idle} of ${count.total} idle`;
+    }
+
+    /** Show the status line in the header while the panel is folded, hide it otherwise. */
+    _syncStatusLine() {
+        const line = this.panel?.querySelector('#toolasha-qm-status');
+        if (!line) return;
+        let text = null;
+        if (this.collapsed) {
+            try {
+                text = this._minimizedSummary();
+            } catch (error) {
+                console.error('[QueueMonitor] Status line failed:', error);
+            }
+        }
+        line.textContent = text || '';
+        line.title = text || '';
+        line.style.display = this.collapsed && text ? '' : 'none';
     }
 
     /**
