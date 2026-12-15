@@ -2080,7 +2080,7 @@ export const settingsGroups = {
                 label: 'Marketplace: Warn when Buy Now / Sell Now is more than one price step from the best listing, and show what a New Buy Listing fills now',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a line to Buy Now and Sell Now when the best offers are two or more price steps apart. In Buy Now and a New Buy Listing, shows the average price of what fills now and the refund, with the breakdown on hover. Text only; silent without a recent order book. English dialog titles.',
+                help: 'Warns in Buy Now and Sell Now when the best offers are 2+ price steps apart. In Buy Now and New Buy Listing, shows the average price of what fills now and the refund, plus a button that sets the price to fill the rest. Needs a recent order book. English dialog titles.',
             },
             market_marketplaceShortcuts: {
                 id: 'market_marketplaceShortcuts',

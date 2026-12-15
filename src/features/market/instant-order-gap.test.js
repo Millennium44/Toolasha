@@ -7,6 +7,9 @@ const mocks = vi.hoisted(() => ({
     modalItem: '/items/x',
     lastBooks: null,
     lastBooksAt: 0,
+    ironCow: false,
+    ownListings: [],
+    priceWrites: [],
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -20,12 +23,22 @@ vi.mock('../../core/data-manager.js', () => ({
         off: (event, handler) => mocks.listeners[event]?.delete(handler),
         getLastOrderBooks: () => mocks.lastBooks,
         getLastOrderBooksAt: () => mocks.lastBooksAt,
+        getMarketListings: () => mocks.ownListings,
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
 vi.mock('../../utils/marketplace-autofill.js', () => ({
     findQuantityInput: (modal) => modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input'),
     modalItemHrid: () => mocks.modalItem,
+    // The real helper wakes the price control; here the row's input is written straight away
+    withPriceInput: (modal, apply) => apply(modal.querySelector('div[class*="MarketplacePanel_priceInputs"] input')),
+}));
+vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => mocks.ironCow }));
+vi.mock('../../utils/react-input.js', () => ({
+    setReactInputValue: (input, value) => {
+        input.value = value;
+        mocks.priceWrites.push(String(value));
+    },
 }));
 
 const { getCleanupRegistryCensus } = await import('../../utils/cleanup-registry.js');
@@ -36,6 +49,8 @@ const {
     gapText,
     walkAsks,
     fillText,
+    fillAllTarget,
+    otherPlayersAsks,
 } = await import('./instant-order-gap.js');
 
 const deliver = (itemHrid, ask, bid, extra = {}) => {
@@ -511,5 +526,115 @@ describe('Buy Now fill line', () => {
         const modal = openBuyNow();
         expect(fill(modal)).toBeNull();
         vi.useRealTimers();
+    });
+});
+
+describe('Fill all button', () => {
+    beforeEach(() => {
+        mocks.settings.market_instantOrderGap = true;
+        mocks.modalItem = '/items/x';
+        mocks.listeners = {};
+        mocks.lastBooks = null;
+        mocks.ironCow = false;
+        mocks.ownListings = [];
+        mocks.priceWrites = [];
+        instantOrderGap.initialize();
+    });
+    afterEach(() => {
+        instantOrderGap.cleanup();
+        document.body.innerHTML = '';
+    });
+
+    const ASKS = [
+        { listingId: 1, quantity: 300, price: 100 },
+        { listingId: 2, quantity: 400, price: 100 },
+        { listingId: 3, quantity: 200, price: 120 },
+        { listingId: 4, quantity: 500, price: 130 },
+    ];
+    const deliverBook = (asks = ASKS) => {
+        for (const handler of mocks.listeners.market_item_order_books_updated || []) {
+            handler({
+                marketItemOrderBooks: {
+                    itemHrid: '/items/x',
+                    orderBooks: { 0: { asks, bids: [{ quantity: 1, price: 90 }] } },
+                },
+            });
+        }
+    };
+    const openDialog = ({
+        title = 'Buy Now',
+        price = '100',
+        quantity = '1,000',
+        range = 'Tradable range: 50 - 125',
+    } = {}) => {
+        document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">${title}</div>
+            <div class="MarketplacePanel_priceInputs__x"><input value="${price}" /></div>
+            <div class="MarketplacePanel_quantityInputs__x"><input value="${quantity}" /></div>
+            <div>${range}</div></div>`;
+        const modal = document.querySelector('.modal');
+        instantOrderGap.handleModal(modal);
+        instantOrderGap.refresh(modal);
+        return modal;
+    };
+    const button = (modal) => modal.querySelector('.mwi-buy-listing-fill-all');
+
+    test('fillAllTarget: lowest level whose running total covers the quantity, duplicates merged', () => {
+        expect(fillAllTarget(ASKS, 1000, 100, 200)).toEqual({ price: 130, filled: 1000, capped: false });
+        expect(fillAllTarget(ASKS, 800, 100, 200)).toEqual({ price: 120, filled: 800, capped: false });
+        // two asks at 100 total 700, so 700 is covered at 100 and nothing above the limit is needed
+        expect(fillAllTarget(ASKS, 700, 100, 200)).toBeNull();
+    });
+
+    test('fillAllTarget: a book that cannot cover, or a cover above Max, falls back to Max', () => {
+        expect(fillAllTarget(ASKS, 5000, 100, 125)).toEqual({ price: 125, filled: 900, capped: true });
+        expect(fillAllTarget(ASKS, 1000, 100, 125)).toEqual({ price: 125, filled: 900, capped: true });
+        expect(fillAllTarget(ASKS, 5000, 100, null)).toBeNull();
+        expect(fillAllTarget(ASKS, 5000, 125, 125)).toBeNull();
+        // Max reaches no ask the limit does not
+        expect(fillAllTarget(ASKS, 5000, 100, 110)).toBeNull();
+    });
+
+    test('own asks are left out of the walk and the target', () => {
+        expect(otherPlayersAsks(ASKS, new Set([2, 3])).map((a) => a.listingId)).toEqual([1, 4]);
+        mocks.ownListings = [{ id: 3 }];
+        deliverBook();
+        const modal = openDialog({ range: 'Tradable range: 50 - 200' });
+        // 700 at 100, 200 own at 120 skipped, 500 at 130: all 1,000 fill at 130
+        expect(button(modal).textContent).toBe('Fill all 1,000 at 130');
+        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).toContain('300 stay as a buy order at 100');
+    });
+
+    test('shows under the Avg line in Buy Now and New Buy Listing, then pressing sets the price and the Avg recomputes', () => {
+        deliverBook();
+        const modal = openDialog({ range: 'Tradable range: 50 - 200' });
+        expect(button(modal).previousElementSibling).toBe(modal.querySelector('.mwi-buy-listing-fill'));
+        expect(button(modal).textContent).toBe('Fill all 1,000 at 130');
+        button(modal).click();
+        expect(mocks.priceWrites).toEqual(['130']);
+        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).not.toContain('stay as a buy order');
+        // Everything fills now: the button goes away
+        expect(button(modal)).toBeNull();
+
+        const listing = openDialog({ title: 'Buy Listing', range: 'Tradable range: 50 - 200' });
+        expect(button(listing).textContent).toBe('Fill all 1,000 at 130');
+    });
+
+    test('a book that cannot cover offers Max with what fills there, and keeps the stay-as-order text', () => {
+        deliverBook();
+        const modal = openDialog({ quantity: '5,000', range: 'Tradable range: 50 - 125' });
+        expect(button(modal).textContent).toBe('Fill 900 at 125 (max)');
+        button(modal).click();
+        expect(mocks.priceWrites).toEqual(['125']);
+        expect(modal.querySelector('.mwi-buy-listing-fill').textContent).toContain('4,100 stay as a buy order at 125');
+    });
+
+    test('no button when everything already fills, with no book, or for Iron Cow', () => {
+        deliverBook();
+        expect(button(openDialog({ quantity: '600' }))).toBeNull();
+        instantOrderGap.orderBooks = new Map();
+        expect(button(openDialog())).toBeNull();
+        deliverBook();
+        mocks.ironCow = true;
+        expect(button(openDialog({ range: 'Tradable range: 50 - 200' }))).toBeNull();
     });
 });

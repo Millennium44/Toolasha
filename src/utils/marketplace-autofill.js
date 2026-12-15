@@ -320,7 +320,7 @@ function modalEnhancementLevel(modal) {
  * @param {HTMLElement} modal - Modal container element
  * @param {Function} apply - Called with the live input, now or once it wakes
  */
-function withPriceInput(modal, apply) {
+export function withPriceInput(modal, apply) {
     const row = priceRow(modal);
     if (!row) return;
     const input = row.querySelector('input');
