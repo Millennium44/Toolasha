@@ -1325,6 +1325,33 @@ class OverlayPanel {
     }
 
     /**
+     * On a phone the folded bar's status shared the title's 256 px column and lost its tail. At 600 px or
+     * narrower, folded, the title group stops being a box (`display: contents`) so the title and status become
+     * items of the header: the status takes a full-width row of its own under the title and buttons, two lines
+     * at most. Anywhere else, and unfolded, every touched style goes back to what `_createHeader` set.
+     */
+    _layoutFoldStatus() {
+        const { headerEl, titleGroup, statusEl } = this;
+        if (!headerEl || !titleGroup || !statusEl) return;
+        const narrow =
+            this.folded && typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth <= 600;
+        headerEl.style.flexWrap = narrow ? 'wrap' : '';
+        titleGroup.style.display = narrow ? 'contents' : 'flex';
+        statusEl.style.flex = narrow ? '1 0 100%' : '0 1 auto';
+        statusEl.style.order = narrow ? '9' : '';
+        statusEl.style.whiteSpace = narrow ? 'normal' : 'nowrap';
+        if (narrow) {
+            statusEl.style.setProperty('-webkit-line-clamp', '2');
+            statusEl.style.setProperty('-webkit-box-orient', 'vertical');
+            statusEl.style.display = '-webkit-box';
+        } else {
+            statusEl.style.removeProperty('-webkit-line-clamp');
+            statusEl.style.removeProperty('-webkit-box-orient');
+            statusEl.style.display = this.folded ? '' : 'none';
+        }
+    }
+
+    /**
      * Make the panel on screen match `this.folded`. Idempotent: called on every build and on every change.
      *
      * The tiles are hidden, not destroyed, and keep drawing so the bar can say what they show. Floating, the
@@ -1352,6 +1379,7 @@ class OverlayPanel {
         if (this.titleGroup) {
             this.titleGroup.title = folded ? 'Unfold the overlay' : '';
         }
+        this._layoutFoldStatus();
 
         if (folded) {
             if (this._isDocked()) this._fitDock();
@@ -1412,6 +1440,7 @@ class OverlayPanel {
      */
     _refreshFoldStatus() {
         if (!this.folded || !this.statusEl) return;
+        this._layoutFoldStatus();
         const values = [];
         if (this.canvasEl && this.tiles.size) {
             for (const row of this._visibleRows()) {

@@ -398,3 +398,39 @@ describe('folding the overlay to its title bar', () => {
         expect(overlayPanel.panel.style.height).toBe('320px');
     });
 });
+
+describe('the folded bar on a phone-width viewport', () => {
+    const realWidth = window.innerWidth;
+    afterEach(() => {
+        window.innerWidth = realWidth;
+    });
+
+    test('the status takes a full-width row of its own, two lines at most; unfolding puts it back', async () => {
+        window.innerWidth = 412;
+        overlayPanel.show();
+        await flush();
+        foldButton().click();
+        const status = overlayPanel.statusEl;
+        expect(overlayPanel.headerEl.style.flexWrap).toBe('wrap');
+        expect(overlayPanel.titleGroup.style.display).toBe('contents');
+        expect(status.style.flex).toContain('100%');
+        expect(status.style.whiteSpace).toBe('normal');
+        expect(status.style.order).toBe('9');
+
+        foldButton().click();
+        expect(overlayPanel.headerEl.style.flexWrap).toBe('');
+        expect(overlayPanel.titleGroup.style.display).toBe('flex');
+        expect(status.style.whiteSpace).toBe('nowrap');
+        expect(status.style.display).toBe('none');
+    });
+
+    test('desktop width keeps the status beside the title, on one line', async () => {
+        window.innerWidth = 1280;
+        overlayPanel.show();
+        await flush();
+        foldButton().click();
+        expect(overlayPanel.headerEl.style.flexWrap).toBe('');
+        expect(overlayPanel.titleGroup.style.display).toBe('flex');
+        expect(overlayPanel.statusEl.style.whiteSpace).toBe('nowrap');
+    });
+});
