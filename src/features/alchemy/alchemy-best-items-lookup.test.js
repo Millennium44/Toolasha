@@ -20,6 +20,9 @@ const fakes = vi.hoisted(() => ({
     keptByList: new Set(),
     inventoryListeners: [],
     reservationListeners: [],
+    nav: [],
+    shopping: [],
+    mode: 'standard',
 }));
 const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
 
@@ -49,6 +52,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getEquipment: () => new Map(),
         getBuffStateVersion: () => 0,
         getCurrentCharacterId: () => game.owner,
+        getCurrentCharacterGameMode: () => fakes.mode,
         on: (event, cb) => event === 'items_updated' && fakes.inventoryListeners.push(cb),
         off: (event, cb) => {
             fakes.inventoryListeners = fakes.inventoryListeners.filter((c) => c !== cb);
@@ -92,6 +96,23 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
             fakes.reservationListeners = fakes.reservationListeners.filter((c) => c !== cb);
         };
     },
+}));
+vi.mock('../../utils/item-navigation.js', () => ({ getGameObject: () => ({}), navigateToMarketplace: () => true }));
+vi.mock('../../utils/alchemy-navigation.js', () => ({
+    openAlchemyOnItem: (_game, ctx) => {
+        fakes.nav.push({ step: 'open', ...ctx });
+        return true;
+    },
+    selectAlchemyTab: async (type) => {
+        fakes.nav.push({ step: 'tab', type });
+    },
+    fillAlchemyCount: async (itemHrid, count) => {
+        fakes.nav.push({ step: 'fill', itemHrid, count });
+        return true;
+    },
+}));
+vi.mock('../../utils/shopping-list.js', () => ({
+    openShoppingList: (items, options) => fakes.shopping.push({ items, options }),
 }));
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => 'sprite.svg' } }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
@@ -247,6 +268,9 @@ beforeEach(() => {
     fakes.prices = JSON.parse(JSON.stringify(PRICES));
     fakes.volumes = {};
     fakes.lookups = [];
+    fakes.nav = [];
+    fakes.shopping = [];
+    fakes.mode = 'standard';
     fakes.keepListWrites = 0;
     fakes.keptByList = new Set();
     fakes.held = {};
@@ -340,9 +364,10 @@ describe('the Lookup tab', () => {
                 'Saves vs buying',
                 'Runs · time',
                 'Side outputs',
+                '',
             ]);
             const row = qa('[data-mwi-lookup-source]')[0];
-            expect(row.children).toHaveLength(7);
+            expect(row.children).toHaveLength(8);
             expect(row.children[5].textContent).toMatch(/^5\.0 runs · /);
             expect(row.children[4].textContent).toMatch(/^≥?\+/);
             // The per-unit figure and the held discount are in the hover
@@ -404,7 +429,7 @@ describe('the Lookup tab', () => {
             fakes.prices[BOOK_B].ask = 5000;
             openLookup();
             await pick('Provoke');
-            expect(verdict()).toBe('Best: buy it at 10.0K');
+            expect(verdict()).toMatch(/^Best: buy it at 10\.0K/);
             expect(sourceKeys()).toEqual([]);
             expect(q('[data-mwi-lookup-worse-toggle]').textContent).toBe('▸ 2 worse options');
             expect(panelText()).not.toContain('could not be drawn');
@@ -483,6 +508,93 @@ describe('the Lookup tab', () => {
             await settle();
             expect(resultLine().textContent).not.toBe(first);
             sameFigures();
+        });
+    });
+
+    describe('Set up and Buy on GET IT rows', () => {
+        const rowFor = (name) => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes(name));
+
+        test('Set up navigates to the source on its tab and fills the runs, never pressing anything else', async () => {
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            const row = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            rowFor('Elusiveness').querySelector('[data-mwi-lookup-setup]').click();
+            await settle();
+            expect(fakes.nav).toEqual([
+                { step: 'open', itemHrid: BOOK, actionType: 'transmute' },
+                { step: 'tab', type: 'transmute' },
+                { step: 'fill', itemHrid: BOOK, count: Math.ceil(row.runs - 1e-9) },
+            ]);
+            // The modal gets out of the way, and the row click did not also expand it
+            expect(bestItems.modal.style.display).toBe('none');
+        });
+
+        test('Buy offers only the shortfall, through the shopping list, and goes when the bag covers it', async () => {
+            bestItems.subscribePricingChanges();
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            const getRow = () => bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            const need = Math.ceil(getRow().inputUnits - 1e-9);
+            expect(need).toBeGreaterThan(1);
+            const button = rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]');
+            expect(button.textContent).toBe(`Buy ${need}`);
+            button.click();
+            expect(fakes.shopping).toEqual([
+                {
+                    items: [{ itemHrid: BOOK, name: 'Elusiveness', count: need }],
+                    options: { heading: 'Alchemy: Provoke' },
+                },
+            ]);
+
+            // Holding some lowers the shortfall; holding all of it removes the button
+            // Buy closed the modal; look again
+            openLookup();
+            await pick('Provoke');
+            const moveBag = async (count) => {
+                fakes.held[BOOK] = count;
+                for (const cb of fakes.inventoryListeners) cb();
+                await new Promise((resolve) => setTimeout(resolve, 900));
+                await settle();
+            };
+            await moveBag(3);
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}`);
+            await moveBag(1000);
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]')).toBeNull();
+            bestItems.unsubscribePricingChanges();
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-setup]')).not.toBeNull();
+        });
+
+        test('an Iron Cow character gets no Buy button anywhere', async () => {
+            fakes.mode = 'ironcow';
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '20';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-buy]')).toBeNull();
+            expect(q('[data-mwi-lookup-setup]')).not.toBeNull();
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            await pick('Provoke');
+            expect(q('[data-mwi-lookup-buy-target]')).toBeNull();
+        });
+
+        test('the "buy it" verdict carries a Buy for the target itself, net of what is held', async () => {
+            fakes.prices[BOOK].ask = 5000;
+            fakes.prices[BOOK_B].ask = 5000;
+            openLookup();
+            q('[data-mwi-lookup-want]').value = '5';
+            q('[data-mwi-lookup-want]').dispatchEvent(new Event('input'));
+            fakes.held[TARGET] = 2;
+            await pick('Provoke');
+            const button = q('[data-mwi-lookup-buy-target]');
+            expect(button.textContent).toBe('Buy 3.0');
+            button.click();
+            expect(fakes.shopping[0].items).toEqual([{ itemHrid: TARGET, name: 'Provoke', count: 3 }]);
+            expect(fakes.shopping[0].options).toEqual({ heading: 'Alchemy: Provoke' });
         });
     });
 

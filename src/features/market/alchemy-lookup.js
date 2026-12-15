@@ -179,6 +179,7 @@ function modePricing(modeOf, goldPerHour = 0) {
  * held copies are counted. Per source, for `want` units:
  *   runs        = want / target per action
  *   cost        = want × (cost per unit + time cost per unit) − held discount
+ *   inputUnits  = copies of the source the runs use up, net of those a transmute returns
  *   held        = copies of the source you hold, used first and charged at their bid after tax, for the
  *                 copies the runs use up net of those a transmute returns
  *                 (what selling them would pay) instead of the buy price; never free
@@ -249,6 +250,7 @@ export function computeGetIt(targetHrid, deps) {
             successRate: evaluation.successRate,
             extrasValue: runs * evaluation.creditPerAction,
             held,
+            inputUnits,
             heldUsed,
             heldDiscount,
             totalCost,

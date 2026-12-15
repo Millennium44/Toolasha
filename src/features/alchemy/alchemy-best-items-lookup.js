@@ -114,6 +114,10 @@ export class AlchemyLookupPanel {
     /**
      * @param {Object} hooks
      * @param {(hrid: string) => number} hooks.heldOf - Copies held, less claims
+     * @param {(info: {itemHrid: string, actionType: string, runs: number}) => void} [hooks.setUp] - Open Alchemy on a
+     *   source and fill its Repeat count (never presses Start)
+     * @param {(items: Array<Object>, heading: string) => void} [hooks.buy] - Put a shopping list on the market
+     * @param {() => boolean} [hooks.canBuy] - False for a character that cannot buy (Iron Cow)
      * @param {(owner: Object) => void} [hooks.startProgress] - The modal's "Checking market volume…" line
      * @param {(owner: Object, done: number, total: number) => void} [hooks.reportProgress]
      * @param {(owner: Object) => void} [hooks.endProgress]
@@ -531,6 +535,62 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * The Set up and Buy buttons of one GET IT row. Neither presses anything in the game that spends: Set up
+     * navigates and fills the Repeat count, Buy opens the market buy for the shortfall.
+     * @param {Object} row - A GET IT row
+     * @param {string} target - The item looked up
+     * @returns {HTMLElement}
+     */
+    rowButtons(row, target) {
+        const group = el('span', 'display: inline-flex; gap: 4px;');
+        const make = (label, title, attr, onPress) => {
+            const button = el('button', '', label);
+            button.type = 'button';
+            button.title = title;
+            button.setAttribute(attr, 'true');
+            styleGameButton(button, 'quiet', true);
+            button.style.padding = '1px 6px';
+            button.addEventListener('click', (event) => {
+                event.stopPropagation();
+                onPress();
+            });
+            group.appendChild(button);
+        };
+        const runs = Math.ceil(row.runs - 1e-9);
+        if (this.hooks.setUp) {
+            const catalyst = row.result?.winningCatalystHrid;
+            make(
+                'Set up',
+                `Opens Alchemy on ${itemName(row.sourceHrid)} (${ACTION_LABELS[row.actionType] || row.actionType} ` +
+                    `tab) and fills Repeat with ${qtyText(runs)}. It does not press Start. ` +
+                    (catalyst
+                        ? `This row assumes ${itemName(catalyst)}: put it in the catalyst slot yourself.`
+                        : 'This row assumes no catalyst.') +
+                    (row.held > 0
+                        ? ''
+                        : ' You hold none, so pick the item in the panel; the count is filled once it shows.'),
+                'data-mwi-lookup-setup',
+                () => this.hooks.setUp({ itemHrid: row.sourceHrid, actionType: row.actionType, runs })
+            );
+        }
+        const shortfall = Math.ceil((row.inputUnits ?? 0) - (row.held ?? 0) - 1e-9);
+        if (this.hooks.buy && this.hooks.canBuy?.() !== false && shortfall > 0) {
+            make(
+                `Buy ${qtyText(shortfall)}`,
+                `You hold ${qtyText(row.held)} of the ${qtyText(Math.ceil(row.inputUnits))} ${itemName(row.sourceHrid)} ` +
+                    'these runs use. Opens the market buy for the rest.',
+                'data-mwi-lookup-buy',
+                () =>
+                    this.hooks.buy(
+                        [{ itemHrid: row.sourceHrid, name: itemName(row.sourceHrid), count: shortfall }],
+                        `Alchemy: ${itemName(target)}`
+                    )
+            );
+        }
+        return group;
+    }
+
+    /**
      * The one-line answer above GET IT, from the figure the ranking uses (`netSaved`).
      * @param {Object} getIt
      * @returns {string|null} Null when no real buy price or no costed source gives anything to say
@@ -584,6 +644,27 @@ export class AlchemyLookupPanel {
         if (verdict) {
             const line = el('div', `font-weight: 600; margin-bottom: 4px; color: ${GAME_COLORS.good};`, verdict);
             line.setAttribute('data-mwi-lookup-verdict', 'true');
+            const shortfall = Math.ceil(getIt.want - held - 1e-9);
+            if (
+                verdict.startsWith('Best: buy it') &&
+                this.hooks.buy &&
+                this.hooks.canBuy?.() !== false &&
+                shortfall > 0
+            ) {
+                const buy = el('button', 'margin-left: 8px;', `Buy ${qtyText(shortfall)}`);
+                buy.type = 'button';
+                buy.title = `You hold ${qtyText(held)}. Opens the market buy for the rest.`;
+                buy.setAttribute('data-mwi-lookup-buy-target', 'true');
+                styleGameButton(buy, 'quiet', true);
+                buy.style.padding = '1px 6px';
+                buy.addEventListener('click', () =>
+                    this.hooks.buy(
+                        [{ itemHrid: target, name: itemName(target), count: shortfall }],
+                        `Alchemy: ${itemName(target)}`
+                    )
+                );
+                line.appendChild(buy);
+            }
             host.appendChild(line);
         }
         host.appendChild(head);
@@ -621,7 +702,16 @@ export class AlchemyLookupPanel {
 
         const table = el('table', 'width: 100%; border-collapse: collapse; font-size: 0.78rem;');
         const thead = el('tr', `color: ${GAME_COLORS.textDim};`);
-        for (const label of ['#', 'Source', 'Action', 'Cost/ea', 'Saves vs buying', 'Runs · time', 'Side outputs']) {
+        for (const label of [
+            '#',
+            'Source',
+            'Action',
+            'Cost/ea',
+            'Saves vs buying',
+            'Runs · time',
+            'Side outputs',
+            '',
+        ]) {
             const th = el('th', label === 'Source' || label === 'Action' ? CELL_LEFT : CELL, label);
             if (label === 'Cost/ea') th.title = 'Per unit, the source at its buy price, time at the gold rate';
             if (label === 'Saves vs buying') {
@@ -665,10 +755,12 @@ export class AlchemyLookupPanel {
                 [row.netSaved === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.netSaved)}`, CELL],
                 [`${qtyText(Math.ceil(row.runs))} runs · ${timeReadable(row.seconds)}`, CELL],
                 [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
+                [''],
             ];
             for (const cell of cells) {
-                tr.appendChild(cell ? el('td', cell[1], cell[0]) : sourceCell);
+                tr.appendChild(cell ? el('td', cell[1] ?? CELL, cell[0]) : sourceCell);
             }
+            tr.lastChild.appendChild(this.rowButtons(row, target));
             const net = tr.children[4];
             if (row.netSaved !== null) net.style.color = row.netSaved > 0 ? GAME_COLORS.good : GAME_COLORS.bad;
             net.title =
@@ -689,7 +781,7 @@ export class AlchemyLookupPanel {
             if (this.expanded.has(key)) {
                 const detail = el('tr');
                 const td = el('td', 'padding: 4px 6px 8px 24px;');
-                td.colSpan = 7;
+                td.colSpan = 8;
                 td.appendChild(this.outputsTable(row, { forWant: true }));
                 detail.appendChild(td);
                 table.appendChild(detail);
@@ -711,7 +803,7 @@ export class AlchemyLookupPanel {
                 CELL_LEFT,
                 `${this.worseOpen ? '▾' : '▸'} ${losers.length} worse option${losers.length === 1 ? '' : 's'}`
             );
-            td.colSpan = 7;
+            td.colSpan = 8;
             toggle.appendChild(td);
             toggle.title = 'Sources that cost more than buying it';
             toggle.addEventListener('click', () => {
