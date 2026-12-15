@@ -371,4 +371,13 @@ describe('sync', () => {
         expect(mergeChoiceRecords(a, { v: 2, items: {} })).toBe(a);
         expect(mergeChoiceRecords(undefined, b)).toBe(b);
     });
+
+    test('a stored record from a newer build is never replaced by one this build writes (a rollback)', () => {
+        const newer = { v: 2, items: { [FRENZY]: { mode: 'ignore', at: 5 } }, extra: true };
+        const ours = { v: 1, items: { [FRENZY]: { mode: 'retransmute', basis: 'marked', at: 1 } } };
+        expect(mergeChoiceRecords(newer, ours)).toBe(newer);
+        // Junk in storage is still replaced
+        expect(mergeChoiceRecords('junk', ours)).toBe(ours);
+        expect(mergeChoiceRecords({ v: 1, items: [] }, ours)).toBe(ours);
+    });
 });

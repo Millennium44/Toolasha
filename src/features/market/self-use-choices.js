@@ -65,6 +65,15 @@ export function isReadableChoices(raw) {
 }
 
 /**
+ * Whether a stored value is a choices record stamped by a newer build than this one.
+ * @param {*} raw
+ * @returns {boolean}
+ */
+export function isNewerChoices(raw) {
+    return Boolean(raw) && typeof raw === 'object' && Number.isFinite(raw.v) && raw.v > CHOICES_VERSION;
+}
+
+/**
  * A record's entries made safe to read: item hrids with a known mode (or a clear) and a finite stamp.
  * @param {*} raw - A stored value
  * @returns {Object<string, {mode: string|null, at: number}>} Empty for anything unreadable
@@ -108,13 +117,16 @@ export function toChoicesRecord(items, clearedAt = 0) {
 
 /**
  * The sync fold for one character's choices: per item the newer stamp wins (a clear is a stamp too), a tie
- * settles on the incoming one, and the later Clear all floor clears every entry stamped at or before it. A record this build cannot read never replaces one it can.
+ * settles on the incoming one, and the later Clear all floor clears every entry stamped at or before it. A record
+ * this build cannot read never replaces one it can, and a stored one from a newer build is kept.
  * @param {*} local - This device's stored value
  * @param {*} incoming - The downloaded (or uploading) value
  * @returns {*} A record, or one of the two as given when neither is readable
  */
 export function mergeChoiceRecords(local, incoming) {
     if (!isReadableChoices(incoming)) return isReadableChoices(local) ? local : incoming;
+    // A stored record from a newer build (a device rolled back) is never overwritten, as `writeChoice` never does
+    if (isNewerChoices(local)) return local;
     if (!isReadableChoices(local)) return incoming;
     const items = readChoices(local);
     for (const [hrid, entry] of Object.entries(readChoices(incoming))) {
