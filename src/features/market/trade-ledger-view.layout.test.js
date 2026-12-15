@@ -15,6 +15,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 
 const artwork = vi.hoisted(() => ({ navigate: vi.fn(), csv: vi.fn() }));
+const world = vi.hoisted(() => ({ weeks: [] }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     visibleTabsContainer: () => null,
     insertTabInOrder: () => {},
@@ -49,7 +50,7 @@ vi.mock('./estimated-listing-age.js', () => ({
 vi.mock('./mooket/market-price-store.js', () => ({ default: { get: () => null } }));
 vi.mock('../../utils/trade-ledger.js', () => ({
     aggregateLedger: () => ({
-        weeks: [],
+        weeks: world.weeks,
         items: [
             {
                 itemHrid: '/items/holy_cheese',
@@ -176,6 +177,21 @@ describe('the folded ledger dialog', () => {
         tradeLedgerView.minimizeCtl.refreshSummary();
         expect(line.textContent).toBe('Latest week: sold 2.5M net \u00b7 realized +120.0K');
         expect(content.textContent).not.toContain('could not be drawn');
+    });
+
+    test("a dialog reopened while folded shows this open's week at once, not the last open's", () => {
+        const content = open();
+        const line = content.querySelector('.toolasha-minimize-summary');
+        tradeLedgerView.minimizeCtl.setCollapsed(true);
+        expect(line.textContent).toBe('No trades yet');
+        tradeLedgerView.closeModal();
+        world.weeks = [{ soldCoinsNet: 2_500_000, realizedProfit: 120_000 }];
+        try {
+            tradeLedgerView.openModal();
+            expect(line.textContent).toBe('Latest week: sold 2.5M net \u00b7 realized +120.0K');
+        } finally {
+            world.weeks = [];
+        }
     });
 
     test('revenue with an unknown cost is named, and a week with no known cost says so', () => {

@@ -268,6 +268,8 @@ class StaleCapitalView {
 
         this.modal.style.display = 'flex';
         this.renderContent();
+        // A dialog reopened folded would show the last open's line until the next tick
+        this.minimizeCtl?.refreshSummary();
     }
 
     /**
