@@ -2527,7 +2527,7 @@ class ConsumablesPanel {
         };
         // Enter inside the form submits it just as the button does
         const onKey = (event) => {
-            if (event.key !== 'Enter' || this._buyStep !== step || step.pressed) return;
+            if (event.key !== 'Enter' || event.mwiPriceCommit || this._buyStep !== step || step.pressed) return;
             const modal = event.target?.closest?.(MODAL_SELECTOR);
             if (!modal) return;
             if (submitsHere(modal, findBuyConfirmButton(modal))) markSent();
