@@ -11,7 +11,8 @@
  * - market: `getItemPriceInfo` on the player's Buy side (profit pricing mode, patient tick); a buy is
  *   never taxed. A value-map estimate is no order anyone can fill, so it leaves the row incomplete.
  * - craft: `profitCalculator.calculateProfit` per recipe (materials and drinks on the Buy side).
- * - gather: `calculateGatheringProfit` through the Collection Optimizer's `gatherRoute`.
+ * - gather: `calculateGatheringProfit` through the Collection Optimizer's `gatherRoute`, including an action
+ *   whose drop Processing turns into the item (Milk into Cheese); with no Processing chance that row is locked.
  * - transmute: the calculator's setups through the optimizer's `transmuteSetups`.
  * - decompose: `calculateDecomposeProfit` per setup, the same basis (`alchemyRunBasis`) transmute uses.
  * - container: its drop table, plus the chest key a dungeon chest takes (`getKeyUnitCost`).
@@ -524,12 +525,15 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
         }
     }
 
-    // Gather
+    // Gather: a drop of the item, or a drop Processing turns into it (Milk into Cheese)
     const actionDetailMap = gameData.actionDetailMap || {};
     const levels = new Map((dataManager.getSkills?.() || []).map((skill) => [skill.skillHrid, skill.level]));
+    const processedFrom = processingSources(itemHrid, actionDetailMap);
     for (const [actionHrid, action] of Object.entries(actionDetailMap)) {
         if (!GATHERING_TYPES.includes(action?.type) || !Array.isArray(action.dropTable)) continue;
-        if (!action.dropTable.some((drop) => drop?.itemHrid === itemHrid)) continue;
+        const drops = action.dropTable.some((drop) => drop?.itemHrid === itemHrid);
+        const raw = action.dropTable.find((drop) => processedFrom.has(drop?.itemHrid))?.itemHrid ?? null;
+        if (!drops && !raw) continue;
         await yieldToBrowser();
         if (cancelled()) return null;
         const requirement = action.levelRequirement;
@@ -547,7 +551,9 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
                     getDrinkConcentration(equipment, itemDetailMap)
                 ),
             });
-        const base = { kind: 'gather', label: action.name, actionHrid };
+        // Only through Processing: the route is the gathering action with a Processing chance on it
+        const viaProcessing = drops ? '' : ` · Processing ${nameOf(raw)}`;
+        const base = { kind: 'gather', label: `${action.name}${viaProcessing}`, actionHrid };
         if (!open) {
             rows.push({
                 ...base,
@@ -562,7 +568,18 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
             if (cancelled()) return null;
             const route = gatherRoute(actionHrid, profit, { sell });
             const figures = route ? perTarget(route, itemHrid) : null;
-            if (!figures) continue;
+            if (!figures) {
+                // No Processing chance in the drinks (or gear) this skill uses: the raw drop never becomes the item
+                if (!drops) {
+                    rows.push({
+                        ...base,
+                        locked: `needs a Processing chance (Processing Tea) to turn ${nameOf(raw)} into ${nameOf(itemHrid)}`,
+                        perItem: null,
+                        secondsPerItem: null,
+                    });
+                }
+                continue;
+            }
             const drinksUnpriced = (profit?.drinkCosts || []).some((drink) => drink?.missingPrice);
             // A drink priced only by a value-map estimate has no order behind it (the drink rows carry no
             // estimate flag, so its price is read here)
@@ -707,6 +724,35 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
 
     const combat = combatZonesFor(itemHrid, gameData);
     return { rows, combat, ironCow, tradable, ironCowValuation: valuation };
+}
+
+/** The action types whose single-input recipe is a Processing conversion, as gathering-profit.js reads them */
+const PROCESSING_TYPES = Object.freeze([
+    '/action_types/cheesesmithing',
+    '/action_types/crafting',
+    '/action_types/tailoring',
+]);
+
+/**
+ * The raw gathered items Processing turns into an item: Milk for Cheese, Log for Lumber. Built the way the
+ * gathering calculator builds its conversion map (each processing-type action's first input to its first
+ * output, a later action winning), so a raw item is listed here exactly when that calculator converts it into
+ * this item. The figures still come from the calculator's `processingConversions`; this only picks actions.
+ * @param {string} itemHrid
+ * @param {Object} actionDetailMap
+ * @returns {Set<string>}
+ */
+export function processingSources(itemHrid, actionDetailMap) {
+    const conversions = new Map();
+    for (const action of Object.values(actionDetailMap || {})) {
+        if (!PROCESSING_TYPES.includes(action?.type)) continue;
+        const input = action.inputItems?.[0]?.itemHrid;
+        const output = action.outputItems?.[0]?.itemHrid;
+        if (input && output) conversions.set(input, output);
+    }
+    const sources = new Set();
+    for (const [input, output] of conversions) if (output === itemHrid) sources.add(input);
+    return sources;
 }
 
 /**

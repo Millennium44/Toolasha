@@ -33,6 +33,8 @@ const game = vi.hoisted(() => ({
     keyPrice: 500,
     profitCalls: 0,
     drinks: [],
+    /** Processing chance the milking drinks give (0: no Processing Tea) */
+    processing: 0,
 }));
 
 const ITEMS = vi.hoisted(() => ({
@@ -87,6 +89,13 @@ const GAME_DATA = vi.hoisted(() => ({
                 { itemHrid: '/items/cheese', dropRate: 0.1, minCount: 1, maxCount: 1 },
             ],
         },
+        // Milk only: Cheese comes from it through Processing alone
+        '/actions/milking/goat': {
+            name: 'Goat',
+            type: '/action_types/milking',
+            levelRequirement: { skillHrid: '/skills/milking', level: 1 },
+            dropTable: [{ itemHrid: '/items/milk', dropRate: 1, minCount: 2, maxCount: 2 }],
+        },
         '/actions/milking/dragon': {
             name: 'Dragon',
             type: '/action_types/milking',
@@ -106,6 +115,7 @@ const GAME_DATA = vi.hoisted(() => ({
         '/actions/cheesesmithing/cheese': {
             name: 'Cheese',
             type: '/action_types/cheesesmithing',
+            inputItems: [{ itemHrid: '/items/milk', count: 2 }],
             outputItems: [{ itemHrid: '/items/cheese', count: 1 }],
         },
     },
@@ -223,22 +233,47 @@ vi.mock('./profit-calculator.js', () => ({
         },
     },
 }));
+/** What the gathering calculator reports for Processing: per hour, `processing` of the raw units converted */
+const conversions = vi.hoisted(
+    () => (rawPerHour) =>
+        game.processing > 0
+            ? [
+                  {
+                      rawItemHrid: '/items/milk',
+                      processedItemHrid: '/items/cheese',
+                      conversionsPerHour: (rawPerHour * game.processing) / 2,
+                      rawConsumedPerHour: rawPerHour * game.processing,
+                  },
+              ]
+            : []
+);
+
 vi.mock('../actions/gathering-profit.js', () => ({
     calculateGatheringProfit: async (hrid) =>
-        hrid === '/actions/milking/cow'
+        hrid === '/actions/milking/goat'
             ? {
                   actionsPerHour: 100,
                   efficiencyMultiplier: 1,
-                  baseOutputs: [
-                      { itemHrid: '/items/milk', itemsPerHour: 100 },
-                      { itemHrid: '/items/cheese', itemsPerHour: 10 },
-                  ],
-                  processingConversions: [],
+                  baseOutputs: [{ itemHrid: '/items/milk', itemsPerHour: 200 }],
+                  processingConversions: conversions(200),
                   bonusRevenue: { bonusDrops: [] },
                   drinkCosts: [],
-                  drinkCostPerHour: 200,
+                  drinkCostPerHour: 300,
               }
-            : null,
+            : hrid === '/actions/milking/cow'
+              ? {
+                    actionsPerHour: 100,
+                    efficiencyMultiplier: 1,
+                    baseOutputs: [
+                        { itemHrid: '/items/milk', itemsPerHour: 100 },
+                        { itemHrid: '/items/cheese', itemsPerHour: 10 },
+                    ],
+                    processingConversions: conversions(100),
+                    bonusRevenue: { bonusDrops: [] },
+                    drinkCosts: [],
+                    drinkCostPerHour: 200,
+                }
+              : null,
 }));
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
@@ -284,6 +319,7 @@ import {
     perTarget,
     sortRows,
     shopOffers,
+    processingSources,
     combatZonesFor,
     creditIsPartial,
     expectedUnits,
@@ -311,6 +347,7 @@ beforeEach(() => {
     game.keyPrice = 500;
     game.profitCalls = 0;
     game.drinks = [];
+    game.processing = 0;
 });
 
 const byLabel = (rows, kind, label) => rows.find((row) => row.kind === kind && (!label || row.label === label));
@@ -644,6 +681,47 @@ describe('containerRow', () => {
         const row = containerRow('/items/mystery_crate', drops, '/items/cheese', 1, deps);
         expect(row.incomplete).toMatch(/not for sale/);
         expect(row.perItem).toBeNull();
+    });
+});
+
+describe('Processing routes', () => {
+    test('the raw items Processing turns into an item, read the way the gathering calculator reads them', () => {
+        expect([...processingSources('/items/cheese', GAME_DATA.actionDetailMap)]).toEqual(['/items/milk']);
+        expect(processingSources('/items/milk', GAME_DATA.actionDetailMap).size).toBe(0);
+    });
+
+    test('with Processing Tea, a gathering action that drops only Milk is a Cheese route, costed', async () => {
+        game.processing = 0.1;
+        const { rows } = await findItemRoutes('/items/cheese');
+        const goat = byLabel(rows, 'gather', 'Goat · Processing Milk');
+        // 200 milk an hour, 10% processed: 20 milk into 10 cheese; 180 milk sold
+        expect(goat.locked).toBeUndefined();
+        expect(goat.incomplete).toBeNull();
+        expect(goat.perItem.gross).toBeCloseTo(300 / 10);
+        expect(goat.perItem.credit).toBeCloseTo((180 * Math.floor(10 * TAX)) / 10);
+        expect(goat.secondsPerItem).toBeCloseTo(3600 / 10);
+    });
+
+    test('an action that drops Cheese and Milk stays one row, its Processing cheese counted in', async () => {
+        game.processing = 0.1;
+        const { rows } = await findItemRoutes('/items/cheese');
+        const cows = rows.filter((row) => row.kind === 'gather' && row.label.startsWith('Cow'));
+        expect(cows.map((row) => row.label)).toEqual(['Cow']);
+        // 10 dropped + 5 processed an hour
+        expect(cows[0].secondsPerItem).toBeCloseTo(3600 / 15);
+    });
+
+    test('without a Processing chance the route is listed, locked, never costed', async () => {
+        const { rows } = await findItemRoutes('/items/cheese');
+        const goat = byLabel(rows, 'gather', 'Goat · Processing Milk');
+        expect(goat.locked).toMatch(/Processing Tea/);
+        expect(goat.perItem).toBeNull();
+        expect(
+            sortRows(
+                rows.map((row) => ({ ...row, evaluation: evaluateRow(row, 1) })),
+                'cost'
+            ).at(-1).locked
+        ).toBeTruthy();
     });
 });
 
