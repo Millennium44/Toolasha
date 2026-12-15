@@ -46,6 +46,12 @@ const MAX_SUGGESTIONS = 12;
 /** A burst of price updates (a market refresh, a dropdown change) rebuilds once */
 const PRICE_REBUILD_DELAY_MS = 1000;
 /**
+ * Messages that can move gear or drinks: an equip is an item moving slot, a drink swap is a consumables message,
+ * a talisman edit is its own, and the running action's loadout rides on the queue. Each also fires for things that
+ * change no rate (every action completion moves the inventory), so the buff state version decides.
+ */
+const LOADOUT_EVENTS = ['items_updated', 'consumables_updated', 'talismans_updated', 'actions_updated'];
+/**
  * Settings that change a priced row: the Buy/Sell dropdowns, patient ticks and key pricing. The craft ones are read by profit-calculator.js (the upgrade input is bought or
  * crafted, and "direct recipe only" flattens it); the Iron Cow valuation is read for every price through
  * market-data.js. `profitCalc_excludeSellTax` is left out on purpose: the finder asks for the taxed figure.
@@ -153,6 +159,9 @@ class ItemFinder {
         this.priceUnsubscribers = PRICE_SETTING_KEYS.map((key) => config.onSettingChange?.(key, this.onPricesChanged));
         // A custom price edit reaches here too: it calls marketAPI.scheduleNotify (custom-price-overrides.js)
         marketAPI.on?.(this.onPricesChanged);
+        // Rates follow the gear and drinks: a swap makes the routes stale the same way a price change does
+        this.onLoadoutEvent = () => this.loadoutChanged();
+        for (const event of LOADOUT_EVENTS) dataManager.on(event, this.onLoadoutEvent);
     }
 
     /** Feature-registry teardown: the command, the panel and anything in flight */
@@ -161,6 +170,8 @@ class ItemFinder {
             unregisterCommand(COMMAND_NAME);
             if (this.onCharacterSwitched) dataManager.off('character_switched', this.onCharacterSwitched);
             this.onCharacterSwitched = null;
+            if (this.onLoadoutEvent) for (const event of LOADOUT_EVENTS) dataManager.off(event, this.onLoadoutEvent);
+            this.onLoadoutEvent = null;
             for (const unsubscribe of this.priceUnsubscribers || []) unsubscribe?.();
             this.priceUnsubscribers = null;
             if (this.onPricesChanged) marketAPI.off?.(this.onPricesChanged);
@@ -179,6 +190,7 @@ class ItemFinder {
             this.itemNames = null;
             this.result = null;
             this.pricedAt = null;
+            this.builtVersion = null;
             this.itemHrid = null;
             this.query = '';
             this.quantity = 1;
@@ -211,6 +223,16 @@ class ItemFinder {
             this.rebuildTimer = null;
             if (this.stale && this.panel?.isOpen?.()) this.build();
         }, PRICE_REBUILD_DELAY_MS);
+    }
+
+    /**
+     * Gear or drinks may have moved: only a change in the buff state version (equipment, drink slots, talismans,
+     * the running loadout) makes the routes stale, and it goes through the price path's debounce.
+     */
+    loadoutChanged() {
+        if (!this.itemHrid || this.builtVersion === null || this.builtVersion === undefined) return;
+        if ((dataManager.getBuffStateVersion?.() ?? null) === this.builtVersion) return;
+        this.pricesChanged();
     }
 
     /** Show the panel */
@@ -258,6 +280,7 @@ class ItemFinder {
         const generation = ++this.generation;
         const itemHrid = this.itemHrid;
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
+        this.builtVersion = dataManager.getBuffStateVersion?.() ?? null;
         this.computing = true;
         this.stale = false;
         this.error = null;
@@ -293,6 +316,16 @@ class ItemFinder {
         if (!dataManager.getInitClientData?.()?.itemDetailMap) {
             body.appendChild(el('div', 'Game data is not loaded yet.', { color: MUTED }));
             return;
+        }
+        // A swap while the panel was closed (no event since, or one that came before the close) still counts
+        if (
+            this.itemHrid &&
+            !this.computing &&
+            this.builtVersion !== null &&
+            this.builtVersion !== undefined &&
+            (dataManager.getBuffStateVersion?.() ?? null) !== this.builtVersion
+        ) {
+            this.stale = true;
         }
         if (this.stale && this.itemHrid && !this.computing) {
             this.build();

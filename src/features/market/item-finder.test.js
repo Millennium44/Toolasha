@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
     handlers: {},
     settingHandlers: {},
     marketListeners: [],
+    /** dataManager's buff state version: bumped by an equip, a drink swap, a talisman edit */
+    buffVersion: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -44,14 +46,15 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => state.gameData,
         getItemDetails: (hrid) => state.gameData?.itemDetailMap?.[hrid] || null,
         getCurrentCharacterId: () => state.characterId,
+        getBuffStateVersion: () => state.buffVersion,
         get characterItems() {
             return state.characterItems;
         },
         on: (event, handler) => {
             state.handlers[event] = handler;
         },
-        off: (event) => {
-            delete state.handlers[event];
+        off: (event, handler) => {
+            if (state.handlers[event] === handler) delete state.handlers[event];
         },
     },
 }));
@@ -127,6 +130,8 @@ beforeEach(() => {
         { itemHrid: CHEESE, count: 4, enhancementLevel: 0, itemLocationHrid: '/item_locations/inventory' },
     ];
     state.builds = 0;
+    state.buffVersion = 0;
+    state.handlers = {};
     state.marketListeners = [];
     state.settingHandlers = {};
     state.sim = makeSim();
@@ -435,6 +440,59 @@ describe('Item Finder panel', () => {
         state.panel.show();
         await flush();
         expect(state.builds).toBe(2);
+    });
+
+    describe('a gear or drink swap rebuilds the routes', () => {
+        const LOADOUT_EVENTS = ['items_updated', 'consumables_updated', 'talismans_updated', 'actions_updated'];
+
+        test.each(LOADOUT_EVENTS)('%s with a new buff state rebuilds once, after the debounce', async (event) => {
+            vi.useFakeTimers();
+            try {
+                itemFinder.pick(CHEESE);
+                await vi.advanceTimersByTimeAsync(0);
+                expect(state.builds).toBe(1);
+                state.buffVersion++;
+                state.handlers[event]();
+                state.handlers[event]();
+                await vi.advanceTimersByTimeAsync(1500);
+                expect(state.builds).toBe(2);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('an inventory change that moves no gear or drink does not rebuild', async () => {
+            vi.useFakeTimers();
+            try {
+                itemFinder.pick(CHEESE);
+                await vi.advanceTimersByTimeAsync(0);
+                state.handlers.items_updated();
+                state.handlers.consumables_updated();
+                await vi.advanceTimersByTimeAsync(1500);
+                expect(state.builds).toBe(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        test('a swap while closed rebuilds on the next open, even with no event heard', async () => {
+            itemFinder.pick(CHEESE);
+            await flush();
+            state.panel.hide();
+            state.buffVersion++;
+            expect(state.builds).toBe(1);
+            state.panel.show();
+            await flush();
+            expect(state.builds).toBe(2);
+        });
+
+        test('disable drops every listener, and a re-enable adds them back', () => {
+            for (const event of LOADOUT_EVENTS) expect(state.handlers[event]).toBeTypeOf('function');
+            itemFinder.disable();
+            for (const event of LOADOUT_EVENTS) expect(state.handlers[event]).toBeUndefined();
+            itemFinder.initialize();
+            for (const event of LOADOUT_EVENTS) expect(state.handlers[event]).toBeTypeOf('function');
+        });
     });
 
     test('disable drops the price listeners', () => {
