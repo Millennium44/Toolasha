@@ -8,6 +8,8 @@
 import dataManager from '../core/data-manager.js';
 import { ALCHEMY_TAB_TYPES, getAlchemyTabElements } from '../features/alchemy/alchemy-tabs.js';
 import { buildItemHash } from './item-hash.js';
+import { findActionInput } from './action-panel-helper.js';
+import { setReactInputValue } from './react-input.js';
 
 const INVENTORY_LOCATION = '/item_locations/inventory';
 
@@ -75,4 +77,52 @@ export async function selectAlchemyTab(actionType, schedule, stillWanted = () =>
             schedule(resolve, 100);
         });
     }
+}
+
+const ALCHEMY_PANEL_SELECTOR = '[class*="SkillActionDetail_alchemyComponent"]';
+
+/**
+ * The item the open Alchemy panel has selected, from its input tile's icon. Plain +0 stacks only: an
+ * enhanced selection or an icon-less input reads as null (nothing is filled for those).
+ * @param {Element} panel - The alchemy component
+ * @returns {string|null} The hrid
+ */
+function selectedAlchemyItem(panel) {
+    const container = panel.querySelector(
+        '[class*="SkillActionDetail_itemRequirements"] [class*="Item_itemContainer"]'
+    );
+    if (!container) return null;
+    if (/\+\d+/.test(container.querySelector('[class*="Item_enhancementLevel"]')?.textContent || '')) return null;
+    const use = container.querySelector('svg use');
+    const itemId = (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1];
+    return itemId ? `/items/${itemId}` : null;
+}
+
+/**
+ * Put a count in the Alchemy panel's Repeat box, once the panel shows the wanted item. Fills the count
+ * only: nothing here presses Start, and the catalyst slot is left as the player has it. Fails soft.
+ *
+ * @param {string} itemHrid - The item the panel must have selected
+ * @param {number} count - The Repeat count
+ * @param {(fn: Function, ms: number) => void} schedule - The caller's timer registry `scheduleTimeout`
+ * @param {() => boolean} [stillWanted] - Checked before each try; false stops the wait
+ * @returns {Promise<boolean>} Whether the count was filled
+ */
+export async function fillAlchemyCount(itemHrid, count, schedule, stillWanted = () => true) {
+    const wanted = Math.max(0, Math.ceil(Number(count) || 0));
+    if (!itemHrid || wanted <= 0) return false;
+    // About three seconds for the panel to mount and show the item
+    for (let i = 0; i < 30; i++) {
+        if (!stillWanted()) return false;
+        const panel = document.querySelector(ALCHEMY_PANEL_SELECTOR);
+        const input = panel ? findActionInput(panel) : null;
+        if (input && selectedAlchemyItem(panel) === itemHrid) {
+            setReactInputValue(input, String(wanted), { focus: false });
+            return true;
+        }
+        await new Promise((resolve) => {
+            schedule(resolve, 100);
+        });
+    }
+    return false;
 }
