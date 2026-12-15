@@ -593,8 +593,8 @@ describe('Fill all button', () => {
     });
 
     test('fillAllTarget: a book that cannot cover, or a cover above Max, falls back to Max', () => {
-        expect(fillAllTarget(ASKS, 5000, 100, 125)).toEqual({ price: 125, filled: 900, capped: true });
-        expect(fillAllTarget(ASKS, 1000, 100, 125)).toEqual({ price: 125, filled: 900, capped: true });
+        expect(fillAllTarget(ASKS, 5000, 100, 125)).toEqual({ price: 125, filled: 900, capped: true, visible: true });
+        expect(fillAllTarget(ASKS, 1000, 100, 125)).toEqual({ price: 125, filled: 900, capped: true, visible: false });
         expect(fillAllTarget(ASKS, 5000, 100, null)).toBeNull();
         expect(fillAllTarget(ASKS, 5000, 125, 125)).toBeNull();
         // Max reaches no ask the limit does not
@@ -629,7 +629,7 @@ describe('Fill all button', () => {
     test('a book that cannot cover offers Max with what fills there, and keeps the stay-as-order text', () => {
         deliverBook();
         const modal = openDialog({ quantity: '5,000', range: 'Tradable range: 50 - 125' });
-        expect(button(modal).textContent).toBe('Fill 900 at 125 (max)');
+        expect(button(modal).textContent).toBe('Fill 900 visible at 125 (max)');
         button(modal).click();
         expect(mocks.priceWrites).toEqual(['125']);
         expect(modal.querySelector('.mwi-buy-listing-fill').textContent).toContain('4,100 stay as a buy order at 125');
@@ -667,5 +667,36 @@ describe('Fill all button', () => {
         button(modal).click();
         expect(mocks.priceWrites).toEqual([]);
         expect(mocks.commits).toBe(0);
+    });
+
+    test('a book window that runs out is not stated as fact: no held figure, and Max is labeled visible', () => {
+        // Every visible ask is used and none sits above the limit: the book may continue past its top rows
+        const walk = walkAsks([{ price: 100, quantity: 20 }], 100, 25);
+        expect(fillText(walk, 100).text).toBe(
+            'Fills 20 for 2,000 (avg 100) from the visible book \u00b7 5 more may fill beyond it or stay as a buy order'
+        );
+        expect(fillText(walk, 100).text).not.toContain('held');
+        expect(
+            fillAllTarget(
+                [
+                    { price: 100, quantity: 20 },
+                    { price: 110, quantity: 3 },
+                ],
+                50,
+                100,
+                120
+            )
+        ).toEqual({
+            price: 120,
+            filled: 23,
+            capped: true,
+            visible: true,
+        });
+        deliverBook([
+            { listingId: 1, quantity: 20, price: 100 },
+            { listingId: 2, quantity: 3, price: 110 },
+        ]);
+        const modal = openDialog({ quantity: '50', range: 'Tradable range: 50 - 120' });
+        expect(button(modal).textContent).toBe('Fill 23 visible at 120 (max)');
     });
 });

@@ -165,7 +165,7 @@ export function walkAsks(asks, limit, quantity) {
  * @param {number} quantity - Units wanted
  * @param {number} limit - The price the form is set to
  * @param {number|null} max - The dialog's tradable-range Max, null when it names none
- * @returns {{price: number, filled: number, capped: boolean}|null} null when no price above `limit` fills more
+ * @returns {{price: number, filled: number, capped: boolean, visible?: boolean}|null} null when no price above `limit` fills more
  */
 export function fillAllTarget(asks, quantity, limit, max) {
     const levels = new Map();
@@ -189,7 +189,8 @@ export function fillAllTarget(asks, quantity, limit, max) {
     if (max === null || !(max > limit)) return null;
     const filled = walkAsks(asks, max, quantity).filled;
     if (!(filled > walkAsks(asks, limit, quantity).filled)) return null;
-    return { price: max, filled, capped: true };
+    // No visible level covers it: the book only shows its top rows, so what fills at Max is what is visible
+    return { price: max, filled, capped: true, visible: cover === null };
 }
 
 /**
@@ -199,7 +200,7 @@ export function fillAllTarget(asks, quantity, limit, max) {
  */
 export function fillAllLabel(target, quantity) {
     return target.capped
-        ? `Fill ${formatWithSeparator(target.filled)} at ${formatWithSeparator(target.price)} (max)`
+        ? `Fill ${formatWithSeparator(target.filled)}${target.visible ? ' visible' : ''} at ${formatWithSeparator(target.price)} (max)`
         : `Fill all ${formatWithSeparator(quantity)} at ${formatWithSeparator(target.price)}`;
 }
 
@@ -224,7 +225,12 @@ export function fillText(walk, limit) {
     if (walk.filled <= 0) return { text: 'None fill now', title: '' };
     const avg = coinText(walk.cost / walk.filled);
     let text;
-    if (walk.rest > 0) {
+    if (walk.rest > 0 && !walk.askAbove) {
+        // Every visible ask is used and the book shows only its top rows: more may fill beyond it, so no held figure
+        text = `Fills ${formatWithSeparator(walk.filled)} for ${coinText(walk.cost)} (avg ${avg}) from the visible book`;
+        if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+        text += ` \u00b7 ${formatWithSeparator(walk.rest)} more may fill beyond it or stay as a buy order`;
+    } else if (walk.rest > 0) {
         // Units no ask takes stay as an open buy order at the limit, paid for up front (measured live)
         text = `Fills ${formatWithSeparator(walk.filled)} now for ${coinText(walk.cost)} (avg ${avg})`;
         if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
