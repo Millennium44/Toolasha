@@ -274,7 +274,7 @@ describe('walkAsks and fillText', () => {
             { price: 59200000, quantity: 2 },
         ]);
         expect(fillText(walk, 59200000)).toEqual({
-            text: 'Avg 52.72M \u00b7 32.4M back',
+            text: 'You actually pay 263.6M \u00b7 avg 52.72M \u00b7 32.4M back',
             title: '3 @ 48.4M, 2 @ 59.2M; total 263.6M',
         });
     });
@@ -313,7 +313,9 @@ describe('walkAsks and fillText', () => {
     });
 
     test('a buy at exactly the ask pays no refund and says nothing about one', () => {
-        expect(fillText(walkAsks([{ price: 574, quantity: 4 }], 574, 4), 574).text).toBe('Avg 574');
+        expect(fillText(walkAsks([{ price: 574, quantity: 4 }], 574, 4), 574).text).toBe(
+            'You actually pay 2,296 \u00b7 avg 574'
+        );
     });
 });
 
@@ -362,10 +364,10 @@ describe('New Buy Listing fill line', () => {
         deliverBook(book());
         const modal = openForm();
         expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
-        expect(fill(modal).textContent).toBe('Avg 52.72M \u00b7 32.4M back');
+        expect(fill(modal).textContent).toBe('You actually pay 263.6M \u00b7 avg 52.72M \u00b7 32.4M back');
         expect(fill(modal).title).toBe('3 @ 48.4M, 2 @ 59.2M; total 263.6M');
         type(modal, '[class*="quantityInputs"] input', '2');
-        expect(fill(modal).textContent).toBe('Avg 48.4M \u00b7 21.6M back');
+        expect(fill(modal).textContent).toBe('You actually pay 96.8M \u00b7 avg 48.4M \u00b7 21.6M back');
         await setPrice(modal, '40,000,000');
         expect(fill(modal).textContent).toBe('None fill now');
     });
@@ -407,7 +409,7 @@ describe('New Buy Listing fill line', () => {
     test('an enhanced item walks the book of the form level', () => {
         deliverBook(book({ 5: { asks: [{ quantity: 1, price: 70000000 }], bids: [] } }));
         const modal = openForm({ enhancement: 5, quantity: '1', price: '70000000' });
-        expect(fill(modal).textContent).toBe('Avg 70M');
+        expect(fill(modal).textContent).toBe('You actually pay 70M \u00b7 avg 70M');
     });
 
     test('a Sell Listing form gets nothing, and turning the feature off removes the line', () => {
@@ -465,7 +467,7 @@ describe('Buy Now fill line', () => {
         deliverBook();
         const modal = openBuyNow();
         // 3 @ 1000 + 2 @ 1100 = 5200 for 5; price x qty = 5500
-        expect(fill(modal).textContent).toBe('Avg 1,040 \u00b7 300 back');
+        expect(fill(modal).textContent).toBe('You actually pay 5,200 \u00b7 avg 1,040 \u00b7 300 back');
         expect(fill(modal).title).toBe('3 @ 1,000, 2 @ 1,100; total 5,200');
         expect(modal.querySelector('.mwi-instant-order-gap')).not.toBeNull();
         expect(fill(modal).previousElementSibling).toBe(modal.querySelector('.mwi-instant-order-gap'));
@@ -475,7 +477,7 @@ describe('Buy Now fill line', () => {
         deliverBook(ASKS, [{ quantity: 1, price: 999 }]);
         const modal = openBuyNow();
         expect(modal.querySelector('.mwi-instant-order-gap')).toBeNull();
-        expect(fill(modal).textContent).toBe('Avg 1,040 \u00b7 300 back');
+        expect(fill(modal).textContent).toBe('You actually pay 5,200 \u00b7 avg 1,040 \u00b7 300 back');
         expect(fill(modal).previousElementSibling.textContent).toContain('You Pay');
     });
 
@@ -483,7 +485,9 @@ describe('Buy Now fill line', () => {
         deliverBook();
         const modal = openBuyNow({ quantity: '10' });
         // 7 fill at or below 1100: 3000 + 4400 = 7400; refund is 7 x 1100 - 7400 = 300
-        expect(fill(modal).textContent).toBe('Avg 1,057.14 \u00b7 300 back \u00b7 3 stay as a buy order at 1,100');
+        expect(fill(modal).textContent).toBe(
+            'Fills 7 now for 7,400 (avg 1,057.14) \u00b7 300 back \u00b7 3 stay as a buy order at 1,100 (3,300 held)'
+        );
         expect(fill(modal).title).toContain('3 @ 1,000, 4 @ 1,100; total 7,400');
     });
 
@@ -501,7 +505,9 @@ describe('Buy Now fill line', () => {
         const modal = document.querySelector('.modal');
         instantOrderGap.handleModal(modal);
         instantOrderGap.refresh(modal);
-        expect(fill(modal).textContent).toBe('Avg 28 \u00b7 70 back \u00b7 2 stay as a buy order at 30');
+        expect(fill(modal).textContent).toBe(
+            'Fills 35 now for 980 (avg 28) \u00b7 70 back \u00b7 2 stay as a buy order at 30 (60 held)'
+        );
     });
 
     test('no asks in range says none fill now', () => {

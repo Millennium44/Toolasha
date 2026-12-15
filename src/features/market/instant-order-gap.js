@@ -217,10 +217,17 @@ function coinText(value) {
  */
 export function fillText(walk, limit) {
     if (walk.filled <= 0) return { text: 'None fill now', title: '' };
-    let text = `Avg ${coinText(walk.cost / walk.filled)}`;
-    if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
-    // Units no ask takes stay as an open buy order at the limit, paid for up front (measured live)
-    if (walk.rest > 0) text += ` \u00b7 ${formatWithSeparator(walk.rest)} stay as a buy order at ${coinText(limit)}`;
+    const avg = coinText(walk.cost / walk.filled);
+    let text;
+    if (walk.rest > 0) {
+        // Units no ask takes stay as an open buy order at the limit, paid for up front (measured live)
+        text = `Fills ${formatWithSeparator(walk.filled)} now for ${coinText(walk.cost)} (avg ${avg})`;
+        if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+        text += ` \u00b7 ${formatWithSeparator(walk.rest)} stay as a buy order at ${coinText(limit)} (${coinText(walk.rest * limit)} held)`;
+    } else {
+        text = `You actually pay ${coinText(walk.cost)} \u00b7 avg ${avg}`;
+        if (walk.refund > 0) text += ` \u00b7 ${coinText(walk.refund)} back`;
+    }
     const shown = walk.levels
         .slice(0, MAX_LEVELS_SHOWN)
         .map((l) => `${formatWithSeparator(l.quantity)} @ ${coinText(l.price)}`);
