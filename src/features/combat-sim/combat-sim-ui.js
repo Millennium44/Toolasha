@@ -12366,7 +12366,11 @@ class CombatSimUI {
             const parts = [];
             if (Number.isFinite(entry.metrics.dps)) parts.push(`${formatKMB(Math.round(entry.metrics.dps))} DPS`);
             if (Number.isFinite(entry.metrics.profitPerHr)) {
-                parts.push(`${formatKMB(Math.round(entry.metrics.profitPerHr * 24))}/day`);
+                // The results' own qualifier (floor, ceiling, both, estimate), as plain text
+                const mark = profitFigureMark(entry.metrics)
+                    .replace(/<[^>]*>/g, '')
+                    .replace(/&nbsp;/g, '');
+                parts.push(`${mark}${formatKMB(Math.round(entry.metrics.profitPerHr * 24))}/day`);
             }
             const deaths = entry.simResult.deaths?.[entry.metricsTab] ?? 0;
             if (entry.hours > 0) parts.push(`${Number((deaths / entry.hours).toFixed(2))} deaths/h`);

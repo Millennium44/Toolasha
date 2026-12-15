@@ -1234,6 +1234,25 @@ describe('folded header status line', () => {
         ui._simHistory = [];
     });
 
+    test('a profit figure the results mark as a floor carries the same mark when folded', () => {
+        ui._simHistory = [
+            {
+                hours: 10,
+                metricsTab: 'player1',
+                metrics: { dps: 1600, profitPerHr: 2_000_000, unpricedDrops: ['/items/blueberry'] },
+                simResult: { deaths: { player1: 4 } },
+            },
+        ];
+        expect(ui._minimizedSummary()).toBe('Last: 1.6K DPS · \u226548.0M/day · 0.4 deaths/h');
+        ui._simHistory[0].metrics = {
+            ...ui._simHistory[0].metrics,
+            unpricedDrops: [],
+            unpricedCosts: ['/items/donut'],
+        };
+        expect(ui._minimizedSummary()).toContain('\u226448.0M/day');
+        ui._simHistory = [];
+    });
+
     test('an All Zones sweep is named, and a throwing read shows nothing', () => {
         ui._allZonesResults = [{}, {}];
         expect(ui._minimizedSummary()).toBe('Last: all zones, 2 results');
