@@ -51,10 +51,11 @@ vi.mock('./floating-panel.js', () => ({
 
 // The real minimize control folds the panel and persists the choice; the tests
 // below only need to say whether it is folded, and to be handed the toggle
-const minimize = vi.hoisted(() => ({ collapsed: false, onToggle: null, setCollapsed: null }));
+const minimize = vi.hoisted(() => ({ collapsed: false, onToggle: null, setCollapsed: null, summary: null }));
 vi.mock('./panel-minimize.js', () => ({
-    attachMinimize: ({ onToggle }) => {
+    attachMinimize: ({ onToggle, summary }) => {
         minimize.onToggle = onToggle;
+        minimize.summary = summary;
         minimize.setCollapsed = vi.fn();
         return {
             get collapsed() {
@@ -83,6 +84,7 @@ const SIZE = { width: 300, height: 200 };
 beforeEach(() => {
     minimize.collapsed = false;
     minimize.onToggle = null;
+    minimize.summary = null;
     minimize.setCollapsed = null;
     stacking.frontmost = true;
     stacking.opening = { left: 170, top: 170 };
@@ -888,5 +890,19 @@ describe('panelLine', () => {
         ).lastChild;
         expect(figure.style.whiteSpace).toBe('normal');
         expect(figure.style.minWidth).toBe('0');
+    });
+});
+
+describe('the folded header status line', () => {
+    test('a summary option is handed to the minimize control; none means nothing is handed over', () => {
+        const summary = () => 'Idle';
+        const withLine = createPanel({ id: 'with-summary', title: 'S', size: SIZE, draw: () => {}, summary });
+        withLine.show();
+        expect(minimize.summary).toBe(summary);
+        withLine.hide();
+        const without = createPanel({ id: 'no-summary', title: 'S', size: SIZE, draw: () => {} });
+        without.show();
+        expect(minimize.summary).toBeNull();
+        without.hide();
     });
 });
