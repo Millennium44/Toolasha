@@ -4465,7 +4465,10 @@ class LabyrinthClearRate {
      * @returns {Object|null}
      */
     exitBeaconStep() {
-        if (!this.routeCrossesHiddenRooms()) return null;
+        // While the Next step is held for a re-path the stored route is out of date, so what it crosses says
+        // nothing: the drawn plan's own beacons still left are the answer, and only those (see `heldBeaconStep`)
+        const held = this.stepHoldActive();
+        if (!held && !this.routeCrossesHiddenRooms()) return null;
         // A supply already armed is the armed-pick branch's; a second arm would fight it
         if (findLabyrinthPanel()?.state?.supplyMode) return null;
         const stepper = this.getStepper();
@@ -4474,6 +4477,8 @@ class LabyrinthClearRate {
         // and no re-run would follow; that beacon stays with the shroud branch below, after the exit beacons.
         const drawn = this.drawnBeaconStepPlan();
         if (drawn && this.currentBeaconStepPlan() !== drawn) return null;
+        // Held: a new plan is never drawn, only the current drawn one is carried on
+        if (held && !drawn) return null;
         const b = drawn ? stepper.describe('beacon') : { action: 'none', code: 'no-plan' };
         if (b.action === 'use' || b.action === 'room') {
             const label = `Next ▸ beacon ${b.x + 1},${b.y + 1}`;
@@ -4485,7 +4490,7 @@ class LabyrinthClearRate {
                 reason: `${b.reason}. Beacons come first: they light the way to the exit before rooms are queued.`,
             };
         }
-        if (b.code !== 'no-plan') return null;
+        if (held || b.code !== 'no-plan') return null;
         const characterId = dataManager.getCurrentCharacterId() ?? null;
         const tried = this._exitBeaconsTried;
         // A new run can start on the same floor number, so the run's start time is part of what was tried. Compared
@@ -4534,13 +4539,15 @@ class LabyrinthClearRate {
     async pressNextStep() {
         // A failed history read is tried again on a press, never in a loop
         this._skipHistoryFailed = null;
-        // Held for the re-path a reveal set off: the stored plan is from before the reveal, so nothing is queued
-        if (this.stepHoldActive()) {
+        const stepper = this.getStepper();
+        const d = this.describeNextStep();
+        // Held for the re-path a reveal set off: the stored plan is from before the reveal, so nothing is queued.
+        // Only a beacon step comes through (see `heldBeaconStep`); the step is read once, here, so a hold that
+        // began after the button was drawn cannot press a route step
+        if (this.stepHoldActive() && d.kind !== 'beacon') {
             this.refreshStepButtons();
             return;
         }
-        const stepper = this.getStepper();
-        const d = this.describeNextStep();
         if (d.kind === 'descend') {
             await stepper.pressDescent(() => this.describeNextStep());
             return;
@@ -4641,6 +4648,31 @@ class LabyrinthClearRate {
             label: 'Next (pathing…)',
             reason: 'Waiting for the path to finish after the reveal; the route drawn before it is out of date.',
         };
+    }
+
+    /**
+     * The one kind of step that does not wait for the re-path: a beacon. An armed beacon only needs its room
+     * picked (the pick never reads the route), and the drawn Beacons plan, while it is still the current one,
+     * carries on with its next beacon. A new plan is not drawn, and a route, shroud, skip or stale step all wait.
+     * The skip-beacons option still decides: with it skipping, only an armed beacon goes through.
+     * @returns {Object|null} Null when the step stays held
+     */
+    heldBeaconStep() {
+        const mode = findLabyrinthPanel()?.state?.supplyMode;
+        const note = ' The route is being redrawn after the reveal; this beacon does not depend on it.';
+        if (mode === 'beacon') {
+            const armed = this.getStepper().describe('beacon');
+            if (armed.action !== 'room') return null;
+            return {
+                ...armed,
+                kind: 'beacon',
+                label: `Next ▸ pick ${armed.x + 1},${armed.y + 1}`,
+                reason: `${armed.reason}.${note}`,
+            };
+        }
+        if (mode || this.skipDecision().mode === 'skip') return null;
+        const exit = this.exitBeaconStep();
+        return exit ? { ...exit, reason: `${exit.reason}${note}` } : null;
     }
 
     /** A reveal changed the floor and a re-path is coming: hold the Next step until it ends */
@@ -4908,7 +4940,7 @@ class LabyrinthClearRate {
      * @returns {Object}
      */
     describeNextStepBase() {
-        if (this.stepHoldActive()) return this.heldNextStep();
+        if (this.stepHoldActive()) return this.heldBeaconStep() || this.heldNextStep();
         const stepper = this.getStepper();
         const at = (step) => `${step.x + 1},${step.y + 1}`;
         const mode = findLabyrinthPanel()?.state?.supplyMode;

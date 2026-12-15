@@ -699,6 +699,105 @@ describe('Next places the exit beacons before it queues rooms', () => {
             expect(runPath).not.toHaveBeenCalled();
         });
     });
+
+    describe('while the Next step is held for the re-path a reveal set off', () => {
+        const HELD = 'Next (pathing…)';
+        const hold = () => {
+            // A re-path is on its way and a reveal marked the floor: the real hold, not a stubbed answer
+            labyrinthClearRate._pathQueued = true;
+            labyrinthClearRate.markStepPlanStale();
+            expect(labyrinthClearRate.stepHoldActive()).toBe(true);
+        };
+        afterEach(() => {
+            labyrinthClearRate.clearStepHold();
+            settings.map.delete('labyrinthSkipBeacons');
+        });
+
+        test('an armed beacon is picked at once, and the press picks it', async () => {
+            drawPlan();
+            await labyrinthClearRate.pressNextStep();
+            expect(gamePanel.state.supplyMode).toBe('beacon');
+            hold();
+            const next = labyrinthClearRate.describeNextStep();
+            expect(next).toMatchObject({ kind: 'beacon', action: 'room', idx: 6, label: 'Next ▸ pick 3,2' });
+            expect(next.reason).toContain('route is being redrawn');
+            await labyrinthClearRate.pressNextStep();
+            expect(press).toHaveBeenLastCalledWith('beacon');
+            expect(gamePanel.state.supplyMode).toBeNull();
+        });
+
+        test('the next beacon of the current drawn plan goes through, even when the stale route crosses nothing hidden', async () => {
+            drawPlan();
+            labyrinthClearRate.currentBeaconStepPlan().placed.add(6);
+            reveal(2, 3, 6, 7);
+            expect(labyrinthClearRate.routeCrossesHiddenRooms()).toBe(false);
+            hold();
+            const next = labyrinthClearRate.describeNextStep();
+            expect(next).toMatchObject({ kind: 'beacon', action: 'use', stage: 'exit-beacons', idx: 5 });
+            expect(next.reason).toContain('route is being redrawn');
+            await labyrinthClearRate.pressNextStep();
+            expect(press).toHaveBeenLastCalledWith('beacon');
+            expect(gamePanel.state.supplyMode).toBe('beacon');
+        });
+
+        test('a drawn plan that is no longer the current one stays held', async () => {
+            // Room 2 is hidden and planned as a shroud, and no drawn beacon covers it: the current plan is the
+            // one-beacon plan made up for it, not the drawn one
+            labyrinthClearRate.storeShroudStepPlan(SIDE, [2], [1, 2, 3, 7]);
+            labyrinthClearRate._beaconPlanCells = { fills: [], centers: [{ idx: 4, label: 'B1', watch: [7] }] };
+            expect(labyrinthClearRate.currentBeaconStepPlan()).not.toBe(labyrinthClearRate.drawnBeaconStepPlan());
+            hold();
+            expect(labyrinthClearRate.describeNextStep()).toMatchObject({ kind: null, label: HELD });
+            press.mockClear();
+            await labyrinthClearRate.pressNextStep();
+            expect(press).not.toHaveBeenCalled();
+        });
+
+        test('no plan drawn: held, and a new plan is not offered or drawn', async () => {
+            hold();
+            expect(labyrinthClearRate.describeNextStep()).toMatchObject({ kind: null, label: HELD, code: 'pathing' });
+            await labyrinthClearRate.pressNextStep();
+            expect(runBeacons).not.toHaveBeenCalled();
+            expect(press).not.toHaveBeenCalled();
+        });
+
+        test('a route step next stays held, and a press queues nothing', async () => {
+            drawPlan();
+            // Beacons all placed and the route clear of hidden rooms: only the route is left
+            const plan = labyrinthClearRate.currentBeaconStepPlan();
+            [6, 5, 4].forEach((i) => plan.placed.add(i));
+            reveal(2, 3, 6, 7);
+            hold();
+            expect(labyrinthClearRate.describeNextStep()).toMatchObject({ kind: null, label: HELD });
+            await labyrinthClearRate.pressNextStep();
+            expect(press).not.toHaveBeenCalled();
+        });
+
+        test('an armed shroud stays held', () => {
+            drawPlan();
+            gamePanel.state.supplyMode = 'shroud';
+            hold();
+            expect(labyrinthClearRate.describeNextStep()).toMatchObject({ kind: null, label: HELD });
+        });
+
+        test('skip mode: an armed beacon goes through, but no exit beacon is offered', async () => {
+            drawPlan();
+            vi.spyOn(labyrinthClearRate, 'skipDecision').mockReturnValue({ mode: 'skip' });
+            hold();
+            expect(labyrinthClearRate.describeNextStep()).toMatchObject({ kind: null, label: HELD });
+            gamePanel.state.supplyMode = 'beacon';
+            expect(labyrinthClearRate.describeNextStep()).toMatchObject({ kind: 'beacon', action: 'room' });
+        });
+
+        test('hold off: unchanged', () => {
+            drawPlan();
+            expect(labyrinthClearRate.stepHoldActive()).toBe(false);
+            const next = labyrinthClearRate.describeNextStep();
+            expect(next).toMatchObject({ kind: 'beacon', action: 'use', stage: 'exit-beacons', idx: 6 });
+            expect(next.reason).not.toContain('route is being redrawn');
+            expect(next.reason).toContain('light the way to the exit');
+        });
+    });
 });
 
 describe('Next offers the descent once the exit is cleared', () => {
