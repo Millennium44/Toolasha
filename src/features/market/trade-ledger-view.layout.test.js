@@ -177,4 +177,21 @@ describe('the folded ledger dialog', () => {
         expect(line.textContent).toBe('Latest week: sold 2.5M net \u00b7 realized +120.0K');
         expect(content.textContent).not.toContain('could not be drawn');
     });
+
+    test('revenue with an unknown cost is named, and a week with no known cost says so', () => {
+        const content = open();
+        const line = content.querySelector('.toolasha-minimize-summary');
+        tradeLedgerView.minimizeCtl.setCollapsed(true);
+        tradeLedgerView.aggregates = {
+            weeks: [{ soldCoinsNet: 2_500_000, realizedProfit: 120_000, unmatchedRevenue: 300_000 }],
+            items: [],
+        };
+        tradeLedgerView.minimizeCtl.refreshSummary();
+        expect(line.textContent).toBe(
+            'Latest week: sold 2.5M net \u00b7 realized +120.0K on matched sales (300.0K with unknown cost)'
+        );
+        tradeLedgerView.aggregates = { weeks: [{ soldCoinsNet: 500_000, realizedProfit: null }], items: [] };
+        tradeLedgerView.minimizeCtl.refreshSummary();
+        expect(line.textContent).toBe('Latest week: sold 500.0K net \u00b7 realized \u2014 (no ledger-known cost)');
+    });
 });

@@ -539,7 +539,15 @@ class TradeLedgerView {
         const week = this.aggregates?.weeks?.[0];
         if (!week) return 'No trades yet';
         const parts = [`Latest week: sold ${this.formatCoins(week.soldCoinsNet)} net`];
-        if (week.realizedProfit !== null) parts.push(`realized ${this.formatSigned(week.realizedProfit)}`);
+        // The same qualifiers the week lines carry: a realized figure covers only the sales whose cost is known
+        if (week.realizedProfit !== null) {
+            const matched = week.unmatchedRevenue > 0 ? ' on matched sales' : '';
+            const unknown =
+                week.unmatchedRevenue > 0 ? ` (${this.formatCoins(week.unmatchedRevenue)} with unknown cost)` : '';
+            parts.push(`realized ${this.formatSigned(week.realizedProfit)}${matched}${unknown}`);
+        } else if (week.soldCoinsNet > 0) {
+            parts.push('realized \u2014 (no ledger-known cost)');
+        }
         return parts.join(' \u00b7 ');
     }
 
