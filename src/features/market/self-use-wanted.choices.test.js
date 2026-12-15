@@ -216,6 +216,32 @@ describe('a failed read', () => {
     });
 });
 
+describe('the basis a choice is saved on', () => {
+    test('is the stored mark, not a cache another tab or a pull has outrun', async () => {
+        // This tab loaded the marks while the item was unmarked
+        await selfUseWanted.load();
+        // Another tab marks it; its write announcement has not been heard here yet
+        state.stored.selfUseWanted_main = { v: 2, items: [FRENZY] };
+        expect(await selfUseWanted.setChoice(FRENZY, 'retransmute')).toBe(true);
+        expect(state.stored.selfUseChoices_main.items[FRENZY].basis).toBe('marked');
+        // Once the mark reaches this tab, the newer press still applies
+        await selfUseWanted.load();
+        for (const listener of state.writeListeners) {
+            listener({ storeName: 'settings', keys: ['selfUseWanted_main'], origin: 'remote' });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(selfUseWanted.isMarked(FRENZY)).toBe(true);
+        expect(selfUseWanted.getChoice(FRENZY)).toBe('retransmute');
+    });
+
+    test('a marks read that fails saves nothing rather than guess the basis', async () => {
+        state.stored.selfUseWanted_main = { v: 2, items: [FRENZY] };
+        state.failReads = true;
+        expect(await selfUseWanted.setChoice(FRENZY, 'ignore')).toBe(false);
+        expect(state.stored.selfUseChoices_main).toBeUndefined();
+    });
+});
+
 describe('which character a write is for', () => {
     test('a write meant for another character than the current one is refused and stamps nobody', async () => {
         state.charId = 'alt';

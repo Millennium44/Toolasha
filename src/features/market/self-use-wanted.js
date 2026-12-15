@@ -286,8 +286,24 @@ async function writeChoice(itemHrid, mode, owner) {
     const charId = currentCharId();
     if (owner !== undefined && owner !== null && owner !== charId) return false;
     watchOtherTabs();
-    // The mark the item carries now is the basis the choice is made on
-    const marks = await load();
+    // The mark the item carries now is the basis the choice is made on: read from storage, not the cache, which
+    // another tab's mark or a sync pull can have outrun (a stale basis retires the new choice the moment the cache
+    // catches up). A read that fails saves nothing rather than guess. The cache is still loaded: `getChoice` reads
+    // the mark from it
+    let marks;
+    try {
+        await load();
+        if (charId !== currentCharId()) return false;
+        const probed = await storage.tryGet(keyFor(charId), 'settings');
+        if (!probed) {
+            console.error('[SelfUseWanted] Saved choice not written: the keep list could not be read');
+            return false;
+        }
+        marks = probed.found ? parseStored(probed.value) : [];
+    } catch (error) {
+        console.error('[SelfUseWanted] Saved choice not written: reading the keep list failed:', error);
+        return false;
+    }
     if (charId !== currentCharId()) return false;
     const basis = marks.includes(itemHrid) ? 'marked' : 'unmarked';
     let refused = false;
