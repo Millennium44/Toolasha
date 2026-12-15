@@ -33,6 +33,7 @@ import {
     buildSlicer,
 } from './weapon-switch.js';
 import { randomSeed } from './engine/rng.js';
+import { profitGapMark } from './combat-sim-ui.js';
 import { saleTaxRateOf } from './upgrade-advisor.js';
 import { maxConcurrentSims } from './sim-performance-settings.js';
 import { outputTaxRate } from '../../utils/profit-helpers.js';
@@ -245,17 +246,20 @@ const METRICS = [
 ];
 
 /**
- * One figure, marked when it rests on something unpriced: a running cost (a coffee, food, a key) nothing prices is
- * counted as 0, so the profit is at most what is shown.
+ * One figure, marked when it rests on something unpriced: a drop counted as 0 makes the profit at least what is
+ * shown (≥), a running cost counted as free at most (≤), both neither (?).
  * @param {Object} metric - From METRICS
  * @param {Object} m - Metrics from `computeMetrics`
  * @returns {string} HTML
  */
 export function metricValueHtml(metric, m) {
     const text = metric.fmt(metric.read(m));
-    const unpriced = metric.key === 'profit' ? m.unpricedCost || [] : [];
-    if (!unpriced.length) return text;
-    return `<span data-unpriced-cost title="Running cost unpriced, counted as 0: ${esc(unpriced.join(', '))}">≤ ${text} <span style="color:#ff9800;">*</span></span>`;
+    if (metric.key !== 'profit') return text;
+    // Same rule as the results table: a drop left out is a floor, a cost left out a ceiling, both neither
+    const costs = m.unpricedCost || [];
+    const drops = (m.unpriced || []).filter((hrid) => !costs.includes(hrid));
+    const mark = profitGapMark({ unpricedDrops: drops, unpricedCosts: costs });
+    return mark ? `${mark}${text}` : text;
 }
 
 /**

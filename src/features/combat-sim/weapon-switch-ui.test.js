@@ -6,7 +6,15 @@ const prices = vi.hoisted(() => ({ buy: {}, sell: {} }));
 const runs = vi.hoisted(() => ({ calls: [], impl: null, build: null, sweeps: [], sweep: null }));
 
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getInventory: () => null, getInitClientData: () => null, characterData: {} },
+    default: {
+        getInventory: () => null,
+        getInitClientData: () => null,
+        characterData: {},
+        on: () => {},
+        off: () => {},
+        getItemDetails: () => null,
+        getCurrentCharacterId: () => null,
+    },
 }));
 vi.mock('./combat-sim-adapter.js', () => ({
     seedSimPriceCache: vi.fn((cache) => cache),
@@ -60,6 +68,7 @@ import {
     costLineHtml,
     inputSignature,
     kitSaleHtml,
+    metricValueHtml,
     netText,
 } from './weapon-switch-ui.js';
 import { gameData, slasher, inventory, learned, TWO } from './__fixtures__/weapon-switch-fixture.js';
@@ -461,6 +470,20 @@ describe('Switch weapon panel', () => {
 });
 
 describe('figures resting on something unpriced, and what a result is keyed by', () => {
+    test('profit marks follow the results table: drops only at least, costs only at most, both unknown', () => {
+        const profit = { key: 'profit', read: (m) => m.profitPerHour * 24, fmt: (v) => String(v) };
+        const m = (extra) => ({ profitPerHour: 1, ...extra });
+        const drop = metricValueHtml(profit, m({ unpriced: ['/items/a'] }));
+        expect(drop).toContain('data-unpriced-floor');
+        expect(drop).toContain('≥');
+        const cost = metricValueHtml(profit, m({ unpriced: ['/items/c'], unpricedCost: ['/items/c'] }));
+        expect(cost).toContain('≤');
+        const both = metricValueHtml(profit, m({ unpriced: ['/items/a', '/items/c'], unpricedCost: ['/items/c'] }));
+        expect(both).toContain('data-unpriced-profit');
+        expect(both).not.toContain('≤');
+        expect(metricValueHtml(profit, m({}))).toBe('24');
+    });
+
     test('a profit with an unpriced running cost is marked at most, and Match shows on each ranking row', async () => {
         runs.impl = async (params) => ({
             metrics: new Map(
@@ -474,7 +497,7 @@ describe('figures resting on something unpriced, and what a result is keyed by',
         press('[data-switch-run="rank"]');
         await flush();
         const row = mount.querySelector('[data-switch-rank-row="current"]');
-        expect(row.querySelector('[data-unpriced-cost]').textContent).toContain('≤');
+        expect(row.querySelector('[data-unpriced-ceiling]').textContent).toContain('≤');
         expect(row.textContent).toContain('Match: Equivalent tier');
     });
 
