@@ -17,6 +17,7 @@
  */
 
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from './profit-constants.js';
+import { currentBeltHrid } from './talisman-belt-aliases.js';
 
 /**
  * How many fill records are kept per character, oldest-out.
@@ -395,11 +396,14 @@ export function aggregateLedger(records) {
     const weeks = new Map(); // weekStart -> aggregate
 
     const itemFor = (record) => {
-        const key = `${record.itemHrid}:${record.enhancementLevel || 0}`;
+        // A belt filled before the 2026-12-13 rename groups with its fills after it, so a buy under the old name
+        // is the cost a sell under the new one is matched against
+        const itemHrid = currentBeltHrid(record.itemHrid);
+        const key = `${itemHrid}:${record.enhancementLevel || 0}`;
         let item = items.get(key);
         if (!item) {
             item = {
-                itemHrid: record.itemHrid,
+                itemHrid,
                 enhancementLevel: record.enhancementLevel || 0,
                 boughtQty: 0,
                 boughtCoins: 0,

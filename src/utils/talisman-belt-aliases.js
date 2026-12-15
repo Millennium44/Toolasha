@@ -71,6 +71,15 @@ export function otherBeltHrid(hrid) {
 }
 
 /**
+ * A belt's current (post-rename) hrid, for grouping records saved under either name; any other hrid unchanged.
+ * @param {string|null|undefined} hrid
+ * @returns {string|null|undefined}
+ */
+export function currentBeltHrid(hrid) {
+    return (hrid && OLD_TO_NEW[hrid]) || hrid;
+}
+
+/**
  * The hrids to look an item up under in a store keyed by item hrid, in order: the hrid asked with first, then a
  * belt's other name. When a store holds both names for one belt, the entry under the hrid asked with wins (callers
  * ask with the name the game lists now). Stored records are never rewritten; only the lookup is.

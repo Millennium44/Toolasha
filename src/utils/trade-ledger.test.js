@@ -320,6 +320,16 @@ describe('aggregateLedger', () => {
         };
     }
 
+    test('a belt bought under its old hrid and sold under its new one is one item with the sale matched', () => {
+        const { items } = aggregateLedger([
+            record({ itemHrid: '/items/large_talisman_belt', quantity: 1, price: 1000, coins: 1000 }),
+            record({ itemHrid: '/items/orions_belt', side: 'sell', quantity: 1, price: 1500, coins: 1440, t: t(6) }),
+        ]);
+        expect(items).toHaveLength(1);
+        expect(items[0]).toMatchObject({ itemHrid: '/items/orions_belt', boughtQty: 1, soldQty: 1, matchedQty: 1 });
+        expect(items[0].realizedProfit).toBe(440);
+    });
+
     test('buys and sells aggregate into per-item quantities and averages', () => {
         const { items } = aggregateLedger([
             record({ quantity: 10, coins: 1000 }),
