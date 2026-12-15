@@ -10,7 +10,7 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /** The device's sync settings, and its bookkeeping records (what storage holds under the settings store) */
-const device = vi.hoisted(() => ({ settings: {}, records: new Map(), localText: '' }));
+const device = vi.hoisted(() => ({ settings: {}, records: new Map(), localText: '', failFolds: 0 }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -20,10 +20,21 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 // This device's payload, as `buildPayloadJSON` would build it; everything else in the payload module is real
-vi.mock('./sync-payload.js', async (importOriginal) => ({
-    ...(await importOriginal()),
-    buildPayloadJSON: async () => device.localText,
-}));
+// `failFolds`: that many upload merges throw first, as a fold that breaks does
+vi.mock('./sync-payload.js', async (importOriginal) => {
+    const real = await importOriginal();
+    return {
+        ...real,
+        buildPayloadJSON: async () => device.localText,
+        mergeForUploadSliced: async (...args) => {
+            if (device.failFolds > 0) {
+                device.failFolds -= 1;
+                throw new Error('fold broke');
+            }
+            return real.mergeForUploadSliced(...args);
+        },
+    };
+});
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _name, fallback = null) => (device.records.has(key) ? device.records.get(key) : fallback),
@@ -971,6 +982,34 @@ describe('a device that never chose a layout follows the gist', () => {
             const { settings } = JSON.parse(await headPayload()).stores;
             expect(settings.actionSortMode_shared).toEqual({ value: 'mine, newer' });
             expect(settings.actionSortMode_older).toEqual({ value: 'added there' });
+        });
+
+        test('one put back whole when its fold fails stays a stale copy to the next merge', async () => {
+            gist.inlineManifest = true;
+            const { wholeKeyHashes } = await import('./sync-payload.js');
+            const exchanged = shared('mine, pushed');
+            joinedAt(await olderBuildPush(exchanged, { syncSeq: 9 }), false);
+            device.records.set('toolasha_sync_lastHash', contentHash(exchanged));
+            device.records.set('toolasha_sync_baseline', wholeKeyHashes(exchanged));
+            device.localText = shared('mine, newer');
+            gist.beforePatch = async () => {
+                gist.beforePatch = null;
+                await unraisedPush(shared('before', { actionSortMode_older: { value: 'added there' } }), 3);
+            };
+            // The fold of the replaced copy breaks: the push puts it back as it was, under a raised counter
+            device.failFolds = 1;
+            expect(await pushQuietly()).toMatchObject({ ok: false });
+            expect(headManifest().basedOn).toBeTruthy();
+            expect(headManifest().syncSeq).toBeGreaterThan(9);
+            expect(headManifest().unraisedCopy).toBe(true);
+            expect(JSON.parse(await headPayload()).stores.settings.actionSortMode_shared).toEqual({ value: 'before' });
+
+            // The next automatic push merges it without taking its stale value
+            expect(await pushQuietly()).toMatchObject({ ok: true });
+            const { settings } = JSON.parse(await headPayload()).stores;
+            expect(settings.actionSortMode_shared).toEqual({ value: 'mine, newer' });
+            expect(settings.actionSortMode_older).toEqual({ value: 'added there' });
+            expect(headManifest().unraisedCopy).toBeUndefined();
         });
     });
 

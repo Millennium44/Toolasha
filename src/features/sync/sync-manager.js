@@ -213,6 +213,13 @@ const KEY_MERGE_HELD = 'toolasha_sync_mergeHeld';
 const KEY_UNAPPLIED = 'toolasha_sync_unapplied';
 
 /**
+ * Manifest field: the content is a pre-3.65 stale copy (see `writtenUnraised`) that a restore put back under a
+ * raised counter and a `basedOn` of its own. `true` when set. An older build ignores a manifest field it does not
+ * know, and the next push by any build writes a manifest without it.
+ */
+const UNRAISED_COPY = 'unraisedCopy';
+
+/**
  * The gist version (a `history` entry) this device's last push produced.
  *
  * GitHub takes every gist write unconditionally, so another device's write
@@ -1852,6 +1859,21 @@ class SyncManager {
     }
 
     /**
+     * This device's counter, for telling whether a revision a restore puts back is a stale copy. Null when it
+     * cannot be read: the restore then goes back unmarked, as before.
+     * @returns {Promise<number|null>} The counter
+     * @private
+     */
+    async _ownSeqForRestore() {
+        try {
+            return readSeq(await readBookkeeping(KEY_LAST_SYNCED_SEQ, null));
+        } catch (error) {
+            console.warn('[Sync] Could not read the counter for a restore:', error);
+            return null;
+        }
+    }
+
+    /**
      * Restore the newest replaced revision with the older replaced ones folded
      * into it, so data unique to any of them stays in the gist.
      * @param {string} token - GitHub token
@@ -1872,6 +1894,9 @@ class SyncManager {
             const payloads = [];
             // Whether every replaced push was split: one in chunks may be an older build's, which must still read it
             let allSplit = isSplitManifest(newest.manifest);
+            // Whether any of them is a pre-3.65 stale copy: the restore then says so (see UNRAISED_COPY)
+            const ownSeq = await this._ownSeqForRestore();
+            let staleCopy = writtenUnraised(newest.manifest, ownSeq);
             for (const olderVersion of older) {
                 const revision = await this._readRemote(token, gistId, null, null, olderVersion);
                 // Two game servers' writes are never folded together: the newest goes back as it was
@@ -1881,6 +1906,7 @@ class SyncManager {
                     return false;
                 }
                 if (!isSplitManifest(revision.manifest)) allSplit = false;
+                if (writtenUnraised(revision.manifest, ownSeq)) staleCopy = true;
                 payloads.push(revision.payload);
             }
             payloads.push(newest.payload);
@@ -1907,6 +1933,7 @@ class SyncManager {
                     hash: contentHash(text),
                     ...(compressed ? { compressed } : {}),
                     ...(encrypted ? { encrypted } : {}),
+                    ...(staleCopy ? { [UNRAISED_COPY]: true } : {}),
                 },
                 chunks,
                 0,
@@ -1965,7 +1992,12 @@ class SyncManager {
             const revision = await readSyncGistRevision(token, gistId, version);
             if (own.opToken !== undefined && !this._stillOwns(own.opToken)) return false;
             // `basedOn` is the write's own: the restore is based on what it undoes
-            const { basedOn: _basedOn, ...manifest } = revision.manifest;
+            const { basedOn: _basedOn, ...restored } = revision.manifest;
+            // The write adds its own `basedOn` and raises the counter: a pre-3.65 stale copy is marked as one, so
+            // every reader still keeps its own whole-value keys over it (see UNRAISED_COPY)
+            const manifest = writtenUnraised(revision.manifest, await this._ownSeqForRestore())
+                ? { ...restored, [UNRAISED_COPY]: true }
+                : restored;
             // Put back in the revision's own layout, whatever this device writes: its packed files are written
             // as they were, never opened, since this is the restore for a revision this device cannot read
             const split = isSplitManifest(manifest);
@@ -4927,6 +4959,9 @@ function movedBelow(listed, seen, ownSeq) {
  * read a large gist's counter, before 3.99) was merged first, so its values are real edits and the usual merge
  * takes them; a tie from one is two devices pushing from the same base, which the stamps decide.
  *
+ * A restore of such a copy (`_restoreReplaced`, `_restoreFolded`) writes it under a raised counter and a `basedOn`
+ * of its own, so it carries {@link UNRAISED_COPY} instead, which this reads first.
+ *
  * The caller also checks the content is not what this device last exchanged.
  * @param {Object|null} manifest - The gist's manifest
  * @param {number|null} ownSeq - This device's counter
@@ -4934,6 +4969,8 @@ function movedBelow(listed, seen, ownSeq) {
  */
 function writtenUnraised(manifest, ownSeq) {
     if (ownSeq === null || ownSeq === undefined || !manifest || typeof manifest !== 'object') return false;
+    // Such a copy put back by a restore, which gave it a `basedOn` and a raised counter of its own
+    if (manifest[UNRAISED_COPY] === true) return true;
     if (manifest.basedOn || manifest.devices) return false;
     const seq = readSeq(manifest.syncSeq);
     return seq === null || seq <= ownSeq;

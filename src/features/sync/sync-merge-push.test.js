@@ -1740,7 +1740,15 @@ describe("an older build's stale copy under a counter it did not raise (#1354)",
         payload.stores.xpHistory.testHistory_c1 = [...payload.stores.xpHistory.testHistory_c1, 'b-entry'];
         // Its own whole-key change, which is lost as it was before (mild)
         payload.stores.settings.charmPanelFolds = 'b-own';
-        const { basedOn: _based, hash: _hash, bytes: _bytes, ...manifest } = gist.state.manifest;
+        const {
+            basedOn: _based,
+            hash: _hash,
+            bytes: _bytes,
+            devices: _devices,
+            devicesSince: _devicesSince,
+            devicesBasedOn: _devicesBasedOn,
+            ...manifest
+        } = gist.state.manifest;
         gist.etag += 1;
         gist.state = {
             manifest: { ...manifest, exportedAt: payload.exportedAt, ...(syncSeq === null ? {} : { syncSeq }) },
