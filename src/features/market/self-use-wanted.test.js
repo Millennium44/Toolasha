@@ -265,7 +265,7 @@ describe('marking items', () => {
     test('toggle adds an hrid for the current character, persists it, and removes it again', async () => {
         expect(await selfUseWanted.toggle('/items/frenzy')).toBe(true);
         expect(state.stored.selfUseWanted_main).toEqual(rec(['/items/frenzy']));
-        expect(state.writes.at(-1)).toEqual({ key: 'selfUseWanted_main', store: 'settings' });
+        expect(state.writes).toContainEqual({ key: 'selfUseWanted_main', store: 'settings' });
         expect(selfUseWanted.isMarked('/items/frenzy')).toBe(true);
 
         expect(await selfUseWanted.toggle('/items/frenzy')).toBe(false);

@@ -283,14 +283,32 @@ describe('a newer mark retires an older choice', () => {
         // The tooltip K chip marks it
         await selfUseWanted.setKept(FRENZY, true);
         expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
-        // The entry is still stored (another build never sees a deletion), but never applies against its basis
-        expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBe('retransmute');
-        // Unmarking it again restores the old basis: a new press is the way to choose, but the entry would read again
+        // The flip stamps the entry cleared (never deleted), so no later state of the mark brings it back
+        expect(state.stored.selfUseChoices_main.items[FRENZY].mode).toBeNull();
         await selfUseWanted.setChoice(FRENZY, 'ignore');
         expect(state.stored.selfUseChoices_main.items[FRENZY].basis).toBe('marked');
         expect(selfUseWanted.getChoice(FRENZY)).toBe('ignore');
         await selfUseWanted.clear();
         expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
+    });
+
+    test('flipping the mark back (K twice) never brings an older choice back', async () => {
+        await selfUseWanted.setChoice(FRENZY, 'retransmute');
+        await selfUseWanted.setChoice(PROVOKE, 'ignore');
+        vi.setSystemTime(NOW + 10);
+        expect(await selfUseWanted.toggle(FRENZY)).toBe(true);
+        expect(await selfUseWanted.toggle(FRENZY)).toBe(false);
+        expect(selfUseWanted.getChoice(FRENZY)).toBeNull();
+        expect((await selfUseWanted.loadChoices())[FRENZY]).toEqual({ mode: null, at: NOW + 11 });
+        // An item whose mark did not change keeps its choice
+        expect(selfUseWanted.getChoice(PROVOKE)).toBe('ignore');
+        // The settings list's Remove and Clear all flip marks too
+        await selfUseWanted.setKept(PROVOKE, true);
+        await selfUseWanted.clear();
+        expect(selfUseWanted.getChoice(PROVOKE)).toBeNull();
+        // The stamps beat an older choice another device has not synced here yet
+        const older = { v: 1, items: { [FRENZY]: { mode: 'ignore', basis: 'unmarked', at: NOW + 5 } } };
+        expect(mergeChoiceRecords(state.stored.selfUseChoices_main, older).items[FRENZY].mode).toBeNull();
     });
 
     test('clearChoices stamps every live entry as cleared', async () => {

@@ -568,6 +568,7 @@ async function update(change) {
     const key = keyFor(charId);
     watchOtherTabs();
     let switched = false;
+    let before = [];
     const outcome = await storage.update(
         key,
         (current) => {
@@ -575,7 +576,8 @@ async function update(change) {
                 switched = true;
                 return undefined;
             }
-            return toRecord(change(parseStored(current)));
+            before = parseStored(current);
+            return toRecord(change(before));
         },
         'settings'
     );
@@ -589,8 +591,43 @@ async function update(change) {
     }
     const next = parseStored(outcome.value);
     adopt(charId, next);
+    // Every item whose mark this change flipped gets its saved choice stamped cleared: the basis alone would
+    // bring an older Retransmute / Ignore back once the mark is flipped back (K twice), and a stamp also beats an
+    // older choice another device has not synced here yet
+    const flipped = [...next.filter((h) => !before.includes(h)), ...before.filter((h) => !next.includes(h))];
+    if (flipped.length > 0) await stampClears(charId, flipped);
     notify();
     return next;
+}
+
+/**
+ * Stamp the saved choices of some items cleared, in one read-check-write. Never throws: the marks it follows have
+ * been saved already, and a failure only leaves the basis to retire the entries.
+ * @param {string} charId
+ * @param {Array<string>} hrids
+ * @returns {Promise<boolean>} Whether it was saved
+ */
+async function stampClears(charId, hrids) {
+    try {
+        const outcome = await storage.update(
+            choicesKeyFor(charId),
+            (current) => {
+                if (charId !== currentCharId()) return undefined;
+                if (current !== undefined && current !== null && !isReadableChoices(current)) return undefined;
+                const items = readChoices(current);
+                const now = Date.now();
+                for (const hrid of hrids) items[hrid] = { mode: null, at: Math.max((items[hrid]?.at ?? 0) + 1, now) };
+                return toChoicesRecord(items);
+            },
+            'settings'
+        );
+        if (!outcome) return false;
+        if (outcome.written && charId === currentCharId()) adoptChoices(charId, readChoices(outcome.value));
+        return true;
+    } catch (error) {
+        console.error('[SelfUseWanted] Clearing the saved choices of changed marks failed:', error);
+        return false;
+    }
 }
 
 /**
