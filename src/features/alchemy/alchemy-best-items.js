@@ -1255,7 +1255,8 @@ class AlchemyBestItems {
         const typeLabel = this.currentType.charAt(0).toUpperCase() + this.currentType.slice(1);
         const top = this.topRow;
         if (!top || top.type !== this.currentType) return `${typeLabel}: no items`;
-        return `${typeLabel}: ${top.name} \u00b7 ${formatKMB(top.profitPerHour)}/hr`;
+        const figure = `${top.unpriced ? '\u2265' : ''}${formatKMB(top.profitPerHour)}/hr`;
+        return `${typeLabel}: ${top.name} \u00b7 ${figure}${top.unpriced ? ' (some outputs unpriced)' : ''}`;
     }
 
     /**
@@ -2229,6 +2230,8 @@ class AlchemyBestItems {
                   type: this.currentType,
                   name: topItem.name || dataManager.getItemDetails(topItem.itemHrid)?.name || topItem.itemHrid,
                   profitPerHour: topItem.profitPerHour,
+                  // The table marks a row whose outputs went unpriced: its profit is a floor
+                  unpriced: Boolean(unpricedOutputNote(this.chainView(topItem)?.profitData)),
               }
             : null;
         if (hiddenSorted.length === 0) this.showHidden = false;

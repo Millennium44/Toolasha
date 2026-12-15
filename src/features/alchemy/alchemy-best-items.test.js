@@ -3523,6 +3523,13 @@ describe('the folded dialog header on a ranking tab', () => {
         expect(bestItems.modal.querySelector('[data-mwi-best-table]').textContent).not.toContain('could not be drawn');
     });
 
+    test('a top row with unpriced outputs is a floor, as the table marks it', () => {
+        const flagged = { ...row('cake', 3_400_000), profitData: { unpricedOutputs: ['/items/cake'] } };
+        draw([row('donut', 1_200_000), flagged]);
+        bestItems.minimizeCtl.setCollapsed(true);
+        expect(line().textContent).toBe('Coinify: cake \u00b7 \u22653.4M/hr (some outputs unpriced)');
+    });
+
     test('an empty ranking says no items, and a redraw while folded leaves the body folded', () => {
         draw([]);
         bestItems.minimizeCtl.setCollapsed(true);
