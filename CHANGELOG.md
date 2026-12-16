@@ -18,6 +18,10 @@ The sell depth estimate now rounds the market tax down per unit, as the game doe
 
 A market tile's number now counts plain copies, and enhanced copies show as a small gold "+N" in its corner, so a +5 sword no longer reads as a plain one. A tile dims only when you hold no copy at any level.
 
+### Live prices box shows what the market uses
+
+On the test server, the "Use live-server prices" box now shows the device-wide value prices actually follow. Turned off from another character, it no longer stays ticked while the market and Combat Sim use test-server prices.
+
 ### Smaller fixes, round 2
 
 - Market history's Total column is labeled "Total (before tax)".
@@ -26,7 +30,6 @@ A market tile's number now counts plain copies, and enhanced copies show as a sm
 - A cost summary is marked partial when a material cannot be priced for being non-tradable.
 - A custom tab bound to one of two same-named loadouts follows the right one's enhancement level.
 - After a Clear on a device whose clock runs fast, an entry recorded right after a reload is no longer dropped.
-- The test server's "Use live-server prices" box now shows the device-wide value the market uses; turned off from another character, it no longer stays ticked.
 
 ### Net worth chart skips shrines it has not loaded
 
