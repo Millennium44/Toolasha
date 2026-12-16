@@ -18,6 +18,7 @@ const libraryHeaderMarket = readFileSync(join(__dirname, 'library-headers/market
 const libraryHeaderActions = readFileSync(join(__dirname, 'library-headers/actions.txt'), 'utf-8');
 const libraryHeaderSim = readFileSync(join(__dirname, 'library-headers/sim.txt'), 'utf-8');
 const libraryHeaderSimUI = readFileSync(join(__dirname, 'library-headers/simui.txt'), 'utf-8');
+const libraryHeaderTestRules = readFileSync(join(__dirname, 'library-headers/testrules.txt'), 'utf-8');
 const libraryHeaderCombat = readFileSync(join(__dirname, 'library-headers/combat.txt'), 'utf-8');
 const libraryHeaderGuild = readFileSync(join(__dirname, 'library-headers/guild.txt'), 'utf-8');
 const libraryHeaderUI = readFileSync(join(__dirname, 'library-headers/ui.txt'), 'utf-8');
@@ -935,6 +936,17 @@ const prodLibraries = [
             banner: libraryHeaderUI,
         },
     },
+    {
+        // Data only (the Combat Sim's test-server rules patch): imports nothing, so it needs no externals
+        key: 'testrules',
+        input: 'src/libraries/testrules.js',
+        output: {
+            file: 'dist/libraries/toolasha-testrules.js',
+            format: 'iife',
+            name: 'ToolashaTestRules',
+            banner: libraryHeaderTestRules,
+        },
+    },
 ];
 
 const prodEntrypoint = {
@@ -956,7 +968,7 @@ const prodEntrypoint = {
  * reference another library's global only when that library loads BEFORE it: the reference is an
  * iife argument, read the moment the bundle loads.
  */
-const LIBRARY_LOAD_ORDER = ['core', 'utils', 'sim', 'simui', 'market', 'actions', 'combat', 'guild', 'ui'];
+const LIBRARY_LOAD_ORDER = ['core', 'utils', 'sim', 'simui', 'market', 'actions', 'combat', 'guild', 'ui', 'testrules'];
 
 /**
  * Stateful singletons that exactly one library owns, whichever bundle imports them.
@@ -1195,6 +1207,8 @@ const prodConfig = [
             ]);
             external = buildExternal(marketExternals);
             globals = buildGlobals(marketExternals);
+        } else if (key === 'testrules') {
+            // Data only: nothing to route
         } else if (key !== 'core') {
             // actions, combat, guild, ui — need core + utils + sim + market externals
             const allExternals = new Map([

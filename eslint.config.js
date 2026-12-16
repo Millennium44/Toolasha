@@ -4,7 +4,13 @@ import prettier from 'eslint-config-prettier';
 export default [
     {
         // Global ignores
-        ignores: ['dist/**', 'node_modules/**', '*.min.js', 'Archive/**'],
+        ignores: [
+            'dist/**',
+            'node_modules/**',
+            '*.min.js',
+            'Archive/**',
+            'src/features/combat-sim/test-rules-patch.data.js',
+        ],
     },
     {
         // Main config for source files

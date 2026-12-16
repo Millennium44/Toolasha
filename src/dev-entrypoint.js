@@ -12,4 +12,5 @@ import './libraries/actions.js';
 import './libraries/combat.js';
 import './libraries/guild.js';
 import './libraries/ui.js';
+import './libraries/testrules.js';
 import './entrypoint.js';

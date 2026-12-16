@@ -1,0 +1,170 @@
+/**
+ * The test-server rules patch: built from a live and a test initClientData, it must turn the one into the other on
+ * every covered map (sortIndex aside), never touch the live object, and refuse data it was not built against.
+ * Worst failure: a patch laid silently over live data it was not diffed from.
+ */
+
+import { describe, test, expect } from 'vitest';
+import {
+    TEST_RULES_PATCH_FORMAT,
+    applyTestRulesPatch,
+    baseMapHashes,
+    buildTestRulesPatch,
+    deepEqual,
+    proveTestRulesPatch,
+    stableHash,
+    testRulesBaseMismatch,
+    withoutSortIndex,
+} from './test-rules-patch.js';
+
+const MAPS = ['itemDetailMap', 'abilityDetailMap', 'actionDetailMap', 'talismanInfo', 'levelExperienceTable', 'oldMap'];
+
+/** A live and a test copy shaped like the game's: keyed maps, a table, a test-only map, a removed entry */
+function fixture() {
+    const live = {
+        versionTimestamp: '2026-11-28T19:47:26Z',
+        gameVersion: 'v1',
+        itemDetailMap: {
+            '/items/sword': { hrid: '/items/sword', name: 'Sword', sortIndex: 1, stats: { attack: 10 }, legacy: true },
+            '/items/shield': { hrid: '/items/shield', name: 'Shield', sortIndex: 2, stats: { armor: 5 } },
+            '/items/retired': { hrid: '/items/retired', name: 'Retired', sortIndex: 3 },
+            '/items/same': { hrid: '/items/same', name: 'Same', sortIndex: 4 },
+        },
+        abilityDetailMap: { '/abilities/poke': { hrid: '/abilities/poke', cooldown: 10 } },
+        actionDetailMap: { '/actions/combat/fly': { hrid: '/actions/combat/fly', type: '/action_types/combat' } },
+        levelExperienceTable: [0, 10, 30],
+        oldMap: { a: 1 },
+    };
+    const test = {
+        versionTimestamp: '2026-12-13T08:29:09Z',
+        gameVersion: 'v1',
+        itemDetailMap: {
+            // changed stat, a dropped field, a new sortIndex
+            '/items/sword': { hrid: '/items/sword', name: 'Sword', sortIndex: 7, stats: { attack: 12 } },
+            // only the sortIndex moved: not a change
+            '/items/shield': { hrid: '/items/shield', name: 'Shield', sortIndex: 9, stats: { armor: 5 } },
+            '/items/same': { hrid: '/items/same', name: 'Same', sortIndex: 4 },
+            '/items/belt': { hrid: '/items/belt', name: 'Belt', sortIndex: 5 },
+        },
+        abilityDetailMap: {
+            '/abilities/poke': { hrid: '/abilities/poke', cooldown: 8 },
+            '/abilities/dragonbreath': { hrid: '/abilities/dragonbreath', cooldown: 20 },
+        },
+        actionDetailMap: {
+            '/actions/combat/fly': { hrid: '/actions/combat/fly', type: '/action_types/combat' },
+            '/actions/combat/dragon_planet': { hrid: '/actions/combat/dragon_planet', type: '/action_types/combat' },
+        },
+        talismanInfo: { maxGrade: 6 },
+        levelExperienceTable: [0, 10, 30, 70],
+    };
+    return { live, test };
+}
+
+describe('building and applying the patch', () => {
+    test('apply(live, patch) equals test on every covered map, sortIndex aside', () => {
+        const { live, test: testData } = fixture();
+        const patch = buildTestRulesPatch(live, testData, MAPS);
+        expect(proveTestRulesPatch(live, testData, patch)).toEqual([]);
+        const applied = applyTestRulesPatch(live, patch);
+        for (const name of MAPS) {
+            expect(deepEqual(withoutSortIndex(applied[name]), withoutSortIndex(testData[name]))).toBe(true);
+        }
+    });
+
+    test('the patch carries each kind of change in its own part', () => {
+        const { live, test: testData } = fixture();
+        const patch = buildTestRulesPatch(live, testData, MAPS);
+        expect(patch.format).toBe(TEST_RULES_PATCH_FORMAT);
+        const items = patch.maps.itemDetailMap;
+        // A new entry whole, a changed one as its changed fields (and the dropped field), a removed key in del
+        expect(items.set).toEqual({ '/items/belt': testData.itemDetailMap['/items/belt'] });
+        expect(items.merge).toEqual({ '/items/sword': { set: { stats: { attack: 12 } }, unset: ['legacy'] } });
+        expect(items.del).toEqual(['/items/retired']);
+        // A sortIndex-only move is no change
+        expect(items.merge['/items/shield']).toBeUndefined();
+        // A map only the test server has is replaced whole; a table that changed too; one only live has is removed
+        expect(patch.maps.talismanInfo).toEqual({ replace: { maxGrade: 6 } });
+        expect(patch.maps.levelExperienceTable).toEqual({ replace: [0, 10, 30, 70] });
+        expect(patch.maps.oldMap).toEqual({ remove: true });
+        // An unchanged map gets no entry at all
+        const unchanged = buildTestRulesPatch(live, { ...testData, actionDetailMap: live.actionDetailMap }, MAPS);
+        expect(unchanged.maps.actionDetailMap).toBeUndefined();
+    });
+
+    test('apply never writes the live object, its maps or their entries', () => {
+        const { live, test: testData } = fixture();
+        const before = structuredClone(live);
+        const patch = buildTestRulesPatch(live, testData, MAPS);
+        const applied = applyTestRulesPatch(live, patch);
+        expect(live).toEqual(before);
+        expect(applied).not.toBe(live);
+        expect(applied.itemDetailMap).not.toBe(live.itemDetailMap);
+        expect(applied.itemDetailMap['/items/sword']).not.toBe(live.itemDetailMap['/items/sword']);
+        // Untouched entries and maps are shared, read-only
+        expect(applied.itemDetailMap['/items/same']).toBe(live.itemDetailMap['/items/same']);
+        expect(applied.oldMap).toBeUndefined();
+    });
+
+    test('the proof names a map the patch gets wrong', () => {
+        const { live, test: testData } = fixture();
+        const patch = buildTestRulesPatch(live, testData, MAPS);
+        patch.maps.abilityDetailMap.merge['/abilities/poke'].set.cooldown = 9;
+        expect(proveTestRulesPatch(live, testData, patch)).toEqual(['abilityDetailMap']);
+    });
+
+    test('the base stamp is live data: its versionTimestamp and one hash per covered map', () => {
+        const { live, test: testData } = fixture();
+        const patch = buildTestRulesPatch(live, testData, MAPS);
+        expect(patch.base.versionTimestamp).toBe(live.versionTimestamp);
+        expect(patch.target.versionTimestamp).toBe(testData.versionTimestamp);
+        expect(patch.base.mapHashes).toEqual(baseMapHashes(live, MAPS));
+        expect(patch.base.mapHashes.talismanInfo).toBe('absent');
+    });
+});
+
+describe('stableHash', () => {
+    test('key order does not change it; a value does', () => {
+        expect(stableHash({ a: 1, b: [1, { c: 2, d: 3 }] })).toBe(stableHash({ b: [1, { d: 3, c: 2 }], a: 1 }));
+        expect(stableHash({ a: 1 })).not.toBe(stableHash({ a: 2 }));
+        expect(stableHash([1, 2])).not.toBe(stableHash([2, 1]));
+    });
+});
+
+describe('refusing data the patch was not built against', () => {
+    const built = () => {
+        const { live, test: testData } = fixture();
+        return { live, patch: buildTestRulesPatch(live, testData, MAPS) };
+    };
+
+    test('the base it was built from is accepted', () => {
+        const { live, patch } = built();
+        expect(testRulesBaseMismatch(structuredClone(live), patch)).toBeNull();
+    });
+
+    test('no patch (the library did not load) is refused', () => {
+        expect(testRulesBaseMismatch({}, null).code).toBe('no-patch');
+        expect(testRulesBaseMismatch({}, { format: 999 }).code).toBe('no-patch');
+    });
+
+    test('data that already has talismans is refused', () => {
+        const { live, patch } = built();
+        const refused = testRulesBaseMismatch({ ...live, talismanModifierDetailMap: {} }, patch);
+        expect(refused.code).toBe('already-patched');
+    });
+
+    test('a different versionTimestamp is refused', () => {
+        const { live, patch } = built();
+        const refused = testRulesBaseMismatch({ ...live, versionTimestamp: '2026-12-20T00:00:00Z' }, patch);
+        expect(refused.code).toBe('base-changed');
+        expect(refused.message).toContain('Live data changed since this preview was built');
+    });
+
+    test('the same versionTimestamp over different maps is refused, naming the maps that moved', () => {
+        const { live, patch } = built();
+        const moved = structuredClone(live);
+        moved.abilityDetailMap['/abilities/poke'].cooldown = 11;
+        const refused = testRulesBaseMismatch(moved, patch);
+        expect(refused.code).toBe('base-changed');
+        expect(refused.maps).toEqual(['abilityDetailMap']);
+    });
+});

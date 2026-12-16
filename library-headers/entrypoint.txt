@@ -41,5 +41,6 @@
 // @require      https://UPDATE-THIS-URL/toolasha-combat.js
 // @require      https://UPDATE-THIS-URL/toolasha-guild.js
 // @require      https://UPDATE-THIS-URL/toolasha-ui.js
+// @require      https://UPDATE-THIS-URL/toolasha-testrules.js
 // ==/UserScript==
 // Note: Combat Sim auto-import requires Tampermonkey for cross-domain storage. Not available on Steam (use manual clipboard copy/paste instead).
