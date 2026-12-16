@@ -22,9 +22,12 @@ A trial fight seen after the Friday reset in a session started before it is file
 
 Character names learned on two devices now both survive a sync instead of one device's list replacing the other's.
 
+### Labyrinth room bar after a skilling action
+
+The action bar countdown no longer runs the previous skilling action's time down to 0.0s over a labyrinth room's bar; the room shows its own progress again (a 3.99.0 regression).
+
 ### Smaller fixes
 
-- After a skilling action, the action bar countdown no longer runs the old action's time down to 0.0s over a labyrinth room's bar; the room shows its own progress again.
 - The party tab's profile button follows the player when the game reuses a row for someone else.
 - An idle-character alert is no longer lost when the tab that claimed it could not show it.
 - A house room you untick is no longer brought back by a load that started just before.
