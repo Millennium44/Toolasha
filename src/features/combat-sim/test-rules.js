@@ -17,7 +17,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { isTestServer } from '../../utils/game-server.js';
-import { applyTestRulesPatch, baseMapHashes, testRulesBaseMismatch } from './test-rules-patch.js';
+import { applyTestRulesPatch, baseMapHashes, costDivergentHrids, testRulesBaseMismatch } from './test-rules-patch.js';
 
 /** The setting's id */
 export const TEST_RULES_SETTING = 'combatSim_testServerRules';
@@ -149,6 +149,12 @@ export function overlayFor(base, patch) {
             baseVersionTimestamp: patch.base.versionTimestamp,
             targetVersionTimestamp: patch.target?.versionTimestamp ?? null,
         };
+        // Which hrids cost something else on the test server (see costDivergentHrids). Not enumerable: it is read by
+        // the Upgrade analysis beside the payload and never travels in a worker message or a stored record
+        Object.defineProperty(overlay.testRulesPreview, 'costDivergent', {
+            value: costDivergentHrids(base, overlay),
+            enumerable: false,
+        });
         entry.overlay = overlay;
     }
     overlays.set(base, entry);

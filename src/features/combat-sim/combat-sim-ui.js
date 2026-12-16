@@ -759,6 +759,21 @@ export function testRulesBadgeHtml() {
     );
 }
 
+/**
+ * The mark an Upgrade analysis on the test-server rules carries above its rows: the figures are the test server's
+ * game data on the live market's prices, and a step with no live price is listed without one.
+ * @returns {string} HTML
+ */
+export function upgradeTestRulesBadgeHtml() {
+    return (
+        '<div data-test-rules-badge style="margin:0 0 8px; padding:4px 8px; border:1px solid #c9a227; ' +
+        'border-radius:4px; color:#c9a227; font-size:11px; font-weight:600;">' +
+        `${TEST_RULES_LABEL}: a preview of the test server's game data, not live figures. ` +
+        'Costs use live prices: a step with an item the test server changed or adds is simulated but unpriced, ' +
+        'and is not ranked.</div>'
+    );
+}
+
 /** Storage key for the Tune triggers section's choices (party mode, precision, min gain, ... and whether it is open) */
 const TRIGGER_CHOICES_KEY = 'combatSimTriggerChoices';
 /**
@@ -1030,6 +1045,7 @@ const ZONE_RUN_PART_NAMES = {
     guildExchange: 'guild shop token rates',
     settings: 'settings',
     enhance: 'enhancing bench',
+    rules: 'game rules (test-server rules)',
 };
 
 /**
@@ -4136,6 +4152,9 @@ function levelRowTitles(r, baseline) {
  * @returns {string}
  */
 function unpricedReason(r) {
+    if (r.costDetail?.testRules) {
+        return `${r.costDetail.unpriced.join(', ')} ${r.costDetail.unpriced.length > 1 ? 'differ' : 'differs'} on the test server: no live price or recipe applies`;
+    }
     if (r.costDetail?.unpriced?.length) return `no listing for ${r.costDetail.unpriced.join(', ')}`;
     if (r.candidate?.type === 'community_buff') return 'not a purchase — nobody buys a community buff level';
     if (r.candidate?.type === 'scroll') return 'token price not saved with this run: rerun to price the scroll';
@@ -5826,6 +5845,16 @@ class CombatSimUI {
     }
 
     /**
+     * The game data payload for what this panel shows right now (see {@link _panelClientData}): the overlay's under
+     * test-server rules, the live data otherwise. Null when there is none.
+     * @returns {Object|null}
+     * @private
+     */
+    _panelGameData() {
+        return buildGameDataPayload(this._panelClientData());
+    }
+
+    /**
      * The combat zones for this panel's pickers, under the rules it shows (the test server's zones too, under
      * test-server rules).
      * @returns {Array<Object>}
@@ -5856,7 +5885,7 @@ class CombatSimUI {
      */
     _testRulesRefusal(what) {
         if (!testRulesRequested()) return null;
-        return `${what} runs on live rules only. Turn off "Simulate with test-server rules" in the Combat Simulator settings to use it.`;
+        return `${what} runs on live rules only. Untick ${TEST_RULES_LABEL} on the Configure tab to use it.`;
     }
 
     /**
@@ -5917,7 +5946,7 @@ class CombatSimUI {
         if (text) {
             text.style.color = on ? '#c9a227' : '#888';
             text.textContent = on
-                ? `${TEST_RULES_LABEL}: runs use the test server's game data (Simulate and All Zones only).`
+                ? `${TEST_RULES_LABEL}: runs use the test server's game data (Simulate, All Zones and Upgrade analysis).`
                 : `${TEST_RULES_LABEL}: preview talismans and the new zones with the test server's data`;
         }
         if (on && !state.ok) {
@@ -13306,8 +13335,8 @@ class CombatSimUI {
         const boost = parseInt(this.panel.querySelector('#mwi-csim-combat-level-boost')?.value) || 5;
         const levelType = this.panel.querySelector('#mwi-csim-combat-level-type')?.value || 'increment';
 
-        // Hide skills the weapon style can't train (matches candidate filtering)
-        const gameData = buildGameDataPayload();
+        // Hide skills the weapon style can't train (matches candidate filtering), under the rules the panel shows
+        const gameData = this._panelGameData();
         const excluded = dto && gameData ? getStyleExcludedSkills(dto, gameData) : new Set();
 
         this.panel.querySelectorAll('[data-combat-target]').forEach((input) => {
@@ -13354,7 +13383,8 @@ class CombatSimUI {
         const abilities = (dto?.abilities || []).filter(Boolean);
         const boost = parseInt(this.panel.querySelector(levelSelector)?.value) || 5;
         const nextMultiple = this.panel.querySelector(typeSelector)?.value === 'next_multiple';
-        const gameData = buildGameDataPayload();
+        // The rules the panel shows: a test-server ability has a name and a level cap only there
+        const gameData = this._panelGameData();
 
         if (!abilities.length) {
             grid.innerHTML =
@@ -13547,7 +13577,7 @@ class CombatSimUI {
         const grid = this.panel.querySelector('#mwi-csim-house-targets');
         if (!grid) return;
 
-        const roomMap = dataManager.getInitClientData()?.houseRoomDetailMap || {};
+        const roomMap = (this._panelClientData() ?? dataManager.getInitClientData())?.houseRoomDetailMap || {};
         const playerIndex = this._upgradePlayerIndex();
         const editedDTOs = this._editor?.getEditedDTOs();
         const dto = editedDTOs ? Object.values(editedDTOs)[playerIndex] : null;
@@ -14355,6 +14385,13 @@ class CombatSimUI {
         if (results) results.scrollTokenRate = scrollTokenRate();
         // Verdicts belong to the analysis they re-measured; a result object handed back again starts clean
         if (results) delete results.verifyVerdicts;
+        // Which rules the rows were measured under, from the data the run itself read: the badge, the CSV and the chat
+        // copy say so, and a record of it is never taken for a live one (null/absent on live rules)
+        if (results) {
+            const rules = testRulesStamp(results.context?.gameData);
+            if (rules) results.testRules = rules;
+            else delete results.testRules;
+        }
         // Copy for chat names the player from this, never from whoever sits at that hrid or index later
         if (results) results.ranFor = ranFor;
         // What the Ability order section needs to tell "nothing to compare" from "stopped first": whether
@@ -14539,7 +14576,10 @@ class CombatSimUI {
                     playerDTOs: structuredClone(roster.dtos),
                     selfHrid: roster.selfHrid,
                 };
-                const counts = roster.dtos.map((_, i) => estimateUpgradeSims({ ...params, playerIndex: i }));
+                const noteData = this._panelGameData();
+                const counts = roster.dtos.map((_, i) =>
+                    estimateUpgradeSims({ ...params, playerIndex: i }, { gameData: noteData })
+                );
                 const total = counts.reduce((sum, n) => sum + n, 0);
                 const per = roster.labels.map((name, i) => `${name} ${formatWithSeparator(counts[i])}`).join(', ');
                 const resim = this.panel.querySelector('#mwi-csim-upgrade-resim')?.checked
@@ -14610,11 +14650,12 @@ class CombatSimUI {
      * the status names them); a character switch (nothing is drawn or kept). Members without a loaded profile
      * are listed as skipped. An All players run is never saved to, or restored from, the remembered results.
      *
-     * @param {Object} inputs - `{ ownerId, zoneHrid, difficultyTier, hours, upgradeModes }`, read before any await
+     * @param {Object} inputs - `{ ownerId, zoneHrid, difficultyTier, hours, upgradeModes, gameData }`, read before any
+     *   await (`gameData` is the payload under the rules read once by `_onUpgradeAnalyze`)
      * @returns {Promise<void>}
      * @private
      */
-    async _onUpgradeAnalyzeAll({ ownerId, zoneHrid, difficultyTier, hours, upgradeModes }) {
+    async _onUpgradeAnalyzeAll({ ownerId, zoneHrid, difficultyTier, hours, upgradeModes, gameData }) {
         // Claim the run before loading live DTOs (see `_onUpgradeAnalyze`)
         this._upgradeRunning = true;
         this._analysisGen = (this._analysisGen || 0) + 1;
@@ -14747,7 +14788,7 @@ class CombatSimUI {
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
                         },
-                        { abortSignal: () => this._upgradeAborted }
+                        { abortSignal: () => this._upgradeAborted, gameData }
                     );
                 } catch (error) {
                     // After an await: a character switch or a newer run owns the panel now
@@ -15181,12 +15222,14 @@ class CombatSimUI {
                     selfHrid: roster.selfHrid,
                 };
                 let total = 0;
+                // The rules the next run would read (a refused overlay shows live data: nothing runs then)
+                const noteData = this._panelGameData();
                 const parts = scenarios.map((s) => {
                     const params = { ...base, zoneHrid: s.zoneHrid, difficultyTier: s.tier };
-                    if (!fresh && this._reusableZoneRun(this._zoneRunSig(params))) {
+                    if (!fresh && this._reusableZoneRun(this._zoneRunSig(params, noteData))) {
                         return `${s.label} measured already`;
                     }
-                    const n = estimateUpgradeSims(params);
+                    const n = estimateUpgradeSims(params, { gameData: noteData });
                     total += n;
                     return `${s.label} ${formatWithSeparator(n)}`;
                 });
@@ -15226,10 +15269,11 @@ class CombatSimUI {
      * keyed on them no zone was ever reused live (#547). The advisor reads held non-equipment only for a route's
      * held materials, so those credits can be up to {@link ZONE_RUN_MAX_AGE_MS} old; Measure all again re-reads them.
      * @param {Object} params - The `runUpgradeAnalysis` params, roster included
+     * @param {Object|null} [gameData] - The payload the run reads (its rules are part of the key)
      * @returns {Object}
      * @private
      */
-    _zoneRunParts(params) {
+    _zoneRunParts(params, gameData = null) {
         const { playerDTOs, ...rest } = params;
         const self = params.selfHrid != null && playerDTOs?.[params.playerIndex]?.hrid === params.selfHrid;
         const isEquipment = (hrid) => Boolean(dataManager.getItemDetails?.(hrid)?.equipmentDetail);
@@ -15263,6 +15307,8 @@ class CombatSimUI {
             // The enhancing bench the advisor prices an enhancement at (enhancementParamsFor('advisor')): detected,
             // Pro rates or the manual bench, whichever applies to the item
             enhance: zoneRunEnhanceBench(),
+            // Live and test-server figures never share a kept zone, nor two patches' (null on live rules)
+            rules: testRulesStamp(gameData),
         };
     }
 
@@ -15272,8 +15318,8 @@ class CombatSimUI {
      * @returns {string}
      * @private
      */
-    _zoneRunSig(params) {
-        return stableStringify(this._zoneRunParts(params));
+    _zoneRunSig(params, gameData = null) {
+        return stableStringify(this._zoneRunParts(params, gameData));
     }
 
     /**
@@ -15333,11 +15379,12 @@ class CombatSimUI {
      * A zone whose inputs match one measured earlier this session is reused, not simulated again. Never saved to,
      * or restored from, the remembered results.
      *
-     * @param {Object} inputs - `{ ownerId, playerIndex, hours, upgradeModes }`, read before any await
+     * @param {Object} inputs - `{ ownerId, playerIndex, hours, upgradeModes, gameData }`, read before any await
+     *   (`gameData` is the payload under the rules read once by `_onUpgradeAnalyze`)
      * @returns {Promise<void>}
      * @private
      */
-    async _onUpgradeAnalyzeZones({ ownerId, playerIndex, hours, upgradeModes }) {
+    async _onUpgradeAnalyzeZones({ ownerId, playerIndex, hours, upgradeModes, gameData }) {
         const scenarios = this._zoneScenarios();
         if (scenarios.length < 2) {
             this._setStatus('Compare zones: add a second zone, or untick Compare zones.');
@@ -15471,7 +15518,7 @@ class CombatSimUI {
                     playerIndex,
                     selfHrid,
                 };
-                const parts = this._zoneRunParts(zoneParams);
+                const parts = this._zoneRunParts(zoneParams, gameData);
                 const sig = stableStringify(parts);
                 const cached = fresh ? null : this._reusableZoneRun(sig);
                 if (!cached && !fresh) entry.remeasured = this._zoneRemeasureReason(entry.key, parts);
@@ -15505,7 +15552,7 @@ class CombatSimUI {
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
                         },
-                        { abortSignal: () => this._upgradeAborted }
+                        { abortSignal: () => this._upgradeAborted, gameData }
                     );
                 } catch (error) {
                     if (!current()) {
@@ -15682,7 +15729,9 @@ class CombatSimUI {
             })),
             objective
         );
-        box.innerHTML = zonesCombinedHtml(run, combined, objective);
+        box.innerHTML =
+            (run.entries.some((e) => e.results?.testRules) ? upgradeTestRulesBadgeHtml() : '') +
+            zonesCombinedHtml(run, combined, objective);
         box.querySelector('[data-zones-objective]')?.addEventListener('change', (event) => {
             run.objective = event.target.value;
             this._zoneObjective = run.objective;
@@ -16018,7 +16067,14 @@ class CombatSimUI {
             return;
         }
 
-        if (this._refuseUnderTestRules('Upgrade analysis')) return;
+        // Test-server rules are read once, here, before any await: the whole analysis (the baseline, every candidate,
+        // the close-call re-sims, and a Verify or basket confirmation of its rows later) keeps them whatever the
+        // setting does before it ends, and its rows are marked when they were the test server's
+        const rules = testRulesState();
+        if (rules.on && !rules.ok) {
+            this._setStatus(`${TEST_RULES_LABEL}: ${rules.message}`);
+            return;
+        }
         // Captured before the first await — see `_stillSameCharacter`
         const ownerId = dataManager.getCurrentCharacterId();
         // Worked out now, not at write time: a write after a character switch must not land under the new one
@@ -16049,7 +16105,7 @@ class CombatSimUI {
             return;
         }
 
-        const gameData = buildGameDataPayload();
+        const gameData = buildGameDataPayload(rules.on ? rules.clientData : undefined);
         if (!gameData) {
             this._setStatus('No game data available.');
             return;
@@ -16066,7 +16122,15 @@ class CombatSimUI {
                 this._setStatus('Compare zones runs for one player: pick a player instead of All players.');
                 return;
             }
-            await this._onUpgradeAnalyzeZones({ ownerId, playerIndex, zoneHrid, difficultyTier, hours, upgradeModes });
+            await this._onUpgradeAnalyzeZones({
+                ownerId,
+                playerIndex,
+                zoneHrid,
+                difficultyTier,
+                hours,
+                upgradeModes,
+                gameData,
+            });
             return;
         }
 
@@ -16076,7 +16140,7 @@ class CombatSimUI {
                 this._setStatus('The interrupted analysis was of one player. Pick that player, then Resume.');
                 return;
             }
-            await this._onUpgradeAnalyzeAll({ ownerId, zoneHrid, difficultyTier, hours, upgradeModes });
+            await this._onUpgradeAnalyzeAll({ ownerId, zoneHrid, difficultyTier, hours, upgradeModes, gameData });
             return;
         }
 
@@ -16217,6 +16281,7 @@ class CombatSimUI {
                 ownerId,
                 dtoSignature: buildDtoSignature,
                 gameVersion: dataManager.getInitClientData?.()?.gameVersion ?? null,
+                rules: testRulesStamp(gameData),
             });
             if (resume) {
                 resumeRecord = await loadCheckpoint(checkpointKey, { ownerId });
@@ -16365,6 +16430,7 @@ class CombatSimUI {
                 },
                 {
                     abortSignal: () => this._upgradeAborted,
+                    gameData,
                     checkpoint: checkpointWriter
                         ? {
                               resume: resumeRecord
@@ -16477,9 +16543,12 @@ class CombatSimUI {
             // A run stopped in any phase (candidates, close-call re-sims, food search, Ability order) is shown for this
             // session but never remembered: even with every upgrade measured it lacks what the Stop cut (the food
             // block, the order pass), and the record is replaced whole, so the previous full run is kept
+            // A test-server rules run is shown for this session and never remembered: the record is replaced whole and
+            // comes back after a reload with live rules assumed, so the last live analysis is kept instead
             if (
                 (completed || emptyOrderRun) &&
                 ownRoster &&
+                !results.testRules &&
                 !this._upgradeAborted &&
                 this._stillSameCharacter(ownerId)
             ) {
@@ -22128,8 +22197,9 @@ class CombatSimUI {
             this._upgradeResultsData = results;
             this._refreshAnalysisNote();
             container.innerHTML =
-                foodHtml ||
-                `<div style="color:#888; text-align:center; padding:20px;">${this._emptyUpgradeMessage(results.houseScan)}${this._houseScanNote(results.houseScan)}</div>`;
+                (results.testRules ? upgradeTestRulesBadgeHtml() : '') +
+                (foodHtml ||
+                    `<div style="color:#888; text-align:center; padding:20px;">${this._emptyUpgradeMessage(results.houseScan)}${this._houseScanNote(results.houseScan)}</div>`);
             container.innerHTML += this._renderAbilityOrderSection([], results);
             this._wireAbilityOrder(container);
             this._enhanceCollapsibles(container);
@@ -22183,6 +22253,8 @@ class CombatSimUI {
         const unpricedRows = purchasable.filter((r) => r.cost == null && !scrollRows.includes(r) && !isBuffRow(r));
 
         let html = foodHtml;
+        // Above everything else, so no figure below reads as live
+        const rulesBadge = results.testRules ? upgradeTestRulesBadgeHtml() : '';
         if (results.foodStopped) {
             html =
                 `<div data-food-stopped style="margin:0 0 8px; font-size:11px; color:#e8a87c;">` +
@@ -22220,6 +22292,7 @@ class CombatSimUI {
                     stopped: results.stopped || null,
                 }) + html;
         }
+        html = rulesBadge + html;
         html += viewSwitchHtml(view, this._isNarrow());
         if (this._chatUpgradeOwners().length) {
             html += chatCopyBarHtml({ buttonId: 'mwi-csim-upgrade-chat-copy', style: UPGRADE_CHAT_BTN_STYLE });
@@ -22334,9 +22407,10 @@ class CombatSimUI {
         // point of a spreadsheet is the columns you did not think to look at
         this._addCsvExport(
             container,
-            'combatsim-upgrades',
+            `combatsim-upgrades${this._upgradeResultsData?.testRules ? '-test-rules' : ''}`,
             () => ({
                 columns: [
+                    { key: 'rules', label: 'Rules' },
                     { key: 'upgrade', label: 'Upgrade' },
                     { key: 'type', label: 'Type' },
                     { key: 'cost', label: 'Cost' },
@@ -22381,6 +22455,7 @@ class CombatSimUI {
                 rows: (this._upgradeResultsData?.results || []).map((r) => {
                     const finite = (value) => (Number.isFinite(value) ? value : null);
                     return {
+                        rules: this._upgradeResultsData?.testRules ? TEST_RULES_LABEL : 'Live',
                         upgrade: r.candidate?.description || '',
                         type: r.candidate?.type || 'equipment',
                         cost: finite(r.cost),

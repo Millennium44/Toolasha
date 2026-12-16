@@ -390,3 +390,119 @@ export function testRulesBaseMismatch(clientData, patch, { hashes = baseMapHashe
     }
     return null;
 }
+
+/** Item fields that cannot move what a piece costs: its stats, its text and its place in a list */
+const COST_NEUTRAL_ITEM_FIELDS = new Set(['equipmentDetail', 'sortIndex', 'name', 'description']);
+
+/** Action fields that cannot move what its outputs cost */
+const COST_NEUTRAL_ACTION_FIELDS = new Set(['sortIndex', 'name', 'description']);
+
+/** Whole-table inputs of a cost: when one differs, every row that reads it has no live figure */
+const COST_GLOBAL_TABLES = [
+    ['levelExperienceTable', '*ability-levels'],
+    ['guildBuffDetailMap', '*guild-shrine'],
+    ['communityBuffTypeDetailMap', '*community-buff'],
+];
+
+/**
+ * An entry's JSON without the fields a cost never reads.
+ * @param {*} entry
+ * @param {Set<string>} neutral
+ * @returns {string}
+ */
+function costShape(entry, neutral) {
+    if (!isKeyed(entry)) return JSON.stringify(entry ?? null);
+    const kept = {};
+    for (const key of Object.keys(entry).sort()) if (!neutral.has(key)) kept[key] = entry[key];
+    return JSON.stringify(kept);
+}
+
+/**
+ * The hrids whose cost on the test server is not the cost the live game data gives them.
+ *
+ * Pricing stays on the live market and reads the live tables, so a figure for one of these would be a live number
+ * on test rules: an item the test server adds (no live price), a piece whose recipe, enhancement costs or sale value
+ * changed, the output of a changed or new recipe (and, through recipes, anything built from one of those), a house
+ * room whose upgrade costs changed, an ability only the test server has. Everything else is the same entry in both,
+ * so reading the live table for it gives the overlay's answer. A cost row that names any of these is left unpriced.
+ *
+ * `*ability-levels`, `*guild-shrine` and `*community-buff` stand for a whole table that differs: every row that
+ * reads it is unpriced.
+ *
+ * @param {Object|null} base - The live initClientData the overlay was made from
+ * @param {Object|null} overlay - The overlaid copy
+ * @returns {Set<string>}
+ */
+export function costDivergentHrids(base, overlay) {
+    const out = new Set();
+    const baseMap = (name) => base?.[name] || {};
+    const overlayMap = (name) => overlay?.[name] || {};
+
+    // The two maps' differing entries, by hrid
+    const differing = (name, neutral) => {
+        const b = baseMap(name);
+        const o = overlayMap(name);
+        const hrids = [];
+        for (const key of new Set([...Object.keys(b), ...Object.keys(o)])) {
+            if (b[key] === o[key]) continue;
+            if (!(key in b) || !(key in o) || costShape(b[key], neutral) !== costShape(o[key], neutral))
+                hrids.push(key);
+        }
+        return hrids;
+    };
+
+    // Pieces whose cost-relevant entry changed or is new. Only a piece the live market has no figure for (new) or
+    // one built differently (a changed recipe) carries that into what is built from it; a changed vendor value does
+    // not move the price of what is crafted from it
+    const carries = new Set();
+    for (const hrid of differing('itemDetailMap', COST_NEUTRAL_ITEM_FIELDS)) {
+        out.add(hrid);
+        if (!(hrid in baseMap('itemDetailMap'))) carries.add(hrid);
+    }
+    for (const hrid of differing('abilityDetailMap', new Set(['sortIndex', 'name', 'description']))) {
+        // An ability's price is its book's: only an ability the test server adds has none on the live market
+        if (!(hrid in baseMap('abilityDetailMap'))) out.add(hrid);
+    }
+    for (const hrid of differing('houseRoomDetailMap', new Set(['sortIndex', 'name', 'description']))) {
+        const same = JSON.stringify(baseMap('houseRoomDetailMap')[hrid]?.upgradeCostsMap ?? null);
+        if (same !== JSON.stringify(overlayMap('houseRoomDetailMap')[hrid]?.upgradeCostsMap ?? null)) out.add(hrid);
+    }
+
+    // Recipes: what a changed or new action outputs (either version) is built differently on the test server
+    const outputsOf = (action) => (action?.outputItems || []).map((output) => output?.itemHrid).filter(Boolean);
+    for (const hrid of differing('actionDetailMap', COST_NEUTRAL_ACTION_FIELDS)) {
+        if (hrid.startsWith('/actions/combat/')) continue;
+        out.add(hrid);
+        for (const output of [
+            ...outputsOf(baseMap('actionDetailMap')[hrid]),
+            ...outputsOf(overlayMap('actionDetailMap')[hrid]),
+        ]) {
+            out.add(output);
+            carries.add(output);
+        }
+    }
+    // ...and whatever is built from one of those, to a fixed point
+    const actions = Object.values(overlayMap('actionDetailMap')).filter(
+        (a) => !a?.hrid?.startsWith('/actions/combat/')
+    );
+    for (let grew = true; grew;) {
+        grew = false;
+        for (const action of actions) {
+            const inputs = [...(action.inputItems || []).map((input) => input?.itemHrid), action.upgradeItemHrid];
+            if (!inputs.some((hrid) => hrid && carries.has(hrid))) continue;
+            for (const output of outputsOf(action)) {
+                if (!carries.has(output)) {
+                    out.add(output);
+                    carries.add(output);
+                    grew = true;
+                }
+            }
+        }
+    }
+
+    for (const [name, sentinel] of COST_GLOBAL_TABLES) {
+        if (base?.[name] === overlay?.[name]) continue;
+        if (JSON.stringify(base?.[name] ?? null) !== JSON.stringify(overlay?.[name] ?? null)) out.add(sentinel);
+    }
+    return out;
+}

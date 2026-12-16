@@ -20,6 +20,10 @@ vi.mock('../profile/score-calculator.js', () => ({ calculateCombatScore: async (
 const mocks = vi.hoisted(() => ({
     /** What the panel reads as the test-rules state: null is the setting off */
     testRules: null,
+    /** `combatSim_rememberUpgradeResults` */
+    remember: false,
+    /** Every checkpoint fingerprint the panel computed, in order */
+    fingerprints: [],
     /** Background work held back, as it is while features start; `mocks.runBackground()` lets it go */
     bgJobs: [],
     /** What the scroll table reads as the best gold/token; null means the shop prices nothing */
@@ -221,6 +225,7 @@ vi.mock('../../core/config.js', () => ({
         },
         getSetting: (key, fallback = false) => {
             if (key === 'combatSim_upgradeSkipSkillingRooms') return mocks.skipSkillingRooms;
+            if (key === 'combatSim_rememberUpgradeResults') return mocks.remember;
             if (key === 'combatSim_partyFinder') return mocks.partyFinder;
             if (key === 'combatSim_talismanLineRanking') return mocks.talismanRanking;
             return fallback;
@@ -854,6 +859,17 @@ vi.mock('./upgrade-advisor.js', async (importOriginal) => {
     };
 });
 
+vi.mock('./upgrade-checkpoint.js', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        checkpointFingerprint: (...args) => {
+            const fingerprint = actual.checkpointFingerprint(...args);
+            mocks.fingerprints.push(fingerprint);
+            return fingerprint;
+        },
+    };
+});
 vi.mock('./test-rules.js', async (importOriginal) => ({
     ...(await importOriginal()),
     testRulesRequested: () => mocks.testRules !== null,
@@ -869,6 +885,7 @@ beforeEach(() => {
     mocks.store.clear();
     mocks.bgJobs.length = 0;
 });
+const { describeCheckpointMismatch } = await import('./upgrade-checkpoint.js');
 const { saveAllZonesSnapshot, loadAllZonesSnapshot, buildAllZonesSnapshot, triggerPricingStamp } =
     await import('./combat-sim-ui.js');
 
@@ -1207,7 +1224,7 @@ describe('Simulate with test-server rules', () => {
             toggle().dispatchEvent(new Event('change'));
             expect(mocks.testRulesWrites).toEqual([true]);
             expect(text()).toBe(
-                "Test-server rules: runs use the test server's game data (Simulate and All Zones only)."
+                "Test-server rules: runs use the test server's game data (Simulate, All Zones and Upgrade analysis)."
             );
             expect(zoneOptions()).toContain('/actions/combat/dragon_planet');
 
@@ -1259,20 +1276,23 @@ describe('Simulate with test-server rules', () => {
         expect(mocks.editorOptions.gameDataSource()).toBeUndefined();
     });
 
-    test('Upgrade, Seek and Tune refuse under test rules and start nothing', async () => {
+    test('Seek and Tune refuse under test rules and start nothing, pointing at the checkbox', async () => {
         mocks.testRules = ON;
         pickZone();
         ui._seekItems = [{ itemHrid: '/items/cheese', name: 'Cheese' }];
         ui._seekSelectedItem = { itemHrid: '/items/cheese', name: 'Cheese' };
         ui.panel.querySelector('#mwi-csim-seek-input').value = 'Cheese';
 
-        for (const run of [() => ui._onUpgradeAnalyze(), () => ui._onSeek(), () => ui._onTuneTriggers()]) {
+        for (const run of [() => ui._onSeek(), () => ui._onTuneTriggers()]) {
             ui._setStatus('');
             await run();
-            expect(status()).toContain('runs on live rules only');
+            expect(status()).toContain(
+                'runs on live rules only. Untick Test-server rules on the Configure tab to use it.'
+            );
+            expect(status()).not.toContain('Combat Simulator settings');
         }
         expect(mocks.simRuns).toBe(0);
-        expect(ui._upgradeRunning).toBeFalsy();
+        expect(mocks.upgradeRuns).toBe(0);
         // Switch weapon and the Party search ask the panel the same question
         expect(ui._weaponSwitchContext('player1').error).toContain('Switch weapon runs on live rules only');
         expect(ui._testRulesRefusal('The Party search')).toContain('The Party search runs on live rules only');
@@ -1286,5 +1306,239 @@ describe('Simulate with test-server rules', () => {
         expect(triggerPricingStamp().testRules).toBe('test-rules:test-1@live-1');
         mocks.testRules = REFUSED;
         expect(triggerPricingStamp().testRules).toBe('refused');
+    });
+});
+
+/**
+ * The Upgrade tab on the test-server rules. Worst failure: a test-rules figure shown (or remembered) as a live one,
+ * or a figure carried from one rules into the other (a resumed run, a kept zone). Mild: a row left unranked.
+ * The advisor is the suite's stand-in here; its own suite (`upgrade-advisor.test-rules.test.js`) runs the real one.
+ */
+describe('Upgrade analysis under test-server rules', () => {
+    const settle = async () => {
+        for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const BASELINE = { dps: 100, xpPerHour: 1000, profitPerHour: 1000, deathsPerHour: 0, encountersPerHour: 10 };
+    const upgradeRow = (description, cost) => ({
+        candidate: { description, slot: '/equipment_types/body', type: 'tier', upgradeHrid: `/items/${description}` },
+        cost,
+        metrics: { dps: 101, xpPerHour: 1000, profitPerHour: 1000, deathsPerHour: 0, encountersPerHour: 10 },
+        deltas: { dps: 1, xp: 0, profit: 0, deaths: 0, encounters: 0 },
+        goldPer: { dps: cost ?? Infinity, xp: Infinity, profit: Infinity, deaths: Infinity, encounters: Infinity },
+        economics: { profitGainPerHour: 0, paybackHours: 1, repayHours: 1, roiAnnualPct: 1 },
+        ...(cost == null ? { costDetail: { unpriced: ['Taurus Slasher'], testRules: true } } : {}),
+    });
+    const resultsBox = () => ui.panel.querySelector('#mwi-csim-upgrade-results');
+    const badge = () => resultsBox().querySelector('[data-test-rules-badge]');
+    const rememberedKeys = () => [...mocks.store.keys()].filter((key) => key.includes('combatSimUpgradeResults'));
+    const press = async () => {
+        ui.panel.querySelector('#mwi-csim-upgrade-run').click();
+        await settle();
+    };
+    /** The rules of a result, as the advisor's own context carries them */
+    const resultOn = (rules, rows) => ({
+        baseline: BASELINE,
+        results: rows,
+        candidateCount: rows.length,
+        food: null,
+        context: { gameData: rules ? { testRulesPreview: rules.clientData.testRulesPreview } : { itemDetailMap: {} } },
+    });
+    const runs = [];
+
+    beforeEach(async () => {
+        mocks.testRules = null;
+        mocks.remember = true;
+        mocks.gameData = { itemDetailMap: {}, actionDetailMap: {} };
+        mocks.upgradeRuns = 0;
+        mocks.zones = [FLY];
+        mocks.editedDTOs = { player1: { hrid: 'player1', equipment: {} } };
+        mocks.editorSelfHrid = 'player1';
+        mocks.playerNames = { player1: 'Ann' };
+        mocks.upgradeResultFor = null;
+        runs.length = 0;
+        mocks.onRun = (params, progress, options) => runs.push({ params, options });
+        mocks.upgradeResult = resultOn(null, [upgradeRow('Regal Sword', 1_000_000)]);
+        ui._zoneExtras = [];
+        ui._zoneRunCache = null;
+        ui.buildPanel();
+        await settle();
+        const zone = ui.panel.querySelector('#mwi-csim-zone');
+        zone.innerHTML = '<option value="/actions/combat/fly">Fly</option>';
+        zone.value = '/actions/combat/fly';
+        ui.panel.querySelector('[data-upgrade-mode="equipment"]').checked = true;
+    });
+
+    afterEach(() => {
+        mocks.testRules = null;
+        mocks.remember = false;
+        mocks.onRun = null;
+        mocks.upgradeResultFor = null;
+        mocks.editedDTOs = null;
+        mocks.editorSelfHrid = null;
+        mocks.playerNames = null;
+        mocks.upgradeResult = { baseline: null, results: [], food: null };
+        ui._zoneRunCache = null;
+        ui.destroy();
+        vi.restoreAllMocks();
+        delete window.Toolasha;
+    });
+
+    test('Analyze runs on the overlay: the whole run is handed it, the table is marked and the unpriced row says why', async () => {
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Regal Sword', 1_000_000), upgradeRow('Taurus Slasher', null)]);
+        await press();
+
+        expect(runs).toHaveLength(1);
+        expect(runs[0].options.gameData.testRulesPreview).toEqual(OVERLAY.testRulesPreview);
+        expect(runs[0].options.gameData.dragonPlanetRules).toBe(true);
+        expect(badge()).toBeTruthy();
+        expect(badge().textContent).toContain('Test-server rules');
+        expect(badge().textContent).toContain('unpriced');
+        expect(ui._upgradeResultsData.testRules).toBe('test-rules:test-1@live-1');
+        expect(status()).toContain('Analysis complete');
+        // The row the test server adds is listed beside the priced one, with the reason it has no price
+        const unpriced = resultsBox().querySelector('[data-unpriced-reason]');
+        expect(unpriced.textContent).toContain('Taurus Slasher differs on the test server');
+    });
+
+    test('a test-rules run is never remembered, and the live record from before is left as it was', async () => {
+        await press();
+        const live = rememberedKeys();
+        expect(live).toHaveLength(1);
+        const before = JSON.stringify(mocks.store.get(live[0]));
+        expect(JSON.parse(before).data.testRules).toBeUndefined();
+
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Taurus Slasher', 5)]);
+        await press();
+        expect(badge()).toBeTruthy();
+        expect(rememberedKeys()).toEqual(live);
+        expect(JSON.stringify(mocks.store.get(live[0]))).toBe(before);
+    });
+
+    test('live rules are as before: live data to the advisor, no marker, remembered', async () => {
+        await press();
+        expect(runs[0].options.gameData).toBe(mocks.gameData);
+        expect(badge()).toBeNull();
+        expect(ui._upgradeResultsData.testRules).toBeUndefined();
+        expect(rememberedKeys()).toHaveLength(1);
+    });
+
+    test('refused (live data moved): says why, runs nothing, touches no checkpoint, keeps the table', async () => {
+        await press();
+        const held = ui._upgradeResultsData;
+        const stored = new Map(mocks.store);
+        mocks.upgradeRuns = 0;
+        mocks.testRules = REFUSED;
+
+        for (const resume of [false, true]) {
+            ui._setStatus('');
+            await ui._onUpgradeAnalyze({ resume });
+            expect(status()).toBe(`Test-server rules: ${REFUSED.message}`);
+        }
+        expect(mocks.upgradeRuns).toBe(0);
+        expect(ui._upgradeRunning).toBeFalsy();
+        expect(ui._upgradeResultsData).toBe(held);
+        expect([...mocks.store.keys()]).toEqual([...stored.keys()]);
+    });
+
+    test('the setting turned off mid-run: the result keeps its rules and the marker, and is still not remembered', async () => {
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Regal Sword', 1_000_000)]);
+        mocks.onRun = (...args) => {
+            runs.push({ params: args[0], options: args[2] });
+            mocks.testRules = null;
+        };
+        await press();
+        expect(badge()).toBeTruthy();
+        expect(ui._upgradeResultsData.testRules).toBe('test-rules:test-1@live-1');
+        expect(rememberedKeys()).toEqual([]);
+    });
+
+    test('the checkpoint is fingerprinted by rules: a run on one never resumes on the other', async () => {
+        mocks.fingerprints.length = 0;
+        await press();
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Regal Sword', 1_000_000)]);
+        await press();
+        const [live, test] = mocks.fingerprints;
+        expect(live.rules).toBeTruthy();
+        expect(test.rules).toBeTruthy();
+        expect(test.rules).not.toBe(live.rules);
+        // Everything else is the same run: the rules alone tell them apart
+        expect({ ...test, rules: null }).toEqual({ ...live, rules: null });
+        expect(describeCheckpointMismatch(live, test)).toEqual(['the game rules (live or test-server)']);
+    });
+
+    test('a kept Compare zones run of one rules is not reused by the other', () => {
+        const params = {
+            playerDTOs: [{ hrid: 'player1', equipment: {} }],
+            playerIndex: 0,
+            selfHrid: 'player1',
+            zoneHrid: '/actions/combat/fly',
+            difficultyTier: 0,
+            hours: 10,
+            upgradeModes: ['equipment'],
+        };
+        const live = ui._zoneRunSig(params, mocks.gameData);
+        const test = ui._zoneRunSig(params, { ...mocks.gameData, testRulesPreview: OVERLAY.testRulesPreview });
+        const otherPatch = ui._zoneRunSig(params, {
+            ...mocks.gameData,
+            testRulesPreview: { ...OVERLAY.testRulesPreview, targetVersionTimestamp: 'test-2' },
+        });
+        expect(new Set([live, test, otherPatch]).size).toBe(3);
+        expect(ui._zoneRunSig(params, mocks.gameData)).toBe(live);
+    });
+
+    test('All players hands every player the one overlay and marks each section; nothing is remembered', async () => {
+        mocks.editedDTOs = {
+            player1: { hrid: 'player1', equipment: {} },
+            player2: { hrid: 'player2', equipment: {} },
+        };
+        mocks.playerNames = { player1: 'Ann', player2: 'Bo' };
+        const select = ui.panel.querySelector('#mwi-csim-upgrade-player');
+        select.innerHTML += '<option value="all">All players</option>';
+        select.value = 'all';
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Regal Sword', 1_000_000)]);
+        await press();
+
+        expect(runs).toHaveLength(2);
+        for (const run of runs) expect(run.options.gameData.testRulesPreview).toEqual(OVERLAY.testRulesPreview);
+        // One player's section is open at a time
+        expect(resultsBox().querySelectorAll('[data-test-rules-badge]').length).toBeGreaterThanOrEqual(1);
+        expect(ui._allPlayersRun.entries.every((entry) => entry.results.testRules)).toBe(true);
+        expect(rememberedKeys()).toEqual([]);
+    });
+
+    test('Compare zones hands every zone the one overlay, and marks each section and the weighted table', async () => {
+        mocks.zones = [
+            { hrid: '/zones/a', name: 'Alpha', maxSpawnCount: 3 },
+            { hrid: '/zones/b', name: 'Beta', maxSpawnCount: 3 },
+        ];
+        const zone = ui.panel.querySelector('#mwi-csim-zone');
+        zone.innerHTML = mocks.zones.map((z) => `<option value="${z.hrid}">${z.name}</option>`).join('');
+        zone.value = '/zones/a';
+        const box = ui.panel.querySelector('#mwi-csim-upgrade-zones-on');
+        box.checked = true;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        mocks.testRules = ON;
+        mocks.upgradeResultFor = ({ zoneHrid, playerDTOs, playerIndex }) => ({
+            ...resultOn(ON, [upgradeRow('Regal Sword', 1_000_000)]),
+            context: {
+                gameData: { testRulesPreview: OVERLAY.testRulesPreview },
+                playerHrid: playerDTOs[playerIndex].hrid,
+                playerIndex,
+                playerDTOs,
+                zoneHrid,
+            },
+        });
+        await press();
+
+        expect(runs.length).toBeGreaterThanOrEqual(2);
+        for (const run of runs) expect(run.options.gameData.testRulesPreview).toEqual(OVERLAY.testRulesPreview);
+        expect(resultsBox().querySelectorAll('[data-test-rules-badge]').length).toBeGreaterThanOrEqual(2);
+        expect(resultsBox().querySelector('[data-zones-combined] [data-test-rules-badge]')).toBeTruthy();
+        expect(rememberedKeys()).toEqual([]);
     });
 });

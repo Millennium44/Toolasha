@@ -4029,7 +4029,7 @@ export const settingsGroups = {
                 get hidden() {
                     return isTestServer();
                 },
-                help: "Live servers only. Simulate and All Zones run on the test server's game data (talismans, changed items and abilities, the new zones), and their results are marked; everything else stays on live rules. New drops are unpriced. Also a checkbox above the Combat Sim's Zone row.",
+                help: "Live servers only. Simulate, All Zones and Upgrade analysis run on the test server's game data (talismans, changed items and abilities, the new zones), and their results are marked; the rest stays on live rules. Prices stay live: new items are unpriced. Also a checkbox on the Configure tab.",
             },
             combatSim_talismanLineRanking: {
                 id: 'combatSim_talismanLineRanking',

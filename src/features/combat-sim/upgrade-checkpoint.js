@@ -59,6 +59,7 @@ const PART_LABELS = {
     buffs: 'the community buffs',
     upgrades: 'the upgrade choices (sets, steps or targets)',
     settings: 'a simulator or pricing setting',
+    rules: 'the game rules (live or test-server)',
 };
 
 /** Params the fingerprint files under a part of its own; the rest go under `upgrades` */
@@ -137,11 +138,12 @@ export function valueDigest(value) {
  * @param {string|number|null} [options.gameVersion] - The game data version (`initClientData.gameVersion`): a game
  *   update can change a candidate's stats without touching the baseline the resume re-runs
  * @param {Object} [options.settings] - The {@link CHECKPOINT_RUN_SETTINGS} values (default: read now)
+ * @param {string|null} [options.rules] - `testRulesStamp` of the run's game data: null on live rules
  * @returns {Object<string, string>} Part name → digest
  */
 export function checkpointFingerprint(
     params,
-    { ownerId, dtoSignature, version = simBuild(), gameVersion = null, settings = null }
+    { ownerId, dtoSignature, version = simBuild(), gameVersion = null, settings = null, rules = null }
 ) {
     const upgrades = {};
     for (const [key, value] of Object.entries(params || {})) {
@@ -159,6 +161,8 @@ export function checkpointFingerprint(
         buffs: valueDigest(params.communityBuffs ?? null),
         upgrades: valueDigest(upgrades),
         settings: valueDigest(settingValues),
+        // Null on live rules, the patch's stamp on the test server's: rows of one never resume into the other
+        rules: valueDigest(rules ?? null),
     };
 }
 

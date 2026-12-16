@@ -115,6 +115,20 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+describe('the fingerprint and the game rules', () => {
+    test("live rules, the test server's, and another patch of it are three different runs", () => {
+        const live = fingerprintOf(params());
+        const test = fingerprintOf(params(), { rules: 'test-rules:t1@l1' });
+        const other = fingerprintOf(params(), { rules: 'test-rules:t2@l1' });
+        // Left out is live: a record made before rules existed still reads as a live run
+        expect(fingerprintOf(params(), { rules: null })).toEqual(live);
+        expect(describeCheckpointMismatch(live, test)).toEqual(['the game rules (live or test-server)']);
+        expect(describeCheckpointMismatch(test, live)).toEqual(['the game rules (live or test-server)']);
+        expect(describeCheckpointMismatch(test, other)).toEqual(['the game rules (live or test-server)']);
+        expect(describeCheckpointMismatch(test, fingerprintOf(params(), { rules: 'test-rules:t1@l1' }))).toEqual([]);
+    });
+});
+
 describe('the fingerprint', () => {
     test('equal inputs give equal fingerprints; each kind of change names itself', () => {
         const base = fingerprintOf(params());

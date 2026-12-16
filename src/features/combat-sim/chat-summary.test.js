@@ -132,6 +132,18 @@ describe('topUpgradeTexts', () => {
         ]);
     });
 
+    test('a figure from the test-server rules is never posted as a live one', () => {
+        const texts = topUpgradeTexts({
+            testRules: 'test-rules:t@l',
+            results: [row('Regal Sword', 50), row('Mid', 40)],
+        });
+        expect(texts).toEqual([
+            'Top upgrade: Regal Sword (score 50, test-server rules, +3.1% DPS)',
+            'Also: Mid (score 40, test-server rules, +3.1% DPS)',
+        ]);
+        expect(topUpgradeTexts({ results: [row('Regal Sword', 50)] })[0]).not.toContain('test-server');
+    });
+
     test('a shrine row ranked on part of its price, or a guessed token rate, says so in the chat line', () => {
         const texts = topUpgradeTexts({
             results: [

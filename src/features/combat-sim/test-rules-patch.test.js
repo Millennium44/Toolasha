@@ -10,6 +10,7 @@ import {
     applyTestRulesPatch,
     baseMapHashes,
     buildTestRulesPatch,
+    costDivergentHrids,
     deepEqual,
     proveTestRulesPatch,
     stableHash,
@@ -239,5 +240,101 @@ describe('refusing data the patch was not built against', () => {
         const refused = testRulesBaseMismatch(moved, patch);
         expect(refused.code).toBe('base-changed');
         expect(refused.maps).toEqual(['abilityDetailMap']);
+    });
+});
+
+describe('costDivergentHrids: what costs something else on the test server', () => {
+    const COST_MAPS = [
+        'itemDetailMap',
+        'actionDetailMap',
+        'abilityDetailMap',
+        'houseRoomDetailMap',
+        'levelExperienceTable',
+    ];
+    const item = (extra = {}) => ({
+        name: 'X',
+        sortIndex: 1,
+        equipmentDetail: { combatStats: { slashDamage: 1 } },
+        ...extra,
+    });
+    const live = () => ({
+        itemDetailMap: {
+            '/items/sword': item(),
+            '/items/ring': item(),
+            '/items/cheese': item({ sellPrice: 5 }),
+            '/items/plank': item(),
+        },
+        actionDetailMap: {
+            '/actions/cheesesmithing/sword': {
+                hrid: '/actions/cheesesmithing/sword',
+                inputItems: [{ itemHrid: '/items/cheese', count: 1 }],
+                outputItems: [{ itemHrid: '/items/sword', count: 1 }],
+            },
+            '/actions/combat/fly': { hrid: '/actions/combat/fly', name: 'Fly' },
+        },
+        abilityDetailMap: { '/abilities/poke': { name: 'Poke' } },
+        houseRoomDetailMap: {
+            '/house_rooms/forge': { name: 'Forge', upgradeCostsMap: { 1: [{ itemHrid: '/items/cheese', count: 1 }] } },
+        },
+        levelExperienceTable: [0, 100],
+    });
+    const diverge = (change) => {
+        const base = live();
+        const test = structuredClone(base);
+        change(test);
+        return costDivergentHrids(base, applyTestRulesPatch(base, buildTestRulesPatch(base, test, COST_MAPS)));
+    };
+
+    test('nothing changed: nothing diverges', () => {
+        expect(diverge(() => {})).toEqual(new Set());
+    });
+
+    test('an item only the test server has, and one whose cost-relevant fields changed', () => {
+        const out = diverge((test) => {
+            test.itemDetailMap['/items/taurus'] = item();
+            test.itemDetailMap['/items/cheese'].sellPrice = 9;
+        });
+        expect(out).toEqual(new Set(['/items/taurus', '/items/cheese']));
+    });
+
+    test('a changed vendor value is not carried into what is crafted from it', () => {
+        const out = diverge((test) => (test.itemDetailMap['/items/cheese'].sellPrice = 9));
+        expect(out).toEqual(new Set(['/items/cheese']));
+    });
+
+    test('a stat change alone is not a cost change: the live price stands', () => {
+        const out = diverge((test) => {
+            test.itemDetailMap['/items/sword'].equipmentDetail.combatStats.slashDamage = 99;
+            test.itemDetailMap['/items/sword'].name = 'Renamed';
+        });
+        expect(out).toEqual(new Set());
+    });
+
+    test('a changed recipe puts its output in, and whatever is built from that output, to a fixed point', () => {
+        const out = diverge((test) => {
+            test.actionDetailMap['/actions/cheesesmithing/sword'].inputItems = [
+                { itemHrid: '/items/cheese', count: 9 },
+            ];
+            test.actionDetailMap['/actions/cheesesmithing/ring'] = {
+                hrid: '/actions/cheesesmithing/ring',
+                inputItems: [{ itemHrid: '/items/sword', count: 1 }],
+                outputItems: [{ itemHrid: '/items/ring', count: 1 }],
+            };
+        });
+        expect(out.has('/items/sword')).toBe(true);
+        expect(out.has('/items/ring')).toBe(true);
+        expect(out.has('/items/plank')).toBe(false);
+        // A combat zone's change is not a recipe
+        expect(diverge((test) => (test.actionDetailMap['/actions/combat/fly'].name = 'Fly 2')).size).toBe(0);
+    });
+
+    test('a house room whose bill changed, an ability only the test server has, and a differing whole table', () => {
+        const out = diverge((test) => {
+            test.houseRoomDetailMap['/house_rooms/forge'].upgradeCostsMap[1][0].count = 50;
+            test.abilityDetailMap['/abilities/dragonbreath'] = { name: 'Dragonbreath' };
+            test.abilityDetailMap['/abilities/poke'].name = 'Poke 2';
+            test.levelExperienceTable = [0, 90];
+        });
+        expect(out).toEqual(new Set(['/house_rooms/forge', '/abilities/dragonbreath', '*ability-levels']));
     });
 });

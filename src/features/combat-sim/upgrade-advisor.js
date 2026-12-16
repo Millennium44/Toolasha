@@ -5967,10 +5967,12 @@ function buildAnalysisCandidates(params, playerDTO, gameData, isSelf) {
  * candidate, two more for each combat level (its XP-rate sims) and the food search. The figure the run's own
  * progress bar opens with.
  * @param {Object} params - The `runUpgradeAnalysis` params (`playerDTOs`, `playerIndex`, `selfHrid`, the modes and targets)
+ * @param {Object} [options]
+ * @param {Object} [options.gameData] - The game data the run reads (the test-server rules overlay's, when asked for)
  * @returns {number}
  */
-export function estimateUpgradeSims(params) {
-    const gameData = buildGameDataPayload();
+export function estimateUpgradeSims(params, options = {}) {
+    const gameData = options.gameData ?? buildGameDataPayload();
     if (!gameData) return 0;
     const playerDTO = params.playerDTOs[params.playerIndex];
     const isSelf = params.selfHrid != null && playerDTO.hrid === params.selfHrid;
@@ -5978,6 +5980,55 @@ export function estimateUpgradeSims(params) {
     const combatLevelCount = candidates.filter((c) => c.type === 'combat_level').length;
     const foodSimCount = params.optimizeFood ? estimateFoodSimCount(gameData, playerDTO.food) : 0;
     return candidates.length + combatLevelCount * 2 + foodSimCount + 1;
+}
+
+/**
+ * What a candidate would be priced from that costs something else on the test server, by name: empty on live rules.
+ *
+ * A run on the test-server rules overlay is priced on the live market from the live recipes (there is no test
+ * market), which is the right figure only for what the two games share. `testRulesPreview.costDivergent` lists
+ * what they do not (see `costDivergentHrids`): a candidate that involves one of them, or reads a table that
+ * differs, is left unpriced. The overlay without that list is treated as everything differing, never as nothing.
+ *
+ * @param {Object} candidate - A generated candidate
+ * @param {Object} gameData - The run's payload
+ * @returns {string[]} Names of what has no live figure
+ */
+export function testRulesUnpricedNames(candidate, gameData) {
+    const preview = gameData?.testRulesPreview;
+    if (!preview) return [];
+    const divergent = preview.costDivergent;
+    const nameOf = (hrid) =>
+        gameData?.itemDetailMap?.[hrid]?.name ||
+        gameData?.abilityDetailMap?.[hrid]?.name ||
+        gameData?.houseRoomDetailMap?.[hrid]?.name ||
+        String(hrid).split('/').pop().replace(/_/g, ' ');
+    // Free by design or never a purchase: nothing is bought, so there is no figure to be wrong
+    if (candidate.abilityOrder || candidate.type === 'combat_level' || candidate.type === 'scroll') return [];
+    if (!(divergent instanceof Set)) return ['the test-server data'];
+    const hrids = new Set();
+    const add = (hrid) => {
+        if (typeof hrid === 'string' && hrid) hrids.add(hrid);
+    };
+    add(candidate.currentHrid);
+    add(candidate.upgradeHrid);
+    for (const item of Object.values(candidate.addedSlots || {})) add(item?.hrid);
+    add(candidate.roomHrid);
+    for (const room of candidate.rooms || []) add(room?.roomHrid);
+    const abilityHrid = ABILITY_CANDIDATE_TYPES.has(candidate.type) ? candidate.upgradeHrid : null;
+    if (abilityHrid) {
+        // An ability is bought as its book
+        for (const [itemHrid, detail] of Object.entries(gameData?.itemDetailMap || {})) {
+            if (detail?.abilityBookDetail?.abilityHrid === abilityHrid) add(itemHrid);
+        }
+        hrids.add('*ability-levels');
+    }
+    if (candidate.type === 'guild_shrine') hrids.add('*guild-shrine');
+    // A drink is drunk, not bought, but the one the test server adds has no live price to count against the profit
+    const names = [...hrids]
+        .filter((hrid) => divergent.has(hrid))
+        .map((hrid) => (hrid.startsWith('*') ? 'the test-server data' : nameOf(hrid)));
+    return [...new Set(names)];
 }
 
 /**
@@ -5995,7 +6046,9 @@ export function estimateUpgradeSims(params) {
  *   charmEnhancement, houseTargetLevel, houseTargets, guildShrineTargetLevel, guildShrineTargets,
  *   guildShrineCapToGuild, optimizeFood, auraSwapsOnly }
  * @param {Function} onProgress - Called with { current, total, description }
- * @param {Object} [options] - { abortSignal: () => boolean, checkpoint }. `checkpoint` keeps the first pass
+ * @param {Object} [options] - { abortSignal: () => boolean, gameData, checkpoint }. `gameData` is the payload the
+ *   whole run reads, baseline and every candidate (the test-server rules overlay's, when the panel asked for it).
+ *   `checkpoint` keeps the first pass
  *   resumable (see upgrade-checkpoint.js): `onStart({seed, priceEntries, candidates, candidateKeys, rows,
  *   firstPassMs})` once the candidates and prices are fixed, `onBaseline(digest)` once the baseline is measured,
  *   `onRow(index, row, firstPassMs)` per finished candidate, and `resume`: a saved `{seed, priceEntries,
@@ -6025,7 +6078,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     } = params;
     const { abortSignal, now = () => Date.now(), checkpoint = null } = options;
     const resume = checkpoint?.resume || null;
-    const gameData = buildGameDataPayload();
+    // The caller's data when it chose the rules (the test-server overlay, read once by the panel); live otherwise
+    const gameData = options.gameData ?? buildGameDataPayload();
     if (!gameData) throw new Error('No game data available');
 
     const playerDTO = playerDTOs[playerIndex];
@@ -6066,6 +6120,27 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         // The breakdown already knows which side of the market — or which
         // estimate — each figure came from. Reading it here is what lets a row
         // say so, rather than three different kinds of number sharing a column
+        // Under test-server rules, pricing is the live market's and the live recipes': a piece that costs something
+        // else there (or only exists there) has no figure. Left unpriced whatever the routes below would return
+        const testRulesNames = testRulesUnpricedNames(c, gameData);
+        if (testRulesNames.length) {
+            return {
+                ...c,
+                cost: null,
+                costSource: null,
+                costDetail: {
+                    buys: [],
+                    credits: [],
+                    gross: null,
+                    credit: 0,
+                    net: null,
+                    unpriced: testRulesNames,
+                    creditApplied: false,
+                    source: null,
+                    testRules: true,
+                },
+            };
+        }
         let costDetail = null;
         try {
             costDetail = explainUpgradeCost(c, gameData, isSelf);

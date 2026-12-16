@@ -133,6 +133,8 @@ export function topUpgradeTexts(results, max = TOP_UPGRADES) {
     const partial = Boolean(results?.stopped);
     return rows.slice(0, Math.max(0, max)).map((r, i) => {
         const figures = [`score ${Math.round(r.score)}`];
+        // A figure from the test server's game data is never posted as a live one
+        if (results?.testRules) figures.push('test-server rules');
         const dps = r.deltas?.dps;
         if (Number.isFinite(dps) && Math.abs(dps) >= 0.05)
             figures.push(`${dps > 0 ? '+' : '−'}${Math.abs(dps).toFixed(1)}% DPS`);
