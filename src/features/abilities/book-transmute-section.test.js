@@ -1,0 +1,428 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * The "Get it by transmuting" section of the ability book calculator, with the game's real Frenzy tables:
+ * Elusiveness, Provoke, Frenzy, Spike Shell and Vampirism each drop the five books at 20%, success 0.5.
+ */
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({
+    data: {},
+    buy: {},
+    sell: {},
+    terms: null,
+    metrics: null,
+    priceCallback: null,
+    termsCalls: [],
+}));
+
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getInitClientData: () => game.data,
+        getItemDetails: (hrid) => game.data?.itemDetailMap?.[hrid] || null,
+    },
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    alchemyProfitCalculator: () => ({
+        calculateTransmuteAttemptTerms: (hrid, setup) => {
+            game.termsCalls.push([hrid, setup]);
+            return typeof game.terms === 'function' ? game.terms(hrid, setup) : game.terms;
+        },
+        calculateTransmuteMetrics: () => game.metrics,
+    }),
+}));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPriceInfo: (hrid) => ({ price: game.sell[hrid] ?? null, source: 'book', estimated: false }),
+    onProfitPriceInputsChange: (cb) => {
+        game.priceCallback = cb;
+    },
+}));
+vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    resolveItemPrice: (hrid) => ({ price: game.buy[hrid] ?? null, custom: false, missing: !(hrid in game.buy) }),
+    calculatePriceAfterTax: (price) => price * 0.98,
+}));
+
+const { createTransmuteSection } = await import('./book-transmute-section.js');
+
+const drop = (name) => ({ itemHrid: `/items/${name}`, dropRate: 0.2, minCount: 1, maxCount: 1 });
+const table = () => ['provoke', 'elusiveness', 'frenzy', 'spike_shell', 'vampirism'].map(drop);
+const book = (name) => ({
+    name,
+    sellPrice: 5000,
+    alchemyDetail: { transmuteSuccessRate: 0.5, bulkMultiplier: 1, transmuteDropTable: table() },
+});
+
+const FRENZY = '/items/frenzy';
+const ELUSIVENESS = '/items/elusiveness';
+
+beforeEach(() => {
+    game.data = {
+        itemDetailMap: {
+            '/items/provoke': book('Provoke'),
+            '/items/elusiveness': book('Elusiveness'),
+            '/items/frenzy': book('Frenzy'),
+            '/items/spike_shell': book('Spike Shell'),
+            '/items/vampirism': book('Vampirism'),
+            '/items/poke': { name: 'Poke' },
+        },
+    };
+    game.buy = {
+        [ELUSIVENESS]: 100,
+        [FRENZY]: 1000,
+        '/items/provoke': 100,
+        '/items/spike_shell': 100,
+        '/items/vampirism': 100,
+    };
+    game.sell = { [ELUSIVENESS]: 100, '/items/provoke': 100, '/items/spike_shell': 100, '/items/vampirism': 100 };
+    game.terms = { successRate: 0.5, coinCost: 50, catalystCostPerAttempt: 0, teaCostPerAttempt: 0, bulkMultiplier: 1 };
+    game.metrics = null;
+    game.termsCalls.length = 0;
+    document.body.innerHTML = '';
+});
+
+const mount = (books = 10, { all = 'sell', target = FRENZY } = {}) => {
+    const section = createTransmuteSection({ targetHrid: target });
+    if (section) {
+        document.body.appendChild(section.element);
+        section.update(books);
+        if (all) pressAll(section, all);
+    }
+    return section;
+};
+const pressAll = (section, choice) =>
+    section.element.querySelector(`.bt-allrows-choice[data-choice="${choice}"]`).click();
+const pressMode = (section, hrid, mode) =>
+    section.element.querySelector(`.bt-mode[data-hrid="${hrid}"][data-mode="${mode}"]`).click();
+const pressed = (section, hrid, mode) =>
+    section.element.querySelector(`.bt-mode[data-hrid="${hrid}"][data-mode="${mode}"]`).getAttribute('aria-pressed') ===
+    'true';
+const text = (section) => section.element.textContent;
+const verdictText = (section) => section.element.querySelector('.bt-verdict').textContent;
+const priceInput = (section, hrid, role) =>
+    section.element.querySelector(`.bt-price[data-hrid="${hrid}"][data-role="${role}"]`);
+const type = (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+};
+const rowText = (section, hrid) => section.element.querySelector(`.bt-row[data-hrid="${hrid}"]`).textContent;
+const chosenName = (section) => {
+    const select = section.element.querySelector('.bt-source');
+    return select.options[select.selectedIndex].textContent;
+};
+
+describe('which books get the section', () => {
+    test('a book with no transmute source has no section', () => {
+        expect(createTransmuteSection({ targetHrid: '/items/poke' })).toBeNull();
+    });
+
+    test('Frenzy offers its four sources, in a picker and a table', () => {
+        const section = mount();
+        const options = [...section.element.querySelectorAll('.bt-source option')].map((o) => o.textContent);
+        expect(options.sort()).toEqual(['Elusiveness', 'Provoke', 'Spike Shell', 'Vampirism']);
+        expect(section.element.querySelectorAll('.bt-row')).toHaveLength(4);
+    });
+
+    test('a single source needs no picker or table', () => {
+        for (const hrid of ['/items/provoke', '/items/spike_shell', '/items/vampirism']) {
+            game.data.itemDetailMap[hrid].alchemyDetail.transmuteDropTable = [];
+        }
+        const section = mount();
+        expect(section.element.querySelector('.bt-source')).toBeNull();
+        expect(section.element.querySelector('.bt-row')).toBeNull();
+        expect(text(section)).toContain('Elusiveness');
+    });
+});
+
+describe('the figures', () => {
+    test('all-sell: 9 source items per book at 50%, and the total for the books needed', () => {
+        const section = mount(10);
+        expect(text(section)).toContain('Elusiveness success rate: 50.0%');
+        expect(text(section)).toContain('9.0 Elusiveness');
+        expect(text(section)).toContain('about 90 Elusiveness');
+        expect(text(section)).toContain('10th to 90th percentile');
+    });
+
+    test('all-retransmute: every other book is a source again, 6 inputs per book (1/6)', () => {
+        const section = mount(10, { all: 'retransmute' });
+        expect(text(section)).toContain('6.0 Elusiveness');
+        expect(text(section)).toContain('about 60 Elusiveness');
+        expect(text(section)).toContain('also transmuting');
+        // Nothing is left to sell, so no other books are listed
+        expect(text(section)).not.toContain('Other books you also get');
+    });
+
+    test("the success rate is the alchemy calculator's, so 70% gives (1 - 0.14) / 0.14 = 6.1", () => {
+        game.terms = { ...game.terms, successRate: 0.7 };
+        const section = mount(10);
+        expect(text(section)).toContain('Elusiveness success rate: 70.0%');
+        expect(text(section)).toContain('6.1 Elusiveness');
+        expect(game.termsCalls[0][1].useLiveSetup).toBe(true);
+    });
+
+    test('lists the other books you also get', () => {
+        const section = mount(10);
+        expect(text(section)).toContain('Provoke 10');
+        expect(text(section)).toContain('Spike Shell 10');
+        expect(text(section)).toContain('Vampirism 10');
+    });
+
+    test('a chosen catalyst is passed to the alchemy calculator', () => {
+        const section = mount(10);
+        const select = section.element.querySelector('.bt-catalyst');
+        select.value = 'prime';
+        select.dispatchEvent(new Event('change'));
+        expect(game.termsCalls.at(-1)[1].catalystChoice).toBe('prime');
+    });
+
+    test('without terms, the live rate and a coin fee still show, and the missing extras are said', () => {
+        game.terms = null;
+        game.metrics = { successRate: 0.55, actionsPerHour: 100 };
+        const section = mount(10);
+        expect(text(section)).toContain('Elusiveness success rate: 55.0%');
+        expect(text(section)).toContain('Catalyst and tea spend not counted');
+    });
+
+    test('books needed changes redraw the totals; none shows no verdict', () => {
+        const section = mount(10);
+        section.update(20);
+        expect(text(section)).toContain('about 180 Elusiveness');
+        section.update(null);
+        expect(verdictText(section)).toBe('');
+        section.update(0);
+        expect(text(section)).toContain('No books needed');
+    });
+});
+
+describe('the Keep / Sell / Retransmute choice of each other drop', () => {
+    test('Best sells a drop that sells above its worth as another input, and retransmutes one that sells below', () => {
+        // One more input is worth (1000 - 500 fees) / 6 = 83 a copy when all four sources are transmuted again
+        game.sell['/items/provoke'] = 5000;
+        game.sell['/items/spike_shell'] = 50;
+        const section = mount(10, { all: 'best' });
+        expect(pressed(section, '/items/provoke', 'sell')).toBe(true);
+        expect(pressed(section, '/items/spike_shell', 'retransmute')).toBe(true);
+        // 100 sells for 98 after tax: above 83, so sold
+        expect(pressed(section, '/items/vampirism', 'sell')).toBe(true);
+    });
+
+    test('a drop that is unpriced and can be transmuted starts as Retransmute; one nothing can transmute starts as Sell', () => {
+        delete game.sell['/items/vampirism'];
+        const section = mount(10, { all: 'best' });
+        expect(pressed(section, '/items/vampirism', 'retransmute')).toBe(true);
+    });
+
+    test('a drop of another table that is not a source offers no Retransmute', () => {
+        game.data.itemDetailMap['/items/provoke'].alchemyDetail.transmuteDropTable.push(drop('poke'));
+        const section = mount(10, { all: 'best' });
+        expect(section.element.querySelector('.bt-mode[data-hrid="/items/poke"][data-mode="retransmute"]')).toBeNull();
+        expect(pressed(section, '/items/poke', 'sell')).toBe(true);
+    });
+
+    test('a row press overrides All rows, and an All rows press starts every row over', () => {
+        const section = mount(10, { all: 'sell' });
+        pressMode(section, '/items/provoke', 'retransmute');
+        expect(pressed(section, '/items/provoke', 'retransmute')).toBe(true);
+        expect(pressed(section, '/items/spike_shell', 'sell')).toBe(true);
+        pressAll(section, 'sell');
+        expect(pressed(section, '/items/provoke', 'sell')).toBe(true);
+    });
+
+    test('retransmuting one drop raises the yield of the chosen source (between 6 and 9 inputs)', () => {
+        const section = mount(10, { all: 'sell' });
+        // Elusiveness is the chosen source; feeding Provoke back in gives f = 0.1 / (1 - 0.2) ... = 0.1 + 0.2 * f
+        pressMode(section, '/items/provoke', 'retransmute');
+        // R = {elusiveness, provoke}: f = 0.1 / (1 - 0.2) = 0.125, 8 per book
+        expect(text(section)).toContain('8.0 Elusiveness');
+    });
+
+    test('Keep shows the count, marks it kept and credits nothing', () => {
+        const section = mount(10, { all: 'keep' });
+        expect(text(section)).toContain('Provoke 10 (kept)');
+        // 9 * 100 + 10 * 50 = 1,400 a book, no credit; the book costs 1,000
+        expect(verdictText(section)).toContain('Buying is cheaper by 400 per book');
+        expect(verdictText(section)).toContain('1.4K per book by transmuting');
+    });
+
+    test('a kept drop needs no price; a sold one without a price blocks the verdict', () => {
+        delete game.sell['/items/provoke'];
+        const section = mount(10, { all: 'sell' });
+        // Provoke's own chain does not sell Provoke, so it is the priced default; pick one that does
+        pressRow(section, ELUSIVENESS);
+        expect(verdictText(section)).toContain('Enter a price for Provoke');
+        pressMode(section, '/items/provoke', 'keep');
+        expect(verdictText(section)).toMatch(/saves|cheaper/);
+    });
+
+    test('Reset puts the choices back to Best; nothing is stored', () => {
+        const section = mount(10, { all: 'sell' });
+        pressMode(section, '/items/provoke', 'keep');
+        section.element.querySelector('.bt-reset').click();
+        expect(
+            section.element.querySelector('.bt-allrows-choice[data-choice="best"]').getAttribute('aria-pressed')
+        ).toBe('true');
+        expect(pressed(section, '/items/provoke', 'keep')).toBe(false);
+    });
+});
+
+describe('the verdict', () => {
+    test('transmuting wins: 9 * 100 + 10 * 50 coins - 3 resold at 98 = 1106 per book', () => {
+        game.buy[FRENZY] = 2000;
+        const section = mount(10);
+        // 900 + 500 - 294 = 1106 per book; saves 894 per book, 8,940 in all
+        expect(verdictText(section)).toContain('Transmuting Elusiveness saves 894 per book');
+        expect(verdictText(section)).toContain('8.9K total');
+        expect(verdictText(section)).toContain('1.1K per book by transmuting');
+    });
+
+    test('buying wins', () => {
+        game.buy[FRENZY] = 500;
+        const section = mount(10);
+        expect(verdictText(section)).toContain('Buying is cheaper by 606 per book');
+    });
+
+    test('names the break-even price of the chosen source', () => {
+        game.buy[FRENZY] = 2000;
+        const section = mount(10);
+        // (2000 + 294 - 500) / 9 = 199.3
+        expect(verdictText(section)).toContain('while Elusiveness costs under 199');
+    });
+
+    test("typing a price recomputes at once, and reset restores the market's", () => {
+        game.buy[FRENZY] = 2000;
+        const section = mount(10);
+        type(priceInput(section, ELUSIVENESS, 'buy'), '300');
+        expect(chosenName(section)).not.toBe('');
+        pressRow(section, ELUSIVENESS);
+        expect(verdictText(section)).toContain('Buying is cheaper');
+        section.element.querySelector('.bt-reset').click();
+        expect(priceInput(section, ELUSIVENESS, 'buy').value).toBe('100');
+    });
+
+    test('an unpriced input shows which one is missing instead of a verdict', () => {
+        delete game.sell['/items/provoke'];
+        const section = mount(10);
+        pressRow(section, ELUSIVENESS);
+        expect(verdictText(section)).toContain('Enter a price for Provoke');
+        expect(verdictText(section)).not.toContain('saves');
+        expect(verdictText(section)).not.toContain('cheaper');
+        expect(priceInput(section, '/items/provoke', 'sell').value).toBe('');
+        // Typing it (0 is a price) completes the verdict
+        type(priceInput(section, '/items/provoke', 'sell'), '0');
+        expect(verdictText(section)).toMatch(/saves|cheaper/);
+    });
+
+    test('an unpriced book to buy is named', () => {
+        delete game.buy[FRENZY];
+        const section = mount(10);
+        expect(verdictText(section)).toContain('Frenzy');
+    });
+
+    test('a market price move refreshes the fields nobody typed in, not the typed ones', () => {
+        game.buy[FRENZY] = 2000;
+        const section = mount(10);
+        type(priceInput(section, ELUSIVENESS, 'buy'), '120');
+        game.buy[ELUSIVENESS] = 150;
+        game.buy[FRENZY] = 3000;
+        game.priceCallback();
+        expect(priceInput(section, ELUSIVENESS, 'buy').value).toBe('120');
+        expect(priceInput(section, FRENZY, 'buy').value).toBe('3000');
+    });
+
+    test('a detached section is dropped when prices move', () => {
+        const section = mount(10);
+        section.element.remove();
+        const before = section.element.innerHTML;
+        game.buy[FRENZY] = 1;
+        game.priceCallback();
+        expect(section.element.innerHTML).toBe(before);
+    });
+});
+
+const pressRow = (section, hrid) => section.element.querySelector(`.bt-row[data-hrid="${hrid}"]`).click();
+
+describe('the sources, cheapest first by net cost', () => {
+    test('the default is the source with the lowest net cost per book, and it is marked', () => {
+        game.buy[ELUSIVENESS] = 100;
+        game.buy['/items/provoke'] = 100;
+        game.buy['/items/spike_shell'] = 400;
+        game.buy['/items/vampirism'] = 400;
+        const section = mount(10);
+        // All sources sell the other books at 98: the cheaper two tie, the first (Elusiveness) leads
+        expect(chosenName(section)).toBe('Elusiveness');
+        expect(rowText(section, ELUSIVENESS)).toContain('cheapest');
+        expect(rowText(section, '/items/spike_shell')).not.toContain('cheapest');
+    });
+
+    test('a cheaper raw price can lose on net: the source whose other drops resell for more wins', () => {
+        game.buy[ELUSIVENESS] = 95;
+        game.buy['/items/provoke'] = 100;
+        game.buy['/items/spike_shell'] = 100;
+        game.buy['/items/vampirism'] = 100;
+        // Provoke sells for nothing, and it is one of Elusiveness's other drops but not one of Provoke's own
+        game.sell = {
+            '/items/provoke': 0,
+            [ELUSIVENESS]: 200,
+            '/items/spike_shell': 200,
+            '/items/vampirism': 200,
+        };
+        const section = mount(10);
+        // Elusiveness: 855 + 500 - 392 = 963; Provoke: 900 + 500 - 588 = 812
+        expect(chosenName(section)).toBe('Provoke');
+        expect(rowText(section, '/items/provoke')).toContain('812');
+        expect(rowText(section, ELUSIVENESS)).toContain('963');
+        expect(rowText(section, '/items/provoke')).toContain('cheapest');
+    });
+
+    test('an unpriced source is listed as unpriced and never the default', () => {
+        delete game.buy[ELUSIVENESS];
+        game.buy['/items/provoke'] = 5000;
+        const section = mount(10);
+        expect(rowText(section, ELUSIVENESS)).toContain('unpriced');
+        expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
+        expect(chosenName(section)).not.toBe('Elusiveness');
+    });
+
+    test('a pick (row click or picker) is kept while prices move, until Reset', () => {
+        const section = mount(10);
+        expect(chosenName(section)).toBe('Elusiveness');
+        pressRow(section, '/items/vampirism');
+        expect(chosenName(section)).toBe('Vampirism');
+        // Another source becomes far cheaper; the pick stays
+        game.buy['/items/provoke'] = 1;
+        game.priceCallback();
+        type(priceInput(section, FRENZY, 'buy'), '1500');
+        expect(chosenName(section)).toBe('Vampirism');
+        const select = section.element.querySelector('.bt-source');
+        select.value = '/items/spike_shell';
+        select.dispatchEvent(new Event('change'));
+        expect(chosenName(section)).toBe('Spike Shell');
+        section.element.querySelector('.bt-reset').click();
+        expect(chosenName(section)).toBe('Provoke');
+    });
+
+    test('the verdict and break-even name the chosen source and use its own price', () => {
+        game.buy[FRENZY] = 2000;
+        game.buy['/items/vampirism'] = 150;
+        const section = mount(10);
+        pressRow(section, '/items/vampirism');
+        // 9 * 150 + 500 - 294 = 1556 per book
+        expect(verdictText(section)).toContain('Transmuting Vampirism saves 444 per book');
+        expect(verdictText(section)).toContain('while Vampirism costs under');
+    });
+});
+
+describe('a source whose table does not hold itself', () => {
+    test('no returned copies: a book costs 1 / a source items and the line does not mention re-transmuting', () => {
+        game.data.itemDetailMap['/items/provoke'].alchemyDetail.transmuteDropTable = [drop('frenzy'), drop('poke')];
+        for (const hrid of [ELUSIVENESS, '/items/spike_shell', '/items/vampirism']) {
+            game.data.itemDetailMap[hrid].alchemyDetail.transmuteDropTable = [];
+        }
+        game.sell['/items/poke'] = 10;
+        const section = mount(10);
+        expect(text(section)).toContain('10.0 Provoke');
+        expect(text(section)).not.toContain('returned copies');
+    });
+});

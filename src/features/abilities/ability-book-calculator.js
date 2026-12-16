@@ -18,6 +18,7 @@ import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
+import { createTransmuteSection, disposeTransmuteSections } from './book-transmute-section.js';
 
 /**
  * AbilityBookCalculator class handles ability book calculations in Item Dictionary
@@ -321,12 +322,20 @@ class AbilityBookCalculator {
 
         let currentBooks = booksNeeded;
 
+        // Transmuting another item into this book, when the game has such a route (not at the cap: nothing to buy)
+        const transmuteSection = atMaxLevel ? null : createTransmuteSection({ targetHrid: itemHrid });
+        if (transmuteSection) {
+            calculatorDiv.appendChild(transmuteSection.element);
+            transmuteSection.update(booksNeeded);
+        }
+
         const updateDisplay = () => {
             const target = parseInt(input.value);
 
             if (target > currentLevel && target <= levelCap) {
                 const books = this.calculateBooksNeeded(currentLevel, currentXp, target, xpPerBook, heldBooks);
                 currentBooks = books;
+                transmuteSection?.update(books);
                 display.innerHTML = `
                     Books needed: <strong>${numberFormatter(books)}</strong>${heldLine}
                     <br>
@@ -334,6 +343,7 @@ class AbilityBookCalculator {
                 `;
             } else {
                 currentBooks = 0;
+                transmuteSection?.update(null);
                 display.innerHTML = `<span style="color: ${config.COLOR_LOSS};">Invalid target level</span>`;
             }
         };
@@ -420,6 +430,7 @@ class AbilityBookCalculator {
                 this.unregisterObserver = null;
             }
             this.autofillManager.cleanup();
+            disposeTransmuteSections();
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {

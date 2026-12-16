@@ -1,0 +1,674 @@
+/**
+ * "Get it by transmuting" section of the Item Dictionary ability book calculator.
+ *
+ * Any item whose transmute drop table lists the viewed book is a source. Every source is costed (its price,
+ * source items per book with returned copies re-transmuted, net cost per book after reselling its other drops)
+ * and listed in a table; the cheapest priced one is the default and a click or the picker overrides it. The
+ * chosen one gets its totals, a likely range, the editable prices and a verdict against buying the book. The arithmetic is `utils/book-transmute.js`; this file reads the
+ * game, prices the inputs and draws.
+ *
+ * Each other drop is Sold, Kept or Retransmuted, with the Alchemy Lookup's labels and its All rows control
+ * (Best, Sell, Retransmute, Keep); the choices live in the open panel only and are never saved. Retransmuted
+ * drops are fed back as sources (`chainPlan`). Offered where `canRetransmuteItem` says the item can be
+ * transmuted and it is itself a source of the book. Unlike the Lookup, no time is charged at a gold rate: the
+ * comparison is coins against coins.
+ *
+ * Reused rather than reimplemented:
+ *  - the success rate and the per-attempt catalyst and tea cost come from the alchemy calculator's
+ *    `calculateTransmuteAttemptTerms` (alchemy level, the live drinks, the catalyst; the same terms the
+ *    retransmute figure uses), or `calculateTransmuteMetrics` when that has no price to work with
+ *  - the coin fee is `getAlchemyCoinCost`
+ *  - prices follow the profit pricing mode: buys on its buy side (custom prices and the Tester shop floor
+ *    included, `resolveItemPrice`), resales on its sell side after market tax
+ */
+
+import dataManager from '../../core/data-manager.js';
+import { alchemyProfitCalculator } from '../../utils/bundle-bridge.js';
+import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
+import { getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
+import { resolveItemPrice, calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { transmuteSourcesOf, chainPlan, sourceItemRange, transmuteVerdict } from '../../utils/book-transmute.js';
+import { canRetransmuteItem } from '../../utils/retransmute-value.js';
+import { formatKMB, numberFormatter } from '../../utils/formatters.js';
+
+/** The catalyst choices offered; null reads the catalyst set in the alchemy panel */
+const CATALYST_CHOICES = [
+    { value: '', label: 'As set in alchemy panel', choice: null },
+    { value: 'typeSpecific', label: 'Type-specific catalyst', choice: 'typeSpecific' },
+    { value: 'prime', label: 'Prime catalyst', choice: 'prime' },
+];
+
+/** Sections on screen, redrawn when prices move; one subscription serves them all (it cannot be undone) */
+const liveSections = new Set();
+let subscribed = false;
+
+/**
+ * Redraw every live section, dropping the ones whose modal has gone.
+ * @returns {void}
+ */
+function refreshLiveSections() {
+    for (const section of [...liveSections]) {
+        if (!section.element.isConnected) {
+            liveSections.delete(section);
+            continue;
+        }
+        section.refreshDefaults();
+    }
+}
+
+/**
+ * Forget every section (the feature was turned off).
+ * @returns {void}
+ */
+export function disposeTransmuteSections() {
+    liveSections.clear();
+}
+
+/**
+ * @param {string} text
+ * @returns {string}
+ */
+function esc(text) {
+    return String(text).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+}
+
+/**
+ * The buy price of an item under the profit pricing mode: a real quote, a custom price or the shop's, never a
+ * craft-cost estimate.
+ * @param {string} hrid
+ * @returns {number|null}
+ */
+function buyDefault(hrid) {
+    const result = resolveItemPrice(hrid, { context: 'profit', side: 'buy' });
+    if (result.production || result.price === null || result.price === undefined) return null;
+    return result.price;
+}
+
+/**
+ * The sell price of an item under the profit pricing mode, before tax.
+ * @param {string} hrid
+ * @returns {number|null}
+ */
+function sellDefault(hrid) {
+    const info = getItemPriceInfo(hrid, { context: 'profit', side: 'sell' });
+    return info.price === null || info.price === undefined ? null : info.price;
+}
+
+/**
+ * What one attempt on a source item needs, for this character.
+ * @param {Object} source - From `transmuteSourcesOf`
+ * @param {string|null} catalystChoice - null reads the alchemy panel's catalyst
+ * @returns {{successRate: number, perAttemptCost: number, coinPerAttempt: number, extraPerAttempt: number,
+ *   extrasKnown: boolean, fromBase: boolean}}
+ */
+function attemptTerms(source, catalystChoice) {
+    const calculator = alchemyProfitCalculator();
+    const details = dataManager.getItemDetails(source.hrid);
+    const bulk = source.bulkMultiplier || 1;
+    let terms = null;
+    try {
+        terms =
+            calculator?.calculateTransmuteAttemptTerms?.(source.hrid, { useLiveSetup: true, catalystChoice }) ?? null;
+    } catch (error) {
+        console.error('[BookTransmute] Could not read the attempt terms:', error);
+    }
+    if (terms && terms.successRate > 0) {
+        const coinPerAttempt = (terms.coinCost || 0) / (terms.bulkMultiplier || bulk);
+        // Catalyst and tea are charged per action; an action uses `bulk` items
+        const extraPerAttempt =
+            ((terms.catalystCostPerAttempt || 0) + (terms.teaCostPerAttempt || 0)) / (terms.bulkMultiplier || bulk);
+        return {
+            successRate: terms.successRate,
+            coinPerAttempt,
+            extraPerAttempt,
+            perAttemptCost: coinPerAttempt + extraPerAttempt,
+            extrasKnown: true,
+            fromBase: false,
+        };
+    }
+
+    // No price for the source, so the calculator has no terms: the rate still has none of that to wait for
+    let successRate = null;
+    try {
+        successRate = calculator?.calculateTransmuteMetrics?.(source.hrid, true, null, catalystChoice)?.successRate;
+    } catch (error) {
+        console.error('[BookTransmute] Could not read the success rate:', error);
+    }
+    const fromBase = !(successRate > 0);
+    const coinPerAttempt = getAlchemyCoinCost(details, 'transmute') / bulk;
+    return {
+        successRate: fromBase ? source.baseSuccessRate : successRate,
+        coinPerAttempt,
+        extraPerAttempt: 0,
+        perAttemptCost: coinPerAttempt,
+        extrasKnown: false,
+        fromBase,
+    };
+}
+
+/** The Lookup's labels, in its words; the explanations are this panel's own */
+const MODE_LABELS = { keep: 'Keep', sell: 'Sell', retransmute: 'Retransmute' };
+const MODE_TITLES = {
+    keep: 'Keep: kept, counted as worth nothing here (its count is still shown). This panel only.',
+    sell: "Sell: worth what selling it pays (sell side, after your character's tax). This panel only.",
+    retransmute:
+        'Retransmute: transmuted again as another source of this book, so the book comes out of fewer bought items. This panel only.',
+};
+const ALL_ROWS = [
+    ['best', 'Best', 'Best: each output is whichever pays more, Sell or Retransmute. This panel only.'],
+    ['sell', 'Sell', 'Sell: every output is worth its sale after tax. This panel only.'],
+    ['retransmute', 'Retransmute', 'Retransmute: every output that offers it is transmuted again. This panel only.'],
+    ['keep', 'Keep', 'Keep: every output is kept, counted as worth nothing. This panel only.'],
+];
+
+/**
+ * Build the section for a book, or nothing when no item transmutes into it.
+ *
+ * @param {Object} input
+ * @param {string} input.targetHrid - The viewed book
+ * @returns {{element: HTMLElement, update: (books: number|null) => void, refreshDefaults: () => void}|null}
+ */
+export function createTransmuteSection({ targetHrid }) {
+    const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
+    const sources = transmuteSourcesOf(targetHrid, itemDetailMap);
+    if (sources.length === 0) return null;
+
+    const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
+    const targetName = nameOf(targetHrid);
+    const sourceHrids = new Set(sources.map((s) => s.hrid));
+    /** A drop can be transmuted again here when it is itself a source of the book and the game can transmute it */
+    const retransmutable = (hrid) => sourceHrids.has(hrid) && canRetransmuteItem(hrid);
+
+    const state = {
+        books: null,
+        /** The source the player picked (picker or row click); null follows the cheapest until Reset */
+        chosenHrid: null,
+        catalystChoice: null,
+        /** The All rows choice every drop starts from */
+        allRows: 'best',
+        /** hrid -> a drop's own choice ('keep' | 'sell' | 'retransmute') */
+        modes: new Map(),
+        /** "role:hrid" -> typed price; absent means "use the default" */
+        overrides: new Map(),
+    };
+
+    const element = document.createElement('div');
+    element.className = 'tillLevelTransmute';
+    element.style.cssText = 'margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.2);';
+
+    const inputStyle =
+        'width: 90px; padding: 2px 4px; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
+    const selectStyle = 'padding: 2px 4px; background: #2a2a2a; color: white; border: 1px solid #555;';
+    const buttonStyle =
+        'padding: 1px 6px; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px; cursor: pointer;';
+
+    element.innerHTML = `
+        <div style="font-weight: bold; margin-bottom: 6px;">Get it by transmuting</div>
+        <div class="bt-pickers" style="margin-bottom: 6px;"></div>
+        <div class="bt-table" style="margin-bottom: 6px; font-size: 0.9em;"></div>
+        <div class="bt-plan" style="font-size: 0.95em;"></div>
+        <div class="bt-prices" style="margin-top: 8px; font-size: 0.9em;"></div>
+        <div class="bt-verdict" style="margin-top: 8px; font-size: 0.95em;"></div>
+    `;
+    const pickers = element.querySelector('.bt-pickers');
+    const tableBox = element.querySelector('.bt-table');
+    const planBox = element.querySelector('.bt-plan');
+    const pricesBox = element.querySelector('.bt-prices');
+    const verdictBox = element.querySelector('.bt-verdict');
+
+    // ---- pickers ----
+    let sourceSelect = null;
+    if (sources.length > 1) {
+        sourceSelect = document.createElement('select');
+        sourceSelect.className = 'bt-source';
+        sourceSelect.style.cssText = selectStyle;
+        for (const source of sources) {
+            const option = document.createElement('option');
+            option.value = source.hrid;
+            option.textContent = source.name;
+            sourceSelect.appendChild(option);
+        }
+        sourceSelect.addEventListener('change', () => {
+            state.chosenHrid = sourceSelect.value;
+            render();
+        });
+        const label = document.createElement('label');
+        label.textContent = 'Transmute: ';
+        label.appendChild(sourceSelect);
+        label.style.marginRight = '10px';
+        pickers.appendChild(label);
+    }
+    const catalystSelect = document.createElement('select');
+    catalystSelect.className = 'bt-catalyst';
+    catalystSelect.style.cssText = selectStyle;
+    for (const entry of CATALYST_CHOICES) {
+        const option = document.createElement('option');
+        option.value = entry.value;
+        option.textContent = entry.label;
+        catalystSelect.appendChild(option);
+    }
+    catalystSelect.addEventListener('change', () => {
+        state.catalystChoice = CATALYST_CHOICES.find((c) => c.value === catalystSelect.value)?.choice ?? null;
+        render();
+    });
+    const catalystLabel = document.createElement('label');
+    catalystLabel.textContent = 'Catalyst: ';
+    catalystLabel.appendChild(catalystSelect);
+    pickers.appendChild(catalystLabel);
+
+    // ---- the other drops: All rows control ----
+    const sideHrids = [
+        ...new Set(sources.flatMap((s) => s.table.map((d) => d?.itemHrid)).filter((h) => h && h !== targetHrid)),
+    ];
+    const allBar = document.createElement('div');
+    allBar.className = 'bt-allrows';
+    allBar.style.cssText = 'display: flex; gap: 4px; align-items: center; margin-top: 6px; flex-wrap: wrap;';
+    const allLabel = document.createElement('span');
+    allLabel.style.color = '#999';
+    allLabel.textContent = 'All rows:';
+    allBar.appendChild(allLabel);
+    for (const [choice, label, title] of ALL_ROWS) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'bt-allrows-choice';
+        button.dataset.choice = choice;
+        button.textContent = label;
+        button.title = title;
+        button.style.cssText = buttonStyle;
+        button.addEventListener('click', () => {
+            // An All rows press starts every row over, as in the Lookup
+            state.allRows = choice;
+            state.modes.clear();
+            render();
+        });
+        allBar.appendChild(button);
+    }
+    pickers.appendChild(allBar);
+
+    // ---- price fields: every source's buy price, the book's, and every other drop's resale price and choice ----
+    const rows = [
+        ...sources.map((s) => ({ hrid: s.hrid, role: 'buy', label: `${s.name} (buy)` })),
+        { hrid: targetHrid, role: 'buy', label: `${targetName} (buy)` },
+        ...sideHrids.map((hrid) => ({ hrid, role: 'sell', label: `${nameOf(hrid)} (sell)` })),
+    ];
+    const rowOf = (hrid, role) => rows.find((r) => r.hrid === hrid && r.role === role);
+    const priceKey = (row) => `${row.role}:${row.hrid}`;
+
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display: grid; grid-template-columns: auto auto auto; gap: 4px 8px; align-items: center;';
+    for (const row of rows) {
+        const label = document.createElement('label');
+        label.textContent = row.label;
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0';
+        input.className = 'bt-price';
+        input.dataset.hrid = row.hrid;
+        input.dataset.role = row.role;
+        input.style.cssText = inputStyle;
+        input.addEventListener('input', () => {
+            if (input.value === '') state.overrides.delete(priceKey(row));
+            else state.overrides.set(priceKey(row), Number(input.value));
+            render();
+        });
+        row.input = input;
+        const choices = document.createElement('span');
+        choices.style.cssText = 'display: inline-flex; gap: 3px;';
+        if (row.role === 'sell') {
+            row.modeButtons = {};
+            for (const mode of ['keep', 'sell', 'retransmute']) {
+                if (mode === 'retransmute' && !retransmutable(row.hrid)) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'bt-mode';
+                button.dataset.hrid = row.hrid;
+                button.dataset.mode = mode;
+                button.textContent = MODE_LABELS[mode];
+                button.title = MODE_TITLES[mode];
+                button.style.cssText = buttonStyle;
+                button.addEventListener('click', () => {
+                    state.modes.set(row.hrid, mode);
+                    render();
+                });
+                row.modeButtons[mode] = button;
+                choices.appendChild(button);
+            }
+        }
+        grid.appendChild(label);
+        grid.appendChild(input);
+        grid.appendChild(choices);
+    }
+    pricesBox.appendChild(grid);
+    const hint = document.createElement('div');
+    hint.style.cssText = 'color: #999; font-size: 0.9em; margin-top: 4px;';
+    hint.textContent =
+        'Buy prices follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.';
+    pricesBox.appendChild(hint);
+    const reset = document.createElement('button');
+    reset.className = 'bt-reset';
+    reset.textContent = 'Reset';
+    reset.style.cssText = buttonStyle + ' margin-top: 4px;';
+    reset.addEventListener('click', () => {
+        state.overrides.clear();
+        state.modes.clear();
+        state.allRows = 'best';
+        state.chosenHrid = null;
+        refreshDefaults();
+    });
+    pricesBox.appendChild(reset);
+
+    /**
+     * The price a row uses: what was typed, else the market's.
+     * @param {{hrid: string, role: string}} row
+     * @returns {number|null}
+     */
+    function priceOf(row) {
+        const typed = state.overrides.get(priceKey(row));
+        if (typed !== undefined && Number.isFinite(typed)) return typed;
+        return row.role === 'buy' ? buyDefault(row.hrid) : sellDefault(row.hrid);
+    }
+
+    /**
+     * Put the market's price in every field nothing was typed in, and redraw.
+     * @returns {void}
+     */
+    function refreshDefaults() {
+        for (const row of rows) {
+            if (state.overrides.has(priceKey(row))) {
+                row.input.value = String(state.overrides.get(priceKey(row)));
+                continue;
+            }
+            const price = priceOf(row);
+            row.input.value = price === null ? '' : String(Math.round(price * 100) / 100);
+        }
+        render();
+    }
+
+    // ---- the figures ----
+
+    /**
+     * What each source costs to attempt, for the current catalyst.
+     * @returns {{terms: Map<string, Object>, members: Map<string, Object>}}
+     */
+    function readMembers() {
+        const terms = new Map(sources.map((s) => [s.hrid, attemptTerms(s, state.catalystChoice)]));
+        const members = new Map(
+            sources.map((s) => [
+                s.hrid,
+                {
+                    successRate: terms.get(s.hrid).successRate,
+                    table: s.table,
+                    perAttemptCost: terms.get(s.hrid).perAttemptCost,
+                },
+            ])
+        );
+        return { terms, members };
+    }
+
+    /**
+     * The choice each other drop is worked with. Best is whichever pays more: its sale after tax, or its worth as
+     * one more input (the books it yields when every source is transmuted again, at the book's buy price, less
+     * the fees); Sell where it cannot be transmuted, or where one side has no price to compare.
+     * @param {Map<string, Object>} members
+     * @returns {Map<string, 'keep'|'sell'|'retransmute'>}
+     */
+    function effectiveModes(members) {
+        const targetPrice = priceOf(rowOf(targetHrid, 'buy'));
+        const best = (hrid) => {
+            if (!retransmutable(hrid)) return 'sell';
+            const sell = priceOf(rowOf(hrid, 'sell'));
+            const sellAfterTax = sell === null ? null : calculatePriceAfterTax(sell);
+            const chain = chainPlan({ sourceHrid: hrid, targetHrid, members, retransmute: sourceHrids });
+            const again =
+                chain && targetPrice !== null
+                    ? (targetPrice - chain.runningCostPerBook) / chain.sourceItemsPerBook
+                    : null;
+            if (again === null) return 'sell';
+            if (sellAfterTax === null) return 'retransmute';
+            return again > sellAfterTax ? 'retransmute' : 'sell';
+        };
+        const result = new Map();
+        for (const hrid of sideHrids) {
+            const own = state.modes.get(hrid);
+            let mode;
+            if (own) mode = own;
+            else if (state.allRows === 'sell' || state.allRows === 'keep') mode = state.allRows;
+            else if (state.allRows === 'retransmute') mode = retransmutable(hrid) ? 'retransmute' : best(hrid);
+            else mode = best(hrid);
+            if (mode === 'retransmute' && !retransmutable(hrid)) mode = 'sell';
+            result.set(hrid, mode);
+        }
+        return result;
+    }
+
+    /**
+     * One source costed: its chain, and the net cost per book when every input it needs has a price.
+     * @param {Object} source
+     * @param {Object} shared - `{terms, members, modes}`
+     * @returns {Object}
+     */
+    function evaluate(source, { terms: termsBy, members, modes }) {
+        const terms = termsBy.get(source.hrid);
+        const again = sideHrids.filter((h) => modes.get(h) === 'retransmute');
+        const plan = chainPlan({ sourceHrid: source.hrid, targetHrid, members, retransmute: again });
+        const sourcePrice = priceOf(rowOf(source.hrid, 'buy'));
+        const sidePrices = {};
+        const sideModes = {};
+        for (const side of plan?.sides || []) {
+            const price = priceOf(rowOf(side.itemHrid, 'sell'));
+            sidePrices[side.itemHrid] = price === null ? null : calculatePriceAfterTax(price);
+            sideModes[side.itemHrid] = modes.get(side.itemHrid) === 'keep' ? 'keep' : 'sell';
+        }
+        const targetPrice = priceOf(rowOf(targetHrid, 'buy'));
+        // Ranking needs no book price: cost per book is the same whatever the book costs
+        const net = plan
+            ? transmuteVerdict({ plan, books: 1, sourcePrice, targetPrice: 0, sidePrices, sideModes })
+            : null;
+        const members2 = new Map([...members].filter(([hrid]) => plan?.transmuted.includes(hrid)));
+        return { source, terms, plan, sourcePrice, sidePrices, sideModes, targetPrice, net, chain: members2, again };
+    }
+
+    /**
+     * @returns {void}
+     */
+    function render() {
+        const shared = readMembers();
+        shared.modes = effectiveModes(shared.members);
+        const evaluations = sources.map((s) => evaluate(s, shared));
+        // The cheapest net cost among sources with every price known; an unpriced source never wins
+        let cheapest = null;
+        for (const e of evaluations) {
+            if (e.net?.status !== 'ok') continue;
+            if (!cheapest || e.net.costPerBook < cheapest.net.costPerBook) cheapest = e;
+        }
+        const chosen = evaluations.find((e) => e.source.hrid === state.chosenHrid) || cheapest || evaluations[0];
+        if (sourceSelect) sourceSelect.value = chosen.source.hrid;
+        for (const button of allBar.querySelectorAll('.bt-allrows-choice')) {
+            button.setAttribute('aria-pressed', String(button.dataset.choice === state.allRows));
+            button.style.background = button.dataset.choice === state.allRows ? '#4a4a4a' : '#2a2a2a';
+        }
+        for (const row of rows) {
+            for (const [mode, button] of Object.entries(row.modeButtons || {})) {
+                const pressed = shared.modes.get(row.hrid) === mode;
+                button.setAttribute('aria-pressed', String(pressed));
+                button.style.background = pressed ? '#4a4a4a' : '#2a2a2a';
+            }
+        }
+        renderTable(evaluations, cheapest, chosen);
+        renderPlan(chosen, shared.modes);
+        renderVerdict(chosen);
+    }
+
+    /**
+     * @param {Object[]} evaluations
+     * @param {Object|null} cheapest
+     * @param {Object} chosen
+     * @returns {void}
+     */
+    function renderTable(evaluations, cheapest, chosen) {
+        if (evaluations.length < 2) {
+            tableBox.innerHTML = '';
+            return;
+        }
+        const cell = 'padding: 1px 8px 1px 0;';
+        const body = evaluations
+            .map((e) => {
+                const isChosen = e === chosen;
+                let net;
+                if (!e.plan) net = 'cannot make it';
+                else if (e.net.status === 'ok') net = formatKMB(Math.round(e.net.costPerBook));
+                else {
+                    const names = e.net.missing.map((m) =>
+                        m === 'source' ? e.source.name : m === 'target' ? targetName : nameOf(m)
+                    );
+                    net = `unpriced (${names.join(', ')})`;
+                }
+                const star = cheapest === e ? ' <strong>cheapest</strong>' : '';
+                return `<tr class="bt-row" data-hrid="${esc(e.source.hrid)}" style="cursor: pointer;${isChosen ? ' background: rgba(255,255,255,0.1);' : ''}">
+                    <td style="${cell}">${esc(e.source.name)}${isChosen ? ' *' : ''}</td>
+                    <td style="${cell}">${e.sourcePrice === null ? 'unpriced' : formatKMB(Math.round(e.sourcePrice))}</td>
+                    <td style="${cell}">${e.plan ? e.plan.sourceItemsPerBook.toFixed(1) : '-'}</td>
+                    <td style="${cell}">${net}${star}</td>
+                </tr>`;
+            })
+            .join('');
+        tableBox.innerHTML = `<table style="border-collapse: collapse;">
+            <thead><tr style="text-align: left; color: #999;"><th style="${cell}">Source</th><th style="${cell}">Price</th><th style="${cell}">Est. per ${esc(targetName)}</th><th style="${cell}">Net cost per ${esc(targetName)}</th></tr></thead>
+            <tbody>${body}</tbody></table>`;
+        for (const tr of tableBox.querySelectorAll('.bt-row')) {
+            tr.addEventListener('click', () => {
+                state.chosenHrid = tr.dataset.hrid;
+                render();
+            });
+        }
+    }
+
+    /**
+     * @param {Object} chosen
+     * @param {Map<string, string>} modes
+     * @returns {void}
+     */
+    function renderPlan(chosen, modes) {
+        const { source, terms, plan } = chosen;
+        if (!plan) {
+            planBox.innerHTML = `<span style="color: #999;">${esc(source.name)} cannot be transmuted into ${esc(targetName)} with this character.</span>`;
+            return;
+        }
+        const sourceName = esc(source.name);
+        const books = state.books;
+        const lines = [];
+        lines.push(
+            `${sourceName} success rate: <strong>${(terms.successRate * 100).toFixed(1)}%</strong>` +
+                (terms.fromBase ? ' (base rate; alchemy bonuses unavailable)' : '') +
+                `, ${numberFormatter(Math.round(terms.coinPerAttempt))} coins per attempt`
+        );
+        const again = plan.transmuted.filter((h) => h !== source.hrid).map((h) => esc(nameOf(h)));
+        lines.push(
+            `Per ${esc(targetName)}: <strong>${plan.sourceItemsPerBook.toFixed(1)}</strong> ${sourceName} ` +
+                `(${plan.attemptsPerBook.toFixed(1)} attempts` +
+                (plan.selfPerAttempt > 0 ? ', returned copies transmuted again' : '') +
+                (again.length ? `; also transmuting ${again.join(', ')}` : '') +
+                ')'
+        );
+        if (!terms.extrasKnown) {
+            lines.push(
+                '<span style="color: #999;">Catalyst and tea spend not counted (the alchemy calculator has no figure).</span>'
+            );
+        }
+
+        if (books > 0) {
+            const wanted = Math.ceil(books);
+            const total = Math.ceil(plan.sourceItemsPerBook * wanted);
+            const range = sourceItemRange({
+                members: chosen.chain,
+                retransmute: chosen.again,
+                sourceHrid: source.hrid,
+                targetHrid,
+                books: wanted,
+            });
+            lines.push(
+                `For ${numberFormatter(wanted)} books: about <strong>${numberFormatter(total)}</strong> ${sourceName}` +
+                    (range
+                        ? `, likely ${numberFormatter(range.low)} to ${numberFormatter(range.high)} (10th to 90th percentile)`
+                        : '') +
+                    `; ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted))} coins in fees`
+            );
+            if (plan.sides.length) {
+                const sides = plan.sides
+                    .map(
+                        (s) =>
+                            `${esc(nameOf(s.itemHrid))} ${numberFormatter(Math.round(s.perBook * wanted))}` +
+                            (modes.get(s.itemHrid) === 'keep' ? ' (kept)' : '')
+                    )
+                    .join(', ');
+                lines.push(`Other books you also get: ${sides}`);
+            }
+        } else {
+            lines.push('<span style="color: #999;">No books needed.</span>');
+        }
+        planBox.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
+    }
+
+    /**
+     * @param {Object} chosen
+     * @returns {void}
+     */
+    function renderVerdict(chosen) {
+        const { source, plan } = chosen;
+        if (!plan || !(state.books > 0)) {
+            verdictBox.innerHTML = '';
+            return;
+        }
+        const verdict = transmuteVerdict({
+            plan,
+            books: Math.ceil(state.books),
+            sourcePrice: chosen.sourcePrice,
+            targetPrice: chosen.targetPrice,
+            sidePrices: chosen.sidePrices,
+            sideModes: chosen.sideModes,
+        });
+        if (verdict.status === 'missing') {
+            const names = verdict.missing.map((m) =>
+                m === 'source' ? source.name : m === 'target' ? targetName : nameOf(m)
+            );
+            verdictBox.innerHTML = `<span style="color: #999;">Enter a price for ${esc(names.join(', '))} to compare with buying.</span>`;
+            return;
+        }
+        const wanted = Math.ceil(state.books);
+        const perBook = Math.round(Math.abs(verdict.savingPerBook));
+        const total = Math.round(Math.abs(verdict.savingTotal));
+        const headline = verdict.transmuteBetter
+            ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> per book (${formatKMB(total)} total for ${numberFormatter(wanted)})`
+            : `Buying is cheaper by <strong>${formatKMB(perBook)}</strong> per book (${formatKMB(total)} total for ${numberFormatter(wanted)})`;
+        const breakeven = verdict.neverWorthIt
+            ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed the book).`
+            : `Worth transmuting while ${esc(source.name)} costs under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
+        verdictBox.innerHTML = `
+            <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${headline}</div>
+            <div style="color: #999; font-size: 0.9em;">${formatKMB(Math.round(verdict.costPerBook))} per book by transmuting vs ${formatKMB(Math.round(verdict.targetPrice))} to buy</div>
+            <div>${breakeven}</div>
+        `;
+    }
+
+    const section = {
+        element,
+        /**
+         * The number of books wanted changed.
+         * @param {number|null} books
+         * @returns {void}
+         */
+        update(books) {
+            state.books = Number.isFinite(books) ? books : null;
+            render();
+        },
+        refreshDefaults,
+    };
+
+    refreshDefaults();
+    liveSections.add(section);
+    if (!subscribed) {
+        subscribed = true;
+        onProfitPriceInputsChange(refreshLiveSections);
+    }
+    return section;
+}
