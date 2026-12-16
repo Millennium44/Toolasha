@@ -542,7 +542,7 @@ class GuildTrialRecorder {
             // fold filed under a later week: the session's encounter is its own week's trial
             if (!Number.isFinite(context.weekStart)) context.encounter ??= this.session.encounter ?? null;
             const fold = {
-                session: this.session,
+                session: Number.isFinite(context.weekStart) ? this._movedSession(context) : this.session,
                 context,
                 guildName: this.guildName,
                 characterId: this.characterId,
@@ -643,6 +643,23 @@ class GuildTrialRecorder {
      */
     _fightSeenAt(breakdown) {
         return [breakdown?.spectator?.lastAt, breakdown?.endedAt].find((stamp) => Number.isFinite(stamp) && stamp > 0);
+    }
+
+    /**
+     * The session a fold filed under a later week folds and saves: a copy stamped with that week, holding only the
+     * snapshots taken since the fight started (from the reset when its start is unknown).
+     *
+     * The session may still hold last week's fight from before the reset, and `sessionContribution` reads the last
+     * snapshot, so a fight stopped before its first readings would file last week's damage under this week. The
+     * stamped week is also what an older build reads after a rollback: it ignores `context.weekStart` and files a
+     * pending correction under `session.weekStart`.
+     * @param {{weekStart: number, cycleAt?: number|null}} context - The fold's context, from {@link _foldContext}
+     * @returns {Object} The session copy
+     */
+    _movedSession(context) {
+        const from = Number.isFinite(context.cycleAt) ? context.cycleAt : context.weekStart;
+        const snapshots = (this.session.snapshots || []).filter((snapshot) => Number(snapshot?.t) >= from);
+        return { ...this.session, weekStart: context.weekStart, snapshots };
     }
 
     /**
