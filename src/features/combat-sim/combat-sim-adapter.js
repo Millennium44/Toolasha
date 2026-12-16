@@ -626,11 +626,11 @@ export function guildBuffsFromExportLevels(shortKeyLevels, buffHridLevels) {
  *   Parsed DTOs, any equipment that could not be placed, and a note per player for values clamped or lists cut,
  *   or null on error
  */
-export function parseShykaiImport(jsonString) {
+export function parseShykaiImport(jsonString, clientData = dataManager.getInitClientData()) {
     // A pasted or hand-edited build can hold a null where a record belongs; that refuses the paste (the caller's
     // "Invalid format" line) instead of throwing out of the click handler with nothing on screen
     try {
-        return decodeShykaiImport(jsonString);
+        return decodeShykaiImport(jsonString, clientData);
     } catch (error) {
         console.warn('[CombatSimAdapter] Shykai import refused:', error);
         return null;
@@ -726,8 +726,7 @@ function importedSimTalismans(list, clientData) {
  * @param {string} jsonString
  * @returns {Object|null}
  */
-function decodeShykaiImport(jsonString) {
-    const clientData = dataManager.getInitClientData();
+function decodeShykaiImport(jsonString, clientData) {
     if (!clientData) return null;
     const itemDetailMap = clientData.itemDetailMap || {};
 
@@ -1120,9 +1119,11 @@ function buildGuildCombatBuffLevelsExport(dto) {
  *
  * @param {Object} dto - Player DTO from the sim editor
  * @param {string} name - Display name to carry in the export's `name` field
+ * @param {Object|null} [gameData] - The editor's game data (the Combat Sim's test-server rules overlay has the
+ *   talisman lines live lacks); the page's when left out
  * @returns {Object} Single-player export object, ready for `JSON.stringify`
  */
-export function buildShykaiExportPlayer(dto, name) {
+export function buildShykaiExportPlayer(dto, name, gameData) {
     const player = {
         attackLevel: dto.attackLevel || 1,
         magicLevel: dto.magicLevel || 1,
@@ -1143,7 +1144,8 @@ export function buildShykaiExportPlayer(dto, name) {
         // type (toSimTalismans), so the type is read from its lines: the game sets it per talisman, so a talisman
         // is combat when every line is. With no detail map combat cannot be told from skilling, and a skilling
         // line written under the combat type would mislead other tools, so nothing is written.
-        const detailMap = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
+        const detailMap =
+            gameData?.talismanModifierDetailMap ?? dataManager.getInitClientData?.()?.talismanModifierDetailMap;
         const isCombat = (t) =>
             Array.isArray(t.modifiers) &&
             t.modifiers.length > 0 &&

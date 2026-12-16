@@ -54,7 +54,8 @@ vi.mock('../../utils/server-gate.js', () => ({ isTestServer: () => false }));
 
 const rules = await import('./test-rules.js');
 const { buildTestRulesPatch } = await import('./test-rules-patch.js');
-const { buildGameDataPayload, calculateExpectedDrops, calculateSimRevenue } = await import('./combat-sim-adapter.js');
+const { buildGameDataPayload, buildShykaiExportPlayer, calculateExpectedDrops, calculateSimRevenue } =
+    await import('./combat-sim-adapter.js');
 
 const TEMPLE = '/actions/combat/constellation_temple';
 const DRAGON = '/monsters/star_dragon';
@@ -85,7 +86,9 @@ function testData() {
     data.itemDetailMap[TART] = { hrid: TART, name: 'Star Tart' };
     data.actionDetailMap[TEMPLE] = { type: '/action_types/combat', name: 'Constellation Temple' };
     data.combatMonsterDetailMap[DRAGON] = { hrid: DRAGON, dropTable: [drop('/items/sword'), drop(STAR)] };
-    data.talismanModifierDetailMap = { '/talisman_modifiers/armor': { hrid: '/talisman_modifiers/armor' } };
+    data.talismanModifierDetailMap = {
+        '/talisman_modifiers/armor': { hrid: '/talisman_modifiers/armor', talismanTypeHrid: '/talisman_types/combat' },
+    };
     return data;
 }
 const MAPS = [
@@ -145,6 +148,23 @@ describe('test-server rules on a live client', () => {
         expect(revenue.unpricedDrops).toEqual([STAR]);
         expect(revenue.dropEntries.map((e) => e.itemHrid)).toEqual(['/items/sword']);
         expect(revenue.revenuePerHour).toBeGreaterThan(0);
+    });
+
+    test('Export keeps a preview talisman when handed the overlay; the page alone (live) has no lines to read', () => {
+        const overlay = rules.testRulesState().clientData;
+        const dto = {
+            hrid: 'player1',
+            equipment: {},
+            talismans: [{ slotIndex: 1, modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 3 }] }],
+        };
+        expect(buildShykaiExportPlayer(dto, 'Me', overlay).player.slottedTalismans).toEqual([
+            {
+                talismanTypeHrid: '/talisman_types/combat',
+                slotIndex: 1,
+                modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 3 }],
+            },
+        ]);
+        expect(buildShykaiExportPlayer(dto, 'Me').player.slottedTalismans).toBeUndefined();
     });
 
     test('an item only the overlay has is named from it, not from its hrid', () => {

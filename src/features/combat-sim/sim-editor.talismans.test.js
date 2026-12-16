@@ -10,6 +10,8 @@ const game = vi.hoisted(() => ({
     gameData: null,
     slotted: [],
     testServer: true,
+    exports: [],
+    imports: [],
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -32,8 +34,14 @@ vi.mock('./combat-sim-adapter.js', () => ({
     buildGameDataPayload: () => game.gameData,
     buildAllPlayerDTOs: async () => null,
     buildPlayerDTO: () => null,
-    parseShykaiImport: () => null,
-    buildShykaiExportPlayer: (dto, name) => ({ name, dto }),
+    parseShykaiImport: (text, clientData) => {
+        game.imports.push({ text, clientData });
+        return null;
+    },
+    buildShykaiExportPlayer: (dto, name, clientData) => {
+        game.exports.push({ name, clientData });
+        return { name, dto };
+    },
     applyLoadoutSnapshotToDTO: () => false,
     getGuildBuffDetailMap: () => ({}),
     guildBuffMaxLevel: () => 20,
@@ -188,6 +196,33 @@ describe('editable belt talismans', () => {
         game.testServer = false;
         const { el } = open([dtoWith('player1', '/items/large_talisman_belt', null)]);
         expect(el.querySelector('[data-talisman-reset]')).not.toBeNull();
+    });
+
+    test("Export and Import read the editor's own game data (the test-server rules overlay), not the page's", async () => {
+        game.testServer = false;
+        game.exports.length = 0;
+        const overlay = { testRulesPreview: { baseVersionTimestamp: 'a', targetVersionTimestamp: 'b' } };
+        const el = document.createElement('div');
+        document.body.append(el);
+        const editor = new SimEditor({ editorEl: el, gameDataSource: () => overlay });
+        editor.importPlayers([dtoWith('player1', '/items/large_talisman_belt', null)], ['player1']);
+        editor._activeEditPlayer = 'player1';
+        editor.renderEditor();
+        vi.stubGlobal('navigator', { clipboard: { writeText: async () => {} } });
+        try {
+            el.querySelector('#mwi-csim-export-btn').click();
+            await vi.waitFor(() => expect(game.exports).toHaveLength(1));
+        } finally {
+            vi.unstubAllGlobals();
+        }
+        expect(game.exports[0].clientData).toBe(overlay);
+
+        // Import reads a paste against the same data, so a preview talisman or test-server item survives it
+        game.imports.length = 0;
+        el.querySelector('#mwi-csim-import-text').value = '{"player":{}}';
+        el.querySelector('#mwi-csim-import-go').click();
+        expect(game.imports).toHaveLength(1);
+        expect(game.imports[0].clientData).toBe(overlay);
     });
 
     test('an empty slot can be given a talisman; a fresh line offers no type already on that talisman', () => {

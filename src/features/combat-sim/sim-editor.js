@@ -360,6 +360,17 @@ export class SimEditor {
         return clientData ? buildGameDataPayload(clientData) : buildGameDataPayload();
     }
 
+    /**
+     * The game data this editor's builds are read and written against: its source's (the Combat Sim's test-server
+     * rules overlay while that applies) or the page's. Import and Export use it, so a preview talisman or a
+     * test-server item survives a round trip.
+     * @returns {Object|null}
+     * @private
+     */
+    _simClientData() {
+        return this._gameDataSource?.() || dataManager.getInitClientData?.() || null;
+    }
+
     getEditedDTOs() {
         this._syncSelfFromGame();
         return this._editedDTOs;
@@ -2990,7 +3001,7 @@ export class SimEditor {
         const dto = this.getEditedDTOs()?.[hrid];
         if (!dto) return;
         const name = this._editedPlayerInfo?.find((p) => p.hrid === hrid)?.name || 'Player';
-        const exportObj = buildShykaiExportPlayer(dto, name);
+        const exportObj = buildShykaiExportPlayer(dto, name, this._simClientData());
         await this._exportToClipboard(JSON.stringify(exportObj), `Copied ${name}'s build to the clipboard.`);
     }
 
@@ -3012,11 +3023,12 @@ export class SimEditor {
         // importPlayers started filling gaps, say) would otherwise write a
         // key re-import silently ignores.
         const exportObj = {};
+        const clientData = this._simClientData();
         let slot = 1;
         for (const { hrid, name } of info) {
             const dto = editedDTOs[hrid];
             if (!dto) continue;
-            exportObj[String(slot)] = JSON.stringify(buildShykaiExportPlayer(dto, name));
+            exportObj[String(slot)] = JSON.stringify(buildShykaiExportPlayer(dto, name, clientData));
             slot++;
         }
         await this._exportToClipboard(
@@ -3128,7 +3140,7 @@ export class SimEditor {
                         if (errorEl) errorEl.textContent = 'Paste export data first.';
                         return;
                     }
-                    const result = parseShykaiImport(text);
+                    const result = parseShykaiImport(text, this._simClientData());
                     if (!result || !result.players.length) {
                         if (errorEl) errorEl.textContent = 'Invalid format. Paste a Combat Sim Export JSON.';
                         return;
@@ -5563,7 +5575,7 @@ export class SimEditor {
                     if (errorEl) errorEl.textContent = 'Paste export data first.';
                     return;
                 }
-                const result = parseShykaiImport(text);
+                const result = parseShykaiImport(text, this._simClientData());
                 if (!result || !result.players.length) {
                     if (errorEl) errorEl.textContent = 'Invalid format. Paste a Shykai export JSON.';
                     return;
@@ -5589,7 +5601,7 @@ export class SimEditor {
                     if (errorEl) errorEl.textContent = 'Paste export data first.';
                     return;
                 }
-                const result = parseShykaiImport(text);
+                const result = parseShykaiImport(text, this._simClientData());
                 if (!result || !result.players.length) {
                     if (errorEl) errorEl.textContent = 'Invalid format. Paste a Shykai export JSON.';
                     return;
@@ -5633,7 +5645,7 @@ export class SimEditor {
                     if (errorEl) errorEl.textContent = 'Paste export data first.';
                     return;
                 }
-                const result = parseShykaiImport(text);
+                const result = parseShykaiImport(text, this._simClientData());
                 if (!result || !result.players.length) {
                     if (errorEl) errorEl.textContent = 'Invalid format. Paste a Shykai export JSON.';
                     return;
