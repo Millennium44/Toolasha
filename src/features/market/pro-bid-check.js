@@ -16,6 +16,7 @@
 
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
+import marketAPI from '../../api/marketplace.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { getProRatesParams } from '../../utils/enhancement-config.js';
 import { modalItemHrid } from '../../utils/marketplace-autofill.js';
@@ -56,6 +57,14 @@ class ProBidCheck {
         if (this.isInitialized) return;
         if (!config.getSetting(SETTING)) return;
         this.isInitialized = true;
+        // A market feed update moves the path's cost, so open dialogs redraw (and recompute: the cache key
+        // carries the book's version). Released with everything else on cleanup
+        const onPrices = () => {
+            this.releaseClosedModals();
+            for (const modal of [...this.openModals.keys()]) this.refresh(modal);
+        };
+        marketAPI.on(onPrices);
+        this.cleanupRegistry.registerCleanup(() => marketAPI.off(onPrices));
         const unregister = domObserver.onClass('pro-bid-check', 'Modal_modalContainer', (modal) => {
             this.handleModal(modal);
         });
@@ -113,7 +122,7 @@ class ProBidCheck {
      * @returns {{cost: number|null, seconds: number|null, partial: boolean}|null} null when there is no path
      */
     pathFor(state, itemHrid, level) {
-        const key = `${itemHrid}|${level}`;
+        const key = `${itemHrid}|${level}|${marketAPI.priceVersion}`;
         if (state.key === key) return state.path;
         let path = null;
         try {

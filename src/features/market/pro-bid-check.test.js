@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
     path: null,
     pathCalls: [],
     onModal: null,
+    priceVersion: 0,
+    feed: new Set(),
     unregistered: 0,
 }));
 
@@ -19,6 +21,15 @@ vi.mock('../../core/config.js', () => ({
         COLOR_INFO: '#09f',
         getSetting: (key) => mocks.settings[key],
         getSettingValue: (key, fallback) => mocks.values[key] ?? fallback,
+    },
+}));
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        get priceVersion() {
+            return mocks.priceVersion;
+        },
+        on: (cb) => mocks.feed.add(cb),
+        off: (cb) => mocks.feed.delete(cb),
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({ default: { on: () => {}, off: () => {} } }));
@@ -82,6 +93,8 @@ describe('Pro bid check line', () => {
         mocks.ironCow = false;
         mocks.path = PATH;
         mocks.pathCalls = [];
+        mocks.priceVersion = 0;
+        mocks.feed = new Set();
         mocks.unregistered = 0;
         proBidCheck.initialize();
     });
@@ -147,6 +160,39 @@ describe('Pro bid check line', () => {
         mocks.path = { ...PATH, pricesPartial: true };
         const modal = openForm();
         expect(line(modal).textContent).toBe('Pro enhancer check: some inputs have no price, so no cost to compare');
+    });
+
+    const feedUpdate = () => {
+        mocks.priceVersion += 1;
+        for (const cb of [...mocks.feed]) cb();
+    };
+
+    test('a market update while the dialog is open recomputes the path and redraws the line', () => {
+        const modal = openForm();
+        expect(line(modal).textContent).toContain('cost 86.8M');
+        mocks.path = { ...PATH, optimalStrategy: { totalCost: 80_000_000, totalTime: 2220 } };
+        feedUpdate();
+        expect(line(modal).textContent).toContain('cost 80.0M');
+        expect(mocks.pathCalls).toHaveLength(2);
+    });
+
+    test('a path first unpriced fills in once prices arrive', () => {
+        mocks.path = { ...PATH, pricesPartial: true };
+        const modal = openForm();
+        expect(line(modal).textContent).toContain('some inputs have no price');
+        mocks.path = PATH;
+        feedUpdate();
+        expect(line(modal).textContent).toContain('cost 86.8M');
+    });
+
+    test('the feed listener is removed on cleanup and a closed dialog is released by the next update', () => {
+        const modal = openForm();
+        expect(mocks.feed.size).toBe(1);
+        document.body.innerHTML = '';
+        feedUpdate();
+        expect(proBidCheck.openModals.has(modal)).toBe(false);
+        proBidCheck.cleanup();
+        expect(mocks.feed.size).toBe(0);
     });
 
     test('cleanup removes the line, drops the observer registration and releases a closed dialog', () => {
