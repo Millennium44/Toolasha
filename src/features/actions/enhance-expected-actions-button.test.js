@@ -11,6 +11,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 const state = vi.hoisted(() => ({
     enabled: true,
     paramsThrow: false,
+    attemptsNoise: 0,
     params: {
         enhancingLevel: 120,
         houseLevel: 8,
@@ -66,6 +67,19 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     guildMemberSkills: () => null,
     missingMaterialsButton: () => null,
 }));
+vi.mock('../../utils/enhancement-calculator.js', async (importOriginal) => {
+    const original = await importOriginal();
+    return {
+        ...original,
+        // Lets a test put float noise just above a whole number of attempts
+        calculateEnhancement: (input) => {
+            const result = original.calculateEnhancement(input);
+            return state.attemptsNoise
+                ? { ...result, attempts: Math.ceil(result.attempts) + state.attemptsNoise }
+                : result;
+        },
+    };
+});
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
@@ -138,6 +152,7 @@ beforeEach(() => {
     document.body.innerHTML = '';
     state.enabled = true;
     state.paramsThrow = false;
+    state.attemptsNoise = 0;
 });
 
 describe('the count it computes', () => {
@@ -149,6 +164,13 @@ describe('the count it computes', () => {
         expect(result.count).toBe(Math.max(1, Math.ceil(expected)));
         // Starting above +0 is cheaper than starting from +0
         expect(result.count).toBeLessThan(Math.ceil(direct({ start: 0, target: 9 })));
+    });
+
+    test('float noise just above a whole number does not add an attempt (the bill rounds the same way)', () => {
+        const whole = Math.ceil(direct({ start: 3, target: 9 }));
+        state.attemptsNoise = 1e-11;
+        const result = computeExpectedActions(panel({ current: 3, target: '9' }), '/items/sword');
+        expect(result.count).toBe(whole);
     });
 
     test('no badge reads as +0', () => {

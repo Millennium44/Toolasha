@@ -141,11 +141,13 @@ ${summary.lines[summary.lines.length - 1]}${
             blessedTeaBonus: params.blessedTeaBonus,
             conservation: protectionKeepChance(params.conservation, protectionItem),
         });
+        // Rounded up with the bill's own tolerance (calculateEnhancementWholeAttempts), so float noise just above
+        // a whole number does not make E fill one more attempt than the bill plans
         const expected = result?.attempts;
         if (!Number.isFinite(expected) || expected <= 0) {
             return { ok: false, reason: 'The calculator could not work out an expected count' };
         }
-        return { ok: true, count: Math.max(1, Math.ceil(expected)), expected, current, target };
+        return { ok: true, count: Math.max(1, Math.ceil(expected - 1e-9)), expected, current, target };
     } catch (error) {
         console.error('[Expected Actions Button] Calculation failed:', error);
         return { ok: false, reason: 'The calculator could not work out an expected count' };
