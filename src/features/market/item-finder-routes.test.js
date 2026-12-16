@@ -33,6 +33,10 @@ const game = vi.hoisted(() => ({
     keyPrice: 500,
     profitCalls: 0,
     drinks: [],
+    /** Processing chance the milking drinks give (0: no Processing Tea) */
+    processing: 0,
+    /** What one dungeon token is worth through its own shop, as the token tooltip reads it */
+    tokenValues: {},
 }));
 
 const ITEMS = vi.hoisted(() => ({
@@ -87,6 +91,13 @@ const GAME_DATA = vi.hoisted(() => ({
                 { itemHrid: '/items/cheese', dropRate: 0.1, minCount: 1, maxCount: 1 },
             ],
         },
+        // Milk only: Cheese comes from it through Processing alone
+        '/actions/milking/goat': {
+            name: 'Goat',
+            type: '/action_types/milking',
+            levelRequirement: { skillHrid: '/skills/milking', level: 1 },
+            dropTable: [{ itemHrid: '/items/milk', dropRate: 1, minCount: 2, maxCount: 2 }],
+        },
         '/actions/milking/dragon': {
             name: 'Dragon',
             type: '/action_types/milking',
@@ -106,6 +117,7 @@ const GAME_DATA = vi.hoisted(() => ({
         '/actions/cheesesmithing/cheese': {
             name: 'Cheese',
             type: '/action_types/cheesesmithing',
+            inputItems: [{ itemHrid: '/items/milk', count: 2 }],
             outputItems: [{ itemHrid: '/items/cheese', count: 1 }],
         },
     },
@@ -171,6 +183,10 @@ vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPrice: (hrid, _level, side) => game.custom[`${hrid}:${side}`] ?? null,
     getCustomPriceVersion: () => 0,
 }));
+vi.mock('../../utils/token-valuation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateDungeonTokenValueDetail: (hrid) => game.tokenValues[hrid] ?? null,
+}));
 vi.mock('../../utils/key-cost.js', () => ({ getKeyUnitCost: () => game.keyPrice }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -210,7 +226,14 @@ vi.mock('./profit-calculator.js', () => ({
                 totalTeaCostPerHour: 1000,
                 prosperityCoinsPerHour: 0,
                 materialCosts: [
-                    { itemHrid: '/items/milk', baseAmount: 5, amount: 5, missingPrice: game.craftUnpriced },
+                    {
+                        itemHrid: '/items/milk',
+                        baseAmount: 5,
+                        amount: 5,
+                        askPrice: 10,
+                        totalCost: 50,
+                        missingPrice: game.craftUnpriced,
+                    },
                 ],
                 teaCosts: [],
                 baseRequirement: game.craftLocked ? 50 : 1,
@@ -223,22 +246,47 @@ vi.mock('./profit-calculator.js', () => ({
         },
     },
 }));
+/** What the gathering calculator reports for Processing: per hour, `processing` of the raw units converted */
+const conversions = vi.hoisted(
+    () => (rawPerHour) =>
+        game.processing > 0
+            ? [
+                  {
+                      rawItemHrid: '/items/milk',
+                      processedItemHrid: '/items/cheese',
+                      conversionsPerHour: (rawPerHour * game.processing) / 2,
+                      rawConsumedPerHour: rawPerHour * game.processing,
+                  },
+              ]
+            : []
+);
+
 vi.mock('../actions/gathering-profit.js', () => ({
     calculateGatheringProfit: async (hrid) =>
-        hrid === '/actions/milking/cow'
+        hrid === '/actions/milking/goat'
             ? {
                   actionsPerHour: 100,
                   efficiencyMultiplier: 1,
-                  baseOutputs: [
-                      { itemHrid: '/items/milk', itemsPerHour: 100 },
-                      { itemHrid: '/items/cheese', itemsPerHour: 10 },
-                  ],
-                  processingConversions: [],
+                  baseOutputs: [{ itemHrid: '/items/milk', itemsPerHour: 200 }],
+                  processingConversions: conversions(200),
                   bonusRevenue: { bonusDrops: [] },
                   drinkCosts: [],
-                  drinkCostPerHour: 200,
+                  drinkCostPerHour: 300,
               }
-            : null,
+            : hrid === '/actions/milking/cow'
+              ? {
+                    actionsPerHour: 100,
+                    efficiencyMultiplier: 1,
+                    baseOutputs: [
+                        { itemHrid: '/items/milk', itemsPerHour: 100 },
+                        { itemHrid: '/items/cheese', itemsPerHour: 10 },
+                    ],
+                    processingConversions: conversions(100),
+                    bonusRevenue: { bonusDrops: [] },
+                    drinkCosts: [],
+                    drinkCostPerHour: 200,
+                }
+              : null,
 }));
 vi.mock('./alchemy-profit-calculator.js', () => ({
     default: {
@@ -284,6 +332,8 @@ import {
     perTarget,
     sortRows,
     shopOffers,
+    tokenShopRow,
+    processingSources,
     combatZonesFor,
     creditIsPartial,
     expectedUnits,
@@ -311,6 +361,8 @@ beforeEach(() => {
     game.keyPrice = 500;
     game.profitCalls = 0;
     game.drinks = [];
+    game.processing = 0;
+    game.tokenValues = {};
 });
 
 const byLabel = (rows, kind, label) => rows.find((row) => row.kind === kind && (!label || row.label === label));
@@ -380,7 +432,7 @@ describe('evaluateRow', () => {
     const row = { kind: 'buy', perItem: { gross: 100, credit: 0, net: 100 }, secondsPerItem: 0 };
 
     test('net per item times what is still needed', () => {
-        expect(evaluateRow(row, 3)).toEqual({ total: 300, seconds: 0, note: null });
+        expect(evaluateRow(row, 3)).toEqual({ total: 300, seconds: 0, note: null, held: [] });
     });
 
     test('an incomplete or locked row has no total, whatever the quantity', () => {
@@ -436,6 +488,59 @@ describe('sortRows', () => {
     test('nothing left to buy: equal totals fall back to the cheaper per item', () => {
         const zero = (id, net) => ({ id, perItem: { net }, evaluation: { total: 0, seconds: 0 } });
         expect(sortRows([zero('dear', 9), zero('cheap', 3)], 'cost').map((r) => r.id)).toEqual(['cheap', 'dear']);
+    });
+});
+
+describe('held ingredients', () => {
+    // A recipe that takes 2 Milk and 1 Rennet a cheese, both bought at 10; Milk is listed twice (two lines)
+    const row = {
+        kind: 'craft',
+        perItem: { gross: 30, credit: 0, net: 30 },
+        secondsPerItem: 10,
+        inputs: [
+            { itemHrid: '/items/milk', unitsPerItem: 1, unitPrice: 10 },
+            { itemHrid: '/items/rennet', unitsPerItem: 1, unitPrice: 10 },
+            { itemHrid: '/items/milk', unitsPerItem: 1, unitPrice: 10 },
+        ],
+    };
+    const bag = { '/items/milk': 3, '/items/rennet': 100 };
+    const heldOf = (hrid) => bag[hrid] || 0;
+
+    test('held ingredients are used first: the total is the cash still to spend', () => {
+        const result = evaluateRow(row, 4, null, heldOf);
+        // 4 cheese need 8 milk (3 held) and 4 rennet (all held): 5 milk bought
+        expect(result.total).toBe(50);
+        expect(result.held).toEqual([
+            { itemHrid: '/items/milk', units: 3, value: 30 },
+            { itemHrid: '/items/rennet', units: 4, value: 40 },
+        ]);
+    });
+
+    test('one stack is never spent by two lines of the same ingredient', () => {
+        const result = evaluateRow(row, 1, null, heldOf);
+        // 1 cheese: 2 milk, both held, 1 rennet held
+        expect(result.total).toBe(0);
+        expect(result.held.find((entry) => entry.itemHrid === '/items/milk').units).toBe(2);
+    });
+
+    test('nothing held, or no inventory reader: full price', () => {
+        expect(evaluateRow(row, 4, null, () => 0).total).toBe(120);
+        expect(evaluateRow(row, 4).total).toBe(120);
+    });
+
+    test('an incomplete row stays incomplete even when its ingredients are held', () => {
+        expect(evaluateRow({ ...row, incomplete: 'no price for Rennet' }, 4, null, heldOf).total).toBeNull();
+    });
+
+    test('a recipe row carries its ingredients per item made, at the price it charged them', async () => {
+        game.inventory = [];
+        const { rows } = await findItemRoutes('/items/cheese');
+        const craft = byLabel(rows, 'craft');
+        // 5 milk an action, 100 actions and 100 cheese an hour
+        expect(craft.inputs).toEqual([{ itemHrid: '/items/milk', unitsPerItem: 5, unitPrice: 10 }]);
+        expect(evaluateRow(craft, 2, null, (hrid) => (hrid === '/items/milk' ? 4 : 0)).total).toBeCloseTo(
+            60 * 2 - 4 * 10
+        );
     });
 });
 
@@ -647,6 +752,99 @@ describe('containerRow', () => {
     });
 });
 
+describe('token shop lines', () => {
+    const nameOf = (hrid) => hrid.split('/').pop().replace(/_/g, ' ');
+    // The real line: Griffin Leather for 600 Chimerical Tokens (dungeon-craft-inputs.js)
+    const griffin = { units: 1, costs: [{ itemHrid: '/items/chimerical_token', count: 600 }] };
+
+    test('priced through the token value the tooltip uses, and the row says it is a value', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/chimerical_essence' };
+        const row = tokenShopRow(griffin, { nameOf });
+        expect(row.incomplete).toBeUndefined();
+        expect(row.perItem).toEqual({ gross: 24000, credit: 0, net: 24000 });
+        expect(row.detail).toMatch(/tokens valued, not coins: chimerical token at 40 \(chimerical essence\)/);
+    });
+
+    test('a token nothing prices is incomplete, never 0', () => {
+        const row = tokenShopRow(griffin, { nameOf });
+        expect(row.perItem).toBeNull();
+        expect(row.incomplete).toBe('no value for chimerical token');
+        expect(evaluateRow(row, 5).total).toBeNull();
+    });
+
+    test('a currency that is not a dungeon token is not priced, even beside a priced one', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/chimerical_essence' };
+        const row = tokenShopRow(
+            { units: 1, costs: [...griffin.costs, { itemHrid: '/items/task_token', count: 1 }] },
+            { nameOf }
+        );
+        expect(row.perItem).toBeNull();
+        expect(row.incomplete).toBe('no value for task token');
+    });
+
+    test('a token valued only by an estimate is incomplete, the figure shown as an estimate', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/x', estimated: true };
+        const row = tokenShopRow({ units: 2, costs: griffin.costs }, { nameOf });
+        expect(row.perItem).toBeNull();
+        expect(row.incomplete).toMatch(/estimate/);
+        expect(row.estimate).toBe(12000);
+    });
+
+    test('coins and tokens on one line add up; an Iron Cow gets no market-based token value', () => {
+        game.tokenValues['/items/chimerical_token'] = { value: 40, itemHrid: '/items/chimerical_essence' };
+        const mixed = { units: 1, costs: [...griffin.costs, { itemHrid: '/items/coin', count: 1000 }] };
+        expect(tokenShopRow(mixed, { nameOf }).perItem.net).toBe(25000);
+        expect(tokenShopRow(mixed, { nameOf, ironCow: true }).perItem).toBeNull();
+    });
+
+    test('in the finder, a priced token line is a costed Shop row', async () => {
+        game.tokenValues['/items/pirate_token'] = { value: 10, itemHrid: '/items/pirate_essence' };
+        const { rows } = await findItemRoutes('/items/cheese');
+        expect(rows.filter((row) => row.kind === 'shop').map((row) => row.perItem?.net)).toEqual([150, 300]);
+    });
+});
+
+describe('Processing routes', () => {
+    test('the raw items Processing turns into an item, read the way the gathering calculator reads them', () => {
+        expect([...processingSources('/items/cheese', GAME_DATA.actionDetailMap)]).toEqual(['/items/milk']);
+        expect(processingSources('/items/milk', GAME_DATA.actionDetailMap).size).toBe(0);
+    });
+
+    test('with Processing Tea, a gathering action that drops only Milk is a Cheese route, costed', async () => {
+        game.processing = 0.1;
+        const { rows } = await findItemRoutes('/items/cheese');
+        const goat = byLabel(rows, 'gather', 'Goat · Processing Milk');
+        // 200 milk an hour, 10% processed: 20 milk into 10 cheese; 180 milk sold
+        expect(goat.locked).toBeUndefined();
+        expect(goat.incomplete).toBeNull();
+        expect(goat.perItem.gross).toBeCloseTo(300 / 10);
+        expect(goat.perItem.credit).toBeCloseTo((180 * Math.floor(10 * TAX)) / 10);
+        expect(goat.secondsPerItem).toBeCloseTo(3600 / 10);
+    });
+
+    test('an action that drops Cheese and Milk stays one row, its Processing cheese counted in', async () => {
+        game.processing = 0.1;
+        const { rows } = await findItemRoutes('/items/cheese');
+        const cows = rows.filter((row) => row.kind === 'gather' && row.label.startsWith('Cow'));
+        expect(cows.map((row) => row.label)).toEqual(['Cow']);
+        // 10 dropped + 5 processed an hour
+        expect(cows[0].secondsPerItem).toBeCloseTo(3600 / 15);
+    });
+
+    test('without a Processing chance the route is listed, locked, never costed', async () => {
+        const { rows } = await findItemRoutes('/items/cheese');
+        const goat = byLabel(rows, 'gather', 'Goat · Processing Milk');
+        expect(goat.locked).toMatch(/Processing Tea/);
+        expect(goat.perItem).toBeNull();
+        expect(
+            sortRows(
+                rows.map((row) => ({ ...row, evaluation: evaluateRow(row, 1) })),
+                'cost'
+            ).at(-1).locked
+        ).toBeTruthy();
+    });
+});
+
 describe('findItemRoutes', () => {
     test('every source kind for an item that has them all', async () => {
         const { rows, combat, ironCow, tradable } = await findItemRoutes('/items/cheese');
@@ -655,7 +853,7 @@ describe('findItemRoutes', () => {
         expect(byLabel(rows, 'buy').perItem.net).toBe(100);
         expect(rows.filter((row) => row.kind === 'shop').map((row) => row.perItem?.net ?? row.incomplete)).toEqual([
             150,
-            'paid in tokens (not priced)',
+            'no value for pirate token',
         ]);
         expect(byLabel(rows, 'craft').perItem.net).toBe(60);
         const cow = byLabel(rows, 'gather', 'Cow');

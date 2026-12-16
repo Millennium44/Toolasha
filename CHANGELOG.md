@@ -35,6 +35,13 @@ The action bar countdown no longer runs the previous skilling action's time down
 - Inventory tabs bound to a loadout follow that loadout by id, so a renamed loadout no longer swaps in the wrong enhancement level.
 - The labyrinth run ledger and the enhancing session id no longer land under a character you switch to mid-save.
 
+### Item Finder covers more ways to get an item
+
+- Gathering through Processing is a route (Cheese from milking with Processing Tea), shown locked when you have no Processing chance.
+- Shop items paid in dungeon tokens are priced at the token's value, marked as tokens rather than coins.
+- A recipe uses the ingredients you already hold first; its total is the cash still to spend, with the held value shown beside it.
+- Routes rebuild after a gear or drink swap.
+
 <!-- shipped in 3.99.0 -->
 
 ### Switch weapon in the Combat Sim
