@@ -58,7 +58,7 @@ describe('placeClear', () => {
     const tile = { left: 1000, top: 300, width: 60, height: 60 };
     const over = (o) => ({ left: 900, top: 100, width: 320, height: 370, ...o });
     it('keeps the game placement when it already clears the item', () => {
-        expect(placeClear(over({ top: -80, height: 370 }), tile, vp)).toBeNull();
+        expect(placeClear(over({ top: 0, height: 290 }), tile, vp)).toBeNull();
         expect(placeClear(over({ top: 370 }), tile, vp)).toBeNull();
     });
     it('moves a tooltip that covers the item to the roomier side, touching it as above and below do', () => {
@@ -236,7 +236,7 @@ describe('InventoryTooltipBeside', () => {
 
     it('keeps watching a tooltip whose first placement already clears the item', () => {
         const popper = build();
-        popper.getBoundingClientRect = () => rect({ left: 900, top: -100, width: 320, height: 370 });
+        popper.getBoundingClientRect = () => rect({ left: 900, top: 5, width: 320, height: 250 });
         h.callback(popper, 'opened', ITEM_INFO);
         expect(popper.classList.contains('toolasha-tip-beside')).toBe(false);
         expect(h.resizeCallbacks.length).toBe(1);
@@ -265,11 +265,11 @@ describe('InventoryTooltipBeside', () => {
         expect(h.resizeCallbacks.length).toBe(0);
     });
 
-    it('does nothing with the setting off', async () => {
+    it('still watches tooltips with the setting off, so one running off screen is kept in view', async () => {
         feature.cleanup();
         h.enabled = false;
         await feature.initialize();
-        expect(h.callback).toBeNull();
+        expect(h.callback).not.toBeNull();
     });
 
     it('stops at the next open when the setting is switched off', () => {
@@ -277,6 +277,86 @@ describe('InventoryTooltipBeside', () => {
         const popper = build();
         h.callback(popper, 'opened', ITEM_INFO);
         expect(popper.classList.contains('toolasha-tip-beside')).toBe(false);
+    });
+
+    describe('a tooltip running off the screen', () => {
+        // The game put it above the item (Popper's `top` fallback), cut off at the top; clear of the tile
+        const cutOff = (top, height = 660) => {
+            const popper = build({ tileTop: 700, size: { width: 320, height } });
+            popper.getBoundingClientRect = () => rect({ left: 900, top, width: 320, height });
+            return popper;
+        };
+        const at = (popper) => [
+            popper.style.getPropertyValue('--tl-tip-x'),
+            popper.style.getPropertyValue('--tl-tip-y'),
+        ];
+
+        it('moves one cut off at the top beside the item, onto the screen', () => {
+            const popper = cutOff(-46);
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(popper.classList.contains('toolasha-tip-beside')).toBe(true);
+            expect(at(popper)).toEqual(['680px', '332px']);
+        });
+
+        it('moves one cut off at the bottom beside the item, onto the screen', () => {
+            const popper = cutOff(500, 600);
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(at(popper)).toEqual(['680px', '392px']);
+        });
+
+        it('pins one taller than the viewport to the top margin and caps its height', () => {
+            const popper = cutOff(-116, 1200);
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(at(popper)).toEqual(['680px', '8px']);
+            // The cap is the viewport less both margins (CSS default); never taller than the screen
+            expect(popper.style.getPropertyValue('--tl-tip-max')).toBe('');
+        });
+
+        it('clamps vertically at the game x when neither side has room', () => {
+            const popper = build({ panelLeft: 200, tileLeft: 300, tileTop: 700, size: { width: 1700, height: 660 } });
+            popper.getBoundingClientRect = () => rect({ left: 100, top: -46, width: 1700, height: 660 });
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(popper.classList.contains('toolasha-tip-beside')).toBe(true);
+            expect(at(popper)).toEqual(['100px', '8px']);
+        });
+
+        it('caps a clamped tooltip taller than the viewport', () => {
+            const popper = build({ panelLeft: 200, tileLeft: 300, tileTop: 700, size: { width: 1700, height: 1200 } });
+            popper.getBoundingClientRect = () => rect({ left: 100, top: -116, width: 1700, height: 1200 });
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(at(popper)).toEqual(['100px', '8px']);
+            expect(popper.style.getPropertyValue('--tl-tip-max')).toBe('984px');
+        });
+
+        it('with the setting off, clamps into view at the game x and does not move it beside', () => {
+            h.enabled = false;
+            const popper = cutOff(-46);
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(popper.classList.contains('toolasha-tip-beside')).toBe(true);
+            expect(at(popper)).toEqual(['900px', '8px']);
+        });
+
+        it('with the setting off, leaves an on-screen tooltip over the item to the game', () => {
+            h.enabled = false;
+            const popper = build();
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(popper.classList.contains('toolasha-tip-beside')).toBe(false);
+        });
+
+        it('leaves an on-screen tooltip that clears the item untouched', () => {
+            const popper = cutOff(20, 370);
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(popper.classList.contains('toolasha-tip-beside')).toBe(false);
+            expect(at(popper)).toEqual(['', '']);
+        });
+
+        it('with the setting off on a phone, still clamps instead of using the phone placement', () => {
+            h.enabled = false;
+            h.mobile = true;
+            const popper = cutOff(-46);
+            h.callback(popper, 'opened', ITEM_INFO);
+            expect(at(popper)).toEqual(['900px', '8px']);
+        });
     });
 
     it('on a phone, moves a tooltip covering the tapped item beside it, squeezed and capped', () => {

@@ -874,7 +874,9 @@ function registerFeatures() {
             category: 'Inventory',
             module: Market.inventoryTooltipBeside,
             async: true,
-            liveStop: true,
+            // Always starts: keeping a tooltip on screen is a bug fix with no setting. The module reads the
+            // key itself and gates only its move beside the item on it.
+            customCheck: () => true,
         },
         {
             key: 'dungeonShopPlanner',

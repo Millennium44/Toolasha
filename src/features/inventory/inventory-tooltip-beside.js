@@ -90,35 +90,52 @@ export function rectsOverlap(a, b) {
  * The one rule (the maintainer's): the item itself must stay in view. The game's own placement above or
  * below is kept whenever it already clears the tile; only when it would land on the tile does the
  * tooltip move beside it, to whichever side, left or right, has room (the roomier one when both do),
- * top aligned to the tile and clamped into the viewport. With room on neither side the game decides.
+ * top aligned to the tile and clamped into the viewport. A tooltip running off the top or bottom of the
+ * screen is placed the same way even when it clears the tile; with room on neither side (or the setting
+ * off) it is pulled vertically into the viewport at the game's x. Otherwise the game decides.
  * @param {DOMRect|Object} gameRect - Where the game placed the tooltip
  * @param {DOMRect|Object} tile - Hovered tile rect
  * @param {{width: number, height: number}} viewport - Viewport size
- * @returns {{x: number, y: number}|null}
+ * @param {{beside?: boolean}} [options] - `beside: false` skips the move beside the tile and only keeps the tooltip on screen
+ * @returns {{x: number, y: number, maxHeight?: number}|null}
  */
-export function placeClear(gameRect, tile, viewport) {
+export function placeClear(gameRect, tile, viewport, { beside = true } = {}) {
     const width = gameRect.width;
     const height = gameRect.height;
     if (!(width > 0)) return null;
-    if (!rectsOverlap(gameRect, tile)) return null;
+    // Cut off, not merely close to an edge: a tooltip the game left fully visible is the game's to place
+    const offScreen = gameRect.top < 0 || gameRect.top + height > viewport.height;
+    const covers = rectsOverlap(gameRect, tile);
+    if (!covers && !offScreen) return null;
 
-    const tileRight = Number.isFinite(tile.right) ? tile.right : tile.left + (tile.width || 0);
-    const leftX = tile.left - PANEL_GAP - width;
-    const rightX = tileRight + PANEL_GAP;
-    const leftRoom = tile.left - PANEL_GAP - VIEWPORT_MARGIN;
-    const rightRoom = viewport.width - VIEWPORT_MARGIN - tileRight - PANEL_GAP;
-    const leftFits = leftX >= VIEWPORT_MARGIN;
-    const rightFits = rightX + width <= viewport.width - VIEWPORT_MARGIN;
-    let x;
-    if (leftFits && rightFits) x = leftRoom >= rightRoom ? leftX : rightX;
-    else if (leftFits) x = leftX;
-    else if (rightFits) x = rightX;
-    else return null;
-
-    let y = tile.top;
-    if (y + height > viewport.height - VIEWPORT_MARGIN) y = viewport.height - VIEWPORT_MARGIN - height;
+    if (beside) {
+        const tileRight = Number.isFinite(tile.right) ? tile.right : tile.left + (tile.width || 0);
+        const leftX = tile.left - PANEL_GAP - width;
+        const rightX = tileRight + PANEL_GAP;
+        const leftRoom = tile.left - PANEL_GAP - VIEWPORT_MARGIN;
+        const rightRoom = viewport.width - VIEWPORT_MARGIN - tileRight - PANEL_GAP;
+        const leftFits = leftX >= VIEWPORT_MARGIN;
+        const rightFits = rightX + width <= viewport.width - VIEWPORT_MARGIN;
+        let x = null;
+        if (leftFits && rightFits) x = leftRoom >= rightRoom ? leftX : rightX;
+        else if (leftFits) x = leftX;
+        else if (rightFits) x = rightX;
+        if (x !== null) {
+            let y = tile.top;
+            if (y + height > viewport.height - VIEWPORT_MARGIN) y = viewport.height - VIEWPORT_MARGIN - height;
+            if (y < VIEWPORT_MARGIN) y = VIEWPORT_MARGIN;
+            return { x: Math.round(x), y: Math.round(y) };
+        }
+    }
+    // No beside move (setting off, or no room on either side). A tooltip the game left running off the top or
+    // bottom (Popper only clamps x) is pulled into the viewport at the game's own x; a tall one is capped and scrolls.
+    if (!offScreen) return null;
+    const viewHeight = viewport.height - VIEWPORT_MARGIN * 2;
+    const shownHeight = Math.min(height, viewHeight);
+    let y = gameRect.top;
+    if (y + shownHeight > viewport.height - VIEWPORT_MARGIN) y = viewport.height - VIEWPORT_MARGIN - shownHeight;
     if (y < VIEWPORT_MARGIN) y = VIEWPORT_MARGIN;
-    return { x: Math.round(x), y: Math.round(y) };
+    return { x: Math.round(gameRect.left), y: Math.round(y), maxHeight: height > viewHeight ? viewHeight : 0 };
 }
 
 /**
@@ -226,7 +243,7 @@ class InventoryTooltipBeside {
 
     async initialize() {
         if (this.isInitialized) return;
-        if (!config.isFeatureEnabled(SETTING_KEY)) return;
+        // Always starts: keeping a tooltip on screen is a fix, not a setting. The setting gates only the move beside
         this.isInitialized = true;
         addStyles(CSS, STYLE_ID);
         tooltipObserver.subscribe(SUBSCRIBER, (element, eventType, info) => {
@@ -244,7 +261,6 @@ class InventoryTooltipBeside {
      */
     handleOpen(popper, info) {
         if (!info?.isTooltipPopper || !info.isItemTooltip) return;
-        if (!config.isFeatureEnabled(SETTING_KEY)) return;
         if (this.tracked.has(popper)) {
             this.reposition(popper);
             return;
@@ -357,10 +373,6 @@ class InventoryTooltipBeside {
      * @returns {boolean} Whether the tooltip is now moved beside the item
      */
     reposition(popper) {
-        if (!config.isFeatureEnabled(SETTING_KEY)) {
-            this.unplace(popper);
-            return false;
-        }
         const tile = this.tileFor(popper);
         if (!tile) {
             this.unplace(popper);
@@ -374,9 +386,11 @@ class InventoryTooltipBeside {
         if (wasPlaced) popper.classList.add(CLASS_NAME);
         const viewport = { width: window.innerWidth, height: window.innerHeight };
         const tileRect = tile.getBoundingClientRect();
-        const spot = isMobileMode()
-            ? placePhone(gameRect, tileRect, viewport)
-            : placeClear(gameRect, tileRect, viewport);
+        const beside = config.isFeatureEnabled(SETTING_KEY);
+        const spot =
+            beside && isMobileMode()
+                ? placePhone(gameRect, tileRect, viewport)
+                : placeClear(gameRect, tileRect, viewport, { beside });
         if (!spot) {
             this.unplace(popper);
             return false;

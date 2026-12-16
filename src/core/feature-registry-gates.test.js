@@ -172,7 +172,6 @@ describe('feature registry gates', () => {
         'enhancementXPH',
         'enhancementItemPins',
         'itemTooltip_wheelScroll',
-        'inventoryTooltipBeside',
         'dungeonTokenTooltips',
         'dungeonShopPlanner',
         'marketFilter',
