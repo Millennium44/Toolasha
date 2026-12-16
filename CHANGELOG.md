@@ -6,6 +6,26 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Can produce and Max follow the Artisan mode
+
+With "Missing materials: Artisan requirement mode" on worst-case or hybrid, Can produce and the Max button count only the crafts your materials really cover, instead of always averaging Artisan Tea's savings.
+
+### Sell depth on cheap items
+
+The sell depth estimate now rounds the market tax down per unit, as the game does, so it is no longer overstated on items under about 100 coins.
+
+### Market tile counts by enhancement level
+
+A market tile's owned count and dimming now count only copies at its own level: holding a +5 sword no longer lights up the plain sword's tile.
+
+### Smaller fixes, round 2
+
+- Market history's Total column is labeled "Total (before tax)".
+- A notice held for the digest is dropped if you turn its alert off before it is sent.
+- Loot log gold/hr and XP/hr leave out entries with no recorded duration.
+- A cost summary is marked partial when a material cannot be priced for being non-tradable.
+- A custom tab bound to one of two same-named loadouts follows the right one's enhancement level.
+
 ### Net worth chart skips shrines it has not loaded
 
 The net worth history no longer records guild shrines as 0 when a snapshot is taken before the game has sent them, so the chart no longer shows a false drop and jump. Turning the chart off now says it applies after a refresh.
