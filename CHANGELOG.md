@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim can preview test-server rules
+
+On live, a new Combat Simulator setting runs Simulate and All Zones on the test server's game data (talismans, changed items and abilities, the new zones) so you can preview them. Results are marked, drops new to the test server are unpriced, and everything else stays on live rules.
+
 ### Can produce and Max follow the Artisan mode
 
 With "Missing materials: Artisan requirement mode" on worst-case or hybrid, Can produce and the Max button count only the crafts your materials really cover, instead of always averaging Artisan Tea's savings.
