@@ -112,7 +112,7 @@ function modalEnhancementLevel(modal) {
  * @returns {'buy'|'sell'|'listing'|null} buy / sell for the instant orders, listing for the New Buy Listing form;
  *     null for anything else (a sell listing, the shop, another modal)
  */
-function instantKind(modal) {
+export function instantKind(modal) {
     const title = modal.querySelector('div[class*="MarketplacePanel_header"]')?.textContent || '';
     if (title.includes('Buy Now')) return 'buy';
     if (title.includes('Sell Now')) return 'sell';
@@ -259,7 +259,7 @@ export function fillText(walk, limit) {
  * @param {HTMLElement} modal - Modal container element
  * @returns {number} 0 when the form shows no price
  */
-function modalPrice(modal) {
+export function modalPrice(modal) {
     const row = modal.querySelector('div[class*="MarketplacePanel_priceInputs"]');
     if (!row) return 0;
     const input = row.querySelector('input');

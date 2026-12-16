@@ -41,6 +41,7 @@ import { sweepProtectFrom } from '../../utils/enhancement-protect-sweep.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { proSellLineText } from './pro-sell-rate.js';
 // The pricing rules moved to utils so the sim's advisor and the inventory savings card — each
 // in a bundle that cannot reach this module — could stop carrying their own drifted copies.
 // Re-exported below because this module's own callers import them from here.
@@ -1416,6 +1417,24 @@ export function buildEnhancementTooltipHTML(enhancementData) {
         // 1 day or more: show days
         const days = (totalSeconds / 86400).toFixed(1);
         html += '<div>Time: ~' + days + ' days</div>';
+    }
+
+    // On the Pro path only: what a pro would make selling at the item's market price, from this section's own
+    // totals and time, so the player can see whether a price is one a pro would work for
+    if (describeEnhancementSource(enhancementParams).kind === 'pro') {
+        try {
+            const line = proSellLineText({
+                itemHrid,
+                level: targetLevel,
+                totalAsk,
+                totalBid,
+                seconds: totalSeconds,
+                partial: pricesPartial,
+            });
+            html += `<div class="mwi-pro-sell-rate" style="margin-top: 4px;">${line}</div>`;
+        } catch (error) {
+            console.error('[Enhancement Tooltip] Pro sell rate failed:', error);
+        }
     }
 
     if (xpPerHour !== null && xpPerHour > 0) {

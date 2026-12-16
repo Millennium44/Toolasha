@@ -1500,7 +1500,7 @@ export const settingsGroups = {
                 label: 'Show enhancement path on enhanced items',
                 type: 'checkbox',
                 default: true,
-                help: 'Shows the optimal enhancement path cost breakdown when hovering over enhanced (+1 to +20) items',
+                help: 'Shows the optimal enhancement path cost breakdown when hovering over enhanced (+1 to +20) items. With Pro rates on, also shows what a pro makes selling at the market price, and a check under the price of a New Buy Listing.',
             },
             itemTooltip_enhancementProRates: {
                 id: 'itemTooltip_enhancementProRates',

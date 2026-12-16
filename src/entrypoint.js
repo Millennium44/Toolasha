@@ -1018,6 +1018,16 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'proBidCheck',
+            name: 'Pro Bid Check',
+            category: 'Market',
+            module: Market.proBidCheck,
+            async: false,
+            // Rides the enhancement path setting: it is that path's Pro figures
+            setting: 'itemTooltip_enhancementPath',
+            liveStop: true,
+        },
+        {
             key: 'market_enhanceProfitPerHour',
             name: 'Enhance-to-sell Profit/h Column',
             category: 'Market',
