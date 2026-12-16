@@ -999,7 +999,15 @@ export async function analyze() {
         })
     );
 
-    return { inlineIn, violations, foreignCopies, unownedCopies, routedMisuse };
+    // The simulator is two libraries. A module both compile inline is the engine (or a shared helper) carried
+    // twice, with two copies of its state: the interface library must reach it through a `Toolasha.Sim.*` global
+    // (simUiCrossingGlobals in rollup.config.js), whatever directory the module sits in.
+    const simSplitOverlap = [...allInline]
+        .filter(([, bundles]) => bundles.has('sim') && bundles.has('simui'))
+        .map(([modulePath]) => relative(projectRoot, modulePath).split('\\').join('/'))
+        .sort();
+
+    return { inlineIn, violations, foreignCopies, unownedCopies, routedMisuse, simSplitOverlap };
 }
 
 async function main() {
@@ -1010,7 +1018,7 @@ async function main() {
         console.error(error.message);
         process.exit(2);
     }
-    const { inlineIn, violations, foreignCopies, unownedCopies, routedMisuse } = result;
+    const { inlineIn, violations, foreignCopies, unownedCopies, routedMisuse, simSplitOverlap } = result;
 
     if (routedMisuse.length > 0) {
         console.error('');
@@ -1088,7 +1096,25 @@ async function main() {
         console.error('');
     }
 
-    if (violations.length > 0 || foreignCopies.length > 0 || unownedCopies.length > 0 || routedMisuse.length > 0)
+    if (simSplitOverlap.length > 0) {
+        console.error('');
+        console.error('[check-bundle-sharing] FAILED: the sim and simui libraries both carry these modules inline.');
+        console.error('');
+        for (const modulePath of simSplitOverlap) console.error(`  ${modulePath}`);
+        console.error('');
+        console.error('Two copies means two sets of module state. Add each module to simUiCrossingGlobals in');
+        console.error('rollup.config.js and import it as a namespace in src/libraries/sim.js, so the simui library');
+        console.error("reads the sim library's copy.");
+        console.error('');
+    }
+
+    if (
+        violations.length > 0 ||
+        foreignCopies.length > 0 ||
+        unownedCopies.length > 0 ||
+        routedMisuse.length > 0 ||
+        simSplitOverlap.length > 0
+    )
         process.exit(1);
 
     const tolerated = [...FOREIGN_COPY_ALLOWLIST.values()].reduce((n, bundles) => n + bundles.size, 0);
