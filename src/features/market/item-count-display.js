@@ -9,6 +9,16 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import config from '../../core/config.js';
 
+/**
+ * Key one item at one enhancement level in the count map.
+ * @param {string} itemHrid
+ * @param {number} [enhancementLevel=0]
+ * @returns {string}
+ */
+function countKey(itemHrid, enhancementLevel = 0) {
+    return `${itemHrid}::${Number(enhancementLevel) || 0}`;
+}
+
 class ItemCountDisplay {
     constructor() {
         this.unregisterObserver = null;
@@ -113,7 +123,7 @@ class ItemCountDisplay {
 
     /**
      * Build a map of itemHrid → count from inventory
-     * @returns {Object} Map of item HRIDs to counts
+     * @returns {Object} Map of `itemHrid::enhancementLevel` keys to counts
      */
     buildItemCountMap() {
         const itemCountMap = {};
@@ -124,10 +134,11 @@ class ItemCountDisplay {
             return itemCountMap;
         }
 
-        // Count inventory items only (sum across all enhancement levels)
+        // Count inventory items only, per enhancement level: a +5 sword is not a copy of the plain sword's tile
         for (const item of inventory) {
             if (!item.itemHrid || item.itemLocationHrid !== '/item_locations/inventory') continue;
-            itemCountMap[item.itemHrid] = (itemCountMap[item.itemHrid] || 0) + (item.count || 0);
+            const key = countKey(item.itemHrid, item.enhancementLevel);
+            itemCountMap[key] = (itemCountMap[key] || 0) + (item.count || 0);
         }
 
         // Optionally include equipped items
@@ -136,7 +147,8 @@ class ItemCountDisplay {
             if (equipment) {
                 for (const slot of equipment.values()) {
                     if (slot && slot.itemHrid) {
-                        itemCountMap[slot.itemHrid] = (itemCountMap[slot.itemHrid] || 0) + 1;
+                        const key = countKey(slot.itemHrid, slot.enhancementLevel);
+                        itemCountMap[key] = (itemCountMap[key] || 0) + 1;
                     }
                 }
             }
@@ -146,9 +158,20 @@ class ItemCountDisplay {
     }
 
     /**
+     * The enhancement level a tile stands for: its "+N" badge, or 0 for the plain item.
+     * @param {HTMLElement} itemTile
+     * @returns {number}
+     */
+    tileEnhancementLevel(itemTile) {
+        const badge = itemTile.querySelector('[class*="Item_enhancementLevel"]');
+        const match = badge?.textContent?.match(/\+(\d+)/);
+        return match ? parseInt(match[1], 10) : 0;
+    }
+
+    /**
      * Update a single item tile with count
      * @param {HTMLElement} itemTile - The item tile element
-     * @param {Object} itemCountMap - Map of item HRIDs to counts
+     * @param {Object} itemCountMap - Map from {@link buildItemCountMap}
      */
     updateSingleItem(itemTile, itemCountMap) {
         // Extract item HRID from SVG use element
@@ -164,7 +187,8 @@ class ItemCountDisplay {
         }
 
         const itemHrid = `/items/${itemId}`;
-        const itemCount = itemCountMap[itemHrid] || 0;
+        // A tile counts copies at its own level: the plain tile has none of the +5 copy in the bag
+        const itemCount = itemCountMap[countKey(itemHrid, this.tileEnhancementLevel(itemTile))] || 0;
 
         // Find or create count display element
         let countDiv = itemTile.querySelector('.mwi-item-count');

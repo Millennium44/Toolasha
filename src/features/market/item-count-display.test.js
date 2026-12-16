@@ -18,11 +18,13 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const bus = vi.hoisted(() => ({ handlers: {} }));
-const state = vi.hoisted(() => ({ inventory: [] }));
+const state = vi.hoisted(() => ({ inventory: [], equipment: new Map(), includeEquipped: false }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: (key) => key === 'market_visibleItemCount',
+        getSetting: (key) =>
+            key === 'market_visibleItemCount' ||
+            (key === 'market_visibleItemCountIncludeEquipped' && state.includeEquipped),
         getSettingValue: (key, fallback) => fallback,
     },
 }));
@@ -30,7 +32,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => state.inventory,
-        getEquipment: () => new Map(),
+        getEquipment: () => state.equipment,
         on: (event, handler) => {
             (bus.handlers[event] ||= []).push(handler);
         },
@@ -102,5 +104,79 @@ describe('item count display — refresh on character switch', () => {
         await wait(350);
 
         expect(tile.querySelector('.mwi-item-count')?.textContent).toBe('9');
+    });
+});
+
+describe('item count display — counts per enhancement level', () => {
+    const INV = '/item_locations/inventory';
+    let itemCountDisplay;
+
+    /** A tile for `sword`, with an optional "+N" badge */
+    function tileFor(badge = '') {
+        const tile = document.createElement('div');
+        tile.className = 'Item_clickable';
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        const use = document.createElementNS(svgNS, 'use');
+        use.setAttribute('href', 'items_sprite.svg#sword');
+        svg.appendChild(use);
+        tile.appendChild(svg);
+        if (badge) {
+            const el = document.createElement('div');
+            el.className = 'Item_enhancementLevel__x';
+            el.textContent = badge;
+            tile.appendChild(el);
+        }
+        return tile;
+    }
+
+    beforeEach(async () => {
+        vi.resetModules();
+        bus.handlers = {};
+        document.body.innerHTML = '';
+        ({ default: itemCountDisplay } = await import('./item-count-display.js'));
+    });
+
+    test('a +5 sword does not un-dim the plain sword tile', () => {
+        state.inventory = [{ itemHrid: '/items/sword', itemLocationHrid: INV, count: 1, enhancementLevel: 5 }];
+        const tile = tileFor();
+        itemCountDisplay.updateSingleItem(tile, itemCountDisplay.buildItemCountMap());
+
+        expect(tile.style.opacity).toBe('0.25');
+        expect(tile.querySelector('.mwi-item-count').textContent).toBe('');
+    });
+
+    test('an equipped +5 counts for the +5 tile only', () => {
+        state.includeEquipped = true;
+        state.equipment = new Map([['/item_locations/main_hand', { itemHrid: '/items/sword', enhancementLevel: 5 }]]);
+        state.inventory = [];
+        const map = itemCountDisplay.buildItemCountMap();
+        const plain = tileFor();
+        const plus5 = tileFor('+5');
+        itemCountDisplay.updateSingleItem(plain, map);
+        itemCountDisplay.updateSingleItem(plus5, map);
+        state.includeEquipped = false;
+        state.equipment = new Map();
+
+        expect(plain.querySelector('.mwi-item-count').textContent).toBe('');
+        expect(plus5.querySelector('.mwi-item-count').textContent).toBe('1');
+    });
+
+    test('stacks at one level are summed and other levels stay out of the count', () => {
+        state.inventory = [
+            { itemHrid: '/items/sword', itemLocationHrid: INV, count: 2, enhancementLevel: 0 },
+            { itemHrid: '/items/sword', itemLocationHrid: INV, count: 1 },
+            { itemHrid: '/items/sword', itemLocationHrid: INV, count: 3, enhancementLevel: 5 },
+            { itemHrid: '/items/sword', itemLocationHrid: '/item_locations/main_hand', count: 1 },
+        ];
+        const map = itemCountDisplay.buildItemCountMap();
+        const plain = tileFor();
+        const plus5 = tileFor('+5');
+        itemCountDisplay.updateSingleItem(plain, map);
+        itemCountDisplay.updateSingleItem(plus5, map);
+
+        expect(plain.querySelector('.mwi-item-count').textContent).toBe('3');
+        expect(plus5.querySelector('.mwi-item-count').textContent).toBe('3');
+        expect(plus5.style.opacity).toBe('1.0');
     });
 });
