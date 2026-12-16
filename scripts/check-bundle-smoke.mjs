@@ -174,8 +174,10 @@ export function wiringFailures({ order, root, reads }) {
     const failures = [];
     if (!root) return ['window.Toolasha is not defined after loading the bundles'];
 
-    // The core bundle publishes its pieces under Core; every other library under its own name.
-    const namespaceOf = (library) => (library === 'ui' ? 'UI' : library.charAt(0).toUpperCase() + library.slice(1));
+    // The core bundle publishes its pieces under Core; every other library under its own name. The simui library
+    // fills the Sim namespace the sim library starts, so no reader of Toolasha.Sim changes.
+    const namespaceOf = (library) =>
+        library === 'ui' ? 'UI' : library === 'simui' ? 'Sim' : library.charAt(0).toUpperCase() + library.slice(1);
     for (const library of order) {
         const namespace = namespaceOf(library);
         const published = root[namespace];
@@ -250,6 +252,26 @@ export function ownershipFailures(root, ownership) {
         }
         for (const name of named) {
             if (typeof published[name] !== 'function') failures.push(`${global}.${name} is not a function`);
+        }
+    }
+    return failures;
+}
+
+/**
+ * Every module the simui library reaches through a `Toolasha.Sim.*` global must be published there, whole.
+ * The simui build treats each as an external, so a missing or mistyped one reads `undefined` when the interface
+ * loads, in the release only (the dev build is one bundle).
+ * @param {Object} root - `window.Toolasha`
+ * @param {Map<string, string>} crossing - rollup.config.js's `simUiCrossingGlobals` (module path → global)
+ * @returns {string[]} Failures
+ */
+export function simCrossingFailures(root, crossing) {
+    const failures = [];
+    for (const [modulePath, global] of crossing) {
+        const [, library, key] = global.split('.');
+        const published = root?.[library]?.[key];
+        if (published === undefined || published === null) {
+            failures.push(`${global} is not published, but the simui library reads ${modulePath} through it`);
         }
     }
     return failures;
@@ -361,11 +383,12 @@ async function main() {
     if (errors.length === 0)
         failures.push(...ledgerHelperFailures(window.Toolasha, readFileSync(bundlePath('ui'), 'utf8')));
     if (errors.length === 0) failures.push(...ownershipFailures(window.Toolasha, rollupConfig.singletonOwnership));
+    if (errors.length === 0) failures.push(...simCrossingFailures(window.Toolasha, rollupConfig.simUiCrossingGlobals));
     const configs = rollupConfig.default;
     const { ownedSingletons, FOREIGN_COPY_ALLOWLIST } = await import('./check-bundle-sharing.mjs');
     failures.push(
         ...duplicateSingletonFailures({
-            singletons: ownedSingletons(configs, rollupConfig.singletonOwnership),
+            singletons: ownedSingletons(configs, rollupConfig.singletonOwnership, rollupConfig.libraryOwnerOverrides),
             order,
             readBundle: (name) => readFileSync(bundlePath(name), 'utf8'),
             allowlist: FOREIGN_COPY_ALLOWLIST,

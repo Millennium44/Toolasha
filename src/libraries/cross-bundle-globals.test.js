@@ -36,7 +36,18 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 /** Repo-relative, always with forward slashes — the paths below are split on '/' */
 const rel = (path) => relative(ROOT, path).split(sep).join('/');
-const LIBRARIES = ['core', 'utils', 'sim', 'market', 'actions', 'combat', 'guild', 'ui'];
+const LIBRARIES = ['core', 'utils', 'sim', 'simui', 'market', 'actions', 'combat', 'guild', 'ui'];
+
+/**
+ * The simui library fills the same `Toolasha.Sim` namespace as the sim library, so its modules' globals name `sim`;
+ * the library that actually publishes them is simui.
+ */
+const SIMUI_OWNED = new Set([
+    'src/features/combat-sim/combat-sim.js',
+    'src/features/combat-sim/lab-sim.js',
+    'src/features/combat-sim/combat-sim-ui.js',
+]);
+const ownerLibrary = (file, global) => (SIMUI_OWNED.has(file) ? 'simui' : global.split('.')[1].toLowerCase());
 
 /**
  * The modules rollup replaces with a global, and the global each becomes.
@@ -100,7 +111,7 @@ function bundle(library) {
 }
 
 /** Repo-relative path of each externalised module -> the library whose global it is */
-const externalOwners = new Map(externals().map((entry) => [entry.file, entry.global.split('.')[1].toLowerCase()]));
+const externalOwners = new Map(externals().map((entry) => [entry.file, ownerLibrary(entry.file, entry.global)]));
 
 const bundles = Object.fromEntries(LIBRARIES.map((library) => [library, bundle(library)]));
 
@@ -167,7 +178,7 @@ function crossBundleNamedImports(file, owner) {
 describe('a module behind a cross-bundle global', () => {
     const checks = externals()
         .map((entry) => {
-            const owner = entry.global.split('.')[1].toLowerCase();
+            const owner = ownerLibrary(entry.file, entry.global);
             return { ...entry, owner, ...crossBundleNamedImports(entry.file, owner) };
         })
         .filter((entry) => entry.bindings.size > 0);

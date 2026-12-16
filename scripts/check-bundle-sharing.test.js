@@ -87,6 +87,19 @@ describe('moduleOwners', () => {
     });
 });
 
+describe('moduleOwners with an owner override', () => {
+    test('a module published under another namespace is owned by the library that carries it', () => {
+        const ui = abs('src/features/combat-sim/combat-sim-ui.js');
+        const configs = [
+            { input: 'src/libraries/sim.js', output: {} },
+            { input: 'src/libraries/simui.js', output: {} },
+            { input: 'src/libraries/combat.js', output: { globals: { [ui]: 'Toolasha.Sim.combatSimUI' } } },
+        ];
+        expect([...moduleOwners(configs).get(ui)]).toEqual(['sim']);
+        expect([...moduleOwners(configs, new Map(), new Map([[ui, 'simui']])).get(ui)]).toEqual(['simui']);
+    });
+});
+
 describe('moduleOwners with routed ownership', () => {
     test('an owned singleton no bundle names in its globals still has an owner', () => {
         const configs = [

@@ -663,14 +663,17 @@ export function singletonClassName(source) {
  * @param {Array<Object>} configs - The production rollup config array
  * @param {Map<string, {global: string}>} [ownership] - rollup.config.js's `singletonOwnership`: owned
  *   singletons that every importer may reach through a stand-in, so no bundle's `globals` names them
+ * @param {Map<string, string>} [overrides] - rollup.config.js's `libraryOwnerOverrides`: modules whose global names
+ *   one library's namespace but which another library owns (the simui library fills `Toolasha.Sim`)
  * @returns {Map<string, Set<string>>} Normalized absolute module path → owning bundle names
  */
-export function moduleOwners(configs, ownership = new Map()) {
+export function moduleOwners(configs, ownership = new Map(), overrides = new Map()) {
     const bundles = new Set(configs.map((config) => basename(config.input, '.js')));
     const owners = new Map();
     for (const config of configs) {
         for (const [modulePath, global] of Object.entries(config.output?.globals || {})) {
-            const library = global.match(/^Toolasha\.([A-Za-z]+)/)?.[1]?.toLowerCase();
+            const library =
+                overrides.get(normalize(modulePath)) || global.match(/^Toolasha\.([A-Za-z]+)/)?.[1]?.toLowerCase();
             if (!library || !bundles.has(library)) continue;
             const key = normalize(modulePath);
             if (!owners.has(key)) owners.set(key, new Set());
@@ -691,11 +694,12 @@ export function moduleOwners(configs, ownership = new Map()) {
  * Every module a library owns that constructs a stateful singleton, with the class it constructs.
  * @param {Array<Object>} configs - The production rollup config array
  * @param {Map<string, {global: string}>} [ownership] - rollup.config.js's `singletonOwnership`
+ * @param {Map<string, string>} [overrides] - rollup.config.js's `libraryOwnerOverrides`
  * @returns {Array<{modulePath: string, className: string, owners: Set<string>}>} Owned singletons
  */
-export function ownedSingletons(configs, ownership = new Map()) {
+export function ownedSingletons(configs, ownership = new Map(), overrides = new Map()) {
     const found = [];
-    for (const [absolutePath, owners] of moduleOwners(configs, ownership)) {
+    for (const [absolutePath, owners] of moduleOwners(configs, ownership, overrides)) {
         if (!absolutePath.endsWith('.js') || !existsSync(absolutePath)) continue;
         const className = singletonClassName(readFileSync(absolutePath, 'utf-8'));
         if (!className) continue;
@@ -928,7 +932,7 @@ export async function analyze() {
     process.env.BUILD_MODE = 'production';
     const rollupConfig = await import('../rollup.config.js');
     const configs = rollupConfig.default;
-    const { singletonOwnership, singletonRouting } = rollupConfig;
+    const { singletonOwnership, singletonRouting, libraryOwnerOverrides } = rollupConfig;
     if (!Array.isArray(configs)) {
         throw new Error('[check-bundle-sharing] Expected the production config array from rollup.config.js');
     }
@@ -982,7 +986,7 @@ export async function analyze() {
         }
         return classNames.get(absolutePath);
     };
-    const owners = moduleOwners(configs, singletonOwnership);
+    const owners = moduleOwners(configs, singletonOwnership, libraryOwnerOverrides);
     const foreignCopies = findForeignSingletonCopies(allInline, owners, classNameOf);
     const unownedCopies = findUnownedSingletonCopies(allInline, owners, classNameOf);
     const routedMisuse = [...perBundle].flatMap(([bundle, { inline, routed }]) =>

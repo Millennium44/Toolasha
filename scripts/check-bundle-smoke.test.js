@@ -10,6 +10,7 @@ import {
     libraryLoadOrder,
     loadBundles,
     ownershipFailures,
+    simCrossingFailures,
     wiringFailures,
 } from './check-bundle-smoke.mjs';
 
@@ -177,5 +178,27 @@ describe('ledgerHelperFailures', () => {
         const withHelper = { Combat: { labyrinthRunLedger: { sparkText() {} } } };
         expect(ledgerHelperFailures(withHelper, '▁')).toHaveLength(1);
         expect(ledgerHelperFailures({}, '▁')).toEqual(['Toolasha.Combat.labyrinthRunLedger is not published']);
+    });
+});
+
+describe('the simui library shares the Sim namespace', () => {
+    test('a second library filling Toolasha.Sim passes the wiring check; one that publishes nothing does not', () => {
+        const order = ['sim', 'simui'];
+        const root = { Sim: { combatSimRunner: {} } };
+        expect(wiringFailures({ order, root, reads: [] })).toEqual([]);
+        expect(wiringFailures({ order, root: { Sim: {} }, reads: [] }).join('\n')).toContain('Toolasha.Sim');
+    });
+
+    test('a shared module the sim library forgot to publish is reported by its global', () => {
+        const crossing = new Map([
+            ['src/utils/patch-gate.js', 'Toolasha.Sim.patchGate'],
+            ['src/features/combat-sim/ability-order.js', 'Toolasha.Sim.abilityOrder'],
+        ]);
+        const root = { Sim: { patchGate: { talismansActive() {} } } };
+        expect(simCrossingFailures(root, crossing)).toEqual([
+            'Toolasha.Sim.abilityOrder is not published, but the simui library reads ' +
+                'src/features/combat-sim/ability-order.js through it',
+        ]);
+        expect(simCrossingFailures({ Sim: { ...root.Sim, abilityOrder: {} } }, crossing)).toEqual([]);
     });
 });

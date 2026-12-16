@@ -17,6 +17,7 @@ const libraryHeaderUtils = readFileSync(join(__dirname, 'library-headers/utils.t
 const libraryHeaderMarket = readFileSync(join(__dirname, 'library-headers/market.txt'), 'utf-8');
 const libraryHeaderActions = readFileSync(join(__dirname, 'library-headers/actions.txt'), 'utf-8');
 const libraryHeaderSim = readFileSync(join(__dirname, 'library-headers/sim.txt'), 'utf-8');
+const libraryHeaderSimUI = readFileSync(join(__dirname, 'library-headers/simui.txt'), 'utf-8');
 const libraryHeaderCombat = readFileSync(join(__dirname, 'library-headers/combat.txt'), 'utf-8');
 const libraryHeaderGuild = readFileSync(join(__dirname, 'library-headers/guild.txt'), 'utf-8');
 const libraryHeaderUI = readFileSync(join(__dirname, 'library-headers/ui.txt'), 'utf-8');
@@ -379,10 +380,23 @@ const utilsExternalGlobals = new Map([
 // left inline it was copied into each of them, and both the combat and the UI
 // bundle carried the same `Monster` class while sitting a few kilobytes under
 // the bundle-size ceiling (2.5 MiB in CI — a duplication guard, not a hosting limit).
-const simExternalGlobals = new Map([
+//
+// The simulator is two libraries that both fill `window.Toolasha.Sim`, so no reader changes:
+// - sim (`src/libraries/sim.js`): the engine, the adapter, the runners and the worker source, plus every shared
+//   module the interface also reaches (`simUiCrossingGlobals`);
+// - simui (`src/libraries/simui.js`), loaded right after it: the Combat Sim and Lab interfaces and everything only
+//   they use (`simUiOwnedGlobals`). It reaches back into the sim library through the globals below.
+// Split in two because the one library had grown to 99.7% of the @require ceiling, carrying the engine twice (as
+// code and as the worker's source string).
+// The modules the simui library owns: the interface panels the other bundles reach.
+const simUiOwnedGlobals = new Map([
     [normalize(join(__dirname, 'src/features/combat-sim/combat-sim.js')), 'Toolasha.Sim.combatSim'],
     [normalize(join(__dirname, 'src/features/combat-sim/lab-sim.js')), 'Toolasha.Sim.labSim'],
     [normalize(join(__dirname, 'src/features/combat-sim/combat-sim-ui.js')), 'Toolasha.Sim.combatSimUI'],
+]);
+
+// The modules the sim library owns, which every later bundle (and the simui library) reaches through a global.
+const simEngineGlobals = new Map([
     [normalize(join(__dirname, 'src/features/combat-sim/combat-sim-adapter.js')), 'Toolasha.Sim.combatSimAdapter'],
     [normalize(join(__dirname, 'src/features/combat-sim/combat-sim-runner.js')), 'Toolasha.Sim.combatSimRunner'],
     // The ability tooltip (combat bundle) needs it, and it pulls Player and the
@@ -407,6 +421,51 @@ const simExternalGlobals = new Map([
     [normalize(join(__dirname, 'src/features/combat-sim/engine/task-damage-mode.js')), 'Toolasha.Sim.taskDamageMode'],
     [normalize(join(__dirname, 'src/features/combat-sim/engine/rng.js')), 'Toolasha.Sim.rng'],
 ]);
+
+/**
+ * Modules that live in the sim library only because the simui library imports them: the two share them, and
+ * the earlier library has to carry them. Only the simui build treats these as external (the later bundles keep
+ * their own imports as before), and `src/libraries/sim.js` must publish each global as the whole module
+ * namespace, since the simui library may read any export.
+ * A module that holds state (`Toolasha.Sim.*` here) must stay a single copy, which is the point of listing it.
+ */
+export const simUiCrossingGlobals = new Map(
+    [
+        ['src/utils/patch-gate.js', 'patchGate'],
+        ['src/utils/mirror-route.js', 'mirrorRoute'],
+        ['src/utils/ability-level-step.js', 'abilityLevelStep'],
+        ['src/utils/achievement-combat-buffs.js', 'achievementCombatBuffs'],
+        ['src/utils/talisman-bonuses.js', 'talismanBonuses'],
+        ['src/utils/combat-actions.js', 'combatActions'],
+        ['src/utils/talisman-line-sets.js', 'talismanLineSets'],
+        ['src/utils/talisman-belt-aliases.js', 'talismanBeltAliases'],
+        ['src/features/enhancement/enhancement-params-source.js', 'enhancementParamsSource'],
+        ['src/features/guild/guild-token-value.js', 'guildTokenValue'],
+        ['src/features/combat/labyrinth-formulas.js', 'labyrinthFormulas'],
+        ['src/features/combat-sim/all-zones-runner.js', 'allZonesRunner'],
+        ['src/features/combat-sim/upgrade-fold.js', 'upgradeFold'],
+        ['src/features/combat-sim/trigger-tuning.js', 'triggerTuning'],
+        ['src/features/combat-sim/upgrade-checkpoint.js', 'upgradeCheckpoint'],
+        ['src/features/combat-sim/sim-talisman-edit.js', 'simTalismanEdit'],
+        ['src/features/combat-sim/ability-order.js', 'abilityOrder'],
+        ['src/features/combat-sim/direct-enhancement-cost.js', 'directEnhancementCost'],
+        ['src/features/combat-sim/labyrinth-level-finder.js', 'labyrinthLevelFinder'],
+        ['src/features/combat-sim/skilling-sim-helpers.js', 'skillingSimHelpers'],
+        ['src/features/combat-sim/skilling-gear-candidates.js', 'skillingGearCandidates'],
+        ['src/features/combat-sim/labyrinth-upgrade-levels.js', 'labyrinthUpgradeLevels'],
+        ['src/features/combat-sim/engine/player.js', 'enginePlayer'],
+        ['src/features/combat-sim/engine/talisman-combat.js', 'engineTalismanCombat'],
+    ].map(([path, name]) => [normalize(join(__dirname, path)), `Toolasha.Sim.${name}`])
+);
+
+// Every module a later bundle reaches through the Sim namespace.
+const simExternalGlobals = new Map([...simEngineGlobals, ...simUiOwnedGlobals]);
+
+/**
+ * The modules the simui library owns, mapped to that library: their globals read `Toolasha.Sim.*`, which would
+ * name the sim library as their owner.
+ */
+export const libraryOwnerOverrides = new Map([...simUiOwnedGlobals.keys()].map((path) => [path, 'simui']));
 
 // Combat feature modules imported cross-library (by ui)
 // Must be external so they reference the shared Combat.* globals instead of bundling duplicates
@@ -837,6 +896,16 @@ const prodLibraries = [
         },
     },
     {
+        key: 'simui',
+        input: 'src/libraries/simui.js',
+        output: {
+            file: 'dist/libraries/toolasha-simui.js',
+            format: 'iife',
+            name: 'ToolashaSimUI',
+            banner: libraryHeaderSimUI,
+        },
+    },
+    {
         key: 'combat',
         input: 'src/libraries/combat.js',
         output: {
@@ -887,7 +956,7 @@ const prodEntrypoint = {
  * reference another library's global only when that library loads BEFORE it: the reference is an
  * iife argument, read the moment the bundle loads.
  */
-const LIBRARY_LOAD_ORDER = ['core', 'utils', 'sim', 'market', 'actions', 'combat', 'guild', 'ui'];
+const LIBRARY_LOAD_ORDER = ['core', 'utils', 'sim', 'simui', 'market', 'actions', 'combat', 'guild', 'ui'];
 
 /**
  * Stateful singletons that exactly one library owns, whichever bundle imports them.
@@ -1105,6 +1174,18 @@ const prodConfig = [
             const simExternals = new Map([...coreExternalGlobals, ...utilsExternalGlobals, ...ownedExternals]);
             external = buildExternal(simExternals);
             globals = buildGlobals(simExternals);
+        } else if (key === 'simui') {
+            // The interface reaches the engine, and the modules both share, through the earlier library's globals;
+            // its own modules (simUiOwnedGlobals) must stay inline or the bundle would be empty
+            const simUiExternals = new Map([
+                ...coreExternalGlobals,
+                ...utilsExternalGlobals,
+                ...simEngineGlobals,
+                ...simUiCrossingGlobals,
+                ...ownedExternals,
+            ]);
+            external = buildExternal(simUiExternals);
+            globals = buildGlobals(simUiExternals);
         } else if (key === 'market') {
             const marketExternals = new Map([
                 ...coreExternalGlobals,
