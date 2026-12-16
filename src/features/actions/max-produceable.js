@@ -23,6 +23,11 @@ import { artisanBonusFor } from '../../utils/artisan-bonus.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { onActionTile, resolveActionTile } from '../../utils/action-panel-helper.js';
 import { affordableActions } from '../../utils/material-calculator.js';
+import {
+    affordableCraftsForMode,
+    artisanPerCraftUnits,
+    getArtisanMaterialMode,
+} from '../../utils/artisan-material-mode.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
@@ -421,40 +426,44 @@ class MaxProduceable {
             actionType: actionDetails.type,
         });
 
-        // Calculate max crafts per input (using O(1) Map lookup instead of O(n) array find)
-        let upgradeAccountedFor = false;
-        const maxCraftsPerInput = actionDetails.inputItems.map((input) => {
-            const invItem = inventoryIndex.get(input.itemHrid);
-            const invCount = invItem?.count || 0;
+        // The Artisan requirement mode the player chose sizes a run the same way Missing Materials does:
+        // worst-case bills each craft's rounded-up input, so the count never promises a craft the bag
+        // cannot finish. The upgrade slot is never discounted, so it adds a whole +1 either way.
+        return affordableCraftsForMode(getArtisanMaterialMode(), (worstCase) => {
+            // Calculate max crafts per input (using O(1) Map lookup instead of O(n) array find)
+            let upgradeAccountedFor = false;
+            const maxCraftsPerInput = actionDetails.inputItems.map((input) => {
+                const invItem = inventoryIndex.get(input.itemHrid);
+                const invCount = invItem?.count || 0;
 
-            // Apply Artisan reduction (10% base, scaled by Drink Concentration)
-            // Materials consumed per action = base requirement × (1 - artisan bonus)
-            let materialsPerAction = input.count * (1 - artisanBonus);
+                // Materials consumed per action = base requirement × (1 - artisan bonus)
+                let materialsPerAction = artisanPerCraftUnits(input.count, artisanBonus, worstCase);
 
-            // If this input item is also the upgrade item, each craft consumes 1 additional
-            // unit for the upgrade slot (not affected by Artisan Tea).
-            if (actionDetails.upgradeItemHrid === input.itemHrid) {
-                materialsPerAction += 1;
-                upgradeAccountedFor = true;
+                // If this input item is also the upgrade item, each craft consumes 1 additional
+                // unit for the upgrade slot (not affected by Artisan Tea).
+                if (actionDetails.upgradeItemHrid === input.itemHrid) {
+                    materialsPerAction += 1;
+                    upgradeAccountedFor = true;
+                }
+
+                // Not a plain floor: IEEE division under-reads exact multiples of a
+                // fractional per-action cost (8880 / 8.88 → 999.999…), see the helper
+                return affordableActions(invCount, materialsPerAction);
+            });
+
+            let minCrafts = Math.min(...maxCraftsPerInput);
+
+            // Check upgrade item (e.g., Enhancement Stones)
+            // NOTE: Upgrade items are NOT affected by Artisan Tea (only regular inputItems are)
+            // Skip if the upgrade item was already counted as part of an input's per-craft cost.
+            if (actionDetails.upgradeItemHrid && !upgradeAccountedFor) {
+                const upgradeItem = inventoryIndex.get(actionDetails.upgradeItemHrid);
+                const upgradeCount = upgradeItem?.count || 0;
+                minCrafts = Math.min(minCrafts, upgradeCount);
             }
 
-            // Not a plain floor: IEEE division under-reads exact multiples of a
-            // fractional per-action cost (8880 / 8.88 → 999.999…), see the helper
-            return affordableActions(invCount, materialsPerAction);
+            return minCrafts;
         });
-
-        let minCrafts = Math.min(...maxCraftsPerInput);
-
-        // Check upgrade item (e.g., Enhancement Stones)
-        // NOTE: Upgrade items are NOT affected by Artisan Tea (only regular inputItems are)
-        // Skip if the upgrade item was already counted as part of an input's per-craft cost.
-        if (actionDetails.upgradeItemHrid && !upgradeAccountedFor) {
-            const upgradeItem = inventoryIndex.get(actionDetails.upgradeItemHrid);
-            const upgradeCount = upgradeItem?.count || 0;
-            minCrafts = Math.min(minCrafts, upgradeCount);
-        }
-
-        return minCrafts;
     }
 
     /**

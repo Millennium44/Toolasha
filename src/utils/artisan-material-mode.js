@@ -69,6 +69,37 @@ export function artisanInputTotal(basePerAction, artisanBonus, numActions, artis
 }
 
 /**
+ * Units one craft consumes of an input, as the chosen mode bills it.
+ * @param {number} basePerAction - The recipe's printed count for the input
+ * @param {number} artisanBonus - Artisan reduction as a decimal (0.1 for 10%)
+ * @param {boolean} worstCase - Round the craft's fractional cost up to whole units
+ * @returns {number} Fractional units for an averaged run, whole units for a worst-case one
+ */
+export function artisanPerCraftUnits(basePerAction, artisanBonus, worstCase) {
+    const units = basePerAction * (1 - artisanBonus);
+    return worstCase ? ceilUnits(units) : units;
+}
+
+/**
+ * How many crafts the bag affords under the chosen artisan mode.
+ *
+ * The run length is the answer, so hybrid cannot be asked "how long is the run" up front: it takes the
+ * worst-case count when that stays below the hybrid threshold, and the averaged count otherwise.
+ *
+ * @param {string} artisanMode - From {@link getArtisanMaterialMode}
+ * @param {function(boolean): number} countCrafts - Crafts affordable when called with worstCase true/false
+ * @returns {number} Whole crafts; Infinity when nothing limits the run
+ */
+export function affordableCraftsForMode(artisanMode, countCrafts) {
+    if (artisanMode === ARTISAN_MATERIAL_MODE.WORST_CASE) return countCrafts(true);
+    if (artisanMode === ARTISAN_MATERIAL_MODE.HYBRID) {
+        const worstCase = countCrafts(true);
+        return usesWorstCaseRounding(artisanMode, worstCase) ? worstCase : countCrafts(false);
+    }
+    return countCrafts(false);
+}
+
+/**
  * Round a unit count up, ignoring the IEEE residue a fractional product leaves.
  *
  * `3 × (1 − 0.2) × 100` evaluates to `240.00000000000003`, and a bare

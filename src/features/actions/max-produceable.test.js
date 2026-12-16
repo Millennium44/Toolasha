@@ -63,7 +63,7 @@ const settingListeners = vi.hoisted(() => ({}));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => settings.values[key] ?? true,
-        getSettingValue: (_k, fallback) => fallback,
+        getSettingValue: (key, fallback) => settings.values[key] ?? fallback,
         onSettingChange: (key, callback) => {
             (settingListeners[key] ??= []).push(callback);
             return () => {
@@ -224,6 +224,51 @@ describe('calculateMaxProduceable — Artisan Tea', () => {
         game.inventory = [stack(CHEESE, 8880)];
 
         expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(1000);
+    });
+});
+
+describe('calculateMaxProduceable — Artisan requirement mode', () => {
+    // 10 cheese x 0.9 = 9 averaged; 4 iron x 0.9 = 3.6 averaged, 4 whole per craft in worst case
+    beforeEach(() => {
+        buffs.artisanBonus = 0.1;
+        game.actionDetails[SWORD].inputItems = [{ itemHrid: IRON, count: 4 }];
+    });
+
+    test('expected value averages the saving (the default)', () => {
+        game.inventory = [stack(IRON, 36)];
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(10); // 36 / 3.6
+    });
+
+    test('worst-case bills each craft at its rounded-up input', () => {
+        settings.values.actions_artisanMaterialMode = 'worst-case';
+        game.inventory = [stack(IRON, 36)];
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(9); // 36 / 4
+    });
+
+    test('hybrid is worst-case below 100 crafts and averaged from 100', () => {
+        settings.values.actions_artisanMaterialMode = 'hybrid';
+        game.inventory = [stack(IRON, 36)];
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(9);
+        game.inventory = [stack(IRON, 360)]; // worst-case 90, still below 100
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(90);
+        game.inventory = [stack(IRON, 400)]; // worst-case 100 -> averaged 111
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(111);
+    });
+
+    test('a shared upgrade input keeps its whole +1 and a nonzero-level copy buys nothing', () => {
+        settings.values.actions_artisanMaterialMode = 'worst-case';
+        game.actionDetails[SWORD].upgradeItemHrid = IRON;
+        game.inventory = [stack(IRON, 24), stack(IRON, 99, '/item_locations/inventory', 3)];
+        // 4 x 0.9 = 3.6 -> 4, plus 1 = 5 per craft; the +3 copies are not counted by the index
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(4); // averaged would be 24 / 4.6 = 5
+    });
+
+    test('an unstocked input affords nothing in every mode', () => {
+        for (const mode of ['expected', 'worst-case', 'hybrid']) {
+            settings.values.actions_artisanMaterialMode = mode;
+            game.inventory = [];
+            expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(0);
+        }
     });
 });
 

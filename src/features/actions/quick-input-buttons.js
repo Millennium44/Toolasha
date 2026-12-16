@@ -25,6 +25,11 @@ import { calculateExperienceMultiplier } from '../../utils/experience-parser.js'
 import { describeExperienceFactors } from '../../utils/action-experience.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { affordableActions } from '../../utils/material-calculator.js';
+import {
+    affordableCraftsForMode,
+    artisanPerCraftUnits,
+    getArtisanMaterialMode,
+} from '../../utils/artisan-material-mode.js';
 import { readUpgradeSlot } from '../../utils/upgrade-slot.js';
 import {
     calculateExpPerHour,
@@ -1399,8 +1404,6 @@ class QuickInputButtons {
                 actionType: actionDetails.type,
             });
 
-            let maxActions = Infinity;
-
             // Check regular input items (materials like lumber, etc.). An input that is ALSO
             // the upgrade item (every advanced+ charm reuses its own lower tier as the upgrade
             // slot) is billed once here — the artisan-reduced input count plus the unreduced +1
@@ -1429,37 +1432,44 @@ class QuickInputButtons {
                 if (slot.present && slot.itemHrid === actionDetails.upgradeItemHrid) upgradeLevel = slot.level;
             }
 
-            let upgradeAccountedFor = false;
-            if (actionDetails.inputItems && actionDetails.inputItems.length > 0) {
-                for (const input of actionDetails.inputItems) {
-                    const availableAmount = spendableCount(input.itemHrid);
-                    const baseRequirement = input.count;
+            // The Artisan requirement mode the player chose sizes the run as Missing Materials does:
+            // worst-case bills each craft's rounded-up input, so Max never promises a craft the bag cannot finish.
+            const maxActions = affordableCraftsForMode(getArtisanMaterialMode(), (worstCase) => {
+                let limit = Infinity;
+                let upgradeAccountedFor = false;
+                if (actionDetails.inputItems && actionDetails.inputItems.length > 0) {
+                    for (const input of actionDetails.inputItems) {
+                        const availableAmount = spendableCount(input.itemHrid);
+                        const baseRequirement = input.count;
 
-                    // Every completion, efficiency repeats included, consumes a full set of
-                    // inputs, and the Max field counts completions
-                    let materialsPerAction = baseRequirement * (1 - artisanBonus);
-                    if (actionDetails.upgradeItemHrid === input.itemHrid && upgradeLevel === 0) {
-                        materialsPerAction += 1;
-                        upgradeAccountedFor = true;
-                    }
+                        // Every completion, efficiency repeats included, consumes a full set of
+                        // inputs, and the Max field counts completions
+                        let materialsPerAction = artisanPerCraftUnits(baseRequirement, artisanBonus, worstCase);
+                        if (actionDetails.upgradeItemHrid === input.itemHrid && upgradeLevel === 0) {
+                            materialsPerAction += 1;
+                            upgradeAccountedFor = true;
+                        }
 
-                    if (materialsPerAction > 0) {
-                        // Not a plain floor: IEEE division under-reads exact multiples
-                        // of a fractional artisan-reduced cost (8880 / 8.88 → 999.999…)
-                        const possibleActions = affordableActions(availableAmount, materialsPerAction);
-                        maxActions = Math.min(maxActions, possibleActions);
+                        if (materialsPerAction > 0) {
+                            // Not a plain floor: IEEE division under-reads exact multiples
+                            // of a fractional artisan-reduced cost (8880 / 8.88 → 999.999…)
+                            const possibleActions = affordableActions(availableAmount, materialsPerAction);
+                            limit = Math.min(limit, possibleActions);
+                        }
                     }
                 }
-            }
 
-            // Check upgrade item (e.g., Crimson Staff → Azure Staff) — skipped when it was
-            // already folded into an input's per-action cost above.
-            if (actionDetails.upgradeItemHrid && !upgradeAccountedFor) {
-                // The stack the slot shows; upgrade items are NOT affected by Artisan Tea
-                const availableAmount = spendableCount(actionDetails.upgradeItemHrid, upgradeLevel);
-                const possibleActions = affordableActions(availableAmount, 1);
-                maxActions = Math.min(maxActions, possibleActions);
-            }
+                // Check upgrade item (e.g., Crimson Staff → Azure Staff) — skipped when it was
+                // already folded into an input's per-action cost above.
+                if (actionDetails.upgradeItemHrid && !upgradeAccountedFor) {
+                    // The stack the slot shows; upgrade items are NOT affected by Artisan Tea
+                    const availableAmount = spendableCount(actionDetails.upgradeItemHrid, upgradeLevel);
+                    const possibleActions = affordableActions(availableAmount, 1);
+                    limit = Math.min(limit, possibleActions);
+                }
+
+                return limit;
+            });
 
             // If we couldn't calculate (no materials found), return 0
             if (maxActions === Infinity) {
