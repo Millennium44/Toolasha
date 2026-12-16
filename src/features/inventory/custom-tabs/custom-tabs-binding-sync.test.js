@@ -242,6 +242,36 @@ describe('binding enhancement sync resolves the loadout by its recorded id', () 
         expect(ui._config.tabs[0].loadoutBindings.Boss).toEqual([`${SWORD}+5`]);
         expect(ui._config.tabs[1].loadoutBindings.Boss).toEqual([`${SWORD}+20`]);
     });
+    test('with no usable id, the same-named loadout holding the item decides, not the first of the name', async () => {
+        await reload(boundConfig());
+        // The first "Boss" is an exact loadout of other gear; the second holds the sword and is highest-owned
+        loadoutSnapshotMock.snapshots = {
+            s1: {
+                name: 'Boss',
+                useExactEnhancement: true,
+                equipment: [{ itemHrid: '/items/cheese', enhancementLevel: 0 }],
+            },
+            s2: { name: 'Boss', useExactEnhancement: false, equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] },
+        };
+        dm.characterItems = [{ itemHrid: SWORD, enhancementLevel: 20, count: 1 }];
+
+        ui._checkBindingEnhancements({ endCharacterItems: [{ itemHrid: SWORD, enhancementLevel: 20 }] });
+
+        expect(ui._config.tabs[0].loadoutBindings.Boss).toEqual([`${SWORD}+20`]);
+    });
+
+    test('with no usable id, two same-named loadouts holding the item in different modes leave the tab alone', async () => {
+        await reload(boundConfig());
+        loadoutSnapshotMock.snapshots = {
+            s1: { name: 'Boss', useExactEnhancement: false, equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] },
+            s2: { name: 'Boss', useExactEnhancement: true, equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] },
+        };
+        dm.characterItems = [{ itemHrid: SWORD, enhancementLevel: 20, count: 1 }];
+
+        ui._checkBindingEnhancements({ endCharacterItems: [{ itemHrid: SWORD, enhancementLevel: 20 }] });
+
+        expect(ui._config.tabs[0].loadoutBindings.Boss).toEqual([`${SWORD}+5`]);
+    });
 });
 
 describe('removing a loadout-bound item by hand', () => {

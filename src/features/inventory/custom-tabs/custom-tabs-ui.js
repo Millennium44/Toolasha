@@ -206,6 +206,27 @@ function loadoutItemsFor(snapshots, loadoutName, boundItems, includeConsumables,
     return [...matches[0], ...kept];
 }
 
+/**
+ * The loadout a binding with no usable id means, for an item's level sync: the same-named loadout that holds the
+ * item. The first loadout of the name could be the other one ("Main" for Milking and for Foraging), and its exact or
+ * highest-owned mode would decide this tab's level. When several hold the item and disagree on the mode there is no
+ * telling which, so none is returned and the tab is left as it is, as {@link loadoutItemsFor} does.
+ * @param {Object} snapshots - The loadout snapshots, by loadout id
+ * @param {string} loadoutName - The bound name
+ * @param {string} baseHrid - The item being synced
+ * @returns {Object|null} The snapshot, or null when there is none or no telling which
+ */
+function sameNamedHolding(snapshots, loadoutName, baseHrid) {
+    const named = Object.values(snapshots).filter((snapshot) => snapshot.name === loadoutName);
+    if (named.length <= 1) return named[0] || null;
+    const holding = named.filter((snapshot) =>
+        snapshotItemHrids(snapshot, true).some((hrid) => getBaseHrid(hrid) === baseHrid)
+    );
+    if (holding.length === 0) return null;
+    const exact = Boolean(holding[0].useExactEnhancement);
+    return holding.every((snapshot) => Boolean(snapshot.useExactEnhancement) === exact) ? holding[0] : null;
+}
+
 // ---------------------------------------------------------------------------
 // CSS
 // ---------------------------------------------------------------------------
@@ -4512,7 +4533,7 @@ ${unpricedTitle(unpriced)}`;
                 const tab = findTab(this._config, tabId)?.tab;
                 const snap =
                     snapshotForBinding(snapshots, tab, loadoutName) ||
-                    Object.values(snapshots).find((s) => s.name === loadoutName);
+                    sameNamedHolding(snapshots, loadoutName, baseHrid);
                 if (!snap || snap.useExactEnhancement) continue;
                 if (highestOwned === currentLevel) continue;
 
