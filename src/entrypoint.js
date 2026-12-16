@@ -27,11 +27,16 @@
 // broke the @require loads for everyone, presenting only as this cryptic throw.)
 // ---------------------------------------------------------------------------
 
-const REQUIRED_LIBRARIES = ['Core', 'Utils', 'Sim', 'Market', 'Actions', 'Combat', 'Guild', 'UI'];
+const REQUIRED_LIBRARIES = ['Core', 'Utils', 'Sim', 'SimUI', 'Market', 'Actions', 'Combat', 'Guild', 'UI'];
+
+// toolasha-simui has no namespace of its own: it adds the simulator's interface to the Toolasha.Sim the
+// engine library made, so it counts as loaded once its Combat Sim is there. A throw inside it would
+// otherwise leave Toolasha.Sim looking whole and start the registry with no simulator.
+const LIBRARY_LOADED = { SimUI: (ns) => Boolean(ns.Sim?.combatSim) };
 
 /** Which required Toolasha bundle globals did not load. */
 function missingLibraries(ns) {
-    return REQUIRED_LIBRARIES.filter((lib) => !ns || !ns[lib]);
+    return REQUIRED_LIBRARIES.filter((lib) => !ns || !(LIBRARY_LOADED[lib] ? LIBRARY_LOADED[lib](ns) : ns[lib]));
 }
 
 /**

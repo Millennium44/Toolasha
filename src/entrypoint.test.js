@@ -332,6 +332,7 @@ describe('startup dependency diagnostics', () => {
             'Core',
             'Utils',
             'Sim',
+            'SimUI',
             'Market',
             'Actions',
             'Combat',
@@ -340,7 +341,15 @@ describe('startup dependency diagnostics', () => {
         ]);
 
         const namespace = { Core: {}, Utils: {}, Market: {}, Actions: {}, Combat: {}, Guild: {}, UI: {} };
-        expect(entrypointModule._missingLibraries(namespace)).toEqual(['Sim']);
+        expect(entrypointModule._missingLibraries(namespace)).toEqual(['Sim', 'SimUI']);
+    });
+
+    test('the simulator interface library counts as missing when only the engine filled Toolasha.Sim', () => {
+        const base = { Core: {}, Utils: {}, Market: {}, Actions: {}, Combat: {}, Guild: {}, UI: {} };
+        expect(entrypointModule._missingLibraries({ ...base, Sim: { combatSimRunner: {} } })).toEqual(['SimUI']);
+        expect(entrypointModule._missingLibraries({ ...base, Sim: { combatSimRunner: {}, combatSim: {} } })).toEqual(
+            []
+        );
     });
 
     test('a missing Chart.js warns that charts are unavailable but does not stop startup', () => {
