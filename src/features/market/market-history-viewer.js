@@ -1393,7 +1393,8 @@ class MarketHistoryViewer {
             { key: 'price', label: 'Price' },
             { key: 'orderQuantity', label: 'Quantity' },
             { key: 'filledQuantity', label: 'Filled' },
-            { key: 'total', label: 'Total' },
+            // Price x filled, with no marketplace tax taken off: say so, since a sell pays less than this
+            { key: 'total', label: 'Total (before tax)' },
             ...listingMarkers.all().map((marker) => ({ key: `_marker_${marker.name}`, label: '' })),
             { key: '_delete', label: '' },
         ];

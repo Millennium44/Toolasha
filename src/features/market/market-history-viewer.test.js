@@ -768,6 +768,35 @@ describe('an archive of older listings that could not be read', () => {
         );
     });
 
+    test('the Total column says it is before tax, and the figure stays price x filled', () => {
+        marketHistoryViewer.modal = document.createElement('div');
+        const container = document.createElement('div');
+        container.className = 'mwi-market-history-table-container';
+        marketHistoryViewer.modal.appendChild(container);
+        marketHistoryViewer.renderControls = vi.fn();
+        marketHistoryViewer.renderPagination = vi.fn();
+        marketHistoryViewer.filteredListings = [
+            {
+                id: 1,
+                isSell: true,
+                itemHrid: '/items/cheese',
+                enhancementLevel: 0,
+                price: 6,
+                orderQuantity: 10,
+                filledQuantity: 3,
+                status: 'Filled',
+                createdTimestamp: '2026-12-01T00:00:00Z',
+            },
+        ];
+        proto.renderTable.call(marketHistoryViewer);
+
+        const headers = [...container.querySelectorAll('th')].map((th) => th.textContent);
+        expect(headers).toContain('Total (before tax)');
+        expect(headers).not.toContain('Total');
+        // 6 x 3, not the 5 x 3 a sale pays after the floored 4% tax
+        expect(container.textContent).toContain('18');
+    });
+
     test('a readable archive shows no note', async () => {
         estimatedListingAgeMock.allPersonalListingsDetailed.mockImplementation(async () => ({
             listings: [],
