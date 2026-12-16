@@ -238,6 +238,16 @@ import { createWipeNamer, analyzeWipe, describeWipe, describeWipeHealing, summar
 import { renderPreWipeChart, renderRunCharts } from './hpmp-charts.js';
 import { watchSimIconRefresh } from './sim-icon-refresh.js';
 import { populateSimEntitySelect } from './sim-entity-select.js';
+import {
+    TEST_RULES_LABEL,
+    TEST_RULES_SETTING,
+    exposeTestRulesDebug,
+    isTestRulesData,
+    testRulesRequested,
+    testRulesStamp,
+    testRulesState,
+    unknownSimHrids,
+} from './test-rules.js';
 import { simItemLabelHtml, simCandidateLabelHtml } from './sim-item-label.js';
 import {
     buildChatMessages,
@@ -733,6 +743,19 @@ const CARD_SORT_STATE = {
     buffs: '_buffSort',
     scrolls: '_scrollSort',
 };
+/**
+ * The mark every test-server rules result carries, above its figures: these are the test server's rules, not live.
+ * @returns {string} HTML
+ */
+export function testRulesBadgeHtml() {
+    return (
+        '<div data-test-rules-badge style="margin:0 0 8px; padding:4px 8px; border:1px solid #c9a227; ' +
+        'border-radius:4px; color:#c9a227; font-size:11px; font-weight:600;">' +
+        `${TEST_RULES_LABEL}: a preview of the test server's game data, not live figures. ` +
+        'Drops new to the test server are unpriced.</div>'
+    );
+}
+
 /** Storage key for the Tune triggers section's choices (party mode, precision, min gain, ... and whether it is open) */
 const TRIGGER_CHOICES_KEY = 'combatSimTriggerChoices';
 /**
@@ -746,6 +769,8 @@ export function triggerPricingStamp() {
         // carries the patch, with no new script version to tell them apart
         scriptVersion: simBuild(),
         gameVersion: dataManager.getInitClientData?.()?.gameVersion ?? null,
+        // Null on live data, so a stamp written before this field existed still matches a live one
+        ...(testRulesRequested() ? { testRules: testRulesStamp(testRulesState().clientData) ?? 'refused' } : {}),
         fetchedAt: marketAPI?.lastFetchTimestamp ?? null,
         mode: config.getSettingValue?.('profitCalc_pricingMode') ?? null,
         tickBuy: config.getSettingValue?.('profitCalc_patientTickBuy') ?? null,
@@ -4790,6 +4815,7 @@ class CombatSimUI {
             '; border-radius:4px; padding:3px 6px; font-size:12px; text-align:center;';
 
         controls.innerHTML = `
+            <div id="mwi-csim-test-rules-banner" style="display:none; flex-basis:100%; font-size:11px;"></div>
             <label for="mwi-csim-zone" style="color:#888; font-size:12px;">Zone</label>
             <select class="toolasha-select" id="mwi-csim-zone" style="${selectStyle}"></select>
             <label style="color:#888; font-size:12px;">Tier</label>
@@ -4913,6 +4939,8 @@ class CombatSimUI {
             },
             // "Switch weapon ▾" beside the weapon slot: the panel over the editor, for the player whose tab is open
             onWeaponSwitch: (hrid) => this._openWeaponSwitch(hrid),
+            // Test-server rules: the editor offers the overlay's items, talismans and abilities
+            gameDataSource: () => this._panelClientData(),
         });
         // The same setting is on the Settings page: a change there while this
         // panel is open must reach the editor, or the next run uses the old value
@@ -5412,6 +5440,10 @@ class CombatSimUI {
         this._unsubscribePartyFinderSetting = config.onSettingChange('combatSim_partyFinder', () =>
             this._syncPartyFinderTab()
         );
+        this._unsubscribeTestRules?.();
+        this._unsubscribeTestRules = config.onSettingChange(TEST_RULES_SETTING, () => this._onTestRulesChanged());
+        this._renderTestRulesBanner();
+        exposeTestRulesDebug();
         this._syncTalismanRanking();
         this._unsubscribeTalismanRankingSetting?.();
         this._unsubscribeTalismanRankingSetting = config.onSettingChange('combatSim_talismanLineRanking', () =>
@@ -5765,6 +5797,90 @@ class CombatSimUI {
     }
 
     /**
+     * The game data this panel shows right now: the test-server rules overlay while that setting is on and its data
+     * applies, undefined (the live data) otherwise. A refused overlay shows live data here; the runs themselves
+     * refuse (see `testRulesState`), so nothing is simulated on the wrong rules.
+     * @returns {Object|undefined}
+     * @private
+     */
+    _panelClientData() {
+        if (!testRulesRequested()) return undefined;
+        const state = testRulesState();
+        return state.ok ? state.clientData : undefined;
+    }
+
+    /**
+     * The combat zones for this panel's pickers, under the rules it shows (the test server's zones too, under
+     * test-server rules).
+     * @returns {Array<Object>}
+     * @private
+     */
+    _zones() {
+        return getCombatZones(this._panelClientData());
+    }
+
+    /**
+     * Stop a run that has not been taught test-server rules while they are on, saying so. The Upgrade analysis,
+     * Seek, trigger tuning and the Party search read and store figures through paths that take the live data; on the
+     * test rules they would mix the two.
+     * @param {string} what - The run, for the message
+     * @returns {boolean} True when refused
+     * @private
+     */
+    _refuseUnderTestRules(what) {
+        const message = this._testRulesRefusal(what);
+        if (message) this._setStatus(message);
+        return Boolean(message);
+    }
+
+    /**
+     * The refusal message for a run that does not support test-server rules, or null when they are off.
+     * @param {string} what
+     * @returns {string|null}
+     */
+    _testRulesRefusal(what) {
+        if (!testRulesRequested()) return null;
+        return `${what} runs on live rules only. Turn off "${TEST_RULES_LABEL}" in the Combat Simulator settings to use it.`;
+    }
+
+    /**
+     * The setting changed: redraw what reads the rules (zone pickers, the editor's item lists, the banner). A run
+     * in progress keeps the rules it started with and carries the badge when they were the test server's.
+     * @private
+     */
+    _onTestRulesChanged() {
+        if (!this.panel) return;
+        try {
+            this._renderTestRulesBanner();
+            this.populateZones();
+            if (this._allZonesMode) this._populateZoneChecklist();
+            this._editor?.renderEditor?.();
+        } catch (error) {
+            console.error('[CombatSimUI] Applying the test-server rules setting failed:', error);
+        }
+    }
+
+    /**
+     * The line above the zone picker while test-server rules are asked for: on, or why they cannot apply.
+     * @private
+     */
+    _renderTestRulesBanner() {
+        const banner = this.panel?.querySelector('#mwi-csim-test-rules-banner');
+        if (!banner) return;
+        if (!testRulesRequested()) {
+            banner.style.display = 'none';
+            banner.textContent = '';
+            return;
+        }
+        const state = testRulesState();
+        banner.style.display = 'block';
+        banner.style.color = state.ok ? '#c9a227' : '#e0703a';
+        banner.textContent = state.ok
+            ? `${TEST_RULES_LABEL} on: runs use the test server's game data (Simulate and All Zones only).`
+            : `${TEST_RULES_LABEL} cannot apply: ${state.message} Runs are refused until the setting is off.`;
+    }
+
+    /**
      * Fill the zone dropdown from getCombatZones() and select the current zone.
      */
     populateZones() {
@@ -5774,7 +5890,7 @@ class CombatSimUI {
         // Keep the game's order within each group, but put full zones and dungeons ahead of
         // legacy one-monster targets. Copy before sorting: the adapter's list may be shared.
         const isFullZone = (zone) => zone.isDungeon || zone.maxSpawnCount > 1;
-        const zones = [...getCombatZones()].sort((a, b) => Number(isFullZone(b)) - Number(isFullZone(a)));
+        const zones = [...this._zones()].sort((a, b) => Number(isFullZone(b)) - Number(isFullZone(a)));
         populateSimEntitySelect(
             zoneSelect,
             zones.map((zone) => ({ hrid: zone.hrid, name: zone.isDungeon ? `[D] ${zone.name}` : zone.name }))
@@ -5808,7 +5924,7 @@ class CombatSimUI {
         if (!zoneSelect || !tierSelect) return;
 
         const selectedHrid = zoneSelect.value;
-        const zones = getCombatZones();
+        const zones = this._zones();
         const zone = zones.find((z) => z.hrid === selectedHrid);
         const maxTier = zone?.isDungeon ? DUNGEON_MAX_TIER : 5;
 
@@ -6258,7 +6374,7 @@ class CombatSimUI {
 
         const soloVsParty = this._allZonesMode === SOLO_VS_PARTY_MODE;
         const kinds = this._allZonesKindSet();
-        const zones = getCombatZones().filter((z) => {
+        const zones = this._zones().filter((z) => {
             // Every real multi-enemy combat zone (run solo) and every dungeon
             // (run as the party) — the same "real zone" test 'group' mode uses
             // for its own non-dungeon half, not every /action_types/combat
@@ -6322,7 +6438,7 @@ class CombatSimUI {
         const checklist = this.panel?.querySelector('#mwi-csim-zone-checklist');
         if (!checklist) return [];
 
-        const allZones = getCombatZones();
+        const allZones = this._zones();
         const selected = [];
 
         checklist.querySelectorAll('.mwi-csim-zone-cb:checked').forEach((cb) => {
@@ -7163,6 +7279,7 @@ class CombatSimUI {
         const minWidth = Math.max(420, cols.length * 56);
 
         container.innerHTML = `
+            ${isTestRulesData(gameData) ? testRulesBadgeHtml() : ''}
             ${this._allZonesScoreControlHtml()}
             ${this._allZonesHeadline(best)}
             <div class="mwi-utable-wrap" style="overflow-x:auto;">
@@ -7183,7 +7300,9 @@ class CombatSimUI {
         if (maxTierFood) for (const row of rows) row.food = 'Max-tier';
 
         // Raw numbers, not the formatted cells: a spreadsheet cannot sort "1.2B"
-        this._addCsvExport(container, maxTierFood ? 'combatsim-all-zones-maxfood' : 'combatsim-all-zones', () => ({
+        // A file of test-server-rules figures says so in its name, kept apart from a live one
+        const csvStem = `combatsim-all-zones${maxTierFood ? '-maxfood' : ''}${isTestRulesData(gameData) ? '-test-rules' : ''}`;
+        this._addCsvExport(container, csvStem, () => ({
             columns: [
                 { key: 'zone', label: 'Zone' },
                 { key: 'tier', label: 'Tier' },
@@ -8372,6 +8491,7 @@ class CombatSimUI {
 
         const { itemHrid, name: itemName } = this._seekSelectedItem;
 
+        if (this._refuseUnderTestRules('Seek')) return;
         const gameData = buildGameDataPayload();
         if (!gameData) {
             this._setStatus('No game data available.');
@@ -8916,7 +9036,14 @@ class CombatSimUI {
             return;
         }
 
-        const gameData = buildGameDataPayload();
+        // Test-server rules are read once, here: the run keeps them whatever the setting does before it ends
+        const rules = testRulesState();
+        if (rules.on && !rules.ok) {
+            this._setStatus(`${TEST_RULES_LABEL}: ${rules.message}`);
+            return;
+        }
+        const simData = rules.on ? rules.clientData : undefined;
+        const gameData = buildGameDataPayload(simData);
         if (!gameData) {
             this._setStatus('No game data available.');
             return;
@@ -8977,8 +9104,19 @@ class CombatSimUI {
             return;
         }
 
+        // A build edited, or a zone picked, under test-server rules can name what live data lacks
+        const unknown = unknownSimHrids(playerDTOs, gameData, { zones: [zoneHrid] });
+        if (unknown.length) {
+            this.populateZones();
+            this._setStatus(
+                `This run uses ${unknown.slice(0, 3).join(', ')}${unknown.length > 3 ? ', ...' : ''}, ` +
+                    'which this game data lacks. Turn test-server rules back on or remove them.'
+            );
+            return;
+        }
+
         // Enforce the game's party caps: 3 for an ordinary zone, 5 for a dungeon
-        const zones = getCombatZones();
+        const zones = getCombatZones(simData);
         const selectedZone = zones.find((z) => z.hrid === zoneHrid);
         if (selectedZone && !selectedZone.isDungeon && playerDTOs.length > ZONE_MAX_PARTY) {
             this._showWarning(
@@ -9087,7 +9225,8 @@ class CombatSimUI {
                         .map((dto) => [dto.hrid, analyzedSaleTaxRate(playerDTOs, dto.hrid, trueSelfHrid)])
                 )
             );
-            this._persistConsumableRates(simResult, trueSelfHrid, ownerId);
+            // A test-rules rate is not this character's live food use: the Consumables panel reads these
+            if (!isTestRulesData(gameData)) this._persistConsumableRates(simResult, trueSelfHrid, ownerId);
 
             // Generate label before displaying (display may re-render)
             // Diffed for the player actually simulated: a Solo run of another
@@ -9159,8 +9298,9 @@ class CombatSimUI {
                 : '';
             const profileSummary = sharedProfileSummary(profileStatus);
             const profileNote = profileSummary ? ` | ${profileSummary}` : '';
+            const rulesNote = isTestRulesData(gameData) ? ` · ${TEST_RULES_LABEL}` : '';
             this._setStatus(
-                `Simulation complete in ${totalElapsed}: ${formatWithSeparator(hours)} hours · ${partyInfo} · Pricing: ${modeLabel}${missingNote}${profileNote}`
+                `Simulation complete in ${totalElapsed}: ${formatWithSeparator(hours)} hours · ${partyInfo} · Pricing: ${modeLabel}${missingNote}${profileNote}${rulesNote}`
             );
         } catch (error) {
             if (!this._isCurrentRun(ownerId, startToken)) return;
@@ -9274,7 +9414,14 @@ class CombatSimUI {
             max: 10000,
         });
 
-        const gameData = buildGameDataPayload();
+        // Read once, as for a single run; the zones above came from the same rules (`_zones`)
+        const rules = testRulesState();
+        if (rules.on && !rules.ok) {
+            this._setStatus(`${TEST_RULES_LABEL}: ${rules.message}`);
+            return;
+        }
+        const simData = rules.on ? rules.clientData : undefined;
+        const gameData = buildGameDataPayload(simData);
         if (!gameData) {
             this._setStatus('No game data available.');
             return;
@@ -9344,8 +9491,19 @@ class CombatSimUI {
         // from the zones captured before the await, not the mode checkbox —
         // the mode can be flipped while the players load, and a mixed sweep
         // (planner-added dungeons) still runs its ordinary zones capped at 3.
+        const allZonesUnknown = unknownSimHrids(playerDTOs, gameData, {
+            zones: selectedZones.map((zone) => zone.zoneHrid),
+        });
+        if (allZonesUnknown.length) {
+            this._populateZoneChecklist();
+            this._setStatus(
+                `This run uses ${allZonesUnknown.slice(0, 3).join(', ')}${allZonesUnknown.length > 3 ? ', ...' : ''}, ` +
+                    'which this game data lacks. Turn test-server rules back on or remove them.'
+            );
+            return;
+        }
         const dungeonIds = new Set(
-            getCombatZones()
+            getCombatZones(simData)
                 .filter((z) => z.isDungeon)
                 .map((z) => z.hrid)
         );
@@ -9566,7 +9724,9 @@ class CombatSimUI {
             // snapshot records one party size for the whole run, and the
             // ranked action list reading it would take party dungeon rows for
             // solo ones or the reverse.
-            if (soloOtherMember || soloVsParty) {
+            // Nor a test-server rules sweep: the action list, Consumables and dungeon boards read the snapshot as
+            // this character's live forecast
+            if (soloOtherMember || soloVsParty || isTestRulesData(gameData)) {
                 this._allZonesSnapshotMeta = null;
             } else if (this._stillSameCharacter(ownerId)) {
                 // A pricing change during the run is replayed on screen after it ends,
@@ -9691,6 +9851,9 @@ class CombatSimUI {
     }
 
     _weaponSwitchContext(hrid) {
+        // Its sims and pricing read the live data
+        const refusal = this._testRulesRefusal('Switch weapon');
+        if (refusal) return { error: refusal };
         const gameData = buildGameDataPayload();
         if (!gameData) return { error: 'No game data available.' };
         const editedDTOs = this._editor?.getEditedDTOs?.();
@@ -10050,7 +10213,7 @@ class CombatSimUI {
         const labelStyle = 'color:#aaa;';
         const valueStyle = 'color:#e0e0e0; font-weight:600;';
 
-        let html = '';
+        let html = isTestRulesData(gameData) ? testRulesBadgeHtml() : '';
 
         // Pre-compute metrics for history entries (recomputed on player-tab change)
         this._ensureHistoryMetrics(activeTab);
@@ -12087,8 +12250,10 @@ class CombatSimUI {
             if (Number.isNaN(at.getTime())) return text;
             return `${at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })} · ${text}`;
         };
+        // A test-server rules run says so wherever its label goes: the selector, the comparison table, the CSV
+        const rules = isTestRulesData(entry.gameData) ? `[${TEST_RULES_LABEL}] ` : '';
         if (!entry.zoneName && !entry.zoneHrid) {
-            return { short: withTime(entry.label), title: entry.label };
+            return { short: withTime(rules + entry.label), title: rules + entry.label };
         }
         const areaPart = entry.zoneName
             ? entry.zoneName + (entry.difficultyTier ? ` T${entry.difficultyTier}` : '')
@@ -12102,7 +12267,7 @@ class CombatSimUI {
             : entry.wasEdited
               ? 'Current gear (edited)'
               : 'Current gear';
-        const plain = [gearPart, partyPart, areaPart].filter(Boolean).join(' · ');
+        const plain = rules + [gearPart, partyPart, areaPart].filter(Boolean).join(' · ');
         const short = withTime(plain);
         // The tooltip adds the itemized diff (original `label`) when the run
         // was edited and that diff says more than "(edited)" already does.
@@ -12750,6 +12915,8 @@ class CombatSimUI {
         this._unsubscribeSkipSkillingRooms = null;
         this._unsubscribeSoloMode?.();
         this._unsubscribeSoloMode = null;
+        this._unsubscribeTestRules?.();
+        this._unsubscribeTestRules = null;
         if (this._loadoutUpdateHandler) {
             loadoutSnapshot()?.offUpdate(this._loadoutUpdateHandler);
             this._loadoutUpdateHandler = null;
@@ -14648,7 +14815,7 @@ class CombatSimUI {
      */
     _zoneCompareChoices() {
         const isFullZone = (zone) => zone.isDungeon || zone.maxSpawnCount > 1;
-        return [...getCombatZones()]
+        return [...this._zones()]
             .sort((a, b) => Number(isFullZone(b)) - Number(isFullZone(a)))
             .map((zone) => ({
                 hrid: zone.hrid,
@@ -15769,6 +15936,7 @@ class CombatSimUI {
             return;
         }
 
+        if (this._refuseUnderTestRules('Upgrade analysis')) return;
         // Captured before the first await — see `_stillSameCharacter`
         const ownerId = dataManager.getCurrentCharacterId();
         // Worked out now, not at write time: a write after a character switch must not land under the new one
@@ -16696,6 +16864,7 @@ class CombatSimUI {
         }
         const panel = this.panel;
         if (!panel) return;
+        if (this._refuseUnderTestRules('Trigger tuning')) return;
         const ownerId = dataManager.getCurrentCharacterId();
         // A character switch or a closed feature destroys this panel; the run then belongs to nobody
         const isCurrent = () => this.panel === panel && this._stillSameCharacter(ownerId);

@@ -1076,3 +1076,66 @@ describe('a run that carries its own stop signal', () => {
         expect(built[0].terminated).toBe(true);
     });
 });
+
+/**
+ * A build edited under the Combat Sim's test-server rules can carry an item, ability or zone only the test server
+ * has. Whatever panel then runs it on live data (Upgrade, Verify, the Party search, Switch weapon), the runner
+ * refuses it before any worker sees it.
+ */
+describe('test-server-only content on live data', () => {
+    const BELT = '/items/talisman_belt';
+    const BREATH = '/abilities/dragonbreath';
+    const TEMPLE = '/actions/combat/constellation_temple';
+    const build = () => ({
+        hrid: 'player1',
+        equipment: { '/equipment_types/belt': { hrid: BELT, enhancementLevel: 0 } },
+        abilities: [null, { hrid: BREATH, level: 1 }],
+        food: [null],
+        drinks: [null],
+    });
+
+    beforeEach(() => {
+        // The testrules library's list, on the page global (node has no window)
+        vi.stubGlobal('window', { Toolasha: { Testrules: { onlyHrids: [BELT, BREATH, TEMPLE] } } });
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    test('a live run naming them is refused, saying which, and no worker is posted to', async () => {
+        const messages = captureWorkerMessages();
+        const gameData = { itemDetailMap: {}, abilityDetailMap: {}, actionDetailMap: {} };
+
+        await expect(
+            runSimulation({ gameData, playerDTOs: [build()], zoneHrid: TEMPLE, difficultyTier: 0, hours: 1 })
+        ).rejects.toThrow(/only the test server has/);
+        expect(messages).toHaveLength(0);
+    });
+
+    test('the same run on the overlay, which has them, goes ahead', async () => {
+        const messages = captureWorkerMessages();
+        const gameData = {
+            itemDetailMap: { [BELT]: {} },
+            abilityDetailMap: { [BREATH]: {} },
+            actionDetailMap: { [TEMPLE]: {} },
+        };
+
+        await runSimulation({ gameData, playerDTOs: [build()], zoneHrid: TEMPLE, difficultyTier: 0, hours: 1 });
+        expect(messages).toHaveLength(1);
+    });
+
+    test('nothing is checked without the library, and a live build passes', async () => {
+        const messages = captureWorkerMessages();
+        const gameData = { itemDetailMap: {}, abilityDetailMap: {}, actionDetailMap: {} };
+        await runSimulation({
+            gameData,
+            playerDTOs: [{ hrid: 'player1', equipment: {}, abilities: [], food: [], drinks: [] }],
+            zoneHrid: '/actions/combat/fly',
+            difficultyTier: 0,
+            hours: 1,
+        });
+        delete window.Toolasha;
+        await runSimulation({ gameData, playerDTOs: [build()], zoneHrid: TEMPLE, difficultyTier: 0, hours: 1 });
+        expect(messages).toHaveLength(2);
+    });
+});

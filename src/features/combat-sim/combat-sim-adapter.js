@@ -58,10 +58,15 @@ function readActiveCombatScrolls() {
 
 /**
  * Extract all required game data maps from initClientData for the sim engine.
+ *
+ * Reads the live data unless handed other data: the Combat Sim passes its test-server rules overlay
+ * (test-rules.js) here, explicitly, per run. Never a module-level switch: the Lab, guild trial and labyrinth sims
+ * share this module and must keep reading live data while a Combat Sim run is on test rules.
+ *
+ * @param {Object|null} [clientData] - initClientData to read; the live data when left out
  * @returns {Object|null} Plain object with all 13 game data maps, or null if data unavailable
  */
-export function buildGameDataPayload() {
-    const clientData = dataManager.getInitClientData();
+export function buildGameDataPayload(clientData = dataManager.getInitClientData()) {
     if (!clientData) {
         console.error('[CombatSimAdapter] No initClientData available');
         return null;
@@ -93,6 +98,9 @@ export function buildGameDataPayload() {
         // carries the Constellation Temple. Same worker-cannot-see-the-host reason as above. Game data is read
         // once per page load, so nothing cached across a session can straddle the switch.
         dragonPlanetRules: isTestServer() || hasPatchGameData(clientData),
+        // Present only on the Combat Sim's test-server rules overlay: what results, stamps and cache keys read to
+        // tell a preview from live figures. Absent (not false) on live data, so a live payload is unchanged.
+        ...(clientData.testRulesPreview ? { testRulesPreview: clientData.testRulesPreview } : {}),
     };
 }
 
@@ -1721,10 +1729,10 @@ export async function buildAllPlayerDTOs() {
 
 /**
  * Get a sorted list of combat zones for the zone dropdown.
+ * @param {Object|null} [clientData] - initClientData to read (the Combat Sim's test-rules overlay); live when left out
  * @returns {Array<{hrid: string, name: string, isDungeon: boolean, maxSpawnCount: number, maxDifficulty: number, sortIndex: number}>} Sorted zone list
  */
-export function getCombatZones() {
-    const clientData = dataManager.getInitClientData();
+export function getCombatZones(clientData = dataManager.getInitClientData()) {
     if (!clientData?.actionDetailMap) {
         return [];
     }
@@ -2076,7 +2084,12 @@ export function calculateExpectedDrops(simResult, gameData, playerHrid = 'player
                     // Same tier scaling the client applies to `rewardDropTable`
                     // itself (`getScaledDropRate`): a tenth-per-tier multiplier
                     // on top of the flat per-tier step, not just the step alone.
-                    const adjustedRate = scaledDropRate(drop.dropRate, drop.dropRatePerDifficultyTier, difficultyTier);
+                    const adjustedRate = scaledDropRate(
+                        drop.dropRate,
+                        drop.dropRatePerDifficultyTier,
+                        difficultyTier,
+                        gameData.dragonPlanetRules
+                    );
                     if (adjustedRate <= 0) continue;
 
                     const avgCount = (drop.minCount + drop.maxCount) / 2;
@@ -2116,7 +2129,12 @@ export function calculateExpectedDrops(simResult, gameData, playerHrid = 'player
                 for (const drop of monsterData.dropTable) {
                     if (drop.minDifficultyTier > difficultyTier) continue;
 
-                    const tieredRate = scaledDropRate(drop.dropRate, drop.dropRatePerDifficultyTier, difficultyTier);
+                    const tieredRate = scaledDropRate(
+                        drop.dropRate,
+                        drop.dropRatePerDifficultyTier,
+                        difficultyTier,
+                        gameData.dragonPlanetRules
+                    );
                     const avgCount = (drop.minCount + drop.maxCount) / 2;
                     // Capped per bucket: a buffed stretch past certainty pays
                     // certainty, not the excess spread over the unbuffed kills

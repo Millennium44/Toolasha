@@ -35,6 +35,7 @@ import {
     sanitizeTeammateDTO,
     unionTombstones,
     validateTeammateDTO,
+    validateBuildForSaving,
 } from './party-roster.js';
 
 /** Storage key, global (not character-scoped) */
@@ -479,7 +480,7 @@ async function saveRecordEntry(key, name, members) {
     const skipped = [];
     for (const member of Array.isArray(members) ? members : []) {
         const memberName = cleanTeammateName(member?.name) || 'Teammate';
-        const valid = validateTeammateDTO(member?.dto);
+        const valid = validateBuildForSaving(member?.dto);
         if (!valid.ok) {
             skipped.push({ name: memberName, reason: valid.reason });
             continue;

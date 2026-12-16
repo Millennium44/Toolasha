@@ -256,10 +256,78 @@ export function terminateIdleWorkers() {
  * @param {Function} [onProgress] - Progress callback (0-100 for this chunk)
  * @returns {Promise<Object>} SimResult
  */
+/**
+ * The test-server-only hrids a value names (items, abilities, zones), from the list the `testrules` library
+ * publishes; empty when the library is not loaded. Read off the page global rather than imported, so this module
+ * carries no copy of the patch.
+ * @param {*} value - A DTO or a whole run message
+ * @param {Object} [options]
+ * @param {string[]} [options.skip] - Top-level keys not to walk (a message's `gameData`)
+ * @returns {string[]}
+ */
+export function testOnlyHridsIn(value, { skip = [] } = {}) {
+    let only = null;
+    try {
+        const root = typeof window !== 'undefined' ? window : globalThis;
+        const list = root?.Toolasha?.Testrules?.onlyHrids;
+        if (Array.isArray(list) && list.length) only = new Set(list);
+    } catch {
+        only = null;
+    }
+    if (!only) return [];
+    const found = new Set();
+    const walk = (node, depth) => {
+        if (typeof node === 'string') {
+            if (only.has(node)) found.add(node);
+        } else if (node && typeof node === 'object' && depth < 12) {
+            for (const [key, child] of Object.entries(node)) {
+                if (depth === 0 && skip.includes(key)) continue;
+                if (only.has(key)) found.add(key);
+                walk(child, depth + 1);
+            }
+        }
+    };
+    walk(value, 0);
+    return [...found];
+}
+
+/**
+ * The test-server-only hrids a run message names that its own game data lacks. A build edited under the Combat
+ * Sim's test-server rules (a belt, a new ability, a new zone) and then run on live data, by any panel: the engine
+ * would meet an hrid it cannot resolve, so the run is refused here, where every simulation passes.
+ * @param {Object} message - A worker message (`gameData` plus the run's builds and zone)
+ * @returns {string[]}
+ */
+export function testOnlyHridsMissing(message) {
+    const gameData = message?.gameData;
+    if (!gameData) return [];
+    const mapFor = (hrid) =>
+        hrid.startsWith('/items/')
+            ? gameData.itemDetailMap
+            : hrid.startsWith('/abilities/')
+              ? gameData.abilityDetailMap
+              : hrid.startsWith('/actions/')
+                ? gameData.actionDetailMap
+                : null;
+    return testOnlyHridsIn(message, { skip: ['gameData'] }).filter(
+        (hrid) => !Object.prototype.hasOwnProperty.call(mapFor(hrid) || {}, hrid)
+    );
+}
+
 export function runWorkerChunk(message, onProgress, { signal } = {}) {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) {
             reject(new Error('Simulation canceled.'));
+            return;
+        }
+        const missing = testOnlyHridsMissing(message);
+        if (missing.length) {
+            reject(
+                new Error(
+                    `This run uses ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', ...' : ''}, ` +
+                        'which only the test server has. Turn on "Simulate with test-server rules" or remove them.'
+                )
+            );
             return;
         }
         const wrapper = acquireWorker(message.gameData);

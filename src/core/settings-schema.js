@@ -4019,6 +4019,18 @@ export const settingsGroups = {
                 default: true,
                 help: 'Adds a Party tab to the Combat Simulator: save teammate builds to a roster, sim you with every party you could make from it in the zones you pick, and rank the parties by your EXP/hr and profit/hr against solo. Off: the tab is not drawn.',
             },
+            combatSim_testServerRules: {
+                id: 'combatSim_testServerRules',
+                label: 'Combat Simulator: Simulate with test-server rules',
+                type: 'checkbox',
+                default: false,
+                requires: 'combatSim',
+                // On the test server the sim already runs on the test rules
+                get hidden() {
+                    return isTestServer();
+                },
+                help: "Live servers only. Simulate and All Zones run on the test server's game data (talismans, changed items and abilities, the new zones), so you can preview them. Results are marked. Upgrade, Seek, Tune, Party search and Switch weapon refuse to run while it is on. New drops are unpriced.",
+            },
             combatSim_talismanLineRanking: {
                 id: 'combatSim_talismanLineRanking',
                 label: 'Combat Simulator: Talisman lines ranking (test server)',

@@ -56,12 +56,16 @@ const DUNGEON_QUANTITY_MULTIPLIER = 5;
  * @param {number} rate - Base rate (`dropRate`)
  * @param {number} [perTier] - Flat step per tier (`dropRatePerDifficultyTier`)
  * @param {number} [tier] - Difficulty tier
+ * @param {boolean} [patchRules] - Whether the 2026-12-04 rules apply; when not a boolean, asked of this client
+ *   (`patchRulesActive`). A sim result passes its payload's `dragonPlanetRules`, so drops follow the rules it fought
+ *   under (the Combat Sim's test-server rules overlay among them)
  * @returns {number} Rate in [0, 1]
  */
-export function scaledDropRate(rate, perTier = 0, tier = 0) {
+export function scaledDropRate(rate, perTier = 0, tier = 0, patchRules) {
     // 2026-12-04 patch: the per-tier multiplier doubled, 0.1 to 0.2 (test server only). Main thread only: a
     // worker cannot see the host, so a sim-engine caller must take the payload's `dragonPlanetRules` instead.
-    const multiplier = 1 + (patchRulesActive() ? 0.2 : 0.1) * tier;
+    const rules = typeof patchRules === 'boolean' ? patchRules : patchRulesActive();
+    const multiplier = 1 + (rules ? 0.2 : 0.1) * tier;
     const raw = multiplier * ((rate || 0) + (perTier || 0) * tier);
     return Math.min(Math.max(raw, 0), 1);
 }

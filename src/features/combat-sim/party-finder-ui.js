@@ -2846,6 +2846,12 @@ export class PartyFinderTab {
                 return;
             }
         }
+        // Live rules only: the search's roster, pricing and stored parties read the live data
+        const refusal = this.host?._testRulesRefusal?.('The Party search');
+        if (refusal) {
+            this._status(refusal);
+            return;
+        }
         const gameData = buildGameDataPayload();
         if (!gameData) {
             this._status('No game data available.');

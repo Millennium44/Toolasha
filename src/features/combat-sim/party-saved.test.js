@@ -3,10 +3,12 @@
  * it knows, cannot drop it), every change is a read-merge-write, and a sync fold keeps what both devices added.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const db = vi.hoisted(() => ({ value: undefined, failNext: false, keys: [] }));
 
+const page = vi.hoisted(() => ({ clientData: null }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => page.clientData } }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (_key, _store, fallback) => (db.value === undefined ? fallback : structuredClone(db.value)),
@@ -298,5 +300,21 @@ describe('sync fold', () => {
         expect(ab.parties).toHaveLength(MAX_SAVED_PARTIES);
         expect(ab.parties.map((p) => p.id).sort()).toEqual(ba.parties.map((p) => p.id).sort());
         expect(evictedPartiesByCap(a, ab)).toHaveLength(MAX_SAVED_PARTIES);
+    });
+});
+
+describe('a member naming test-server-only content', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    test('is skipped with the reason, never saved into a party read back on live data', async () => {
+        vi.stubGlobal('window', { Toolasha: { Testrules: { onlyHrids: ['/abilities/dragonbreath'] } } });
+        const breath = {
+            name: 'Breath',
+            dto: { ...dto(), abilities: [null, { hrid: '/abilities/dragonbreath', level: 1 }, null, null, null] },
+        };
+        const result = await saveParty('Crew', [member('Ann'), breath]);
+        expect(result.ok).toBe(true);
+        expect(result.skipped).toEqual([{ name: 'Breath', reason: expect.stringMatching(/only the test server has/) }]);
+        expect(result.saved.parties[0].members.map((m) => m.name)).toEqual(['Ann']);
     });
 });

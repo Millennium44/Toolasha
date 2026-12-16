@@ -3,10 +3,12 @@
  * read-merge-write that never loses another tab's entry.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const db = vi.hoisted(() => ({ value: undefined, failNext: false }));
 
+const page = vi.hoisted(() => ({ clientData: null }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => page.clientData } }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (_key, _store, fallback) => (db.value === undefined ? fallback : structuredClone(db.value)),
@@ -699,5 +701,56 @@ describe('saved builds', () => {
         expect(failed.ok).toBe(false);
         expect(failed.id).toBeNull();
         expect(db.value).toBeUndefined();
+    });
+});
+
+/**
+ * A build edited under the Combat Sim's test-server rules can wear a test-server item or ability. The roster and
+ * saved parties are read back on live data, so such a build is never written.
+ */
+describe('builds naming test-server-only content', () => {
+    const BELT = '/items/talisman_belt';
+    const belted = () =>
+        dto({
+            equipment: {
+                ...dto().equipment,
+                '/equipment_types/belt': { hrid: BELT, enhancementLevel: 0 },
+            },
+        });
+
+    beforeEach(() => {
+        vi.stubGlobal('window', { Toolasha: { Testrules: { onlyHrids: [BELT, '/abilities/dragonbreath'] } } });
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        page.clientData = null;
+    });
+
+    test('Save build, Add to roster and Replace build refuse it, saying why, and write nothing', async () => {
+        const saved = await saveBuild('Belted', belted(), 'standard');
+        expect(saved.ok).toBe(false);
+        expect(saved.reason).toMatch(/talisman_belt.*only the test server has/);
+
+        const added = await addTeammates([{ name: 'Belted', dto: belted() }]);
+        expect(added.added).toHaveLength(0);
+        expect(added.rejected[0].reason).toMatch(/only the test server has/);
+        expect(db.value).toBeUndefined();
+
+        const { added: kept } = await addTeammates([{ name: 'Plain', dto: dto() }]);
+        const replaced = await replaceTeammateBuild(kept[0], belted(), 'standard');
+        expect(replaced.ok).toBe(false);
+        expect((await loadRoster()).entries[0].dto.equipment['/equipment_types/belt']).toBeUndefined();
+    });
+
+    test('a page whose own data has the item (the test server, or live after the patch) saves it', async () => {
+        page.clientData = { itemDetailMap: { [BELT]: { hrid: BELT } }, abilityDetailMap: {}, actionDetailMap: {} };
+        expect((await saveBuild('Belted', belted(), 'standard')).ok).toBe(true);
+        expect((await addTeammates([{ name: 'Belted', dto: belted() }])).added).toHaveLength(1);
+    });
+
+    test('a live build still saves, and without the library nothing is checked', async () => {
+        expect((await saveBuild('Plain', dto(), 'standard')).ok).toBe(true);
+        vi.unstubAllGlobals();
+        expect((await saveBuild('Belted', belted(), 'standard')).ok).toBe(true);
     });
 });

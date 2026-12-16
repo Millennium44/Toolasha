@@ -177,9 +177,17 @@ describe('editable belt talismans', () => {
 
     test('no belt, and a belt off the test server, show no talisman rows', () => {
         expect(open([dtoWith('player1', null, null)]).el.querySelector('[data-talisman-reset]')).toBeNull();
+        // Off the test server the live payload says talismans are off (buildGameDataPayload follows the host)
         game.testServer = false;
+        game.gameData = { ...game.gameData, talismansEnabled: false };
         const { el } = open([dtoWith('player1', '/items/large_talisman_belt', null)]);
         expect(el.querySelector('[data-talisman-reset]')).toBeNull();
+    });
+
+    test("a live client shows the rows when the editor's game data has talismans (test-server rules)", () => {
+        game.testServer = false;
+        const { el } = open([dtoWith('player1', '/items/large_talisman_belt', null)]);
+        expect(el.querySelector('[data-talisman-reset]')).not.toBeNull();
     });
 
     test('an empty slot can be given a talisman; a fresh line offers no type already on that talisman', () => {

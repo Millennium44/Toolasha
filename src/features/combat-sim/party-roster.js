@@ -23,6 +23,7 @@
  * writes it, so the key is registered live-safe.
  */
 
+import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
@@ -165,6 +166,72 @@ export function validateTeammateDTO(dto) {
         return { ok: false, reason: 'bad house rooms' };
     }
     return { ok: true };
+}
+
+/**
+ * Whether a build may be written to the roster or a saved party: a runnable one (see {@link validateTeammateDTO})
+ * that names nothing only the test server has, unless this page's own game data has it too. A build edited under
+ * the Combat Sim's test-server rules can wear a test-server item or ability; stored on live, it would be read back
+ * on data that has no such thing. On the test server (and on live once its data carries the patch) the page has
+ * them, and such a build saves as any other.
+ * @param {*} dto
+ * @returns {{ok: boolean, reason?: string}}
+ */
+export function validateBuildForSaving(dto) {
+    const valid = validateTeammateDTO(dto);
+    if (!valid.ok) return valid;
+    const page = dataManager.getInitClientData?.() || {};
+    const mapFor = (hrid) =>
+        hrid.startsWith('/items/')
+            ? page.itemDetailMap
+            : hrid.startsWith('/abilities/')
+              ? page.abilityDetailMap
+              : hrid.startsWith('/actions/')
+                ? page.actionDetailMap
+                : null;
+    const testOnly = testOnlyHridsIn(dto).filter(
+        (hrid) => !Object.prototype.hasOwnProperty.call(mapFor(hrid) || {}, hrid)
+    );
+    if (testOnly.length) {
+        return { ok: false, reason: `uses ${testOnly.slice(0, 2).join(', ')}, which only the test server has` };
+    }
+    return valid;
+}
+
+/**
+ * (A copy of combat-sim-runner.js's reader: this module and the runner sit in different libraries.)
+ * The test-server-only hrids a value names (items, abilities, zones), from the list the `testrules` library
+ * publishes; empty when the library is not loaded. Read off the page global rather than imported, so this module
+ * carries no copy of the patch.
+ * @param {*} value - A DTO or a whole run message
+ * @param {Object} [options]
+ * @param {string[]} [options.skip] - Top-level keys not to walk (a message's `gameData`)
+ * @returns {string[]}
+ */
+function testOnlyHridsIn(value, { skip = [] } = {}) {
+    let only = null;
+    try {
+        const root = typeof window !== 'undefined' ? window : globalThis;
+        const list = root?.Toolasha?.Testrules?.onlyHrids;
+        if (Array.isArray(list) && list.length) only = new Set(list);
+    } catch {
+        only = null;
+    }
+    if (!only) return [];
+    const found = new Set();
+    const walk = (node, depth) => {
+        if (typeof node === 'string') {
+            if (only.has(node)) found.add(node);
+        } else if (node && typeof node === 'object' && depth < 12) {
+            for (const [key, child] of Object.entries(node)) {
+                if (depth === 0 && skip.includes(key)) continue;
+                if (only.has(key)) found.add(key);
+                walk(child, depth + 1);
+            }
+        }
+    };
+    walk(value, 0);
+    return [...found];
 }
 
 /**
@@ -441,7 +508,7 @@ export async function addTeammates(items) {
         const rejected = [];
         for (const item of list) {
             const name = cleanTeammateName(item?.name) || 'Teammate';
-            const valid = validateTeammateDTO(item?.dto);
+            const valid = validateBuildForSaving(item?.dto);
             if (!valid.ok) {
                 rejected.push({ name, reason: valid.reason });
                 continue;
@@ -498,7 +565,7 @@ export async function renameTeammate(id, name) {
  * @returns {Promise<{ok: boolean, roster: Object, found: boolean, reason?: string}>}
  */
 export async function replaceTeammateBuild(id, dto, gameMode) {
-    const valid = validateTeammateDTO(dto);
+    const valid = validateBuildForSaving(dto);
     if (!valid.ok) return { ok: false, roster: await loadRoster(), found: false, reason: valid.reason };
     const result = await mutateRoster((roster, now) => {
         const entry = roster.entries.find((e) => e.id === id);
@@ -576,7 +643,7 @@ export async function removeTeammate(id) {
  *   `name` of the saved build (the name actually kept); `reason` says why nothing was saved
  */
 export async function saveBuild(name, dto, gameMode) {
-    const valid = validateTeammateDTO(dto);
+    const valid = validateBuildForSaving(dto);
     if (!valid.ok) return { ok: false, roster: await loadRoster(), id: null, name: null, reason: valid.reason };
     const result = await mutateRoster((roster, now) => {
         if (roster.builds.length >= MAX_SAVED_BUILDS) {

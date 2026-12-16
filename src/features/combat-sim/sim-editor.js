@@ -63,7 +63,6 @@ import {
 } from '../../utils/talisman-bonuses.js';
 import { getItemDetailResolved, resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { COMBAT_TALISMAN_TYPE, talismanLimits, talismanLines } from '../../utils/talisman-line-sets.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import {
     addTalismanLine,
     removeTalismanLine,
@@ -244,6 +243,8 @@ export class SimEditor {
      * @param {Function} [options.onResetToParty] - Called with `{zoneHrid, tier}` when the Reset to Party
      *   button is clicked and the party has a combat zone; applies it to the owner's Zone and Tier
      *   selects and returns a short note when it could not ('' otherwise)
+     * @param {Function} [options.gameDataSource] - Returns the initClientData this editor shows (the Combat Sim's
+     *   test-server rules overlay), or undefined for the live data
      */
     constructor({
         editorEl,
@@ -257,8 +258,12 @@ export class SimEditor {
         onPlayerReplaced = null,
         onResetToParty = null,
         onWeaponSwitch = null,
+        gameDataSource = null,
     }) {
         this._editorEl = editorEl;
+        // The owning panel's game data (the Combat Sim's test-server rules overlay); live when unset or when it
+        // answers undefined. Per editor, never module-wide: the Lab's editors stay on live data.
+        this._gameDataSource = typeof gameDataSource === 'function' ? gameDataSource : null;
         this.labMode = labMode;
         this.skillingMode = skillingMode;
 
@@ -343,6 +348,16 @@ export class SimEditor {
         this._savedPendingDelete = null;
         this._savedBusy = false;
         this._savedToken = 0;
+    }
+
+    /**
+     * The game-data payload this editor shows: the owner's source when it has one, the live data otherwise.
+     * @returns {Object|null}
+     * @private
+     */
+    _simGameData() {
+        const clientData = this._gameDataSource?.();
+        return clientData ? buildGameDataPayload(clientData) : buildGameDataPayload();
     }
 
     getEditedDTOs() {
@@ -919,7 +934,7 @@ export class SimEditor {
     moveAbility(slotIndex, direction, playerHrid = this._activeEditPlayer) {
         const dto = this._editedDTOs?.[playerHrid];
         if (!dto || !Array.isArray(dto.abilities)) return { moved: false, reason: 'invalid' };
-        const unlocked = abilitySlotUnlocks(dto, buildGameDataPayload());
+        const unlocked = abilitySlotUnlocks(dto, this._simGameData());
         const result = moveAbilitySlot(dto.abilities, slotIndex, direction, unlocked);
         if (!result.moved) return { moved: false, reason: result.reason };
         dto.abilities = result.abilities;
@@ -3133,7 +3148,7 @@ export class SimEditor {
 
         if (!dto) return;
 
-        const gameData = buildGameDataPayload();
+        const gameData = this._simGameData();
         if (!gameData) return;
 
         let html = '';
@@ -3387,7 +3402,9 @@ export class SimEditor {
      */
     _renderTalismanRows(dto, gameData, belt) {
         const modifierDetailMap = gameData?.talismanModifierDetailMap;
-        if (!talismansActive() || !modifierDetailMap || !belt?.hrid) return '';
+        // The payload's own answer, not the host's: under the Combat Sim's test-server rules the overlay has
+        // talismans while this client does not (on live data the two agree)
+        if (!gameData?.talismansEnabled || !modifierDetailMap || !belt?.hrid) return '';
         const itemDetailMap = gameData.itemDetailMap || {};
         const beltRef = { itemHrid: belt.hrid, enhancementLevel: belt.enhancementLevel || 0 };
         const slots = getBeltSlotCount(beltRef, itemDetailMap);
@@ -3474,7 +3491,7 @@ export class SimEditor {
      */
     _redrawTalismans(box, dto) {
         const belt = dto.equipment?.['/equipment_types/belt'];
-        const gameData = buildGameDataPayload();
+        const gameData = this._simGameData();
         if (!gameData) return;
         box.innerHTML = belt ? this._renderTalismanRows(dto, gameData, belt) : '';
     }
@@ -3505,7 +3522,7 @@ export class SimEditor {
      */
     _wireTalismanEvents(box, dto) {
         const edit = (change) => {
-            const gameData = buildGameDataPayload();
+            const gameData = this._simGameData();
             if (!gameData) return;
             const { limits, lines } = this._talismanChoices(gameData);
             const next = change(limits, lines);
@@ -3565,7 +3582,7 @@ export class SimEditor {
      */
     _refreshLevelWarnings(dto) {
         const box = this._editorEl?.querySelector('[data-level-warnings]');
-        if (box) box.innerHTML = this._levelWarningsHtml(dto, buildGameDataPayload());
+        if (box) box.innerHTML = this._levelWarningsHtml(dto, this._simGameData());
     }
 
     /** @private */
@@ -3699,7 +3716,7 @@ export class SimEditor {
      * @private
      */
     _refreshAbilityMoveButtons(dto) {
-        const gameData = buildGameDataPayload();
+        const gameData = this._simGameData();
         if (!gameData || !this._editorEl) return;
         this._editorEl.querySelectorAll('[data-ability-move]').forEach((btn) => {
             const [slot, direction] = btn.dataset.abilityMove.split(':').map(Number);
@@ -4451,7 +4468,7 @@ export class SimEditor {
     applyTriggerValueChanges(changes) {
         const skipped = [];
         let applied = 0;
-        const gameData = buildGameDataPayload();
+        const gameData = this._simGameData();
         const groups = new Map();
         for (const change of changes || []) {
             const id = `${change.playerHrid}|${change.slotType}|${change.itemHrid}`;
@@ -4524,7 +4541,7 @@ export class SimEditor {
     applyTriggerRowChanges(changes) {
         const skipped = [];
         const appliedChanges = [];
-        const gameData = buildGameDataPayload();
+        const gameData = this._simGameData();
         const rowsKey = (rows) => (rows || []).map(rowSignature).join('&');
         for (const change of changes || []) {
             const dto = this._editedDTOs?.[change.playerHrid];
@@ -4578,7 +4595,7 @@ export class SimEditor {
         if (!dto) return { ok: false, reason: 'no_player' };
         const belt = dto.equipment?.['/equipment_types/belt'];
         const slots = belt?.hrid
-            ? getBeltSlotCount({ itemHrid: belt.hrid }, buildGameDataPayload()?.itemDetailMap || {})
+            ? getBeltSlotCount({ itemHrid: belt.hrid }, this._simGameData()?.itemDetailMap || {})
             : 0;
         if (slots === 0) return { ok: false, reason: 'no_belt', slots };
         if ((talismans || []).some((t) => !(t?.slotIndex >= 1 && t.slotIndex <= slots))) {
@@ -5400,7 +5417,7 @@ export class SimEditor {
         editorArea.querySelectorAll('[data-consumable-slot]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const [slotType, idx] = btn.dataset.consumableSlot.split('-');
-                const gameData = buildGameDataPayload();
+                const gameData = this._simGameData();
                 if (gameData) this._openConsumablePicker(slotType, parseInt(idx), dto, gameData);
             });
         });
@@ -5408,7 +5425,7 @@ export class SimEditor {
         editorArea.querySelectorAll('[data-equipment-slot]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const slotType = btn.dataset.equipmentSlot;
-                const gameData = buildGameDataPayload();
+                const gameData = this._simGameData();
                 if (gameData) this._openEquipmentPicker(slotType, dto, gameData);
             });
         });
@@ -5420,7 +5437,7 @@ export class SimEditor {
         editorArea.querySelectorAll('[data-ability-slot]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const slotIndex = parseInt(btn.dataset.abilitySlot);
-                const gameData = buildGameDataPayload();
+                const gameData = this._simGameData();
                 if (gameData) this._openAbilityPicker(slotIndex, dto, gameData);
             });
         });
@@ -5442,7 +5459,7 @@ export class SimEditor {
                 const dashIdx = key.lastIndexOf('-');
                 const slotType = key.slice(0, dashIdx);
                 const slotIndex = parseInt(key.slice(dashIdx + 1));
-                const gameData = buildGameDataPayload();
+                const gameData = this._simGameData();
                 if (gameData) this._openTriggerEditor(slotType, slotIndex, dto, gameData);
             });
         });
@@ -5708,7 +5725,7 @@ export class SimEditor {
             return loadoutName ? `${loadoutName}: ${achievementLabel}` : achievementLabel;
         }
 
-        const gameData = buildGameDataPayload();
+        const gameData = this._simGameData();
         const itemDetailMap = gameData?.itemDetailMap || {};
         const abilityDetailMap = gameData?.abilityDetailMap || {};
 
@@ -5873,7 +5890,7 @@ export class SimEditor {
      * @private
      */
     _applyLoadoutToDTO(loadoutName) {
-        const gameData = buildGameDataPayload();
+        const gameData = this._simGameData();
         if (!gameData) return false;
         const dto = this._editedDTOs?.[this._activeEditPlayer];
         if (!dto) return false;

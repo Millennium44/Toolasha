@@ -25,6 +25,15 @@ describe('scaledDropRate tier multiplier', () => {
         expect(scaledDropRate(0.1, 0, 5)).toBeCloseTo(0.15, 12);
     });
 
+    test('an explicit rules flag (a sim payload, test-server rules on a live client) wins over the host', () => {
+        onLive();
+        expect(scaledDropRate(0.2, 0.05, 2, true)).toBeCloseTo(1.4 * 0.3, 12);
+        onTestServer();
+        expect(scaledDropRate(0.2, 0.05, 2, false)).toBeCloseTo(1.2 * 0.3, 12);
+        // Anything but a boolean asks the host, as before
+        expect(scaledDropRate(0.2, 0.05, 2, undefined)).toBeCloseTo(1.4 * 0.3, 12);
+    });
+
     test('tier 0 is the raw rate under both, and the cap and floor hold', () => {
         for (const host of [onTestServer, onLive]) {
             host();
