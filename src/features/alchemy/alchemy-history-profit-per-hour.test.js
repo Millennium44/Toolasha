@@ -212,7 +212,7 @@ describe('transmute history: an unpriced output keeps the ¶ mark', () => {
 });
 
 describe('transmute history: sorting by Profit/h', () => {
-    test('orders by the per-hour figure, with dashes below real figures', () => {
+    test('orders by the per-hour figure, with dashes last in both directions', () => {
         const slow = session({ id: 'slow', hours: 4 });
         const fast = session({ id: 'fast', hours: 1 });
         const short = session({ id: 'short', lastActivityTime: START + 1000 });
@@ -222,7 +222,7 @@ describe('transmute history: sorting by Profit/h', () => {
         expect(transmuteHistoryViewer.filteredSessions.map((s) => s.id)).toEqual(['fast', 'slow', 'short']);
         transmuteHistoryViewer.sortDirection = 'asc';
         transmuteHistoryViewer.applyFilters();
-        expect(transmuteHistoryViewer.filteredSessions.map((s) => s.id)).toEqual(['short', 'slow', 'fast']);
+        expect(transmuteHistoryViewer.filteredSessions.map((s) => s.id)).toEqual(['slow', 'fast', 'short']);
         transmuteHistoryViewer.sortColumn = 'startTime';
     });
 });

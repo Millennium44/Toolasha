@@ -65,11 +65,11 @@ export function sortAlchemyHistorySessions(
             aVal = profitCache.get(a.id)?.profit ?? 0;
             bVal = profitCache.get(b.id)?.profit ?? 0;
         } else if (sortColumn === '_profitPerHour') {
-            // A session with no per-hour figure ("—") sorts below every real one, never as zero
-            aVal = getProfitPerHour?.(a) ?? -Infinity;
-            bVal = getProfitPerHour?.(b) ?? -Infinity;
-            if (aVal === bVal) return 0;
-            return (aVal < bVal ? -1 : 1) * (sortDirection === 'asc' ? 1 : -1);
+            // A session with no per-hour figure ("—") sorts after every real one in both directions
+            aVal = getProfitPerHour?.(a) ?? null;
+            bVal = getProfitPerHour?.(b) ?? null;
+            if (aVal === null || bVal === null) return aVal === bVal ? 0 : aVal === null ? 1 : -1;
+            return sortDirection === 'asc' ? aVal - bVal : bVal - aVal;
         }
         const cmp = typeof aVal === 'string' ? aVal.localeCompare(String(bVal)) : aVal - bVal;
         return sortDirection === 'asc' ? cmp : -cmp;
