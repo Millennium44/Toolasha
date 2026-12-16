@@ -86,15 +86,16 @@ export function scaledDropRate(rate, perTier = 0, tier = 0, patchRules) {
  * @param {Object} drop - `{ dropRate, dropRatePerDifficultyTier, isRare }`
  * @param {number} tier - Difficulty tier
  * @param {Object} bonuses - `{ combatDropRate, combatRareFind }`
+ * @param {boolean} [patchRules] - The run's rules (a sim payload's `dragonPlanetRules`); this client's when left out
  * @returns {number} Rate in [0, 1]
  */
-export function effectiveDropRate(drop, tier, bonuses = NO_DROP_BONUSES) {
+export function effectiveDropRate(drop, tier, bonuses = NO_DROP_BONUSES, patchRules) {
     const base = drop.dropRate || 0;
     const finder = drop.isRare ? bonuses.combatRareFind || 0 : bonuses.combatDropRate || 0;
 
     const rate = drop.isRare
         ? base * (1 + finder)
-        : scaledDropRate(base, drop.dropRatePerDifficultyTier, tier) * (1 + finder);
+        : scaledDropRate(base, drop.dropRatePerDifficultyTier, tier, patchRules) * (1 + finder);
     return Math.min(Math.max(rate, 0), 1);
 }
 

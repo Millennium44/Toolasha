@@ -5,11 +5,11 @@
  * @module multi-zone-view
  */
 
-import dataManager from '../../core/data-manager.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { ZONE_OBJECTIVES } from './multi-zone-upgrades.js';
 import { partialCostMarkHtml } from './cost-basis-text.js';
+import { simName } from './test-rules.js';
 
 /**
  * @param {*} value
@@ -63,7 +63,7 @@ const STATUS_TEXT = {
  */
 function estimatedMark(hrids) {
     if (!hrids?.length) return '';
-    const names = hrids.map((hrid) => dataManager.getItemDetails?.(hrid)?.name || String(hrid)).join(', ');
+    const names = hrids.map((hrid) => simName(hrid) || String(hrid)).join(', ');
     const title = `Estimated: ${names} priced from the game's market value (no order book), not a market quote.`;
     return `<span data-cost-estimated style="color:#e8a87c;" title="${esc(title)}">~</span>`;
 }

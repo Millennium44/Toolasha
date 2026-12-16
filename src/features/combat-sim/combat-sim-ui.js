@@ -243,6 +243,7 @@ import {
     TEST_RULES_SETTING,
     exposeTestRulesDebug,
     isTestRulesData,
+    simName,
     testRulesRequested,
     testRulesStamp,
     testRulesState,
@@ -500,7 +501,7 @@ export function budgetUpkeepGaps(items) {
  * @returns {string} "Coffee A, Coffee B"
  */
 function costItemNames(hrids) {
-    return (hrids || []).map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid)).join(', ');
+    return (hrids || []).map((hrid) => simName(hrid) || String(hrid)).join(', ');
 }
 
 /**
@@ -2142,7 +2143,7 @@ export function analyzedSaleTaxRate(playerDTOs, playerHrid, trueSelfHrid) {
  */
 export function unpricedFloorMark(itemHrids) {
     if (!itemHrids?.length) return '';
-    const names = itemHrids.map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid).split('/').pop());
+    const names = itemHrids.map((hrid) => simName(hrid) || String(hrid).split('/').pop());
     const title = `A floor: no real price for ${names.join(', ')}. An item with none counts as 0; a chest counts only its priced contents.`;
     return `<span data-unpriced-floor title="${escapeAttribute(title)}" style="color:#ff9800;">≥&nbsp;</span>`;
 }
@@ -2153,7 +2154,7 @@ export function unpricedFloorMark(itemHrids) {
  * @returns {string} "Donut, Gourmet Tea"
  */
 function gapItemNames(itemHrids) {
-    return itemHrids.map((hrid) => dataManager.getItemDetails(hrid)?.name || String(hrid).split('/').pop()).join(', ');
+    return itemHrids.map((hrid) => simName(hrid) || String(hrid).split('/').pop()).join(', ');
 }
 
 /**
@@ -5840,7 +5841,7 @@ class CombatSimUI {
      */
     _testRulesRefusal(what) {
         if (!testRulesRequested()) return null;
-        return `${what} runs on live rules only. Turn off "${TEST_RULES_LABEL}" in the Combat Simulator settings to use it.`;
+        return `${what} runs on live rules only. Turn off "Simulate with test-server rules" in the Combat Simulator settings to use it.`;
     }
 
     /**
@@ -10567,8 +10568,7 @@ class CombatSimUI {
 
                 for (const drop of dropData) {
                     const perHr = drop.total / hours;
-                    const itemDetails = dataManager.getItemDetails(drop.itemHrid);
-                    const name = itemDetails?.name || drop.itemHrid.split('/').pop();
+                    const name = simName(drop.itemHrid, gameData) || drop.itemHrid.split('/').pop();
 
                     const perHrStr = perHr >= 1 ? shortCount(perHr) : perHr.toFixed(2);
                     const perDay = perHr * 24;
@@ -10659,8 +10659,7 @@ class CombatSimUI {
 
             for (const cons of consumableEntries) {
                 const perHr = cons.total / hours;
-                const itemDetails = dataManager.getItemDetails(cons.itemHrid);
-                const name = itemDetails?.name || cons.itemHrid.split('/').pop();
+                const name = simName(cons.itemHrid, gameData) || cons.itemHrid.split('/').pop();
 
                 const perHrStr = shortCount(perHr);
                 const perDayStr = shortCount(perHr * 24);
@@ -11376,7 +11375,7 @@ class CombatSimUI {
             return gameData?.abilityDetailMap?.[source]?.name || source.split('/').pop();
         }
         if (source.startsWith('/items/')) {
-            return dataManager.getItemDetails(source)?.name || source.split('/').pop();
+            return simName(source, gameData) || source.split('/').pop();
         }
         return source;
     }
@@ -11623,7 +11622,7 @@ class CombatSimUI {
             const combinedUse = (itemHrid) => used.reduce((sum, byItem) => sum + (byItem[itemHrid] || 0), 0);
             itemHrids.sort((a, b) => combinedUse(b) - combinedUse(a));
             for (const itemHrid of itemHrids) {
-                const name = dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop();
+                const name = simName(itemHrid, gameData) || itemHrid.split('/').pop();
                 rows.push({
                     label: simItemLabelHtml(itemHrid, name),
                     cells: used.map((byItem) => (byItem[itemHrid] > 0 ? num(byItem[itemHrid] / hours) : NONE)),

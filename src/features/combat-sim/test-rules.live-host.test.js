@@ -7,7 +7,7 @@
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ clientData: null }));
+const { mocks, TART } = vi.hoisted(() => ({ mocks: { clientData: null }, TART: '/items/star_tart' }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -36,8 +36,8 @@ vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) 
 // The live market: it quotes the sword, and has never heard of a test-server item
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getItemPrice: (hrid) => (hrid === '/items/sword' ? 100 : null),
-    getItemPriceInfo: (hrid) => (hrid === '/items/sword' ? { price: 100 } : null),
+    getItemPrice: (hrid) => (hrid === '/items/sword' || hrid === TART ? 100 : null),
+    getItemPriceInfo: (hrid) => (hrid === '/items/sword' || hrid === TART ? { price: 100 } : null),
     getItemPrices: () => ({}),
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
@@ -82,6 +82,7 @@ function testData() {
     const data = liveData();
     data.versionTimestamp = '2026-12-13T08:29:09Z';
     data.itemDetailMap[STAR] = { hrid: STAR, name: "Orion's Star" };
+    data.itemDetailMap[TART] = { hrid: TART, name: 'Star Tart' };
     data.actionDetailMap[TEMPLE] = { type: '/action_types/combat', name: 'Constellation Temple' };
     data.combatMonsterDetailMap[DRAGON] = { hrid: DRAGON, dropTable: [drop('/items/sword'), drop(STAR)] };
     data.talismanModifierDetailMap = { '/talisman_modifiers/armor': { hrid: '/talisman_modifiers/armor' } };
@@ -144,5 +145,18 @@ describe('test-server rules on a live client', () => {
         expect(revenue.unpricedDrops).toEqual([STAR]);
         expect(revenue.dropEntries.map((e) => e.itemHrid)).toEqual(['/items/sword']);
         expect(revenue.revenuePerHour).toBeGreaterThan(0);
+    });
+
+    test('an item only the overlay has is named from it, not from its hrid', () => {
+        const payload = buildGameDataPayload(rules.testRulesState().clientData);
+        const result = { ...simResult(), consumablesUsed: { player1: { [TART]: 5 } } };
+        const revenue = calculateSimRevenue(result, payload, 'player1', 1);
+        expect(revenue.consumableEntries.map((e) => e.name)).toEqual(['Star Tart']);
+        // And the sim's name lookup reads the overlay, then the page, then the patch's added entries
+        expect(rules.simName(TART, payload)).toBe('Star Tart');
+        expect(rules.simName('/items/sword')).toBe('Sword');
+        expect(rules.simName(TART)).toBe('Star Tart');
+        expect(rules.simName(DRAGON, payload)).toBeNull();
+        expect(rules.simName('/nothing/x')).toBeNull();
     });
 });

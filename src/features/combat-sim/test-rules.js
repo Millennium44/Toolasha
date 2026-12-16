@@ -63,6 +63,41 @@ export function loadTestRulesPatch(root = toolashaRoot()) {
     return parsed.patch;
 }
 
+/** The detail map an hrid's kind is named in */
+const NAME_MAPS = [
+    ['/items/', 'itemDetailMap'],
+    ['/abilities/', 'abilityDetailMap'],
+    ['/monsters/', 'combatMonsterDetailMap'],
+    ['/actions/', 'actionDetailMap'],
+];
+
+/**
+ * What the Combat Sim calls an item, ability, monster or zone: the run's own game data first (the test-server rules
+ * overlay, when the run was on it), then the page's, then the entry the test-server rules patch adds (for a helper
+ * that is not handed the run's data, naming something only the test server has). Null when none names it, so the
+ * caller keeps its own fallback. Names outside the sim are never read from here.
+ * @param {string} hrid
+ * @param {Object|null} [gameData] - The run's payload or client data
+ * @returns {string|null}
+ */
+export function simName(hrid, gameData) {
+    const key = String(hrid || '');
+    const mapName = NAME_MAPS.find(([prefix]) => key.startsWith(prefix))?.[1];
+    if (!mapName) return null;
+    const fromRun = gameData?.[mapName]?.[key]?.name;
+    if (fromRun) return fromRun;
+    const page =
+        mapName === 'itemDetailMap'
+            ? dataManager.getItemDetails?.(key)?.name
+            : dataManager.getInitClientData?.()?.[mapName]?.[key]?.name;
+    if (page) return page;
+    try {
+        return loadTestRulesPatch()?.maps?.[mapName]?.set?.[key]?.name || null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Whether the setting can show at all: off the test server, where the sim already runs on the test rules. A
  * debug base (see {@link setTestRulesDebugBase}) shows it on the test server too, for checking the wiring there.

@@ -944,13 +944,24 @@ describe('Simulate with test-server rules', () => {
             abilitiesUsed: { player1: { '/abilities/dragonbreath': 9 } },
         };
         mocks.drops = new Map([['/items/orions_star', 3]]);
+        // The overlay names it; the live data manager does not know it
+        const liveGameData = mocks.gameData;
+        mocks.gameData = {
+            ...liveGameData,
+            itemDetailMap: { ...(liveGameData?.itemDetailMap || {}), '/items/orions_star': { name: "Orion's Star" } },
+        };
 
-        await ui._onSimulate();
+        try {
+            await ui._onSimulate();
+        } finally {
+            mocks.gameData = liveGameData;
+        }
 
         expect(mocks.simRuns).toBe(1);
         const text = ui.panel.querySelector('#mwi-csim-results')?.textContent || '';
         expect(text).not.toContain('could not be drawn');
-        expect(text).toContain('orions_star');
+        expect(text).toContain("Orion's Star");
+        expect(text).not.toContain('orions_star');
         expect(ui.panel.querySelector('#mwi-csim-results [data-test-rules-badge]')).not.toBeNull();
     });
 

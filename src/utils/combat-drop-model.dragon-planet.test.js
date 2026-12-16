@@ -5,7 +5,7 @@
  */
 import { describe, test, expect, afterEach, vi } from 'vitest';
 import { scaledDropRate, effectiveDropRate } from './combat-drop-model.js';
-import { dungeonChestItems } from './dungeon-chest-luck.js';
+import { dungeonChestItems, refinementRewardRate } from './dungeon-chest-luck.js';
 
 const onTestServer = () => vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
 const onLive = () => vi.stubGlobal('location', { hostname: 'www.milkywayidle.com' });
@@ -61,5 +61,26 @@ describe('scaledDropRate tier multiplier', () => {
         onTestServer();
         // 0.55 * 2.0 = 1.1: capped at certainty, so a guaranteed chest
         expect(dungeonChestItems(zone, 5).has('/items/bonus_box')).toBe(true);
+    });
+
+    test('a run rules flag wins over the host for the chest list, the refinement rate and a common drop', () => {
+        const table = [
+            { itemHrid: '/items/bonus_box', dropRate: 0.55, dropRatePerDifficultyTier: 0 },
+            { itemHrid: '/items/chimerical_refinement_chest', dropRate: 0.1, dropRatePerDifficultyTier: 0 },
+        ];
+        const zone = { combatZoneInfo: { dungeonInfo: { rewardDropTable: table } } };
+        const common = { dropRate: 0.1, dropRatePerDifficultyTier: 0, isRare: false };
+        // A live client simulating on test-server rules
+        onLive();
+        expect(dungeonChestItems(zone, 5, true).has('/items/bonus_box')).toBe(true);
+        expect(refinementRewardRate(zone, 5, true).rate).toBeCloseTo(0.2, 12);
+        expect(effectiveDropRate(common, 5, undefined, true)).toBeCloseTo(0.2, 12);
+        // And the other way round
+        onTestServer();
+        expect(dungeonChestItems(zone, 5, false).has('/items/bonus_box')).toBe(false);
+        expect(refinementRewardRate(zone, 5, false).rate).toBeCloseTo(0.15, 12);
+        expect(effectiveDropRate(common, 5, undefined, false)).toBeCloseTo(0.15, 12);
+        // No flag: the host, as before
+        expect(refinementRewardRate(zone, 5).rate).toBeCloseTo(0.2, 12);
     });
 });

@@ -76,15 +76,16 @@ export function isDungeonChest(itemHrid) {
  *
  * @param {Object} actionDetail - The zone's action detail
  * @param {number} difficultyTier - Which raises some reward rates
+ * @param {boolean} [patchRules] - The run's rules (a sim payload's `dragonPlanetRules`); this client's when left out
  * @returns {Set<string>} Item hrids
  */
-export function dungeonChestItems(actionDetail, difficultyTier = 0) {
+export function dungeonChestItems(actionDetail, difficultyTier = 0, patchRules) {
     const table = actionDetail?.combatZoneInfo?.dungeonInfo?.rewardDropTable;
     if (!table?.length) return DUNGEON_CHESTS;
 
     const guaranteed = new Set();
     for (const drop of table) {
-        const rate = scaledDropRate(drop?.dropRate, drop?.dropRatePerDifficultyTier, difficultyTier);
+        const rate = scaledDropRate(drop?.dropRate, drop?.dropRatePerDifficultyTier, difficultyTier, patchRules);
         if (rate >= 1 && drop?.itemHrid && !isRefinementChest(drop.itemHrid)) guaranteed.add(drop.itemHrid);
     }
     return guaranteed.size ? guaranteed : DUNGEON_CHESTS;
@@ -148,15 +149,16 @@ export function countRefinementChests(lootMap) {
  *
  * @param {Object} actionDetail - The zone's action detail
  * @param {number} [difficultyTier] - Tier fought
+ * @param {boolean} [patchRules] - The run's rules (a sim payload's `dragonPlanetRules`); this client's when left out
  * @returns {{itemHrid: string, rate: number, avgCount: number}|null} Null when the
  *   zone has no refinement entry or its rate is zero at this tier (not "0 expected")
  */
-export function refinementRewardRate(actionDetail, difficultyTier = 0) {
+export function refinementRewardRate(actionDetail, difficultyTier = 0, patchRules) {
     const table = actionDetail?.combatZoneInfo?.dungeonInfo?.rewardDropTable;
     if (!Array.isArray(table)) return null;
     for (const drop of table) {
         if (!drop?.itemHrid || !isRefinementChest(drop.itemHrid)) continue;
-        const rate = scaledDropRate(drop.dropRate, drop.dropRatePerDifficultyTier, difficultyTier);
+        const rate = scaledDropRate(drop.dropRate, drop.dropRatePerDifficultyTier, difficultyTier, patchRules);
         if (!(rate > 0)) return null;
         const min = Number.isFinite(drop.minCount) ? drop.minCount : 1;
         const max = Number.isFinite(drop.maxCount) ? drop.maxCount : min;

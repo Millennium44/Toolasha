@@ -2472,7 +2472,11 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         const perHour = (total / hours) * unitValue;
         revenuePerHour += perHour;
         if (unitValue > 0 || priced) {
-            const itemName = dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop();
+            // The run's own data names it first: a test-server-rules run can meet an item live has never seen
+            const itemName =
+                gameData?.itemDetailMap?.[itemHrid]?.name ||
+                dataManager.getItemDetails(itemHrid)?.name ||
+                itemHrid.split('/').pop();
             // itemHrid rides along so display surfaces can bound the quoted
             // pace by the item's observed trade volume
             dropEntries.push({ itemHrid, name: itemName, countPerHour: total / hours, unitValue, totalValue: perHour });
@@ -2503,7 +2507,11 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
             estimatedRates[itemHrid] = count / hours;
         }
         if (unitCost > 0 || priced) {
-            const itemName = dataManager.getItemDetails(itemHrid)?.name || itemHrid.split('/').pop();
+            // The run's own data names it first: a test-server-rules run can meet an item live has never seen
+            const itemName =
+                gameData?.itemDetailMap?.[itemHrid]?.name ||
+                dataManager.getItemDetails(itemHrid)?.name ||
+                itemHrid.split('/').pop();
             consumableEntries.push({ name: itemName, countPerHour: count / hours, unitCost, totalCost: perHour });
         } else if (count > 0) {
             unpricedConsumables.push(itemHrid);
