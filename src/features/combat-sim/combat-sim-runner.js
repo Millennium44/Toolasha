@@ -263,18 +263,11 @@ export function terminateIdleWorkers() {
  * @param {*} value - A DTO or a whole run message
  * @param {Object} [options]
  * @param {string[]} [options.skip] - Top-level keys not to walk (a message's `gameData`)
+ * @param {Set<string>|null} [options.only] - The hrids to look for; the published list when left out
  * @returns {string[]}
  */
-export function testOnlyHridsIn(value, { skip = [] } = {}) {
-    let only = null;
-    try {
-        const root = typeof window !== 'undefined' ? window : globalThis;
-        const list = root?.Toolasha?.Testrules?.onlyHrids;
-        if (Array.isArray(list) && list.length) only = new Set(list);
-    } catch {
-        only = null;
-    }
-    if (!only) return [];
+export function testOnlyHridsIn(value, { skip = [], only = publishedOnlyHrids() } = {}) {
+    if (!only?.size) return [];
     const found = new Set();
     const walk = (node, depth) => {
         if (typeof node === 'string') {
@@ -291,16 +284,40 @@ export function testOnlyHridsIn(value, { skip = [] } = {}) {
     return [...found];
 }
 
+/** The published list as a Set, built once per list the library publishes */
+let onlyHridsCache = { list: null, set: null };
+
 /**
- * The test-server-only hrids a run message names that its own game data lacks. A build edited under the Combat
- * Sim's test-server rules (a belt, a new ability, a new zone) and then run on live data, by any panel: the engine
- * would meet an hrid it cannot resolve, so the run is refused here, where every simulation passes.
- * @param {Object} message - A worker message (`gameData` plus the run's builds and zone)
- * @returns {string[]}
+ * The test-server-only hrids the `testrules` library publishes, or null when it is not loaded.
+ * @returns {Set<string>|null}
  */
-export function testOnlyHridsMissing(message) {
-    const gameData = message?.gameData;
-    if (!gameData) return [];
+function publishedOnlyHrids() {
+    let list = null;
+    try {
+        const root = typeof window !== 'undefined' ? window : globalThis;
+        list = root?.Toolasha?.Testrules?.onlyHrids;
+    } catch {
+        list = null;
+    }
+    if (!Array.isArray(list) || !list.length) return null;
+    if (onlyHridsCache.list !== list) onlyHridsCache = { list, set: new Set(list) };
+    return onlyHridsCache.set;
+}
+
+/** Per item map (stable for a page's data and for one overlay): the listed hrids that data lacks */
+const missingByItemMap = new WeakMap();
+
+/**
+ * The listed test-only hrids a game data payload lacks: all of them on live data, none on the test server or the
+ * overlay. Worked out once per data, so a run on data that has them all walks nothing.
+ * @param {Object} gameData
+ * @param {Set<string>} only
+ * @returns {Set<string>}
+ */
+function onlyHridsMissingFrom(gameData, only) {
+    const key = gameData.itemDetailMap && typeof gameData.itemDetailMap === 'object' ? gameData.itemDetailMap : null;
+    const held = key ? missingByItemMap.get(key) : null;
+    if (held && held.only === only && held.abilities === gameData.abilityDetailMap) return held.missing;
     const mapFor = (hrid) =>
         hrid.startsWith('/items/')
             ? gameData.itemDetailMap
@@ -309,9 +326,29 @@ export function testOnlyHridsMissing(message) {
               : hrid.startsWith('/actions/')
                 ? gameData.actionDetailMap
                 : null;
-    return testOnlyHridsIn(message, { skip: ['gameData'] }).filter(
-        (hrid) => !Object.prototype.hasOwnProperty.call(mapFor(hrid) || {}, hrid)
+    const missing = new Set(
+        [...only].filter((hrid) => !Object.prototype.hasOwnProperty.call(mapFor(hrid) || {}, hrid))
     );
+    if (key) missingByItemMap.set(key, { only, abilities: gameData.abilityDetailMap, missing });
+    return missing;
+}
+
+/**
+ * The test-server-only hrids a run message names that its own game data lacks. A build edited under the Combat
+ * Sim's test-server rules (a belt, a new ability, a new zone) and then run on live data, by any panel: the engine
+ * would meet an hrid it cannot resolve, so the run is refused here, where every simulation passes. Walks the
+ * message only when the data lacks some listed hrid (live data without the library's list walks nothing either).
+ * @param {Object} message - A worker message (`gameData` plus the run's builds and zone)
+ * @returns {string[]}
+ */
+export function testOnlyHridsMissing(message) {
+    const gameData = message?.gameData;
+    if (!gameData) return [];
+    const only = publishedOnlyHrids();
+    if (!only) return [];
+    const missing = onlyHridsMissingFrom(gameData, only);
+    if (!missing.size) return [];
+    return testOnlyHridsIn(message, { skip: ['gameData'], only: missing });
 }
 
 export function runWorkerChunk(message, onProgress, { signal } = {}) {
@@ -324,8 +361,10 @@ export function runWorkerChunk(message, onProgress, { signal } = {}) {
         if (missing.length) {
             reject(
                 new Error(
-                    `This run uses ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', ...' : ''}, ` +
-                        'which only the test server has. Turn on "Simulate with test-server rules" or remove them.'
+                    // Neutral: this refuses every sim that passes here (the Lab, trials, Upgrade, Party), most of
+                    // which have no test-server rules to turn on; Simulate and All Zones say more before they get here
+                    `This build uses ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ', ...' : ''}, ` +
+                        'which only the test server has.'
                 )
             );
             return;

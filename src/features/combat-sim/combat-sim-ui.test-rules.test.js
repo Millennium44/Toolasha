@@ -965,6 +965,68 @@ describe('Simulate with test-server rules', () => {
         expect(ui.panel.querySelector('#mwi-csim-results [data-test-rules-badge]')).not.toBeNull();
     });
 
+    test('a baseline on the other rules draws no deltas, and one line says why', async () => {
+        pickZone();
+        mocks.testRules = ON;
+        await ui._onSimulate();
+        mocks.testRules = null;
+        const deltas = vi.spyOn(ui, '_formatDelta');
+        await ui._onSimulate();
+
+        expect(ui._simHistory).toHaveLength(2);
+        const results = ui.panel.querySelector('#mwi-csim-results');
+        expect(results.querySelector('[data-baseline-other-rules]')?.textContent).toBe(
+            'Baseline ran on other rules; no comparison.'
+        );
+        expect(deltas.mock.calls.length).toBeGreaterThan(0);
+        expect(deltas.mock.calls.every(([, previous]) => previous === null || previous === undefined)).toBe(true);
+        expect(results.textContent).not.toContain('could not be drawn');
+        // The minimized line marks the newest run only when it was on test-server rules
+        expect(ui._minimizedSummary()).not.toContain('Test-server rules');
+    });
+
+    test('two runs on the same rules compare as before', async () => {
+        pickZone();
+        await ui._onSimulate();
+        const deltas = vi.spyOn(ui, '_formatDelta');
+        await ui._onSimulate();
+
+        expect(ui.panel.querySelector('#mwi-csim-results [data-baseline-other-rules]')).toBeNull();
+        expect(deltas.mock.calls.some(([, previous]) => previous !== null && previous !== undefined)).toBe(true);
+    });
+
+    test('the minimized line marks a test-server-rules run', async () => {
+        pickZone();
+        mocks.testRules = ON;
+        mocks.revenueFor = () => ({ netPerHour: 1000, costPerHour: 0, revenuePerHour: 1000 });
+        try {
+            await ui._onSimulate();
+        } finally {
+            mocks.revenueFor = null;
+        }
+        expect(ui._minimizedSummary()).toMatch(/^Last: Test-server rules · /);
+    });
+
+    test('turning the setting while All Zones runs leaves its checklist alone; after, the ticks are kept', () => {
+        mocks.zones = [FLY, { hrid: '/actions/combat/swamp', name: 'Swamp', maxSpawnCount: 3, maxDifficulty: 0 }];
+        ui._allZonesMode = 'group';
+        ui._updateAllZonesUI();
+        const box = (hrid) => ui.panel.querySelector(`.mwi-csim-zone-cb[data-hrid="${hrid}"]`);
+        box('/actions/combat/swamp').checked = false;
+
+        ui.isRunning = true;
+        mocks.testRules = ON;
+        ui._onTestRulesChanged();
+        expect(box('/actions/combat/dragon_planet')).toBeNull();
+        ui.isRunning = false;
+
+        ui._onTestRulesChanged();
+        expect(box('/actions/combat/dragon_planet')?.checked).toBe(true);
+        expect(box('/actions/combat/swamp').checked).toBe(false);
+        expect(box('/actions/combat/fly').checked).toBe(true);
+        expect(ui.panel.querySelector('#mwi-csim-checkall').checked).toBe(false);
+    });
+
     test('with the setting off the run is live: no marker, no badge, the rates are kept', async () => {
         pickZone();
         const persist = vi.spyOn(ui, '_persistConsumableRates');

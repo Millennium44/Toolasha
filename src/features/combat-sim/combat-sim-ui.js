@@ -5853,8 +5853,24 @@ class CombatSimUI {
         if (!this.panel) return;
         try {
             this._renderTestRulesBanner();
+            // A run reads its zones once at its start; its pickers are left alone while it runs (Simulate and All
+            // Zones re-check the rules, and refuse a zone the data lacks, when next pressed)
+            if (this.isRunning || this._runStarting || this._upgradeRunning) return;
             this.populateZones();
-            if (this._allZonesMode) this._populateZoneChecklist();
+            if (this._allZonesMode) {
+                // The player's ticks survive the redraw, by zone; a zone new to the list starts ticked as usual
+                const ticks = new Map();
+                this.panel
+                    .querySelectorAll('#mwi-csim-zone-checklist .mwi-csim-zone-cb')
+                    .forEach((cb) => ticks.set(cb.dataset.hrid, cb.checked));
+                this._populateZoneChecklist();
+                this.panel.querySelectorAll('#mwi-csim-zone-checklist .mwi-csim-zone-cb').forEach((cb) => {
+                    if (ticks.has(cb.dataset.hrid)) cb.checked = ticks.get(cb.dataset.hrid);
+                });
+                const boxes = [...this.panel.querySelectorAll('#mwi-csim-zone-checklist .mwi-csim-zone-cb')];
+                const checkAll = this.panel.querySelector('#mwi-csim-checkall');
+                if (checkAll) checkAll.checked = boxes.every((cb) => cb.checked);
+            }
             this._editor?.renderEditor?.();
         } catch (error) {
             console.error('[CombatSimUI] Applying the test-server rules setting failed:', error);
@@ -6687,6 +6703,8 @@ class CombatSimUI {
         // uses this to decide which cached result set a pricing change reprices.
         this._activeResultKind = 'allZones';
         this._allZonesResults = zoneResults;
+        // What the minimized summary marks: whether these ran on test-server rules
+        this._allZonesTestRules = isTestRulesData(gameData);
         container.style.display = 'block';
 
         // Build row data. `playerHrid` is the player the sweep was measured
@@ -10215,6 +10233,17 @@ class CombatSimUI {
         const valueStyle = 'color:#e0e0e0; font-weight:600;';
 
         let html = isTestRulesData(gameData) ? testRulesBadgeHtml() : '';
+        // The comparison baseline. One run on the other rules (test-server rules against live) is no baseline: every
+        // delta would mix two games, so none is drawn and one line, above every view, says why
+        const compIdx = this._comparisonBaseline ?? this._comparisonIndex;
+        const baselineEntry = compIdx !== null ? this._simHistory[compIdx] : null;
+        const baselineOtherRules =
+            Boolean(baselineEntry) && isTestRulesData(baselineEntry.gameData) !== isTestRulesData(gameData);
+        if (baselineOtherRules) {
+            html +=
+                '<div data-baseline-other-rules style="color:#aaa; font-size:11px; margin:0 0 6px;">' +
+                'Baseline ran on other rules; no comparison.</div>';
+        }
 
         // Pre-compute metrics for history entries (recomputed on player-tab change)
         this._ensureHistoryMetrics(activeTab);
@@ -10301,8 +10330,7 @@ class CombatSimUI {
 
         // Compute previous values for delta comparison (from history)
         // Use baseline for deltas (comparison table baseline, not the old comparisonIndex)
-        const compIdx = this._comparisonBaseline ?? this._comparisonIndex;
-        const compEntry = compIdx !== null ? this._simHistory[compIdx] : null;
+        const compEntry = baselineOtherRules ? null : baselineEntry;
         const compResult = compEntry?.simResult;
         const compHours = compEntry?.hours;
         // A player who was not in the baseline run has no baseline figures: its metrics would be read off
@@ -12652,9 +12680,14 @@ class CombatSimUI {
             }
             const deaths = entry.simResult.deaths?.[entry.metricsTab] ?? 0;
             if (entry.hours > 0) parts.push(`${Number((deaths / entry.hours).toFixed(2))} deaths/h`);
-            if (parts.length) return `Last: ${parts.join(' · ')}`;
+            // A test-server-rules run says so, as its results and history label do
+            const rules = isTestRulesData(entry.gameData) ? `${TEST_RULES_LABEL} · ` : '';
+            if (parts.length) return `Last: ${rules}${parts.join(' · ')}`;
         }
-        if (this._allZonesResults?.length) return `Last: all zones, ${this._allZonesResults.length} results`;
+        if (this._allZonesResults?.length) {
+            const rules = this._allZonesTestRules ? `${TEST_RULES_LABEL} · ` : '';
+            return `Last: ${rules}all zones, ${this._allZonesResults.length} results`;
+        }
         return 'No run yet';
     }
 

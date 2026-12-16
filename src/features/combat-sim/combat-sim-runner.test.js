@@ -45,6 +45,7 @@ const {
     splitTaskRemaining,
     runWorkerChunk,
     buildExtraBuffs,
+    testOnlyHridsMissing,
 } = await import('./combat-sim-runner.js');
 const { buildPlayerExtraBuffs } = await import('./engine/extra-buffs.js');
 
@@ -1122,6 +1123,34 @@ describe('test-server-only content on live data', () => {
 
         await runSimulation({ gameData, playerDTOs: [build()], zoneHrid: TEMPLE, difficultyTier: 0, hours: 1 });
         expect(messages).toHaveLength(1);
+    });
+
+    test('the refusal names the content without pointing at a setting most sims do not have', async () => {
+        captureWorkerMessages();
+        const gameData = { itemDetailMap: {}, abilityDetailMap: {}, actionDetailMap: {} };
+        const run = runSimulation({ gameData, playerDTOs: [build()], zoneHrid: TEMPLE, difficultyTier: 0, hours: 1 });
+        await expect(run).rejects.toThrow(/^This build uses .*talisman_belt.*, which only the test server has\.$/);
+    });
+
+    test('data that has every listed hrid is checked once, not walked again for each chunk', () => {
+        let lookups = 0;
+        const counted = (entries) =>
+            new Proxy(entries, {
+                getOwnPropertyDescriptor: (target, key) => {
+                    lookups++;
+                    return Reflect.getOwnPropertyDescriptor(target, key);
+                },
+            });
+        const gameData = {
+            itemDetailMap: counted({ [BELT]: {} }),
+            abilityDetailMap: counted({ [BREATH]: {} }),
+            actionDetailMap: counted({ [TEMPLE]: {} }),
+        };
+        const message = { gameData, playerDTOs: [build()], zoneHrid: TEMPLE };
+        expect(testOnlyHridsMissing(message)).toEqual([]);
+        lookups = 0;
+        expect(testOnlyHridsMissing({ ...message, taskId: 2 })).toEqual([]);
+        expect(lookups).toBe(0);
     });
 
     test('nothing is checked without the library, and a live build passes', async () => {

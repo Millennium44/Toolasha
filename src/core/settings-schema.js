@@ -4029,7 +4029,7 @@ export const settingsGroups = {
                 get hidden() {
                     return isTestServer();
                 },
-                help: "Live servers only. Simulate and All Zones run on the test server's game data (talismans, changed items and abilities, the new zones), so you can preview them. Results are marked. Upgrade, Seek, Tune, Party search and Switch weapon refuse to run while it is on. New drops are unpriced.",
+                help: "Live servers only. Simulate and All Zones run on the test server's game data (talismans, changed items and abilities, the new zones), so you can preview them, and their results are marked. Everything else in the simulator stays on live rules. Drops new to the test server are unpriced.",
             },
             combatSim_talismanLineRanking: {
                 id: 'combatSim_talismanLineRanking',

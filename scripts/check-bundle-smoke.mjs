@@ -186,6 +186,16 @@ export function wiringFailures({ order, root, reads }) {
         }
     }
 
+    // The test-server rules debug hooks are attached when the simui library loads, not when the panel is first
+    // built: a live check needs them before the Combat Sim has ever opened
+    if (order.includes('simui') && order.includes('testrules')) {
+        for (const hook of ['testRulesBase', 'testRulesHashes']) {
+            if (typeof root.debug?.[hook] !== 'function') {
+                failures.push(`Toolasha.debug.${hook} is not attached after the bundles load`);
+            }
+        }
+    }
+
     for (const { accessor, library, key, used = true, publishedLater = false } of reads) {
         const namespace = root[library];
         if (!namespace) continue; // reported above when the library is one of the libraries; otherwise not ours to check

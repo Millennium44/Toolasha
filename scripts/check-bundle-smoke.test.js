@@ -189,6 +189,17 @@ describe('the simui library shares the Sim namespace', () => {
         expect(wiringFailures({ order, root: { Sim: {} }, reads: [] }).join('\n')).toContain('Toolasha.Sim');
     });
 
+    test('with the test rules library loaded, the debug hooks must be attached at load', () => {
+        const order = ['sim', 'simui', 'testrules'];
+        const published = { Sim: { combatSimRunner: {} }, Testrules: { patchJson: '{}' } };
+        expect(wiringFailures({ order, root: published, reads: [] })).toEqual([
+            'Toolasha.debug.testRulesBase is not attached after the bundles load',
+            'Toolasha.debug.testRulesHashes is not attached after the bundles load',
+        ]);
+        const hooked = { ...published, debug: { testRulesBase() {}, testRulesHashes() {} } };
+        expect(wiringFailures({ order, root: hooked, reads: [] })).toEqual([]);
+    });
+
     test('a shared module the sim library forgot to publish is reported by its global', () => {
         const crossing = new Map([
             ['src/utils/patch-gate.js', 'Toolasha.Sim.patchGate'],
