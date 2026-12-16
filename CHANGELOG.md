@@ -9379,6 +9379,101 @@ The marketplace layout change gave the price row its own "Max" button and put it
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
 
+## [3.100.0](https://github.com/Millennium44/Toolasha/compare/v3.99.0...v3.100.0) (2026-12-16)
+
+
+### Features
+
+* combat sim can simulate with test-server rules on live servers ([e1f9dd8](https://github.com/Millennium44/Toolasha/commit/e1f9dd802c9342e5d53b334bb50c36b1ef35e891))
+* combat sim comparison table never compares runs on different rules ([556c8ca](https://github.com/Millennium44/Toolasha/commit/556c8ca8a616cc27c54454908615c343b168c571))
+* combat sim export and import keep test-server rules talismans and items ([d0e0b10](https://github.com/Millennium44/Toolasha/commit/d0e0b10854ce9305b2ea4a464042fb72da5b598b))
+* combat sim test-server rules checkbox above the zone row ([de6acfa](https://github.com/Millennium44/Toolasha/commit/de6acfaf27b3278d6cc8222e92a241032bf3ecbd))
+* combat sim test-server rules name new items and follow the run's drop rules ([b75ee7f](https://github.com/Millennium44/Toolasha/commit/b75ee7f34edd0bf3a83543079c9a167cac2e7f56))
+* combat sim test-server rules never compare against a run on other rules ([1408d73](https://github.com/Millennium44/Toolasha/commit/1408d739b536296eb6d708bd1cd937e28831213c))
+* item finder lists processing routes ([74dca45](https://github.com/Millennium44/Toolasha/commit/74dca45ba97f892e4cf548030cc4bea2fd3703ce))
+* item finder prices shop lines paid in dungeon tokens ([4684d3d](https://github.com/Millennium44/Toolasha/commit/4684d3d51be12a4499ca313ec94145aca03ad4ae))
+* item finder rebuilds its routes after a gear or drink swap ([b23b32e](https://github.com/Millennium44/Toolasha/commit/b23b32e04e346b666f4f816e0abb1f918f64df38))
+* item finder uses held recipe ingredients before buying ([ab813c6](https://github.com/Millennium44/Toolasha/commit/ab813c6cdf60e114b059aaa98e493f3535ba82dd))
+
+
+### Bug Fixes
+
+* a clear made on a fast clock floors entries stamped right after a reload ([77568b9](https://github.com/Millennium44/Toolasha/commit/77568b91982c6c067ab13ea349eed234e4f26053))
+* a digested notice is dropped if its feature was switched off before the flush ([9c181f2](https://github.com/Millennium44/Toolasha/commit/9c181f250986bb5b232b4024f32031c8bf6224a4))
+* a guild trial fight past the weekly reset is filed under its own week ([145771f](https://github.com/Millennium44/Toolasha/commit/145771fe6316e0e32e6e32158d650df8fb178cc5))
+* a guild trial fold moved past the reset folds only its own fight and saves its week ([32e90b0](https://github.com/Millennium44/Toolasha/commit/32e90b01707eeea219c1ea6bab010a4dce3fca40))
+* a pull takes the incoming character name so two devices stop trading it ([5a9e5ba](https://github.com/Millennium44/Toolasha/commit/5a9e5ba0b2acdb907f5a5e859b4a3592c4c6aae1))
+* a stored-list read that started before a room untick no longer undoes it ([eb4a287](https://github.com/Millennium44/Toolasha/commit/eb4a28786de1395a95f6167f6870e4a4f11fac45))
+* action bar countdown leaves a labyrinth room's own progress alone after a skilling action ([e42748b](https://github.com/Millennium44/Toolasha/commit/e42748b4bb16981b4b4573ab7b4c2103236fd31e))
+* alert features ignore a second initialize while already running ([614eabb](https://github.com/Millennium44/Toolasha/commit/614eabbbb661c600562b1538ead8920a95d11f25))
+* artisan requirement mode help names can produce and max ([88d4354](https://github.com/Millennium44/Toolasha/commit/88d43548c103696e1247d1d964be28143e39ddb6))
+* can produce and max follow the artisan requirement mode ([d801026](https://github.com/Millennium44/Toolasha/commit/d8010268126313e5e7258f9304df9bcdbf2055f1))
+* can produce redraws when the artisan requirement mode changes ([da407da](https://github.com/Millennium44/Toolasha/commit/da407da84caf358a7b7cf6a980b31bd6a1c39ad7))
+* character names learned on two devices both survive a sync pull ([1430e88](https://github.com/Millennium44/Toolasha/commit/1430e88c64e788f568cdba26a98435ee4543aab5))
+* combat sim test-server rules list zones in the test server's order ([2bea418](https://github.com/Millennium44/Toolasha/commit/2bea418dd4b32303cf08a229e8edee0e39fbcac1))
+* cost summary marks a total partial when a material cannot be priced for being non-tradable ([9598620](https://github.com/Millennium44/Toolasha/commit/95986203cae65490e106e9b33dc339982cb707c2))
+* custom tab level sync picks the same-named loadout that holds the item ([35468ac](https://github.com/Millennium44/Toolasha/commit/35468ac1ae7b2bb08c75d4d62d649783f342eb16))
+* enhancement tracker keeps its session id off a character that arrives mid-save ([b199812](https://github.com/Millennium44/Toolasha/commit/b199812042c59ca0ffedfef2486afff8e7d13db5))
+* enhancing E button rounds attempts up with the same tolerance as the bill ([25b8ab5](https://github.com/Millennium44/Toolasha/commit/25b8ab5dce2f8017ac90bc53683cd3644cf381e4))
+* guild profile back button ignores a profile from a stale socket ([8d08d52](https://github.com/Millennium44/Toolasha/commit/8d08d52ab809da04bffe5179200724a3488055c5))
+* hybrid max counts a run of 100 or more at the averaged cost it is billed at ([2194d24](https://github.com/Millennium44/Toolasha/commit/2194d24e6360633f1271c68540a76738507ba9a3))
+* idle-character alert is not lost when the winning tab's notify reaches nothing ([7612a97](https://github.com/Millennium44/Toolasha/commit/7612a97f1a614a4fe68897a1cf5dcb11001d8f2c))
+* inventory tab enhancement sync resolves a bound loadout by its recorded id ([99f3fcd](https://github.com/Millennium44/Toolasha/commit/99f3fcd30f414cc3ead789964825e573fe2653c7))
+* item tooltips cut off at the top or bottom of the screen are pulled into view ([1e534d8](https://github.com/Millennium44/Toolasha/commit/1e534d898d912b94848ad3981db3beaff96015f3))
+* labyrinth ledger append checks the record epoch after its read ([4cca889](https://github.com/Millennium44/Toolasha/commit/4cca889c3c537ee648fe296b30dc6b8806d343c3))
+* labyrinth shop tile drops its price when the item has no quote ([a3bf04a](https://github.com/Millennium44/Toolasha/commit/a3bf04a557c04277548866e6eaecd41dbea1c8b4))
+* live prices box shows the device-wide value the market uses ([570ad38](https://github.com/Millennium44/Toolasha/commit/570ad38c054882d5fb51357c61be6f0c635c81e2))
+* loot pivot per-hour rates leave out entries with no duration ([0a54219](https://github.com/Millennium44/Toolasha/commit/0a54219fdd7af0abf442e9e0ba8e81af36859110))
+* market depth cap counts each unit at the game's floored net price ([93c02bd](https://github.com/Millennium44/Toolasha/commit/93c02bd855e5d9bb6384075d06f1f7988111a350))
+* market history Total column is labeled before tax ([a16954e](https://github.com/Millennium44/Toolasha/commit/a16954ee46fd0f9a309423d32307923c4fc218fb))
+* market tile counts plain copies and notes enhanced ones beside them ([c14dcdc](https://github.com/Millennium44/Toolasha/commit/c14dcdc99dcf8ae9fd94f1dbc51507b9432f6e56))
+* market tile inventory count is per enhancement level ([b25b6d2](https://github.com/Millennium44/Toolasha/commit/b25b6d2edfee7785d821b641754b31c2299a141f))
+* market tile shows enhanced copies as a corner +N instead of beside the count ([172f9d0](https://github.com/Millennium44/Toolasha/commit/172f9d0b7cb9833a0f2fed69a8f344da76931995))
+* net worth history chart setting says it needs a refresh to stop ([7ce5222](https://github.com/Millennium44/Toolasha/commit/7ce5222bd20f311f545203c795b2ad0473170a13))
+* net worth history skips a shrine value the game has not sent yet ([ad6a57d](https://github.com/Millennium44/Toolasha/commit/ad6a57d59ed2d6c1d3a5d58369f3628547122360))
+* party profile button follows the player when the game reuses the tab row ([8436c11](https://github.com/Millennium44/Toolasha/commit/8436c113aea8ee61d2faa5f0f5c48db662b85750))
+* startup load check notices a simulator interface library that failed to load ([6710a6a](https://github.com/Millennium44/Toolasha/commit/6710a6a8fecfeeaf7450df6374dcc6817beca547))
+* steam leaderboard boards keep their own xp series ([acb082f](https://github.com/Millennium44/Toolasha/commit/acb082f15c1982ad277c68da0f7914daacbcd0e8))
+* task reroll cap check treats a missing cowbell count as zero ([1591a72](https://github.com/Millennium44/Toolasha/commit/1591a7201f1b29d09c65f45f71364dd80e2f2542))
+* task walk offers the closing sort only when it would move a card ([8068015](https://github.com/Millennium44/Toolasha/commit/8068015fd8119373f19f988c354fc70f460510b5))
+
+
+### Performance Improvements
+
+* split the combat sim library in two to clear the require size ceiling ([0132b4f](https://github.com/Millennium44/Toolasha/commit/0132b4f35a6eb53824d9d7c86ed8d9b273c7a3e6))
+
+
+### Documentation
+
+* changelog entry for item tooltips kept on screen ([5dc3dc2](https://github.com/Millennium44/Toolasha/commit/5dc3dc2a14c1deb60b4efb4f46653e9fa31108f6))
+* changelog entry for the combat sim test-server rules preview ([5e3faf2](https://github.com/Millennium44/Toolasha/commit/5e3faf229ac3c31271cc1bdbc26b7bbe44afdacc))
+* changelog entry for the task walk sort skip ([61c7222](https://github.com/Millennium44/Toolasha/commit/61c7222d93f415ee801b686b93eb9ab053b068a0))
+* changelog entry names the in-sim test-server rules checkbox ([bb9b8a2](https://github.com/Millennium44/Toolasha/commit/bb9b8a2ee225c1c60b24d35fdff09477aa800983))
+* changelog for item finder phase 2 ([684b2d2](https://github.com/Millennium44/Toolasha/commit/684b2d24d42bc228cb29fe252a9c9764a3b7b371))
+* changelog for the 2026-12-15 leftovers fixes ([b9580ea](https://github.com/Millennium44/Toolasha/commit/b9580ea337b9f63ca293148e8a22455e52d7f080))
+* changelog for the 2026-12-16 leftovers fixes ([0db4cc5](https://github.com/Millennium44/Toolasha/commit/0db4cc522291a3eea916be73551c04700fe6d340))
+* changelog line for the clear floor fix ([5278018](https://github.com/Millennium44/Toolasha/commit/527801809c85108c823c376db009a11f29e83cb4))
+* changelog names the tooltip setting by its label ([03bd78e](https://github.com/Millennium44/Toolasha/commit/03bd78e908e0f1d60bf467904ee43d516e10d0a8))
+* give the labyrinth room bar fix its own changelog entry ([c51e4ee](https://github.com/Millennium44/Toolasha/commit/c51e4ee04cd3be5efb26c2b71eb56b174c4abcfa))
+* give the live prices box fix its own changelog entry ([cee7eec](https://github.com/Millennium44/Toolasha/commit/cee7eec0d593a9da7182cc60b1e9c84fb57cbb87))
+* order what's new by impact ([d07e1b8](https://github.com/Millennium44/Toolasha/commit/d07e1b8286e4fe3448c14ec0147846b87bcf4c53))
+
+
+### Tests
+
+* the sync-ownership scan reads keys written through four more call shapes ([3d10917](https://github.com/Millennium44/Toolasha/commit/3d10917c38905a07a1cb471bb77e83845d9e776f))
+
+
+### Build System
+
+* sharing check fails when the sim and simui libraries both carry a module ([98f5451](https://github.com/Millennium44/Toolasha/commit/98f5451f0dfcb879f196a77015b38a6264d9d30e))
+* test-server rules patch, its generator and its own require library ([ee7fcd1](https://github.com/Millennium44/Toolasha/commit/ee7fcd12f971eb1e4a0d8c97abb7b336272a6b7a))
+
+
+### Miscellaneous Chores
+
+* fast check runs the changelog format test when CHANGELOG.md changed ([0b35ae2](https://github.com/Millennium44/Toolasha/commit/0b35ae29e44e248b99dfc296b8bef87b6fa7e311))
+
 ## [3.99.0](https://github.com/Millennium44/Toolasha/compare/v3.98.0...v3.99.0) (2026-12-15)
 
 ### Features
