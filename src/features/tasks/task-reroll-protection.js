@@ -36,7 +36,7 @@ const IN_FLIGHT_MS = 3000;
 
 /** Coin ladder 10K doubling to 320K; cowbell 1 doubling to 32. */
 function ladderCost(kind, count) {
-    return kind === 'cowbell' ? Math.min(Math.pow(2, count), 32) : coinRerollPrice(count);
+    return kind === 'cowbell' ? Math.min(Math.pow(2, count ?? 0), 32) : coinRerollPrice(count);
 }
 
 const DEFAULT_COIN_THRESHOLD = 320000;
@@ -308,7 +308,7 @@ class TaskRerollProtection {
         const quest = this._getQuestFromCard(taskCard);
         if (!quest) return false;
         const coinCost = coinRerollPrice(quest.coinRerollCount);
-        const cowbellCost = Math.min(Math.pow(2, quest.cowbellRerollCount), 32);
+        const cowbellCost = Math.min(Math.pow(2, quest.cowbellRerollCount ?? 0), 32);
         const coinAtCap = coinCost >= this.coinThreshold;
         const cowbellAtCap = cowbellCost >= this.cowbellThreshold;
         const coinZero = this.coinThreshold <= 10000;

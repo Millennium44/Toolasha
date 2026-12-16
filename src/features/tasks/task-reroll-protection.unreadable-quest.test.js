@@ -58,3 +58,14 @@ describe('unreadable quest with per-task protection set', () => {
         expect(click()).toBe(false);
     });
 });
+
+describe('missing reroll counts', () => {
+    test('an undefined cowbell count gets the same cap answer as zero', () => {
+        protection.cowbellThreshold = 2;
+        protection.coinThreshold = 640000;
+        world.quest = { actionHrid: '/actions/milking/cow', coinRerollCount: 0, cowbellRerollCount: undefined };
+        const missing = protection._cardIsAtCap(card);
+        world.quest = { actionHrid: '/actions/milking/cow', coinRerollCount: 0, cowbellRerollCount: 0 };
+        expect(missing).toBe(protection._cardIsAtCap(card));
+    });
+});
