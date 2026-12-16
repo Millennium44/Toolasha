@@ -14,6 +14,10 @@ The Buy Listing form for an enhanced item now shows what a pro enhancer would ea
 
 The Item Dictionary book calculator now shows how many books from the same transmute group it takes to reach your target level, at your own success rate, with coins, side books and a likely range. Enter your own prices and it says whether transmuting beats buying, and the price at which it stops paying.
 
+### Transmute totals for bulk inputs
+
+Inputs transmuted two or more at a time, such as Egg, were flagged as impossible counts on every session, which blanked their Net and totals in Transmute History. They now total normally.
+
 ### Profit per hour in alchemy history
 
 The Transmute, Coinify and Decompose history tables show Profit/h for each session and per input item, so you can compare inputs by what they earn for your time. Older sessions without an end time are estimated from your current action time and marked ≈.
