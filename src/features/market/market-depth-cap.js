@@ -24,6 +24,7 @@ import config from '../../core/config.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { GAME } from '../../utils/selectors.js';
 // Through the bridge, never a direct import: the panel lives in the ui bundle,
 // and importing its module here shipped a second copy of it in the market
@@ -40,7 +41,8 @@ const REPAINT_DEBOUNCE_MS = 50;
 /**
  * Walk resting bid listings (sorted best-to-worst, as the game sends them) to find how many
  * actions' worth of one item's expected output the visible book can absorb before the marginal
- * unit's price drops below the threshold needed to still clear costPerAction.
+ * unit's price drops below the threshold needed to still clear costPerAction, counting each unit's proceeds as the game
+ * pays them (floored per unit after tax).
  * @param {Object} params
  * @param {Array<{price: number, quantity: number}>} params.bids
  * @param {number} params.costPerAction
@@ -59,11 +61,17 @@ export function calculateDepthCap({ bids, costPerAction, quantityPerAction, mark
         return { nstar: 0, cumulativeQuantity: 0, thresholdPrice: null, hitBookEnd: false };
     }
 
-    const thresholdPrice = costPerAction / ((1 - marketTax) * quantityPerAction);
+    // The game pays each unit floor(price * (1 - tax)), so a cheap item nets less than the flat rate says:
+    // a unit listed at 6 pays 5, not 5.76. A bid clears when its per-unit proceeds, times the expected
+    // units per action, cover the cost; the break-even price is the lowest whole price that does.
+    const clears = (price) => quantityPerAction * calculatePriceAfterTax(price, marketTax) >= costPerAction - 1e-9;
+    let thresholdPrice = Math.max(1, Math.floor(costPerAction / ((1 - marketTax) * quantityPerAction)) - 1);
+    while (!clears(thresholdPrice) && thresholdPrice < Number.MAX_SAFE_INTEGER) thresholdPrice += 1;
+
     let cumulativeQuantity = 0;
     let hitBookEnd = true;
     for (const listing of bids) {
-        if (listing.price < thresholdPrice) {
+        if (!clears(listing.price)) {
             hitBookEnd = false;
             break;
         }

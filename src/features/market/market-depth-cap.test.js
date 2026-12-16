@@ -118,6 +118,43 @@ describe('calculateDepthCap', () => {
         ).toEqual({ nstar: 0, cumulativeQuantity: 0, thresholdPrice: null, hitBookEnd: false });
     });
 
+    test('counts each unit at floor(price x (1 - tax)), so a cheap bid clears less than the flat rate says', () => {
+        // A unit listed at 6 pays 5, not 5.76: flat tax read 5.5 as cleared, the game pays 5
+        const bids = [
+            { price: 6, quantity: 10 },
+            { price: 5, quantity: 10 },
+        ];
+        const result = calculateDepthCap({ bids, costPerAction: 5.5, quantityPerAction: 1, marketTax: 0.04 });
+
+        expect(result.nstar).toBe(0);
+        expect(result.cumulativeQuantity).toBe(0);
+        expect(result.thresholdPrice).toBe(7); // floor(7 * 0.96) = 6 is the first price paying 5.5
+    });
+
+    test('a fractional expected output is costed on the floored per-unit proceeds', () => {
+        // 3 units per action must return 16: each unit needs 6 net, so a bid at 6 (net 5) is out, 7 (net 6) is in
+        const bids = [
+            { price: 7, quantity: 4 },
+            { price: 7, quantity: 5 },
+            { price: 6, quantity: 50 },
+        ];
+        const result = calculateDepthCap({ bids, costPerAction: 16, quantityPerAction: 3, marketTax: 0.04 });
+
+        expect(result.cumulativeQuantity).toBe(9);
+        expect(result.nstar).toBe(3);
+        expect(result.thresholdPrice).toBe(7);
+        expect(result.hitBookEnd).toBe(false);
+    });
+
+    test('an expensive item still matches the flat rate', () => {
+        const bids = [{ price: 1000, quantity: 10 }];
+        const result = calculateDepthCap({ bids, costPerAction: 900, quantityPerAction: 1, marketTax: 0.04 });
+
+        expect(result.thresholdPrice).toBe(938); // floor(938 * 0.96) = 900
+        expect(result.nstar).toBe(10);
+        expect(result.hitBookEnd).toBe(true);
+    });
+
     test('defaults marketTax to the shared MARKET_TAX constant when omitted', () => {
         const bids = [{ price: 100, quantity: 10 }];
         const withDefault = calculateDepthCap({ bids, costPerAction: 100, quantityPerAction: 1 });
