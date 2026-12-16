@@ -11,6 +11,9 @@ const game = vi.hoisted(() => ({
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: vi.fn(() => true) },
 }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: { isFromActiveSocket: (context) => context?.stale !== true },
+}));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
         onClass: vi.fn((_name, _cls, cb) => {
@@ -40,16 +43,19 @@ const BUTTON = '.mwi-guild-profile-back-button';
  * A profile_shared as the game sends it (live, test server 2026-11-24): only `{type, profile}`. The name is on
  * `profile.sharableCharacter` (which has no id); the id is on the character's own skill rows.
  */
-function shareProfile(characterID, characterName) {
-    game.wsHandlers.profile_shared?.({
-        type: 'profile_shared',
-        profile: {
-            sharableCharacter: { name: characterName, gameMode: 'standard' },
-            characterSkills: [{ characterID, skillHrid: '/skills/total_level', level: 2652 }],
-            guildId: 899,
-            guildName: 'SuperMoo',
+function shareProfile(characterID, characterName, context) {
+    game.wsHandlers.profile_shared?.(
+        {
+            type: 'profile_shared',
+            profile: {
+                sharableCharacter: { name: characterName, gameMode: 'standard' },
+                characterSkills: [{ characterID, skillHrid: '/skills/total_level', level: 2652 }],
+                guildId: 899,
+                guildName: 'SuperMoo',
+            },
         },
-    });
+        context
+    );
 }
 
 /** The profile window with its guild link (live structure, test server 2026-11-24) */
@@ -124,6 +130,12 @@ describe('guild profile back button', () => {
         expect(button.textContent).toContain('Alice');
         // Inside the window itself, not on the full-screen overlay
         expect(button.parentElement.className).toMatch(/^SharableGuildProfile_modal__/);
+    });
+
+    test('a profile delivered by a stale socket is not the one the guild link belongs to', () => {
+        shareProfile(77, 'Alice', { stale: true });
+        const guildWindow = clickGuildLinkAndOpenGuild(openProfileWindow('Alice'));
+        expect(guildWindow.querySelector(BUTTON)).toBeNull();
     });
 
     test('is as tall as the header row and cuts a long name instead of wrapping', () => {

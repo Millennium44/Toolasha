@@ -12,6 +12,7 @@
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import { showToast } from '../../utils/toast.js';
@@ -215,7 +216,9 @@ export function initialize() {
     if (active) return;
     if (!config.getSetting(SETTING_KEY)) return;
     active = true;
-    profileHandler = (message) => {
+    profileHandler = (message, context) => {
+        // After a character switch the departing socket can still deliver: its profile is not one this tab opened
+        if (dataManager.isFromActiveSocket?.(context) === false) return;
         // The raw message is `{type, profile}` (live, 2026-11-24): the game sends no character id beside the
         // profile, and `sharableCharacter` carries the name but no id. The id is read the way websocket.js reads
         // it for the shared-profile store, from the character's own skill rows.
