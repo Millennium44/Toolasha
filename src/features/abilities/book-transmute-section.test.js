@@ -399,8 +399,8 @@ describe('the sources, cheapest first by net cost', () => {
         const section = mount(10);
         // All sources sell the other books at 98: the cheaper two tie, the first (Elusiveness) leads
         expect(chosenName(section)).toBe('Elusiveness');
-        expect(rowText(section, ELUSIVENESS)).toContain('cheapest');
-        expect(rowText(section, '/items/spike_shell')).not.toContain('cheapest');
+        expect(rowText(section, ELUSIVENESS)).toContain('\u2713');
+        expect(rowText(section, '/items/spike_shell')).not.toContain('\u2713');
     });
 
     test('a cheaper raw price can lose on net: the source whose other drops resell for more wins', () => {
@@ -420,7 +420,7 @@ describe('the sources, cheapest first by net cost', () => {
         expect(chosenName(section)).toBe('Provoke');
         expect(rowText(section, '/items/provoke')).toContain('812');
         expect(rowText(section, ELUSIVENESS)).toContain('963');
-        expect(rowText(section, '/items/provoke')).toContain('cheapest');
+        expect(rowText(section, '/items/provoke')).toContain('\u2713');
     });
 
     test('an unpriced source is listed as unpriced and never the default', () => {
@@ -428,7 +428,7 @@ describe('the sources, cheapest first by net cost', () => {
         game.buy['/items/provoke'] = 5000;
         const section = mount(10);
         expect(rowText(section, ELUSIVENESS)).toContain('unpriced');
-        expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
+        expect(rowText(section, ELUSIVENESS)).not.toContain('\u2713');
         expect(chosenName(section)).not.toBe('Elusiveness');
     });
 
@@ -623,7 +623,7 @@ describe('estimated prices (Codex review)', () => {
         const section = mount(10);
         expect(chosenName(section)).not.toBe('Elusiveness');
         expect(rowText(section, ELUSIVENESS)).toContain('(estimated)');
-        expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
+        expect(rowText(section, ELUSIVENESS)).not.toContain('\u2713');
         // A click still picks it
         pressRow(section, ELUSIVENESS);
         expect(chosenName(section)).toBe('Elusiveness');
@@ -635,7 +635,7 @@ describe('estimated prices (Codex review)', () => {
             game.buyEst.add(hrid);
         }
         const section = mount(10);
-        expect(section.element.querySelectorAll('.bt-row')[0].parentElement.textContent).toContain('cheapest');
+        expect(section.element.querySelectorAll('.bt-row')[0].parentElement.textContent).toContain('\u2713');
     });
 
     test('an estimated resale marks the verdict, and a typed price clears the mark', () => {
@@ -722,8 +722,8 @@ describe('Best catalyst', () => {
                 hrid === '/items/provoke' ? { catalystCostPerAttempt: setup.catalystChoice === 'prime' ? 0 : 500 } : {}
             );
         const section = mount(10);
-        expect(rowText(section, '/items/provoke')).toContain('cheapest');
-        expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
+        expect(rowText(section, '/items/provoke')).toContain('\u2713');
+        expect(rowText(section, ELUSIVENESS)).not.toContain('\u2713');
         expect(chosenName(section)).toBe('Provoke');
         expect(note(section)).toBe('Best: Prime catalyst (70.0%)');
         // Clicking the other row shows that source's own best
@@ -771,7 +771,7 @@ describe('the one-table layout', () => {
     test('the target book gets a last row with its buy input and no choice', () => {
         const section = mount(10);
         const target = section.element.querySelector('.bt-targetrow');
-        expect(target.textContent).toContain('(the book you want)');
+        expect(target.textContent).toContain('(target)');
         expect(target.querySelector(`.bt-price[data-role="buy"][data-hrid="${FRENZY}"]`)).not.toBeNull();
         expect(target.querySelector('.bt-mode')).toBeNull();
         expect(section.element.querySelector('.bt-table tbody').lastElementChild).toBe(target);
@@ -865,15 +865,29 @@ describe('fitting a narrow dictionary (315px)', () => {
     test('five columns, no count column, and the fixed widths stay well under 315px', () => {
         const section = mount(10);
         const heads = [...section.element.querySelectorAll('.bt-table th')].map((th) => th.textContent);
-        expect(heads).toEqual(['Book', 'Buy', 'Sell', 'Drop', 'Net per Frenzy']);
+        expect(heads).toEqual(['Book', 'Buy', 'Sell', 'Drop', 'Net/book']);
         const row = section.element.querySelector('.bt-row');
         expect(row.children).toHaveLength(5);
         const inputs = [...row.querySelectorAll('.bt-price')];
         const fixed = inputs.reduce((sum, i) => sum + parseInt(i.style.width, 10), 0);
-        expect(inputs.map((i) => i.style.width)).toEqual(['56px', '56px']);
+        expect(inputs.map((i) => i.style.width)).toEqual(['7ch', '7ch']);
         // Two inputs, three short segment buttons: leaves the rest for the name and the net
         expect(fixed).toBeLessThan(120);
         expect(section.element.querySelector('.bt-table table').style.width).toBe('100%');
+    });
+
+    test('price inputs are text with a numeric keypad, hold five digits, and the tags are compact', () => {
+        const section = mount(10);
+        const input = priceInput(section, ELUSIVENESS, 'buy');
+        expect(input.type).toBe('text');
+        expect(input.inputMode).toBe('numeric');
+        type(input, '36320');
+        expect(priceInput(section, ELUSIVENESS, 'buy').value).toBe('36320');
+        expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
+        const head = [...section.element.querySelectorAll('.bt-table th')].at(-1);
+        expect(head.title).toBe('Net cost per Frenzy');
+        const mark = section.element.querySelector('.bt-row strong');
+        expect(mark.title).toBe('Cheapest source');
     });
 
     test('the drop choice is K | S | R with full-word tooltips and an accent when selected', () => {

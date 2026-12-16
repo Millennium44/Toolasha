@@ -266,7 +266,7 @@ export function createTransmuteSection({ targetHrid }) {
     element.style.cssText = 'margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.2);';
 
     const inputStyle =
-        'width: 56px; padding: 1px 3px; box-sizing: border-box; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
+        'width: 7ch; padding: 1px 3px; box-sizing: content-box; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
     const selectStyle = 'padding: 2px 4px; background: #2a2a2a; color: white; border: 1px solid #555;';
     const buttonStyle =
         'padding: 1px 6px; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px; cursor: pointer;';
@@ -418,8 +418,8 @@ export function createTransmuteSection({ targetHrid }) {
         `${buttonStyle} padding: 1px 5px; border-radius: ${mode === 'keep' ? '3px 0 0 3px' : mode === 'retransmute' ? '0 3px 3px 0' : '0'}; ${mode === 'keep' ? '' : 'margin-left: -1px;'}`;
     for (const row of rows) {
         const input = document.createElement('input');
-        input.type = 'number';
-        input.min = '0';
+        input.type = 'text';
+        input.inputMode = 'numeric';
         input.className = 'bt-price';
         input.dataset.hrid = row.hrid;
         input.dataset.role = row.role;
@@ -456,14 +456,14 @@ export function createTransmuteSection({ targetHrid }) {
         }
     }
 
-    const cellStyle = 'padding: 1px 6px 1px 0;';
+    const cellStyle = 'padding: 1px 4px 1px 0;';
     const nameStyle = `${cellStyle} white-space: nowrap;`;
     const table = document.createElement('table');
     table.style.cssText = 'border-collapse: collapse; width: 100%; table-layout: auto;';
     table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
         <th style="${cellStyle}">Book</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
         <th style="${cellStyle}" title="What to do with it when it drops: Keep, Sell or Retransmute. This panel only.">Drop</th>
-        <th style="${cellStyle}">Net per ${esc(targetName)}</th>
+        <th style="${cellStyle}" title="Net cost per ${esc(targetName)}">Net/book</th>
     </tr></thead>`;
     const tbody = document.createElement('tbody');
     table.appendChild(tbody);
@@ -488,7 +488,7 @@ export function createTransmuteSection({ targetHrid }) {
         cell('buy', buy?.input || '');
         cell('sell', sell?.input || '\u2014');
         cell('modes', sell?.choices || (kind === 'target' ? '' : '\u2014'));
-        cell('net', kind === 'target' ? '(the book you want)' : '');
+        cell('net', kind === 'target' ? '(target)' : '');
         if (kind === 'target') tr.className = 'bt-targetrow';
         else if (kind === 'side') tr.className = 'bt-siderow';
         else {
@@ -827,7 +827,7 @@ export function createTransmuteSection({ targetHrid }) {
                 );
                 net = `unpriced (${names.join(', ')})`;
             }
-            cells.net.innerHTML = `${esc(net)}${cheapest === e ? ' <strong>cheapest</strong>' : ''}`;
+            cells.net.innerHTML = `${esc(net)}${cheapest === e ? ' <strong title="Cheapest source">\u2713</strong>' : ''}`;
         }
     }
 
