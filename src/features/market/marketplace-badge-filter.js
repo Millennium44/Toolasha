@@ -133,12 +133,18 @@ export function describeFinishedListing(listing) {
             : formatWithSeparator(ordered);
     const verb = listing.isSell ? 'Sold' : 'Bought';
     const prefix = cancelled ? 'Cancelled, ' + verb.toLowerCase() : verb;
-    const price = Number(listing.price) > 0 ? ` at ${formatWithSeparator(listing.price)}` : '';
+    // A buy's price is its limit: it fills at the resting asks, and the difference comes back as coins,
+    // so it is the most paid per unit, not what was paid
+    const limitOnly = !listing.isSell;
+    const price =
+        Number(listing.price) > 0 ? ` ${limitOnly ? 'for up to' : 'at'} ${formatWithSeparator(listing.price)}` : '';
 
     const coins = Math.max(0, Number(listing.unclaimedCoinCount) || 0);
     const items = Math.max(0, Number(listing.unclaimedItemCount) || 0);
     let tail = 'ready to collect';
     if (listing.isSell && !cancelled && coins > 0) tail = `${formatWithSeparator(coins)} coins to collect`;
+    else if (!listing.isSell && !cancelled && coins > 0)
+        tail = `ready to collect, ${formatWithSeparator(coins)} coins back`;
     else if (cancelled) {
         const parts = [];
         if (coins > 0) parts.push(`${formatWithSeparator(coins)} coins`);

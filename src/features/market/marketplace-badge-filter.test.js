@@ -483,7 +483,7 @@ describe('which listing array the handler believes', () => {
         emit({ myMarketListings: game.listings });
         expect(badgeFilter.showing).toBe(1);
         expect(game.notified).toEqual([
-            { id: 'market-listing-filled', message: 'Bought 200 Egg at 70 — ready to collect' },
+            { id: 'market-listing-filled', message: 'Bought 200 Egg for up to 70 — ready to collect' },
         ]);
     });
 
@@ -553,7 +553,7 @@ describe('which listing array the handler believes', () => {
         expect(game.notified).toEqual([
             {
                 id: 'market-listing-filled',
-                message: 'Cancelled, bought 20 of 100 Egg at 70 — 1,900 coins and 80 items to collect',
+                message: 'Cancelled, bought 20 of 100 Egg for up to 70 — 1,900 coins and 80 items to collect',
             },
         ]);
     });
@@ -609,7 +609,7 @@ describe('what the finished-listing notification says', () => {
     test('one bought listing names the item, quantity and price', () => {
         game.listings = [listing({ id: 1, orderQuantity: 10, filledQuantity: 10, unclaimedItemCount: 10 })];
         emit({ myMarketListings: game.listings });
-        expect(said()).toEqual(['Bought 10 Egg at 70 — ready to collect']);
+        expect(said()).toEqual(['Bought 10 Egg for up to 70 — ready to collect']);
     });
 
     test('one sold enhanced listing shows the level and the coins waiting', () => {
@@ -626,7 +626,7 @@ describe('what the finished-listing notification says', () => {
             '3 market listings have finished.',
             'Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect',
             'Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect',
-            'Bought 200 Egg at 70 — ready to collect',
+            'Bought 200 Egg for up to 70 — ready to collect',
         ]);
     });
 
@@ -708,5 +708,26 @@ describe('where the number goes', () => {
     test('but not past a fork, where "the same box drawn deeper" stops being true', () => {
         const element = badge('<span>2</span><span>!</span>');
         expect(countHolder(element)).toBe(element);
+    });
+});
+
+describe('a filled buy names its limit and the coins it got back', () => {
+    test('the price reads as a ceiling and the refund is shown', async () => {
+        const { describeFinishedListing } = await import('./marketplace-badge-filter.js');
+        const text = describeFinishedListing({
+            id: 1,
+            itemHrid: '/items/egg',
+            enhancementLevel: 0,
+            price: 70,
+            orderQuantity: 3,
+            filledQuantity: 3,
+            isSell: false,
+            status: '/market_listing_status/filled',
+            unclaimedItemCount: 3,
+            unclaimedCoinCount: 45,
+        });
+        expect(text).toContain('for up to 70');
+        expect(text).toContain('45 coins back');
+        expect(text).not.toContain(' at 70');
     });
 });
