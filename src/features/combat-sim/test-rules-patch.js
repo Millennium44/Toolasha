@@ -10,9 +10,11 @@
  * hash of every covered map, and {@link testRulesBaseMismatch} refuses anything else: a patch laid over data it was
  * not diffed from would mix two games silently.
  *
- * `sortIndex` is left out of every comparison: the test server renumbers it on nearly every item, and a patch that
- * carried those renumberings would be several times larger for no change a fight can see. An added entry carries its
- * own `sortIndex` (it is carried whole); a changed entry keeps live's, since only its other changed fields are sent.
+ * `sortIndex` is left out of the comparison except in {@link TEST_RULES_ORDERED_MAPS}: the test server renumbers it
+ * on nearly every item, and a patch that carried those renumberings would be several times larger for no change a
+ * fight can see. The combat actions, their categories and the monsters keep the test server's numbering, since the
+ * zone pickers order by it. An added entry carries its own `sortIndex` (it is carried whole); a changed entry
+ * elsewhere keeps live's.
  *
  * Pure functions only. Nothing here reads the data manager or the host, so the build script and tests run it as is.
  */
@@ -58,6 +60,28 @@ export const TEST_RULES_MAPS = [
     'guildBuildingDetailMap',
     'skillDetailMap',
 ];
+
+/**
+ * The maps whose entries' own `sortIndex` is carried: the zone pickers order combat actions (and their categories)
+ * by it, and the test server renumbers them around the new zones. Elsewhere it is left out (it renumbers nearly
+ * every item, and nothing the sim shows sorts on it).
+ */
+export const TEST_RULES_ORDERED_MAPS = ['actionDetailMap', 'actionCategoryDetailMap', 'combatMonsterDetailMap'];
+
+/**
+ * One entry as the patch compares it: `sortIndex` removed at every depth, except an ordered map's entry keeps its
+ * own top-level one.
+ * @param {*} entry
+ * @param {boolean} keepSort
+ * @returns {*}
+ */
+function comparableEntry(entry, keepSort) {
+    const stripped = withoutSortIndex(entry);
+    if (keepSort && isKeyed(entry) && Object.prototype.hasOwnProperty.call(entry, 'sortIndex')) {
+        stripped.sortIndex = entry.sortIndex;
+    }
+    return stripped;
+}
 
 /**
  * A copy of a value with every `sortIndex` key removed, at any depth.
@@ -166,12 +190,15 @@ export function baseMapHashes(clientData, maps = TEST_RULES_MAPS) {
  * @param {*} after - Test entry
  * @returns {{set?: Object, unset?: string[]}|{whole: *}}
  */
-function entryChange(before, after) {
+function entryChange(before, after, keepSort = false) {
     if (!isKeyed(before) || !isKeyed(after)) return { whole: after };
     const set = {};
     const unset = [];
     for (const field of Object.keys(after)) {
-        if (field === 'sortIndex') continue;
+        if (field === 'sortIndex') {
+            if (keepSort && before.sortIndex !== after.sortIndex) set.sortIndex = after.sortIndex;
+            continue;
+        }
         if (
             !Object.prototype.hasOwnProperty.call(before, field) ||
             !deepEqual(withoutSortIndex(before[field]), withoutSortIndex(after[field]))
@@ -180,7 +207,8 @@ function entryChange(before, after) {
         }
     }
     for (const field of Object.keys(before)) {
-        if (field !== 'sortIndex' && !Object.prototype.hasOwnProperty.call(after, field)) unset.push(field);
+        if (field === 'sortIndex' && !keepSort) continue;
+        if (!Object.prototype.hasOwnProperty.call(after, field)) unset.push(field);
     }
     const change = {};
     if (Object.keys(set).length) change.set = set;
@@ -205,9 +233,10 @@ function entryChange(before, after) {
  * @param {string[]} [maps]
  * @returns {Object} The patch
  */
-export function buildTestRulesPatch(live, test, maps = TEST_RULES_MAPS) {
+export function buildTestRulesPatch(live, test, maps = TEST_RULES_MAPS, orderedMaps = TEST_RULES_ORDERED_MAPS) {
     const patchMaps = {};
     for (const name of maps) {
+        const keepSort = orderedMaps.includes(name);
         const before = live?.[name];
         const after = test?.[name];
         if (before === undefined && after === undefined) continue;
@@ -225,8 +254,8 @@ export function buildTestRulesPatch(live, test, maps = TEST_RULES_MAPS) {
         for (const key of Object.keys(after)) {
             if (!Object.prototype.hasOwnProperty.call(before, key)) {
                 set[key] = after[key];
-            } else if (!deepEqual(withoutSortIndex(before[key]), withoutSortIndex(after[key]))) {
-                merge[key] = entryChange(before[key], after[key]);
+            } else if (!deepEqual(comparableEntry(before[key], keepSort), comparableEntry(after[key], keepSort))) {
+                merge[key] = entryChange(before[key], after[key], keepSort);
             }
         }
         for (const key of Object.keys(before)) {
@@ -250,6 +279,7 @@ export function buildTestRulesPatch(live, test, maps = TEST_RULES_MAPS) {
             gameVersion: test?.gameVersion ?? null,
         },
         coveredMaps: [...maps],
+        orderedMaps: maps.filter((name) => orderedMaps.includes(name)),
         maps: patchMaps,
     };
 }
@@ -289,7 +319,8 @@ export function applyTestRulesPatch(base, patch) {
 }
 
 /**
- * The covered maps where `apply(live, patch)` differs from `test` (sortIndex aside): empty when the patch is proven.
+ * The covered maps where `apply(live, patch)` differs from `test` (sortIndex aside, except an ordered map's entries'
+ * own): empty when the patch is proven.
  * @param {Object} live
  * @param {Object} test
  * @param {Object} patch
@@ -298,8 +329,21 @@ export function applyTestRulesPatch(base, patch) {
 export function proveTestRulesPatch(live, test, patch) {
     const applied = applyTestRulesPatch(live, patch);
     const failed = [];
+    const ordered = patch.orderedMaps || [];
     for (const name of patch.coveredMaps || TEST_RULES_MAPS) {
-        if (!deepEqual(withoutSortIndex(applied[name]), withoutSortIndex(test?.[name]))) failed.push(name);
+        const keepSort = ordered.includes(name);
+        const a = applied[name];
+        const b = test?.[name];
+        const same =
+            keepSort && isKeyed(a) && isKeyed(b)
+                ? Object.keys(a).length === Object.keys(b).length &&
+                  Object.keys(b).every(
+                      (key) =>
+                          Object.prototype.hasOwnProperty.call(a, key) &&
+                          deepEqual(comparableEntry(a[key], true), comparableEntry(b[key], true))
+                  )
+                : deepEqual(withoutSortIndex(a), withoutSortIndex(b));
+        if (!same) failed.push(name);
     }
     return failed;
 }

@@ -16,6 +16,8 @@ import {
     testRulesBaseMismatch,
     withoutSortIndex,
 } from './test-rules-patch.js';
+import { TEST_RULES_PATCH_JSON } from './test-rules-patch.data.js';
+import { getCombatZones } from './combat-sim-adapter.js';
 
 const MAPS = ['itemDetailMap', 'abilityDetailMap', 'actionDetailMap', 'talismanInfo', 'levelExperienceTable', 'oldMap'];
 
@@ -103,6 +105,77 @@ describe('building and applying the patch', () => {
         // Untouched entries and maps are shared, read-only
         expect(applied.itemDetailMap['/items/same']).toBe(live.itemDetailMap['/items/same']);
         expect(applied.oldMap).toBeUndefined();
+    });
+
+    test('the zone order follows the test server: an ordered map carries a moved sortIndex, and the proof checks it', () => {
+        const live = {
+            actionDetailMap: {
+                '/actions/combat/abyss': { hrid: '/actions/combat/abyss', sortIndex: 55 },
+                '/actions/combat/den': { hrid: '/actions/combat/den', sortIndex: 56 },
+            },
+            itemDetailMap: { '/items/a': { hrid: '/items/a', sortIndex: 1 } },
+        };
+        const testData = {
+            actionDetailMap: {
+                '/actions/combat/abyss': { hrid: '/actions/combat/abyss', sortIndex: 55 },
+                '/actions/combat/den': { hrid: '/actions/combat/den', sortIndex: 60 },
+                '/actions/combat/planet': { hrid: '/actions/combat/planet', sortIndex: 59 },
+            },
+            itemDetailMap: { '/items/a': { hrid: '/items/a', sortIndex: 2 } },
+        };
+        const patch = buildTestRulesPatch(live, testData, ['actionDetailMap', 'itemDetailMap']);
+        expect(patch.orderedMaps).toEqual(['actionDetailMap']);
+        expect(patch.maps.actionDetailMap.merge).toEqual({ '/actions/combat/den': { set: { sortIndex: 60 } } });
+        // Items still ignore a renumbering
+        expect(patch.maps.itemDetailMap).toBeUndefined();
+        expect(proveTestRulesPatch(live, testData, patch)).toEqual([]);
+        const order = (data) =>
+            Object.values(data.actionDetailMap)
+                .sort((a, b) => a.sortIndex - b.sortIndex)
+                .map((a) => a.hrid.split('/').pop());
+        expect(order(applyTestRulesPatch(live, patch))).toEqual(['abyss', 'planet', 'den']);
+
+        // A patch that left the order behind fails the proof
+        delete patch.maps.actionDetailMap.merge;
+        expect(proveTestRulesPatch(live, testData, patch)).toEqual(['actionDetailMap']);
+    });
+
+    test('the shipped patch lists the zones in test-server order: Dragon Planet before the dungeons', () => {
+        // Live's own numbering (the 2026-11-28 capture), with only the fields the zone list reads
+        const zone = (id, name, sortIndex, isDungeon = false) => ({
+            hrid: `/actions/combat/${id}`,
+            name,
+            type: '/action_types/combat',
+            sortIndex,
+            combatZoneInfo: { isDungeon },
+        });
+        const live = {
+            actionDetailMap: Object.fromEntries(
+                [
+                    zone('fly', 'Fly', 1),
+                    zone('infernal_abyss', 'Infernal Abyss', 55),
+                    zone('chimerical_den', 'Chimerical Den', 56, true),
+                    zone('sinister_circus', 'Sinister Circus', 57, true),
+                    zone('enchanted_fortress', 'Enchanted Fortress', 58, true),
+                    zone('pirate_cove', 'Pirate Cove', 59, true),
+                ].map((entry) => [entry.hrid, entry])
+            ),
+        };
+        const patch = JSON.parse(TEST_RULES_PATCH_JSON);
+        const overlaid = applyTestRulesPatch(live, { ...patch, maps: { actionDetailMap: patch.maps.actionDetailMap } });
+        const order = getCombatZones(overlaid)
+            .map((z) => z.hrid.split('/').pop())
+            .filter((id) => id !== 'fly' && !id.endsWith('_dragon'));
+        expect(order.slice(-7)).toEqual([
+            'infernal_abyss',
+            'dragon_planet',
+            'chimerical_den',
+            'sinister_circus',
+            'enchanted_fortress',
+            'pirate_cove',
+            'constellation_temple',
+        ]);
+        expect(getCombatZones(live).map((z) => z.hrid.split('/').pop())[0]).toBe('fly');
     });
 
     test('the proof names a map the patch gets wrong', () => {

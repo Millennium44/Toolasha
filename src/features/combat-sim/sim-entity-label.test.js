@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 import { simEntityIconHtml, simEntityLabelHtml, simSkillHrid, simScrollItemHrid } from './sim-entity-label.js';
+import { populateSimEntitySelect } from './sim-entity-select.js';
 
 const game = vi.hoisted(() => ({ actions: {} }));
 vi.mock('../../core/data-manager.js', () => ({
@@ -118,6 +119,40 @@ describe('native house, shrine and single-monster zone artwork', () => {
         expect(host.querySelector('[data-sim-entity-icon]').dataset.simEntityIcon).toBe('/actions/combat/jerry');
         expect(host.textContent).toBe('Jerry T4');
     });
+    test('a zone only the test server has keeps an empty icon slot in the zone picker, aligned with the rest', () => {
+        const PLANET = '/actions/combat/dragon_planet';
+        window.Toolasha = {
+            Testrules: {
+                patchJson: JSON.stringify({ maps: { actionDetailMap: { set: { [PLANET]: { hrid: PLANET } } } } }),
+            },
+        };
+        try {
+            const select = document.createElement('select');
+            document.body.append(select);
+            populateSimEntitySelect(select, [
+                { hrid: '/actions/combat/golem_cave', name: 'Golem Cave' },
+                { hrid: PLANET, name: 'Dragon Planet' },
+            ]);
+            select.value = PLANET;
+            select.dispatchEvent(new Event('change'));
+            // Rich options carry the label; the drawn dropdown (no customizable selects) shows it on its button
+            const rich = select.classList.contains('toolasha-sim-entity-select');
+            const label = rich
+                ? select.querySelector(`option[value="${PLANET}"]`)
+                : select.nextElementSibling?.querySelector('[data-label]');
+            const slot = label?.querySelector(`[data-sim-entity-icon="${PLANET}"]`);
+            expect(slot?.tagName.toLowerCase()).toBe('span');
+            expect(slot.style.width).toBe('18px');
+            expect(slot.querySelector('use')).toBeNull();
+            expect(label.textContent).toBe('Dragon Planet');
+            expect([...select.options].map((o) => o.value)).toEqual(['/actions/combat/golem_cave', PLANET]);
+        } finally {
+            delete window.Toolasha;
+        }
+        // Without the patch it is an unknown action, text-only as before
+        expect(simEntityIconHtml(PLANET)).toBe('');
+    });
+
     test('unknown actions and malformed spawn identities do not guess an action icon', () => {
         expect(simEntityIconHtml('/actions/combat/unknown')).toBe('');
         game.actions['/actions/combat/broken'] = {

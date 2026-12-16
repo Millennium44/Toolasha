@@ -2,6 +2,7 @@
 import { spriteIcon } from '../../utils/overlay-format.js';
 import dataManager from '../../core/data-manager.js';
 import { SCROLL_BUFF_ITEMS } from '../../utils/scroll-buff-values.js';
+import { testRulesAddedEntry } from './test-rules.js';
 
 const ENTITIES = [
     { pattern: /^\/items\/[a-zA-Z0-9_]+$/, sheet: 'items', type: 'item' },
@@ -14,7 +15,9 @@ const ENTITIES = [
         type: 'zone',
         resolve: (hrid) => {
             const action = dataManager.getInitClientData?.()?.actionDetailMap?.[hrid];
-            if (!action) return null;
+            // A zone only the test server has (the Combat Sim's test-server rules on live): the page's sprite sheets
+            // have no art for it or its new monsters, so it keeps an empty icon slot and its row stays aligned
+            if (!action) return testRulesAddedEntry('actionDetailMap', hrid) ? { spacer: true } : null;
             // Match the native action tile: single-spawn targets draw their monster, not an
             // actions-sheet fragment guessed from the action's (possibly different) name.
             const spawns = action.combatZoneInfo?.fightInfo?.randomSpawnInfo?.spawns;
@@ -62,6 +65,13 @@ export function simEntityIconHtml(hrid) {
     const asset = entity.resolve
         ? entity.resolve(hrid)
         : { sheet: entity.sheet, id: entity.spriteId ? entity.spriteId(hrid) : hrid };
+    if (asset?.spacer) {
+        return (
+            `<span aria-hidden="true" data-sim-entity-icon="${escapeText(hrid)}" data-sim-entity-type="${entity.type}" ` +
+            'style="display:inline-block; width:18px; height:18px; flex:0 0 auto; vertical-align:middle; ' +
+            'margin-right:4px;"></span>'
+        );
+    }
     if (!asset?.id) return '';
     const icon = spriteIcon(asset.id, 18, asset.sheet);
     if (icon.tagName.toLowerCase() === 'span') icon.setAttribute('data-sim-icon-pending', asset.sheet);

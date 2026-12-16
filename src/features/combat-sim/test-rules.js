@@ -99,6 +99,21 @@ export function simName(hrid, gameData) {
 }
 
 /**
+ * An entry only the test server has, as the test-server rules patch adds it (null when the library is not loaded or
+ * the patch does not add it). For drawing a test-server zone the page's own data lacks.
+ * @param {string} mapName - e.g. `actionDetailMap`
+ * @param {string} hrid
+ * @returns {Object|null}
+ */
+export function testRulesAddedEntry(mapName, hrid) {
+    try {
+        return loadTestRulesPatch()?.maps?.[mapName]?.set?.[hrid] || null;
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Whether the setting can show at all: off the test server, where the sim already runs on the test rules. A
  * debug base (see {@link setTestRulesDebugBase}) shows it on the test server too, for checking the wiring there.
  * @returns {boolean}
