@@ -30,8 +30,8 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import notificationService from '../notifications/notification-service.js';
-import { listingsNewlyFinished } from '../notifications/notification-predicates.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
+import { formatWithSeparator } from '../../utils/formatters.js';
 
 const STYLE_ID = 'mwi-marketplace-badge-filter';
 
@@ -100,6 +100,54 @@ export function isFinishedWithSpoils(listing) {
     return ordered > 0 && filled >= ordered;
 }
 
+/** How many listings the notification spells out before summing up the rest */
+const MAX_LISTING_LINES = 3;
+
+/**
+ * One line saying what a finished listing holds, e.g. "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect".
+ *
+ * @param {Object} listing - A finished listing (itemHrid, enhancementLevel, isSell, price, orderQuantity, ...)
+ * @returns {string} The line
+ */
+export function describeFinishedListing(listing) {
+    const hrid = String(listing.itemHrid || '');
+    const name =
+        dataManager.getItemDetails?.(hrid)?.name ||
+        hrid
+            .split('/')
+            .pop()
+            .split('_')
+            .filter(Boolean)
+            .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+            .join(' ') ||
+        'item';
+    const level = Number(listing.enhancementLevel) || 0;
+    const item = level > 0 ? `${name} +${level}` : name;
+
+    const ordered = Math.max(0, Number(listing.orderQuantity) || 0);
+    const filled = Math.max(0, Number(listing.filledQuantity) || 0);
+    const cancelled = listing.status === '/market_listing_status/cancelled';
+    const quantity =
+        cancelled && filled < ordered
+            ? `${formatWithSeparator(filled)} of ${formatWithSeparator(ordered)}`
+            : formatWithSeparator(ordered);
+    const verb = listing.isSell ? 'Sold' : 'Bought';
+    const prefix = cancelled ? 'Cancelled, ' + verb.toLowerCase() : verb;
+    const price = Number(listing.price) > 0 ? ` at ${formatWithSeparator(listing.price)}` : '';
+
+    const coins = Math.max(0, Number(listing.unclaimedCoinCount) || 0);
+    const items = Math.max(0, Number(listing.unclaimedItemCount) || 0);
+    let tail = 'ready to collect';
+    if (listing.isSell && !cancelled && coins > 0) tail = `${formatWithSeparator(coins)} coins to collect`;
+    else if (cancelled) {
+        const parts = [];
+        if (coins > 0) parts.push(`${formatWithSeparator(coins)} coins`);
+        if (items > 0) parts.push(`${formatWithSeparator(items)} ${items === 1 ? 'item' : 'items'}`);
+        if (parts.length) tail = `${parts.join(' and ')} to collect`;
+    }
+    return `${prefix} ${quantity} ${item}${price} — ${tail}`;
+}
+
 /**
  * Whether any listing in the book warrants badging the sidebar.
  * @param {Array<Object>|Object} listings - The character's market listings
@@ -124,13 +172,14 @@ class MarketplaceBadgeFilter {
         this.watchedHolder = null;
         this.badge = null;
         /**
-         * Finished count at the previous observation, for the notification.
+         * Ids of the finished listings at the previous observation, for the notification; null until one has
+         * been seen, so the first look never announces a backlog.
          *
          * Separate from `showing`, which is what the badge is *displaying* and
          * stays null while the filter itself is switched off — the notification
          * has to work in that case too.
          */
-        this.lastFinishedCount = null;
+        this.knownFinished = null;
         /** Whether the listeners are already wired, so a retry does not double them */
         this.isInitialized = false;
     }
@@ -196,36 +245,46 @@ class MarketplaceBadgeFilter {
         // anything collectable, so a filled order beside a buy order that has
         // taken 130 of 719 reads "2" — and collecting the 130 does nothing but
         // silence it. One of those is finished, so the badge should say one.
-        const finished = this.book().filter(isFinishedWithSpoils).length;
+        const finished = this.book().filter(isFinishedWithSpoils);
 
         this.announce(finished);
-        if (config.getSetting('market_badgeOnlyWhenFinished')) this.apply(finished);
+        if (config.getSetting('market_badgeOnlyWhenFinished')) this.apply(finished.length);
         else this._release();
     }
 
     /**
-     * Say so when another listing has finished.
+     * Say what has newly finished.
      *
      * Deliberately not "the badge is showing something": the badge also shows
      * something the entire time you leave one uncollected, and a notification
      * for a state rather than an event is a notification you learn to ignore.
-     * Only a rise counts.
+     * Only a listing id not seen finished before counts, so a listing is named once while it waits.
      *
-     * @param {number} finished - How many listings have finished now
+     * @param {Array<Object>} finished - The listings that have finished now
      */
     announce(finished) {
-        if (!config.getSetting('notifications_marketListingFilled')) {
-            // Still tracked while switched off, so turning it on mid-session
-            // does not announce a backlog that was already sitting there
-            this.lastFinishedCount = finished;
+        const ids = new Set(finished.map((listing) => listing.id));
+        const previous = this.knownFinished;
+        this.knownFinished = ids;
+
+        // Still tracked while switched off, so turning it on mid-session
+        // does not announce a backlog that was already sitting there
+        if (!config.getSetting('notifications_marketListingFilled')) return;
+        if (previous === null) return;
+
+        const fresh = finished.filter((listing) => !previous.has(listing.id));
+        if (!fresh.length) return;
+
+        if (fresh.length === 1) {
+            notificationService.notify('market-listing-filled', describeFinishedListing(fresh[0]));
             return;
         }
-
-        if (listingsNewlyFinished(this.lastFinishedCount, finished)) {
-            const noun = finished === 1 ? 'listing has' : 'listings have';
-            notificationService.notify('market-listing-filled', `${finished} market ${noun} finished.`);
-        }
-        this.lastFinishedCount = finished;
+        const lines = fresh.slice(0, MAX_LISTING_LINES).map(describeFinishedListing);
+        if (fresh.length > MAX_LISTING_LINES) lines.push(`+${fresh.length - MAX_LISTING_LINES} more`);
+        notificationService.notify(
+            'market-listing-filled',
+            [`${fresh.length} market listings have finished.`, ...lines].join('\n')
+        );
     }
 
     /**
@@ -402,7 +461,7 @@ class MarketplaceBadgeFilter {
         this.unregister?.();
         this.unregister = null;
         this._release();
-        this.lastFinishedCount = null;
+        this.knownFinished = null;
         // The book is per-character. Left behind, the previous character's
         // listings are what `book()` falls back to while the new one's own copy
         // has not loaded — badging a sidebar for orders that are not theirs
