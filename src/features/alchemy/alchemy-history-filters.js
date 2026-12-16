@@ -48,9 +48,13 @@ export function filterAlchemyHistorySessions(sessions, filters, getItemName) {
  * @param {string} options.sortDirection - asc or desc
  * @param {Function} options.getItemName - Displayed item name lookup
  * @param {Map} options.profitCache - Already computed per-session profit records
+ * @param {(session: Object) => number|null} [options.getProfitPerHour] - Profit/h for the derived _profitPerHour column
  * @returns {Array<Object>} A new, stably ordered array
  */
-export function sortAlchemyHistorySessions(sessions, { sortColumn, sortDirection, getItemName, profitCache }) {
+export function sortAlchemyHistorySessions(
+    sessions,
+    { sortColumn, sortDirection, getItemName, profitCache, getProfitPerHour }
+) {
     return [...sessions].sort((a, b) => {
         let aVal = a[sortColumn] ?? 0;
         let bVal = b[sortColumn] ?? 0;
@@ -60,6 +64,12 @@ export function sortAlchemyHistorySessions(sessions, { sortColumn, sortDirection
         } else if (sortColumn === '_profit') {
             aVal = profitCache.get(a.id)?.profit ?? 0;
             bVal = profitCache.get(b.id)?.profit ?? 0;
+        } else if (sortColumn === '_profitPerHour') {
+            // A session with no per-hour figure ("—") sorts below every real one, never as zero
+            aVal = getProfitPerHour?.(a) ?? -Infinity;
+            bVal = getProfitPerHour?.(b) ?? -Infinity;
+            if (aVal === bVal) return 0;
+            return (aVal < bVal ? -1 : 1) * (sortDirection === 'asc' ? 1 : -1);
         }
         const cmp = typeof aVal === 'string' ? aVal.localeCompare(String(bVal)) : aVal - bVal;
         return sortDirection === 'asc' ? cmp : -cmp;

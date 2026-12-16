@@ -58,9 +58,21 @@ import {
 import { getAlchemyOutputShopValue, describeShopValue } from './alchemy-shop-value.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
+import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
+import {
+    PROFIT_PER_HOUR_HEADER_TITLE,
+    PROFIT_PER_HOUR_LEGEND,
+    createProfitPerHourCell,
+    csvProfitPerHour,
+    hoursByInput,
+    sessionProfitPerHour,
+    sumHours,
+    totalsProfitPerHour,
+} from './alchemy-session-hours.js';
 
 const CATALYST_OF_TRANSMUTATION_HRID = '/items/catalyst_of_transmutation';
 const PRIME_CATALYST_HRID = '/items/prime_catalyst';
+const TRANSMUTE_ACTION_HRID = '/actions/alchemy/transmute';
 
 /**
  * Columns of the "Totals by Input Item" table, with the tooltips that keep
@@ -99,6 +111,7 @@ const TRANSMUTE_TOTALS_COLUMNS = [
             'Input value at which revenue exactly covers catalyst + coin cost for what was consumed. ' +
             'Above this, the recorded catalyst paid for itself; below it, it did not.',
     },
+    { label: 'Profit/h', title: PROFIT_PER_HOUR_HEADER_TITLE },
 ];
 
 /** Footnote markers under the totals table. @type {Array<string>} */
@@ -114,6 +127,7 @@ const TRANSMUTE_TOTALS_LEGEND = [
     '⚠ recorded counts are internally impossible (the self-return batching bug) — figures built on them are ' +
         'hidden; hover the row for why',
     BREAK_EVEN_BOUND_LEGEND,
+    PROFIT_PER_HOUR_LEGEND,
     '§ self-return counts on some sessions were derived from the recorded successes, not observed — ' +
         'and that success count is itself approximate on these sessions (recorded through the same batching ' +
         'bug), so input cost on them is likely understated, not just approximate',
@@ -295,6 +309,7 @@ class TransmuteHistoryViewer {
      */
     applyFilters() {
         this.cachedDateRange = null;
+        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
 
         for (const session of this.sessions) {
             if (!this.profitCache.has(session.id)) {
@@ -309,8 +324,29 @@ class TransmuteHistoryViewer {
             sortDirection: this.sortDirection,
             getItemName: (hrid) => this.getItemName(hrid),
             profitCache: this.profitCache,
+            getProfitPerHour: (session) => this.getSessionProfitPerHour(session),
         });
         this.currentPage = 1;
+    }
+
+    /**
+     * Action timing for Profit/h, read once per filter pass and render rather than per row.
+     * @returns {{actionTime: number, efficiency: number}|null}
+     */
+    getTiming() {
+        if (this.timing === undefined)
+            this.timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
+        return this.timing;
+    }
+
+    /**
+     * A session's Profit/h as a number, or null where the column shows "—".
+     * @param {Object} session
+     * @returns {number|null}
+     */
+    getSessionProfitPerHour(session) {
+        const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
+        return sessionProfitPerHour(session, detail, this.getTiming()).perHour;
     }
 
     /**
@@ -360,6 +396,7 @@ class TransmuteHistoryViewer {
      * Full render: controls + badges + table + pagination
      */
     renderTable() {
+        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
         this.renderControls();
         this.renderBadges();
 
@@ -389,6 +426,7 @@ class TransmuteHistoryViewer {
             { key: '_catalystOfTransmutation', label: 'Catalyst of Transmutation', filterable: false },
             { key: '_primeCatalyst', label: 'Prime Catalyst', filterable: false },
             { key: '_profit', label: 'Profit', filterable: false },
+            { key: '_profitPerHour', label: 'Profit/h', filterable: false, title: PROFIT_PER_HOUR_HEADER_TITLE },
             { key: '_delete', label: '', filterable: false },
         ];
 
@@ -419,6 +457,7 @@ class TransmuteHistoryViewer {
                 } else {
                     labelSpan.textContent = col.label;
                 }
+                if (col.title) labelSpan.title = col.title;
                 labelSpan.addEventListener('click', () => {
                     if (this.sortColumn === col.key) {
                         this.sortDirection = this.sortDirection === 'asc' ? 'desc' : 'asc';
@@ -584,6 +623,13 @@ class TransmuteHistoryViewer {
                     `${this.formatRepairLine(session)}` +
                     `Excludes teas`;
                 row.appendChild(profitCell);
+
+                row.appendChild(
+                    createProfitPerHourCell(session, profitDetail, this.getTiming(), {
+                        profit: config.COLOR_PROFIT,
+                        loss: config.COLOR_LOSS,
+                    })
+                );
 
                 // Delete
                 const deleteCell = document.createElement('td');
@@ -884,6 +930,7 @@ class TransmuteHistoryViewer {
     renderTotals() {
         const container = this.modal.querySelector('.mwi-transmute-history-totals-container');
         const totals = this.computeInputItemTotals();
+        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), this.getTiming());
 
         const rows = totals.map((group, index) => this.buildTotalsRow(group, index));
         // Pooled rows sit below the per-item rows they summarize and above the
@@ -1080,6 +1127,12 @@ class TransmuteHistoryViewer {
             )
         );
 
+        const hours = group.pooled
+            ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
+            : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
+        const perHour = totalsProfitPerHour(group, hours);
+        row.appendChild(this.createTotalsCell(perHour.text, { title: perHour.title }));
+
         return row;
     }
 
@@ -1261,6 +1314,19 @@ class TransmuteHistoryViewer {
         // Mixed input items — neither figure is meaningful across items
         row.appendChild(this.createTotalsCell('—'));
         row.appendChild(this.createTotalsCell('—'));
+
+        const perHour = totalsProfitPerHour(
+            {
+                impossible: overall.hasImpossibleGroup,
+                revenueUnpriced: overall.revenueUnpriced,
+                inputUnpriced: overall.inputUnpriced,
+                todaysPriceSessions: overall.todaysPriceSessions,
+                catalystTodaysPriceSessions: overall.catalystTodaysPriceSessions,
+                net,
+            },
+            sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid)))
+        );
+        row.appendChild(this.createTotalsCell(perHour.text, { bold: true, title: perHour.title }));
 
         return row;
     }
@@ -2401,7 +2467,9 @@ class TransmuteHistoryViewer {
             'Results',
             'Profit',
             'Data Note',
+            'Profit/h',
         ];
+        const timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
 
         const rows = this.sessions.map((session) => {
             const start = formatDateTime(new Date(session.startTime));
@@ -2438,7 +2506,8 @@ class TransmuteHistoryViewer {
 
             // A repaired, unpriced or estimated session must not leave the
             // export looking like a clean observation of the wire
-            const dataNote = this.buildDataNote(session, detail);
+            const perHour = csvProfitPerHour(session, detail, timing);
+            const dataNote = [this.buildDataNote(session, detail), perHour.note].filter(Boolean).join('; ');
 
             return [
                 start,
@@ -2449,6 +2518,7 @@ class TransmuteHistoryViewer {
                 resultParts.join('; '),
                 Math.round(detail.profit),
                 dataNote,
+                perHour.value,
             ]
                 .map(escape)
                 .join(',');

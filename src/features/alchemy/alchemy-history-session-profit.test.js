@@ -108,7 +108,7 @@ function profitCells(viewer, kind, sessions) {
     viewer.renderTable();
     const rows = viewer.modal.querySelectorAll(`.mwi-${kind}-history-table-container tbody tr`);
     // Profit is the cell before the trailing delete button
-    return Array.from(rows).map((row) => row.cells[row.cells.length - 2].textContent);
+    return Array.from(rows).map((row) => row.cells[row.cells.length - 3].textContent);
 }
 
 beforeEach(() => {
@@ -200,7 +200,7 @@ describe('Break-even Input says when it is only a bound', () => {
     function breakEvenCell(viewer, kind, sessions) {
         profitCells(viewer, kind, sessions);
         const row = viewer.modal.querySelector(`.mwi-${kind}-history-totals-container tbody tr`);
-        return row.cells[row.cells.length - 1].textContent;
+        return row.cells[row.cells.length - 2].textContent;
     }
 
     test('transmute: an unpriced output gives a lower bound', () => {

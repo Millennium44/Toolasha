@@ -58,6 +58,18 @@ import {
 import { getAlchemyOutputShopValue, describeShopValue } from './alchemy-shop-value.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
+import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
+import {
+    PROFIT_PER_HOUR_HEADER_TITLE,
+    PROFIT_PER_HOUR_LEGEND,
+    createProfitPerHourCell,
+    csvProfitPerHour,
+    hoursByInput,
+    sumHours,
+    totalsProfitPerHour,
+} from './alchemy-session-hours.js';
+
+const DECOMPOSE_ACTION_HRID = '/actions/alchemy/decompose';
 
 const CATALYST_OF_DECOMPOSITION_HRID = '/items/catalyst_of_decomposition';
 const PRIME_CATALYST_HRID = '/items/prime_catalyst';
@@ -97,6 +109,7 @@ const DECOMPOSE_TOTALS_COLUMNS = [
             'Input value at which revenue exactly covers catalyst + coin cost for what was consumed. ' +
             'Above this, decomposing paid for itself; below it, it did not.',
     },
+    { label: 'Profit/h', title: PROFIT_PER_HOUR_HEADER_TITLE },
 ];
 
 /** Footnote markers under the decompose totals table. @type {Array<string>} */
@@ -109,6 +122,7 @@ const DECOMPOSE_TOTALS_LEGEND = [
     '§ output valued at its best Labyrinth Shop conversion, not a market price',
     'A "Pooled" row adds up inputs the game data says are the same bet — hover it for the members',
     BREAK_EVEN_BOUND_LEGEND,
+    PROFIT_PER_HOUR_LEGEND,
 ];
 
 /**
@@ -339,6 +353,7 @@ class DecomposeHistoryViewer {
      */
     applyFilters() {
         this.cachedDateRange = null;
+        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
 
         const filtered = filterAlchemyHistorySessions(this.sessions, this.filters, (hrid) => this.getItemName(hrid));
 
@@ -355,6 +370,16 @@ class DecomposeHistoryViewer {
             profitCache: this.profitCache,
         });
         this.currentPage = 1;
+    }
+
+    /**
+     * Action timing for Profit/h, read once per filter pass and render rather than per row.
+     * @returns {{actionTime: number, efficiency: number}|null}
+     */
+    getTiming() {
+        if (this.timing === undefined)
+            this.timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
+        return this.timing;
     }
 
     /**
@@ -537,6 +562,7 @@ class DecomposeHistoryViewer {
      * Full render: controls + badges + table + pagination
      */
     renderTable() {
+        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
         this.renderControls();
         this.renderBadges();
 
@@ -563,6 +589,7 @@ class DecomposeHistoryViewer {
             { key: '_catalystOfDecomposition', label: 'Catalyst of Decomposition', filterable: false },
             { key: '_primeCatalyst', label: 'Prime Catalyst', filterable: false },
             { key: '_profit', label: 'Profit', filterable: false },
+            { key: '_profitPerHour', label: 'Profit/h', filterable: false, title: PROFIT_PER_HOUR_HEADER_TITLE },
             { key: '_delete', label: '', filterable: false },
         ];
 
@@ -781,6 +808,13 @@ class DecomposeHistoryViewer {
                     `Catalysts: −${formatKMB(profitDetail.catalystCost, 1)}\n` +
                     `Alchemy coins: −${formatKMB(profitDetail.coinCost, 1)}`;
                 row.appendChild(profitCell);
+
+                row.appendChild(
+                    createProfitPerHourCell(session, profitDetail, this.getTiming(), {
+                        profit: config.COLOR_PROFIT,
+                        loss: config.COLOR_LOSS,
+                    })
+                );
 
                 // Delete
                 const deleteCell = document.createElement('td');
@@ -1043,6 +1077,7 @@ class DecomposeHistoryViewer {
     renderTotals() {
         const container = this.modal.querySelector('.mwi-decompose-history-totals-container');
         const totals = this.computeInputItemTotals();
+        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), this.getTiming());
 
         const rows = totals.map((group, index) => this.buildTotalsRow(group, index));
         // Pooled rows sit below the per-item rows they summarize and above the
@@ -1189,6 +1224,12 @@ class DecomposeHistoryViewer {
             )
         );
 
+        const hours = group.pooled
+            ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
+            : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
+        const perHour = totalsProfitPerHour(group, hours);
+        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title }));
+
         return row;
     }
 
@@ -1323,6 +1364,18 @@ class DecomposeHistoryViewer {
         // Mixed input items — a single break-even input value across different
         // items is not a number that means anything
         row.appendChild(createTotalsCell('—'));
+
+        const perHour = totalsProfitPerHour(
+            {
+                revenueUnpriced: overall.revenueUnpriced,
+                inputUnpriced: overall.inputUnpriced,
+                todaysPriceSessions: overall.todaysPriceSessions,
+                catalystTodaysPriceSessions: overall.catalystTodaysPriceSessions,
+                net,
+            },
+            sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid)))
+        );
+        row.appendChild(createTotalsCell(perHour.text, { bold: true, title: perHour.title }));
 
         return row;
     }
@@ -2085,7 +2138,9 @@ class DecomposeHistoryViewer {
             'Prime Catalyst',
             'Profit',
             'Data Note',
+            'Profit/h',
         ];
+        const timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
 
         const rows = this.sessions.map((session) => {
             const start = formatDateTime(new Date(session.startTime));
@@ -2114,6 +2169,7 @@ class DecomposeHistoryViewer {
                 });
 
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
+            const perHour = csvProfitPerHour(session, detail, timing);
 
             return [
                 start,
@@ -2127,7 +2183,8 @@ class DecomposeHistoryViewer {
                 session.catalystOfDecompositionUsed || 0,
                 session.primeCatalystUsed || 0,
                 Math.round(detail.profit),
-                this.buildDataNote(detail, session),
+                [this.buildDataNote(detail, session), perHour.note].filter(Boolean).join('; '),
+                perHour.value,
             ]
                 .map(escape)
                 .join(',');

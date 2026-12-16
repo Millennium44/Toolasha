@@ -52,6 +52,18 @@ import {
 } from './alchemy-pre-fix-sessions.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
+import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
+import {
+    PROFIT_PER_HOUR_HEADER_TITLE,
+    PROFIT_PER_HOUR_LEGEND,
+    createProfitPerHourCell,
+    csvProfitPerHour,
+    hoursByInput,
+    sumHours,
+    totalsProfitPerHour,
+} from './alchemy-session-hours.js';
+
+const COINIFY_ACTION_HRID = '/actions/alchemy/coinify';
 
 const CATALYST_OF_COINIFICATION_HRID = '/items/catalyst_of_coinification';
 const PRIME_CATALYST_HRID = '/items/prime_catalyst';
@@ -88,6 +100,7 @@ const COINIFY_TOTALS_COLUMNS = [
             'Input value at which the coins earned exactly cover catalyst cost for what was consumed. ' +
             'Below this, coinifying paid; above it, the item was worth more than the game paid for it.',
     },
+    { label: 'Profit/h', title: PROFIT_PER_HOUR_HEADER_TITLE },
 ];
 
 /** Footnote markers under the coinify totals table. @type {Array<string>} */
@@ -97,6 +110,7 @@ const COINIFY_TOTALS_LEGEND = [
     '† catalyst on some sessions could not be priced — excluded, not zero',
     '‡ catalyst not recorded on some sessions (predates tracking) — excluded, not zero',
     BREAK_EVEN_BOUND_LEGEND,
+    PROFIT_PER_HOUR_LEGEND,
 ];
 
 /**
@@ -324,6 +338,7 @@ class CoinifyHistoryViewer {
      */
     applyFilters() {
         this.cachedDateRange = null;
+        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
 
         const filtered = filterAlchemyHistorySessions(this.sessions, this.filters);
 
@@ -340,6 +355,16 @@ class CoinifyHistoryViewer {
             profitCache: this.profitCache,
         });
         this.currentPage = 1;
+    }
+
+    /**
+     * Action timing for Profit/h, read once per filter pass and render rather than per row.
+     * @returns {{actionTime: number, efficiency: number}|null}
+     */
+    getTiming() {
+        if (this.timing === undefined)
+            this.timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
+        return this.timing;
     }
 
     /**
@@ -462,6 +487,7 @@ class CoinifyHistoryViewer {
      * Full render: controls + badges + table + pagination
      */
     renderTable() {
+        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
         this.renderControls();
         this.renderBadges();
 
@@ -488,6 +514,7 @@ class CoinifyHistoryViewer {
             { key: '_catalystOfCoinification', label: 'Catalyst of Coinification', filterable: false },
             { key: '_primeCatalyst', label: 'Prime Catalyst', filterable: false },
             { key: '_profit', label: 'Profit', filterable: false },
+            { key: '_profitPerHour', label: 'Profit/h', filterable: false, title: PROFIT_PER_HOUR_HEADER_TITLE },
             { key: '_delete', label: '', filterable: false },
         ];
 
@@ -699,6 +726,13 @@ class CoinifyHistoryViewer {
                     `Catalysts: −${formatKMB(profitDetail.catalystCost, 1)}`;
                 row.appendChild(profitCell);
 
+                row.appendChild(
+                    createProfitPerHourCell(session, profitDetail, this.getTiming(), {
+                        profit: config.COLOR_PROFIT,
+                        loss: config.COLOR_LOSS,
+                    })
+                );
+
                 // Delete
                 const deleteCell = document.createElement('td');
                 deleteCell.style.cssText = 'padding: 6px 4px; text-align: center;';
@@ -794,6 +828,7 @@ class CoinifyHistoryViewer {
     renderTotals() {
         const container = this.modal.querySelector('.mwi-coinify-history-totals-container');
         const totals = this.computeInputItemTotals();
+        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), this.getTiming());
 
         const rows = totals.map((group, index) => this.buildTotalsRow(group, index));
         if (totals.length > 0) rows.push(this.buildOverallTotalsRow(totals));
@@ -880,6 +915,10 @@ class CoinifyHistoryViewer {
             )
         );
 
+        const hours = sumHours([this.hoursMap?.get(group.inputItemHrid)]);
+        const perHour = totalsProfitPerHour(group, hours);
+        row.appendChild(createTotalsCell(perHour.text, { title: perHour.title }));
+
         return row;
     }
 
@@ -959,6 +998,18 @@ class CoinifyHistoryViewer {
         // Mixed input items — a single break-even input value across different
         // items is not a number that means anything
         row.appendChild(createTotalsCell('—'));
+
+        const perHour = totalsProfitPerHour(
+            {
+                revenueUnpriced: overall.revenueUnpriced,
+                inputUnpriced: overall.inputUnpriced,
+                todaysPriceSessions: overall.todaysPriceSessions,
+                catalystTodaysPriceSessions: overall.catalystTodaysPriceSessions,
+                net,
+            },
+            sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid)))
+        );
+        row.appendChild(createTotalsCell(perHour.text, { bold: true, title: perHour.title }));
 
         return row;
     }
@@ -1664,7 +1715,9 @@ class CoinifyHistoryViewer {
             'Prime Catalyst Used',
             'Profit',
             'Data Note',
+            'Profit/h',
         ];
+        const timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
 
         const rows = this.sessions.map((session) => {
             const start = formatDateTime(new Date(session.startTime));
@@ -1675,6 +1728,7 @@ class CoinifyHistoryViewer {
                     ? `${((session.totalSuccesses / session.totalAttempts) * 100).toFixed(1)}%`
                     : '—';
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
+            const perHour = csvProfitPerHour(session, detail, timing);
 
             return [
                 start,
@@ -1688,7 +1742,8 @@ class CoinifyHistoryViewer {
                 session.catalystOfCoinificationUsed || 0,
                 session.primeCatalystUsed || 0,
                 Math.round(detail.profit),
-                this.buildDataNote(detail, session),
+                [this.buildDataNote(detail, session), perHour.note].filter(Boolean).join('; '),
+                perHour.value,
             ]
                 .map(escape)
                 .join(',');

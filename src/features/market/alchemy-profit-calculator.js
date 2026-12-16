@@ -438,6 +438,49 @@ function buildActionSpeedStats(
     };
 }
 
+/**
+ * The time one alchemy action takes with the current gear, house, community buff and teas, and the
+ * efficiency those add. History viewers use it to turn a session's recorded attempts into hours.
+ * Same speed math as `calculateTransmuteMetrics` (equipment, personal and guild speed, then the tea
+ * bonus folded in additively), without an item level, so efficiency's level-over-requirement part
+ * is not included.
+ *
+ * @param {string} actionHrid - '/actions/alchemy/transmute' | '/actions/alchemy/coinify' | '/actions/alchemy/decompose'
+ * @returns {{actionTime: number, efficiency: number}|null} Seconds per action, efficiency as a decimal; null when unknown
+ */
+function getAlchemyActionTiming(actionHrid) {
+    try {
+        const gameData = dataManager.getInitClientData();
+        const actionDetails = gameData?.actionDetailMap?.[actionHrid];
+        if (!gameData || !actionDetails) return null;
+        const context = resolveActionContext('/action_types/alchemy');
+        const equipment = context.equipment ?? dataManager.getEquipment();
+        const drinkSlots = context.drinks ?? dataManager.getActionDrinkSlots('/action_types/alchemy');
+        const actionStats = calculateActionStats(actionDetails, {
+            skills: dataManager.getSkills(),
+            equipment,
+            actionContext: context,
+            itemDetailMap: gameData.itemDetailMap,
+            includeCommunityBuff: true,
+            includeBreakdown: true,
+        });
+        if (!actionStats) return null;
+        const { actionTime } = buildActionSpeedStats(actionDetails, {
+            equipment,
+            itemDetailMap: gameData.itemDetailMap,
+            drinkSlots,
+            drinkConcentration: getDrinkConcentration(equipment, gameData.itemDetailMap),
+            actionTime: actionStats.actionTime,
+        });
+        if (!(actionTime > 0) || !Number.isFinite(actionTime)) return null;
+        const efficiency = Number(actionStats.totalEfficiency) / 100;
+        return { actionTime, efficiency: Number.isFinite(efficiency) && efficiency > 0 ? efficiency : 0 };
+    } catch (error) {
+        console.error('[AlchemyProfitCalculator] Failed to read alchemy action timing:', error);
+        return null;
+    }
+}
+
 function calculateNoTeaEconomics(
     actionDetails,
     { equipment, skills, itemDetailMap, itemLevel, excludeSellTax = false }
@@ -716,6 +759,15 @@ class AlchemyProfitCalculator {
                 catalyst: 0,
             };
         }
+    }
+
+    /**
+     * Seconds per alchemy action and the efficiency, for the history viewers' Profit/h.
+     * @param {string} actionHrid
+     * @returns {{actionTime: number, efficiency: number}|null}
+     */
+    getAlchemyActionTiming(actionHrid) {
+        return getAlchemyActionTiming(actionHrid);
     }
 
     /**

@@ -227,6 +227,7 @@ describe('coinify history totals: the table that gets drawn', () => {
             'Catalyst Cost',
             'Net',
             'Break-even Input',
+            'Profit/h',
         ]);
     });
 
