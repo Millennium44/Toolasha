@@ -97,10 +97,10 @@ export function sessionProfitPerHour(session, detail, timing, { shopMark = '' } 
 /**
  * Hours per input item over the sessions a totals table includes.
  * @param {Array<Object>} sessions - The sessions the totals sum (after every filter and the pre-fix box)
- * @param {{actionTime: number, efficiency: number}|null} timing
+ * @param {(inputItemHrid: string) => {actionTime: number, efficiency: number}|null} getTiming - Timing per input item
  * @returns {Map<string, {hours: number, estimated: boolean, unknown: boolean, todays: boolean}>}
  */
-export function hoursByInput(sessions, timing) {
+export function hoursByInput(sessions, getTiming) {
     const map = new Map();
     for (const session of sessions) {
         let entry = map.get(session.inputItemHrid);
@@ -108,7 +108,7 @@ export function hoursByInput(sessions, timing) {
             entry = { hours: 0, estimated: false, unknown: false };
             map.set(session.inputItemHrid, entry);
         }
-        const info = getSessionHours(session, timing);
+        const info = getSessionHours(session, getTiming(session.inputItemHrid));
         if (!info) entry.unknown = true;
         else {
             entry.hours += info.hours;
@@ -152,13 +152,23 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if (!Number.isFinite(net)) return { text: '—', title: undefined };
     const todays = (group.todaysPriceSessions || 0) > 0 || (group.catalystTodaysPriceSessions || 0) > 0;
     // The marks the Net cell carries, plus ≈
+    // Net also sums unpriced inputs and unpriced, unrecorded or estimated catalysts, so a figure built on
+    // them carries the cells' marks for the same gaps even where the Net cell itself omits them
     const mark =
+        (group.inputUnpriced ? '*' : '') +
         (todays || hours.estimated ? TODAYS_PRICE_MARK : '') +
+        ((group.catalystUnpricedSessions || 0) > 0 ? '†' : '') +
+        ((group.catalystUnrecordedSessions || 0) > 0 ? '‡' : '') +
+        ((group.catalystEstimatedSessions || 0) > 0 ? '◇' : '') +
         (group.revenueUnpriced ? '¶' : '') +
         (group.revenueShopValued ? shopMark : '');
     const notes = [`Net over ${hours.hours.toFixed(1)} hours of recorded session time.`];
     if (hours.estimated) notes.push("Some sessions' hours are estimated from attempts at today's action speed.");
     if (todays) notes.push("Some inputs are priced at today's market.");
+    if (group.inputUnpriced) notes.push('* An input is unpriced — this figure is incomplete, not fully costed.');
+    if ((group.catalystUnpricedSessions || 0) > 0) notes.push('† A catalyst could not be priced — excluded, not zero.');
+    if ((group.catalystUnrecordedSessions || 0) > 0) notes.push('‡ A catalyst was not recorded — excluded, not zero.');
+    if ((group.catalystEstimatedSessions || 0) > 0) notes.push('◇ A catalyst was estimated, not measured.');
     if (group.revenueUnpriced) notes.push('Includes an unpriced output — this figure is incomplete, not confirmed.');
     if (group.revenueShopValued) notes.push('Includes an output valued at its best Labyrinth Shop conversion.');
     return { text: formatKMB(net / hours.hours, 1) + mark, title: notes.join(' ') };

@@ -353,7 +353,7 @@ class DecomposeHistoryViewer {
      */
     applyFilters() {
         this.cachedDateRange = null;
-        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
+        this.timing = new Map();
 
         const filtered = filterAlchemyHistorySessions(this.sessions, this.filters, (hrid) => this.getItemName(hrid));
 
@@ -373,13 +373,20 @@ class DecomposeHistoryViewer {
     }
 
     /**
-     * Action timing for Profit/h, read once per filter pass and render rather than per row.
+     * Action timing for Profit/h per input item (its level sets the efficiency), read once per filter pass and
+     * render rather than per row.
+     * @param {string} inputItemHrid
      * @returns {{actionTime: number, efficiency: number}|null}
      */
-    getTiming() {
-        if (this.timing === undefined)
-            this.timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
-        return this.timing;
+    getTiming(inputItemHrid) {
+        if (!this.timing) this.timing = new Map();
+        if (!this.timing.has(inputItemHrid)) {
+            this.timing.set(
+                inputItemHrid,
+                alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID, inputItemHrid)
+            );
+        }
+        return this.timing.get(inputItemHrid);
     }
 
     /**
@@ -562,7 +569,7 @@ class DecomposeHistoryViewer {
      * Full render: controls + badges + table + pagination
      */
     renderTable() {
-        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
+        this.timing = new Map();
         this.renderControls();
         this.renderBadges();
 
@@ -813,7 +820,7 @@ class DecomposeHistoryViewer {
                     createProfitPerHourCell(
                         session,
                         profitDetail,
-                        this.getTiming(),
+                        this.getTiming(session.inputItemHrid),
                         {
                             profit: config.COLOR_PROFIT,
                             loss: config.COLOR_LOSS,
@@ -1083,7 +1090,9 @@ class DecomposeHistoryViewer {
     renderTotals() {
         const container = this.modal.querySelector('.mwi-decompose-history-totals-container');
         const totals = this.computeInputItemTotals();
-        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), this.getTiming());
+        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), (hrid) =>
+            this.getTiming(hrid)
+        );
 
         const rows = totals.map((group, index) => this.buildTotalsRow(group, index));
         // Pooled rows sit below the per-item rows they summarize and above the
@@ -1378,6 +1387,8 @@ class DecomposeHistoryViewer {
                 inputUnpriced: overall.inputUnpriced,
                 todaysPriceSessions: overall.todaysPriceSessions,
                 catalystTodaysPriceSessions: overall.catalystTodaysPriceSessions,
+                catalystUnpricedSessions: overall.catalystUnpricedSessions,
+                catalystUnrecordedSessions: overall.catalystUnrecordedSessions,
                 net,
             },
             sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid))),
@@ -2148,7 +2159,7 @@ class DecomposeHistoryViewer {
             'Data Note',
             'Profit/h',
         ];
-        const timing = alchemyProfitCalculator.getAlchemyActionTiming(DECOMPOSE_ACTION_HRID);
+        this.timing = new Map();
 
         const rows = this.sessions.map((session) => {
             const start = formatDateTime(new Date(session.startTime));
@@ -2177,7 +2188,7 @@ class DecomposeHistoryViewer {
                 });
 
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
-            const perHour = csvProfitPerHour(session, detail, timing);
+            const perHour = csvProfitPerHour(session, detail, this.getTiming(session.inputItemHrid));
 
             return [
                 start,

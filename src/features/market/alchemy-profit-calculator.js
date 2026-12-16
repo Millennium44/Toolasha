@@ -442,13 +442,13 @@ function buildActionSpeedStats(
  * The time one alchemy action takes with the current gear, house, community buff and teas, and the
  * efficiency those add. History viewers use it to turn a session's recorded attempts into hours.
  * Same speed math as `calculateTransmuteMetrics` (equipment, personal and guild speed, then the tea
- * bonus folded in additively), without an item level, so efficiency's level-over-requirement part
- * is not included.
+ * bonus folded in additively), with the input item's level as the requirement override.
  *
  * @param {string} actionHrid - '/actions/alchemy/transmute' | '/actions/alchemy/coinify' | '/actions/alchemy/decompose'
+ * @param {string|null} [itemHrid] - The input item; its level is the level requirement efficiency is judged against, as in the other alchemy calculations
  * @returns {{actionTime: number, efficiency: number}|null} Seconds per action, efficiency as a decimal; null when unknown
  */
-function getAlchemyActionTiming(actionHrid) {
+function getAlchemyActionTiming(actionHrid, itemHrid = null) {
     try {
         const gameData = dataManager.getInitClientData();
         const actionDetails = gameData?.actionDetailMap?.[actionHrid];
@@ -463,6 +463,7 @@ function getAlchemyActionTiming(actionHrid) {
             itemDetailMap: gameData.itemDetailMap,
             includeCommunityBuff: true,
             includeBreakdown: true,
+            levelRequirementOverride: (itemHrid && dataManager.getItemDetails(itemHrid)?.itemLevel) || undefined,
         });
         if (!actionStats) return null;
         const { actionTime } = buildActionSpeedStats(actionDetails, {
@@ -766,8 +767,8 @@ class AlchemyProfitCalculator {
      * @param {string} actionHrid
      * @returns {{actionTime: number, efficiency: number}|null}
      */
-    getAlchemyActionTiming(actionHrid) {
-        return getAlchemyActionTiming(actionHrid);
+    getAlchemyActionTiming(actionHrid, itemHrid = null) {
+        return getAlchemyActionTiming(actionHrid, itemHrid);
     }
 
     /**

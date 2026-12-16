@@ -338,7 +338,7 @@ class CoinifyHistoryViewer {
      */
     applyFilters() {
         this.cachedDateRange = null;
-        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
+        this.timing = new Map();
 
         const filtered = filterAlchemyHistorySessions(this.sessions, this.filters);
 
@@ -358,13 +358,20 @@ class CoinifyHistoryViewer {
     }
 
     /**
-     * Action timing for Profit/h, read once per filter pass and render rather than per row.
+     * Action timing for Profit/h per input item (its level sets the efficiency), read once per filter pass and
+     * render rather than per row.
+     * @param {string} inputItemHrid
      * @returns {{actionTime: number, efficiency: number}|null}
      */
-    getTiming() {
-        if (this.timing === undefined)
-            this.timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
-        return this.timing;
+    getTiming(inputItemHrid) {
+        if (!this.timing) this.timing = new Map();
+        if (!this.timing.has(inputItemHrid)) {
+            this.timing.set(
+                inputItemHrid,
+                alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID, inputItemHrid)
+            );
+        }
+        return this.timing.get(inputItemHrid);
     }
 
     /**
@@ -487,7 +494,7 @@ class CoinifyHistoryViewer {
      * Full render: controls + badges + table + pagination
      */
     renderTable() {
-        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
+        this.timing = new Map();
         this.renderControls();
         this.renderBadges();
 
@@ -727,7 +734,7 @@ class CoinifyHistoryViewer {
                 row.appendChild(profitCell);
 
                 row.appendChild(
-                    createProfitPerHourCell(session, profitDetail, this.getTiming(), {
+                    createProfitPerHourCell(session, profitDetail, this.getTiming(session.inputItemHrid), {
                         profit: config.COLOR_PROFIT,
                         loss: config.COLOR_LOSS,
                     })
@@ -828,7 +835,9 @@ class CoinifyHistoryViewer {
     renderTotals() {
         const container = this.modal.querySelector('.mwi-coinify-history-totals-container');
         const totals = this.computeInputItemTotals();
-        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), this.getTiming());
+        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), (hrid) =>
+            this.getTiming(hrid)
+        );
 
         const rows = totals.map((group, index) => this.buildTotalsRow(group, index));
         if (totals.length > 0) rows.push(this.buildOverallTotalsRow(totals));
@@ -1005,6 +1014,8 @@ class CoinifyHistoryViewer {
                 inputUnpriced: overall.inputUnpriced,
                 todaysPriceSessions: overall.todaysPriceSessions,
                 catalystTodaysPriceSessions: overall.catalystTodaysPriceSessions,
+                catalystUnpricedSessions: overall.catalystUnpricedSessions,
+                catalystUnrecordedSessions: overall.catalystUnrecordedSessions,
                 net,
             },
             sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid)))
@@ -1717,7 +1728,7 @@ class CoinifyHistoryViewer {
             'Data Note',
             'Profit/h',
         ];
-        const timing = alchemyProfitCalculator.getAlchemyActionTiming(COINIFY_ACTION_HRID);
+        this.timing = new Map();
 
         const rows = this.sessions.map((session) => {
             const start = formatDateTime(new Date(session.startTime));
@@ -1728,7 +1739,7 @@ class CoinifyHistoryViewer {
                     ? `${((session.totalSuccesses / session.totalAttempts) * 100).toFixed(1)}%`
                     : '—';
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
-            const perHour = csvProfitPerHour(session, detail, timing);
+            const perHour = csvProfitPerHour(session, detail, this.getTiming(session.inputItemHrid));
 
             return [
                 start,

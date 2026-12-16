@@ -309,7 +309,7 @@ class TransmuteHistoryViewer {
      */
     applyFilters() {
         this.cachedDateRange = null;
-        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
+        this.timing = new Map();
 
         for (const session of this.sessions) {
             if (!this.profitCache.has(session.id)) {
@@ -330,13 +330,20 @@ class TransmuteHistoryViewer {
     }
 
     /**
-     * Action timing for Profit/h, read once per filter pass and render rather than per row.
+     * Action timing for Profit/h per input item (its level sets the efficiency), read once per filter pass and
+     * render rather than per row.
+     * @param {string} inputItemHrid
      * @returns {{actionTime: number, efficiency: number}|null}
      */
-    getTiming() {
-        if (this.timing === undefined)
-            this.timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
-        return this.timing;
+    getTiming(inputItemHrid) {
+        if (!this.timing) this.timing = new Map();
+        if (!this.timing.has(inputItemHrid)) {
+            this.timing.set(
+                inputItemHrid,
+                alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID, inputItemHrid)
+            );
+        }
+        return this.timing.get(inputItemHrid);
     }
 
     /**
@@ -346,7 +353,7 @@ class TransmuteHistoryViewer {
      */
     getSessionProfitPerHour(session) {
         const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
-        return sessionProfitPerHour(session, detail, this.getTiming(), { shopMark: '‖' }).perHour;
+        return sessionProfitPerHour(session, detail, this.getTiming(session.inputItemHrid), { shopMark: '‖' }).perHour;
     }
 
     /**
@@ -396,7 +403,7 @@ class TransmuteHistoryViewer {
      * Full render: controls + badges + table + pagination
      */
     renderTable() {
-        this.timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
+        this.timing = new Map();
         this.renderControls();
         this.renderBadges();
 
@@ -628,7 +635,7 @@ class TransmuteHistoryViewer {
                     createProfitPerHourCell(
                         session,
                         profitDetail,
-                        this.getTiming(),
+                        this.getTiming(session.inputItemHrid),
                         {
                             profit: config.COLOR_PROFIT,
                             loss: config.COLOR_LOSS,
@@ -953,7 +960,9 @@ class TransmuteHistoryViewer {
     renderTotals() {
         const container = this.modal.querySelector('.mwi-transmute-history-totals-container');
         const totals = this.computeInputItemTotals();
-        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), this.getTiming());
+        this.hoursMap = hoursByInput(totalsSessions(this.filteredSessions, this.includePreFix), (hrid) =>
+            this.getTiming(hrid)
+        );
 
         const rows = totals.map((group, index) => this.buildTotalsRow(group, index));
         // Pooled rows sit below the per-item rows they summarize and above the
@@ -1346,6 +1355,9 @@ class TransmuteHistoryViewer {
                 inputUnpriced: overall.inputUnpriced,
                 todaysPriceSessions: overall.todaysPriceSessions,
                 catalystTodaysPriceSessions: overall.catalystTodaysPriceSessions,
+                catalystUnpricedSessions: overall.catalystUnpricedSessions,
+                catalystUnrecordedSessions: overall.catalystUnrecordedSessions,
+                catalystEstimatedSessions: overall.catalystEstimatedSessions,
                 net,
             },
             sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid))),
@@ -2494,7 +2506,7 @@ class TransmuteHistoryViewer {
             'Data Note',
             'Profit/h',
         ];
-        const timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE_ACTION_HRID);
+        this.timing = new Map();
 
         const rows = this.sessions.map((session) => {
             const start = formatDateTime(new Date(session.startTime));
@@ -2531,7 +2543,7 @@ class TransmuteHistoryViewer {
 
             // A repaired, unpriced or estimated session must not leave the
             // export looking like a clean observation of the wire
-            const perHour = csvProfitPerHour(session, detail, timing);
+            const perHour = csvProfitPerHour(session, detail, this.getTiming(session.inputItemHrid));
             const dataNote = [this.buildDataNote(session, detail), perHour.note].filter(Boolean).join('; ');
 
             return [

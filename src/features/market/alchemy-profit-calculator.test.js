@@ -2253,3 +2253,28 @@ describe('the personal-use sell-tax switch (profitCalc_excludeSellTax)', () => {
         expect(honored.decompose.profitPerHour).toBeGreaterThan(plain.decompose.profitPerHour);
     });
 });
+
+describe('getAlchemyActionTiming: the input item sets the level requirement', () => {
+    const TRANSMUTE = '/actions/alchemy/transmute';
+
+    test('passes the input item level as levelRequirementOverride, like the other alchemy calculations', () => {
+        const calls = [];
+        mocks.initClientData = {
+            actionDetailMap: { [TRANSMUTE]: { type: '/action_types/alchemy', baseTimeCost: 20e9 } },
+            itemDetailMap: {},
+        };
+        mocks.actionStats = (_details, options) => {
+            calls.push(options.levelRequirementOverride);
+            return { actionTime: 20, totalEfficiency: 10 };
+        };
+        mocks.itemPrices = {};
+        const itemDetails = { '/items/low': { itemLevel: 5 }, '/items/high': { itemLevel: 120 } };
+        mocks.initClientData.itemDetailMap = itemDetails;
+
+        const timing = alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE, '/items/high');
+        alchemyProfitCalculator.getAlchemyActionTiming(TRANSMUTE, '/items/low');
+
+        expect(calls).toEqual([120, 5]);
+        expect(timing).toEqual({ actionTime: 20, efficiency: 0.1 });
+    });
+});

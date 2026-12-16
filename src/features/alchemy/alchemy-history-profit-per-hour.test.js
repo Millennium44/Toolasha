@@ -15,7 +15,7 @@ const START = Date.UTC(2026, 11, 1);
 const HOUR_MS = 3600 * 1000;
 const ACTION_SECONDS = 3;
 
-const mocks = vi.hoisted(() => ({ prices: {}, timing: null }));
+const mocks = vi.hoisted(() => ({ prices: {}, timing: null, timingFor: null }));
 
 vi.mock('../../core/storage.js', () => ({
     default: { get: async (_key, _store, fallback) => fallback, set: async () => true },
@@ -23,7 +23,12 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('./transmute-history-tracker.js', () => ({ transmuteHistoryTracker: { loadSessions: async () => [] } }));
 vi.mock('./decompose-history-tracker.js', () => ({ decomposeHistoryTracker: { loadSessions: async () => [] } }));
 vi.mock('./coinify-history-tracker.js', () => ({ coinifyHistoryTracker: { loadSessions: async () => [] } }));
-vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: { getAlchemyActionTiming: () => mocks.timing } }));
+vi.mock('../market/alchemy-profit-calculator.js', () => ({
+    default: {
+        getAlchemyActionTiming: (actionHrid, itemHrid) =>
+            mocks.timingFor ? mocks.timingFor(actionHrid, itemHrid) : mocks.timing,
+    },
+}));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: () => true,
@@ -340,5 +345,52 @@ describe.each(VIEWERS)('%s history: CSV', (kind, viewer) => {
         expect(captureCsv().split('\n')[1].endsWith(',""')).toBe(true);
         draw(viewer, [session({ lastActivityTime: undefined, totalAttempts: 3600 })]);
         expect(captureCsv().split('\n')[1]).toContain('hours estimated');
+    });
+});
+
+describe.each(VIEWERS)('%s history: action timing is asked per input item and cached', (kind, viewer) => {
+    test('each distinct input item gets its own timing, once per draw', () => {
+        const calls = [];
+        const original = mocks.timing;
+        mocks.timingFor = (actionHrid, itemHrid) => {
+            calls.push(itemHrid);
+            return itemHrid === OTHER ? { actionTime: 6, efficiency: 0 } : { actionTime: 3, efficiency: 0 };
+        };
+        mocks.prices[OTHER] = 500;
+        // no end time: hours come from attempts x the timing of THAT item's level
+        const a = session({ id: 'a', lastActivityTime: undefined, totalAttempts: 1200 });
+        const a2 = session({ id: 'a2', lastActivityTime: undefined, totalAttempts: 1200 });
+        const b = session({ id: 'b', inputItemHrid: OTHER, lastActivityTime: undefined, totalAttempts: 1200 });
+        draw(viewer, [a, a2, b]);
+        mocks.timingFor = null;
+        mocks.timing = original;
+        expect([...new Set(calls)].sort()).toEqual([GEM, OTHER]);
+        expect(calls.filter((c) => c === GEM).length).toBe(1);
+        const cells = perHourCells(kind).map((c) => c.title);
+        // 1200 x 3 s = 1 h for a gem session, 1200 x 6 s = 2 h for the ruby one
+        expect(cells.some((t) => t.startsWith('60 min'))).toBe(true);
+        expect(cells.some((t) => t.startsWith('120 min'))).toBe(true);
+    });
+});
+
+describe('totals Profit/h carries the input and catalyst marks Net is built on', () => {
+    const base = { net: 1000, revenueUnpriced: false, inputUnpriced: false, todaysPriceSessions: 0 };
+    const hours = { hours: 1, estimated: false, unknown: false };
+    test.each([
+        [{ inputUnpriced: true }, '*'],
+        [{ catalystUnpricedSessions: 1 }, '†'],
+        [{ catalystUnrecordedSessions: 1 }, '‡'],
+        [{ catalystEstimatedSessions: 1 }, '◇'],
+    ])('%j marks the figure with %s and says so in the tooltip', async (flags, mark) => {
+        const { totalsProfitPerHour } = await import('./alchemy-session-hours.js');
+        const result = totalsProfitPerHour({ ...base, ...flags }, hours);
+        expect(result.text).toBe('1.0K' + mark);
+        expect(result.title).toContain(mark);
+    });
+
+    test.each(VIEWERS)('%s: an unpriced-input session marks its row and All items', (kind, viewer) => {
+        mocks.prices = { [DUST]: 1000 };
+        draw(viewer, [session({ costs: undefined })]);
+        for (const { cell } of totalsLastCells(kind)) expect(cell.textContent).toContain('*');
     });
 });
