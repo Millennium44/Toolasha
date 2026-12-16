@@ -427,6 +427,17 @@ describe('disable unregisters the setting-change listeners it registered', () =>
         expect(settingListeners.actionPanel_maxProduceable).toHaveLength(1);
         expect(settingListeners.actionPanel_showProfitPerHour_production).toHaveLength(1);
         expect(settingListeners.actionPanel_showExpPerHour_production).toHaveLength(1);
+        expect(settingListeners.actions_artisanMaterialMode).toHaveLength(1);
+    });
+
+    test('changing the Artisan requirement mode redraws the counts', async () => {
+        await maxProduceable.initialize();
+        const redraw = vi.spyOn(maxProduceable, 'updateAllCounts').mockImplementation(async () => {});
+        for (const callback of settingListeners.actions_artisanMaterialMode || []) callback('worst-case');
+        expect(redraw).toHaveBeenCalled();
+        redraw.mockRestore();
+        maxProduceable.disable();
+        expect(settingListeners.actions_artisanMaterialMode).toHaveLength(0);
     });
 });
 

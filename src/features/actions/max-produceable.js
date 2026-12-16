@@ -169,7 +169,12 @@ class MaxProduceable {
             this.updateAllCounts();
         };
         config.onSettingChange('profitCalc_pricingMode', this.pricingModeHandler);
-        for (const key of [...PATIENT_TICK_SETTING_KEYS, IRONCOW_VALUATION_SETTING, SELL_TAX_SETTING]) {
+        for (const key of [
+            ...PATIENT_TICK_SETTING_KEYS,
+            IRONCOW_VALUATION_SETTING,
+            SELL_TAX_SETTING,
+            'actions_artisanMaterialMode',
+        ]) {
             config.onSettingChange(key, this.pricingModeHandler);
         }
 
@@ -1138,7 +1143,12 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
 
             if (this.pricingModeHandler) {
                 config.offSettingChange('profitCalc_pricingMode', this.pricingModeHandler);
-                for (const key of [...PATIENT_TICK_SETTING_KEYS, IRONCOW_VALUATION_SETTING, SELL_TAX_SETTING]) {
+                for (const key of [
+                    ...PATIENT_TICK_SETTING_KEYS,
+                    IRONCOW_VALUATION_SETTING,
+                    SELL_TAX_SETTING,
+                    'actions_artisanMaterialMode',
+                ]) {
                     config.offSettingChange(key, this.pricingModeHandler);
                 }
                 this.pricingModeHandler = null;
