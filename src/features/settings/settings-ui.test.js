@@ -330,6 +330,7 @@ vi.mock('../../core/config.js', () => ({
             return mocks.settingsMap;
         },
         getSetting: (id) => mocks.settingsMap[id]?.isTrue ?? false,
+        readDeviceLivePrices: async () => mocks.deviceLivePrices,
         getSettingValue: (id, fallback = null) => mocks.settingsMap[id]?.value ?? fallback,
         setSetting: (id, value) => {
             mocks.written.push([id, value]);
@@ -1623,6 +1624,56 @@ describe('the search box', () => {
         expect(applied).toHaveBeenCalledTimes(1);
         expect(row('networth').style.display).toBe('flex');
         applied.mockRestore();
+    });
+});
+
+describe('the device-wide live prices box', () => {
+    function gameSettingsPanel() {
+        const host = document.createElement('div');
+        host.className = 'SettingsPanel_tabsComponentContainer__abc';
+        const tabs = document.createElement('div');
+        tabs.className = 'MuiTabs-flexContainer';
+        const panels = document.createElement('div');
+        panels.className = 'TabsComponent_tabPanelsContainer__def';
+        host.append(tabs, panels);
+        document.body.appendChild(host);
+    }
+
+    afterEach(() => {
+        mocks.loadResult = null;
+        mocks.deviceLivePrices = undefined;
+    });
+
+    test("shows the device copy the market reads, not this character's stale stored one", async () => {
+        // Turned off from another character: the device copy says off, this character's record still says on
+        mocks.loadResult = { pricing_useLivePrices: { id: 'pricing_useLivePrices', type: 'checkbox', isTrue: true } };
+        mocks.deviceLivePrices = false;
+        gameSettingsPanel();
+
+        await settingsUI.injectSettingsTab();
+
+        expect(settingsUI.currentSettings.pricing_useLivePrices.isTrue).toBe(false);
+    });
+
+    test('shows on when the device copy is on and the character record says off', async () => {
+        mocks.loadResult = { pricing_useLivePrices: { id: 'pricing_useLivePrices', type: 'checkbox', isTrue: false } };
+        mocks.deviceLivePrices = true;
+        gameSettingsPanel();
+
+        await settingsUI.injectSettingsTab();
+
+        expect(settingsUI.currentSettings.pricing_useLivePrices.isTrue).toBe(true);
+    });
+
+    test('an unreadable device copy keeps what config is running with', async () => {
+        mocks.loadResult = { pricing_useLivePrices: { id: 'pricing_useLivePrices', type: 'checkbox', isTrue: true } };
+        mocks.deviceLivePrices = undefined;
+        gameSettingsPanel();
+
+        await settingsUI.injectSettingsTab();
+
+        // config's own map (the mock's settingsMap) has no live-prices entry: it runs with off
+        expect(settingsUI.currentSettings.pricing_useLivePrices.isTrue).toBe(false);
     });
 });
 

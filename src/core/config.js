@@ -1072,6 +1072,15 @@ class Config {
     }
 
     /**
+     * The device-wide live-prices value as stored now: what the market reads at the next load. The settings panel
+     * shows this rather than a character's stored copy, which another character's change leaves behind.
+     * @returns {Promise<boolean|null|undefined>} null when never set on this device, undefined when unreadable
+     */
+    readDeviceLivePrices() {
+        return this._readLivePricesMirror();
+    }
+
+    /**
      * Make the in-memory setting follow the device copy. A character's stored value never overrides it;
      * it only seeds the device copy when none exists yet.
      * @param {boolean|null} deviceValue - What _readLivePricesMirror returned

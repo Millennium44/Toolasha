@@ -26,6 +26,7 @@ A market tile's number now counts plain copies, and enhanced copies show as a sm
 - A cost summary is marked partial when a material cannot be priced for being non-tradable.
 - A custom tab bound to one of two same-named loadouts follows the right one's enhancement level.
 - After a Clear on a device whose clock runs fast, an entry recorded right after a reload is no longer dropped.
+- The test server's "Use live-server prices" box now shows the device-wide value the market uses; turned off from another character, it no longer stays ticked.
 
 ### Net worth chart skips shrines it has not loaded
 

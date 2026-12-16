@@ -82,6 +82,8 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 
 const COLLAPSED_GROUPS_KEY = 'toolasha_collapsedGroups';
+/** The device-wide live-prices setting (see _overlayDeviceLivePrices) */
+const LIVE_PRICES_SETTING_ID = 'pricing_useLivePrices';
 
 /**
  * Normalize typed hex color text to lowercase #rrggbb.
@@ -543,8 +545,13 @@ class SettingsUI {
             // Reload current settings from storage to ensure latest values,
             // alongside the panel-only state that is read on first open
             // rather than at startup
-            const [currentSettings] = await Promise.all([settingsStorage.loadSettings(), this.loadPanelState()]);
+            const [currentSettings, , deviceLivePrices] = await Promise.all([
+                settingsStorage.loadSettings(),
+                this.loadPanelState(),
+                config.readDeviceLivePrices?.(),
+            ]);
             this.currentSettings = currentSettings;
+            this._overlayDeviceLivePrices(deviceLivePrices);
             // The stored read can predate an Iron Cow reconcile that finished while it was in flight;
             // while the mode is on, its runtime values are the truth for the settings it manages. Off,
             // the fresh read wins: another tab may have changed one, and config does not hear that
@@ -2043,6 +2050,19 @@ class SettingsUI {
         this._overlayIronCowValues();
         this._syncIronCowSettingInputs();
         this.applyDisabledByState();
+    }
+
+    /**
+     * Live prices is device-wide: the market reads the device copy at load, and a character's stored copy is left
+     * behind when another character changes it. Show the device copy, so the box never reads on while prices are
+     * the test server's.
+     * @param {boolean|null|undefined} deviceValue - What config.readDeviceLivePrices answered
+     */
+    _overlayDeviceLivePrices(deviceValue) {
+        const own = this.currentSettings?.[LIVE_PRICES_SETTING_ID];
+        if (!own) return;
+        own.isTrue =
+            typeof deviceValue === 'boolean' ? deviceValue : config.getSetting(LIVE_PRICES_SETTING_ID) === true;
     }
 
     /**
