@@ -197,7 +197,7 @@ describe('the figures', () => {
         game.metrics = { successRate: 0.55, actionsPerHour: 100 };
         const section = mount(10);
         expect(text(section)).toContain('Elusiveness success rate: 55.0%');
-        expect(text(section)).toContain('Catalyst and tea spend not counted');
+        expect(text(section)).toContain('Catalyst and tea spend of Elusiveness not counted');
     });
 
     test('books needed changes redraw the totals; none shows no verdict', () => {
@@ -500,18 +500,6 @@ describe('time at your gold rate', () => {
         const counted = mount(10);
         expect(chosenName(counted)).toBe('Elusiveness');
     });
-
-    test('Best values a retransmuted drop net of its time: a drop worth keeping as an input at no gold rate is sold with one', () => {
-        game.sell['/items/spike_shell'] = 70;
-        // Worth (1000 - 500) / 6 = 83 as an input against 69 sold: retransmuted
-        const free = mount(10, { all: 'best' });
-        expect(pressed(free, '/items/spike_shell', 'retransmute')).toBe(true);
-        document.body.innerHTML = '';
-        // Time adds 1,000 a book: (1000 - 500 - 1000) / 6 is below the sale
-        game.goldRate = 360000;
-        const timed = mount(10, { all: 'best' });
-        expect(pressed(timed, '/items/spike_shell', 'sell')).toBe(true);
-    });
 });
 
 describe('the gold rate setting', () => {
@@ -546,5 +534,51 @@ describe('the gold rate setting', () => {
         game.goldRate = 0;
         config.setSettingValue(GOLD_KEY, 0);
         expect(config.settingChangeCallbacks[GOLD_KEY]).toHaveLength(0);
+    });
+});
+
+describe('Best minimizes the net cost per book (Codex review)', () => {
+    const perBook = (section) => verdictText(section).match(/([\d.,]+K?) per book by transmuting/)[1];
+
+    test('with a dear book and a good resale, Best sells: 812 a book, not the 1.1K of retransmuting everything', () => {
+        game.buy[FRENZY] = 5000;
+        game.buy[ELUSIVENESS] = 100;
+        for (const hrid of ['/items/provoke', '/items/spike_shell', '/items/vampirism', ELUSIVENESS]) {
+            game.sell[hrid] = 200;
+        }
+        const sell = mount(10, { all: 'sell' });
+        const sold = perBook(sell);
+        document.body.innerHTML = '';
+        const again = mount(10, { all: 'retransmute' });
+        const retransmuted = perBook(again);
+        document.body.innerHTML = '';
+        const best = mount(10, { all: 'best' });
+        expect(sold).toBe('812');
+        expect(retransmuted).toBe('1.1K');
+        expect(perBook(best)).toBe(sold);
+        expect(pressed(best, '/items/provoke', 'sell')).toBe(true);
+    });
+
+    test('a drop with no sell price is retransmuted by Best, never sold at nothing', () => {
+        delete game.sell['/items/vampirism'];
+        const section = mount(10, { all: 'best' });
+        expect(pressed(section, '/items/vampirism', 'retransmute')).toBe(true);
+    });
+});
+
+describe('a book whose catalyst and tea spend has no figure (Codex review)', () => {
+    test('a transmuted-again drop without terms is named, not silently left out of the verdict and the table', () => {
+        game.buy[FRENZY] = 2000;
+        game.terms = (hrid) =>
+            hrid === '/items/provoke'
+                ? null
+                : { successRate: 0.5, actionsPerHour: 3600, coinCost: 50, bulkMultiplier: 1 };
+        game.metrics = { successRate: 0.5, actionsPerHour: 3600 };
+        const section = mount(10, { all: 'retransmute' });
+        pressRow(section, ELUSIVENESS);
+        expect(text(section)).toContain('Catalyst and tea spend of Provoke');
+        expect(verdictText(section)).toContain('Not complete: catalyst and tea spend of Provoke');
+        expect(rowText(section, ELUSIVENESS)).toContain('catalyst/tea not counted');
+        expect(rowText(section, '/items/spike_shell')).toContain('catalyst/tea not counted');
     });
 });

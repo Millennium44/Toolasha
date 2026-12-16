@@ -176,14 +176,6 @@ function timeState(plan, goldRate, members) {
     return { state: 'ok', cost: plan.hoursPerBook * goldRate };
 }
 
-/**
- * The time value of a chain for the Best comparison; 0 when time is not counted.
- * @returns {number}
- */
-function timeValue(plan, goldRate, members) {
-    return timeState(plan, goldRate, members).cost ?? 0;
-}
-
 /** The Lookup's labels, in its words; the explanations are this panel's own */
 const MODE_LABELS = { keep: 'Keep', sell: 'Sell', retransmute: 'Retransmute' };
 const MODE_TITLES = {
@@ -445,40 +437,71 @@ export function createTransmuteSection({ targetHrid }) {
     }
 
     /**
-     * The choice each other drop is worked with. Best is whichever pays more: its sale after tax, or its worth as
-     * one more input (the books it yields when every source is transmuted again, at the book's buy price, less
-     * the fees); Sell where it cannot be transmuted, or where one side has no price to compare.
-     * @param {Map<string, Object>} members
+     * The choice each other drop is worked with. A row's own press and the All rows choice are taken as given.
+     * Best chooses the rest by the result: the cheapest net cost per book (time counted when it is) of any
+     * source, over the Sell / Retransmute choices of the drops it is free to set. It starts from every free drop
+     * sold and from every one transmuted again, takes the better, then flips one drop at a time while that
+     * lowers the cost. A drop with no sell price cannot be sold, so it starts (and stays) retransmuted where it
+     * can be; one nothing can transmute is sold.
+     * @param {Object} shared - `{terms, members, goldRate}`
      * @returns {Map<string, 'keep'|'sell'|'retransmute'>}
      */
-    function effectiveModes(members, goldRate) {
-        const targetPrice = priceOf(rowOf(targetHrid, 'buy'));
-        const best = (hrid) => {
-            if (!retransmutable(hrid)) return 'sell';
-            const sell = priceOf(rowOf(hrid, 'sell'));
-            const sellAfterTax = sell === null ? null : calculatePriceAfterTax(sell);
-            const chain = chainPlan({ sourceHrid: hrid, targetHrid, members, retransmute: sourceHrids });
-            const again =
-                chain && targetPrice !== null
-                    ? (targetPrice - chain.runningCostPerBook - timeValue(chain, goldRate, members)) /
-                      chain.sourceItemsPerBook
-                    : null;
-            if (again === null) return 'sell';
-            if (sellAfterTax === null) return 'retransmute';
-            return again > sellAfterTax ? 'retransmute' : 'sell';
-        };
-        const result = new Map();
+    function effectiveModes(shared) {
+        const fixed = new Map();
+        const free = [];
         for (const hrid of sideHrids) {
             const own = state.modes.get(hrid);
-            let mode;
+            let mode = null;
             if (own) mode = own;
             else if (state.allRows === 'sell' || state.allRows === 'keep') mode = state.allRows;
-            else if (state.allRows === 'retransmute') mode = retransmutable(hrid) ? 'retransmute' : best(hrid);
-            else mode = best(hrid);
+            else if (state.allRows === 'retransmute' && retransmutable(hrid)) mode = 'retransmute';
             if (mode === 'retransmute' && !retransmutable(hrid)) mode = 'sell';
-            result.set(hrid, mode);
+            if (mode) fixed.set(hrid, mode);
+            else if (!retransmutable(hrid)) fixed.set(hrid, 'sell');
+            else free.push(hrid);
         }
-        return result;
+        const unsellable = new Set(free.filter((hrid) => priceOf(rowOf(hrid, 'sell')) === null));
+        const choosable = free.filter((hrid) => !unsellable.has(hrid));
+
+        const costOf = (modes) => {
+            let cost = Infinity;
+            for (const source of sources) {
+                const net = evaluate(source, { ...shared, modes }).net;
+                if (net?.status === 'ok' && net.costPerBook < cost) cost = net.costPerBook;
+            }
+            return cost;
+        };
+        const build = (choice) => {
+            const modes = new Map(fixed);
+            for (const hrid of unsellable) modes.set(hrid, 'retransmute');
+            for (const hrid of choosable) modes.set(hrid, choice.get(hrid));
+            return modes;
+        };
+        const all = (mode) => new Map(choosable.map((hrid) => [hrid, mode]));
+
+        let choice = all('sell');
+        let cost = costOf(build(choice));
+        const again = all('retransmute');
+        const againCost = costOf(build(again));
+        if (againCost < cost - 1e-9) {
+            choice = again;
+            cost = againCost;
+        }
+        for (let pass = 0; pass < 6; pass++) {
+            let changed = false;
+            for (const hrid of choosable) {
+                const flipped = new Map(choice);
+                flipped.set(hrid, choice.get(hrid) === 'sell' ? 'retransmute' : 'sell');
+                const flippedCost = costOf(build(flipped));
+                if (flippedCost < cost - 1e-9) {
+                    choice = flipped;
+                    cost = flippedCost;
+                    changed = true;
+                }
+            }
+            if (!changed) break;
+        }
+        return build(choice);
     }
 
     /**
@@ -525,6 +548,8 @@ export function createTransmuteSection({ targetHrid }) {
             net,
             chain: members2,
             again,
+            // Every book the chain transmutes needs its catalyst and tea spend; one without a figure leaves it out
+            incomplete: plan ? plan.transmuted.filter((hrid) => !termsBy.get(hrid)?.extrasKnown) : [],
             time,
             goldRate,
         };
@@ -535,7 +560,7 @@ export function createTransmuteSection({ targetHrid }) {
      */
     function render() {
         const shared = readMembers();
-        shared.modes = effectiveModes(shared.members, shared.goldRate);
+        shared.modes = effectiveModes(shared);
         const evaluations = sources.map((s) => evaluate(s, shared));
         // The cheapest net cost among sources with every price known; an unpriced source never wins
         let cheapest = null;
@@ -578,8 +603,10 @@ export function createTransmuteSection({ targetHrid }) {
                 const isChosen = e === chosen;
                 let net;
                 if (!e.plan) net = 'cannot make it';
-                else if (e.net.status === 'ok') net = formatKMB(Math.round(e.net.costPerBook));
-                else {
+                else if (e.net.status === 'ok') {
+                    net = formatKMB(Math.round(e.net.costPerBook));
+                    if (e.incomplete.length) net += ' (catalyst/tea not counted)';
+                } else {
                     const names = e.net.missing.map((m) =>
                         m === 'source' ? e.source.name : m === 'target' ? targetName : nameOf(m)
                     );
@@ -632,9 +659,10 @@ export function createTransmuteSection({ targetHrid }) {
                 (again.length ? `; also transmuting ${again.join(', ')}` : '') +
                 ')'
         );
-        if (!terms.extrasKnown) {
+        if (chosen.incomplete.length) {
+            const names = chosen.incomplete.map((h) => esc(nameOf(h))).join(', ');
             lines.push(
-                '<span style="color: #999;">Catalyst and tea spend not counted (the alchemy calculator has no figure).</span>'
+                `<span style="color: #999;">Catalyst and tea spend of ${names} not counted (the alchemy calculator has no figure).</span>`
             );
         }
 
@@ -729,6 +757,7 @@ export function createTransmuteSection({ targetHrid }) {
         verdictBox.innerHTML = `
             <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}</div>
             ${coinsLine}
+            ${chosen.incomplete.length ? `<div style="color: #999; font-size: 0.9em;">Not complete: catalyst and tea spend of ${esc(chosen.incomplete.map(nameOf).join(', '))} is unknown and left out.</div>` : ''}
             <div style="color: #999; font-size: 0.9em;">${formatKMB(Math.round(verdict.costPerBook))} per book by transmuting vs ${formatKMB(Math.round(verdict.targetPrice))} to buy</div>
             <div>${breakeven}</div>
         `;
