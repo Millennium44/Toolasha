@@ -22,6 +22,7 @@
  *    included, `resolveItemPrice`), resales on its sell side after market tax
  */
 
+import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { alchemyProfitCalculator } from '../../utils/bundle-bridge.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
@@ -29,6 +30,9 @@ import { getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-
 import { resolveItemPrice, calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { transmuteSourcesOf, chainPlan, sourceItemRange, transmuteVerdict } from '../../utils/book-transmute.js';
 import { canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
+
+/** The setting `retransmuteGoldRate` reads (the Lookup's own gold rate); a change redraws an open section */
+const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 import { formatKMB, numberFormatter, timeReadable } from '../../utils/formatters.js';
 
 /** The catalyst choices offered; null reads the catalyst set in the alchemy panel */
@@ -49,7 +53,7 @@ let subscribed = false;
 function refreshLiveSections() {
     for (const section of [...liveSections]) {
         if (!section.element.isConnected) {
-            liveSections.delete(section);
+            section.dispose();
             continue;
         }
         section.refreshDefaults();
@@ -61,7 +65,7 @@ function refreshLiveSections() {
  * @returns {void}
  */
 export function disposeTransmuteSections() {
-    liveSections.clear();
+    for (const section of [...liveSections]) section.dispose();
 }
 
 /**
@@ -742,7 +746,22 @@ export function createTransmuteSection({ targetHrid }) {
             render();
         },
         refreshDefaults,
+        /**
+         * Stop watching: the section is gone or the feature is off.
+         * @returns {void}
+         */
+        dispose() {
+            liveSections.delete(section);
+            unwatchGoldRate?.();
+            unwatchGoldRate = null;
+        },
     };
+
+    // The time line follows the gold rate setting while the section is open
+    let unwatchGoldRate = config.onSettingChange?.(GOLD_RATE_SETTING, () => {
+        if (!element.isConnected) section.dispose();
+        else render();
+    });
 
     refreshDefaults();
     liveSections.add(section);

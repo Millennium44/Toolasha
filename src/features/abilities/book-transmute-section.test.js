@@ -50,7 +50,9 @@ vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     calculatePriceAfterTax: (price) => price * 0.98,
 }));
 
-const { createTransmuteSection } = await import('./book-transmute-section.js');
+const { createTransmuteSection, disposeTransmuteSections } = await import('./book-transmute-section.js');
+const { default: config } = await import('../../core/config.js');
+const GOLD_KEY = 'actionPanel_craftingPlanGoldPerHour';
 
 const drop = (name) => ({ itemHrid: `/items/${name}`, dropRate: 0.2, minCount: 1, maxCount: 1 });
 const table = () => ['provoke', 'elusiveness', 'frenzy', 'spike_shell', 'vampirism'].map(drop);
@@ -509,5 +511,40 @@ describe('time at your gold rate', () => {
         game.goldRate = 360000;
         const timed = mount(10, { all: 'best' });
         expect(pressed(timed, '/items/spike_shell', 'sell')).toBe(true);
+    });
+});
+
+describe('the gold rate setting', () => {
+    beforeEach(() => {
+        config.settingsMap[GOLD_KEY] = { id: GOLD_KEY, type: 'number', value: 0 };
+        vi.spyOn(config, 'saveSettings').mockImplementation(() => {});
+    });
+
+    test('changing it through config redraws an open section with the time line', () => {
+        const section = mount(10);
+        expect(text(section)).toContain('No gold rate set');
+        game.goldRate = 360000;
+        config.setSettingValue(GOLD_KEY, 360000);
+        expect(text(section)).toContain('Time: ~1m 40s for 10 books');
+        expect(text(section)).not.toContain('No gold rate set');
+    });
+
+    test('a disposed section is not redrawn', () => {
+        const section = mount(10);
+        disposeTransmuteSections();
+        game.goldRate = 360000;
+        config.setSettingValue(GOLD_KEY, 360000);
+        expect(text(section)).toContain('No gold rate set');
+    });
+
+    test('a section whose modal closed stops listening on the next change', () => {
+        const section = mount(10);
+        section.element.remove();
+        game.goldRate = 360000;
+        config.setSettingValue(GOLD_KEY, 360000);
+        expect(text(section)).toContain('No gold rate set');
+        game.goldRate = 0;
+        config.setSettingValue(GOLD_KEY, 0);
+        expect(config.settingChangeCallbacks[GOLD_KEY]).toHaveLength(0);
     });
 });
