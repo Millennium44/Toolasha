@@ -190,19 +190,24 @@ describe.each(VIEWERS)('%s history: Profit/h on a session row', (kind, viewer) =
         expect(cell.title).toContain('today');
     });
 
-    test('an unpriced input is a dash, never 0', () => {
+    test("an unpriced input shows the figure with the Profit cell's * mark, not a dash", () => {
         mocks.prices = { [DUST]: 1000 };
-        draw(viewer, [session({ costs: undefined })]);
-        expect(perHourCells(kind)[0].textContent).toBe('—');
+        const s = session({ costs: undefined });
+        draw(viewer, [s]);
+        const detail = viewer.computeSessionProfit(s);
+        const cell = perHourCells(kind)[0];
+        expect(detail.inputUnpriced).toBe(true);
+        expect(cell.textContent).toBe(formatKMB(detail.profit, 1) + '*');
+        expect(cell.title).toContain('unpriced');
     });
 });
 
-describe('transmute history: an unpriced output is a dash', () => {
+describe('transmute history: an unpriced output keeps the ¶ mark', () => {
     test('revenue unpriced', () => {
         draw(transmuteHistoryViewer, [
             session({ results: { [DUST]: { count: 8, totalValue: 0, priceEach: 0, unpriced: true } } }),
         ]);
-        expect(perHourCells('transmute')[0].textContent).toBe('—');
+        expect(perHourCells('transmute')[0].textContent).toMatch(/¶$/);
     });
 });
 
@@ -253,10 +258,24 @@ describe.each(VIEWERS)('%s history: Profit/h in the totals', (kind, viewer) => {
         expect(all.cell.textContent).toContain('≈');
     });
 
-    test('a group with an unpriced input is a dash', () => {
+    test('one partly unpriced session marks the totals figure; the figure still shows', () => {
         mocks.prices = { [DUST]: 1000 };
-        draw(viewer, [session({ costs: undefined })]);
-        expect(totalsLastCells(kind)[0].cell.textContent).toBe('—');
+        const ok = session({ id: 'ok', hours: 1 });
+        const bad = session({
+            id: 'bad',
+            hours: 1,
+            results: { [DUST]: { count: 8, totalValue: 0, priceEach: 0, unpriced: true } },
+        });
+        draw(viewer, [ok, bad]);
+        const all = totalsLastCells(kind).find((r) => r.label === 'All items').cell;
+        const group = totalsLastCells(kind)[0].cell;
+        expect(all.textContent).not.toBe('—');
+        expect(group.textContent).not.toBe('—');
+        if (kind !== 'coinify') {
+            expect(group.textContent).toMatch(/¶/);
+            expect(all.textContent).toMatch(/¶/);
+            expect(group.title).toContain('unpriced');
+        }
     });
 
     test('a filter on the input item narrows the hours with the net', () => {

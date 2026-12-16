@@ -52,7 +52,7 @@ export function getSessionHours(session, timing) {
  * @param {{actionTime: number, efficiency: number}|null} timing
  * @returns {{text: string, title: string|undefined, perHour: number|null, estimated?: boolean}}
  */
-export function sessionProfitPerHour(session, detail, timing) {
+export function sessionProfitPerHour(session, detail, timing, { shopMark = '' } = {}) {
     const hoursInfo = getSessionHours(session, timing);
     if (!hoursInfo) {
         return {
@@ -64,17 +64,25 @@ export function sessionProfitPerHour(session, detail, timing) {
     if (hoursInfo.hours * 3600 < MIN_PROFIT_PER_HOUR_SECONDS) {
         return { text: '—', perHour: null, title: 'Under 5 minutes of activity — too short for a per-hour figure.' };
     }
-    if (detail.inputUnpriced || detail.revenueUnpriced || !Number.isFinite(detail.profit)) {
-        return {
-            text: '—',
-            perHour: null,
-            title: 'Profit is incomplete (an input or output could not be priced), so no per-hour figure is given.',
-        };
-    }
+    if (!Number.isFinite(detail.profit)) return { text: '—', perHour: null, title: undefined };
     const perHour = detail.profit / hoursInfo.hours;
     const todays = detail.inputAtTodaysPrice || detail.catalystAtTodaysPrice;
-    const mark = todays || hoursInfo.estimated ? TODAYS_PRICE_MARK : '';
+    // The same marks the Profit cell carries, in the same order
+    const mark =
+        (detail.inputUnpriced ? '*' : '') +
+        (todays || hoursInfo.estimated ? TODAYS_PRICE_MARK : '') +
+        (detail.catalystUnpriced ? '†' : '') +
+        (detail.catalystUnrecorded ? '‡' : '') +
+        (detail.catalystEstimated ? '◇' : '') +
+        (detail.revenueUnpriced ? '¶' : '') +
+        (detail.revenueShopValued ? shopMark : '');
     const notes = [];
+    if (detail.inputUnpriced) notes.push('* an input is unpriced — profit is incomplete, not zero-cost.');
+    if (detail.revenueUnpriced) notes.push('¶ an output is unpriced — incomplete, not zero.');
+    if (detail.catalystUnpriced) notes.push('† a catalyst could not be priced — excluded, not zero.');
+    if (detail.catalystUnrecorded) notes.push('‡ catalyst not recorded — excluded, not zero.');
+    if (detail.catalystEstimated) notes.push('◇ catalyst estimated, not measured.');
+    if (detail.revenueShopValued) notes.push(`${shopMark} includes a shop-derived value, not a market price.`);
     if (hoursInfo.estimated)
         notes.push("Hours estimated from attempts at today's action speed — no end time was recorded.");
     if (todays) notes.push("Profit uses today's market for some of its inputs.");
@@ -133,15 +141,9 @@ export function sumHours(entries) {
  * @param {{hours: number, estimated: boolean, unknown: boolean}} hours - Summed session hours
  * @returns {{text: string, title: string|undefined}}
  */
-export function totalsProfitPerHour(group, hours) {
+export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if (group.impossible) {
         return { text: '—', title: 'Counts in this group are flagged as impossible — no per-hour figure is given.' };
-    }
-    if (group.revenueUnpriced || group.inputUnpriced) {
-        return {
-            text: '—',
-            title: 'Net is incomplete (an input or output could not be priced), so no per-hour figure is given.',
-        };
     }
     if (hours.unknown || !(hours.hours > 0)) {
         return { text: '—', title: "Some sessions have no end time and today's action time could not be read." };
@@ -149,10 +151,16 @@ export function totalsProfitPerHour(group, hours) {
     const net = group.net;
     if (!Number.isFinite(net)) return { text: '—', title: undefined };
     const todays = (group.todaysPriceSessions || 0) > 0 || (group.catalystTodaysPriceSessions || 0) > 0;
-    const mark = todays || hours.estimated ? TODAYS_PRICE_MARK : '';
+    // The marks the Net cell carries, plus ≈
+    const mark =
+        (todays || hours.estimated ? TODAYS_PRICE_MARK : '') +
+        (group.revenueUnpriced ? '¶' : '') +
+        (group.revenueShopValued ? shopMark : '');
     const notes = [`Net over ${hours.hours.toFixed(1)} hours of recorded session time.`];
     if (hours.estimated) notes.push("Some sessions' hours are estimated from attempts at today's action speed.");
     if (todays) notes.push("Some inputs are priced at today's market.");
+    if (group.revenueUnpriced) notes.push('Includes an unpriced output — this figure is incomplete, not confirmed.');
+    if (group.revenueShopValued) notes.push('Includes an output valued at its best Labyrinth Shop conversion.');
     return { text: formatKMB(net / hours.hours, 1) + mark, title: notes.join(' ') };
 }
 
@@ -164,8 +172,8 @@ export function totalsProfitPerHour(group, hours) {
  * @param {{profit: string, loss: string}} colors
  * @returns {HTMLTableCellElement}
  */
-export function createProfitPerHourCell(session, detail, timing, colors) {
-    const { text, title, perHour } = sessionProfitPerHour(session, detail, timing);
+export function createProfitPerHourCell(session, detail, timing, colors, options = {}) {
+    const { text, title, perHour } = sessionProfitPerHour(session, detail, timing, options);
     const td = document.createElement('td');
     td.textContent = text;
     const color = perHour === null ? '#888' : perHour >= 0 ? colors.profit : colors.loss;

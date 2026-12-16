@@ -346,7 +346,7 @@ class TransmuteHistoryViewer {
      */
     getSessionProfitPerHour(session) {
         const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
-        return sessionProfitPerHour(session, detail, this.getTiming()).perHour;
+        return sessionProfitPerHour(session, detail, this.getTiming(), { shopMark: '‖' }).perHour;
     }
 
     /**
@@ -625,10 +625,16 @@ class TransmuteHistoryViewer {
                 row.appendChild(profitCell);
 
                 row.appendChild(
-                    createProfitPerHourCell(session, profitDetail, this.getTiming(), {
-                        profit: config.COLOR_PROFIT,
-                        loss: config.COLOR_LOSS,
-                    })
+                    createProfitPerHourCell(
+                        session,
+                        profitDetail,
+                        this.getTiming(),
+                        {
+                            profit: config.COLOR_PROFIT,
+                            loss: config.COLOR_LOSS,
+                        },
+                        { shopMark: '‖' }
+                    )
                 );
 
                 // Delete
@@ -1130,7 +1136,7 @@ class TransmuteHistoryViewer {
         const hours = group.pooled
             ? sumHours(group.memberHrids.map((hrid) => this.hoursMap?.get(hrid)))
             : sumHours([this.hoursMap?.get(group.inputItemHrid)]);
-        const perHour = totalsProfitPerHour(group, hours);
+        const perHour = totalsProfitPerHour(group, hours, { shopMark: '‖' });
         row.appendChild(this.createTotalsCell(perHour.text, { title: perHour.title }));
 
         return row;
@@ -1319,12 +1325,14 @@ class TransmuteHistoryViewer {
             {
                 impossible: overall.hasImpossibleGroup,
                 revenueUnpriced: overall.revenueUnpriced,
+                revenueShopValued: overall.revenueShopValued,
                 inputUnpriced: overall.inputUnpriced,
                 todaysPriceSessions: overall.todaysPriceSessions,
                 catalystTodaysPriceSessions: overall.catalystTodaysPriceSessions,
                 net,
             },
-            sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid)))
+            sumHours(totals.map((group) => this.hoursMap?.get(group.inputItemHrid))),
+            { shopMark: '‖' }
         );
         row.appendChild(this.createTotalsCell(perHour.text, { bold: true, title: perHour.title }));
 
