@@ -352,6 +352,38 @@ class TaskSorter {
     }
 
     /**
+     * Put cards in the order the current sort mode gives, in place.
+     * @param {HTMLElement[]} taskCards
+     * @returns {HTMLElement[]} The same array
+     * @private
+     */
+    _orderCards(taskCards) {
+        const sortMode = config.getSettingValue('taskSorter_sortMode', 'skill');
+        if (sortMode === 'time') {
+            taskCards.sort((a, b) => this.compareTaskCardsByTime(a, b));
+        } else if (sortMode === 'protection') {
+            taskCards.sort((a, b) => this.compareTaskCardsByProtection(a, b));
+        } else {
+            taskCards.sort((a, b) => this.compareTaskCards(a, b));
+        }
+        return taskCards;
+    }
+
+    /**
+     * Whether a sort right now would move any card. Read-only: orders a copy of the board's cards the way
+     * {@link sortTasks} does and compares it with the order they are in.
+     * @returns {boolean} False for an empty or absent board, or one already in sorted order
+     */
+    wouldSortChange() {
+        const taskList = document.querySelector(GAME.TASK_LIST);
+        if (!taskList) return false;
+        const current = Array.from(taskList.querySelectorAll(GAME.TASK_CARD));
+        if (current.length < 2) return false;
+        const sorted = this._orderCards([...current]);
+        return sorted.some((card, index) => card !== current[index]);
+    }
+
+    /**
      * Sort all tasks in the task board.
      *
      * @param {boolean} [force=false] - Sort even while a card is mid-flow.
@@ -383,14 +415,7 @@ class TaskSorter {
         }
 
         // Sort the cards
-        const sortMode = config.getSettingValue('taskSorter_sortMode', 'skill');
-        if (sortMode === 'time') {
-            taskCards.sort((a, b) => this.compareTaskCardsByTime(a, b));
-        } else if (sortMode === 'protection') {
-            taskCards.sort((a, b) => this.compareTaskCardsByProtection(a, b));
-        } else {
-            taskCards.sort((a, b) => this.compareTaskCards(a, b));
-        }
+        this._orderCards(taskCards);
 
         // Re-append in sorted order
         taskCards.forEach((card) => taskList.appendChild(card));

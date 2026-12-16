@@ -1814,6 +1814,22 @@ class TaskRerollWalk {
         return this.readPresses > 0 || tally.rerolled > 0 || tally.trashed > 0 || tally.claimed > 0;
     }
 
+    /**
+     * Whether the closing sort would move any card. A board already in sorted order has nothing to tidy,
+     * so the walk skips the step. A failed check offers the sort (a press that changes nothing is the mild
+     * failure; a board left unsorted is not).
+     * @returns {boolean}
+     * @private
+     */
+    _sortWouldChange() {
+        try {
+            return taskSorter.wouldSortChange() !== false;
+        } catch (error) {
+            console.error('[TaskRerollWalk] Checking whether a sort would change the board failed:', error);
+            return true;
+        }
+    }
+
     /** Stop, leaving the board exactly as it is, and put the widget away. */
     stop() {
         // A walk put away mid-way keeps its own account, the way a finished or
@@ -1888,11 +1904,12 @@ class TaskRerollWalk {
             // The board is mid-answer; look again shortly rather than ending
             this.state = 'waiting';
             this._replanSoon(UI_SETTLE_MS);
-        } else if (!this.message && !this.endSorted && this._boardChanged()) {
+        } else if (!this.message && !this.endSorted && this._boardChanged() && this._sortWouldChange()) {
             // The board is walked: one last press sorts it, so the walk ends on a tidy board. A step of
             // its own rather than a sort on the way into Done, because the walk never moves the board
             // between presses; a later re-plan that finds work replaces it, and the sort is still offered after.
-            // A walk that changed nothing (every card kept) has nothing to tidy and goes straight to Done.
+            // A walk that changed nothing (every card kept) has nothing to tidy and goes straight to Done, and so
+            // does one whose board is already in the order the sort would give (checked here, on every plan).
             this.step = {
                 kind: 'sort',
                 card: null,
@@ -2028,7 +2045,9 @@ class TaskRerollWalk {
         if (planned.kind === 'sort') {
             this.endSorted = true;
             try {
-                taskSorter.sortTasks(true);
+                // Re-checked at the press: a board that reached sorted order since the label was drawn has
+                // nothing to sort, and the press only finishes the walk
+                if (this._sortWouldChange()) taskSorter.sortTasks(true);
             } catch (error) {
                 console.error('[TaskRerollWalk] Closing sort failed:', error);
             }
@@ -2460,6 +2479,12 @@ class TaskRerollWalk {
         // closes, the task it priced rerolls, the card unmounts. Re-plan the
         // moment the step stops matching what is on screen, so the chip never
         // goes on asking for a press the board has already outgrown.
+        // The closing sort goes the same way when the board gets into order by itself (a reroll lands where it
+        // belongs, a card is claimed away): nothing is left to sort, so the walk is done
+        if (this.state === 'ready' && this.step?.kind === 'sort' && !this._sortWouldChange()) {
+            this._replan();
+            return;
+        }
         if (this.state === 'ready' && this.step?.card) {
             const stale =
                 !document.contains(this.step.card) ||

@@ -77,7 +77,7 @@ vi.mock('../../utils/character-key.js', () => ({
     characterKey: (base) => `${base}_char`,
     readScopedFrom: async (_base, _map, _store, fallback) => fallback,
 }));
-vi.mock('./task-sorter.js', () => ({ default: { sortTasks: () => {} } }));
+vi.mock('./task-sorter.js', () => ({ default: { sortTasks: () => {}, wouldSortChange: () => true } }));
 vi.mock('./task-profit-calculator.js', () => ({ getCowbellValue: () => 8000 }));
 vi.mock('./task-card-state.js', () => ({ cardTaskKey: () => '' }));
 vi.mock('./task-card-quest.js', () => ({ questForTaskCard: () => null }));

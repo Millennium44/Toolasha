@@ -282,3 +282,38 @@ describe('when the board is allowed to rearrange itself', () => {
         expect(order(list)).toEqual(['Milking - Cow', 'Cooking - Stew', 'Defeat - Slashy']);
     });
 });
+
+describe('wouldSortChange', () => {
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    test('is false for a board already in sorted order and true for one out of order', () => {
+        expect(board(['Milking - Cow', 'Foraging - Egg', 'Defeat - Slashy'])).toBeTruthy();
+        expect(taskSorter.wouldSortChange()).toBe(false);
+        document.body.innerHTML = '';
+        const list = board(['Defeat - Slashy', 'Milking - Cow', 'Foraging - Egg']);
+        expect(taskSorter.wouldSortChange()).toBe(true);
+        // Doing the sort leaves nothing more to do
+        taskSorter.sortTasks(true);
+        expect(Array.from(list.children).map((c) => c.textContent)).toEqual([
+            'Milking - Cow',
+            'Foraging - Egg',
+            'Defeat - Slashy',
+        ]);
+        expect(taskSorter.wouldSortChange()).toBe(false);
+    });
+
+    test('does not move a card', () => {
+        const list = board(['Foraging - Egg', 'Milking - Cow', 'Defeat - Slashy']);
+        const before = Array.from(list.children);
+        taskSorter.wouldSortChange();
+        expect(Array.from(list.children)).toEqual(before);
+    });
+
+    test('is false with no board, one card or none', () => {
+        expect(taskSorter.wouldSortChange()).toBe(false);
+        board(['Milking - Cow']);
+        expect(taskSorter.wouldSortChange()).toBe(false);
+    });
+});

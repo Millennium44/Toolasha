@@ -113,7 +113,7 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
     },
 }));
 vi.mock('./task-profit-calculator.js', () => ({ getCowbellValue: () => market.cowbellValue }));
-const sorter = vi.hoisted(() => ({ sortTasks: vi.fn() }));
+const sorter = vi.hoisted(() => ({ sortTasks: vi.fn(), wouldSortChange: vi.fn(() => true) }));
 vi.mock('./task-sorter.js', () => ({ default: sorter }));
 
 const {
@@ -1522,6 +1522,72 @@ describe('a walk that changed the board ends with a sort', () => {
 
         await claimWalk();
         expect(chipText()).toBe('▶ Sort the board to finish');
+    });
+
+    describe('only when the sort would move a card', () => {
+        const pressChip = () => document.querySelector('.mwi-task-reroll-walk-advance').click();
+
+        beforeEach(() => {
+            sorter.wouldSortChange.mockReset();
+            sorter.wouldSortChange.mockImplementation(() => true);
+        });
+
+        test('a board already in sorted order skips the step and ends on Walk again', async () => {
+            sorter.wouldSortChange.mockImplementation(() => false);
+            await claimWalk();
+            expect(chipText()).toBe('↻ Walk again');
+            expect(chipText()).not.toContain('Sort the board');
+            expect(sorter.sortTasks).not.toHaveBeenCalled();
+            // The walk ended without counting a sort
+            expect(walk.endSorted).toBe(false);
+        });
+
+        test('a board out of order offers the step and pressing the chip sorts it', async () => {
+            await claimWalk();
+            sorter.sortTasks.mockClear();
+            expect(chipText()).toBe('▶ Sort the board to finish');
+            pressChip();
+            expect(sorter.sortTasks).toHaveBeenCalledWith(true);
+            expect(chipText()).toBe('↻ Walk again');
+        });
+
+        test('a board that becomes sorted while the step shows ends the walk without a sort', async () => {
+            await claimWalk();
+            expect(chipText()).toBe('▶ Sort the board to finish');
+            sorter.sortTasks.mockClear();
+            sorter.wouldSortChange.mockImplementation(() => false);
+            walk._syncWidget();
+            expect(chipText()).toBe('↻ Walk again');
+            expect(sorter.sortTasks).not.toHaveBeenCalled();
+        });
+
+        test('a board that becomes sorted between the label and the press only finishes the walk', async () => {
+            await claimWalk();
+            sorter.sortTasks.mockClear();
+            sorter.wouldSortChange.mockImplementation(() => false);
+            pressChip();
+            expect(sorter.sortTasks).not.toHaveBeenCalled();
+            expect(chipText()).toBe('↻ Walk again');
+        });
+
+        test('a board that was sorted when the walk ended and later is not offers the sort on the next walk', async () => {
+            sorter.wouldSortChange.mockImplementation(() => false);
+            await claimWalk();
+            expect(chipText()).toBe('↻ Walk again');
+            sorter.wouldSortChange.mockImplementation(() => true);
+            await claimWalk();
+            expect(chipText()).toBe('▶ Sort the board to finish');
+        });
+
+        test('a failing check offers the sort rather than leaving the board unsorted', async () => {
+            sorter.wouldSortChange.mockImplementation(() => {
+                throw new Error('boom');
+            });
+            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            await claimWalk();
+            expect(chipText()).toBe('▶ Sort the board to finish');
+            spy.mockRestore();
+        });
     });
 });
 
