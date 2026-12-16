@@ -24,6 +24,7 @@ Character names learned on two devices now both survive a sync instead of one de
 
 ### Smaller fixes
 
+- After a skilling action, the action bar countdown no longer runs the old action's time down to 0.0s over a labyrinth room's bar; the room shows its own progress again.
 - The party tab's profile button follows the player when the game reuses a row for someone else.
 - An idle-character alert is no longer lost when the tab that claimed it could not show it.
 - A house room you untick is no longer brought back by a load that started just before.
