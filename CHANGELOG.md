@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Listing notifications say what finished
+
+The "market listing has finished" notification now names each one, such as "Bought 10 Egg at 70 — ready to collect" or "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect", with up to three listed when several finish at once.
+
 ### Transmute calculator: best catalyst and a tidier layout
 
 The book calculator now picks the catalyst that makes each book cheapest by default and says which it chose. Its verdict comes first, prices and Keep/Sell/Retransmute sit in one table, details fold away, and the whole section can be collapsed.
