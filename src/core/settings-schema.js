@@ -964,9 +964,9 @@ export const settingsGroups = {
                     { value: 'hybrid', label: 'Hybrid (ceil below 100 actions, average at 100+)' },
                 ],
                 help:
-                    'How missing materials counts Artisan Tea savings. Expected value averages them (long queues; can ' +
-                    'under-buy short ones). Worst-case rounds every craft up (few actions; over-buys long ones). ' +
-                    'Hybrid: worst-case below 100 actions, then expected value; in Craft & Enhance it always averages.',
+                    'How missing materials, Can produce and Max count Artisan Tea savings. Expected averages them ' +
+                    '(can under-buy short queues). Worst-case rounds every craft up (over-buys long ones). Hybrid: ' +
+                    'worst-case below 100 actions, then average; Craft & Enhance always averages.',
             },
         },
     },
