@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Item tooltips stay on screen
+
+A tall item tooltip the game opened with its top or bottom off the screen is now moved back on, beside the item when it fits there, and scrolls when it is taller than the window. This works with Item Tooltip Beside off too.
+
 ### Combat Sim can preview test-server rules
 
 On live, a Test-server rules checkbox above the Combat Simulator's Zone row runs Simulate and All Zones on the test server's game data (talismans, changed items and abilities, the new zones) so you can preview them. Results are marked, drops new to the test server are unpriced, and everything else stays on live rules.
