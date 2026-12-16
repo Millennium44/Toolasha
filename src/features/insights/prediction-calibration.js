@@ -743,7 +743,9 @@ class PredictionCalibration {
      * that can disagree about what has been measured.
      *
      * @param {Object} record - `{id, actionType, predicted, actual, t, ...}`,
-     *   shaped like the records `_record` writes; extra fields ride along
+     *   shaped like the records `_record` writes; extra fields ride along. A
+     *   record without `t` is stamped here, once the ledger is read, so a
+     *   Clear the stored ledger carries floors it (see utils/cleared-record.js)
      * @returns {Promise<boolean>} Whether it was new
      */
     async addRecord(record) {
@@ -757,7 +759,8 @@ class PredictionCalibration {
 
         // Every pair carries its cohort marker, whoever measured it — a
         // caller that stamped its own version keeps it
-        const stamped = record.v === undefined ? { ...record, v: scriptVersion() } : record;
+        const timed = record.t === undefined ? { ...record, t: entryStamp() } : record;
+        const stamped = timed.v === undefined ? { ...timed, v: scriptVersion() } : timed;
         this.records.push(stamped);
         this.recorded.add(record.id);
         if (this.records.length > MAX_RECORDS) {

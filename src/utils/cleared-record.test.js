@@ -454,6 +454,79 @@ describe("an entry recorded after this device's own Clear", () => {
         expect(entriesOf(fold(clearedRecord([], clear), clearedRecord([{ id: 'new', at }], 0))).length).toBe(1);
     });
 
+    // #1432: before, the floor was learned only once some record carrying the Clear had been read
+    test('a reload floors an entry stamped before its record loads: the own Clear is kept on this device', async () => {
+        storageMock.stored.clear();
+        // A clock 3 minutes fast, and Clear pressed before the first action_completed taught the offset
+        vi.setSystemTime(SERVER + 180_000);
+        const clear = clearStamp();
+        expect(clear).toBe(SERVER + 180_000);
+        const stored = clearedRecord([{ id: 'old', at: clear - 10_000 }], clear);
+        // The page lives long enough to write it
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        // A reload within those minutes: page memory is gone, storage is not, and the clamps are read at module load
+        resetOwnClear();
+        resetClearClamps({ loaded: false });
+        await loadClearClamps();
+        vi.setSystemTime(SERVER + 185_000);
+        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+
+        // Recorded before its owner has read the record carrying the Clear; its load then folds the stored record
+        const stamp = entryStamp();
+        const loaded = fold(clearedRecord([{ id: 'new', at: stamp }], 0), stored);
+        expect(entriesOf(loaded).map((entry) => entry.id)).toEqual(['new']);
+        expect(stamp).toBe(clear + 1);
+        // And a peer or a later page still holding the raw Clear keeps it too, after the server passes the Clear
+        resetOwnClear();
+        vi.setSystemTime(SERVER + 600_000);
+        expect(entriesOf(fold(clearedRecord([], clear), loaded)).map((entry) => entry.id)).toEqual(['new']);
+    });
+
+    test('a clamp read that could not be made floors nothing yet; the next read, before a record loads, does', async () => {
+        storageMock.stored.clear();
+        vi.setSystemTime(SERVER + 180_000);
+        const clear = clearStamp();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        resetOwnClear();
+        resetClearClamps({ loaded: false });
+        vi.setSystemTime(SERVER + 185_000);
+        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+        // Storage not open yet at module load: the read answers null, and an entry stamped now is not floored
+        storageMock.tryGet.mockResolvedValueOnce(null);
+        await loadClearClamps();
+        expect(entryStamp()).toBe(SERVER + 5_000);
+        // The read every clearable record's load waits for (withClearClamps) seeds it
+        await loadClearClamps();
+        expect(entryStamp()).toBe(clear + 1);
+    });
+
+    test('a Clear stamped once the offset is known keeps no floor: it cannot be ahead of the server', async () => {
+        storageMock.stored.clear();
+        vi.setSystemTime(SERVER + 185_000);
+        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+        clearStamp();
+        await Promise.resolve();
+        expect(storageMock.stored.has(CLEAR_CLAMP_KEY)).toBe(false);
+    });
+
+    test('the kept floor rides beside the clamps: a merge keeps both, and the clamp reader skips it', async () => {
+        storageMock.stored.clear();
+        storageMock.stored.set(CLEAR_CLAMP_KEY, { [SERVER + 3_600_000]: SERVER, floor: SERVER - 1_000 });
+        vi.setSystemTime(SERVER + 60_000);
+        const clear = clearStamp();
+        await vi.waitFor(() =>
+            expect(storageMock.stored.get(CLEAR_CLAMP_KEY)).toEqual({ [SERVER + 3_600_000]: SERVER, floor: clear })
+        );
+        resetOwnClear();
+        resetClearClamps({ loaded: false });
+        await loadClearClamps();
+        // The clamp is still believed, and nothing reads 'floor' as an epoch
+        expect(fold(clearedRecord([], SERVER + 3_600_000), clearedRecord([at('x', SERVER + 1)], 0)).clearedAt).toBe(
+            SERVER
+        );
+    });
+
     test('a Clear far ahead of the server holds nothing up: it is clamped, not believed', () => {
         vi.setSystemTime(SERVER + 3_600_000);
         clearStamp();

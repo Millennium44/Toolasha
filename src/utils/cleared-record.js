@@ -42,6 +42,13 @@ export const CLEAR_CLAMP_KEY = 'toolasha_local_clearedRecordEpochClamps';
 /** How many clamped epochs are remembered; the newest stay */
 export const CLEAR_CLAMP_CAP = 8;
 
+/**
+ * The field of the {@link CLEAR_CLAMP_KEY} map that keeps this device's latest own Clear stamped before the server's
+ * offset was known, so a reload floors entries from the moment the clamps are read (see {@link entryStamp}). Not a
+ * number, so a build that predates it reads past it as an unusable epoch.
+ */
+const CLEAR_FLOOR_FIELD = 'floor';
+
 /** Raw far-future epoch to the instant it was first clamped to */
 const clearClamps = new Map();
 let clampsLoaded = false;
@@ -50,6 +57,8 @@ let clampsLoading = null;
 const unsavedClamps = new Map();
 let clampsPersisting = false;
 let clampRetryTimer = null;
+/** An own Clear this page stamped on its own clock and has not yet merged into the stored map */
+let unsavedFloor = 0;
 /** How long a failed merge of the clamps waits before it is tried again */
 const CLAMP_RETRY_MS = 5000;
 
@@ -80,7 +89,16 @@ function capClamps(map) {
 /** Fold a stored clamp map (any shape) into `into` */
 function mergeStoredClamps(into, stored) {
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return;
-    for (const [raw, clamped] of Object.entries(stored)) mergeClamp(into, Number(raw), Number(clamped));
+    for (const [raw, clamped] of Object.entries(stored)) {
+        if (raw !== CLEAR_FLOOR_FIELD) mergeClamp(into, Number(raw), Number(clamped));
+    }
+}
+
+/** The own-Clear floor a stored clamp map carries, 0 for none */
+function storedFloor(stored) {
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return 0;
+    const floor = Number(stored[CLEAR_FLOOR_FIELD]);
+    return floor > 0 ? floor : 0;
 }
 
 /** Replace the in-memory clamps with a capped copy of themselves */
@@ -97,14 +115,19 @@ function capMemory() {
  * another tab had made since this one read them. A merge that fails keeps the clamps in memory and is tried again.
  */
 function persistClamps() {
-    if (clampsPersisting || unsavedClamps.size === 0) return;
+    if (clampsPersisting || (unsavedClamps.size === 0 && unsavedFloor === 0)) return;
     clampsPersisting = true;
     const adding = new Map(unsavedClamps);
+    const addingFloor = unsavedFloor;
     let merged = null;
+    let mergedFloor = 0;
     const finish = (landed) => {
         clampsPersisting = false;
         if (landed) {
             for (const [raw, clamped] of adding) if (unsavedClamps.get(raw) === clamped) unsavedClamps.delete(raw);
+            if (unsavedFloor === addingFloor) unsavedFloor = 0;
+            // Another tab's own Clear, merged here, floors this tab's entries too
+            if (mergedFloor > heldClear) heldClear = mergedFloor;
             for (const [raw, clamped] of merged) mergeClamp(clearClamps, raw, clamped);
             capMemory();
             persistClamps();
@@ -125,7 +148,10 @@ function persistClamps() {
                     mergeStoredClamps(next, current);
                     for (const [raw, clamped] of adding) mergeClamp(next, raw, clamped);
                     merged = capClamps(next);
-                    return Object.fromEntries(merged);
+                    mergedFloor = Math.max(storedFloor(current), addingFloor);
+                    const out = Object.fromEntries(merged);
+                    if (mergedFloor > 0) out[CLEAR_FLOOR_FIELD] = mergedFloor;
+                    return out;
                 },
                 'settings'
             );
@@ -160,6 +186,10 @@ export function loadClearClamps() {
             }
             mergeStoredClamps(clearClamps, probe.found ? probe.value : null);
             capMemory();
+            // A Clear stamped on this device's own clock before a reload: entries stamped from here on are held
+            // above it, before any record carrying it has been read
+            const floor = storedFloor(probe.found ? probe.value : null);
+            if (floor > heldClear) heldClear = floor;
             clampsLoaded = true;
         } catch (error) {
             console.warn('[ClearedRecord] Could not read the remembered epoch clamps:', error);
@@ -179,6 +209,7 @@ export function resetClearClamps({ loaded = true } = {}) {
     clearTimeout(clampRetryTimer);
     clampRetryTimer = null;
     clampsPersisting = false;
+    unsavedFloor = 0;
     clampsLoaded = loaded;
     clampsLoading = loaded ? Promise.resolve() : null;
 }
@@ -216,12 +247,18 @@ let heldClear = 0;
 export function clearStamp() {
     const stamp = Math.min(Date.now(), serverNow());
     if (stamp > lastOwnClear) lastOwnClear = stamp;
+    // Before the offset is known the stamp may be ahead of the server. Kept on this device, so a reload floors
+    // entries from the moment the clamps are read, not only once a record carrying this Clear has been read
+    if (clockOffsetMs() === null && stamp > unsavedFloor) {
+        unsavedFloor = stamp;
+        persistClamps();
+    }
     return stamp;
 }
 
 /**
  * The moment to stamp an entry a Clear is compared against: the server's clock, and never before a Clear this device
- * stamped or any record it has read carries (so a reload, or another tab, keeps the floor). A device pressing Clear before it has learned the server's offset stamps it on its own, fast, clock;
+ * stamped, any record it has read carries, or this device kept from an own Clear before a reload (so a reload, or another tab, keeps the floor). A device pressing Clear before it has learned the server's offset stamps it on its own, fast, clock;
  * once the offset is learned `serverNow()` is behind that Clear, and the entries recorded after it would be dropped by
  * it. Held at the Clear, they are kept. Only a Clear within {@link CLEAR_FUTURE_TOLERANCE_MS} of the server holds
  * entries up: a farther one is clamped to the server's time on its first fold, and pinning entries to it would put

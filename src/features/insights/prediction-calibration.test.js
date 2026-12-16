@@ -776,3 +776,36 @@ describe('Clear survives a sync pull', () => {
         expect(merged.entries.map((r) => r.id)).toEqual(['mine', 'theirs']);
     });
 });
+
+describe('a pair added without a stamp is stamped once the ledger is read (#1432)', () => {
+    const KEY = 'lootLogHistory:calibration_char-1';
+    const SERVER = 1_900_000_000_000;
+
+    test('a fast-clock Clear the stored ledger carries floors it, so the load does not drop it', async () => {
+        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetOwnClear } = await import('../../utils/cleared-record.js');
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            resetServerClock();
+            resetOwnClear();
+            // Cleared on a clock 3 minutes fast before a reload; the server's time is now behind that Clear
+            const clear = SERVER + 180_000;
+            game.stored[KEY] = { clearedAt: clear, entries: [] };
+            vi.setSystemTime(SERVER + 185_000);
+            noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+
+            const fresh = new PredictionCalibration();
+            expect(await fresh.addRecord({ id: 'combat|z|1', actionType: 'combat', predicted: 1, actual: 1 })).toBe(
+                true
+            );
+
+            const [kept] = storedEntries(KEY);
+            expect(kept?.id).toBe('combat|z|1');
+            expect(kept.t).toBeGreaterThan(clear);
+        } finally {
+            vi.useRealTimers();
+            resetServerClock();
+            resetOwnClear();
+        }
+    });
+});

@@ -43,7 +43,6 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { entryStamp } from '../../utils/cleared-record.js';
 import webSocketHook from '../../core/websocket.js';
 // Through the default export rather than as named imports: the combat sim is a
 // bundle of its own, and a cross-bundle named import compiles to a property
@@ -269,7 +268,7 @@ class CombatCalibration {
                 id: `combat|${key}`,
                 actionHrid: context.actionHrid,
                 actionType: 'combat',
-                t: entryStamp(),
+                // No `t`: stamped by addRecord after the ledger is read, so a stored Clear floors it
                 durationSec,
                 actionCount: session.battleId || 0,
                 predicted: context.predicted,
