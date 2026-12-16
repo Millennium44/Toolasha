@@ -150,7 +150,7 @@ const {
     downloadTrialExport,
 } = await import('./guild-trial-recorder.js');
 
-const { sessionContribution } = await import('./guild-trial-ledger.js');
+const { sessionContribution, accrueTrial, emptyLedgerCycle } = await import('./guild-trial-ledger.js');
 const { trialWeekStart } = await import('./guild-trials-math.js');
 
 const now = Date.parse('2026-08-05T15:00:00Z');
@@ -1014,7 +1014,8 @@ describe('a trial that has already ended', () => {
         guildTrialRecorder.stop('button');
 
         expect(guildTrialRecorder.session.snapshots).toHaveLength(1);
-        expect(lastOf(guildTrialRecorder.session).basis).toBe('game');
+        // The fight is filed under the new week, from the fold's own copy of the session, which the totals restate
+        expect(lastOf(game.accrued.at(-1).session).basis).toBe('game');
     });
 
     test('a breakdown from this week hands the session its roster and participant count', () => {
@@ -1947,5 +1948,194 @@ describe('downloadTrialExport', () => {
             URL.createObjectURL = originalCreate;
             logged.mockRestore();
         }
+    });
+});
+
+describe('a fight past the weekly reset, in a session opened before it', () => {
+    // Friday 00:00 UTC (`WEEKLY_RESET_UTC_DAY`), the moment `trialWeekStart` turns over
+    const rollover = trialWeekStart(now) + 7 * 86_400_000;
+    const lastWeek = trialWeekStart(rollover - 1);
+
+    /**
+     * File what the recorder handed the ledger the way `recordFinishedTrial` does: one cycle record per
+     * `contribution.weekStart`, folded by the real `accrueTrial`.
+     * @param {Object} ledger - Week start → cycle record, mutated
+     * @param {Object} options - One `recordFinishedTrial` call
+     */
+    function file(ledger, options) {
+        const contribution = sessionContribution(options.session, options);
+        if (!contribution) return;
+        const held = ledger[contribution.weekStart] || emptyLedgerCycle(contribution.weekStart);
+        ledger[contribution.weekStart] = accrueTrial(held, contribution, {
+            participation: options.participation,
+            perCycle: game.testServer,
+        });
+    }
+
+    /** Last week's badger trial, recorded and filed, in a session of its own week */
+    function recordLastWeek(ledger) {
+        const startedAt = rollover - 2 * 3_600_000;
+        vi.setSystemTime(startedAt);
+        game.breakdown = breakdown({ active: false, players: [] });
+        guildTrialRecorder.start('button');
+        vi.setSystemTime(startedAt + 30 * 60_000);
+        game.breakdown = breakdown({
+            encounter: 'badger',
+            fightStartMs: startedAt + 60_000,
+            spectator: { lastAt: Date.now() },
+        });
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        guildTrialRecorder.stop('button');
+        file(ledger, game.accrued[0]);
+        expect(ledger[lastWeek].trials).toHaveLength(1);
+        return structuredClone(ledger[lastWeek]);
+    }
+
+    /** This week's badger fight, seen by a session opened five minutes before the reset */
+    function openAcrossTheReset(fight = {}) {
+        vi.setSystemTime(rollover - 5 * 60_000);
+        game.breakdown = breakdown({ active: false, players: [] });
+        guildTrialRecorder.start('button');
+        expect(guildTrialRecorder.session.weekStart).toBe(lastWeek);
+
+        vi.setSystemTime(rollover + 20 * 60_000);
+        game.breakdown = breakdown({
+            encounter: 'badger',
+            fightStartMs: rollover + 10 * 60_000,
+            spectator: { lastAt: Date.now() },
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+            ...fight,
+        });
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+    }
+
+    test.each([
+        ['live, one trial a week', false],
+        ['the test server, a cycle a day', true],
+    ])('%s: both trials are kept, each under its own week', (_name, testServer) => {
+        game.testServer = testServer;
+        const ledger = {};
+        const before = recordLastWeek(ledger);
+
+        openAcrossTheReset();
+        guildTrialRecorder.stop('button');
+        for (const options of game.accrued.slice(1)) file(ledger, options);
+
+        expect(ledger[lastWeek]).toEqual(before);
+        expect(ledger[rollover].trials).toHaveLength(1);
+        expect(ledger[rollover].trials[0]).toMatchObject({ encounter: 'badger', cycleAt: rollover + 10 * 60_000 });
+        expect(ledger[rollover].members.tib.trials).toBe(1);
+        // The session keeps its own week's identity; only the fold moved
+        expect(guildTrialRecorder.session.weekStart).toBe(lastWeek);
+        expect(guildTrialRecorder.session.encounter).toBeNull();
+    });
+
+    test.each([
+        ['live', false],
+        ['the test server', true],
+    ])('%s: the game’s totals in hand at the stop never replace last week’s trial', (_name, testServer) => {
+        game.testServer = testServer;
+        const ledger = {};
+        const before = recordLastWeek(ledger);
+
+        openAcrossTheReset();
+        game.breakdown = { ...game.breakdown, active: false, endedAt: Date.now(), reported };
+        guildTrialRecorder.stop('button');
+        for (const options of game.accrued.slice(1)) file(ledger, options);
+
+        expect(ledger[lastWeek]).toEqual(before);
+        expect(ledger[rollover].trials).toHaveLength(1);
+        expect(ledger[rollover].trials[0]).toMatchObject({ encounter: 'badger', basis: 'game' });
+    });
+
+    test('a later week’s totals never reach a fold still filed under the session’s week', () => {
+        const ledger = {};
+        const before = recordLastWeek(ledger);
+
+        vi.setSystemTime(rollover - 5 * 60_000);
+        game.breakdown = breakdown({ active: false, players: [] });
+        guildTrialRecorder.start('button');
+        vi.setSystemTime(rollover + 60_000);
+        guildTrialRecorder.stop('button');
+
+        game.breakdown = breakdown({
+            encounter: 'badger',
+            active: false,
+            fightStartMs: rollover + 2 * 60_000,
+            endedAt: Date.now(),
+            spectator: { lastAt: Date.now() },
+            reported,
+        });
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        for (const options of game.accrued.slice(1)) file(ledger, options);
+
+        expect(ledger[lastWeek]).toEqual(before);
+    });
+
+    test('the game’s totals landing after the stop correct this week’s fold, not last week’s', () => {
+        const ledger = {};
+        const before = recordLastWeek(ledger);
+
+        openAcrossTheReset();
+        game.breakdown = { ...game.breakdown, active: false, endedAt: Date.now() };
+        guildTrialRecorder.stop('button');
+        game.breakdown = { ...game.breakdown, reported };
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        expect(game.accrued).toHaveLength(3);
+        for (const options of game.accrued.slice(1)) file(ledger, options);
+
+        expect(ledger[lastWeek]).toEqual(before);
+        expect(ledger[rollover].trials).toHaveLength(1);
+        expect(ledger[rollover].trials[0].basis).toBe('game');
+        expect(ledger[rollover].members.tib.trials).toBe(1);
+    });
+
+    test('last week’s fight held at the open is not filed under the new week’s trial', () => {
+        // The session opens while the damage module still holds last week's fight and snapshots it
+        vi.setSystemTime(rollover - 5 * 60_000);
+        game.breakdown = breakdown({
+            encounter: 'badger',
+            active: false,
+            fightStartMs: rollover - 60 * 60_000,
+            endedAt: rollover - 20 * 60_000,
+            spectator: { lastAt: rollover - 20 * 60_000 },
+        });
+        guildTrialRecorder.start('button');
+        vi.advanceTimersByTime(SNAPSHOT_MS);
+        expect(guildTrialRecorder.session.snapshots.length).toBeGreaterThan(0);
+
+        // A new fight arms after the reset and is stopped before its first player rows
+        vi.setSystemTime(rollover + 20 * 60_000);
+        game.breakdown = breakdown({
+            encounter: 'badger',
+            fightStartMs: rollover + 10 * 60_000,
+            spectator: { lastAt: Date.now() },
+            players: [],
+            roster: { 0: 'Tib', 1: 'Moo' },
+            participants: 2,
+        });
+        guildTrialRecorder.stop('button');
+
+        const filed = game.accrued.at(-1);
+        expect(filed.session.snapshots).toHaveLength(0);
+        const contribution = sessionContribution(filed.session, filed);
+        expect(contribution.weekStart).toBe(rollover);
+        expect(contribution.members.every((member) => !member.damage)).toBe(true);
+    });
+
+    test('a pending fold saved across the reset names its week where an older build reads it', () => {
+        openAcrossTheReset();
+        game.breakdown = { ...game.breakdown, active: false, endedAt: Date.now() };
+        guildTrialRecorder.stop('button');
+
+        const saved = guildTrialRecorder._pendingForStorage();
+        expect(saved.context.weekStart).toBe(rollover);
+        // An older build ignores context.weekStart and files under session.weekStart
+        expect(saved.session.weekStart).toBe(rollover);
+        const { weekStart: _ignored, ...olderContext } = saved.context;
+        expect(sessionContribution(saved.session, olderContext).weekStart).toBe(rollover);
+        // The live session keeps its own week
+        expect(guildTrialRecorder.session.weekStart).toBe(lastWeek);
     });
 });

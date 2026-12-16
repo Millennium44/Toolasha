@@ -587,6 +587,38 @@ describe('the ring survives a failed read and a second tab', () => {
         expect(storageMock.storeFor('labyrinth').get('labyrinthRunLedger_char2')).toBeUndefined();
     });
 
+    test('a switch away and back inside one read does not fold the other character’s ring under the first', async () => {
+        storageMock.storeFor('labyrinth').set(KEY, [ending('2'), ending('1')]);
+        storageMock.storeFor('labyrinth').set('labyrinthRunLedger_char2', [ending('7')]);
+        // Hold the first read of char1's ring open
+        const realTryGet = storageMock.tryGet;
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        let held = false;
+        storageMock.tryGet = async (...args) => {
+            if (!held) {
+                held = true;
+                await gate;
+            }
+            return realTryGet(...args);
+        };
+        try {
+            const pending = labyrinthRunLedger._append(ending('3'));
+            game.characterId = 'char2';
+            await labyrinthRunLedger.runs(); // char2 reads its ring into the shared record
+            game.characterId = 'char1';
+            release();
+            await pending;
+        } finally {
+            storageMock.tryGet = realTryGet;
+        }
+
+        expect(stored().map((entry) => entry.key)).toEqual(['3', '2', '1']);
+        expect(storageMock.storeFor('labyrinth').get('labyrinthRunLedger_char2')).toEqual([ending('7')]);
+    });
+
     test('the registry tears the ledger down by the name it calls', () => {
         expect(typeof labyrinthRunLedger.disable).toBe('function');
         labyrinthRunLedger.observe({ isActive: true, startedAt: 6000, floor: 2, torchCount: 50 });

@@ -148,15 +148,24 @@ function isSelf(name) {
 }
 
 function tryInject() {
-    if (document.getElementById(BUTTON_ID)) return;
+    const existing = document.getElementById(BUTTON_ID);
 
     const found = findPopupTabRow();
     if (!found) return;
 
     const name = readPlayerName(found.row);
-    if (!name || isSelf(name)) return;
+    const wanted = name && !isSelf(name) ? name : null;
 
-    injectButton(found.row, found.battleInfoTab, name);
+    // The game reuses a tab row for a different player, so a button that is
+    // already there may belong to the previous one. Keep it only for the same
+    // player; otherwise drop it (and re-add one for the new player below).
+    if (existing) {
+        if (wanted && existing.dataset.player === wanted && existing.parentElement === found.row) return;
+        existing.remove();
+    }
+    if (!wanted) return;
+
+    injectButton(found.row, found.battleInfoTab, wanted);
 }
 
 /**
@@ -168,6 +177,7 @@ function tryInject() {
 function injectButton(row, sampleTab, name) {
     const button = document.createElement('button');
     button.id = BUTTON_ID;
+    button.dataset.player = name;
     button.textContent = 'Profile';
     button.title = `Open ${name}'s profile`;
     button.style.cssText = `

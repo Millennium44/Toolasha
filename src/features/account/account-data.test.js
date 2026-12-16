@@ -76,12 +76,15 @@ const {
     summarizeCharacters,
     readAccount,
     refreshAccount,
+    NAMES_KEY,
     clearAccountCache,
     accountReadFailure,
     resetAccountReadFailure,
     rememberCurrentCharacter,
     STALE_SNAPSHOT_MS,
 } = await import('./account-data.js');
+const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
+const { addsToRemote } = await import('../sync/sync-payload.js');
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -868,5 +871,75 @@ describe('characters hidden by hand', () => {
 
         expect(account.characters.map((row) => row.id)).toContain('b');
         expect(account.hiddenCount).toBe(0);
+    });
+});
+
+describe('the character names map across devices', () => {
+    const fold = () => mergeForKey('settings', 'accountCharacterNames');
+
+    test('is claimed by a sync merge that the pull can adopt live', () => {
+        expect(fold()).not.toBeNull();
+        expect(fold().liveSafe).toBe(true);
+    });
+
+    test('two devices that each learned a different character keep both names', () => {
+        const local = { 'char-1': 'Ada' };
+        const incoming = { 'char-2': 'Bob', 'char-3': 'Cy' };
+        const expected = { 'char-1': 'Ada', 'char-2': 'Bob', 'char-3': 'Cy' };
+
+        expect(fold().foldPull(local, incoming)).toEqual(expected);
+        expect(fold().merge(local, incoming)).toEqual(expected);
+        // The upload folds with either side as the incoming one
+        expect(fold().merge(incoming, local)).toEqual(expected);
+    });
+
+    test('the same character: a pull and an upload both take the incoming name', () => {
+        const local = { 'char-1': 'Ada' };
+        const incoming = { 'char-1': 'Ada the Renamed' };
+
+        expect(fold().foldPull(local, incoming)).toEqual({ 'char-1': 'Ada the Renamed' });
+        expect(fold().merge(local, incoming)).toEqual({ 'char-1': 'Ada the Renamed' });
+    });
+
+    test('two devices naming one character differently settle after one exchange, not push for ever', () => {
+        const text = (names) => JSON.stringify({ formatVersion: 1, stores: { settings: { [NAMES_KEY]: names } } });
+        let gist = { 'char-1': 'New', 'char-2': 'Bob' };
+        const devices = { a: { 'char-1': 'Old', 'char-3': 'Cy' }, b: { 'char-1': 'New', 'char-2': 'Bob' } };
+
+        // One automatic cycle: pull, then push only when the loop guard says this device adds something; the
+        // push folds this device (the side that moved) onto the gist
+        const cycle = (device) => {
+            devices[device] = fold().foldPull(devices[device], gist);
+            if (!addsToRemote(text(devices[device]), text(gist))) return false;
+            gist = fold().merge(gist, devices[device]);
+            return true;
+        };
+
+        const pushes = ['a', 'b', 'a', 'b', 'a', 'b'].map(cycle);
+
+        expect(pushes).toEqual([true, false, false, false, false, false]);
+        expect(devices.a).toEqual({ 'char-1': 'New', 'char-2': 'Bob', 'char-3': 'Cy' });
+        expect(devices.b).toEqual(devices.a);
+        expect(gist).toEqual(devices.a);
+    });
+
+    test('a name that cannot be shown never replaces one that can, on either side', () => {
+        const named = { 'char-1': 'Ada', 'char-2': 'Bob' };
+        const blank = { 'char-1': '', 'char-2': null, 'char-3': 'Cy' };
+        const expected = { 'char-1': 'Ada', 'char-2': 'Bob', 'char-3': 'Cy' };
+
+        expect(fold().foldPull(named, blank)).toEqual(expected);
+        expect(fold().foldPull(blank, named)).toEqual(expected);
+        expect(fold().merge(named, blank)).toEqual(expected);
+        expect(fold().merge(blank, named)).toEqual(expected);
+    });
+
+    test('a missing or broken copy on one side keeps the other whole, and the shape stays id → name', () => {
+        const names = { 'char-1': 'Ada' };
+        for (const broken of [null, undefined, [], 'text', 7]) {
+            expect(fold().foldPull(names, broken)).toEqual(names);
+            expect(fold().foldPull(broken, names)).toEqual(names);
+        }
+        expect(fold().foldPull(null, null)).toEqual({});
     });
 });

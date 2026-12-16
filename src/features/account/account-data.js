@@ -30,6 +30,7 @@ import { recordReloadPrompt } from '../../core/reload-log.js';
 import { idsFromRecordKeys, recordKeysFor } from '../../utils/chunked-history.js';
 import { readHiddenCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 import { offlineCapTrusted } from '../queue-monitor/queue-cap-trust.js';
+import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import {
     MODE_IRONCOW,
     MODE_STANDARD,
@@ -66,7 +67,48 @@ const NETWORTH_RECORD_PREFIX = 'networthSeries';
 const LOOT_RECORD_PREFIX = 'lootLogRec';
 
 /** Character id → name, accumulated as you play each one */
-const NAMES_KEY = 'accountCharacterNames';
+export const NAMES_KEY = 'accountCharacterNames';
+
+/**
+ * Whether a stored name can be shown.
+ * @param {*} name - One character's entry
+ * @returns {boolean}
+ */
+function usableName(name) {
+    return typeof name === 'string' && name.trim() !== '';
+}
+
+/**
+ * Fold two copies of the names map, per character id: no id on either side is dropped, a name that cannot be
+ * shown never beats one that can, and where both sides hold a name the `incoming` one wins (the sync registry's
+ * contract), on a pull as on an upload. A pull that kept this device's name instead would leave it differing from
+ * the gist, and the loop guard would owe a push every cycle, two devices trading the name back and forth. The
+ * entries carry no stamp, so which of two different names is newer cannot be told: the cost is a renamed
+ * character showing its old name until it logs in again, which rewrites its own entry.
+ * @param {*} local - This device's copy
+ * @param {*} incoming - The other copy
+ * @returns {Object<string, string>} The merged map
+ */
+export function mergeAccountNames(local, incoming) {
+    const base = local && typeof local === 'object' && !Array.isArray(local) ? local : {};
+    const fresh = incoming && typeof incoming === 'object' && !Array.isArray(incoming) ? incoming : {};
+    const merged = { ...base };
+    for (const [id, name] of Object.entries(fresh)) {
+        if (!(id in merged) || !usableName(merged[id]) || usableName(name)) merged[id] = name;
+    }
+    return merged;
+}
+
+// Two devices that each logged in a different character each hold a name the other lacks; a whole-key pull kept
+// one map and dropped the other's names. Every reader re-reads storage and the writer is one `storage.update`, so
+// a pulled copy is adopted without a reload
+registerSyncMerge({
+    store: SETTINGS_STORE,
+    key: NAMES_KEY,
+    merge: mergeAccountNames,
+    liveSafe: true,
+    label: 'Account character names',
+});
 
 /** Past this, a queue snapshot describes a session long since over */
 export const STALE_SNAPSHOT_MS = 7 * 24 * 60 * 60 * 1000;

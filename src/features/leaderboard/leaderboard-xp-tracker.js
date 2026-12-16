@@ -290,16 +290,23 @@ const TRIAL_BOARD = 'guild_weekly_trial';
  * The category part of a value series key. The weekly trial board is one
  * category showing a separate count per trial (`trialFilter`), so a guild's
  * readings of two trials must not share a series — the smaller count reads
- * as a board reset and wipes the other trial's readings. Every other board
- * shows one value per row whatever the view, and keeps the bare category.
+ * as a board reset and wipes the other trial's readings. A Steam board
+ * (`leaderboardType` `steam_standard` / `steam_ironcow`) is a different
+ * population from the global board of the same category, so it gets its own
+ * series too; the global boards keep the bare category (and so their stored
+ * history). Every other board shows one value per row whatever the view.
  * @param {string} category - `leaderboardCategory`
  * @param {string|null|undefined} trialFilter - The message's `trialFilter`
+ * @param {string|null|undefined} [boardType] - The message's `leaderboardType`
  * @returns {string}
  */
-export function seriesCategoryOf(category, trialFilter) {
-    return category === TRIAL_BOARD && typeof trialFilter === 'string' && trialFilter && trialFilter !== 'all'
-        ? `${category}|${trialFilter}`
-        : category;
+export function seriesCategoryOf(category, trialFilter, boardType) {
+    let key =
+        category === TRIAL_BOARD && typeof trialFilter === 'string' && trialFilter && trialFilter !== 'all'
+            ? `${category}|${trialFilter}`
+            : category;
+    if (typeof boardType === 'string' && boardType.startsWith('steam_')) key = `${key}|${boardType}`;
+    return key;
 }
 
 // ─── Tracker class ──────────────────────────────────────────────────────────
@@ -327,6 +334,7 @@ class LeaderboardXPTracker {
         this.lastFilterKey = 'all';
         /** The trial the last message showed; the readers' default for the trial board */
         this.lastTrialFilter = null;
+        this.lastBoardType = null;
         this.unregisterHandlers = [];
         /** The game drops a board older than the revision it holds; so does the recorder */
         this.revisionGate = createRevisionGate();
@@ -492,7 +500,8 @@ class LeaderboardXPTracker {
         this.lastLeaderboardCategory = data.leaderboardCategory;
         this.lastFilterKey = filterKeyOf(data);
         this.lastTrialFilter = data.trialFilter ?? null;
-        const seriesCategory = seriesCategoryOf(data.leaderboardCategory, data.trialFilter);
+        this.lastBoardType = data.leaderboardType ?? null;
+        const seriesCategory = seriesCategoryOf(data.leaderboardCategory, data.trialFilter, data.leaderboardType);
         let changed = false;
 
         // The board's number is its LAST value column: Level/Experience boards
@@ -560,7 +569,7 @@ class LeaderboardXPTracker {
      * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number}}
      */
     getPlayerStats(playerName, category) {
-        const key = `${seriesCategoryOf(category, this.lastTrialFilter)}_${playerName}`;
+        const key = `${seriesCategoryOf(category, this.lastTrialFilter, this.lastBoardType)}_${playerName}`;
         return calcStats(this.playerXPHistory[key]);
     }
 
@@ -579,7 +588,10 @@ class LeaderboardXPTracker {
         // A weekly board starts over: its value series is restarted by the first reading below the last
         // (see pushXP), so a rank taken before that restart ranked last week's count, not this week's
         if (isWeeklyBoard(category)) {
-            const values = this.playerXPHistory[`${seriesCategoryOf(category, this.lastTrialFilter)}_${playerName}`];
+            const values =
+                this.playerXPHistory[
+                    `${seriesCategoryOf(category, this.lastTrialFilter, this.lastBoardType)}_${playerName}`
+                ];
             const seriesStart = Array.isArray(values) && values.length ? values[0].t : null;
             if (Number.isFinite(seriesStart) && previous.t < seriesStart) return null;
         }
@@ -593,13 +605,16 @@ class LeaderboardXPTracker {
      * @returns {number|null}
      */
     getLatestValue(playerName, category) {
-        const series = this.playerXPHistory[`${seriesCategoryOf(category, this.lastTrialFilter)}_${playerName}`];
+        const series =
+            this.playerXPHistory[
+                `${seriesCategoryOf(category, this.lastTrialFilter, this.lastBoardType)}_${playerName}`
+            ];
         return Array.isArray(series) && series.length ? series[series.length - 1].xp : null;
     }
 
     /**
      * When each category's board of one type (e.g. `steam_standard`) was last recorded, read off the rank
-     * readings (the value series are per category only, so they cannot tell a Steam board from a global one).
+     * readings (rank keys carry the board type; the value series carry it for Steam boards only).
      * A reading is added when the rank moved or a refresh has passed, so a time can trail the last open by
      * up to one board refresh. Empty while the tracker is off or has loaded nothing.
      * @param {string} type - A board type as it appears in a message's `leaderboardType`
@@ -641,6 +656,7 @@ class LeaderboardXPTracker {
         this.lastLeaderboardCategory = null;
         this.lastFilterKey = 'all';
         this.lastTrialFilter = null;
+        this.lastBoardType = null;
         this.initialized = false;
     }
 }

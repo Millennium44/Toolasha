@@ -73,6 +73,15 @@ function parsePrintedTotal(text) {
 }
 
 /**
+ * Whether the readout holds the countdown's own composite ("3.2s / 8.5s"), as written by `_tick`.
+ * @param {string} text - The readout's contents
+ * @returns {boolean} True for our own text, false for anything the game printed
+ */
+function isOwnReadout(text) {
+    return /^\d+(?:\.\d)?s \/ \d+(?:\.\d)?s$/.test(String(text || '').trim());
+}
+
+/**
  * The game's current-action area in the header, which holds the one bar this counts down.
  *
  * `ProgressBar_text` is the game's generic progress-bar class, not the action bar's: every combat
@@ -163,6 +172,9 @@ class ActionCountdown {
         this.textEl = textEl;
         this.fillBar = null;
         this.cachedDuration = null;
+        // A new readout starts from what it prints: the previous action's total belongs to a bar that is
+        // gone, and carried over it drove a labyrinth room's bar from the skilling action before it
+        this.totalTime = 0;
         this.textTotalTime = null;
         this._parseTotalTime();
         this._startLoop();
@@ -183,15 +195,25 @@ class ActionCountdown {
      */
     _parseTotalTime(span = this.textEl?.querySelector('span')) {
         if (!span) return;
-        const val = parsePrintedTotal(span.textContent || '');
-        if (!isNaN(val) && val > 0) {
-            // A new printed total means a new action, or the same one at a new
-            // speed. Either way the cached `--duration` belongs to the old one,
-            // and the cross-check would compare the new total against it.
-            if (val !== this.textTotalTime) this.cachedDuration = null;
-            this.totalTime = val;
-            this.textTotalTime = val;
+        const text = span.textContent || '';
+        const val = parsePrintedTotal(text);
+        if (isNaN(val) || val <= 0) {
+            // The game printed something that is not a total ("Automating...", "Traveling to Room", a
+            // labyrinth room's "68% - 1m 54s"): stand down and leave its text alone until it prints one.
+            // Keeping the last total wrote over the game's text with a countdown of the previous action
+            // that ran to 0.0s and stayed there while the room's bar kept filling.
+            if (!isOwnReadout(text)) {
+                this.totalTime = 0;
+                this.textTotalTime = null;
+            }
+            return;
         }
+        // A new printed total means a new action, or the same one at a new
+        // speed. Either way the cached `--duration` belongs to the old one,
+        // and the cross-check would compare the new total against it.
+        if (val !== this.textTotalTime) this.cachedDuration = null;
+        this.totalTime = val;
+        this.textTotalTime = val;
     }
 
     /**

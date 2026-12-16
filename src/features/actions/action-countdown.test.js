@@ -152,11 +152,12 @@ describe('tick loop lifetime', () => {
         actionCountdown.totalTime = 5;
         actionCountdown.lastCompletedAt = Date.now();
         const span = bar.querySelector('span');
-        span.textContent = 'untouched';
+        // A bare total, as the game prints it: anything else now makes the countdown stand down
+        span.textContent = '5.0s';
 
         const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
         vi.advanceTimersByTime(1000);
-        expect(span.textContent).toBe('untouched');
+        expect(span.textContent).toBe('5.0s');
 
         hidden.mockReturnValue(false);
         vi.advanceTimersByTime(200);
@@ -465,5 +466,48 @@ describe('only the action bar is counted down', () => {
         handlers.actionCompleted();
         expect(actionCountdown.timerId).toBeNull();
         expect(cast.querySelector('span').textContent).toBe('Auto Attack');
+    });
+});
+
+describe('a skilling action followed by a labyrinth room', () => {
+    // Reported live on 3.99.0: alchemy, then a labyrinth run. The room's bar is a static fill the game
+    // resizes itself (no animation, --duration 0) and prints "68% - 1m 54s", or "Automating..." between
+    // rooms. The countdown kept alchemy's 8.9 s total, wrote its own countdown over the game's text, ran
+    // it to "0.0s / 8.9s" and held it there while the room's bar kept filling.
+    test('the game text that is not a total is left alone, and the old total dropped', () => {
+        const bar = mountChangeableBar({ text: '11.6s', scaleX: 0.5, duration: 11.6 });
+        actionCountdown.initialize();
+        handlers.actionCompleted();
+        expect(bar.span.textContent).toBe('5.8s / 11.6s');
+
+        bar.set({ text: 'Automating...', scaleX: 1, duration: 0 });
+        vi.advanceTimersByTime(100);
+        expect(bar.span.textContent).toBe('Automating...');
+
+        bar.set({ text: '0% - 1m 59s', scaleX: 1, duration: 0 });
+        vi.advanceTimersByTime(3000);
+        expect(bar.span.textContent).toBe('0% - 1m 59s');
+        expect(actionCountdown.totalTime).toBe(0);
+
+        // The next skilling action prints a bare total again and is counted down as before
+        bar.set({ text: '8.5s', scaleX: 0.5, duration: 8.5 });
+        vi.advanceTimersByTime(100);
+        expect(bar.span.textContent).toBe('4.3s / 8.5s');
+    });
+
+    test('a readout the game redraws does not inherit the previous action total', () => {
+        mountChangeableBar({ text: '11.6s', scaleX: 0.5, duration: 11.6 });
+        actionCountdown.initialize();
+        handlers.actionCompleted();
+
+        // The game swaps in a new readout for the room, printing progress, not a total
+        const header = document.querySelector('[class*="Header_currentAction"]');
+        header.innerHTML =
+            '<div class="ProgressBar_progressBar__abc">' +
+            '<div class="ProgressBar_innerBarContainer__def"><div class="ProgressBar_innerBar__ghi"></div></div>' +
+            '<div class="ProgressBar_text__jkl"><span>12% - 1m 50s</span></div></div>';
+        vi.advanceTimersByTime(3000);
+
+        expect(document.querySelector('[class*="ProgressBar_text"] span').textContent).toBe('12% - 1m 50s');
     });
 });

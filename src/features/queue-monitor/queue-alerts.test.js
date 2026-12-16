@@ -17,6 +17,7 @@ const game = vi.hoisted(() => ({
     store: new Map(),
     failStorage: false,
     fired: true,
+    reason: undefined,
 }));
 
 // A fake storage with a real read-check-write fold, shared by every module instance in the test
@@ -46,7 +47,7 @@ vi.mock('../notifications/notification-service.js', () => ({
     default: {
         notify: (eventKey, message) => {
             game.notified.push({ eventKey, message });
-            return { fired: game.fired, channels: game.fired ? ['toast'] : [] };
+            return { fired: game.fired, channels: game.fired ? ['toast'] : [], reason: game.reason };
         },
     },
 }));
@@ -91,6 +92,7 @@ beforeEach(() => {
     game.store.clear();
     game.failStorage = false;
     game.fired = true;
+    game.reason = undefined;
     game.afterClaimWrite = null;
     game.settings = { notifications_otherCharacterIdle: true };
     queueAlerts.disable();
@@ -328,6 +330,53 @@ describe('queue alerts', () => {
             await reloaded.check();
 
             expect(game.notified).toHaveLength(2);
+        });
+
+        test('a losing tab retries each pass but never announces while the winner holds a fired claim', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            const tabB = await otherTab();
+
+            await queueAlerts.check();
+            await tabB.check();
+            await tabB.check();
+
+            expect(game.notified).toHaveLength(1);
+            expect(tabB.announced.size).toBe(0);
+        });
+
+        test('a loser is not marked announced, so releasing the claim lets it win next pass', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            const tabB = await otherTab();
+
+            await queueAlerts.check();
+            expect(game.notified).toHaveLength(1);
+            await tabB.check();
+            expect(tabB.announced.size).toBe(0);
+
+            // The winner's claim goes away (released) before B's next pass
+            const claimsKey = [...game.store.keys()][0];
+            game.store.set(claimsKey, {});
+            await tabB.check();
+
+            expect(game.notified).toHaveLength(2);
+            expect(tabB.announced.size).toBe(1);
+        });
+
+        test('a cooldown refusal gives the claim back and the spell is announced once the cooldown ends', async () => {
+            game.snapshots = [snapshot('Alt', { seconds: 60, agoMs: 3600_000 })];
+            game.fired = false;
+            game.reason = 'cooldown';
+
+            await queueAlerts.check();
+            expect(queueAlerts.announced.size).toBe(0);
+            expect(Object.keys([...game.store.values()][0])).toHaveLength(0);
+
+            game.fired = true;
+            game.reason = undefined;
+            await queueAlerts.check();
+
+            expect(game.notified).toHaveLength(2);
+            expect(queueAlerts.announced.size).toBe(1);
         });
 
         test('two idle alts are claimed separately', async () => {

@@ -6,6 +6,35 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Net worth chart skips shrines it has not loaded
+
+The net worth history no longer records guild shrines as 0 when a snapshot is taken before the game has sent them, so the chart no longer shows a false drop and jump. Turning the chart off now says it applies after a refresh.
+
+### Steam leaderboards keep their own XP rate
+
+A Steam board and the global board of the same skill no longer share one XP-rate history. The global boards keep their history; Steam boards start fresh.
+
+### Guild trial fights after the weekly reset
+
+A trial fight seen after the Friday reset in a session started before it is filed under its own week, instead of losing its encounter or replacing last week's trial of the same encounter.
+
+### Character names merge across devices
+
+Character names learned on two devices now both survive a sync instead of one device's list replacing the other's.
+
+### Labyrinth room bar after a skilling action
+
+The action bar countdown no longer runs the previous skilling action's time down to 0.0s over a labyrinth room's bar; the room shows its own progress again (a 3.99.0 regression).
+
+### Smaller fixes
+
+- The party tab's profile button follows the player when the game reuses a row for someone else.
+- An idle-character alert is no longer lost when the tab that claimed it could not show it.
+- A house room you untick is no longer brought back by a load that started just before.
+- Labyrinth shop tiles drop an old price when the item has no market quote.
+- Inventory tabs bound to a loadout follow that loadout by id, so a renamed loadout no longer swaps in the wrong enhancement level.
+- The labyrinth run ledger and the enhancing session id no longer land under a character you switch to mid-save.
+
 ### Item Finder covers more ways to get an item
 
 - Gathering through Processing is a route (Cheese from milking with Processing Tea), shown locked when you have no Processing chance.

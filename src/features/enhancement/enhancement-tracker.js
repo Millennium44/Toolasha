@@ -146,9 +146,11 @@ class EnhancementTracker {
         this.sessions[session.id] = session;
         this.currentSessionId = session.id;
 
-        // Save to storage
+        // Save to storage. `saveCurrentSessionId` writes under whichever character is current when it runs,
+        // so a switch during the sessions save skips it rather than filing this id under the arriving one.
+        const owner = dataManager.getCurrentCharacterId();
         await saveSessions(this.sessions);
-        await saveCurrentSessionId(session.id);
+        if (dataManager.getCurrentCharacterId() === owner) await saveCurrentSessionId(session.id);
 
         return session.id;
     }
@@ -204,8 +206,9 @@ class EnhancementTracker {
         // extendSession banked the old leg's prediction; a failed calculation leaves the new one empty
         session.predictions = predictions || null;
 
+        const owner = dataManager.getCurrentCharacterId();
         await saveSessions(this.sessions);
-        await saveCurrentSessionId(sessionId);
+        if (dataManager.getCurrentCharacterId() === owner) await saveCurrentSessionId(sessionId);
 
         return true;
     }
@@ -265,8 +268,9 @@ class EnhancementTracker {
         resumeSession(session, Date.now(), { newPredictions: predictions, startedAt });
         if (!session.predictions) session.predictions = predictions;
         this.currentSessionId = sessionId;
+        const owner = dataManager.getCurrentCharacterId();
         await saveSessions(this.sessions);
-        await saveCurrentSessionId(sessionId);
+        if (dataManager.getCurrentCharacterId() === owner) await saveCurrentSessionId(sessionId);
         return true;
     }
 

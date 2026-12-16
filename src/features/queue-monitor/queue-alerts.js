@@ -134,8 +134,9 @@ class QueueAlerts {
 
             const { won, key, token } = await claimAlertWithToken('character-idle', characterId, idleSince);
             if (!won) {
-                // Another tab announced this spell
-                this.announced.set(characterId, idleSince);
+                // Another tab holds the claim. Not marked announced: if that tab's notify reaches no channel it
+                // releases the claim, and a later pass here must still be able to win it. A claim its owner
+                // fired stays in the record, so this retry keeps losing and cannot announce twice.
                 return null;
             }
             // Delivery can have been cancelled while the claim was in flight (setting off, character
@@ -151,7 +152,7 @@ class QueueAlerts {
                 : `${character.characterName} has probably run out of queued actions.`;
             const result = notificationService.notify(`character-idle:${characterId}`, message);
             if (result?.fired !== true) {
-                // Reached no channel (no toast host yet, permission refused): give the claim back and leave the
+                // Reached no channel (no toast host yet, permission refused, or inside the notify cooldown): give the claim back and leave the
                 // spell unannounced, so the next pass retries it rather than losing it for good
                 await releaseAlert(key, token);
                 return null;

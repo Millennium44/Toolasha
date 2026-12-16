@@ -161,6 +161,7 @@ describe('the settings that honestly need a reload', () => {
             'manaTracker',
             'marketSort',
             'networth',
+            'networth_historyChart',
             'pricing_useLivePrices',
             'showConsumTips',
             'taskAutoReroll',

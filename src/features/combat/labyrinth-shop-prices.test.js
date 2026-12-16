@@ -51,6 +51,18 @@ describe('refreshAll', () => {
         expect(item.querySelector('.mwi-lsp-bid').textContent).toBe('8.0K');
     });
 
+    test('a tile whose price disappears loses the figure it was showing', () => {
+        state.book['/items/star_fragment'] = { ask: 9_000, bid: 8_000 };
+        const item = shopItem('star_fragment');
+        labyrinthShopPrices.refreshAll();
+        expect(item.querySelector('.mwi-labyrinth-shop-price')).not.toBeNull();
+
+        state.book = {};
+        labyrinthShopPrices.refreshAll();
+
+        expect(item.querySelector('.mwi-labyrinth-shop-price')).toBeNull();
+    });
+
     test('an Iron Cow valued at Vendor sees its vendor value, not the book it cannot trade on', () => {
         state.book['/items/star_fragment'] = { ask: 9_000, bid: 8_000 };
         state.ironCow['/items/star_fragment'] = { ask: 500, bid: 500, source: 'vendor' };

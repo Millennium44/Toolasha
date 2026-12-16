@@ -4482,8 +4482,8 @@ ${unpricedTitle(unpriced)}`;
         for (const baseHrid of relevantBases) {
             // Cache may have been invalidated by a prior iteration's snapshot update
             if (!this._boundBaseHrids) break;
-            const loadoutLevels = this._boundBaseHrids.get(baseHrid);
-            if (!loadoutLevels) continue;
+            const boundEntries = this._boundBaseHrids.get(baseHrid);
+            if (!boundEntries) continue;
 
             // Find highest enhancement level of this item in current inventory (computed once per base)
             // Equipped copies don't reliably carry a count field the way stacked
@@ -4504,22 +4504,27 @@ ${unpricedTitle(unpriced)}`;
 
             // Process each loadout binding independently — exact-mode loadouts stay
             // frozen, highest-mode loadouts update to the highest owned level.
-            for (const [loadoutName, currentLevel] of loadoutLevels) {
-                const snap = Object.values(snapshots).find((s) => s.name === loadoutName);
+            for (const entry of boundEntries) {
+                const { loadoutName, tabId } = entry;
+                const currentLevel = entry.level;
+                // The loadout this tab's binding means: by its recorded id, so a renamed loadout is not read as the
+                // one that took its name; by name only for a binding with no usable id
+                const tab = findTab(this._config, tabId)?.tab;
+                const snap =
+                    snapshotForBinding(snapshots, tab, loadoutName) ||
+                    Object.values(snapshots).find((s) => s.name === loadoutName);
                 if (!snap || snap.useExactEnhancement) continue;
                 if (highestOwned === currentLevel) continue;
 
                 const oldHrid = currentLevel > 0 ? `${baseHrid}+${currentLevel}` : baseHrid;
                 const newHrid = highestOwned > 0 ? `${baseHrid}+${highestOwned}` : baseHrid;
 
-                this._walkAndSwapBinding(oldHrid, newHrid, loadoutName);
+                this._walkAndSwapBinding(oldHrid, newHrid, loadoutName, tabId);
                 anyChanged = true;
 
-                // Update cached level for this specific loadout (cache may have been
+                // Update cached level for this specific binding (cache may have been
                 // nulled by the snapshot update listener below).
-                if (this._boundBaseHrids) {
-                    this._boundBaseHrids.get(baseHrid)?.set(loadoutName, highestOwned);
-                }
+                entry.level = highestOwned;
             }
 
             // Sync snapshot equipment levels — updateEnhancementLevel skips exact-mode
@@ -4534,13 +4539,13 @@ ${unpricedTitle(unpriced)}`;
     }
 
     /**
-     * Build a Map of baseHrid → Map<loadoutName, currentLevel> across all bindings.
-     * Per-loadout granularity lets us update each binding independently based on
-     * its own snapshot's useExactEnhancement flag. Cached and invalidated when
+     * Build a Map of baseHrid → [{tabId, loadoutName, level}] across all bindings, one entry per
+     * tab's binding (two tabs may bind one name to different loadouts). Per-binding granularity lets
+     * us update each independently based on its own snapshot's useExactEnhancement flag. Cached and invalidated when
      * bindings change.
      */
     _rebuildBoundBaseHrids() {
-        this._boundBaseHrids = new Map(); // baseHrid → Map<loadoutName, currentLevel>
+        this._boundBaseHrids = new Map(); // baseHrid → [{tabId, loadoutName, level}]
         const walk = (tabs) => {
             for (const tab of tabs) {
                 if (tab.loadoutBindings) {
@@ -4553,11 +4558,12 @@ ${unpricedTitle(unpriced)}`;
                                     ? parseInt(hrid.substring(plusIdx + 1), 10)
                                     : 0;
                             if (!this._boundBaseHrids.has(base)) {
-                                this._boundBaseHrids.set(base, new Map());
+                                this._boundBaseHrids.set(base, []);
                             }
-                            const loadoutLevels = this._boundBaseHrids.get(base);
-                            const existing = loadoutLevels.get(loadoutName) ?? -1;
-                            if (level > existing) loadoutLevels.set(loadoutName, level);
+                            const entries = this._boundBaseHrids.get(base);
+                            const existing = entries.find((e) => e.tabId === tab.id && e.loadoutName === loadoutName);
+                            if (!existing) entries.push({ tabId: tab.id, loadoutName, level });
+                            else if (level > existing.level) existing.level = level;
                         }
                     }
                 }
@@ -4568,22 +4574,19 @@ ${unpricedTitle(unpriced)}`;
     }
 
     /**
-     * Swap an old HRID for a new one in all loadout bindings across all tabs.
-     * @param {string} oldHrid
-     * @param {string} newHrid
-     */
-    /**
      * Swap an old HRID for a new one in loadout bindings across all tabs.
      * @param {string} oldHrid
      * @param {string} newHrid
      * @param {string|null} restrictToLoadoutName - When set, only swap inside
      *   bindings for this loadout. tab.items is swapped only if no other
      *   loadout on the same tab still references oldHrid.
+     * @param {string|null} [restrictToTabId] - When set, only this tab's binding is swapped: the caller
+     *   resolved that binding's loadout by id, which another tab's same-named binding need not share.
      */
-    _walkAndSwapBinding(oldHrid, newHrid, restrictToLoadoutName = null) {
+    _walkAndSwapBinding(oldHrid, newHrid, restrictToLoadoutName = null, restrictToTabId = null) {
         const walk = (tabs) => {
             for (const tab of tabs) {
-                if (tab.loadoutBindings) {
+                if (tab.loadoutBindings && (!restrictToTabId || tab.id === restrictToTabId)) {
                     let swappedInLoadout = false;
                     let oldHridStillReferenced = false;
                     for (const [name, items] of Object.entries(tab.loadoutBindings)) {
