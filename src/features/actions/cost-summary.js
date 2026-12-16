@@ -128,6 +128,9 @@ function insertBlock(panel, block) {
  * and a recipe like that was undercounting its own direct cost by however much
  * coin it required, with no partial-data marker to say so.
  *
+ * A non-tradable material (other than coin) has no price, so it marks the total partial the same way a
+ * missing market price does.
+ *
  * @param {Array<Object>} materials - From {@link calculateMaterialRequirements}
  * @returns {{directCost: number, missingCost: number, directComplete: boolean, missingComplete: boolean}}
  */
@@ -143,7 +146,12 @@ export function computeDirectCosts(materials) {
             missingCost += mat.missing;
             continue;
         }
-        if (!mat.isTradeable) continue;
+        if (!mat.isTradeable) {
+            // Not buyable, so not priceable: the total is a floor, never a complete-looking figure
+            if (mat.required > 0) directComplete = false;
+            if (mat.missing > 0) missingComplete = false;
+            continue;
+        }
         const unitPrice = getItemPrice(mat.itemHrid, {
             context: 'profit',
             side: 'buy',

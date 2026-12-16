@@ -77,6 +77,28 @@ describe('computeDirectCosts', () => {
         expect(result.directCost).toBe(0);
     });
 
+    test('a non-tradeable, non-coin material marks the totals partial rather than complete-looking', () => {
+        prices.byHrid = {};
+
+        const result = computeDirectCosts([
+            material({ itemHrid: '/items/quest_token', isTradeable: false, required: 3, missing: 3 }),
+        ]);
+
+        expect(result.directComplete).toBe(false);
+        expect(result.missingComplete).toBe(false);
+    });
+
+    test('a non-tradeable material already fully held leaves the missing total complete', () => {
+        prices.byHrid = {};
+
+        const result = computeDirectCosts([
+            material({ itemHrid: '/items/quest_token', isTradeable: false, required: 3, missing: 0 }),
+        ]);
+
+        expect(result.directComplete).toBe(false);
+        expect(result.missingComplete).toBe(true);
+    });
+
     test('coin is priced at exactly 1 regardless of its own isTradeable flag', () => {
         // Some tier-0 recipes pay their upgrade slot in coin outright — the same case
         // profit-calculator.js special-cases when totaling material costs. Coin has no
