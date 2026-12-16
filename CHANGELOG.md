@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Item tooltips stay on screen
 
-A tall item tooltip the game opened with its top or bottom off the screen is now moved back on, beside the item when it fits there, and scrolls when it is taller than the window. This works with Item Tooltip Beside off too.
+A tall item tooltip the game opened with its top or bottom off the screen is now moved back on, beside the item when it fits there, and scrolls when it is taller than the window. This works with "Keep item tooltips off the hovered item" off too.
 
 ### Combat Sim can preview test-server rules
 
