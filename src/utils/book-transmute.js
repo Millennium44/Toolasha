@@ -175,7 +175,8 @@ function solveSystem(a, columns) {
  * @param {string} input.sourceHrid - The item bought
  * @param {string} input.targetHrid - The book wanted
  * @param {Object<string, {successRate: number, table: Array, perAttemptCost?: number}>|Map} input.members -
- *   Every book that may be transmuted: its effective success rate, drop table and fees per attempt
+ *   Every book that may be transmuted: its effective success rate, drop table, fees per attempt and, for the
+ *   time figure, `hoursPerAttempt` (one item's share of an action)
  * @param {Iterable<string>} [input.retransmute] - Members, other than the source, whose copies are transmuted
  *   again. The source's own returned copies always are. A name that is not a member is ignored
  * @returns {{sourceItemsPerBook: number, attemptsPerBook: number, runningCostPerBook: number,
@@ -197,6 +198,7 @@ export function chainPlan({ sourceHrid, targetHrid, members, retransmute = [] })
     const q = ids.map(() => Array(n).fill(0));
     const a = Array(n).fill(0);
     const fee = ids.map((hrid) => Number(get(hrid).perAttemptCost) || 0);
+    const hours = ids.map((hrid) => Number(get(hrid).hoursPerAttempt) || 0);
     /** side drop -> per-copy rate by member */
     const sideRates = new Map();
     ids.forEach((hrid, i) => {
@@ -218,15 +220,22 @@ export function chainPlan({ sourceHrid, targetHrid, members, retransmute = [] })
 
     const matrix = ids.map((_, i) => ids.map((__, k) => (i === k ? 1 : 0) - q[i][k]));
     const sideHrids = [...sideRates.keys()];
-    const solved = solveSystem(matrix, [a, Array(n).fill(1), fee, ...sideHrids.map((hrid) => sideRates.get(hrid))]);
+    const solved = solveSystem(matrix, [
+        a,
+        Array(n).fill(1),
+        fee,
+        hours,
+        ...sideHrids.map((hrid) => sideRates.get(hrid)),
+    ]);
     if (!solved) return null;
-    const [f, attempts, costs, ...sideSolved] = solved;
+    const [f, attempts, costs, timeHours, ...sideSolved] = solved;
     if (!(f[0] > 1e-12)) return null;
 
     return {
         sourceItemsPerBook: 1 / f[0],
         attemptsPerBook: attempts[0] / f[0],
         runningCostPerBook: costs[0] / f[0],
+        hoursPerBook: timeHours[0] / f[0],
         selfPerAttempt: q[0][0],
         perAttempt: a[0],
         transmuted: ids,
@@ -392,6 +401,8 @@ function known(value) {
  * @param {Object<string, number|null>} input.sidePrices - Per other drop, its sell price AFTER tax; absent or null is unpriced
  * @param {number} [input.perAttemptCost=0] - Coins, catalyst and tea per attempt on one source item (a plan from
  *   {@link chainPlan} carries its own `runningCostPerBook`, which wins)
+ * @param {number|null} [input.timeCostPerBook] - What the attempts' time is worth per book at the player's gold rate;
+ *   null or 0 leaves time out, and the result then has no time-counted figure
  * @param {Object<string, 'sell'|'keep'>} [input.sideModes] - Per other drop: Sold (credited at its sell price) or
  *   Kept (counted, credited nothing, no price needed). Default Sold
  * @returns {{status: 'missing', missing: string[]}|{status: 'ok', costPerBook: number, targetPrice: number,
@@ -407,6 +418,7 @@ export function transmuteVerdict({
     sidePrices = {},
     perAttemptCost = 0,
     sideModes = {},
+    timeCostPerBook = null,
 }) {
     const kept = (hrid) => sideModes?.[hrid] === 'keep';
     const missing = [];
@@ -423,21 +435,31 @@ export function transmuteVerdict({
         (sum, side) => sum + (kept(side.itemHrid) ? 0 : side.perBook * Number(sidePrices[side.itemHrid])),
         0
     );
-    const costPerBook = sourceCostPerBook + runningCostPerBook - sideValuePerBook;
-    const savingPerBook = Number(targetPrice) - costPerBook;
-    // Break-even: the source price at which the two ways cost the same
-    const room = Number(targetPrice) + sideValuePerBook - runningCostPerBook;
-    const breakeven = room / plan.sourceItemsPerBook;
+    const time = known(timeCostPerBook) ? Number(timeCostPerBook) : 0;
+    const figures = (extra) => {
+        const costPerBook = sourceCostPerBook + runningCostPerBook + extra - sideValuePerBook;
+        const savingPerBook = Number(targetPrice) - costPerBook;
+        // Break-even: the source price at which the two ways cost the same
+        const breakeven =
+            (Number(targetPrice) + sideValuePerBook - runningCostPerBook - extra) / plan.sourceItemsPerBook;
+        return {
+            costPerBook,
+            savingPerBook,
+            savingTotal: savingPerBook * books,
+            transmuteBetter: savingPerBook > 0,
+            breakevenSourcePrice: Math.max(0, breakeven),
+            neverWorthIt: breakeven <= 0,
+        };
+    };
 
     return {
         status: 'ok',
-        costPerBook,
+        // The headline figures count the time when it was given; `coinsOnly` never does
+        ...figures(time),
+        coinsOnly: figures(0),
+        timeCounted: time > 0,
+        timeCostPerBook: time,
         targetPrice: Number(targetPrice),
-        savingPerBook,
-        savingTotal: savingPerBook * books,
-        transmuteBetter: savingPerBook > 0,
-        breakevenSourcePrice: Math.max(0, breakeven),
-        neverWorthIt: breakeven <= 0,
         sideValuePerBook,
         runningCostPerBook,
         sourceCostPerBook,

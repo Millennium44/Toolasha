@@ -28,8 +28,8 @@ import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { resolveItemPrice, calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { transmuteSourcesOf, chainPlan, sourceItemRange, transmuteVerdict } from '../../utils/book-transmute.js';
-import { canRetransmuteItem } from '../../utils/retransmute-value.js';
-import { formatKMB, numberFormatter } from '../../utils/formatters.js';
+import { canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
+import { formatKMB, numberFormatter, timeReadable } from '../../utils/formatters.js';
 
 /** The catalyst choices offered; null reads the catalyst set in the alchemy panel */
 const CATALYST_CHOICES = [
@@ -98,7 +98,7 @@ function sellDefault(hrid) {
  * What one attempt on a source item needs, for this character.
  * @param {Object} source - From `transmuteSourcesOf`
  * @param {string|null} catalystChoice - null reads the alchemy panel's catalyst
- * @returns {{successRate: number, perAttemptCost: number, coinPerAttempt: number, extraPerAttempt: number,
+ * @returns {{successRate: number, hoursPerAttempt: number|null, perAttemptCost: number, coinPerAttempt: number, extraPerAttempt: number,
  *   extrasKnown: boolean, fromBase: boolean}}
  */
 function attemptTerms(source, catalystChoice) {
@@ -117,8 +117,13 @@ function attemptTerms(source, catalystChoice) {
         // Catalyst and tea are charged per action; an action uses `bulk` items
         const extraPerAttempt =
             ((terms.catalystCostPerAttempt || 0) + (terms.teaCostPerAttempt || 0)) / (terms.bulkMultiplier || bulk);
+        // The Lookup's own time per attempt: one action's share of an hour, over the items an action uses
+        // (`retransmuteBookValue`, retransmute-value.js: goldRate / actionsPerHour / bulkMultiplier)
+        const hoursPerAttempt =
+            terms.actionsPerHour > 0 ? 1 / terms.actionsPerHour / (terms.bulkMultiplier || bulk) : null;
         return {
             successRate: terms.successRate,
+            hoursPerAttempt,
             coinPerAttempt,
             extraPerAttempt,
             perAttemptCost: coinPerAttempt + extraPerAttempt,
@@ -129,8 +134,11 @@ function attemptTerms(source, catalystChoice) {
 
     // No price for the source, so the calculator has no terms: the rate still has none of that to wait for
     let successRate = null;
+    let actionsPerHour = null;
     try {
-        successRate = calculator?.calculateTransmuteMetrics?.(source.hrid, true, null, catalystChoice)?.successRate;
+        const metrics = calculator?.calculateTransmuteMetrics?.(source.hrid, true, null, catalystChoice);
+        successRate = metrics?.successRate;
+        actionsPerHour = metrics?.actionsPerHour;
     } catch (error) {
         console.error('[BookTransmute] Could not read the success rate:', error);
     }
@@ -138,12 +146,38 @@ function attemptTerms(source, catalystChoice) {
     const coinPerAttempt = getAlchemyCoinCost(details, 'transmute') / bulk;
     return {
         successRate: fromBase ? source.baseSuccessRate : successRate,
+        hoursPerAttempt: actionsPerHour > 0 ? 1 / actionsPerHour / bulk : null,
         coinPerAttempt,
         extraPerAttempt: 0,
         perAttemptCost: coinPerAttempt,
         extrasKnown: false,
         fromBase,
     };
+}
+
+/**
+ * What the time of a chain's attempts is worth: hours per book at the Lookup's gold rate (the setting's value,
+ * `retransmuteGoldRate`, as `retransmuteBookValue` charges it: rate / actions per hour / items per action).
+ * @param {Object} plan - From `chainPlan`
+ * @param {number} goldRate - Gold per hour, 0 when unset
+ * @param {Map<string, Object>} members - Each carries `hoursPerAttempt`
+ * @returns {{state: 'none'|'unknown'|'ok', cost: number|null}} `none`: no gold rate; `unknown`: some attempt has
+ *   no action speed. Neither counts time, and neither is free time
+ */
+function timeState(plan, goldRate, members) {
+    if (!(goldRate > 0)) return { state: 'none', cost: null };
+    if (!plan.transmuted.every((hrid) => members.get(hrid)?.hoursPerAttempt > 0)) {
+        return { state: 'unknown', cost: null };
+    }
+    return { state: 'ok', cost: plan.hoursPerBook * goldRate };
+}
+
+/**
+ * The time value of a chain for the Best comparison; 0 when time is not counted.
+ * @returns {number}
+ */
+function timeValue(plan, goldRate, members) {
+    return timeState(plan, goldRate, members).cost ?? 0;
 }
 
 /** The Lookup's labels, in its words; the explanations are this panel's own */
@@ -399,10 +433,11 @@ export function createTransmuteSection({ targetHrid }) {
                     successRate: terms.get(s.hrid).successRate,
                     table: s.table,
                     perAttemptCost: terms.get(s.hrid).perAttemptCost,
+                    hoursPerAttempt: terms.get(s.hrid).hoursPerAttempt ?? 0,
                 },
             ])
         );
-        return { terms, members };
+        return { terms, members, goldRate: retransmuteGoldRate() };
     }
 
     /**
@@ -412,7 +447,7 @@ export function createTransmuteSection({ targetHrid }) {
      * @param {Map<string, Object>} members
      * @returns {Map<string, 'keep'|'sell'|'retransmute'>}
      */
-    function effectiveModes(members) {
+    function effectiveModes(members, goldRate) {
         const targetPrice = priceOf(rowOf(targetHrid, 'buy'));
         const best = (hrid) => {
             if (!retransmutable(hrid)) return 'sell';
@@ -421,7 +456,8 @@ export function createTransmuteSection({ targetHrid }) {
             const chain = chainPlan({ sourceHrid: hrid, targetHrid, members, retransmute: sourceHrids });
             const again =
                 chain && targetPrice !== null
-                    ? (targetPrice - chain.runningCostPerBook) / chain.sourceItemsPerBook
+                    ? (targetPrice - chain.runningCostPerBook - timeValue(chain, goldRate, members)) /
+                      chain.sourceItemsPerBook
                     : null;
             if (again === null) return 'sell';
             if (sellAfterTax === null) return 'retransmute';
@@ -447,7 +483,7 @@ export function createTransmuteSection({ targetHrid }) {
      * @param {Object} shared - `{terms, members, modes}`
      * @returns {Object}
      */
-    function evaluate(source, { terms: termsBy, members, modes }) {
+    function evaluate(source, { terms: termsBy, members, modes, goldRate }) {
         const terms = termsBy.get(source.hrid);
         const again = sideHrids.filter((h) => modes.get(h) === 'retransmute');
         const plan = chainPlan({ sourceHrid: source.hrid, targetHrid, members, retransmute: again });
@@ -461,11 +497,33 @@ export function createTransmuteSection({ targetHrid }) {
         }
         const targetPrice = priceOf(rowOf(targetHrid, 'buy'));
         // Ranking needs no book price: cost per book is the same whatever the book costs
+        const time = plan ? timeState(plan, goldRate, members) : { state: 'none', cost: null };
         const net = plan
-            ? transmuteVerdict({ plan, books: 1, sourcePrice, targetPrice: 0, sidePrices, sideModes })
+            ? transmuteVerdict({
+                  plan,
+                  books: 1,
+                  sourcePrice,
+                  targetPrice: 0,
+                  sidePrices,
+                  sideModes,
+                  timeCostPerBook: time.cost,
+              })
             : null;
         const members2 = new Map([...members].filter(([hrid]) => plan?.transmuted.includes(hrid)));
-        return { source, terms, plan, sourcePrice, sidePrices, sideModes, targetPrice, net, chain: members2, again };
+        return {
+            source,
+            terms,
+            plan,
+            sourcePrice,
+            sidePrices,
+            sideModes,
+            targetPrice,
+            net,
+            chain: members2,
+            again,
+            time,
+            goldRate,
+        };
     }
 
     /**
@@ -473,7 +531,7 @@ export function createTransmuteSection({ targetHrid }) {
      */
     function render() {
         const shared = readMembers();
-        shared.modes = effectiveModes(shared.members);
+        shared.modes = effectiveModes(shared.members, shared.goldRate);
         const evaluations = sources.map((s) => evaluate(s, shared));
         // The cheapest net cost among sources with every price known; an unpriced source never wins
         let cheapest = null;
@@ -593,6 +651,18 @@ export function createTransmuteSection({ targetHrid }) {
                         : '') +
                     `; ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted))} coins in fees`
             );
+            if (chosen.time.state === 'ok') {
+                const seconds = plan.hoursPerBook * wanted * 3600;
+                lines.push(
+                    `Time: ~${timeReadable(seconds)} for ${numberFormatter(wanted)} books, worth ~${formatKMB(Math.round(chosen.time.cost * wanted))} at your gold rate (${formatKMB(Math.round(chosen.goldRate))}/hr, from your gold rate setting)`
+                );
+            } else if (chosen.time.state === 'unknown') {
+                lines.push('<span style="color: #999;">Time not counted: no action speed for this source.</span>');
+            } else {
+                lines.push(
+                    '<span style="color: #999;">No gold rate set: time not counted (set Your gold rate in settings).</span>'
+                );
+            }
             if (plan.sides.length) {
                 const sides = plan.sides
                     .map(
@@ -626,6 +696,7 @@ export function createTransmuteSection({ targetHrid }) {
             targetPrice: chosen.targetPrice,
             sidePrices: chosen.sidePrices,
             sideModes: chosen.sideModes,
+            timeCostPerBook: chosen.time.cost,
         });
         if (verdict.status === 'missing') {
             const names = verdict.missing.map((m) =>
@@ -643,8 +714,17 @@ export function createTransmuteSection({ targetHrid }) {
         const breakeven = verdict.neverWorthIt
             ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed the book).`
             : `Worth transmuting while ${esc(source.name)} costs under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
+        const coins = verdict.coinsOnly;
+        const coinsLine = verdict.timeCounted
+            ? `<div style="font-size: 0.9em;">On coins alone: ${
+                  coins.savingPerBook > 0
+                      ? `transmuting saves ${formatKMB(Math.round(coins.savingPerBook))} per book (${formatKMB(Math.round(coins.savingTotal))} total)`
+                      : `buying is cheaper by ${formatKMB(Math.round(-coins.savingPerBook))} per book (${formatKMB(Math.round(-coins.savingTotal))} total)`
+              }</div>`
+            : '';
         verdictBox.innerHTML = `
-            <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${headline}</div>
+            <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}</div>
+            ${coinsLine}
             <div style="color: #999; font-size: 0.9em;">${formatKMB(Math.round(verdict.costPerBook))} per book by transmuting vs ${formatKMB(Math.round(verdict.targetPrice))} to buy</div>
             <div>${breakeven}</div>
         `;

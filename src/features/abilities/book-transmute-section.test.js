@@ -14,6 +14,7 @@ const game = vi.hoisted(() => ({
     metrics: null,
     priceCallback: null,
     termsCalls: [],
+    goldRate: 0,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -38,6 +39,10 @@ vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     onProfitPriceInputsChange: (cb) => {
         game.priceCallback = cb;
     },
+}));
+vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    retransmuteGoldRate: () => game.goldRate,
 }));
 vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -77,7 +82,15 @@ beforeEach(() => {
         '/items/vampirism': 100,
     };
     game.sell = { [ELUSIVENESS]: 100, '/items/provoke': 100, '/items/spike_shell': 100, '/items/vampirism': 100 };
-    game.terms = { successRate: 0.5, coinCost: 50, catalystCostPerAttempt: 0, teaCostPerAttempt: 0, bulkMultiplier: 1 };
+    game.goldRate = 0;
+    game.terms = {
+        successRate: 0.5,
+        actionsPerHour: 3600,
+        coinCost: 50,
+        catalystCostPerAttempt: 0,
+        teaCostPerAttempt: 0,
+        bulkMultiplier: 1,
+    };
     game.metrics = null;
     game.termsCalls.length = 0;
     document.body.innerHTML = '';
@@ -424,5 +437,77 @@ describe('a source whose table does not hold itself', () => {
         const section = mount(10);
         expect(text(section)).toContain('10.0 Provoke');
         expect(text(section)).not.toContain('returned copies');
+    });
+});
+
+describe('time at your gold rate', () => {
+    // One attempt a second (3,600 an hour); 360,000 gold/hr is 100 gold an attempt, 10 attempts a book
+    test('the time line and both verdicts: coins alone saves, counting time buys', () => {
+        game.buy[FRENZY] = 2000;
+        game.goldRate = 360000;
+        const section = mount(10);
+        // 100 attempts at a second each
+        expect(text(section)).toContain('Time: ~1m 40s for 10 books, worth ~10.0K at your gold rate');
+        const verdict = verdictText(section);
+        // 1,106 + 1,000 time = 2,106 against 2,000
+        expect(verdict).toContain('Counting time: Buying is cheaper by 106 per book');
+        expect(verdict).toContain('On coins alone: transmuting saves 894 per book');
+    });
+
+    test('the break-even source price moves down with the time counted', () => {
+        game.buy[FRENZY] = 2000;
+        const without = mount(10);
+        expect(verdictText(without)).toContain('costs under 199');
+        document.body.innerHTML = '';
+        game.goldRate = 360000;
+        const counted = mount(10);
+        // (2000 + 294 - 500 - 1000) / 9 = 88.2
+        expect(verdictText(counted)).toContain('costs under 88');
+    });
+
+    test('with no gold rate it says so and falls back to coins alone', () => {
+        game.buy[FRENZY] = 2000;
+        const section = mount(10);
+        expect(text(section)).toContain('No gold rate set: time not counted');
+        expect(verdictText(section)).not.toContain('Counting time');
+        expect(verdictText(section)).toContain('Transmuting Elusiveness saves 894 per book');
+    });
+
+    test('a source with no action speed does not count its time as free', () => {
+        game.goldRate = 360000;
+        game.terms = { ...game.terms, actionsPerHour: 0 };
+        const section = mount(10);
+        expect(text(section)).toContain('Time not counted: no action speed');
+        expect(verdictText(section)).not.toContain('Counting time');
+    });
+
+    test('ranking counts time: a cheaper source that needs many more attempts loses once time is counted', () => {
+        game.terms = (hrid) => ({
+            successRate: hrid === '/items/provoke' ? 0.4 : 0.5,
+            actionsPerHour: 3600,
+            coinCost: 50,
+            catalystCostPerAttempt: 0,
+            teaCostPerAttempt: 0,
+            bulkMultiplier: 1,
+        });
+        game.buy['/items/provoke'] = 60;
+        const coinsOnly = mount(10);
+        expect(chosenName(coinsOnly)).toBe('Provoke');
+        document.body.innerHTML = '';
+        game.goldRate = 360000;
+        const counted = mount(10);
+        expect(chosenName(counted)).toBe('Elusiveness');
+    });
+
+    test('Best values a retransmuted drop net of its time: a drop worth keeping as an input at no gold rate is sold with one', () => {
+        game.sell['/items/spike_shell'] = 70;
+        // Worth (1000 - 500) / 6 = 83 as an input against 69 sold: retransmuted
+        const free = mount(10, { all: 'best' });
+        expect(pressed(free, '/items/spike_shell', 'retransmute')).toBe(true);
+        document.body.innerHTML = '';
+        // Time adds 1,000 a book: (1000 - 500 - 1000) / 6 is below the sale
+        game.goldRate = 360000;
+        const timed = mount(10, { all: 'best' });
+        expect(pressed(timed, '/items/spike_shell', 'sell')).toBe(true);
     });
 });
