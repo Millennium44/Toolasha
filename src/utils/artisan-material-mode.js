@@ -93,8 +93,10 @@ export function artisanPerCraftUnits(basePerAction, artisanBonus, worstCase) {
 export function affordableCraftsForMode(artisanMode, countCrafts) {
     if (artisanMode === ARTISAN_MATERIAL_MODE.WORST_CASE) return countCrafts(true);
     if (artisanMode === ARTISAN_MATERIAL_MODE.HYBRID) {
-        const worstCase = countCrafts(true);
-        return usesWorstCaseRounding(artisanMode, worstCase) ? worstCase : countCrafts(false);
+        // A run of 100 or more is billed averaged, so when the averaged count reaches the threshold every run up to it
+        // is affordable as billed, even where the worst-case count stops short of 100
+        const averaged = countCrafts(false);
+        return usesWorstCaseRounding(artisanMode, averaged) ? countCrafts(true) : averaged;
     }
     return countCrafts(false);
 }

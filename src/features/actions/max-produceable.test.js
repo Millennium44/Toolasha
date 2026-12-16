@@ -249,9 +249,11 @@ describe('calculateMaxProduceable — Artisan requirement mode', () => {
         settings.values.actions_artisanMaterialMode = 'hybrid';
         game.inventory = [stack(IRON, 36)];
         expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(9);
-        game.inventory = [stack(IRON, 360)]; // worst-case 90, still below 100
-        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(90);
-        game.inventory = [stack(IRON, 400)]; // worst-case 100 -> averaged 111
+        game.inventory = [stack(IRON, 360)]; // averaged 100: a 100-craft run is billed averaged (360) and fits
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(100);
+        game.inventory = [stack(IRON, 356)]; // averaged 98, below 100: worst-case 89
+        expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(89);
+        game.inventory = [stack(IRON, 400)]; // averaged 111
         expect(maxProduceable.calculateMaxProduceable(SWORD)).toBe(111);
     });
 
