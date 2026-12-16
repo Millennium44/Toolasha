@@ -635,3 +635,94 @@ describe('estimated prices (Codex review)', () => {
         expect(verdictText(section)).toContain('Estimated: Frenzy price');
     });
 });
+
+describe('Best catalyst', () => {
+    // At 100 a source, 50 coins a try, all drops sold: no catalyst 1400 a book, type-specific 1316, prime 1685
+    const rates = { none: 0.5, typeSpecific: 0.6, prime: 0.7 };
+    const spend = { none: 0, typeSpecific: 20, prime: 100 };
+    const termsFor = (choice, over = {}) => ({
+        successRate: rates[choice] ?? 0.5,
+        actionsPerHour: 3600,
+        coinCost: 50,
+        catalystCostPerAttempt: spend[choice] ?? 0,
+        teaCostPerAttempt: 0,
+        bulkMultiplier: 1,
+        ...over,
+    });
+    const note = (section) => section.element.querySelector('.bt-best-note').textContent;
+    const pickCatalyst = (section, value) => {
+        const select = section.element.querySelector('.bt-catalyst');
+        select.value = value;
+        select.dispatchEvent(new Event('change'));
+    };
+
+    test('Best is the default and takes the lowest net cost per book', () => {
+        game.terms = (hrid, setup) => termsFor(setup.catalystChoice);
+        const section = mount(10);
+        expect(section.element.querySelector('.bt-catalyst').value).toBe('best');
+        expect(note(section)).toBe('Best: Type-specific catalyst (60.0%)');
+        expect(text(section)).toContain('Elusiveness success rate: 60.0%');
+        // The same figure as forcing it
+        const best = rowText(section, ELUSIVENESS);
+        pickCatalyst(section, 'typeSpecific');
+        expect(rowText(section, ELUSIVENESS)).toBe(best);
+        expect(note(section)).toBe('');
+    });
+
+    test('an unpriced catalyst never wins, even where it would be cheapest', () => {
+        game.terms = (hrid, setup) => (setup.catalystChoice === 'typeSpecific' ? null : termsFor(setup.catalystChoice));
+        game.metrics = { successRate: 0.6, actionsPerHour: 3600 };
+        const section = mount(10);
+        expect(note(section)).toBe('Best: No catalyst (50.0%)');
+        expect(verdictText(section)).not.toContain('Not complete');
+    });
+
+    test('with nothing comparable it falls back to the alchemy panel catalyst and says so', () => {
+        game.terms = (hrid, setup) => (setup.catalystChoice === null ? termsFor(null) : null);
+        game.metrics = { successRate: 0.5, actionsPerHour: 3600 };
+        const section = mount(10);
+        expect(note(section)).toContain("using the alchemy panel's catalyst");
+        expect(text(section)).toContain('Elusiveness success rate: 50.0%');
+    });
+
+    test('counting time can flip the pick to the faster, dearer catalyst', () => {
+        game.terms = (hrid, setup) => termsFor(setup.catalystChoice);
+        const section = mount(10);
+        expect(note(section)).toContain('Type-specific');
+        // 3.6M a hour at 3600 attempts an hour: 1000 coins an attempt, so fewer attempts win
+        game.goldRate = 3_600_000;
+        config.setSettingValue?.(GOLD_KEY, 3_600_000);
+        section.update(10);
+        expect(note(section)).toBe('Best: Prime catalyst (70.0%)');
+    });
+
+    test('each source is ranked at its own best catalyst', () => {
+        game.terms = (hrid, setup) =>
+            termsFor(
+                setup.catalystChoice,
+                hrid === '/items/provoke' ? { catalystCostPerAttempt: setup.catalystChoice === 'prime' ? 0 : 500 } : {}
+            );
+        const section = mount(10);
+        expect(rowText(section, '/items/provoke')).toContain('cheapest');
+        expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
+        expect(chosenName(section)).toBe('Provoke');
+        expect(note(section)).toBe('Best: Prime catalyst (70.0%)');
+        // Clicking the other row shows that source's own best
+        section.element.querySelector(`.bt-row[data-hrid="${ELUSIVENESS}"]`).click();
+        expect(note(section)).toBe('Best: Type-specific catalyst (60.0%)');
+    });
+
+    test('a price edit re-evaluates Best', () => {
+        game.terms = (hrid, setup) => termsFor(setup.catalystChoice, { coinCost: 50 });
+        const section = mount(10);
+        expect(note(section)).toContain('Type-specific');
+        // Cheap type-specific spend becomes dear: the catalyst fee in the terms moves with market prices
+        spend.typeSpecific = 400;
+        try {
+            game.priceCallback();
+            expect(note(section)).toContain('No catalyst');
+        } finally {
+            spend.typeSpecific = 20;
+        }
+    });
+});

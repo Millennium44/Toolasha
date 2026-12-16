@@ -37,10 +37,15 @@ import { formatKMB, numberFormatter, timeReadable } from '../../utils/formatters
 
 /** The catalyst choices offered; null reads the catalyst set in the alchemy panel */
 const CATALYST_CHOICES = [
+    { value: 'best', label: 'Best catalyst', choice: 'best' },
     { value: '', label: 'As set in alchemy panel', choice: null },
     { value: 'typeSpecific', label: 'Type-specific catalyst', choice: 'typeSpecific' },
     { value: 'prime', label: 'Prime catalyst', choice: 'prime' },
 ];
+
+/** What Best tries, in tie-break order (the first of equal cost wins), and how each is named */
+const BEST_CANDIDATES = ['none', 'typeSpecific', 'prime'];
+const CATALYST_NAMES = { none: 'No catalyst', typeSpecific: 'Type-specific catalyst', prime: 'Prime catalyst' };
 
 /** Sections on screen, redrawn when prices move; one subscription serves them all (it cannot be undone) */
 const liveSections = new Set();
@@ -216,7 +221,8 @@ export function createTransmuteSection({ targetHrid }) {
         books: null,
         /** The source the player picked (picker or row click); null follows the cheapest until Reset */
         chosenHrid: null,
-        catalystChoice: null,
+        /** 'best' (the cheapest of no, type-specific and prime catalyst per source), null (the alchemy panel's), or a forced one */
+        catalystChoice: 'best',
         /** The All rows choice every drop starts from */
         allRows: 'best',
         /** hrid -> a drop's own choice ('keep' | 'sell' | 'retransmute') */
@@ -288,6 +294,10 @@ export function createTransmuteSection({ targetHrid }) {
     catalystLabel.textContent = 'Catalyst: ';
     catalystLabel.appendChild(catalystSelect);
     pickers.appendChild(catalystLabel);
+    const bestNote = document.createElement('span');
+    bestNote.className = 'bt-best-note';
+    bestNote.style.cssText = 'margin-left: 6px; color: #999; font-size: 0.9em;';
+    pickers.appendChild(bestNote);
 
     // ---- the other drops: All rows control ----
     const sideHrids = [
@@ -440,11 +450,12 @@ export function createTransmuteSection({ targetHrid }) {
     // ---- the figures ----
 
     /**
-     * What each source costs to attempt, for the current catalyst.
+     * What each source costs to attempt, for a catalyst.
+     * @param {string|null} catalystChoice - 'none', 'typeSpecific', 'prime', or null for the alchemy panel's
      * @returns {{terms: Map<string, Object>, members: Map<string, Object>}}
      */
-    function readMembers() {
-        const terms = new Map(sources.map((s) => [s.hrid, attemptTerms(s, state.catalystChoice)]));
+    function readMembers(catalystChoice) {
+        const terms = new Map(sources.map((s) => [s.hrid, attemptTerms(s, catalystChoice)]));
         const members = new Map(
             sources.map((s) => [
                 s.hrid,
@@ -571,6 +582,7 @@ export function createTransmuteSection({ targetHrid }) {
         return {
             source,
             terms,
+            modes,
             plan,
             sourcePrice,
             sidePrices,
@@ -589,12 +601,58 @@ export function createTransmuteSection({ targetHrid }) {
     }
 
     /**
+     * Every source costed at one catalyst, with the drop choices that catalyst gives.
+     * @param {string|null} catalystChoice
+     * @returns {Object[]} One evaluation per source; each carries its `modes` and `catalyst`
+     */
+    function evaluateAt(catalystChoice) {
+        const shared = readMembers(catalystChoice);
+        shared.modes = effectiveModes(shared);
+        return sources.map((s) => ({ ...evaluate(s, shared), catalyst: catalystChoice }));
+    }
+
+    /**
+     * Every source costed. Under Best each source takes the catalyst (none, type-specific, prime) with the lowest
+     * net cost per book, by the same figure the ranking and the verdict use (fees, catalyst and tea, resale of the
+     * other drops, time when a gold rate is set). A catalyst whose spend has no figure (unpriced) is unknown and
+     * never wins; a source with no catalyst that qualifies, or no priced net cost to compare, falls back to the
+     * alchemy panel's catalyst and says so.
+     * @returns {Object[]}
+     */
+    function evaluateAll() {
+        if (state.catalystChoice !== 'best') return evaluateAt(state.catalystChoice);
+        const runs = new Map([...BEST_CANDIDATES, null].map((choice) => [choice, evaluateAt(choice)]));
+        const qualifies = (e) => e.plan && e.net?.status === 'ok' && e.incomplete.length === 0;
+        return sources.map((_, i) => {
+            let best = null;
+            for (const choice of BEST_CANDIDATES) {
+                const e = runs.get(choice)[i];
+                if (qualifies(e) && (!best || e.net.costPerBook < best.net.costPerBook - 1e-9)) best = e;
+            }
+            return best ? { ...best, bestFallback: false } : { ...runs.get(null)[i], bestFallback: true };
+        });
+    }
+
+    /**
+     * Say which catalyst Best chose for the shown source.
+     * @param {Object} chosen
+     * @returns {void}
+     */
+    function renderBestNote(chosen) {
+        if (state.catalystChoice !== 'best') {
+            bestNote.textContent = '';
+            return;
+        }
+        bestNote.textContent = chosen.bestFallback
+            ? "Best: not comparable here (a price or catalyst spend is missing), using the alchemy panel's catalyst"
+            : `Best: ${CATALYST_NAMES[chosen.catalyst]} (${(chosen.terms.successRate * 100).toFixed(1)}%)`;
+    }
+
+    /**
      * @returns {void}
      */
     function render() {
-        const shared = readMembers();
-        shared.modes = effectiveModes(shared);
-        const evaluations = sources.map((s) => evaluate(s, shared));
+        const evaluations = evaluateAll();
         // The cheapest net cost among sources with every price known; an unpriced source never wins
         // A source priced by an estimate never beats one with a real quote; it leads only when all are estimated
         const ok = evaluations.filter((e) => e.net?.status === 'ok');
@@ -605,19 +663,20 @@ export function createTransmuteSection({ targetHrid }) {
         }
         const chosen = evaluations.find((e) => e.source.hrid === state.chosenHrid) || cheapest || evaluations[0];
         if (sourceSelect) sourceSelect.value = chosen.source.hrid;
+        renderBestNote(chosen);
         for (const button of allBar.querySelectorAll('.bt-allrows-choice')) {
             button.setAttribute('aria-pressed', String(button.dataset.choice === state.allRows));
             button.style.background = button.dataset.choice === state.allRows ? '#4a4a4a' : '#2a2a2a';
         }
         for (const row of rows) {
             for (const [mode, button] of Object.entries(row.modeButtons || {})) {
-                const pressed = shared.modes.get(row.hrid) === mode;
+                const pressed = chosen.modes.get(row.hrid) === mode;
                 button.setAttribute('aria-pressed', String(pressed));
                 button.style.background = pressed ? '#4a4a4a' : '#2a2a2a';
             }
         }
         renderTable(evaluations, cheapest, chosen);
-        renderPlan(chosen, shared.modes);
+        renderPlan(chosen, chosen.modes);
         renderVerdict(chosen);
     }
 
