@@ -985,14 +985,51 @@ describe('Simulate with test-server rules', () => {
         expect(ui._minimizedSummary()).not.toContain('Test-server rules');
     });
 
+    test('the Comparison table and its CSV show a run on other rules without deltas, marked', async () => {
+        pickZone();
+        mocks.testRules = ON;
+        await ui._onSimulate();
+        mocks.testRules = null;
+        // Far more XP: a delta would show if one were drawn
+        mocks.simResult = { ...runResult(), experienceGained: { player1: { defense: 40000 } } };
+        await ui._onSimulate();
+        // The live run as the baseline, the test-rules run compared against it
+        ui._comparisonBaseline = 1;
+        ui._comparisonSlots = [0];
+        ui._displayResults(ui._lastSimResult, ui._lastSimHours, ui._lastGameData);
+
+        const row = ui.panel.querySelector('#mwi-csim-results tr[data-history-idx="0"]');
+        expect(row?.querySelector('[data-other-rules]')?.textContent).toBe('(other rules)');
+        expect(row.innerHTML).not.toMatch(/>\([+-]/);
+
+        const blobs = [];
+        vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+            blobs.push(blob);
+            return 'blob:csv';
+        });
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        ui.panel.querySelector('#mwi-csim-history-csv').click();
+        const csv = await blobs[0].text();
+        expect(csv).toContain('compared (other rules)');
+    });
+
     test('two runs on the same rules compare as before', async () => {
         pickZone();
         await ui._onSimulate();
         const deltas = vi.spyOn(ui, '_formatDelta');
+        mocks.simResult = { ...runResult(), experienceGained: { player1: { defense: 40000 } } };
         await ui._onSimulate();
 
         expect(ui.panel.querySelector('#mwi-csim-results [data-baseline-other-rules]')).toBeNull();
         expect(deltas.mock.calls.some(([, previous]) => previous !== null && previous !== undefined)).toBe(true);
+        // In the Comparison table too
+        ui._comparisonBaseline = 1;
+        ui._comparisonSlots = [0];
+        deltas.mockClear();
+        ui._displayResults(ui._lastSimResult, ui._lastSimHours, ui._lastGameData);
+        const row = ui.panel.querySelector('#mwi-csim-results tr[data-history-idx="0"]');
+        expect(row.querySelector('[data-other-rules]')).toBeNull();
+        expect(row.innerHTML).toMatch(/>\([+-]/);
     });
 
     test('the minimized line marks a test-server-rules run', async () => {

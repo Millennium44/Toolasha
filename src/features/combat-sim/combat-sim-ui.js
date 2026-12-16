@@ -11114,11 +11114,17 @@ class CombatSimUI {
                 // The per-player figures of a run that did not have the player they were read for are left blank
                 const own = this._playerMetricsOf(entry) || {};
                 const isBase = idx === (this._comparisonBaseline ?? 0);
+                const baseEntry = this._simHistory[this._comparisonBaseline ?? 0];
+                const compared = this._comparisonSlots.includes(idx)
+                    ? isTestRulesData(entry.gameData) !== isTestRulesData(baseEntry?.gameData)
+                        ? 'compared (other rules)'
+                        : 'compared'
+                    : '';
                 return {
                     // Full detail here, not the dropdown's truncated short form —
                     // a CSV cell has no width limit to respect.
                     scenario: this._historyEntryLabel(entry).title.replace(/\n/g, ' — '),
-                    role: isBase ? 'baseline' : this._comparisonSlots.includes(idx) ? 'compared' : '',
+                    role: isBase ? 'baseline' : compared,
                     hours: entry.hours ?? null,
                     encountersPerHr: m.encountersPerHr ?? null,
                     dps: m.dps ?? null,
@@ -12448,19 +12454,29 @@ class CombatSimUI {
             const m = entry.metrics;
             const own = this._playerMetricsOf(entry);
             const profitColor = !own ? '#e0e0e0' : own.profitPerHr >= 0 ? '#7ec87e' : '#ff6b6b';
+            // A run on other rules than the baseline's (test-server rules against live) is shown but not compared:
+            // its deltas would mix two games
+            const otherRules = isTestRulesData(entry.gameData) !== isTestRulesData(history[baseIdx]?.gameData);
+            const rowBaseM = otherRules ? null : baseM;
+            const rowBaseOwn = otherRules ? null : baseOwn;
 
-            const ephDelta = baseM && m ? this._formatDelta(m.encountersPerHr, baseM.encountersPerHr, true) : '';
-            const dpsDelta = baseM && m ? this._formatDelta(m.dps, baseM.dps, true) : '';
+            const ephDelta = rowBaseM && m ? this._formatDelta(m.encountersPerHr, rowBaseM.encountersPerHr, true) : '';
+            const dpsDelta = rowBaseM && m ? this._formatDelta(m.dps, rowBaseM.dps, true) : '';
             const profitDelta =
-                baseOwn && own ? this._formatDelta(own.profitPerHr, baseOwn.profitPerHr, true, true) : '';
-            const xpDelta = baseOwn && own ? this._formatDelta(own.totalXpPerHr, baseOwn.totalXpPerHr, true) : '';
+                rowBaseOwn && own ? this._formatDelta(own.profitPerHr, rowBaseOwn.profitPerHr, true, true) : '';
+            const xpDelta = rowBaseOwn && own ? this._formatDelta(own.totalXpPerHr, rowBaseOwn.totalXpPerHr, true) : '';
 
             const rowLabel = this._historyEntryLabel(entry);
+            const otherRulesMark = otherRules
+                ? '<span data-other-rules style="color:#888; font-size:10px;" title="Ran on other rules than the ' +
+                  'baseline: not compared">(other rules)</span> '
+                : '';
             html += '<tr style="cursor:pointer;" data-history-idx="' + idx + '">';
             html +=
                 '<td style="padding:2px 4px; color:#ccc; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="' +
                 escapeAttribute(rowLabel.title) +
                 '">' +
+                otherRulesMark +
                 rowLabel.short +
                 '</td>';
             html +=
@@ -12495,11 +12511,11 @@ class CombatSimUI {
                 '</td>';
             if (hasDungeon) {
                 const successDelta =
-                    baseM?.successRate != null && m?.successRate != null
+                    rowBaseM?.successRate != null && m?.successRate != null
                         ? // One decimal, matching the "75.0%" beside it: rounded to whole
                           // points, a clear rate moving 75.0 -> 75.4 showed nothing and
                           // 75.4 -> 76.0 showed a full point
-                          this._formatDelta(m.successRate * 100, baseM.successRate * 100, true, false, 1)
+                          this._formatDelta(m.successRate * 100, rowBaseM.successRate * 100, true, false, 1)
                         : '';
                 html +=
                     '<td style="text-align:right; padding:2px 4px; color:#e0e0e0;">' +
