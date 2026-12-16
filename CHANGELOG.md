@@ -14,9 +14,9 @@ With "Missing materials: Artisan requirement mode" on worst-case or hybrid, Can 
 
 The sell depth estimate now rounds the market tax down per unit, as the game does, so it is no longer overstated on items under about 100 coins.
 
-### Market tile counts by enhancement level
+### Market tile counts note enhanced copies
 
-A market tile's owned count and dimming now count only copies at its own level: holding a +5 sword no longer lights up the plain sword's tile.
+A market tile's number now counts plain copies, with enhanced ones noted beside it ("1 (+2 enh)"), so a +5 sword no longer reads as a plain one. A tile dims only when you hold no copy at any level.
 
 ### Smaller fixes, round 2
 

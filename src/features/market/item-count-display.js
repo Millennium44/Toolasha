@@ -15,8 +15,29 @@ import config from '../../core/config.js';
  * @param {number} [enhancementLevel=0]
  * @returns {string}
  */
-function countKey(itemHrid, enhancementLevel = 0) {
-    return `${itemHrid}::${Number(enhancementLevel) || 0}`;
+/**
+ * Add copies of an item to the count map, plain (+0) and enhanced kept apart.
+ * @param {Object} map - itemHrid → {plain, enhanced}, mutated
+ * @param {string} itemHrid
+ * @param {number} enhancementLevel
+ * @param {number} count
+ */
+function addCopies(map, itemHrid, enhancementLevel, count) {
+    const entry = (map[itemHrid] ??= { plain: 0, enhanced: 0 });
+    if (Number(enhancementLevel) > 0) entry.enhanced += count;
+    else entry.plain += count;
+}
+
+/**
+ * A tile's count text: plain copies, with enhanced ones noted beside them.
+ * @param {{plain: number, enhanced: number}} entry
+ * @returns {string} '' when none is held
+ */
+export function countText({ plain, enhanced }) {
+    if (plain > 0 && enhanced > 0) return `${plain} (+${enhanced} enh)`;
+    if (plain > 0) return String(plain);
+    if (enhanced > 0) return `+${enhanced} enh`;
+    return '';
 }
 
 class ItemCountDisplay {
@@ -123,7 +144,7 @@ class ItemCountDisplay {
 
     /**
      * Build a map of itemHrid → count from inventory
-     * @returns {Object} Map of `itemHrid::enhancementLevel` keys to counts
+     * @returns {Object} Map of itemHrid to {plain, enhanced} counts
      */
     buildItemCountMap() {
         const itemCountMap = {};
@@ -134,11 +155,11 @@ class ItemCountDisplay {
             return itemCountMap;
         }
 
-        // Count inventory items only, per enhancement level: a +5 sword is not a copy of the plain sword's tile
+        // Count inventory items only, plain and enhanced apart: a +5 sword is not read as a plain sword, but
+        // market tiles cover every level of an item, so it still counts as held
         for (const item of inventory) {
             if (!item.itemHrid || item.itemLocationHrid !== '/item_locations/inventory') continue;
-            const key = countKey(item.itemHrid, item.enhancementLevel);
-            itemCountMap[key] = (itemCountMap[key] || 0) + (item.count || 0);
+            addCopies(itemCountMap, item.itemHrid, item.enhancementLevel, item.count || 0);
         }
 
         // Optionally include equipped items
@@ -147,25 +168,13 @@ class ItemCountDisplay {
             if (equipment) {
                 for (const slot of equipment.values()) {
                     if (slot && slot.itemHrid) {
-                        const key = countKey(slot.itemHrid, slot.enhancementLevel);
-                        itemCountMap[key] = (itemCountMap[key] || 0) + 1;
+                        addCopies(itemCountMap, slot.itemHrid, slot.enhancementLevel, 1);
                     }
                 }
             }
         }
 
         return itemCountMap;
-    }
-
-    /**
-     * The enhancement level a tile stands for: its "+N" badge, or 0 for the plain item.
-     * @param {HTMLElement} itemTile
-     * @returns {number}
-     */
-    tileEnhancementLevel(itemTile) {
-        const badge = itemTile.querySelector('[class*="Item_enhancementLevel"]');
-        const match = badge?.textContent?.match(/\+(\d+)/);
-        return match ? parseInt(match[1], 10) : 0;
     }
 
     /**
@@ -187,8 +196,8 @@ class ItemCountDisplay {
         }
 
         const itemHrid = `/items/${itemId}`;
-        // A tile counts copies at its own level: the plain tile has none of the +5 copy in the bag
-        const itemCount = itemCountMap[countKey(itemHrid, this.tileEnhancementLevel(itemTile))] || 0;
+        // A market tile covers every level of the item: plain copies are the number, enhanced ones are noted
+        const text = countText(itemCountMap[itemHrid] || { plain: 0, enhanced: 0 });
 
         // Find or create count display element
         let countDiv = itemTile.querySelector('.mwi-item-count');
@@ -212,14 +221,14 @@ class ItemCountDisplay {
         const opacity = config.getSettingValue('market_visibleItemCountOpacity', 0.25);
 
         // Update display based on count
-        if (itemCount === 0) {
+        if (!text) {
             // No items: dim the tile, hide the count text
             itemTile.style.opacity = opacity.toString();
             countDiv.textContent = '';
         } else {
             // Has items: full opacity, show count
             itemTile.style.opacity = '1.0';
-            countDiv.textContent = itemCount.toString();
+            countDiv.textContent = text;
         }
     }
 

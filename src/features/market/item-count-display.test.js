@@ -107,12 +107,12 @@ describe('item count display — refresh on character switch', () => {
     });
 });
 
-describe('item count display — counts per enhancement level', () => {
+describe('item count display — plain copies counted, enhanced noted', () => {
     const INV = '/item_locations/inventory';
     let itemCountDisplay;
 
-    /** A tile for `sword`, with an optional "+N" badge */
-    function tileFor(badge = '') {
+    /** A market tile for `sword`, as the game draws it: one tile per item, no level badge */
+    function tileFor() {
         const tile = document.createElement('div');
         tile.className = 'Item_clickable';
         const svgNS = 'http://www.w3.org/2000/svg';
@@ -121,13 +121,13 @@ describe('item count display — counts per enhancement level', () => {
         use.setAttribute('href', 'items_sprite.svg#sword');
         svg.appendChild(use);
         tile.appendChild(svg);
-        if (badge) {
-            const el = document.createElement('div');
-            el.className = 'Item_enhancementLevel__x';
-            el.textContent = badge;
-            tile.appendChild(el);
-        }
         return tile;
+    }
+
+    function draw() {
+        const tile = tileFor();
+        itemCountDisplay.updateSingleItem(tile, itemCountDisplay.buildItemCountMap());
+        return { text: tile.querySelector('.mwi-item-count').textContent, opacity: tile.style.opacity };
     }
 
     beforeEach(async () => {
@@ -137,46 +137,36 @@ describe('item count display — counts per enhancement level', () => {
         ({ default: itemCountDisplay } = await import('./item-count-display.js'));
     });
 
-    test('a +5 sword does not un-dim the plain sword tile', () => {
-        state.inventory = [{ itemHrid: '/items/sword', itemLocationHrid: INV, count: 1, enhancementLevel: 5 }];
-        const tile = tileFor();
-        itemCountDisplay.updateSingleItem(tile, itemCountDisplay.buildItemCountMap());
-
-        expect(tile.style.opacity).toBe('0.25');
-        expect(tile.querySelector('.mwi-item-count').textContent).toBe('');
-    });
-
-    test('an equipped +5 counts for the +5 tile only', () => {
-        state.includeEquipped = true;
-        state.equipment = new Map([['/item_locations/main_hand', { itemHrid: '/items/sword', enhancementLevel: 5 }]]);
-        state.inventory = [];
-        const map = itemCountDisplay.buildItemCountMap();
-        const plain = tileFor();
-        const plus5 = tileFor('+5');
-        itemCountDisplay.updateSingleItem(plain, map);
-        itemCountDisplay.updateSingleItem(plus5, map);
+    afterEach(() => {
         state.includeEquipped = false;
         state.equipment = new Map();
-
-        expect(plain.querySelector('.mwi-item-count').textContent).toBe('');
-        expect(plus5.querySelector('.mwi-item-count').textContent).toBe('1');
     });
 
-    test('stacks at one level are summed and other levels stay out of the count', () => {
+    test('a +5 sword alone is noted as enhanced, not read as a plain copy, and the tile stays lit', () => {
+        state.inventory = [{ itemHrid: '/items/sword', itemLocationHrid: INV, count: 1, enhancementLevel: 5 }];
+        expect(draw()).toEqual({ text: '+1 enh', opacity: '1.0' });
+    });
+
+    test('plain stacks are summed and enhanced copies of any level are noted beside them', () => {
         state.inventory = [
             { itemHrid: '/items/sword', itemLocationHrid: INV, count: 2, enhancementLevel: 0 },
             { itemHrid: '/items/sword', itemLocationHrid: INV, count: 1 },
             { itemHrid: '/items/sword', itemLocationHrid: INV, count: 3, enhancementLevel: 5 },
+            { itemHrid: '/items/sword', itemLocationHrid: INV, count: 1, enhancementLevel: 10 },
             { itemHrid: '/items/sword', itemLocationHrid: '/item_locations/main_hand', count: 1 },
         ];
-        const map = itemCountDisplay.buildItemCountMap();
-        const plain = tileFor();
-        const plus5 = tileFor('+5');
-        itemCountDisplay.updateSingleItem(plain, map);
-        itemCountDisplay.updateSingleItem(plus5, map);
+        expect(draw()).toEqual({ text: '3 (+4 enh)', opacity: '1.0' });
+    });
 
-        expect(plain.querySelector('.mwi-item-count').textContent).toBe('3');
-        expect(plus5.querySelector('.mwi-item-count').textContent).toBe('3');
-        expect(plus5.style.opacity).toBe('1.0');
+    test('worn enhanced gear counts when equipped items are included', () => {
+        state.includeEquipped = true;
+        state.equipment = new Map([['/item_locations/main_hand', { itemHrid: '/items/sword', enhancementLevel: 10 }]]);
+        state.inventory = [];
+        expect(draw()).toEqual({ text: '+1 enh', opacity: '1.0' });
+    });
+
+    test('an item held at no level is dimmed with no count', () => {
+        state.inventory = [];
+        expect(draw()).toEqual({ text: '', opacity: '0.25' });
     });
 });
