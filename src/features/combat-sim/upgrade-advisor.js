@@ -6030,6 +6030,35 @@ export function testRulesUnpricedNames(candidate, gameData) {
 }
 
 /**
+ * Under test-server rules: the names of every item a cost actually buys or credits (enhancement materials, protection,
+ * refine inputs, the mirror's base, the route's ladder) that costs something else on the test server. The
+ * candidate's own hrids are checked by `testRulesUnpricedNames`; this reads what the cost breakdown went on to use.
+ *
+ * @param {Object|null} costDetail - `explainUpgradeCost` output
+ * @param {Object} gameData - The run's payload
+ * @returns {string[]} Names of what has no live figure
+ */
+export function testRulesCostDetailNames(costDetail, gameData) {
+    const divergent = gameData?.testRulesPreview?.costDivergent;
+    if (!costDetail || !(divergent instanceof Set)) return [];
+    const found = new Set();
+    const seen = new Set();
+    const walk = (value, depth) => {
+        if (depth > 8 || value == null) return;
+        if (typeof value === 'string') {
+            if (value.startsWith('/items/') && divergent.has(value)) found.add(value);
+            return;
+        }
+        if (typeof value !== 'object' || seen.has(value)) return;
+        seen.add(value);
+        for (const inner of Array.isArray(value) ? value : Object.values(value)) walk(inner, depth + 1);
+    };
+    walk(costDetail.buys, 0);
+    walk(costDetail.credits, 0);
+    return [...found].map((hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' '));
+}
+
+/**
  * Run the full upgrade analysis: baseline sim + one sim per candidate.
  * @param {Object} params - { playerDTOs, playerIndex, selfHrid, zoneHrid, difficultyTier, hours, communityBuffs,
  *   upgradeModes, upgradeMode, abilityLevelType, abilityTargetLevel, abilitySteps (levels offered per ability in the
@@ -6144,6 +6173,26 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             costDetail = explainUpgradeCost(c, gameData, isSelf);
         } catch (error) {
             console.error('[UpgradeAdvisor] Reading the cost basis failed:', error);
+        }
+        // ...and the same for what the breakdown went on to buy
+        const boughtNames = testRulesCostDetailNames(costDetail, gameData);
+        if (boughtNames.length) {
+            return {
+                ...c,
+                cost: null,
+                costSource: null,
+                costDetail: {
+                    buys: [],
+                    credits: [],
+                    gross: null,
+                    credit: 0,
+                    net: null,
+                    unpriced: boughtNames,
+                    creditApplied: false,
+                    source: null,
+                    testRules: true,
+                },
+            };
         }
         return {
             ...c,

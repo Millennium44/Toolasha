@@ -68,6 +68,21 @@ function isKnownPrice(price, custom) {
 }
 
 /**
+ * Under test-server rules prices are the live market's and the live recipes': a food that costs something else there
+ * (or only exists there) has no figure and is left unpriced, like an upgrade row. An overlay without its list of such
+ * items counts as every item differing.
+ * @param {Object} gameData - Game data payload
+ * @param {string} hrid - Item hrid
+ * @returns {boolean} True when the live price does not apply
+ */
+function testRulesUnpriced(gameData, hrid) {
+    const preview = gameData?.testRulesPreview;
+    if (!preview) return false;
+    const divergent = preview.costDivergent;
+    return !(divergent instanceof Set) || divergent.has(hrid);
+}
+
+/**
  * Build the candidate pools from game data, one per restore signature, each
  * sorted by restore amount ascending (the axis the binary search runs on).
  * @param {Object} gameData - Game data payload (itemDetailMap)
@@ -84,6 +99,7 @@ export function buildConsumablePools(gameData) {
         const signature = restoreSignature(detail);
         if (!signature) continue;
 
+        if (testRulesUnpriced(gameData, hrid)) continue;
         const { price, custom, partial } = resolveItemPrice(hrid, { side: 'buy', context: 'profit' });
         // A partial craft cost counted an unpriced input as 0: not a price the search may rank on
         if (partial || !isKnownPrice(price, custom)) continue;
@@ -161,7 +177,7 @@ export function buildBuffDrinkPools(gameData) {
             family,
             itemLevel: item.itemLevel || 0,
             buffTypes: buffs.map((buff) => buff.typeHrid).filter(Boolean),
-            price: !partial && isKnownPrice(price, custom) ? price : null,
+            price: !testRulesUnpriced(gameData, hrid) && !partial && isKnownPrice(price, custom) ? price : null,
             triggers: detail.defaultCombatTriggers || null,
         });
     }
@@ -445,6 +461,10 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         ...[...pools.values()].flatMap((pool) => pool.map((entry) => entry.hrid)),
     ]) {
         if (!hrid || priceCache[hrid] !== undefined) continue;
+        if (testRulesUnpriced(gameData, hrid)) {
+            priceCache[hrid] = null;
+            continue;
+        }
         const resolved = resolveItemPrice(hrid, { side: 'buy', context: 'profit' });
         priceCache[hrid] = !resolved.partial && Number.isFinite(resolved.price) ? resolved.price : null;
     }

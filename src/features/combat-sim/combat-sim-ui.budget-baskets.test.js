@@ -1548,6 +1548,25 @@ describe('budget baskets A and B (#545)', () => {
         expect(container().querySelector('#mwi-csim-budget-confirm')).toBeTruthy();
     });
 
+    test('a test-rules table saves no basket figures, and shows none saved from the live rules beside it', async () => {
+        // A live confirmation first: its figures are saved
+        ui._renderUpgradeResults(analysis());
+        confirmOpen();
+        await settle();
+        const live = JSON.stringify(mocks.store.get(KEY_B()).saved.A);
+        expect(JSON.parse(live).together).toBe(80);
+
+        // The same table on the test server's rules: confirmed together, nothing new is written, and the live "was"
+        // figure is not read beside it
+        const marked = { ...analysis({ id: 'an-test' }), testRules: 'test-rules:t@l' };
+        ui._renderUpgradeResults(marked);
+        expect(container().querySelector('[data-budget-was]')).toBeNull();
+        expect(container().querySelector('[data-budget-provenance="A"]')).toBeNull();
+        confirmOpen();
+        await settle();
+        expect(JSON.stringify(mocks.store.get(KEY_B()).saved.A)).toBe(live);
+    });
+
     test('a fresh run is stamped with an id before it is remembered; an old record is named by its save time', () => {
         const fresh = { results: [] };
         const id = ui._analysisIdOf(fresh);

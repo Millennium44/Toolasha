@@ -1023,3 +1023,25 @@ describe('buff drink pools', () => {
         expect(pools.get('/buff_uniques/wisdom_coffee')[0].triggers).toEqual([{ value: 1 }]);
     });
 });
+
+describe('food search under test-server rules', () => {
+    const overlay = (divergent) => {
+        const gd = foodGameData();
+        gd.testRulesPreview = {};
+        if (divergent)
+            Object.defineProperty(gd.testRulesPreview, 'costDivergent', { value: divergent, enumerable: false });
+        return gd;
+    };
+
+    test('a food that costs something else on the test server is skipped, though the live market prices it', () => {
+        const all = (gd) => [...buildConsumablePools(gd).values()].flat().map((e) => e.hrid);
+        expect(all(foodGameData())).toContain('/items/marsberry_cake');
+        const out = all(overlay(new Set(['/items/marsberry_cake'])));
+        expect(out).not.toContain('/items/marsberry_cake');
+        expect(out).toContain('/items/cheese');
+    });
+
+    test('an overlay without its divergence list prices no food at all', () => {
+        expect(buildConsumablePools(overlay(null)).size).toBe(0);
+    });
+});

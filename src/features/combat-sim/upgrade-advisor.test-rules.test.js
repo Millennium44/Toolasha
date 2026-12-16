@@ -113,6 +113,7 @@ const {
     runUpgradeAnalysis,
     estimateUpgradeSims,
     testRulesUnpricedNames,
+    testRulesCostDetailNames,
     assignScores,
     planWithinBudget,
     candidateKey,
@@ -365,5 +366,45 @@ describe('Upgrade analysis on the test-server rules overlay', () => {
         const onTest = estimateUpgradeSims(params(), { gameData: payloadOf(data) });
         const onLive = estimateUpgradeSims(params(), { gameData: payloadOf(live) });
         expect(onTest).toBe(onLive + 1);
+    });
+});
+
+describe('testRulesCostDetailNames: what a cost goes on to buy', () => {
+    const gameData = (divergent) => {
+        const overlay = {
+            itemDetailMap: { '/items/taurus_core': { name: 'Taurus Core' }, '/items/ok': { name: 'Ok' } },
+        };
+        overlay.testRulesPreview = {};
+        Object.defineProperty(overlay.testRulesPreview, 'costDivergent', { value: divergent, enumerable: false });
+        return overlay;
+    };
+    const detail = {
+        buys: [
+            {
+                hrid: '/items/ok',
+                price: 5,
+                ladder: { steps: [{ materials: [{ itemHrid: '/items/taurus_core', count: 2 }] }] },
+            },
+        ],
+        credits: [],
+    };
+
+    test('a divergent material inside the ladder of a live-priced buy leaves the row unpriced', () => {
+        expect(testRulesCostDetailNames(detail, gameData(new Set(['/items/taurus_core'])))).toEqual(['Taurus Core']);
+    });
+
+    test('a protection item, a refine input and a credit are read the same way; unaffected costs pass', () => {
+        const gd = gameData(new Set(['/items/taurus_core']));
+        expect(
+            testRulesCostDetailNames(
+                { buys: [{ hrid: '/items/ok', refineQuote: { inputs: ['/items/taurus_core'] } }] },
+                gd
+            )
+        ).toEqual(['Taurus Core']);
+        expect(testRulesCostDetailNames({ buys: [], credits: [{ hrid: '/items/taurus_core' }] }, gd)).toEqual([
+            'Taurus Core',
+        ]);
+        expect(testRulesCostDetailNames({ buys: [{ hrid: '/items/ok' }], credits: [] }, gd)).toEqual([]);
+        expect(testRulesCostDetailNames(detail, { itemDetailMap: {} })).toEqual([]);
     });
 });

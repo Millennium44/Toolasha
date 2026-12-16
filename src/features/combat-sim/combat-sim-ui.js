@@ -19994,6 +19994,8 @@ class CombatSimUI {
     _snapshotBasket(slot, plan, baseline) {
         const results = this._upgradeResultsData;
         if (!plan || !results) return;
+        // A basket of the test server's table is never saved: its figures would later read beside a live table
+        if (results.testRules) return;
         const finite = (value) => (Number.isFinite(value) ? value : null);
         const state = this._budgetConfirmSlots()[slot];
         const done = state?.status === 'done' && state.result ? state.result : null;
@@ -20031,6 +20033,8 @@ class CombatSimUI {
     _basketProvenance(slot, plan) {
         const snap = this._basketMeta().saved[slot];
         if (!snap || !plan) return null;
+        // Saved figures are live ones: not shown beside a table of the test server's rules
+        if (this._upgradeResultsData?.testRules) return null;
         const when = new Date(snap.at).toLocaleDateString();
         const metric = plan.metric;
         const nowPicks = plan.blocked ? [] : plan.picks;
@@ -22423,7 +22427,6 @@ class CombatSimUI {
             `combatsim-upgrades${this._upgradeResultsData?.testRules ? '-test-rules' : ''}`,
             () => ({
                 columns: [
-                    { key: 'rules', label: 'Rules' },
                     { key: 'upgrade', label: 'Upgrade' },
                     { key: 'type', label: 'Type' },
                     { key: 'cost', label: 'Cost' },
@@ -22462,6 +22465,7 @@ class CombatSimUI {
                     { key: 'costEstimated', label: 'Running cost priced from the game market value (estimate)' },
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
+                    { key: 'rules', label: 'Rules' },
                 ],
                 // Infinity is not a number a spreadsheet can hold; blank says the
                 // same thing ("never repays") without pretending to be a measurement

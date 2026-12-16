@@ -350,3 +350,36 @@ describe('costDivergentHrids: what costs something else on the test server', () 
         expect(out).toEqual(new Set(['/house_rooms/forge', '/abilities/dragonbreath', '*ability-levels']));
     });
 });
+
+describe('costDivergentHrids on the shipped patch', () => {
+    // The patch's own merge targets stand in for the live base: every entry it changes exists there, bare
+    const shipped = () => {
+        const patch = JSON.parse(TEST_RULES_PATCH_JSON);
+        const base = { versionTimestamp: patch.base.versionTimestamp };
+        for (const map of ['itemDetailMap', 'actionDetailMap', 'abilityDetailMap']) {
+            base[map] = Object.fromEntries(
+                Object.keys(patch.maps[map]?.merge || {}).map((hrid) => [hrid, { hrid, name: hrid }])
+            );
+        }
+        const divergent = costDivergentHrids(base, applyTestRulesPatch(base, patch));
+        return { patch, base, divergent };
+    };
+
+    test('the gear the test server adds is unpriced; items whose stats alone changed are not', () => {
+        const { patch, divergent } = shipped();
+        for (const hrid of ['/items/taurus_slasher', '/items/orions_shield', '/items/taurus_horn']) {
+            expect(divergent.has(hrid)).toBe(true);
+        }
+        const statOnly = Object.entries(patch.maps.itemDetailMap.merge)
+            .filter(([, entry]) => Object.keys(entry.set || {}).every((key) => key === 'equipmentDetail'))
+            .map(([hrid]) => hrid);
+        expect(statOnly.length).toBeGreaterThan(100);
+        // Only a piece a changed or new recipe makes may be in the set
+        const made = new Set(
+            Object.values(patch.maps.actionDetailMap.set || {}).flatMap((action) =>
+                (action.outputItems || []).map((output) => output.itemHrid)
+            )
+        );
+        for (const hrid of statOnly) if (!made.has(hrid)) expect(divergent.has(hrid)).toBe(false);
+    });
+});

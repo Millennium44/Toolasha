@@ -885,7 +885,7 @@ beforeEach(() => {
     mocks.store.clear();
     mocks.bgJobs.length = 0;
 });
-const { describeCheckpointMismatch } = await import('./upgrade-checkpoint.js');
+const { describeCheckpointMismatch, createCheckpointWriter } = await import('./upgrade-checkpoint.js');
 const { saveAllZonesSnapshot, loadAllZonesSnapshot, buildAllZonesSnapshot, triggerPricingStamp } =
     await import('./combat-sim-ui.js');
 
@@ -1530,19 +1530,39 @@ describe('Upgrade analysis under test-server rules', () => {
         expect(mocks.upgradeRuns).toBe(0);
     });
 
-    test('a resume never crosses rules: a record of the live rules is named a mismatch under the test ones', async () => {
-        // A live run leaves its checkpoint (the advisor mock stops after it starts)
-        mocks.onRun = (params, progress, options) => {
-            options?.checkpoint?.onStart?.();
-            ui._upgradeAborted = true;
-        };
+    test('a resume never crosses rules: a live record under the test rules runs nothing and names the rules', async () => {
+        // An interrupted run of the live rules: its record, written by the real writer, with this panel's own
+        // fingerprint for it
+        mocks.fingerprints.length = 0;
         await press();
+        const writer = createCheckpointWriter({
+            key: 'combatSimUpgradeCheckpoint_char1',
+            ownerId: 'char1',
+            fingerprint: mocks.fingerprints.at(-1),
+            summary: { zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 10, upgradeModes: ['equipment'] },
+        });
+        await writer.claim();
+        writer.begin({
+            seed: 1,
+            priceEntries: [],
+            candidates: [{ description: 'a' }],
+            candidateKeys: ['k:a'],
+            rows: [],
+            firstPassMs: 0,
+        });
+        writer.baseline('digest-1');
+        await writer.flush();
+        const before = runs.length;
         mocks.upgradeRuns = 0;
+
         mocks.testRules = ON;
         ui._setStatus('');
         await ui._onUpgradeAnalyze({ resume: true });
-        // Whatever it reports, it did not carry the live record into the test rules
-        expect(runs.every((run) => !run.options?.checkpoint?.resumeFrom)).toBe(true);
+        expect(runs).toHaveLength(before);
+        expect(mocks.upgradeRuns).toBe(0);
+        expect(status()).toBe('Not resumed: see the line above the results.');
+        expect(ui._checkpointBlocked.reasons).toEqual(['the game rules (live or test-server)']);
+        expect(ui._checkpointBlocked.final).toBe(false);
     });
 
     test('a row of the test server offers no Buy, Watch or goal buttons that would write its names', async () => {
