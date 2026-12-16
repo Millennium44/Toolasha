@@ -148,6 +148,9 @@ export function totalsProfitPerHour(group, hours, { shopMark = '' } = {}) {
     if (hours.unknown || !(hours.hours > 0)) {
         return { text: '—', title: "Some sessions have no end time and today's action time could not be read." };
     }
+    if (hours.hours * 3600 < MIN_PROFIT_PER_HOUR_SECONDS) {
+        return { text: '—', title: 'Under 5 minutes of activity — too short for a per-hour figure.' };
+    }
     const net = group.net;
     if (!Number.isFinite(net)) return { text: '—', title: undefined };
     const todays = (group.todaysPriceSessions || 0) > 0 || (group.catalystTodaysPriceSessions || 0) > 0;

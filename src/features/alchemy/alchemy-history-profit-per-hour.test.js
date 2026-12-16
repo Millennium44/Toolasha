@@ -394,3 +394,22 @@ describe('totals Profit/h carries the input and catalyst marks Net is built on',
         for (const { cell } of totalsLastCells(kind)) expect(cell.textContent).toContain('*');
     });
 });
+
+describe.each(VIEWERS)('%s history: the 5-minute guard applies to a totals row', (kind, viewer) => {
+    const MIN = 60 * 1000;
+    const short = (id, minutes) =>
+        session({ id, lastActivityTime: START + minutes * MIN - ACTION_SECONDS * 1000, startTime: START });
+
+    test('one 1-minute session is a dash on its item row and on All items', () => {
+        draw(viewer, [short('a', 1)]);
+        for (const { cell } of totalsLastCells(kind)) {
+            expect(cell.textContent).toBe('—');
+            expect(cell.title).toContain('5 minutes');
+        }
+    });
+
+    test('three 2-minute sessions add up past five minutes and show a figure', () => {
+        draw(viewer, [short('a', 2), short('b', 2), short('c', 2)]);
+        for (const { cell } of totalsLastCells(kind)) expect(cell.textContent).not.toBe('—');
+    });
+});
