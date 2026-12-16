@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Upgrade analysis works under test-server rules
+
+With the Combat Simulator's Test-server rules box ticked, Upgrade runs every upgrade on the test server's game data. Steps that need a test-only item, or a recipe or bill the test server changed, are still measured but listed as unpriced instead of ranked.
+
 <!-- shipped in 3.100.0 -->
 
 ### Combat Sim can preview test-server rules
