@@ -6,33 +6,60 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim can preview test-server rules
+
+On live, a Test-server rules checkbox above the Combat Simulator's Zone row runs Simulate and All Zones on the test server's game data (talismans, changed items and abilities, the new zones) so you can preview them. Results are marked, drops new to the test server are unpriced, and everything else stays on live rules.
+
 ### Item tooltips stay on screen
 
 A tall item tooltip the game opened with its top or bottom off the screen is now moved back on, beside the item when it fits there, and scrolls when it is taller than the window. This works with "Keep item tooltips off the hovered item" off too.
 
-### Task walk skips a sort that changes nothing
+### Item Finder covers more ways to get an item
 
-At the end of a Task Board walk, "Sort the board to finish" is offered only when sorting would actually move a task; an already sorted board goes straight to Walk again.
-
-### Combat Sim can preview test-server rules
-
-On live, a Test-server rules checkbox above the Combat Simulator's Zone row runs Simulate and All Zones on the test server's game data (talismans, changed items and abilities, the new zones) so you can preview them. Results are marked, drops new to the test server are unpriced, and everything else stays on live rules.
+- Gathering through Processing is a route (Cheese from milking with Processing Tea), shown locked when you have no Processing chance.
+- Shop items paid in dungeon tokens are priced at the token's value, marked as tokens rather than coins.
+- A recipe uses the ingredients you already hold first; its total is the cash still to spend, with the held value shown beside it.
+- Routes rebuild after a gear or drink swap.
 
 ### Can produce and Max follow the Artisan mode
 
 With "Missing materials: Artisan requirement mode" on worst-case or hybrid, Can produce and the Max button count only the crafts your materials really cover, instead of always averaging Artisan Tea's savings.
 
+### Character names merge across devices
+
+Character names learned on two devices now both survive a sync instead of one device's list replacing the other's.
+
+### Guild trial fights after the weekly reset
+
+A trial fight seen after the Friday reset in a session started before it is filed under its own week, instead of losing its encounter or replacing last week's trial of the same encounter.
+
+### Task walk skips a sort that changes nothing
+
+At the end of a Task Board walk, "Sort the board to finish" is offered only when sorting would actually move a task; an already sorted board goes straight to Walk again.
+
 ### Sell depth on cheap items
 
 The sell depth estimate now rounds the market tax down per unit, as the game does, so it is no longer overstated on items under about 100 coins.
+
+### Live prices box shows what the market uses
+
+On the test server, the "Use live-server prices" box now shows the device-wide value prices actually follow. Turned off from another character, it no longer stays ticked while the market and Combat Sim use test-server prices.
 
 ### Market tile counts note enhanced copies
 
 A market tile's number now counts plain copies, and enhanced copies show as a small gold "+N" in its corner, so a +5 sword no longer reads as a plain one. A tile dims only when you hold no copy at any level.
 
-### Live prices box shows what the market uses
+### Net worth chart skips shrines it has not loaded
 
-On the test server, the "Use live-server prices" box now shows the device-wide value prices actually follow. Turned off from another character, it no longer stays ticked while the market and Combat Sim use test-server prices.
+The net worth history no longer records guild shrines as 0 when a snapshot is taken before the game has sent them, so the chart no longer shows a false drop and jump. Turning the chart off now says it applies after a refresh.
+
+### Steam leaderboards keep their own XP rate
+
+A Steam board and the global board of the same skill no longer share one XP-rate history. The global boards keep their history; Steam boards start fresh.
+
+### Labyrinth room bar after a skilling action
+
+The action bar countdown no longer runs the previous skilling action's time down to 0.0s over a labyrinth room's bar; the room shows its own progress again (a 3.99.0 regression).
 
 ### Smaller fixes, round 2
 
@@ -43,26 +70,6 @@ On the test server, the "Use live-server prices" box now shows the device-wide v
 - A custom tab bound to one of two same-named loadouts follows the right one's enhancement level.
 - After a Clear on a device whose clock runs fast, an entry recorded right after a reload is no longer dropped.
 
-### Net worth chart skips shrines it has not loaded
-
-The net worth history no longer records guild shrines as 0 when a snapshot is taken before the game has sent them, so the chart no longer shows a false drop and jump. Turning the chart off now says it applies after a refresh.
-
-### Steam leaderboards keep their own XP rate
-
-A Steam board and the global board of the same skill no longer share one XP-rate history. The global boards keep their history; Steam boards start fresh.
-
-### Guild trial fights after the weekly reset
-
-A trial fight seen after the Friday reset in a session started before it is filed under its own week, instead of losing its encounter or replacing last week's trial of the same encounter.
-
-### Character names merge across devices
-
-Character names learned on two devices now both survive a sync instead of one device's list replacing the other's.
-
-### Labyrinth room bar after a skilling action
-
-The action bar countdown no longer runs the previous skilling action's time down to 0.0s over a labyrinth room's bar; the room shows its own progress again (a 3.99.0 regression).
-
 ### Smaller fixes
 
 - The party tab's profile button follows the player when the game reuses a row for someone else.
@@ -71,13 +78,6 @@ The action bar countdown no longer runs the previous skilling action's time down
 - Labyrinth shop tiles drop an old price when the item has no market quote.
 - Inventory tabs bound to a loadout follow that loadout by id, so a renamed loadout no longer swaps in the wrong enhancement level.
 - The labyrinth run ledger and the enhancing session id no longer land under a character you switch to mid-save.
-
-### Item Finder covers more ways to get an item
-
-- Gathering through Processing is a route (Cheese from milking with Processing Tea), shown locked when you have no Processing chance.
-- Shop items paid in dungeon tokens are priced at the token's value, marked as tokens rather than coins.
-- A recipe uses the ingredients you already hold first; its total is the cash still to spend, with the held value shown beside it.
-- Routes rebuild after a gear or drink swap.
 
 <!-- shipped in 3.99.0 -->
 
