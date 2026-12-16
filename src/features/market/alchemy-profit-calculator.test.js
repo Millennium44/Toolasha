@@ -892,6 +892,7 @@ describe('official alchemy rules', () => {
             catalystCostPerAttempt: 0,
             coinCost: 50,
             teaCostPerAttempt: 0,
+            catalystHrid: null,
             bulkMultiplier: 1,
         });
         // A search leaves nothing behind that narrows the next full search
@@ -950,6 +951,7 @@ describe('official alchemy rules', () => {
             coinCost: full.requirementCosts.find((cost) => cost.itemHrid === '/items/coin')?.costPerAction || 0,
             teaCostPerAttempt: full.totalTeaCostPerHour / full.actionsPerHour,
             bulkMultiplier: 2,
+            catalystHrid: full.winningCatalystHrid ?? null,
         });
         expect(terms.catalystCostPerAttempt).toBeGreaterThan(0);
         expect(terms.teaCostPerAttempt).toBeGreaterThan(0);

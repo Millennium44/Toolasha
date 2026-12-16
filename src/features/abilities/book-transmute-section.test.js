@@ -154,7 +154,7 @@ const rowText = (section, hrid) => section.element.querySelector(`.bt-row[data-h
 /** The net cost per book of the starred (shown) source, as its table cell reads */
 const chosenNet = (section) => {
     const row = [...section.element.querySelectorAll('.bt-row')].find((r) => r.textContent.includes('\u2605'));
-    return row.children[5].textContent.match(/^-?[\d.,]+K?/)[0];
+    return row.children[4].textContent.match(/^-?[\d.,]+K?/)[0];
 };
 const chosenName = (section) => {
     const select = section.element.querySelector('.bt-source');
@@ -858,5 +858,63 @@ describe('folding the section', () => {
         expect(game.termsCalls.length).toBeGreaterThan(0);
         expect(verdictText(section)).toContain('per book');
         expect(priceInput(section, ELUSIVENESS, 'buy').value).toBe('100');
+    });
+});
+
+describe('fitting a narrow dictionary (315px)', () => {
+    test('five columns, no count column, and the fixed widths stay well under 315px', () => {
+        const section = mount(10);
+        const heads = [...section.element.querySelectorAll('.bt-table th')].map((th) => th.textContent);
+        expect(heads).toEqual(['Book', 'Buy', 'Sell', 'Drop', 'Net per Frenzy']);
+        const row = section.element.querySelector('.bt-row');
+        expect(row.children).toHaveLength(5);
+        const inputs = [...row.querySelectorAll('.bt-price')];
+        const fixed = inputs.reduce((sum, i) => sum + parseInt(i.style.width, 10), 0);
+        expect(inputs.map((i) => i.style.width)).toEqual(['56px', '56px']);
+        // Two inputs, three short segment buttons: leaves the rest for the name and the net
+        expect(fixed).toBeLessThan(120);
+        expect(section.element.querySelector('.bt-table table').style.width).toBe('100%');
+    });
+
+    test('the drop choice is K | S | R with full-word tooltips and an accent when selected', () => {
+        const section = mount(10, { all: 'sell' });
+        const buttons = [...section.element.querySelectorAll(`.bt-mode[data-hrid="/items/provoke"]`)];
+        expect(buttons.map((b) => b.textContent)).toEqual(['K', 'S', 'R']);
+        expect(buttons.map((b) => b.title)).toEqual(['Keep', 'Sell', 'Retransmute']);
+        const sell = buttons[1];
+        expect(sell.getAttribute('aria-pressed')).toBe('true');
+        expect(sell.style.borderColor).not.toBe(buttons[0].style.borderColor);
+        expect(sell.style.background).toContain('74, 222, 128');
+        expect(buttons[0].style.background).not.toContain('74, 222, 128');
+    });
+
+    test('the All rows bar keeps its full words', () => {
+        const section = mount(10);
+        const labels = [...section.element.querySelectorAll('.bt-allrows-choice')].map((b) => b.textContent);
+        expect(labels).toEqual(['Best', 'Sell', 'Retransmute', 'Keep']);
+    });
+
+    test('an open Details stays open through a redraw', () => {
+        const section = mount(10);
+        const details = section.element.querySelector('details.bt-details');
+        details.open = true;
+        details.dispatchEvent(new Event('toggle'));
+        config.setSettingValue?.(GOLD_KEY, 1);
+        section.update(11);
+        game.priceCallback?.();
+        expect(section.element.querySelector('details.bt-details').open).toBe(true);
+    });
+
+    test('As set in alchemy panel says which catalyst the panel has', () => {
+        game.data.itemDetailMap['/items/prime_catalyst'] = { name: 'Prime Catalyst' };
+        game.terms = { ...game.terms, successRate: 0.625, catalystHrid: '/items/prime_catalyst' };
+        const section = mount(10);
+        const select = section.element.querySelector('.bt-catalyst');
+        select.value = '';
+        select.dispatchEvent(new Event('change'));
+        expect(section.element.querySelector('.bt-best-note').textContent).toBe('As set: Prime Catalyst (62.5%)');
+        game.terms = { ...game.terms, catalystHrid: null };
+        section.update(11);
+        expect(section.element.querySelector('.bt-best-note').textContent).toBe('As set: No catalyst (62.5%)');
     });
 });

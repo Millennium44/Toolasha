@@ -2404,6 +2404,8 @@ class AlchemyProfitCalculator {
             // Drinks run on every attempt, and buy the success bonus the terms already carry
             teaCostPerAttempt: (result.totalTeaCostPerHour || 0) / result.actionsPerHour,
             bulkMultiplier: result.requirementCosts?.[0]?.count || 1,
+            // The catalyst these terms used (null: none), so a caller can say which one the live setup is
+            catalystHrid: result.winningCatalystHrid ?? null,
         };
     }
 

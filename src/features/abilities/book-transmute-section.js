@@ -45,6 +45,8 @@ const CATALYST_CHOICES = [
 ];
 
 /** What Best tries, in tie-break order (the first of equal cost wins), and how each is named */
+const ACCENT = '#4ade80';
+const ACCENT_BG = 'rgba(74, 222, 128, 0.22)';
 const BEST_CANDIDATES = ['none', 'typeSpecific', 'prime'];
 const CATALYST_NAMES = { none: 'No catalyst', typeSpecific: 'Type-specific catalyst', prime: 'Prime catalyst' };
 
@@ -162,6 +164,7 @@ function attemptTerms(source, catalystChoice) {
             coinPerAttempt,
             extraPerAttempt,
             perAttemptCost: coinPerAttempt + extraPerAttempt,
+            catalystHrid: terms.catalystHrid,
             extrasKnown: true,
             fromBase: false,
         };
@@ -208,13 +211,8 @@ function timeState(plan, goldRate, members) {
 }
 
 /** The Lookup's labels, in its words; the explanations are this panel's own */
-const MODE_LABELS = { keep: 'Keep', sell: 'Sell', retransmute: 'Retransmute' };
-const MODE_TITLES = {
-    keep: 'Keep: kept, counted as worth nothing here (its count is still shown). This panel only.',
-    sell: "Sell: worth what selling it pays (sell side, after your character's tax). This panel only.",
-    retransmute:
-        'Retransmute: transmuted again as another source of this book, so the book comes out of fewer bought items. This panel only.',
-};
+const MODE_LABELS = { keep: 'K', sell: 'S', retransmute: 'R' };
+const MODE_TITLES = { keep: 'Keep', sell: 'Sell', retransmute: 'Retransmute' };
 const ALL_ROWS = [
     ['best', 'Best', 'Best: each output is whichever pays more, Sell or Retransmute. This panel only.'],
     ['sell', 'Sell', 'Sell: every output is worth its sale after tax. This panel only.'],
@@ -247,6 +245,8 @@ export function createTransmuteSection({ targetHrid }) {
         /** The saved open state is known, so the section may draw */
         ready: openPref !== null,
         userToggled: false,
+        /** The Details fold, kept through redraws */
+        detailsOpen: false,
         disposed: false,
         books2: null,
         /** The source the player picked (picker or row click); null follows the cheapest until Reset */
@@ -266,7 +266,7 @@ export function createTransmuteSection({ targetHrid }) {
     element.style.cssText = 'margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.2);';
 
     const inputStyle =
-        'width: 70px; padding: 1px 3px; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
+        'width: 56px; padding: 1px 3px; box-sizing: border-box; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
     const selectStyle = 'padding: 2px 4px; background: #2a2a2a; color: white; border: 1px solid #555;';
     const buttonStyle =
         'padding: 1px 6px; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px; cursor: pointer;';
@@ -293,6 +293,10 @@ export function createTransmuteSection({ targetHrid }) {
     const allBar = element.querySelector('.bt-allbar');
     const planBox = element.querySelector('.bt-plan');
     const verdictBox = element.querySelector('.bt-verdict');
+    const detailsBox = element.querySelector('.bt-details');
+    detailsBox.addEventListener('toggle', () => {
+        state.detailsOpen = detailsBox.open;
+    });
 
     /**
      * Show or hide everything under the heading, to match `state.open`.
@@ -410,6 +414,8 @@ export function createTransmuteSection({ targetHrid }) {
     const rowOf = (hrid, role) => rows.find((r) => r.hrid === hrid && r.role === role);
     const priceKey = (row) => `${row.role}:${row.hrid}`;
 
+    const segmentStyle = (mode) =>
+        `${buttonStyle} padding: 1px 5px; border-radius: ${mode === 'keep' ? '3px 0 0 3px' : mode === 'retransmute' ? '0 3px 3px 0' : '0'}; ${mode === 'keep' ? '' : 'margin-left: -1px;'}`;
     for (const row of rows) {
         const input = document.createElement('input');
         input.type = 'number';
@@ -439,7 +445,7 @@ export function createTransmuteSection({ targetHrid }) {
                 button.dataset.mode = mode;
                 button.textContent = MODE_LABELS[mode];
                 button.title = MODE_TITLES[mode];
-                button.style.cssText = buttonStyle;
+                button.style.cssText = segmentStyle(mode);
                 button.addEventListener('click', () => {
                     state.modes.set(row.hrid, mode);
                     render();
@@ -450,13 +456,14 @@ export function createTransmuteSection({ targetHrid }) {
         }
     }
 
-    const cellStyle = 'padding: 1px 10px 1px 0; white-space: nowrap;';
+    const cellStyle = 'padding: 1px 6px 1px 0;';
+    const nameStyle = `${cellStyle} white-space: nowrap;`;
     const table = document.createElement('table');
-    table.style.cssText = 'border-collapse: collapse;';
+    table.style.cssText = 'border-collapse: collapse; width: 100%; table-layout: auto;';
     table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
         <th style="${cellStyle}">Book</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
-        <th style="${cellStyle}" title="What to do with it when it drops. This panel only.">When it drops</th>
-        <th style="${cellStyle}">Per ${esc(targetName)}</th><th style="${cellStyle}">Net per ${esc(targetName)}</th>
+        <th style="${cellStyle}" title="What to do with it when it drops: Keep, Sell or Retransmute. This panel only.">Drop</th>
+        <th style="${cellStyle}">Net per ${esc(targetName)}</th>
     </tr></thead>`;
     const tbody = document.createElement('tbody');
     table.appendChild(tbody);
@@ -469,7 +476,7 @@ export function createTransmuteSection({ targetHrid }) {
         const cells = {};
         const cell = (name, node) => {
             const td = document.createElement('td');
-            td.style.cssText = cellStyle;
+            td.style.cssText = name === 'name' ? nameStyle : cellStyle;
             if (typeof node === 'string') td.textContent = node;
             else if (node) td.appendChild(node);
             tr.appendChild(td);
@@ -481,7 +488,6 @@ export function createTransmuteSection({ targetHrid }) {
         cell('buy', buy?.input || '');
         cell('sell', sell?.input || '\u2014');
         cell('modes', sell?.choices || (kind === 'target' ? '' : '\u2014'));
-        cell('count', '');
         cell('net', kind === 'target' ? '(the book you want)' : '');
         if (kind === 'target') tr.className = 'bt-targetrow';
         else if (kind === 'side') tr.className = 'bt-siderow';
@@ -742,6 +748,13 @@ export function createTransmuteSection({ targetHrid }) {
      * @returns {void}
      */
     function renderBestNote(chosen) {
+        if (state.catalystChoice === null) {
+            const hrid = chosen.terms.catalystHrid;
+            const name =
+                hrid === undefined ? "the alchemy panel's catalyst" : hrid ? nameOf(hrid) : CATALYST_NAMES.none;
+            bestNote.textContent = `As set: ${name} (${(chosen.terms.successRate * 100).toFixed(1)}%)`;
+            return;
+        }
         if (state.catalystChoice !== 'best') {
             bestNote.textContent = '';
             return;
@@ -777,9 +790,13 @@ export function createTransmuteSection({ targetHrid }) {
             for (const [mode, button] of Object.entries(row.modeButtons || {})) {
                 const pressed = chosen.modes.get(row.hrid) === mode;
                 button.setAttribute('aria-pressed', String(pressed));
-                button.style.background = pressed ? '#4a4a4a' : '#2a2a2a';
+                button.style.background = pressed ? ACCENT_BG : '#2a2a2a';
+                button.style.borderColor = pressed ? ACCENT : '#555';
+                button.style.color = pressed ? ACCENT : 'white';
+                button.style.position = pressed ? 'relative' : '';
             }
         }
+        if (detailsBox.open !== state.detailsOpen) detailsBox.open = state.detailsOpen;
         renderTable(evaluations, cheapest, chosen);
         renderPlan(chosen, chosen.modes);
         renderVerdict(chosen);
@@ -798,7 +815,6 @@ export function createTransmuteSection({ targetHrid }) {
             const isChosen = e === chosen;
             tr.style.background = isChosen ? 'rgba(255,255,255,0.1)' : '';
             cells.name.textContent = `${e.source.name}${isChosen ? ' \u2605' : ''}`;
-            cells.count.textContent = e.plan ? e.plan.sourceItemsPerBook.toFixed(1) : '-';
             let net;
             if (!e.plan) net = 'cannot make it';
             else if (e.net.status === 'ok') {
