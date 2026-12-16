@@ -56,18 +56,22 @@ class EmptyQueueNotification {
         this.lastCount = null;
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
+        /** Whether the listeners and timers are already up; a second initialize would double them */
+        this.isInitialized = false;
     }
 
     /**
      * Initialize empty queue notification
      */
     async initialize() {
+        if (this.isInitialized) return;
         // The same test as the registry's gate (either setting truthy): a threshold field holding only ignored
         // entries ("0") still wires the listeners, so fixing it to "5" later works without a reload. Each
         // event re-reads both settings, so an inert field costs nothing.
         if (!config.getSetting('notifiEmptyAction') && !config.getSetting(THRESHOLD_SETTING)) {
             return;
         }
+        this.isInitialized = true;
 
         this.lastCount = dataManager.getCurrentActions().length;
         this.registerWebSocketListeners();
@@ -188,6 +192,7 @@ class EmptyQueueNotification {
 
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
+        this.isInitialized = false;
         this.wasEmpty = false;
         this.lastCount = null;
     }

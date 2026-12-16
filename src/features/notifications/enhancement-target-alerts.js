@@ -58,6 +58,8 @@ class EnhancementTargetAlerts {
         this.announced = new Set();
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
+        /** Whether the listeners and timers are already up; a second initialize would double them */
+        this.isInitialized = false;
     }
 
     /**
@@ -65,9 +67,11 @@ class EnhancementTargetAlerts {
      * @returns {Promise<void>}
      */
     async initialize() {
+        if (this.isInitialized) return;
         if (!config.getSetting(MASTER_SETTING)) {
             return;
         }
+        this.isInitialized = true;
 
         this.registerWebSocketListeners();
 
@@ -163,6 +167,7 @@ class EnhancementTargetAlerts {
 
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
+        this.isInitialized = false;
         this.announced.clear();
     }
 }

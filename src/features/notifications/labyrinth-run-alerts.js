@@ -89,6 +89,8 @@ class LabyrinthRunAlerts {
         this.stopSeq = 0;
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
+        /** Whether the listeners and timers are already up; a second initialize would double them */
+        this.isInitialized = false;
     }
 
     /**
@@ -96,9 +98,11 @@ class LabyrinthRunAlerts {
      * @returns {Promise<void>}
      */
     async initialize() {
+        if (this.isInitialized) return;
         if (!config.getSetting(MASTER_SETTING)) {
             return;
         }
+        this.isInitialized = true;
 
         this.seed();
         this.registerWebSocketListeners();
@@ -212,6 +216,7 @@ class LabyrinthRunAlerts {
 
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
+        this.isInitialized = false;
         this.doingLab = false;
         this.floor = 0;
         this.run = null;

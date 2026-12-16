@@ -118,6 +118,8 @@ class TaskSlotAlerts {
         this.timers = createTimerRegistry();
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
+        /** Whether the listeners and timers are already up; a second initialize would double them */
+        this.isInitialized = false;
     }
 
     /**
@@ -125,9 +127,11 @@ class TaskSlotAlerts {
      * @returns {Promise<void>}
      */
     async initialize() {
+        if (this.isInitialized) return;
         if (!config.getSetting(MASTER_SETTING)) {
             return;
         }
+        this.isInitialized = true;
 
         this.registerWebSocketListeners();
         this.timers.registerInterval(setInterval(() => this.check(), CHECK_INTERVAL_MS));
@@ -255,6 +259,7 @@ class TaskSlotAlerts {
 
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
+        this.isInitialized = false;
         this.timers.clearAll();
         this.announcedFillsAt = null;
         this.announcedFull = false;
