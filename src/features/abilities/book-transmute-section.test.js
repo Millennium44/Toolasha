@@ -17,12 +17,23 @@ const game = vi.hoisted(() => ({
     goldRate: 0,
     buyEst: new Set(),
     sellEst: new Set(),
+    stored: {},
+    saved: [],
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.data,
         getItemDetails: (hrid) => game.data?.itemDetailMap?.[hrid] || null,
+    },
+}));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: async (key, store, fallback) => (key in game.stored ? game.stored[key] : fallback),
+        set: async (key, value) => {
+            game.stored[key] = value;
+            game.saved.push([key, value]);
+        },
     },
 }));
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
@@ -61,7 +72,7 @@ vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     calculatePriceAfterTax: (price) => price * 0.98,
 }));
 
-const { createTransmuteSection, disposeTransmuteSections } = await import('./book-transmute-section.js');
+const { createTransmuteSection, disposeTransmuteSections, loadOpenPref } = await import('./book-transmute-section.js');
 const { default: config } = await import('../../core/config.js');
 const GOLD_KEY = 'actionPanel_craftingPlanGoldPerHour';
 
@@ -76,7 +87,11 @@ const book = (name) => ({
 const FRENZY = '/items/frenzy';
 const ELUSIVENESS = '/items/elusiveness';
 
-beforeEach(() => {
+beforeEach(async () => {
+    game.stored = {};
+    game.saved = [];
+    disposeTransmuteSections();
+    await loadOpenPref();
     game.data = {
         itemDetailMap: {
             '/items/provoke': book('Provoke'),
@@ -136,6 +151,11 @@ const type = (input, value) => {
     input.dispatchEvent(new Event('input'));
 };
 const rowText = (section, hrid) => section.element.querySelector(`.bt-row[data-hrid="${hrid}"]`).textContent;
+/** The net cost per book of the starred (shown) source, as its table cell reads */
+const chosenNet = (section) => {
+    const row = [...section.element.querySelectorAll('.bt-row')].find((r) => r.textContent.includes('\u2605'));
+    return row.children[5].textContent.match(/^-?[\d.,]+K?/)[0];
+};
 const chosenName = (section) => {
     const select = section.element.querySelector('.bt-source');
     return select.options[select.selectedIndex].textContent;
@@ -153,13 +173,12 @@ describe('which books get the section', () => {
         expect(section.element.querySelectorAll('.bt-row')).toHaveLength(4);
     });
 
-    test('a single source needs no picker or table', () => {
+    test('a single source needs no picker', () => {
         for (const hrid of ['/items/provoke', '/items/spike_shell', '/items/vampirism']) {
             game.data.itemDetailMap[hrid].alchemyDetail.transmuteDropTable = [];
         }
         const section = mount();
         expect(section.element.querySelector('.bt-source')).toBeNull();
-        expect(section.element.querySelector('.bt-row')).toBeNull();
         expect(text(section)).toContain('Elusiveness');
     });
 });
@@ -271,7 +290,7 @@ describe('the Keep / Sell / Retransmute choice of each other drop', () => {
         expect(text(section)).toContain('Provoke 10 (kept)');
         // 9 * 100 + 10 * 50 = 1,400 a book, no credit; the book costs 1,000
         expect(verdictText(section)).toContain('Buying is cheaper by 400 per book');
-        expect(verdictText(section)).toContain('1.4K per book by transmuting');
+        expect(chosenNet(section)).toBe('1.4K');
     });
 
     test('a kept drop needs no price; a sold one without a price blocks the verdict', () => {
@@ -302,7 +321,7 @@ describe('the verdict', () => {
         // 900 + 500 - 294 = 1106 per book; saves 894 per book, 8,940 in all
         expect(verdictText(section)).toContain('Transmuting Elusiveness saves 894 per book');
         expect(verdictText(section)).toContain('8.9K total');
-        expect(verdictText(section)).toContain('1.1K per book by transmuting');
+        expect(chosenNet(section)).toBe('1.1K');
     });
 
     test('buying wins', () => {
@@ -466,7 +485,7 @@ describe('time at your gold rate', () => {
         const verdict = verdictText(section);
         // 1,106 + 1,000 time = 2,106 against 2,000
         expect(verdict).toContain('Counting time: Buying is cheaper by 106 per book');
-        expect(verdict).toContain('On coins alone: transmuting saves 894 per book');
+        expect(verdict).toContain('(on coins alone: transmuting saves 894 per book)');
     });
 
     test('the break-even source price moves down with the time counted', () => {
@@ -551,7 +570,7 @@ describe('the gold rate setting', () => {
 });
 
 describe('Best minimizes the net cost per book (Codex review)', () => {
-    const perBook = (section) => verdictText(section).match(/([\d.,]+K?) per book by transmuting/)[1];
+    const perBook = chosenNet;
 
     test('with a dear book and a good resale, Best sells: 812 a book, not the 1.1K of retransmuting everything', () => {
         game.buy[FRENZY] = 5000;
@@ -724,5 +743,120 @@ describe('Best catalyst', () => {
         } finally {
             spend.typeSpecific = 20;
         }
+    });
+});
+
+describe('the one-table layout', () => {
+    test('the separate price list is gone; each source row holds its buy and sell inputs and the 3-way choice', () => {
+        const section = mount(10);
+        expect(section.element.querySelector('.bt-prices')).toBeNull();
+        const rows = [...section.element.querySelectorAll('.bt-row')];
+        expect(rows).toHaveLength(4);
+        for (const row of rows) {
+            const hrid = row.dataset.hrid;
+            expect(row.querySelector(`.bt-price[data-role="buy"][data-hrid="${hrid}"]`)).not.toBeNull();
+            expect(row.querySelector(`.bt-price[data-role="sell"][data-hrid="${hrid}"]`)).not.toBeNull();
+            expect([...row.querySelectorAll('.bt-mode')].map((b) => b.dataset.mode)).toEqual([
+                'keep',
+                'sell',
+                'retransmute',
+            ]);
+        }
+        // Every price field lives in the table
+        expect(section.element.querySelectorAll('.bt-price')).toHaveLength(
+            section.element.querySelectorAll('.bt-table .bt-price').length
+        );
+    });
+
+    test('the target book gets a last row with its buy input and no choice', () => {
+        const section = mount(10);
+        const target = section.element.querySelector('.bt-targetrow');
+        expect(target.textContent).toContain('(the book you want)');
+        expect(target.querySelector(`.bt-price[data-role="buy"][data-hrid="${FRENZY}"]`)).not.toBeNull();
+        expect(target.querySelector('.bt-mode')).toBeNull();
+        expect(section.element.querySelector('.bt-table tbody').lastElementChild).toBe(target);
+    });
+
+    test('a drop that is not a source still gets a row with its sell input and choice', () => {
+        game.data.itemDetailMap['/items/poke'] = { name: 'Poke' };
+        game.data.itemDetailMap['/items/provoke'].alchemyDetail.transmuteDropTable.push({
+            itemHrid: '/items/poke',
+            dropRate: 0.1,
+            minCount: 1,
+            maxCount: 1,
+        });
+        const section = mount(10);
+        const side = section.element.querySelector('.bt-siderow');
+        expect(side.textContent).toContain('Poke');
+        expect(side.querySelector('.bt-price[data-role="sell"]')).not.toBeNull();
+        expect(side.querySelector('.bt-mode[data-mode="keep"]')).not.toBeNull();
+        expect(side.querySelector('.bt-mode[data-mode="retransmute"]')).toBeNull();
+    });
+
+    test('the verdict comes first and the details are folded', () => {
+        const section = mount(1);
+        const body = section.element.querySelector('.bt-body');
+        expect(body.firstElementChild.className).toBe('bt-verdict');
+        expect(section.element.querySelector('details.bt-details').open).toBe(false);
+        expect(text(section)).toContain('For 1 book:');
+        expect(text(section)).not.toContain('For 1 books');
+    });
+
+    test('the row click still chooses a source', () => {
+        const section = mount(10);
+        section.element.querySelector(`.bt-row[data-hrid="${ELUSIVENESS}"] td`).click();
+        expect(chosenName(section)).toBe('Elusiveness');
+        // A press inside a row does not choose it
+        section.element.querySelector(`.bt-row[data-hrid="/items/provoke"] .bt-mode[data-mode="keep"]`).click();
+        expect(chosenName(section)).toBe('Elusiveness');
+    });
+});
+
+describe('folding the section', () => {
+    const toggle = (section) => section.element.querySelector('.bt-toggle');
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    test('toggling hides the body and saves the choice', async () => {
+        const section = mount(10);
+        expect(toggle(section).textContent).toContain('▾');
+        toggle(section).click();
+        await flush();
+        expect(section.element.querySelector('.bt-body').style.display).toBe('none');
+        expect(section.element.querySelector('.bt-pickers').style.display).toBe('none');
+        expect(toggle(section).textContent).toContain('▸');
+        expect(game.saved).toEqual([['toolasha_local_transmuteSectionOpen', false]]);
+        toggle(section).click();
+        await flush();
+        expect(section.element.querySelector('.bt-body').style.display).toBe('');
+        expect(game.saved.at(-1)).toEqual(['toolasha_local_transmuteSectionOpen', true]);
+    });
+
+    test('the choice carries to the next section, and a folded section does no computation', async () => {
+        const first = mount(10);
+        toggle(first).click();
+        await flush();
+        game.termsCalls.length = 0;
+        const second = mount(10);
+        second.update(20);
+        second.refreshDefaults();
+        game.priceCallback?.();
+        expect(second.element.querySelector('.bt-body').style.display).toBe('none');
+        expect(game.termsCalls).toHaveLength(0);
+        expect(second.element.querySelector('.bt-verdict').textContent).toBe('');
+    });
+
+    test('a saved fold is read on the first section of a session, and unfolding draws it', async () => {
+        game.stored['toolasha_local_transmuteSectionOpen'] = false;
+        disposeTransmuteSections();
+        game.termsCalls.length = 0;
+        const section = mount(10);
+        await flush();
+        expect(section.element.querySelector('.bt-body').style.display).toBe('none');
+        expect(game.termsCalls).toHaveLength(0);
+        toggle(section).click();
+        expect(section.element.querySelector('.bt-body').style.display).toBe('');
+        expect(game.termsCalls.length).toBeGreaterThan(0);
+        expect(verdictText(section)).toContain('per book');
+        expect(priceInput(section, ELUSIVENESS, 'buy').value).toBe('100');
     });
 });

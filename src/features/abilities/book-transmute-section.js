@@ -23,6 +23,7 @@
  */
 
 import config from '../../core/config.js';
+import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
 import { alchemyProfitCalculator } from '../../utils/bundle-bridge.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
@@ -46,6 +47,27 @@ const CATALYST_CHOICES = [
 /** What Best tries, in tie-break order (the first of equal cost wins), and how each is named */
 const BEST_CANDIDATES = ['none', 'typeSpecific', 'prime'];
 const CATALYST_NAMES = { none: 'No catalyst', typeSpecific: 'Type-specific catalyst', prime: 'Prime catalyst' };
+
+/** Whether the section is open, remembered across openings and books (this device only: `toolasha_local_`) */
+const OPEN_KEY = 'toolasha_local_transmuteSectionOpen';
+/** The saved open state once read this session; null until then */
+let openPref = null;
+
+/**
+ * Read the saved open state (open when nothing is saved).
+ * @returns {Promise<boolean>}
+ */
+export async function loadOpenPref() {
+    if (openPref !== null) return openPref;
+    let saved = true;
+    try {
+        saved = (await storage.get(OPEN_KEY, 'settings', true)) !== false;
+    } catch (error) {
+        console.error('[BookTransmute] Could not read the section state:', error);
+    }
+    if (openPref === null) openPref = saved;
+    return openPref;
+}
 
 /** Sections on screen, redrawn when prices move; one subscription serves them all (it cannot be undone) */
 const liveSections = new Set();
@@ -71,6 +93,7 @@ function refreshLiveSections() {
  */
 export function disposeTransmuteSections() {
     for (const section of [...liveSections]) section.dispose();
+    openPref = null;
 }
 
 /**
@@ -219,6 +242,13 @@ export function createTransmuteSection({ targetHrid }) {
 
     const state = {
         books: null,
+        /** The section is unfolded; a folded one does no work */
+        open: openPref ?? true,
+        /** The saved open state is known, so the section may draw */
+        ready: openPref !== null,
+        userToggled: false,
+        disposed: false,
+        books2: null,
         /** The source the player picked (picker or row click); null follows the cheapest until Reset */
         chosenHrid: null,
         /** 'best' (the cheapest of no, type-specific and prime catalyst per source), null (the alchemy panel's), or a forced one */
@@ -236,24 +266,58 @@ export function createTransmuteSection({ targetHrid }) {
     element.style.cssText = 'margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.2);';
 
     const inputStyle =
-        'width: 90px; padding: 2px 4px; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
+        'width: 70px; padding: 1px 3px; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
     const selectStyle = 'padding: 2px 4px; background: #2a2a2a; color: white; border: 1px solid #555;';
     const buttonStyle =
         'padding: 1px 6px; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px; cursor: pointer;';
 
     element.innerHTML = `
-        <div style="font-weight: bold; margin-bottom: 6px;">Get it by transmuting</div>
-        <div class="bt-pickers" style="margin-bottom: 6px;"></div>
-        <div class="bt-table" style="margin-bottom: 6px; font-size: 0.9em;"></div>
-        <div class="bt-plan" style="font-size: 0.95em;"></div>
-        <div class="bt-prices" style="margin-top: 8px; font-size: 0.9em;"></div>
-        <div class="bt-verdict" style="margin-top: 8px; font-size: 0.95em;"></div>
+        <div class="bt-head" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 6px;">
+            <button type="button" class="bt-toggle" style="background: none; border: none; color: inherit; font: inherit; font-weight: bold; padding: 0; cursor: pointer;"></button>
+            <div class="bt-pickers" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;"></div>
+        </div>
+        <div class="bt-body">
+            <div class="bt-verdict" style="font-size: 0.95em;"></div>
+            <div class="bt-table" style="margin-top: 8px; font-size: 0.9em; overflow-x: auto;"></div>
+            <div class="bt-allbar" style="display: flex; gap: 4px; align-items: center; margin-top: 6px; flex-wrap: wrap;"></div>
+            <details class="bt-details" style="margin-top: 8px; font-size: 0.95em;">
+                <summary style="cursor: pointer; color: #999;">Details</summary>
+                <div class="bt-plan"></div>
+            </details>
+        </div>
     `;
+    const toggle = element.querySelector('.bt-toggle');
     const pickers = element.querySelector('.bt-pickers');
+    const bodyBox = element.querySelector('.bt-body');
     const tableBox = element.querySelector('.bt-table');
+    const allBar = element.querySelector('.bt-allbar');
     const planBox = element.querySelector('.bt-plan');
-    const pricesBox = element.querySelector('.bt-prices');
     const verdictBox = element.querySelector('.bt-verdict');
+
+    /**
+     * Show or hide everything under the heading, to match `state.open`.
+     * @returns {void}
+     */
+    function applyOpen() {
+        toggle.textContent = `${state.open ? '\u25BE' : '\u25B8'} Get it by transmuting`;
+        toggle.setAttribute('aria-expanded', String(state.open));
+        bodyBox.style.display = state.open ? '' : 'none';
+        pickers.style.display = state.open ? 'flex' : 'none';
+    }
+    toggle.addEventListener('click', () => {
+        state.userToggled = true;
+        state.open = !state.open;
+        openPref = state.open;
+        applyOpen();
+        try {
+            Promise.resolve(storage.set(OPEN_KEY, state.open, 'settings')).catch((error) => {
+                console.error('[BookTransmute] Could not save the section state:', error);
+            });
+        } catch (error) {
+            console.error('[BookTransmute] Could not save the section state:', error);
+        }
+        if (state.open) refreshDefaults();
+    });
 
     // ---- pickers ----
     let sourceSelect = null;
@@ -272,9 +336,8 @@ export function createTransmuteSection({ targetHrid }) {
             render();
         });
         const label = document.createElement('label');
-        label.textContent = 'Transmute: ';
+        label.textContent = 'Transmute ';
         label.appendChild(sourceSelect);
-        label.style.marginRight = '10px';
         pickers.appendChild(label);
     }
     const catalystSelect = document.createElement('select');
@@ -291,21 +354,18 @@ export function createTransmuteSection({ targetHrid }) {
         render();
     });
     const catalystLabel = document.createElement('label');
-    catalystLabel.textContent = 'Catalyst: ';
+    catalystLabel.textContent = 'Catalyst ';
     catalystLabel.appendChild(catalystSelect);
     pickers.appendChild(catalystLabel);
     const bestNote = document.createElement('span');
     bestNote.className = 'bt-best-note';
-    bestNote.style.cssText = 'margin-left: 6px; color: #999; font-size: 0.9em;';
+    bestNote.style.cssText = 'color: #999; font-size: 0.9em;';
     pickers.appendChild(bestNote);
 
     // ---- the other drops: All rows control ----
     const sideHrids = [
         ...new Set(sources.flatMap((s) => s.table.map((d) => d?.itemHrid)).filter((h) => h && h !== targetHrid)),
     ];
-    const allBar = document.createElement('div');
-    allBar.className = 'bt-allrows';
-    allBar.style.cssText = 'display: flex; gap: 4px; align-items: center; margin-top: 6px; flex-wrap: wrap;';
     const allLabel = document.createElement('span');
     allLabel.style.color = '#999';
     allLabel.textContent = 'All rows:';
@@ -326,9 +386,22 @@ export function createTransmuteSection({ targetHrid }) {
         });
         allBar.appendChild(button);
     }
-    pickers.appendChild(allBar);
+    const reset = document.createElement('button');
+    reset.className = 'bt-reset';
+    reset.textContent = 'Reset';
+    reset.title = 'Reset the typed prices and every row choice to the defaults. This panel only.';
+    reset.style.cssText = buttonStyle + ' margin-left: auto;';
+    reset.addEventListener('click', () => {
+        state.overrides.clear();
+        state.modes.clear();
+        state.allRows = 'best';
+        state.chosenHrid = null;
+        refreshDefaults();
+    });
+    allBar.appendChild(reset);
 
-    // ---- price fields: every source's buy price, the book's, and every other drop's resale price and choice ----
+    // ---- one table: every book with its prices (buy for a source and the target, resale for a drop), what to do
+    // when it drops, and what it costs to make the target from it ----
     const rows = [
         ...sources.map((s) => ({ hrid: s.hrid, role: 'buy', label: `${s.name} (buy)` })),
         { hrid: targetHrid, role: 'buy', label: `${targetName} (buy)` },
@@ -337,17 +410,15 @@ export function createTransmuteSection({ targetHrid }) {
     const rowOf = (hrid, role) => rows.find((r) => r.hrid === hrid && r.role === role);
     const priceKey = (row) => `${row.role}:${row.hrid}`;
 
-    const grid = document.createElement('div');
-    grid.style.cssText = 'display: grid; grid-template-columns: auto auto auto; gap: 4px 8px; align-items: center;';
     for (const row of rows) {
-        const label = document.createElement('label');
-        label.textContent = row.label;
         const input = document.createElement('input');
         input.type = 'number';
         input.min = '0';
         input.className = 'bt-price';
         input.dataset.hrid = row.hrid;
         input.dataset.role = row.role;
+        input.title = row.label;
+        input.setAttribute('aria-label', row.label);
         input.style.cssText = inputStyle;
         input.addEventListener('input', () => {
             if (input.value === '') state.overrides.delete(priceKey(row));
@@ -355,10 +426,10 @@ export function createTransmuteSection({ targetHrid }) {
             render();
         });
         row.input = input;
-        const choices = document.createElement('span');
-        choices.style.cssText = 'display: inline-flex; gap: 3px;';
         if (row.role === 'sell') {
             row.modeButtons = {};
+            row.choices = document.createElement('span');
+            row.choices.style.cssText = 'display: inline-flex; gap: 3px;';
             for (const mode of ['keep', 'sell', 'retransmute']) {
                 if (mode === 'retransmute' && !retransmutable(row.hrid)) continue;
                 const button = document.createElement('button');
@@ -374,31 +445,62 @@ export function createTransmuteSection({ targetHrid }) {
                     render();
                 });
                 row.modeButtons[mode] = button;
-                choices.appendChild(button);
+                row.choices.appendChild(button);
             }
         }
-        grid.appendChild(label);
-        grid.appendChild(input);
-        grid.appendChild(choices);
     }
-    pricesBox.appendChild(grid);
-    const hint = document.createElement('div');
-    hint.style.cssText = 'color: #999; font-size: 0.9em; margin-top: 4px;';
-    hint.textContent =
-        'Buy prices follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.';
-    pricesBox.appendChild(hint);
-    const reset = document.createElement('button');
-    reset.className = 'bt-reset';
-    reset.textContent = 'Reset';
-    reset.style.cssText = buttonStyle + ' margin-top: 4px;';
-    reset.addEventListener('click', () => {
-        state.overrides.clear();
-        state.modes.clear();
-        state.allRows = 'best';
-        state.chosenHrid = null;
-        refreshDefaults();
-    });
-    pricesBox.appendChild(reset);
+
+    const cellStyle = 'padding: 1px 10px 1px 0; white-space: nowrap;';
+    const table = document.createElement('table');
+    table.style.cssText = 'border-collapse: collapse;';
+    table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
+        <th style="${cellStyle}">Book</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
+        <th style="${cellStyle}" title="What to do with it when it drops. This panel only.">When it drops</th>
+        <th style="${cellStyle}">Per ${esc(targetName)}</th><th style="${cellStyle}">Net per ${esc(targetName)}</th>
+    </tr></thead>`;
+    const tbody = document.createElement('tbody');
+    table.appendChild(tbody);
+    tableBox.appendChild(table);
+
+    /** hrid -> the table row of a source, with the cells the figures fill */
+    const sourceRows = new Map();
+    const addBookRow = (hrid, kind) => {
+        const tr = document.createElement('tr');
+        const cells = {};
+        const cell = (name, node) => {
+            const td = document.createElement('td');
+            td.style.cssText = cellStyle;
+            if (typeof node === 'string') td.textContent = node;
+            else if (node) td.appendChild(node);
+            tr.appendChild(td);
+            cells[name] = td;
+        };
+        const buy = kind === 'target' || sources.some((s) => s.hrid === hrid) ? rowOf(hrid, 'buy') : null;
+        const sell = rowOf(hrid, 'sell');
+        cell('name', nameOf(hrid));
+        cell('buy', buy?.input || '');
+        cell('sell', sell?.input || '\u2014');
+        cell('modes', sell?.choices || (kind === 'target' ? '' : '\u2014'));
+        cell('count', '');
+        cell('net', kind === 'target' ? '(the book you want)' : '');
+        if (kind === 'target') tr.className = 'bt-targetrow';
+        else if (kind === 'side') tr.className = 'bt-siderow';
+        else {
+            tr.className = 'bt-row';
+            tr.dataset.hrid = hrid;
+            tr.style.cursor = 'pointer';
+            tr.addEventListener('click', (event) => {
+                if (event.target.closest?.('input, button')) return;
+                state.chosenHrid = hrid;
+                render();
+            });
+            sourceRows.set(hrid, { tr, cells });
+        }
+        tbody.appendChild(tr);
+    };
+    for (const s of sources) addBookRow(s.hrid, 'source');
+    for (const hrid of sideHrids) if (!sourceHrids.has(hrid)) addBookRow(hrid, 'side');
+    addBookRow(targetHrid, 'target');
 
     /**
      * The price a row uses: what was typed, else the market's.
@@ -432,10 +534,11 @@ export function createTransmuteSection({ targetHrid }) {
     }
 
     /**
-     * Put the market's price in every field nothing was typed in, and redraw.
+     * Put the market's price in every field nothing was typed in, and redraw. A folded section does nothing.
      * @returns {void}
      */
     function refreshDefaults() {
+        if (!state.open || !state.ready) return;
         for (const row of rows) {
             if (state.overrides.has(priceKey(row))) {
                 row.input.value = String(state.overrides.get(priceKey(row)));
@@ -652,6 +755,8 @@ export function createTransmuteSection({ targetHrid }) {
      * @returns {void}
      */
     function render() {
+        // A folded section (or one still reading whether it is folded) does no work
+        if (!state.open || !state.ready) return;
         const evaluations = evaluateAll();
         // The cheapest net cost among sources with every price known; an unpriced source never wins
         // A source priced by an estimate never beats one with a real quote; it leads only when all are estimated
@@ -681,52 +786,37 @@ export function createTransmuteSection({ targetHrid }) {
     }
 
     /**
+     * Fill the figure cells of each source row.
      * @param {Object[]} evaluations
      * @param {Object|null} cheapest
      * @param {Object} chosen
      * @returns {void}
      */
     function renderTable(evaluations, cheapest, chosen) {
-        if (evaluations.length < 2) {
-            tableBox.innerHTML = '';
-            return;
-        }
-        const cell = 'padding: 1px 8px 1px 0;';
-        const body = evaluations
-            .map((e) => {
-                const isChosen = e === chosen;
-                let net;
-                if (!e.plan) net = 'cannot make it';
-                else if (e.net.status === 'ok') {
-                    net = formatKMB(Math.round(e.net.costPerBook));
-                    if (e.incomplete.length) net += ' (catalyst/tea not counted)';
-                } else {
-                    const names = e.net.missing.map((m) =>
-                        m === 'source' ? e.source.name : m === 'target' ? targetName : nameOf(m)
-                    );
-                    net = `unpriced (${names.join(', ')})`;
-                }
-                const star = cheapest === e ? ' <strong>cheapest</strong>' : '';
-                return `<tr class="bt-row" data-hrid="${esc(e.source.hrid)}" style="cursor: pointer;${isChosen ? ' background: rgba(255,255,255,0.1);' : ''}">
-                    <td style="${cell}">${esc(e.source.name)}${isChosen ? ' *' : ''}</td>
-                    <td style="${cell}">${e.sourcePrice === null ? 'unpriced' : formatKMB(Math.round(e.sourcePrice)) + (e.sourceEstimated ? ' (estimated)' : '')}</td>
-                    <td style="${cell}">${e.plan ? e.plan.sourceItemsPerBook.toFixed(1) : '-'}</td>
-                    <td style="${cell}">${net}${star}</td>
-                </tr>`;
-            })
-            .join('');
-        tableBox.innerHTML = `<table style="border-collapse: collapse;">
-            <thead><tr style="text-align: left; color: #999;"><th style="${cell}">Source</th><th style="${cell}">Price</th><th style="${cell}">Est. per ${esc(targetName)}</th><th style="${cell}">Net cost per ${esc(targetName)}</th></tr></thead>
-            <tbody>${body}</tbody></table>`;
-        for (const tr of tableBox.querySelectorAll('.bt-row')) {
-            tr.addEventListener('click', () => {
-                state.chosenHrid = tr.dataset.hrid;
-                render();
-            });
+        for (const e of evaluations) {
+            const { tr, cells } = sourceRows.get(e.source.hrid);
+            const isChosen = e === chosen;
+            tr.style.background = isChosen ? 'rgba(255,255,255,0.1)' : '';
+            cells.name.textContent = `${e.source.name}${isChosen ? ' \u2605' : ''}`;
+            cells.count.textContent = e.plan ? e.plan.sourceItemsPerBook.toFixed(1) : '-';
+            let net;
+            if (!e.plan) net = 'cannot make it';
+            else if (e.net.status === 'ok') {
+                net = formatKMB(Math.round(e.net.costPerBook));
+                if (e.sourceEstimated) net += ' (estimated)';
+                if (e.incomplete.length) net += ' (catalyst/tea not counted)';
+            } else {
+                const names = e.net.missing.map((m) =>
+                    m === 'source' ? e.source.name : m === 'target' ? targetName : nameOf(m)
+                );
+                net = `unpriced (${names.join(', ')})`;
+            }
+            cells.net.innerHTML = `${esc(net)}${cheapest === e ? ' <strong>cheapest</strong>' : ''}`;
         }
     }
 
     /**
+     * The Details body: rate, fees, the books' range and the time.
      * @param {Object} chosen
      * @param {Map<string, string>} modes
      * @returns {void}
@@ -762,6 +852,7 @@ export function createTransmuteSection({ targetHrid }) {
 
         if (books > 0) {
             const wanted = Math.ceil(books);
+            const noun = wanted === 1 ? 'book' : 'books';
             const total = Math.ceil(plan.sourceItemsPerBook * wanted);
             const range = sourceItemRange({
                 members: chosen.chain,
@@ -771,7 +862,7 @@ export function createTransmuteSection({ targetHrid }) {
                 books: wanted,
             });
             lines.push(
-                `For ${numberFormatter(wanted)} books: about <strong>${numberFormatter(total)}</strong> ${sourceName}` +
+                `For ${numberFormatter(wanted)} ${noun}: about <strong>${numberFormatter(total)}</strong> ${sourceName}` +
                     (range
                         ? `, likely ${numberFormatter(range.low)} to ${numberFormatter(range.high)} (10th to 90th percentile)`
                         : '') +
@@ -780,7 +871,7 @@ export function createTransmuteSection({ targetHrid }) {
             if (chosen.time.state === 'ok') {
                 const seconds = plan.hoursPerBook * wanted * 3600;
                 lines.push(
-                    `Time: ~${timeReadable(seconds)} for ${numberFormatter(wanted)} books, worth ~${formatKMB(Math.round(chosen.time.cost * wanted))} at your gold rate (${formatKMB(Math.round(chosen.goldRate))}/hr, from your gold rate setting)`
+                    `Time: ~${timeReadable(seconds)} for ${numberFormatter(wanted)} ${noun}, worth ~${formatKMB(Math.round(chosen.time.cost * wanted))} at your gold rate (${formatKMB(Math.round(chosen.goldRate))}/hr, from your gold rate setting)`
                 );
             } else if (chosen.time.state === 'unknown') {
                 lines.push('<span style="color: #999;">Time not counted: no action speed for this source.</span>');
@@ -802,10 +893,15 @@ export function createTransmuteSection({ targetHrid }) {
         } else {
             lines.push('<span style="color: #999;">No books needed.</span>');
         }
+        lines.push(
+            '<span style="color: #999;">Buy prices follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.</span>'
+        );
         planBox.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
     }
 
     /**
+     * The verdict against buying, above the table: the headline (time counted when a gold rate is set, with the
+     * coins-only figure beside it), the break-even price, then what the figures leave out.
      * @param {Object} chosen
      * @returns {void}
      */
@@ -841,20 +937,18 @@ export function createTransmuteSection({ targetHrid }) {
             ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed the book).`
             : `Worth transmuting while ${esc(source.name)} costs under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
         const coins = verdict.coinsOnly;
-        const coinsLine = verdict.timeCounted
-            ? `<div style="font-size: 0.9em;">On coins alone: ${
+        const coinsPart = verdict.timeCounted
+            ? ` <span style="font-size: 0.9em;">(on coins alone: ${
                   coins.savingPerBook > 0
-                      ? `transmuting saves ${formatKMB(Math.round(coins.savingPerBook))} per book (${formatKMB(Math.round(coins.savingTotal))} total)`
-                      : `buying is cheaper by ${formatKMB(Math.round(-coins.savingPerBook))} per book (${formatKMB(Math.round(-coins.savingTotal))} total)`
-              }</div>`
+                      ? `transmuting saves ${formatKMB(Math.round(coins.savingPerBook))} per book`
+                      : `buying is cheaper by ${formatKMB(Math.round(-coins.savingPerBook))} per book`
+              })</span>`
             : '';
         verdictBox.innerHTML = `
-            <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}</div>
-            ${coinsLine}
+            <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}${coinsPart}</div>
+            <div>${breakeven}</div>
             ${chosen.estimated.length ? `<div style="color: #999; font-size: 0.9em;">Estimated: ${esc(chosen.estimated.map((h) => nameOf(h) + ' price').join(', '))} (no market quote, an official value stands in).</div>` : ''}
             ${chosen.incomplete.length ? `<div style="color: #999; font-size: 0.9em;">Not complete: catalyst and tea spend of ${esc(chosen.incomplete.map(nameOf).join(', '))} is unknown and left out.</div>` : ''}
-            <div style="color: #999; font-size: 0.9em;">${formatKMB(Math.round(verdict.costPerBook))} per book by transmuting vs ${formatKMB(Math.round(verdict.targetPrice))} to buy</div>
-            <div>${breakeven}</div>
         `;
     }
 
@@ -875,6 +969,7 @@ export function createTransmuteSection({ targetHrid }) {
          * @returns {void}
          */
         dispose() {
+            state.disposed = true;
             liveSections.delete(section);
             unwatchGoldRate?.();
             unwatchGoldRate = null;
@@ -887,7 +982,19 @@ export function createTransmuteSection({ targetHrid }) {
         else render();
     });
 
-    refreshDefaults();
+    applyOpen();
+    if (state.ready) refreshDefaults();
+    else {
+        // The first section of the session: wait for the saved fold state before drawing anything
+        (async () => {
+            const open = await loadOpenPref();
+            if (state.disposed) return;
+            state.ready = true;
+            if (!state.userToggled) state.open = open;
+            applyOpen();
+            refreshDefaults();
+        })();
+    }
     liveSections.add(section);
     if (!subscribed) {
         subscribed = true;
