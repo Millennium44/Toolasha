@@ -61,5 +61,16 @@ if printf '%s\n' "${jsfiles[@]}" | grep -qx 'src/core/settings-schema.js'; then
     fi
 fi
 
+# A changelog line added after the gates can push an entry past the format test's limits (600-character body);
+# it failed CI on #1435 (2026-12-15) and was caught only by hand on #1439 the same day.
+if printf '%s\n' "${files[@]}" | grep -qx 'CHANGELOG.md'; then
+    "$bin/vitest" run scripts/changelog-format.test.js >/tmp/fast-check-changelog.$$ 2>&1 || {
+        grep -E '^\+ |FAIL' /tmp/fast-check-changelog.$$ | head -10 >&2
+        echo "[fast-check] CHANGELOG.md breaks the entry format (scripts/changelog-format.test.js)" >&2
+        code=1
+    }
+    rm -f /tmp/fast-check-changelog.$$
+fi
+
 [ "$code" = 0 ] && echo "[fast-check] ${#files[@]} changed files pass Prettier and ESLint"
 exit "$code"
