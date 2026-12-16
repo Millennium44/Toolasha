@@ -16,7 +16,7 @@ The sell depth estimate now rounds the market tax down per unit, as the game doe
 
 ### Market tile counts note enhanced copies
 
-A market tile's number now counts plain copies, with enhanced ones noted beside it ("1 (+2 enh)"), so a +5 sword no longer reads as a plain one. A tile dims only when you hold no copy at any level.
+A market tile's number now counts plain copies, and enhanced copies show as a small gold "+N" in its corner, so a +5 sword no longer reads as a plain one. A tile dims only when you hold no copy at any level.
 
 ### Smaller fixes, round 2
 

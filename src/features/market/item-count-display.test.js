@@ -127,7 +127,11 @@ describe('item count display — plain copies counted, enhanced noted', () => {
     function draw() {
         const tile = tileFor();
         itemCountDisplay.updateSingleItem(tile, itemCountDisplay.buildItemCountMap());
-        return { text: tile.querySelector('.mwi-item-count').textContent, opacity: tile.style.opacity };
+        return {
+            plain: tile.querySelector('.mwi-item-count').textContent,
+            enhanced: tile.querySelector('.mwi-item-count-enh').textContent,
+            opacity: tile.style.opacity,
+        };
     }
 
     beforeEach(async () => {
@@ -144,7 +148,7 @@ describe('item count display — plain copies counted, enhanced noted', () => {
 
     test('a +5 sword alone is noted as enhanced, not read as a plain copy, and the tile stays lit', () => {
         state.inventory = [{ itemHrid: '/items/sword', itemLocationHrid: INV, count: 1, enhancementLevel: 5 }];
-        expect(draw()).toEqual({ text: '+1 enh', opacity: '1.0' });
+        expect(draw()).toEqual({ plain: '', enhanced: '+1', opacity: '1.0' });
     });
 
     test('plain stacks are summed and enhanced copies of any level are noted beside them', () => {
@@ -155,18 +159,18 @@ describe('item count display — plain copies counted, enhanced noted', () => {
             { itemHrid: '/items/sword', itemLocationHrid: INV, count: 1, enhancementLevel: 10 },
             { itemHrid: '/items/sword', itemLocationHrid: '/item_locations/main_hand', count: 1 },
         ];
-        expect(draw()).toEqual({ text: '3 (+4 enh)', opacity: '1.0' });
+        expect(draw()).toEqual({ plain: '3', enhanced: '+4', opacity: '1.0' });
     });
 
     test('worn enhanced gear counts when equipped items are included', () => {
         state.includeEquipped = true;
         state.equipment = new Map([['/item_locations/main_hand', { itemHrid: '/items/sword', enhancementLevel: 10 }]]);
         state.inventory = [];
-        expect(draw()).toEqual({ text: '+1 enh', opacity: '1.0' });
+        expect(draw()).toEqual({ plain: '', enhanced: '+1', opacity: '1.0' });
     });
 
     test('an item held at no level is dimmed with no count', () => {
         state.inventory = [];
-        expect(draw()).toEqual({ text: '', opacity: '0.25' });
+        expect(draw()).toEqual({ plain: '', enhanced: '', opacity: '0.25' });
     });
 });

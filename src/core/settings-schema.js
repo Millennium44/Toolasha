@@ -2096,7 +2096,7 @@ export const settingsGroups = {
                 label: 'Market: Show inventory count on items',
                 type: 'checkbox',
                 default: true,
-                help: 'Shows how many plain copies of each item you own on its market tile, with enhanced copies noted beside them ("1 (+2 enh)"). Tiles of items you hold none of are dimmed.',
+                help: 'Shows how many plain copies of each item you own on its market tile, and enhanced copies as a small gold "+N" in the corner. Tiles of items you hold none of are dimmed.',
             },
             market_visibleItemCountOpacity: {
                 id: 'market_visibleItemCountOpacity',

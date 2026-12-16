@@ -28,18 +28,6 @@ function addCopies(map, itemHrid, enhancementLevel, count) {
     else entry.plain += count;
 }
 
-/**
- * A tile's count text: plain copies, with enhanced ones noted beside them.
- * @param {{plain: number, enhanced: number}} entry
- * @returns {string} '' when none is held
- */
-export function countText({ plain, enhanced }) {
-    if (plain > 0 && enhanced > 0) return `${plain} (+${enhanced} enh)`;
-    if (plain > 0) return String(plain);
-    if (enhanced > 0) return `+${enhanced} enh`;
-    return '';
-}
-
 class ItemCountDisplay {
     constructor() {
         this.unregisterObserver = null;
@@ -196,8 +184,9 @@ class ItemCountDisplay {
         }
 
         const itemHrid = `/items/${itemId}`;
-        // A market tile covers every level of the item: plain copies are the number, enhanced ones are noted
-        const text = countText(itemCountMap[itemHrid] || { plain: 0, enhanced: 0 });
+        // A market tile covers every level of the item: plain copies are the number at the bottom right, as
+        // before, and enhanced copies a small gold "+N" at the top right, so neither is read as the other
+        const { plain, enhanced } = itemCountMap[itemHrid] || { plain: 0, enhanced: 0 };
 
         // Find or create count display element
         let countDiv = itemTile.querySelector('.mwi-item-count');
@@ -216,20 +205,28 @@ class ItemCountDisplay {
             countDiv.style.fontWeight = 'bold';
             countDiv.style.pointerEvents = 'none';
         }
+        let enhancedDiv = itemTile.querySelector('.mwi-item-count-enh');
+        if (!enhancedDiv) {
+            enhancedDiv = document.createElement('div');
+            enhancedDiv.className = 'mwi-item-count-enh';
+            itemTile.appendChild(enhancedDiv);
+            enhancedDiv.style.position = 'absolute';
+            enhancedDiv.style.top = '0px';
+            enhancedDiv.style.right = '2px';
+            enhancedDiv.style.fontSize = '0.75em';
+            enhancedDiv.style.fontWeight = 'bold';
+            enhancedDiv.style.color = '#f5c542';
+            enhancedDiv.style.pointerEvents = 'none';
+        }
 
         // Get opacity setting (use getSettingValue for non-boolean settings)
         const opacity = config.getSettingValue('market_visibleItemCountOpacity', 0.25);
 
         // Update display based on count
-        if (!text) {
-            // No items: dim the tile, hide the count text
-            itemTile.style.opacity = opacity.toString();
-            countDiv.textContent = '';
-        } else {
-            // Has items: full opacity, show count
-            itemTile.style.opacity = '1.0';
-            countDiv.textContent = text;
-        }
+        // Dimmed only when no copy is held at any level
+        itemTile.style.opacity = plain > 0 || enhanced > 0 ? '1.0' : opacity.toString();
+        countDiv.textContent = plain > 0 ? String(plain) : '';
+        enhancedDiv.textContent = enhanced > 0 ? `+${enhanced}` : '';
     }
 
     /**
@@ -263,7 +260,7 @@ class ItemCountDisplay {
             }
 
             // Remove all injected count displays and reset opacity
-            document.querySelectorAll('.mwi-item-count').forEach((el) => el.remove());
+            document.querySelectorAll('.mwi-item-count, .mwi-item-count-enh').forEach((el) => el.remove());
             document.querySelectorAll('[class*="Item_clickable"]').forEach((tile) => {
                 tile.style.opacity = '1.0';
             });
