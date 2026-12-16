@@ -831,6 +831,24 @@ export function createTransmuteSection({ targetHrid }) {
         }
     }
 
+    /** The simulated range for a chosen source, once per draw (the verdict line and Details both show it) */
+    const rangeCache = new WeakMap();
+    function rangeOf(chosen, wanted) {
+        if (!rangeCache.has(chosen)) {
+            rangeCache.set(
+                chosen,
+                sourceItemRange({
+                    members: chosen.chain,
+                    retransmute: chosen.again,
+                    sourceHrid: chosen.source.hrid,
+                    targetHrid,
+                    books: wanted,
+                })
+            );
+        }
+        return rangeCache.get(chosen);
+    }
+
     /**
      * The Details body: rate, fees, the books' range and the time.
      * @param {Object} chosen
@@ -870,13 +888,7 @@ export function createTransmuteSection({ targetHrid }) {
             const wanted = Math.ceil(books);
             const noun = wanted === 1 ? 'book' : 'books';
             const total = Math.ceil(plan.sourceItemsPerBook * wanted);
-            const range = sourceItemRange({
-                members: chosen.chain,
-                retransmute: chosen.again,
-                sourceHrid: source.hrid,
-                targetHrid,
-                books: wanted,
-            });
+            const range = rangeOf(chosen, wanted);
             lines.push(
                 `For ${numberFormatter(wanted)} ${noun}: about <strong>${numberFormatter(total)}</strong> ${sourceName}` +
                     (range
@@ -913,6 +925,24 @@ export function createTransmuteSection({ targetHrid }) {
             '<span style="color: #999;">Buy prices follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.</span>'
         );
         planBox.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
+    }
+
+    /**
+     * How much of the shown source to buy, without opening Details: the count with its likely range and the fees.
+     * @param {Object} chosen
+     * @param {number} wanted - Whole books
+     * @returns {string} HTML; empty when the source has no plan
+     */
+    function needLine(chosen, wanted) {
+        const { plan, source } = chosen;
+        if (!plan) return '';
+        const range = rangeOf(chosen, wanted);
+        const total = Math.ceil(plan.sourceItemsPerBook * wanted);
+        return (
+            `Need about <strong>${numberFormatter(total)}</strong> ${esc(source.name)} for ${numberFormatter(wanted)} ${wanted === 1 ? 'book' : 'books'}` +
+            (range ? ` (likely ${numberFormatter(range.low)} to ${numberFormatter(range.high)})` : '') +
+            ` \u00B7 ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted))} in fees`
+        );
     }
 
     /**
@@ -963,6 +993,7 @@ export function createTransmuteSection({ targetHrid }) {
         verdictBox.innerHTML = `
             <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}${coinsPart}</div>
             <div>${breakeven}</div>
+            <div class="bt-need">${needLine(chosen, wanted)}</div>
             ${chosen.estimated.length ? `<div style="color: #999; font-size: 0.9em;">Estimated: ${esc(chosen.estimated.map((h) => nameOf(h) + ' price').join(', '))} (no market quote, an official value stands in).</div>` : ''}
             ${chosen.incomplete.length ? `<div style="color: #999; font-size: 0.9em;">Not complete: catalyst and tea spend of ${esc(chosen.incomplete.map(nameOf).join(', '))} is unknown and left out.</div>` : ''}
         `;

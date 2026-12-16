@@ -932,3 +932,50 @@ describe('fitting a narrow dictionary (315px)', () => {
         expect(section.element.querySelector('.bt-best-note').textContent).toBe('As set: No catalyst (62.5%)');
     });
 });
+
+describe('the need line', () => {
+    const need = (section) => section.element.querySelector('.bt-need')?.textContent ?? null;
+
+    test('shows the count, range and fees above the table with Details closed', () => {
+        const section = mount(507);
+        expect(section.element.querySelector('details.bt-details').open).toBe(false);
+        expect(need(section)).toMatch(
+            /^Need about 4,563 Elusiveness for 507 books \(likely [\d,]+ to [\d,]+\) · [\d.]+K? in fees$/
+        );
+        const body = section.element.querySelector('.bt-body');
+        expect([...body.children].map((c) => c.className)[0]).toBe('bt-verdict');
+        expect(section.element.querySelector('.bt-verdict .bt-need')).not.toBeNull();
+    });
+
+    test('is singular for one book, and absent when the source is unpriced or no books are needed', () => {
+        expect(need(mount(1))).toContain('for 1 book (');
+        const unpriced = mount(10);
+        type(priceInput(unpriced, ELUSIVENESS, 'buy'), '');
+        game.buy = {};
+        unpriced.refreshDefaults();
+        expect(need(unpriced)).toBeNull();
+        expect(need(mount(null))).toBeNull();
+    });
+
+    test('follows the source and the catalyst', () => {
+        game.terms = (hrid, setup) => ({
+            successRate: setup.catalystChoice === 'prime' ? 0.7 : 0.5,
+            actionsPerHour: 3600,
+            coinCost: 50,
+            catalystCostPerAttempt: 0,
+            teaCostPerAttempt: 0,
+            bulkMultiplier: 1,
+        });
+        const section = mount(10);
+        expect(need(section)).toContain('about 62 ');
+        const select = section.element.querySelector('.bt-catalyst');
+        select.value = 'none';
+        select.dispatchEvent(new Event('change'));
+        expect(need(section)).toContain('about 90 ');
+        select.value = 'prime';
+        select.dispatchEvent(new Event('change'));
+        expect(need(section)).toContain('about 62 ');
+        section.element.querySelector('.bt-row[data-hrid="/items/provoke"] td').click();
+        expect(need(section)).toContain('Provoke');
+    });
+});
