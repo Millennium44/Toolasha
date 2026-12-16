@@ -2406,6 +2406,8 @@ class AlchemyProfitCalculator {
             bulkMultiplier: result.requirementCosts?.[0]?.count || 1,
             // The catalyst these terms used (null: none), so a caller can say which one the live setup is
             catalystHrid: result.winningCatalystHrid ?? null,
+            // A drink in the setup has no price, so teaCostPerAttempt leaves it out (a partial spend)
+            spendIncomplete: result.hasMissingPrices === true,
         };
     }
 

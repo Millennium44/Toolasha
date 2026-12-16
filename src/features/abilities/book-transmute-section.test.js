@@ -696,6 +696,15 @@ describe('Best catalyst', () => {
         expect(verdictText(section)).not.toContain('Not complete');
     });
 
+    test('a catalyst whose tea spend is partial (an unpriced drink) never wins and is marked incomplete', () => {
+        game.terms = (hrid, setup) =>
+            termsFor(setup.catalystChoice, { spendIncomplete: setup.catalystChoice === 'typeSpecific' });
+        const section = mount(10);
+        expect(note(section)).toBe('Best: No catalyst (50.0%)');
+        pickCatalyst(section, 'typeSpecific');
+        expect(verdictText(section)).toContain('Not complete: catalyst and tea spend of Elusiveness');
+    });
+
     test('with nothing comparable it falls back to the alchemy panel catalyst and says so', () => {
         game.terms = (hrid, setup) => (setup.catalystChoice === null ? termsFor(null) : null);
         game.metrics = { successRate: 0.5, actionsPerHour: 3600 };

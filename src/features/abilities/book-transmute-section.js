@@ -165,7 +165,8 @@ function attemptTerms(source, catalystChoice) {
             extraPerAttempt,
             perAttemptCost: coinPerAttempt + extraPerAttempt,
             catalystHrid: terms.catalystHrid,
-            extrasKnown: true,
+            // A drink with no price leaves the tea spend partial: unknown, not zero
+            extrasKnown: terms.spendIncomplete !== true,
             fromBase: false,
         };
     }

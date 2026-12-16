@@ -893,6 +893,7 @@ describe('official alchemy rules', () => {
             coinCost: 50,
             teaCostPerAttempt: 0,
             catalystHrid: null,
+            spendIncomplete: false,
             bulkMultiplier: 1,
         });
         // A search leaves nothing behind that narrows the next full search
@@ -905,6 +906,21 @@ describe('official alchemy rules', () => {
             .find((result) => result.winningCatalystHrid === null && !result.winningTeaUsed);
         expect(full.successRate).toBe(terms.successRate);
         expect(full.actionsPerHour).toBe(terms.actionsPerHour);
+    });
+
+    test('transmute attempt terms flag a live drink with no price as an incomplete spend', () => {
+        mocks.itemPrices = { '/items/cheese': 500, '/items/milk': null, '/items/alchemy_tea': null };
+        mocks.actionStats = { actionTime: 20, totalEfficiency: 25, efficiencyBreakdown: {} };
+        mocks.initClientData.itemDetailMap['/items/alchemy_tea'] = {
+            name: 'Alchemy Tea',
+            consumableDetail: { usableSlots: ['/action_types/alchemy'], buffs: [], defaultCombatTriggers: [] },
+        };
+        mocks.drinkSlots = [{ itemHrid: '/items/alchemy_tea' }];
+        const terms = alchemyProfitCalculator.calculateTransmuteAttemptTerms('/items/milk', {
+            useLiveSetup: true,
+            catalystChoice: 'none',
+        });
+        expect(terms.spendIncomplete).toBe(true);
     });
 
     test('transmute attempt terms match a real result with a self-return, a winning catalyst and a tea', () => {
@@ -952,6 +968,7 @@ describe('official alchemy rules', () => {
             teaCostPerAttempt: full.totalTeaCostPerHour / full.actionsPerHour,
             bulkMultiplier: 2,
             catalystHrid: full.winningCatalystHrid ?? null,
+            spendIncomplete: false,
         });
         expect(terms.catalystCostPerAttempt).toBeGreaterThan(0);
         expect(terms.teaCostPerAttempt).toBeGreaterThan(0);
