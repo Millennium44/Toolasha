@@ -185,6 +185,10 @@ function aggregatePivotRows(entries, options = {}) {
                 totalTimeMs: 0,
                 drops: {},
                 xpGains: {},
+                // The same sums over only the entries that have a duration: the per-hour rates divide by
+                // totalTimeMs, so an untimed entry's drops and XP must not sit in their numerators
+                timedDrops: {},
+                timedXpGains: {},
                 earliestStartMs: null,
                 latestEndMs: null,
             };
@@ -193,15 +197,18 @@ function aggregatePivotRows(entries, options = {}) {
 
         row.entryCount += 1;
         row.actionCount += entry.actionCount || 0;
-        row.totalTimeMs += getEntryDurationMs(entry);
+        const durationMs = getEntryDurationMs(entry);
+        row.totalTimeMs += durationMs;
 
         for (const [dropHrid, count] of Object.entries(entry.drops || {})) {
             row.drops[dropHrid] = (row.drops[dropHrid] || 0) + count;
+            if (durationMs > 0) row.timedDrops[dropHrid] = (row.timedDrops[dropHrid] || 0) + count;
         }
 
         for (const [skillHrid, amount] of Object.entries(entry.xpGains || {})) {
             if (skillHrid === EXCLUDED_XP_SKILL_HRID) continue;
             row.xpGains[skillHrid] = (row.xpGains[skillHrid] || 0) + amount;
+            if (durationMs > 0) row.timedXpGains[skillHrid] = (row.timedXpGains[skillHrid] || 0) + amount;
         }
 
         if (entry.startTime) {
@@ -233,27 +240,37 @@ function aggregatePivotRows(entries, options = {}) {
  * @param {number} askTotal - Drop value at ask, resolved by the caller
  * @param {number} bidTotal - Drop value at bid
  * @param {Function} [sortIndexOf] - `(skillHrid) => number`, the game's own display order
+ * @param {{askTotal: number, bidTotal: number}} [timedTotals] - Drop value of only the entries that have a
+ *   duration (from `row.timedDrops`); the gold rates use it, defaulting to the full totals
  * @returns {Object} `{hours, goldPerHourAsk, goldPerHourBid, xpEntries, totalXp, totalXpPerHour}`
  */
-function computeRowRates(row, askTotal, bidTotal, sortIndexOf = () => 0) {
+function computeRowRates(row, askTotal, bidTotal, sortIndexOf = () => 0, timedTotals = null) {
     const hours = (row?.totalTimeMs || 0) / 3_600_000;
     const perHour = (amount) => (hours > 0 ? amount / hours : 0);
 
     const xpEntries = Object.entries(row?.xpGains || {})
         .sort(([a], [b]) => sortIndexOf(a) - sortIndexOf(b))
-        .map(([skillHrid, amount]) => ({ skillHrid, amount, perHour: perHour(amount) }));
+        .map(([skillHrid, amount]) => ({
+            skillHrid,
+            amount,
+            // A row built without timedXpGains (older callers) counts every entry, as before
+            perHour: perHour(row?.timedXpGains ? row.timedXpGains[skillHrid] || 0 : amount),
+        }));
 
     // Combat and Labyrinth pay several skills per run, and no single skill's
     // line answers "what is this worth per hour" for them
     const totalXp = xpEntries.reduce((sum, xp) => sum + xp.amount, 0);
+    const timedXp = row?.timedXpGains
+        ? Object.values(row.timedXpGains).reduce((sum, amount) => sum + amount, 0)
+        : totalXp;
 
     return {
         hours,
-        goldPerHourAsk: perHour(askTotal || 0),
-        goldPerHourBid: perHour(bidTotal || 0),
+        goldPerHourAsk: perHour(timedTotals ? timedTotals.askTotal || 0 : askTotal || 0),
+        goldPerHourBid: perHour(timedTotals ? timedTotals.bidTotal || 0 : bidTotal || 0),
         xpEntries,
         totalXp,
-        totalXpPerHour: perHour(totalXp),
+        totalXpPerHour: perHour(timedXp),
     };
 }
 

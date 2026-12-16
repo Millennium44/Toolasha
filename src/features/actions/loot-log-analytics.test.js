@@ -244,6 +244,33 @@ describe('computeRowRates', () => {
         expect(rates.goldPerHourBid).toBe(2000);
     });
 
+    test('an entry with no duration stays out of the per-hour numerators but in the totals', () => {
+        const timed = entry({
+            characterActionId: 1,
+            drops: { '/items/milk': 10 },
+            xpGains: { '/skills/milking': 1000 },
+        });
+        const untimed = entry({
+            characterActionId: 2,
+            startTime: '2026-09-02T00:00:00Z',
+            endTime: undefined,
+            totalActiveMillis: 0,
+            drops: { '/items/milk': 30 },
+            xpGains: { '/skills/milking': 500 },
+        });
+        const [row] = aggregatePivotRows([timed, untimed]);
+        expect(row.drops).toEqual({ '/items/milk': 40 });
+        expect(row.timedDrops).toEqual({ '/items/milk': 10 });
+
+        const rates = computeRowRates(row, 400, 200, () => 0, { askTotal: 100, bidTotal: 50 });
+        expect(rates.hours).toBe(1);
+        expect(rates.totalXp).toBe(1500);
+        expect(rates.xpEntries[0]).toMatchObject({ amount: 1500, perHour: 1000 });
+        expect(rates.totalXpPerHour).toBe(1000);
+        expect(rates.goldPerHourAsk).toBe(100);
+        expect(rates.goldPerHourBid).toBe(50);
+    });
+
     test('an action training several skills gets a summed total as well', () => {
         const [row] = aggregatePivotRows([
             entry({

@@ -190,7 +190,9 @@ function skillName(skillHrid) {
  */
 export function buildRowView(row) {
     const { askTotal, bidTotal, minimum, guess } = lootLogStats.calculateTotalValue(row.drops);
-    const rates = computeRowRates(row, askTotal, bidTotal, skillSortIndex);
+    // The per-hour gold counts only the entries that have a duration, like the hours it divides by
+    const timedTotals = row.timedDrops ? lootLogStats.calculateTotalValue(row.timedDrops) : null;
+    const rates = computeRowRates(row, askTotal, bidTotal, skillSortIndex, timedTotals);
 
     const name = lootLogStats.getActionName(row.actionHrid);
     const category = lootLogStats.getActionCategory(row.actionHrid);
