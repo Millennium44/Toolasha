@@ -715,6 +715,19 @@ const SINKS = {
     writeScoped: { key: { arg: 0, kind: 'prefix' }, store: { arg: 2, default: 'settings' } },
     readScoped: { key: { arg: 0, kind: 'prefix' }, store: { arg: 1, default: 'settings' } },
     readScopedFrom: { key: { arg: 0, kind: 'prefix' }, store: { arg: 2, default: 'settings' } },
+    // Checked reads adopt a legacy bare key into the scoped one, which is a write under the base
+    readScopedChecked: { key: { arg: 0, kind: 'prefix' }, store: { arg: 1, default: 'settings' } },
+    readScopedCheckedFrom: { key: { arg: 0, kind: 'prefix' }, store: { arg: 2, default: 'settings' } },
+    // `storage.updateMany(store, [keys], mutate)`: the store comes first and the keys are a list
+    updateMany: { key: { arg: 1, kind: 'literal', list: true }, store: { arg: 0 } },
+    // `storage.putIfDamaged(key, store, value, companions)`: the companions are an object of further keys
+    putIfDamaged: {
+        keys: [
+            { arg: 0, kind: 'literal' },
+            { arg: 3, kind: 'literal', object: true },
+        ],
+        store: { arg: 1 },
+    },
     createPersistedRecord: { key: { option: 'base', kind: 'prefix' }, store: { option: 'store', default: 'settings' } },
     createCuratedRecord: { key: { option: 'base', kind: 'prefix' }, store: { option: 'store', default: 'settings' } },
     createNameKeyedStore: {
@@ -792,6 +805,64 @@ function sinkArgument(part, args) {
     return undefined;
 }
 
+/**
+ * Whether a name sits inside a string on its line (`'loadouts not checked (…)'`), which a short sink name such as
+ * `checked` would otherwise take for a call. Cheap and line-local: an odd number of one quote kind before it.
+ */
+function inProse(text, at) {
+    const line = text.slice(text.lastIndexOf('\n', at - 1) + 1, at).replace(/\\./g, '');
+    return ["'", '"', '`'].some((q) => line.split(q).length % 2 === 0);
+}
+
+/**
+ * A class method's own definition, `async name(params) {`, which is not a call of the sink it is named after.
+ * A call is never followed by a block, and a definition always starts its line.
+ */
+function isMethodDefinition(text, at, open) {
+    const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+    if (!/^\s*(async\s+)?$/.test(text.slice(lineStart, at))) return false;
+    const close = matchBracket(text, open);
+    return close >= 0 && /^\s*\{/.test(text.slice(close + 1));
+}
+
+/**
+ * The values a `.map` callback's parameter takes when the array is written out where it is mapped:
+ * `[A_KEY, B_KEY].map((base) => readScopedChecked(base, 'settings'))`, or `KEYS.map(…)` over a constant.
+ * One batched read of several records is spelled this way, and the key is the parameter.
+ *
+ * @param {string} name - The identifier a sink was handed as its key
+ * @param {Object} mod - The module the call is in
+ * @param {number} at - Where the call starts, so only the callback that encloses it counts
+ * @returns {Array<{text: string, mod: Object}>} The array literals the parameter ranges over
+ */
+function mappedArrays(name, mod, at) {
+    if (!/^[A-Za-z_$][\w$]*$/.test(name)) return [];
+    const out = [];
+    const re = new RegExp(`\\.map\\(\\s*\\(?\\s*${name.replace(/\$/g, '\\$')}\\s*[,)]?[^=]*=>`, 'g');
+    let m;
+    while ((m = re.exec(mod.text))) {
+        const open = mod.text.indexOf('(', m.index);
+        const close = matchBracket(mod.text, open);
+        if (at < m.index || at > close) continue;
+        // the receiver is whatever ends just before `.map`
+        const before = mod.text.slice(0, m.index).trimEnd();
+        if (before.endsWith(']')) {
+            let depth = 0;
+            for (let i = before.length - 1; i >= 0; i -= 1) {
+                if (before[i] === ']') depth += 1;
+                else if (before[i] === '[' && --depth === 0) {
+                    out.push({ text: before.slice(i), mod });
+                    break;
+                }
+            }
+        } else {
+            const receiver = /([A-Za-z_$][\w$]*)$/.exec(before);
+            if (receiver) out.push(...arrayLiteralsFor(receiver[1], { mod }));
+        }
+    }
+    return out;
+}
+
 /** A parameter forwarded verbatim — `f(key)`, and `f(key)` after `key = 'x'`. */
 function forwardedParameter(expr, origins) {
     if (expr === undefined || expr === null) return null;
@@ -867,6 +938,7 @@ function discoverWrapperSinks(files, baseSinks) {
                     const before = mod.text.slice(Math.max(0, at - 30), at);
                     if (/(function|class)\s+$/.test(before)) continue;
                     const open = at + m[0].length - 1;
+                    if (isMethodDefinition(mod.text, at, open) || inProse(mod.text, at)) continue;
                     const args = callArgs(mod.text, open);
                     const parts = sinkSpec.keys || (sinkSpec.key ? [sinkSpec.key] : []);
 
@@ -1025,7 +1097,10 @@ function scanWrites(files, sinks = SINKS, meta = {}) {
                 const rel = file.slice(srcRoot.length + 1).replace(/\\/g, '/');
                 const before = mod.text.slice(Math.max(0, m.index - 30), m.index);
                 if (/(function|class)\s+$/.test(before)) continue; // the definition, not a call
+                if (isMethodDefinition(mod.text, m.index, open)) continue; // `async updateMany(…) {`
+                if (inProse(mod.text, m.index)) continue;
                 if (defSites.has(`${file}|${m.index}`)) continue; // a discovered wrapper's own definition
+                const callAt = m.index;
                 const forwarded = forwardSites.has(`${file}|${m.index}`);
                 const ctx = () => ({ mod, bindings: new Map(), seen: new Set(), depth: 0 });
                 const optionExprs = (option) => {
@@ -1079,9 +1154,37 @@ function scanWrites(files, sinks = SINKS, meta = {}) {
                         if (args[part.arg] === undefined) {
                             return part.default ? [{ kind: 'literal', value: part.default }] : [];
                         }
-                        return resolve(args[part.arg], ctx());
+                        const direct = resolve(args[part.arg], ctx());
+                        if (direct.length) return direct;
+                        // a base handed in by an enclosing `[A, B].map((base) => …)`
+                        return mappedArrays(args[part.arg].trim(), mod, callAt).flatMap(({ text, mod: arrayMod }) =>
+                            splitTopLevel(text.slice(1, matchBracket(text, 0))).flatMap((element) =>
+                                resolve(element.trim(), {
+                                    mod: arrayMod,
+                                    bindings: new Map(),
+                                    seen: new Set(),
+                                    depth: 0,
+                                })
+                            )
+                        );
                     }
                     return part.default ? [{ kind: 'literal', value: part.default }] : [];
+                };
+                // a list of keys (`updateMany`), or the keys of an object written out in place (`putIfDamaged`)
+                const pickKeys = (part) => {
+                    if (!part.list && !part.object) return pick(part);
+                    const expr = (args[part.arg] || '').trim();
+                    if (part.object) return objectKeyNames(expr, mod);
+                    const literal = expr.startsWith('[')
+                        ? [{ text: expr, mod }]
+                        : /^[A-Za-z_$][\w$]*$/.test(expr)
+                          ? arrayLiteralsFor(expr, { mod })
+                          : [];
+                    return literal.flatMap(({ text, mod: arrayMod }) =>
+                        splitTopLevel(text.slice(1, matchBracket(text, 0))).flatMap((element) =>
+                            resolve(element.trim(), { mod: arrayMod, bindings: new Map(), seen: new Set(), depth: 0 })
+                        )
+                    );
                 };
                 const storeRes = pick(spec.store);
                 if (spec.objectKeys !== undefined) {
@@ -1094,7 +1197,8 @@ function scanWrites(files, sinks = SINKS, meta = {}) {
                 const parts = spec.keys || [spec.key];
                 for (const part of parts) {
                     if (part.kind === 'ignore') continue;
-                    const keyRes = pick(part).map((r) => ({
+                    if (part.object && args[part.arg] === undefined) continue; // no companions written
+                    const keyRes = pickKeys(part).map((r) => ({
                         kind: part.kind === 'prefix' && r.kind !== 'suffix' ? 'prefix' : r.kind,
                         value: r.value,
                     }));
@@ -1252,10 +1356,14 @@ describe('what the scan can read', () => {
         // `_writeScopedIfChanged` forwards a Lab Sim base into `writeScoped` for the
         // panel's grouped saves, which write only the key that changed.
         // `_writeOverlayRecord` forwards the overlay's layout and applied-name bases.
+        // `checked` is the startup reader's `readScopedChecked` twin of `scoped`; `landRepair` forwards the
+        // repaired record's key into `putIfDamaged`.
         expect([...analysis.discovered].sort()).toEqual([
             '_writeOverlayRecord',
             '_writeScopedIfChanged',
+            'checked',
             'collectionRecord',
+            'landRepair',
             'loadUpgradeResults',
             'saveUpgradeResults',
             'scoped',
@@ -1397,6 +1505,58 @@ describe('registry coverage', () => {
         const keys = rows.flatMap((row) => row.keys.map((key) => key.value));
         expect(keys).toEqual(expect.arrayContaining(['zzSetManyKeyNobodyRegistered', 'zzSetManyLiteralKey']));
         expect(keys.filter((value) => !ownsKey('settings', value))).toContain('zzSetManyKeyNobodyRegistered');
+    });
+
+    test.each([
+        ['readScopedChecked', "await readScopedChecked(CONTROL_KEY, 'settings');", 'zzCheckedKeyNobodyRegistered'],
+        [
+            'readScopedCheckedFrom',
+            "await readScopedCheckedFrom(CONTROL_KEY, reads, 'settings');",
+            'zzCheckedFromKeyNobodyRegistered',
+        ],
+        [
+            'storage.updateMany',
+            "await storage.updateMany('settings', [CONTROL_KEY, 'zzUpdateManyLiteral'], (values) => values);",
+            'zzUpdateManyKeyNobodyRegistered',
+        ],
+        [
+            'storage.putIfDamaged',
+            "await storage.putIfDamaged(CONTROL_KEY, 'settings', value, { zzDamagedCompanion: 1 });",
+            'zzPutIfDamagedKeyNobodyRegistered',
+        ],
+        [
+            'a mapped list of bases',
+            "await Promise.all([CONTROL_KEY, 'zzMappedLiteral'].map((base) => readScopedChecked(base, 'settings')));",
+            'zzMappedKeyNobodyRegistered',
+        ],
+    ])('it reads the key written through %s', (name, call, key) => {
+        // These four call shapes took their key from a position the scan did not read, so a key reaching
+        // storage through one stopped syncing without this test noticing (#1379)
+        const dir = join(srcRoot, `__${name.replace(/\W/g, '_')}_control__`);
+        const file = join(dir, 'writer.js');
+        seedModule(
+            file,
+            [
+                "import storage from '../core/storage.js';",
+                "import { readScopedChecked, readScopedCheckedFrom } from '../utils/character-key.js';",
+                `const CONTROL_KEY = '${key}';`,
+                'export async function recordControlThing(value, reads) {',
+                `    ${call}`,
+                '}',
+            ].join('\n')
+        );
+
+        const { writes: found } = analyze([file]);
+        const keys = rowsNeedingCoverage(found).flatMap((row) => row.keys.map((k) => k.value));
+        expect(keys).toContain(key);
+        expect(keys.filter((value) => !ownsKey('settings', value))).toContain(key);
+        // the extra keys each shape names are read as well
+        if (name === 'storage.updateMany') expect(keys).toContain('zzUpdateManyLiteral');
+        if (name === 'storage.putIfDamaged') expect(keys).toContain('zzDamagedCompanion');
+        if (name === 'a mapped list of bases') expect(keys).toContain('zzMappedLiteral');
+        // and nothing about the fixture is a blind spot
+        const blind = rowsNeedingCoverage(found).filter((row) => !row.bulk && row.keys.length === 0);
+        expect(blind).toEqual([]);
     });
 
     test('the prefixes nothing writes are the ones deliberately kept', () => {
