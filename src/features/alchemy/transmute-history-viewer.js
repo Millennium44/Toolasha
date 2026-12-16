@@ -755,7 +755,7 @@ class TransmuteHistoryViewer {
                 const attempts = session.totalAttempts || 0;
                 if (
                     session.repair?.outcome === 'unreliable' ||
-                    resultCount > successes ||
+                    resultCount > this.maxResultCount(session, successes) ||
                     (detail.netConsumed === 0 && attempts > 0)
                 ) {
                     group.impossible = true;
@@ -784,6 +784,23 @@ class TransmuteHistoryViewer {
                 return { ...group, net, successRate, inputsPerOutput, breakEvenInputValue };
             },
         });
+    }
+
+    /**
+     * The most result items a session can honestly hold: every success handing over the bulk size of
+     * the drop table's largest count. Results are recorded in items (`actions × bulkMultiplier`), and a
+     * drop entry can give several, so "more items than successes" is only impossible for a single-item
+     * drop at bulk 1. With no drop table to read, the old bound (one item per success) stands.
+     * @param {Object} session
+     * @param {number} successes
+     * @returns {number}
+     */
+    maxResultCount(session, successes) {
+        const itemDetails = dataManager.getItemDetails(session.inputItemHrid);
+        const table = itemDetails?.alchemyDetail?.transmuteDropTable;
+        if (!Array.isArray(table) || table.length === 0) return successes;
+        const maxPerAction = Math.max(1, ...table.map((drop) => Number(drop.maxCount) || 1));
+        return successes * resolveBulk(session, itemDetails) * maxPerAction;
     }
 
     /**
