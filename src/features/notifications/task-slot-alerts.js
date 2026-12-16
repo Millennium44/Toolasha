@@ -217,7 +217,10 @@ class TaskSlotAlerts {
         const key = `${EVENT_KEY_PREFIX}:${Math.round(forecast.fillsAt / 60_000)}`;
         if (this.announcedFillsAt === key) return null;
 
-        const result = notificationService.notify(key, fillingMessage(forecast), { title: 'Task slots filling up' });
+        const result = notificationService.notify(key, fillingMessage(forecast), {
+            title: 'Task slots filling up',
+            setting: MASTER_SETTING,
+        });
 
         // Only a delivered alert counts as told; one that reached no channel is
         // left un-announced so the next tick retries it
@@ -233,7 +236,10 @@ class TaskSlotAlerts {
     _announceFull(forecast) {
         if (this.announcedFull) return null;
 
-        const result = notificationService.notify(FULL_KEY, fullMessage(forecast), { title: 'Task slots full' });
+        const result = notificationService.notify(FULL_KEY, fullMessage(forecast), {
+            title: 'Task slots full',
+            setting: MASTER_SETTING,
+        });
         if (result?.fired) this.announcedFull = true;
         return result;
     }

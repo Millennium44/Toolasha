@@ -136,7 +136,7 @@ class SkillLevelUpAlerts {
         notificationService.notify(
             `${EVENT_KEY_PREFIX}:${meta.skillHrid}:${level}`,
             `You reached level ${level} ${name}!`,
-            { title: 'Level up' }
+            { title: 'Level up', setting: MASTER_SETTING }
         );
     }
 

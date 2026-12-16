@@ -138,7 +138,7 @@ class TtlTargetAlerts {
         const result = notificationService.notify(
             `${EVENT_KEY_PREFIX}:${chosen.hrid}:${target}`,
             `${chosen.name} reached level ${target} — your Time to Level target.`,
-            { title: 'Target reached' }
+            { title: 'Target reached', setting: MASTER_SETTING }
         );
 
         // Only a delivered alert counts as told, so one that reached no channel

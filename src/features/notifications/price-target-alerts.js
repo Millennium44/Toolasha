@@ -317,6 +317,7 @@ class PriceTargetAlerts {
             this.buildMessage(pin, observation, priceAgeMs),
             {
                 title: 'Price target reached',
+                setting: MASTER_SETTING,
                 // Delivery metadata, not a change of mind about what is worth
                 // saying: it is what lets a digest name the items it counted
                 subject: pin.name,

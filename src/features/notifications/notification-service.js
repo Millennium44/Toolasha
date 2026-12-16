@@ -218,6 +218,8 @@ class NotificationService {
      *   summary, which is the difference between "3 undercuts" and "3 undercuts
      *   (Cheese, Milk, Flax)". Optional: falls back to the title
      * @param {{label: string, onClick: Function}} [options.action] - Follow-up carried by the in-page toast only
+     * @param {string} [options.setting] - Settings id that switches this notice's feature on. A held notice is
+     *   checked against it again when the digest flushes, and dropped if it has been turned off meanwhile
      * @param {string} [options.category] - Override the category derived from the
      *   event key. Almost never wanted; the derivation is the point
      * @returns {{fired: boolean, channels: string[], reason?: string, category: string, urgency: string}}
@@ -228,7 +230,14 @@ class NotificationService {
     notify(
         eventKey,
         message,
-        { title = DEFAULT_TITLE, cooldownMs = this.cooldownMs, subject = '', category = '', action = null } = {}
+        {
+            title = DEFAULT_TITLE,
+            cooldownMs = this.cooldownMs,
+            subject = '',
+            category = '',
+            action = null,
+            setting = '',
+        } = {}
     ) {
         if (!eventKey || !message) {
             return { fired: false, channels: [], reason: 'nothing to say', category: 'other', urgency: 'normal' };
@@ -259,7 +268,7 @@ class NotificationService {
 
         if (!critical && this.shouldDigest(resolved)) {
             this.recordNotice({ eventKey, resolved, named, message, urgency, channels: ['digest'] });
-            sharedState().digest.push({ category: resolved, noun: kind.noun, subject: named, eventKey });
+            sharedState().digest.push({ category: resolved, noun: kind.noun, subject: named, eventKey, setting });
             this.scheduleDigest();
             this.lastFired.set(eventKey, now);
             return { fired: true, channels: ['digest'], reason: 'digested', category: resolved, urgency };
@@ -435,7 +444,8 @@ class NotificationService {
             state.digestTimer = null;
         }
 
-        const held = state.digest;
+        // A notice held while its feature was on is not said once the player has switched that feature off
+        const held = state.digest.filter((entry) => !entry.setting || config.getSetting(entry.setting, true));
         state.digest = [];
         if (!held.length) return { fired: false, channels: [], message: '' };
 

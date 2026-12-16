@@ -260,6 +260,7 @@ class SavingsGoalAlerts {
             this.buildMessage(reading),
             {
                 title: 'Savings goal reached',
+                setting: MASTER_SETTING,
                 // Delivery metadata, not a change of mind about what is worth
                 // saying: it is what lets a digest name the goals it counted
                 subject: reading.name,

@@ -185,7 +185,7 @@ class LabyrinthRunAlerts {
         const result = notificationService.notify(
             key,
             `Your labyrinth run has stopped — queue more rooms if you want to keep going.${where}${now}`,
-            { title: 'Labyrinth stopped' }
+            { title: 'Labyrinth stopped', setting: MASTER_SETTING }
         );
 
         // The stop is marked told, and the counter advanced, only once the

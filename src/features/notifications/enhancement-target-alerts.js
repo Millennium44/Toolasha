@@ -140,6 +140,7 @@ class EnhancementTargetAlerts {
             `${name} has reached your enhancement target${overshot}.`,
             {
                 title: 'Enhancement target reached',
+                setting: MASTER_SETTING,
                 // `announced` is what stops a repeat. The service's ten-minute window on this item/target key
                 // would also swallow the next copy of the same item reaching the same target
                 cooldownMs: 0,

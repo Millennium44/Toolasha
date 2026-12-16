@@ -128,7 +128,9 @@ class EmptyQueueNotification {
 
         // Only notify on transition from not-empty to empty
         if (isEmpty && !this.wasEmpty) {
-            const result = notificationService.notify(EVENT_KEY, 'Your action queue is empty!');
+            const result = notificationService.notify(EVENT_KEY, 'Your action queue is empty!', {
+                setting: 'notifiEmptyAction',
+            });
             // Only a delivered notice counts as seen. Marking the transition
             // seen regardless — no toast host mounted yet, most likely, right
             // after a fresh load — left an empty queue that fired into no
@@ -164,7 +166,8 @@ class EmptyQueueNotification {
             const noun = count === 1 ? 'action' : 'actions';
             const result = notificationService.notify(
                 THRESHOLD_EVENT_KEY,
-                `Your action queue is down to ${count} ${noun}.`
+                `Your action queue is down to ${count} ${noun}.`,
+                { setting: THRESHOLD_SETTING }
             );
             // An undelivered notice leaves the old length in place, so the next
             // update retries it, as the empty-queue notice does

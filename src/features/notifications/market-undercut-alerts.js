@@ -427,6 +427,7 @@ class MarketUndercutAlerts {
             this.buildMessage(listing, bestPrice, priceAgeMs),
             {
                 title: listing.isSell ? 'Listing undercut' : 'Buy order outbid',
+                setting: MASTER_SETTING,
                 // Delivery metadata, not a change of mind about what is worth
                 // saying: it is what lets a digest read "3 undercuts (Cheese, Milk,
                 // Flax)" rather than just counting to three

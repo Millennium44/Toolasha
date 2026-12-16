@@ -330,6 +330,7 @@ class BestiaryPointsAlerts {
             `Bestiary: ${shown} points — target ${formatWithSeparator(target)} reached${real ? '' : ' (estimated from kills)'}.`,
             {
                 title: 'Bestiary target reached',
+                setting: MASTER_SETTING,
                 subject: `${formatWithSeparator(target)} points`,
                 // A real reading confirms the crossing: it must not be swallowed by the cooldown an earlier
                 // estimated alert for the same target started. Repeats are already stopped by `armed`.

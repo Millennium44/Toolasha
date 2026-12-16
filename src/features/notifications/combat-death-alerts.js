@@ -186,6 +186,7 @@ class CombatDeathAlerts {
         const offerRecap = config.getSetting(RECAP_SETTING);
         notificationService.notify(EVENT_KEY, message, {
             title: 'You died',
+            setting: MASTER_SETTING,
             // Only while the recap feature is on: with it off there is never a recap to open. Opened on
             // click, by which time the recap module has frozen or confirmed this death's recap
             ...(offerRecap ? { action: { label: 'View death recap', onClick: () => openRecap() } } : {}),

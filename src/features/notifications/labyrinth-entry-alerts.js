@@ -176,6 +176,7 @@ class LabyrinthEntryAlerts {
         const key = `${EVENT_KEY_PREFIX}:${who}:${Math.round(instant / 60_000)}`;
         const result = notificationService.notify(key, entryMessage(forecast, { stock }), {
             title: 'Labyrinth entry ready',
+            setting: MASTER_SETTING,
         });
         if (result?.fired) this.announcedAt = instant;
         return result;

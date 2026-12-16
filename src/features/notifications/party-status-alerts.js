@@ -148,6 +148,7 @@ class PartyStatusAlerts {
         const key = `${EVENT_KEY_PREFIX}:${who}:${this.changeSeq + 1}`;
         const result = notificationService.notify(key, changeMessage(change, change.started ? zoneName() : ''), {
             title: change.started ? 'Party started' : 'Party stopped',
+            setting: MASTER_SETTING,
         });
         if (result?.fired) {
             this.changeSeq += 1;

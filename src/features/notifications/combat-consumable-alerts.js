@@ -170,7 +170,10 @@ class CombatConsumableAlerts {
             soonest.secondsLeft < 1
                 ? `${soonest.name} has run out — your fight stops until it is restocked.`
                 : `${soonest.name} runs out in ${formatMinutes(soonest.secondsLeft)} — your fight stops when it does.`;
-        const result = notificationService.notify(EVENT_KEY, message, { title: 'Combat consumable running low' });
+        const result = notificationService.notify(EVENT_KEY, message, {
+            title: 'Combat consumable running low',
+            setting: MASTER_SETTING,
+        });
 
         // Disarmed only once the notice actually reached the player. Disarming
         // on every crossing regardless of delivery — no toast host mounted yet,

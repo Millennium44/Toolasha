@@ -255,7 +255,7 @@ class PhiloStoneAlerts {
             const result = notificationService.notify(
                 `${EVENT_KEY_PREFIX}:${count}`,
                 `Transmuting produced a ${name}!`,
-                { title: "Philosopher's Stone!" }
+                { title: "Philosopher's Stone!", setting: MASTER_SETTING }
             );
             if (result?.fired) {
                 this.lastCount = count;
@@ -281,6 +281,7 @@ class PhiloStoneAlerts {
         const eventKey = `${EVENT_KEY_PREFIX}:${action?.id ?? ''}:${action?.currentCount ?? ''}:${count}`;
         const result = notificationService.notify(eventKey, message, {
             title: "Philosopher's Stone!",
+            setting: MASTER_SETTING,
         });
 
         // Only a delivered alert counts as told; an undelivered one leaves the

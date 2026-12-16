@@ -310,6 +310,30 @@ describe('digest mode', () => {
         expect(toast.shown).toHaveLength(1);
     });
 
+    test('a held notice whose feature is switched off before the flush is dropped', () => {
+        settings.values.notifications_marketListingUndercut = true;
+        notificationService.notify('market-undercut-1', 'Cheese undercut.', {
+            subject: 'Cheese',
+            setting: 'notifications_marketListingUndercut',
+        });
+        notificationService.notify('market-undercut-2', 'Milk undercut.', { subject: 'Milk' });
+        settings.values.notifications_marketListingUndercut = false;
+        vi.advanceTimersByTime(15 * 60 * 1000);
+        expect(toast.shown).toHaveLength(1);
+        expect(toast.shown[0].message).toContain('Milk');
+        expect(toast.shown[0].message).not.toContain('Cheese');
+    });
+
+    test('a held notice whose feature is switched off and is the only one says nothing', () => {
+        settings.values.notifications_marketListingUndercut = true;
+        notificationService.notify('market-undercut-1', 'Cheese undercut.', {
+            setting: 'notifications_marketListingUndercut',
+        });
+        settings.values.notifications_marketListingUndercut = false;
+        vi.advanceTimersByTime(15 * 60 * 1000);
+        expect(toast.shown).toHaveLength(0);
+    });
+
     test('flushing an empty buffer says nothing', () => {
         expect(notificationService.flushDigest()).toMatchObject({ fired: false, message: '' });
         expect(toast.shown).toHaveLength(0);

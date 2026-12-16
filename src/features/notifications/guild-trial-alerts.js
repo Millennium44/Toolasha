@@ -414,6 +414,7 @@ class GuildTrialAlerts {
         const remaining = timeReadable(Math.round(remainingMs / 1000));
         const result = notificationService.notify(key, `Guild trial starts in ${remaining}${named}.`, {
             title: 'Guild trial starting',
+            setting: START_SETTING,
         });
 
         // Marked announced only once it actually reached the player. Setting
@@ -439,6 +440,7 @@ class GuildTrialAlerts {
         // speaks and the other is a repeat the service drops
         return notificationService.notify(`${START_KEY}:live`, `The guild trial has started${named}.`, {
             title: 'Guild trial started',
+            setting: START_SETTING,
             source,
         });
     }
@@ -455,6 +457,7 @@ class GuildTrialAlerts {
             resultsMessage(this.lastPayout),
             {
                 title: 'Guild trial finished',
+                setting: RESULTS_SETTING,
             }
         );
         this.announcedStartFor = null;

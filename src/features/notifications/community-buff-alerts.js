@@ -278,7 +278,7 @@ class CommunityBuffAlerts {
             // The subject is delivery metadata, not a second opinion about what
             // is worth saying: it is what a digest names when it says "Buffs: 2
             // lapsing (Experience, Enhancing Speed)"
-            { title: 'Community buff expiring', subject: name }
+            { title: 'Community buff expiring', subject: name, setting: MASTER_SETTING }
         );
 
         // Only a delivered alert counts as told. One that reached no channel
