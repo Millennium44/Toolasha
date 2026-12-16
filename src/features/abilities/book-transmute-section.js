@@ -77,25 +77,28 @@ function esc(text) {
 }
 
 /**
- * The buy price of an item under the profit pricing mode: a real quote, a custom price or the shop's, never a
- * craft-cost estimate.
+ * The buy price of an item under the profit pricing mode: a quote, a custom price or the shop's, never a
+ * craft-cost estimate. An official-value stand-in for a book with no quote is a price, but is marked estimated.
  * @param {string} hrid
- * @returns {number|null}
+ * @returns {{price: number|null, estimated: boolean}}
  */
 function buyDefault(hrid) {
     const result = resolveItemPrice(hrid, { context: 'profit', side: 'buy' });
-    if (result.production || result.price === null || result.price === undefined) return null;
-    return result.price;
+    if (result.production || result.price === null || result.price === undefined) {
+        return { price: null, estimated: false };
+    }
+    return { price: result.price, estimated: Boolean(result.estimated) };
 }
 
 /**
  * The sell price of an item under the profit pricing mode, before tax.
  * @param {string} hrid
- * @returns {number|null}
+ * @returns {{price: number|null, estimated: boolean}}
  */
 function sellDefault(hrid) {
     const info = getItemPriceInfo(hrid, { context: 'profit', side: 'sell' });
-    return info.price === null || info.price === undefined ? null : info.price;
+    if (info.price === null || info.price === undefined) return { price: null, estimated: false };
+    return { price: info.price, estimated: Boolean(info.estimated) };
 }
 
 /**
@@ -395,7 +398,27 @@ export function createTransmuteSection({ targetHrid }) {
     function priceOf(row) {
         const typed = state.overrides.get(priceKey(row));
         if (typed !== undefined && Number.isFinite(typed)) return typed;
+        return defaultOf(row).price;
+    }
+
+    /**
+     * The market's price for a row, and whether it is an estimate.
+     * @param {{hrid: string, role: string}} row
+     * @returns {{price: number|null, estimated: boolean}}
+     */
+    function defaultOf(row) {
         return row.role === 'buy' ? buyDefault(row.hrid) : sellDefault(row.hrid);
+    }
+
+    /**
+     * Whether the price a row uses is an estimate: never one the player typed.
+     * @param {{hrid: string, role: string}} row
+     * @returns {boolean}
+     */
+    function estimatedOf(row) {
+        const typed = state.overrides.get(priceKey(row));
+        if (typed !== undefined && Number.isFinite(typed)) return false;
+        return defaultOf(row).estimated;
     }
 
     /**
@@ -464,12 +487,11 @@ export function createTransmuteSection({ targetHrid }) {
         const choosable = free.filter((hrid) => !unsellable.has(hrid));
 
         const costOf = (modes) => {
-            let cost = Infinity;
-            for (const source of sources) {
-                const net = evaluate(source, { ...shared, modes }).net;
-                if (net?.status === 'ok' && net.costPerBook < cost) cost = net.costPerBook;
-            }
-            return cost;
+            const ok = sources
+                .map((source) => evaluate(source, { ...shared, modes }))
+                .filter((e) => e.net?.status === 'ok');
+            const quoted = ok.filter((e) => !e.sourceEstimated);
+            return Math.min(Infinity, ...(quoted.length ? quoted : ok).map((e) => e.net.costPerBook));
         };
         const build = (choice) => {
             const modes = new Map(fixed);
@@ -536,6 +558,15 @@ export function createTransmuteSection({ targetHrid }) {
                   timeCostPerBook: time.cost,
               })
             : null;
+        // Prices the figures stand on that are estimates (official values, not quotes); a kept drop is not priced
+        const estimated = [];
+        if (estimatedOf(rowOf(source.hrid, 'buy'))) estimated.push(source.hrid);
+        if (estimatedOf(rowOf(targetHrid, 'buy'))) estimated.push(targetHrid);
+        for (const side of plan?.sides || []) {
+            if (sideModes[side.itemHrid] !== 'keep' && estimatedOf(rowOf(side.itemHrid, 'sell'))) {
+                estimated.push(side.itemHrid);
+            }
+        }
         const members2 = new Map([...members].filter(([hrid]) => plan?.transmuted.includes(hrid)));
         return {
             source,
@@ -548,6 +579,8 @@ export function createTransmuteSection({ targetHrid }) {
             net,
             chain: members2,
             again,
+            estimated,
+            sourceEstimated: estimated.includes(source.hrid),
             // Every book the chain transmutes needs its catalyst and tea spend; one without a figure leaves it out
             incomplete: plan ? plan.transmuted.filter((hrid) => !termsBy.get(hrid)?.extrasKnown) : [],
             time,
@@ -563,9 +596,11 @@ export function createTransmuteSection({ targetHrid }) {
         shared.modes = effectiveModes(shared);
         const evaluations = sources.map((s) => evaluate(s, shared));
         // The cheapest net cost among sources with every price known; an unpriced source never wins
+        // A source priced by an estimate never beats one with a real quote; it leads only when all are estimated
+        const ok = evaluations.filter((e) => e.net?.status === 'ok');
+        const quoted = ok.filter((e) => !e.sourceEstimated);
         let cheapest = null;
-        for (const e of evaluations) {
-            if (e.net?.status !== 'ok') continue;
+        for (const e of quoted.length ? quoted : ok) {
             if (!cheapest || e.net.costPerBook < cheapest.net.costPerBook) cheapest = e;
         }
         const chosen = evaluations.find((e) => e.source.hrid === state.chosenHrid) || cheapest || evaluations[0];
@@ -615,7 +650,7 @@ export function createTransmuteSection({ targetHrid }) {
                 const star = cheapest === e ? ' <strong>cheapest</strong>' : '';
                 return `<tr class="bt-row" data-hrid="${esc(e.source.hrid)}" style="cursor: pointer;${isChosen ? ' background: rgba(255,255,255,0.1);' : ''}">
                     <td style="${cell}">${esc(e.source.name)}${isChosen ? ' *' : ''}</td>
-                    <td style="${cell}">${e.sourcePrice === null ? 'unpriced' : formatKMB(Math.round(e.sourcePrice))}</td>
+                    <td style="${cell}">${e.sourcePrice === null ? 'unpriced' : formatKMB(Math.round(e.sourcePrice)) + (e.sourceEstimated ? ' (estimated)' : '')}</td>
                     <td style="${cell}">${e.plan ? e.plan.sourceItemsPerBook.toFixed(1) : '-'}</td>
                     <td style="${cell}">${net}${star}</td>
                 </tr>`;
@@ -757,6 +792,7 @@ export function createTransmuteSection({ targetHrid }) {
         verdictBox.innerHTML = `
             <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}</div>
             ${coinsLine}
+            ${chosen.estimated.length ? `<div style="color: #999; font-size: 0.9em;">Estimated: ${esc(chosen.estimated.map((h) => nameOf(h) + ' price').join(', '))} (no market quote, an official value stands in).</div>` : ''}
             ${chosen.incomplete.length ? `<div style="color: #999; font-size: 0.9em;">Not complete: catalyst and tea spend of ${esc(chosen.incomplete.map(nameOf).join(', '))} is unknown and left out.</div>` : ''}
             <div style="color: #999; font-size: 0.9em;">${formatKMB(Math.round(verdict.costPerBook))} per book by transmuting vs ${formatKMB(Math.round(verdict.targetPrice))} to buy</div>
             <div>${breakeven}</div>

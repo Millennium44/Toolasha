@@ -15,6 +15,8 @@ const game = vi.hoisted(() => ({
     priceCallback: null,
     termsCalls: [],
     goldRate: 0,
+    buyEst: new Set(),
+    sellEst: new Set(),
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -35,7 +37,11 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 }));
 vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    getItemPriceInfo: (hrid) => ({ price: game.sell[hrid] ?? null, source: 'book', estimated: false }),
+    getItemPriceInfo: (hrid) => ({
+        price: game.sell[hrid] ?? null,
+        source: 'book',
+        estimated: game.sellEst.has(hrid),
+    }),
     onProfitPriceInputsChange: (cb) => {
         game.priceCallback = cb;
     },
@@ -46,7 +52,12 @@ vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
 }));
 vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    resolveItemPrice: (hrid) => ({ price: game.buy[hrid] ?? null, custom: false, missing: !(hrid in game.buy) }),
+    resolveItemPrice: (hrid) => ({
+        price: game.buy[hrid] ?? null,
+        custom: false,
+        missing: !(hrid in game.buy),
+        estimated: game.buyEst.has(hrid),
+    }),
     calculatePriceAfterTax: (price) => price * 0.98,
 }));
 
@@ -85,6 +96,8 @@ beforeEach(() => {
     };
     game.sell = { [ELUSIVENESS]: 100, '/items/provoke': 100, '/items/spike_shell': 100, '/items/vampirism': 100 };
     game.goldRate = 0;
+    game.buyEst = new Set();
+    game.sellEst = new Set();
     game.terms = {
         successRate: 0.5,
         actionsPerHour: 3600,
@@ -580,5 +593,45 @@ describe('a book whose catalyst and tea spend has no figure (Codex review)', () 
         expect(verdictText(section)).toContain('Not complete: catalyst and tea spend of Provoke');
         expect(rowText(section, ELUSIVENESS)).toContain('catalyst/tea not counted');
         expect(rowText(section, '/items/spike_shell')).toContain('catalyst/tea not counted');
+    });
+});
+
+describe('estimated prices (Codex review)', () => {
+    test('a source priced by an estimate never beats a quoted one as the cheapest, and its cell says so', () => {
+        game.buy[ELUSIVENESS] = 1;
+        game.buyEst.add(ELUSIVENESS);
+        game.buy['/items/provoke'] = 100;
+        const section = mount(10);
+        expect(chosenName(section)).not.toBe('Elusiveness');
+        expect(rowText(section, ELUSIVENESS)).toContain('(estimated)');
+        expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
+        // A click still picks it
+        pressRow(section, ELUSIVENESS);
+        expect(chosenName(section)).toBe('Elusiveness');
+        expect(verdictText(section)).toContain('Estimated: Elusiveness price');
+    });
+
+    test('when every source is estimated one still leads', () => {
+        for (const hrid of ['/items/elusiveness', '/items/provoke', '/items/spike_shell', '/items/vampirism']) {
+            game.buyEst.add(hrid);
+        }
+        const section = mount(10);
+        expect(section.element.querySelectorAll('.bt-row')[0].parentElement.textContent).toContain('cheapest');
+    });
+
+    test('an estimated resale marks the verdict, and a typed price clears the mark', () => {
+        game.buy[FRENZY] = 2000;
+        game.sellEst.add('/items/provoke');
+        const section = mount(10);
+        pressRow(section, ELUSIVENESS);
+        expect(verdictText(section)).toContain('Estimated: Provoke price');
+        type(priceInput(section, '/items/provoke', 'sell'), '100');
+        expect(verdictText(section)).not.toContain('Estimated');
+    });
+
+    test('an estimated book to buy marks the verdict too', () => {
+        game.buyEst.add(FRENZY);
+        const section = mount(10);
+        expect(verdictText(section)).toContain('Estimated: Frenzy price');
     });
 });
