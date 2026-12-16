@@ -310,6 +310,18 @@ describe('costDivergentHrids: what costs something else on the test server', () 
         expect(out).toEqual(new Set());
     });
 
+    test('a recipe retimed or re-awarded is not a recipe whose output costs something else', () => {
+        const out = diverge((test) => {
+            const action = test.actionDetailMap['/actions/cheesesmithing/sword'];
+            action.baseTimeCost = 1;
+            action.experienceGain = { value: 9 };
+            action.buffs = [{ typeHrid: '/buff_types/x' }];
+            test.itemDetailMap['/items/ring'].consumableDetail = { hitpointRestore: 5 };
+            test.itemDetailMap['/items/ring'].alchemyDetail = { decomposeItems: [] };
+        });
+        expect(out).toEqual(new Set());
+    });
+
     test('a changed recipe puts its output in, and whatever is built from that output, to a fixed point', () => {
         const out = diverge((test) => {
             test.actionDetailMap['/actions/cheesesmithing/sword'].inputItems = [

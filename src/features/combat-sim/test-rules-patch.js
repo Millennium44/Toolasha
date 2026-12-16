@@ -391,11 +391,24 @@ export function testRulesBaseMismatch(clientData, patch, { hashes = baseMapHashe
     return null;
 }
 
-/** Item fields that cannot move what a piece costs: its stats, its text and its place in a list */
-const COST_NEUTRAL_ITEM_FIELDS = new Set(['equipmentDetail', 'sortIndex', 'name', 'description']);
+/**
+ * Item fields that cannot move what a piece costs: its stats, its text and its place in a list. (The live test patch
+ * changes only these on live items, apart from a few sale values.)
+ */
+const COST_NEUTRAL_ITEM_FIELDS = new Set([
+    'equipmentDetail',
+    'consumableDetail',
+    'alchemyDetail',
+    'sortIndex',
+    'name',
+    'description',
+]);
 
-/** Action fields that cannot move what its outputs cost */
-const COST_NEUTRAL_ACTION_FIELDS = new Set(['sortIndex', 'name', 'description']);
+/**
+ * The fields of an action that decide what its outputs cost: what goes in, what comes out and what it upgrades. Its
+ * time, its XP, its buffs and its drops do not (the test patch retimes dozens of recipes).
+ */
+const COST_ACTION_FIELDS = ['function', 'type', 'inputItems', 'outputItems', 'upgradeItemHrid', 'retainAllEnhancement'];
 
 /** Whole-table inputs of a cost: when one differs, every row that reads it has no live figure */
 const COST_GLOBAL_TABLES = [
@@ -405,15 +418,18 @@ const COST_GLOBAL_TABLES = [
 ];
 
 /**
- * An entry's JSON without the fields a cost never reads.
+ * An entry's JSON without the fields a cost never reads (or with only the fields it does, when `only` is given).
  * @param {*} entry
- * @param {Set<string>} neutral
+ * @param {Set<string>|null} neutral
+ * @param {string[]|null} [only]
  * @returns {string}
  */
-function costShape(entry, neutral) {
+function costShape(entry, neutral, only = null) {
     if (!isKeyed(entry)) return JSON.stringify(entry ?? null);
     const kept = {};
-    for (const key of Object.keys(entry).sort()) if (!neutral.has(key)) kept[key] = entry[key];
+    for (const key of Object.keys(entry).sort()) {
+        if (only ? only.includes(key) : !neutral.has(key)) kept[key] = entry[key];
+    }
     return JSON.stringify(kept);
 }
 
@@ -439,14 +455,15 @@ export function costDivergentHrids(base, overlay) {
     const overlayMap = (name) => overlay?.[name] || {};
 
     // The two maps' differing entries, by hrid
-    const differing = (name, neutral) => {
+    const differing = (name, neutral, only = null) => {
         const b = baseMap(name);
         const o = overlayMap(name);
         const hrids = [];
         for (const key of new Set([...Object.keys(b), ...Object.keys(o)])) {
             if (b[key] === o[key]) continue;
-            if (!(key in b) || !(key in o) || costShape(b[key], neutral) !== costShape(o[key], neutral))
+            if (!(key in b) || !(key in o) || costShape(b[key], neutral, only) !== costShape(o[key], neutral, only)) {
                 hrids.push(key);
+            }
         }
         return hrids;
     };
@@ -470,7 +487,7 @@ export function costDivergentHrids(base, overlay) {
 
     // Recipes: what a changed or new action outputs (either version) is built differently on the test server
     const outputsOf = (action) => (action?.outputItems || []).map((output) => output?.itemHrid).filter(Boolean);
-    for (const hrid of differing('actionDetailMap', COST_NEUTRAL_ACTION_FIELDS)) {
+    for (const hrid of differing('actionDetailMap', null, COST_ACTION_FIELDS)) {
         if (hrid.startsWith('/actions/combat/')) continue;
         out.add(hrid);
         for (const output of [

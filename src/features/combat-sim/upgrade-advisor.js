@@ -6017,10 +6017,8 @@ export function testRulesUnpricedNames(candidate, gameData) {
     for (const room of candidate.rooms || []) add(room?.roomHrid);
     const abilityHrid = ABILITY_CANDIDATE_TYPES.has(candidate.type) ? candidate.upgradeHrid : null;
     if (abilityHrid) {
-        // An ability is bought as its book
-        for (const [itemHrid, detail] of Object.entries(gameData?.itemDetailMap || {})) {
-            if (detail?.abilityBookDetail?.abilityHrid === abilityHrid) add(itemHrid);
-        }
+        // An ability is bought as its book, which the cost reads by this name (ability-cost-calculator.js)
+        add(abilityHrid.replace('/abilities/', '/items/'));
         hrids.add('*ability-levels');
     }
     if (candidate.type === 'guild_shrine') hrids.add('*guild-shrine');

@@ -1396,6 +1396,7 @@ describe('Upgrade analysis under test-server rules', () => {
         expect(badge().textContent).toContain('unpriced');
         expect(ui._upgradeResultsData.testRules).toBe('test-rules:test-1@live-1');
         expect(status()).toContain('Analysis complete');
+        expect(status()).toContain('Run on Test-server rules; prices are live.');
         // The row the test server adds is listed beside the priced one, with the reason it has no price
         const unpriced = resultsBox().querySelector('[data-unpriced-reason]');
         expect(unpriced.textContent).toContain('Taurus Slasher differs on the test server');
@@ -1488,6 +1489,71 @@ describe('Upgrade analysis under test-server rules', () => {
         });
         expect(new Set([live, test, otherPatch]).size).toBe(3);
         expect(ui._zoneRunSig(params, mocks.gameData)).toBe(live);
+    });
+
+    test('every candidate unpriced: marked, nothing ranked, no budget, each listed with its reason', async () => {
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Taurus Slasher', null), upgradeRow('Taurus Helm', null)]);
+        await press();
+        expect(badge()).toBeTruthy();
+        expect(resultsBox().querySelectorAll('[data-unpriced-reason]')).toHaveLength(2);
+        expect(resultsBox().querySelector('[data-upgrade-budget]')).toBeNull();
+        expect(status()).toContain('Analysis complete');
+    });
+
+    test("nothing to do: the empty answer is still marked as the test server's", async () => {
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, []);
+        await press();
+        expect(badge()).toBeTruthy();
+        expect(rememberedKeys()).toEqual([]);
+    });
+
+    test('a run stopped under test rules keeps its marker and is not remembered', async () => {
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Regal Sword', 1_000_000)]);
+        mocks.onRun = () => {
+            ui._upgradeAborted = true;
+        };
+        await press();
+        expect(ui._upgradeResultsData.testRules).toBe('test-rules:test-1@live-1');
+        expect(badge()).toBeTruthy();
+        expect(rememberedKeys()).toEqual([]);
+    });
+
+    test('a library that is missing refuses like a moved live base: says why, runs nothing', async () => {
+        await press();
+        mocks.upgradeRuns = 0;
+        mocks.testRules = { on: true, ok: false, code: 'no-patch', message: 'The test-server rules are not loaded.' };
+        await ui._onUpgradeAnalyze({ resume: false });
+        expect(status()).toBe('Test-server rules: The test-server rules are not loaded.');
+        expect(mocks.upgradeRuns).toBe(0);
+    });
+
+    test('a resume never crosses rules: a record of the live rules is named a mismatch under the test ones', async () => {
+        // A live run leaves its checkpoint (the advisor mock stops after it starts)
+        mocks.onRun = (params, progress, options) => {
+            options?.checkpoint?.onStart?.();
+            ui._upgradeAborted = true;
+        };
+        await press();
+        mocks.upgradeRuns = 0;
+        mocks.testRules = ON;
+        ui._setStatus('');
+        await ui._onUpgradeAnalyze({ resume: true });
+        // Whatever it reports, it did not carry the live record into the test rules
+        expect(runs.every((run) => !run.options?.checkpoint?.resumeFrom)).toBe(true);
+    });
+
+    test('a row of the test server offers no Buy, Watch or goal buttons that would write its names', async () => {
+        mocks.upgradeResult = resultOn(null, [upgradeRow('Regal Sword', 1_000_000)]);
+        await press();
+        const live = resultsBox().querySelectorAll('[data-buy-action]').length;
+        mocks.testRules = ON;
+        mocks.upgradeResult = resultOn(ON, [upgradeRow('Regal Sword', 1_000_000)]);
+        await press();
+        expect(live).toBeGreaterThan(0);
+        expect(resultsBox().querySelectorAll('[data-buy-action]')).toHaveLength(0);
     });
 
     test('All players hands every player the one overlay and marks each section; nothing is remembered', async () => {

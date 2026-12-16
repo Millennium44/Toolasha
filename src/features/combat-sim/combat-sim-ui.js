@@ -5916,6 +5916,11 @@ class CombatSimUI {
                 if (checkAll) checkAll.checked = boxes.every((cb) => cb.checked);
             }
             this._editor?.renderEditor?.();
+            // The simulation counts under the player picker and the Compare zones follow the data the run will use. (The
+            // target grids are left as they are: they hold figures the player may have edited, and refill when a mode
+            // is switched on)
+            this._scheduleAllPlayersNote?.();
+            this._refreshZonesNote?.();
         } catch (error) {
             console.error('[CombatSimUI] Applying the test-server rules setting failed:', error);
         }
@@ -16498,7 +16503,9 @@ class CombatSimUI {
                 this._clearUpgradeResultsView();
                 if (this._upgradeAborted && completed) this._stampStoppedRun(results, completed, upgradeModes);
                 // An own run is saved when the option is on, and drawn from that save once the owner's roster is loaded
-                const comesBack = ownRoster && config.getSetting('combatSim_rememberUpgradeResults', false);
+                // (A test-rules run is never remembered, so nothing comes back for it)
+                const comesBack =
+                    ownRoster && !results.testRules && config.getSetting('combatSim_rememberUpgradeResults', false);
                 this._setStatus(
                     this._upgradeAborted
                         ? 'Analysis cancelled.'
@@ -16527,7 +16534,10 @@ class CombatSimUI {
                 const resumedNote = results.resumedRows
                     ? ` ${results.resumedRows} came from the interrupted run; every row is priced as it was then.`
                     : '';
-                this._setStatus(`Analysis complete. ${completed} upgrades evaluated.${foodNote}${resumedNote}`);
+                const rulesNote = results.testRules ? ` Run on ${TEST_RULES_LABEL}; prices are live.` : '';
+                this._setStatus(
+                    `Analysis complete. ${completed} upgrades evaluated.${foodNote}${resumedNote}${rulesNote}`
+                );
                 // Only a run that finished is a candidate for auto-verify
                 if (completed) finishedResults = results;
             }
@@ -22397,7 +22407,10 @@ class CombatSimUI {
         this._wireUpgradeBudget(container);
         this._wireBudgetConfirm(container);
         this._wirePlanVerify(container);
-        wireUpgradeRowActions(container);
+        // A row of the test server's rules names things the live game does not have: its Buy, Watch, Save-goal and
+        // Enhance buttons would write those names into the watchlist, the savings goals and the missing-materials tabs
+        if (results.testRules) container.querySelectorAll('[data-buy-action]').forEach((button) => button.remove());
+        else wireUpgradeRowActions(container);
         this._wireAbilityOrder(container);
         this._wireCards(container);
         this._wireFolds(container);
