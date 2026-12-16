@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The Buy Listing form for an enhanced item now shows what a pro enhancer would earn per hour making it and selling to you at the price you typed, and the lowest bid that pays them. The Pro enhancement path in the item tooltip shows the same rate at the current market price.
 
+### Ability books: get them by transmuting
+
+The Item Dictionary book calculator now shows how many books from the same transmute group it takes to reach your target level, at your own success rate, with coins, side books and a likely range. Enter your own prices and it says whether transmuting beats buying, and the price at which it stops paying.
+
 ### Upgrade analysis works under test-server rules
 
 With the Combat Simulator's Test-server rules box ticked, Upgrade runs every upgrade on the test server's game data. Steps that need a test-only item, or a recipe or bill the test server changed, are still measured but listed as unpriced instead of ranked.
