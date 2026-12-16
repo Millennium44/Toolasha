@@ -158,6 +158,17 @@ describe('when the Combat Sim sees test-server rules', () => {
         expect(rules.testRulesOffered()).toBe(false);
     });
 
+    test('a debug base change tells its listeners, until they unsubscribe', () => {
+        const seen = [];
+        const off = rules.onTestRulesDebugBaseChange(() => seen.push(rules.testRulesOffered()));
+        mocks.testServer = true;
+        rules.setTestRulesDebugBase(liveData());
+        rules.setTestRulesDebugBase(null);
+        off();
+        rules.setTestRulesDebugBase(liveData());
+        expect(seen).toEqual([true, false]);
+    });
+
     test('the hash read-out names the maps where the page has moved from the patch base', () => {
         expect(rules.exposeTestRulesDebug()).toBe(true);
         expect(window.Toolasha.debug.testRulesHashes()).toMatchObject({

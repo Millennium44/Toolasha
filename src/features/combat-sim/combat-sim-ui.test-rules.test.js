@@ -38,6 +38,9 @@ const mocks = vi.hoisted(() => ({
     zones: [],
     saved: [],
     watched: [],
+    /** Writes of the test-server rules setting, and a hook a test sets to act on one */
+    testRulesWrites: [],
+    onTestRulesSet: null,
     /** The price panel the bundle bridge answers with, null when the feature is off */
     bridgePricePanel: null,
     /** Pins the price panel was asked to seed, in order */
@@ -227,6 +230,8 @@ vi.mock('../../core/config.js', () => ({
         // built from) depend on that to resync themselves after their own write.
         setSetting: (key, value) => {
             if (key === 'profitCalc_patientTickBuy' || key === 'profitCalc_patientTickSell') mocks.patientTick = value;
+            if (key === 'combatSim_testServerRules') mocks.testRulesWrites.push(value);
+            if (key === 'combatSim_testServerRules') mocks.onTestRulesSet?.(value);
             mocks.settingChangeCallbacks.get(key)?.(key, value);
         },
         setSettingValue: (key, value) => {
@@ -852,6 +857,8 @@ vi.mock('./upgrade-advisor.js', async (importOriginal) => {
 vi.mock('./test-rules.js', async (importOriginal) => ({
     ...(await importOriginal()),
     testRulesRequested: () => mocks.testRules !== null,
+    // Live unless a test says otherwise (the setting is not offered on the test server)
+    testRulesOffered: () => mocks.testRulesOffered !== false,
     testRulesState: () => mocks.testRules || { on: false },
     exposeTestRulesDebug: () => true,
 }));
@@ -1183,15 +1190,63 @@ describe('Simulate with test-server rules', () => {
         expect(ui.panel.querySelector('#mwi-csim-test-rules-banner').style.display).toBe('none');
     });
 
-    test('the line above the zone picker says when the rules apply, and why not when they cannot', () => {
-        const banner = () => ui.panel.querySelector('#mwi-csim-test-rules-banner');
+    test('the checkbox above the zone picker is the setting: ticking it writes it and the line follows', () => {
+        const toggle = () => ui.panel.querySelector('#mwi-csim-test-rules-toggle');
+        const text = () => ui.panel.querySelector('#mwi-csim-test-rules-text').textContent;
+        mocks.testRulesWrites = [];
+        mocks.onTestRulesSet = (value) => {
+            mocks.testRules = value ? ON : null;
+            mocks.settingChangeCallbacks.get('combatSim_testServerRules')();
+        };
+        try {
+            expect(ui.panel.querySelector('#mwi-csim-test-rules-row').style.display).toBe('block');
+            expect(toggle().checked).toBe(false);
+            expect(text()).toContain('preview talismans and the new zones');
+
+            toggle().checked = true;
+            toggle().dispatchEvent(new Event('change'));
+            expect(mocks.testRulesWrites).toEqual([true]);
+            expect(text()).toBe(
+                "Test-server rules: runs use the test server's game data (Simulate and All Zones only)."
+            );
+            expect(zoneOptions()).toContain('/actions/combat/dragon_planet');
+
+            toggle().checked = false;
+            toggle().dispatchEvent(new Event('change'));
+            expect(mocks.testRulesWrites).toEqual([true, false]);
+            expect(zoneOptions()).not.toContain('/actions/combat/dragon_planet');
+        } finally {
+            mocks.onTestRulesSet = null;
+        }
+    });
+
+    test('the settings panel turning it on from outside ticks the checkbox', () => {
         mocks.testRules = ON;
         mocks.settingChangeCallbacks.get('combatSim_testServerRules')();
-        expect(banner().textContent).toContain('Test-server rules on');
+        expect(ui.panel.querySelector('#mwi-csim-test-rules-toggle').checked).toBe(true);
+        mocks.testRules = null;
+        mocks.settingChangeCallbacks.get('combatSim_testServerRules')();
+        expect(ui.panel.querySelector('#mwi-csim-test-rules-toggle').checked).toBe(false);
+    });
 
+    test('where the setting is not offered (the test server) the checkbox is hidden', () => {
+        mocks.testRulesOffered = false;
+        try {
+            ui.destroy();
+            ui.buildPanel();
+            expect(ui.panel.querySelector('#mwi-csim-test-rules-row').style.display).toBe('none');
+        } finally {
+            mocks.testRulesOffered = true;
+        }
+    });
+
+    test('ticked but unable to apply, a line under the checkbox says why', () => {
+        const banner = () => ui.panel.querySelector('#mwi-csim-test-rules-banner');
         mocks.testRules = REFUSED;
         mocks.settingChangeCallbacks.get('combatSim_testServerRules')();
-        expect(banner().textContent).toContain('cannot apply: Live data changed');
+        expect(ui.panel.querySelector('#mwi-csim-test-rules-toggle').checked).toBe(true);
+        expect(banner().style.display).toBe('block');
+        expect(banner().textContent).toContain('Cannot apply: Live data changed');
         // The editor shows live data then; the runs refuse
         expect(ui._panelClientData()).toBeUndefined();
         expect(zoneOptions()).not.toContain('/actions/combat/dragon_planet');

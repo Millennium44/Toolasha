@@ -243,7 +243,9 @@ import {
     TEST_RULES_SETTING,
     exposeTestRulesDebug,
     isTestRulesData,
+    onTestRulesDebugBaseChange,
     simName,
+    testRulesOffered,
     testRulesRequested,
     testRulesStamp,
     testRulesState,
@@ -4816,7 +4818,13 @@ class CombatSimUI {
             '; border-radius:4px; padding:3px 6px; font-size:12px; text-align:center;';
 
         controls.innerHTML = `
-            <div id="mwi-csim-test-rules-banner" style="display:none; flex-basis:100%; font-size:11px;"></div>
+            <div id="mwi-csim-test-rules-row" style="display:none; flex-basis:100%; font-size:11px;">
+                <label style="display:flex; align-items:center; gap:4px; cursor:pointer;">
+                    <input type="checkbox" id="mwi-csim-test-rules-toggle" style="margin:0; cursor:pointer;">
+                    <span id="mwi-csim-test-rules-text"></span>
+                </label>
+                <div id="mwi-csim-test-rules-banner" style="display:none; color:#e0703a; margin:2px 0 0 18px;"></div>
+            </div>
             <label for="mwi-csim-zone" style="color:#888; font-size:12px;">Zone</label>
             <select class="toolasha-select" id="mwi-csim-zone" style="${selectStyle}"></select>
             <label style="color:#888; font-size:12px;">Tier</label>
@@ -5443,6 +5451,13 @@ class CombatSimUI {
         );
         this._unsubscribeTestRules?.();
         this._unsubscribeTestRules = config.onSettingChange(TEST_RULES_SETTING, () => this._onTestRulesChanged());
+        this._unsubscribeTestRulesDebug?.();
+        this._unsubscribeTestRulesDebug = onTestRulesDebugBaseChange(() => this._onTestRulesChanged());
+        // The checkbox is the setting itself: a tick writes it through config, as the settings panel does, and the
+        // change listener above redraws (the settings panel's own checkbox follows the same write)
+        this.panel
+            .querySelector('#mwi-csim-test-rules-toggle')
+            ?.addEventListener('change', (event) => config.setSetting(TEST_RULES_SETTING, event.target.checked));
         this._renderTestRulesBanner();
         exposeTestRulesDebug();
         this._syncTalismanRanking();
@@ -5878,23 +5893,40 @@ class CombatSimUI {
     }
 
     /**
-     * The line above the zone picker while test-server rules are asked for: on, or why they cannot apply.
+     * The test-server rules checkbox above the zone picker: the setting itself, shown wherever the setting is
+     * offered (live, or the test server with a debug base). Ticked and applying, it says what it does in yellow;
+     * ticked but unable to apply, a line under it says why; unticked, it says in grey what it would do.
      * @private
      */
     _renderTestRulesBanner() {
-        const banner = this.panel?.querySelector('#mwi-csim-test-rules-banner');
-        if (!banner) return;
-        if (!testRulesRequested()) {
+        const row = this.panel?.querySelector('#mwi-csim-test-rules-row');
+        if (!row) return;
+        const toggle = row.querySelector('#mwi-csim-test-rules-toggle');
+        const text = row.querySelector('#mwi-csim-test-rules-text');
+        const banner = row.querySelector('#mwi-csim-test-rules-banner');
+        if (!testRulesOffered()) {
+            row.style.display = 'none';
             banner.style.display = 'none';
             banner.textContent = '';
             return;
         }
-        const state = testRulesState();
-        banner.style.display = 'block';
-        banner.style.color = state.ok ? '#c9a227' : '#e0703a';
-        banner.textContent = state.ok
-            ? `${TEST_RULES_LABEL} on: runs use the test server's game data (Simulate and All Zones only).`
-            : `${TEST_RULES_LABEL} cannot apply: ${state.message} Runs are refused until the setting is off.`;
+        row.style.display = 'block';
+        const on = testRulesRequested();
+        if (toggle) toggle.checked = on;
+        const state = on ? testRulesState() : { on: false };
+        if (text) {
+            text.style.color = on ? '#c9a227' : '#888';
+            text.textContent = on
+                ? `${TEST_RULES_LABEL}: runs use the test server's game data (Simulate and All Zones only).`
+                : `${TEST_RULES_LABEL}: preview talismans and the new zones with the test server's data`;
+        }
+        if (on && !state.ok) {
+            banner.style.display = 'block';
+            banner.textContent = `Cannot apply: ${state.message} Runs are refused until it is off.`;
+        } else {
+            banner.style.display = 'none';
+            banner.textContent = '';
+        }
     }
 
     /**
@@ -12965,6 +12997,8 @@ class CombatSimUI {
         this._unsubscribeSoloMode = null;
         this._unsubscribeTestRules?.();
         this._unsubscribeTestRules = null;
+        this._unsubscribeTestRulesDebug?.();
+        this._unsubscribeTestRulesDebug = null;
         if (this._loadoutUpdateHandler) {
             loadoutSnapshot()?.offUpdate(this._loadoutUpdateHandler);
             this._loadoutUpdateHandler = null;

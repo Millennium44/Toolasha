@@ -265,6 +265,26 @@ export function unknownSimHrids(dtos, gameData, { zones = [], testOnly = testOnl
  */
 export function setTestRulesDebugBase(base) {
     debugBase = base && typeof base === 'object' ? base : null;
+    for (const listener of [...debugBaseListeners]) {
+        try {
+            listener();
+        } catch (error) {
+            console.error('[TestRules] A debug base listener failed:', error);
+        }
+    }
+}
+
+/** Called when the debug base is set or cleared (what is offered changes on the test server) */
+const debugBaseListeners = new Set();
+
+/**
+ * Be told when the debug base changes. The Combat Sim's checkbox shows on the test server only with one set.
+ * @param {Function} listener
+ * @returns {Function} Unsubscribe
+ */
+export function onTestRulesDebugBaseChange(listener) {
+    debugBaseListeners.add(listener);
+    return () => debugBaseListeners.delete(listener);
 }
 
 /**
