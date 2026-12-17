@@ -677,6 +677,12 @@ export class AlchemyLookupPanel {
      */
     render() {
         if (!this.root) return;
+        // A redraw of the same item keeps the list's height until its last slice of rows is in, so the dialog never
+        // scrolls back up under the player; a new item starts from nothing
+        const sameItem = this.getItDrawnFor === this.itemHrid && Boolean(this.itemHrid);
+        this.getItKeptHeight = sameItem ? this.getItEl.offsetHeight : 0;
+        this.getItEl.style.minHeight = '';
+        this.getItDrawnFor = this.itemHrid;
         this.getItEl.replaceChildren();
         this.useItEl.replaceChildren();
         const result = this.result;
@@ -1072,10 +1078,17 @@ export class AlchemyLookupPanel {
         const token = ++this.getItToken;
         const anchor = document.createComment('later rows');
         table.appendChild(anchor);
+        const worseShown = this.worseOpen;
+        if (this.getItKeptHeight > 0) host.style.minHeight = `${this.getItKeptHeight}px`;
+        // Every row is in: the height kept from the last draw is let go
+        const settle = () => {
+            if (!later.length && !(worseShown && losers.length)) host.style.minHeight = '';
+        };
         const fill = () => {
             if (token !== this.getItToken || !table.isConnected) return;
             for (const [row, index] of later.splice(0, GET_IT_SLICE_ROWS)) draw(row, index, false, anchor);
             if (later.length) setTimeout(fill, 0);
+            settle();
         };
         if (later.length) setTimeout(fill, 0);
         if (losers.length > 0) {
@@ -1107,6 +1120,7 @@ export class AlchemyLookupPanel {
                     for (const [row, index] of losers.splice(0, GET_IT_SLICE_ROWS))
                         draw(row, index, true, toggleAnchor);
                     if (losers.length) setTimeout(fillWorse, 0);
+                    settle();
                 };
                 // The first slice now, as for the better rows
                 for (const [row, index] of losers.splice(0, GET_IT_FIRST_ROWS)) draw(row, index, true, toggleAnchor);
@@ -1114,6 +1128,7 @@ export class AlchemyLookupPanel {
             }
         }
         host.appendChild(table);
+        settle();
     }
 
     /**

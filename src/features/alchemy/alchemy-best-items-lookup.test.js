@@ -1068,6 +1068,24 @@ describe('a long GET IT list', () => {
         expect(numbers).toEqual(Array.from({ length: 30 }, (_, i) => `▸ ${i + 1}`));
     });
 
+    test('a redraw of the same item keeps the list height until its last slice is in', async () => {
+        openLookup();
+        await pick('provoke');
+        const panel = bestItems.lookupPanel;
+        const host = panel.getItEl;
+        // happy-dom has no layout: the height the list had before the redraw
+        Object.defineProperty(host, 'offsetHeight', { configurable: true, get: () => 900 });
+        panel.render();
+        delete host.offsetHeight;
+        panel.getItEl.replaceChildren();
+        panel.drawGetIt({ itemHrid: TARGET, getIt: { want: 5, targetAsk: 1000, buyCost: 5000, rows: rows(30) } });
+        expect(host.style.minHeight).toBe('900px');
+        await tick();
+        expect(host.style.minHeight).toBe('900px');
+        await tick();
+        expect(host.style.minHeight).toBe('');
+    });
+
     test('a newer draw stops the slices of the one it replaced', async () => {
         openLookup();
         await pick('provoke');
