@@ -167,6 +167,7 @@ const {
 const { classifyTransmuteEntries } = await import('../../utils/transmute-queue-items.js');
 const { clickThroughReact } = await import('../../utils/react-click.js');
 const { showToast } = await import('../../utils/toast.js');
+const { selectCatalyst } = await import('./transmute-queue-game.js');
 const { navigateToMarketplace } = await import('../../utils/marketplace-tabs.js');
 const { rankCatalystOptions } = await import('./alchemy-catalyst-mark.js');
 
@@ -1112,6 +1113,58 @@ describe('the walk', () => {
             await vi.advanceTimersByTimeAsync(0);
             expect(text()).not.toContain('catalyst:');
             expect(text()).toContain('Step 1 of 1');
+        });
+    });
+
+    describe('the catalyst goes in the slot before the press', () => {
+        const slot = () => document.querySelector('[class*="catalystItemInputContainer"]');
+
+        test('the chosen catalyst not in the slot: it is set, the game draws it, and only then Add Queue is pressed', async () => {
+            await startWalk([CRYSTAL]);
+            // Past the window in which the ticks put the setup right, with the slot emptied
+            await vi.advanceTimersByTimeAsync(9000);
+            slot().innerHTML = '<div class="ItemSelector_emptySlot__f"></div>';
+            selectCatalyst.mockClear();
+            clickThroughReact.mockClear();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(300);
+            expect(selectCatalyst).toHaveBeenCalledWith(expect.anything(), PRIME);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+            expect(selectCatalyst.mock.invocationCallOrder[0]).toBeLessThan(
+                clickThroughReact.mock.invocationCallOrder[0]
+            );
+        });
+
+        test('already in the slot: pressed directly', async () => {
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(600);
+            selectCatalyst.mockClear();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(selectCatalyst).not.toHaveBeenCalled();
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('a slot that never takes it: a message and no press', async () => {
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(9000);
+            slot().innerHTML = '<div class="ItemSelector_emptySlot__f"></div>';
+            selectCatalyst.mockImplementationOnce(() => true);
+            clickThroughReact.mockClear();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(text()).toContain('The catalyst slot did not take Prime Catalyst');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test('a catalyst that becomes held while the panel is open goes in the slot at once', async () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(9000);
+            selectCatalyst.mockClear();
+            state.inventory = [...state.inventory, stack(PRIME, 4)];
+            emitDm('items_updated', {});
+            expect(selectCatalyst).toHaveBeenCalledWith(expect.anything(), PRIME);
         });
     });
 });

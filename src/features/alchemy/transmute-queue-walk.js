@@ -78,6 +78,9 @@ const ASSERT_WINDOW_MS = 8000;
 /** The amber the talisman advisor marks with: something for the player to act on */
 /** How often a missing alchemy panel is asked for again inside a step's window */
 const REOPEN_EVERY_MS = 2000;
+/** How long Queue it waits for the game to show a catalyst the walk just put in the slot */
+const CATALYST_WAIT_MS = 1500;
+const CATALYST_POLL_MS = 100;
 const DID_NOT_OPEN = 'Alchemy did not open — press Open Alchemy again.';
 const WARN_COLOR = '#f5c542';
 /**
@@ -591,6 +594,19 @@ class TransmuteQueueWalk {
         if (snapshot() === before) return;
         if ((step.catalyst?.pick ?? null) !== pickBefore || step.action !== actionBefore) {
             step.openedAt = Date.now();
+            // A catalyst that just became held goes into the open panel at once, not at the next tick
+            const setup = readTransmuteSetup();
+            const pick = step.catalyst?.pick ?? null;
+            if (
+                pick &&
+                step.action === actionBefore &&
+                setup.panel &&
+                setup.itemHrid === step.hrid &&
+                setup.catalyst !== undefined &&
+                setup.catalyst !== pick
+            ) {
+                selectCatalyst(setup.panel, pick);
+            }
             if (this.armed) {
                 this.armed = null;
                 this.message = '';
@@ -735,6 +751,13 @@ class TransmuteQueueWalk {
             this.reopen();
             return false;
         }
+        // The chosen catalyst is not in the slot (it became held after the step opened and the setup window has passed):
+        // put it there, wait for the game to draw it, and only then press. One press of Queue it is still one Add Queue.
+        const pick = step.catalyst?.pick ?? null;
+        if (pick && setup.catalyst !== undefined && setup.catalyst !== pick) {
+            this._putCatalystThenQueue(step, setup.panel, pick);
+            return false;
+        }
         const problem = this._problem(step, setup);
         if (problem) return this._say(problem);
         if (heldCounts(step.hrid).plain <= 0) {
@@ -780,6 +803,41 @@ class TransmuteQueueWalk {
             this._say("The game didn't queue it — try Queue it again.");
         }, ACCEPT_TIMEOUT_MS);
         return true;
+    }
+
+    /**
+     * Select the step's catalyst in the game's slot, poll (bounded) until the game shows it, then run Queue it again.
+     * @param {Object} step
+     * @param {Element} panel
+     * @param {string} pick - Catalyst hrid
+     * @private
+     */
+    _putCatalystThenQueue(step, panel, pick) {
+        const name = catalystName({ hrid: pick });
+        if (!selectCatalyst(panel, pick)) {
+            this._say(`Could not put ${name} in the catalyst slot — choose it yourself, then press Queue it.`);
+            return;
+        }
+        this.waiting = true;
+        this.message = `Putting ${name} in the catalyst slot…`;
+        this._render();
+        const started = Date.now();
+        const poll = () => {
+            if (this.currentStep() !== step || !this.waiting) return;
+            if (readTransmuteSetup().catalyst === pick) {
+                this.waiting = false;
+                this.message = '';
+                this.queueIt();
+                return;
+            }
+            if (Date.now() - started >= CATALYST_WAIT_MS) {
+                this.waiting = false;
+                this._say(`The catalyst slot did not take ${name} — choose it yourself, then press Queue it.`);
+                return;
+            }
+            this.timers.scheduleTimeout(poll, CATALYST_POLL_MS);
+        };
+        this.timers.scheduleTimeout(poll, CATALYST_POLL_MS);
     }
 
     /**
