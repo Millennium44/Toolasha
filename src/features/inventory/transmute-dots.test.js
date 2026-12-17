@@ -13,6 +13,8 @@ const world = vi.hoisted(() => ({
     providers: new Map(),
     anySettingListeners: new Set(),
     loadedListeners: new Set(),
+    setup: 'gear-a',
+    dmListeners: new Map(),
     priceListeners: new Set(),
 }));
 
@@ -32,8 +34,11 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({ itemDetailMap: { '/items/gem': {}, '/items/rock': {} } }),
-        on: () => {},
-        off: () => {},
+        on: (event, cb) => {
+            if (!world.dmListeners.has(event)) world.dmListeners.set(event, new Set());
+            world.dmListeners.get(event).add(cb);
+        },
+        off: (event, cb) => world.dmListeners.get(event)?.delete(cb),
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({
@@ -50,6 +55,7 @@ vi.mock('./inventory-badge-manager.js', () => ({
 }));
 vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     itemAlchemyActions: (hrid) => world.actions[hrid] ?? ['transmute'],
+    alchemySetupSignature: () => world.setup,
 }));
 vi.mock('../market/transmute-beats-selling.js', () => ({
     transmuteBeatsSelling: (hrid) => {
@@ -90,6 +96,8 @@ beforeEach(() => {
     world.providers.clear();
     world.anySettingListeners.clear();
     world.loadedListeners.clear();
+    world.dmListeners.clear();
+    world.setup = 'gear-a';
     world.priceListeners.clear();
 });
 
@@ -211,6 +219,22 @@ describe('redraws', () => {
         // The pulled gold rate makes selling win; loadSettings fires no per-key change
         delete world.gains['/items/gem'];
         world.loadedListeners.forEach((cb) => cb());
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a)).toBeNull();
+    });
+
+    test('a change of alchemy setup (new drinks) works every figure out again', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a).title).toContain('+2K/hr');
+
+        // The player swaps drinks; selling now wins with the new setup
+        delete world.gains['/items/gem'];
+        world.setup = 'gear-b';
+        world.dmListeners.get('consumables_updated').forEach((cb) => cb());
         vi.advanceTimersByTime(500);
         expect(dotOf(a)).toBeNull();
     });

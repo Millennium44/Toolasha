@@ -11,7 +11,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
-import { itemAlchemyActions } from '../market/alchemy-instead-of-buying.js';
+import { alchemySetupSignature, itemAlchemyActions } from '../market/alchemy-instead-of-buying.js';
 import { transmuteBeatsSelling, transmuteBeatsSellingText } from '../market/transmute-beats-selling.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 
@@ -32,6 +32,23 @@ const DOT_COLOR = '#26d0aa';
 let memo = new Map();
 /** Bumped by every event that can move a figure, so the memo is read as stale */
 let epoch = 0;
+/** Events after which the grid or the alchemy setup may have changed */
+const SETUP_EVENTS = [
+    'items_updated',
+    'consumables_updated',
+    'skills_updated',
+    'house_rooms_updated',
+    'talismans_updated',
+    'buffs_updated',
+    'consumable_buffs_updated',
+    'guild_buffs_updated',
+    'community_buffs_updated',
+    'personal_buffs_updated',
+    'achievement_buffs_updated',
+    'equipment_buffs_updated',
+];
+/** The alchemy setup the memo's figures were worked out on */
+let setupSeen = null;
 let sweepTimer = null;
 let sliceTimer = null;
 /** Bumped on cleanup, so a sweep in flight stops */
@@ -148,6 +165,12 @@ function sweep() {
         clearTimeout(sliceTimer);
         sliceTimer = null;
     }
+    // Gear, drinks, level or buffs moved: every figure in the memo is from the old setup
+    const setup = alchemySetupSignature();
+    if (setup !== setupSeen) {
+        setupSeen = setup;
+        epoch += 1;
+    }
     const mine = generation;
     const tiles = [...document.querySelectorAll(TILE_SELECTOR)];
     let i = 0;
@@ -190,10 +213,13 @@ export default {
         }
         dataManager.on('market_item_values_updated', onPrices);
         unsubscribers.push(() => dataManager.off('market_item_values_updated', onPrices));
-        // The inventory changed: new stacks and rebuilt tiles want a dot, the figures themselves are unchanged
+        // The inventory or the setup changed: new stacks and rebuilt tiles want a dot, and the sweep re-reads
+        // the alchemy setup (worn gear, drinks, level, buffs) and drops every figure if it moved
         const onItems = () => scheduleSweep();
-        dataManager.on('items_updated', onItems);
-        unsubscribers.push(() => dataManager.off('items_updated', onItems));
+        for (const event of SETUP_EVENTS) {
+            dataManager.on(event, onItems);
+            unsubscribers.push(() => dataManager.off(event, onItems));
+        }
         // The gold rate, the pricing mode and every other setting a figure reads
         const onSettings = () => {
             if (!config.getSetting(SETTING)) removeAllDots();
@@ -217,6 +243,7 @@ export default {
         unsubscribers = [];
         inventoryBadgeManager.unregisterProvider(PROVIDER);
         memo = new Map();
+        setupSeen = null;
         removeAllDots();
     },
 };

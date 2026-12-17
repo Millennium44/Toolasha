@@ -728,6 +728,15 @@ function characterSetupSignature() {
 }
 
 /**
+ * The alchemy setup (gear, drinks, level, house, buffs, keep chance) as one string, for a caller
+ * that memoizes figures built on this module and must notice a change of setup.
+ * @returns {string}
+ */
+export function alchemySetupSignature() {
+    return characterSetupSignature();
+}
+
+/**
  * Bring both caches up to the current snapshot. Calculator runs outlive a price change (each
  * is re-checked against the prices it ran on before reuse) but not a change of character,
  * setup or bucket; finished alternatives outlive neither.
