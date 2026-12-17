@@ -1060,7 +1060,8 @@ class WhatsNew {
         if (shown.size === 0) return;
         storage
             .update(
-                unshown.key,
+                // Always set; the fallback names the key family for the sync coverage scan
+                unshown.key ?? this._stateKey(),
                 (current) => {
                     const record = storage.parseJSON(current ?? null, unshown.key, null);
                     if (!record || !Array.isArray(record.unshownIds) || record.unshownIds.length === 0)
@@ -1077,12 +1078,13 @@ class WhatsNew {
     }
 
     /** @private */
-    async _saveState(identity, schemaIds, offeredIds = [], unshown = null, key = this._stateKey()) {
+    async _saveState(identity, schemaIds, offeredIds = [], unshown = null, key = null) {
         // Immediate: this sits on the startup path before features initialise,
         // and riding the 3-second write debounce held the whole start for it
         await storage.setJSON(
-            // The key the record was read under: a character switch during startup must not move it
-            key,
+            // The key the record was read under: a character switch during startup must not move it. The
+            // fallback (never taken by applyPolicy) also names the key family for the sync coverage scan
+            key ?? this._stateKey(),
             // `offeredIds`: the re-offered settings already shown, as keys: a plain id (round 1) or `id#N`
             // (round N; see REOFFERED_SETTINGS). Round N is always saved with every earlier round, so a build
             // that knows only plain ids sees each one as offered, and its markOffered keeps the `#N` keys it
