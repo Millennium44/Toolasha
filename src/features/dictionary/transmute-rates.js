@@ -55,7 +55,7 @@ export function inferTransmuteTarget(sourceHrids, itemDetailMap) {
  * @param {Element} sourceItemElem - An `ItemDictionary_item` row
  * @returns {string|null}
  */
-function sourceItemHridOf(sourceItemElem) {
+export function sourceItemHridOf(sourceItemElem) {
     const fromIcon = getItemHridFromIconHref(getIconHref(sourceItemElem, 'items_sprite'));
     if (fromIcon) return fromIcon;
     const nameElem = sourceItemElem.querySelector('[class*="Item_name"]');

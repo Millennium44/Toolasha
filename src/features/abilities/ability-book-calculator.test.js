@@ -58,6 +58,19 @@ vi.mock('../../utils/tester-shop-nav.js', () => ({
     setShopFilter: (...args) => calls.filter.push(args),
 }));
 
+const sections = vi.hoisted(() => ({ made: [], updates: [] }));
+vi.mock('./book-transmute-section.js', () => ({
+    // A stand-in that records what the dictionary asks of it: the section itself has its own tests
+    createTransmuteSection: ({ targetHrid }) => {
+        if (!sections.covered?.includes(targetHrid)) return null;
+        const element = document.createElement('div');
+        element.className = 'tillLevelTransmute';
+        sections.made.push(targetHrid);
+        return { element, update: (n) => sections.updates.push(n), refreshDefaults: () => {}, dispose: () => {} };
+    },
+    disposeTransmuteSections: () => {},
+}));
+
 const { default: abilityBookCalculator } = await import('./ability-book-calculator.js');
 
 /** Each level costs 1,000 more experience than the last, up to the level 200 cap */
@@ -333,5 +346,109 @@ describe('an Iron Cow valuing items at Vendor or Best', () => {
         await abilityBookCalculator.injectCalculator(el, { level: 9, xp: table[9] }, 500, '/items/poke');
 
         expect(el.textContent).toContain('Cost: 200 / 180 (ask / bid)');
+    });
+});
+
+describe('an item that is not an ability book', () => {
+    const essence = (name) => ({
+        name,
+        alchemyDetail: {
+            bulkMultiplier: 10,
+            transmuteSuccessRate: 0.7,
+            transmuteDropTable: ['abyssal_essence', 'golem_essence', 'twilight_essence'].map((n) => ({
+                itemHrid: `/items/${n}`,
+                dropRate: 0.333333,
+                minCount: 1,
+                maxCount: 1,
+            })),
+        },
+    });
+    const gear = (name, hrid) => ({
+        name,
+        alchemyDetail: {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 0.5,
+            transmuteDropTable: [
+                { itemHrid: hrid, dropRate: 0.9, minCount: 1, maxCount: 1 },
+                { itemHrid: '/items/star_fragment', dropRate: 0.1, minCount: 1, maxCount: 1 },
+            ],
+        },
+    });
+    beforeEach(() => {
+        game.data = {
+            levelExperienceTable: table,
+            abilityDetailMap: { '/abilities/poke': {} },
+            itemDetailMap: {
+                '/items/abyssal_essence': essence('Abyssal Essence'),
+                '/items/golem_essence': essence('Golem Essence'),
+                '/items/twilight_essence': essence('Twilight Essence'),
+                '/items/rock': { name: 'Rock' },
+                '/items/star_fragment': { name: 'Star Fragment' },
+                '/items/gear_a': gear('Gear A', '/items/gear_a'),
+                '/items/gear_b': gear('Gear B', '/items/gear_b'),
+            },
+        };
+        sections.covered = ['/items/golem_essence', '/items/star_fragment'];
+        sections.made.length = 0;
+        sections.updates.length = 0;
+    });
+    const page = (title, listed = []) => {
+        const el = panel();
+        el.innerHTML =
+            `<h1 class="ItemDictionary_title__27cTd">${title}</h1>` +
+            `<div class="ItemDictionary_transmutedFrom__x">${listed
+                .map(
+                    (hrid) =>
+                        `<div class="ItemDictionary_item__y"><svg><use href="/static/media/items_sprite.abc.svg#${hrid.split('/').pop()}"></use></svg></div>`
+                )
+                .join('')}</div>`;
+        document.body.appendChild(el);
+        return el;
+    };
+
+    test('an item another item transmutes into gets a Want box and the section, wanting 1 to start', async () => {
+        const el = page('Golem Essence');
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(sections.made).toEqual(['/items/golem_essence']);
+        const want = el.querySelector('#tillLevelWant');
+        expect(want.value).toBe('1');
+        expect(el.querySelector('.tillLevel .tillLevelTransmute')).not.toBeNull();
+        expect(sections.updates).toEqual([1]);
+        // No book parts: no level, no buy button
+        expect(el.querySelector('#tillLevelInput')).toBeNull();
+        expect(el.querySelector('button')).toBeNull();
+
+        want.value = '25';
+        want.dispatchEvent(new Event('change'));
+        want.value = '0';
+        want.dispatchEvent(new Event('keyup'));
+        want.value = '';
+        want.dispatchEvent(new Event('change'));
+        expect(sections.updates).toEqual([1, 25, null, null]);
+
+        // A second pass over the same page draws nothing twice
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(el.querySelectorAll('.tillLevel')).toHaveLength(1);
+    });
+
+    test('an item nothing transmutes into gets nothing', async () => {
+        const el = page('Rock');
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(el.querySelector('.tillLevel')).toBeNull();
+        expect(sections.made).toEqual([]);
+    });
+
+    test('a title in another language: the Transmuted From list names the item', async () => {
+        const el = page('星光碎片', ['/items/gear_a', '/items/gear_b']);
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(sections.made).toEqual(['/items/star_fragment']);
+        // The essences list the same three items each, so such a list names no one item: nothing is drawn
+        const essences = page('魔像精华', [
+            '/items/abyssal_essence',
+            '/items/twilight_essence',
+            '/items/golem_essence',
+        ]);
+        await abilityBookCalculator.handleItemDictionary(essences);
+        expect(essences.querySelector('.tillLevel')).toBeNull();
     });
 });
