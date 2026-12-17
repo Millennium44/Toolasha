@@ -55,6 +55,7 @@ const keepState = vi.hoisted(() => ({ kept: new Set() }));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (id) => {
+            if (id === 'skillbook') return settings.skillbook ?? true;
             if (id === 'itemTooltip_hideInEnhanceSelector') return settings.hideInEnhanceSelector;
             if (id === 'itemTooltip_loadoutMarks') return settings.loadoutMarksEnabled;
             if (id === 'itemTooltip_selfUseAlchemy') return settings.selfUseAlchemy;
@@ -126,6 +127,7 @@ vi.mock('../../core/data-manager.js', () => {
         '/items/vampirism': {
             name: 'Vampirism',
             alchemyDetail: {
+                transmuteSuccessRate: 0.5,
                 transmuteDropTable: [
                     { itemHrid: '/items/frenzy', dropRate: 0.3, minCount: 1, maxCount: 1 },
                     { itemHrid: '/items/puncture', dropRate: 0.3, minCount: 1, maxCount: 1 },
@@ -133,7 +135,7 @@ vi.mock('../../core/data-manager.js', () => {
                 ],
             },
         },
-        '/items/frenzy': { name: 'Frenzy' },
+        '/items/frenzy': { name: 'Frenzy', abilityBookDetail: { experienceGain: 10 } },
         // A refined cape as the game sends it: untradable, back slot, itself and a Philosopher's Stone
         '/items/gatherer_cape_refined': {
             name: 'Gatherer Cape (Refined)',
@@ -2357,6 +2359,67 @@ describe('instead of buying', () => {
         priceState.info['/items/cheese'] = { ask: 10 };
         const none = (await hoverCheese()).querySelector('.mwi-alchemy-instead [title^="Instead of buying"]').title;
         expect(none).not.toContain('selling instead');
+    });
+
+    describe('the pointer to the dictionary calculator', () => {
+        const HINT = 'Amounts: item dictionary \u2192 Get it by transmuting';
+        const hover = async (name) => {
+            const el = itemTooltip(name);
+            observerState.handler(el);
+            for (let i = 0; i < 40; i++) await Promise.resolve();
+            return el;
+        };
+        const vampirismToFrenzy = () => ({
+            actionType: 'transmute',
+            itemHrid: '/items/vampirism',
+            actionsPerHour: 100,
+            successRate: 0.5,
+            requirementCosts: [{ itemHrid: '/items/vampirism', count: 1, price: 100 }],
+            catalystCostPerHour: 0,
+            totalTeaCostPerHour: 0,
+            dropRevenues: [],
+        });
+
+        beforeEach(() => {
+            settings.insteadOfBuying = true;
+            alchemyState.candidates = { 'transmute|/items/vampirism': [vampirismToFrenzy()] };
+        });
+
+        test('a book the calculator covers gets it as the last muted line of the group, when a route beats the ask', async () => {
+            priceState.info = { '/items/frenzy': { ask: 1000, bid: 900 }, '/items/vampirism': { ask: 100, bid: 90 } };
+            const section = (await hover('Frenzy')).querySelector('.mwi-alchemy-instead');
+            expect(section.textContent).toContain('Transmute Vampirism');
+            expect(section.textContent.endsWith(HINT)).toBe(true);
+            expect(section.textContent.match(/Amounts:/g)).toHaveLength(1);
+        });
+
+        test('it shows under the no-cheaper-route line too, since that group renders', async () => {
+            priceState.info = { '/items/frenzy': { ask: 100, bid: 90 }, '/items/vampirism': { ask: 700, bid: 600 } };
+            const section = (await hover('Frenzy')).querySelector('.mwi-alchemy-instead');
+            expect(section.textContent).toContain('No alchemy route beats');
+            expect(section.textContent.endsWith(HINT)).toBe(true);
+        });
+
+        test('no group, no hint; and an item the calculator does not cover gets none', async () => {
+            // Frenzy with no real ask: the group draws nothing
+            priceState.info = { '/items/vampirism': { ask: 100, bid: 90 } };
+            expect((await hover('Frenzy')).textContent).not.toContain(HINT);
+            // Cheese has its group (the sword route) but is not a transmutable book
+            priceState.info = { '/items/cheese': { ask: 10, bid: 9 }, '/items/cheese_sword': { ask: 50, bid: 45 } };
+            alchemyState.candidates = { 'decompose|/items/cheese_sword': [swordDecompose()] };
+            const cheese = await hover('Cheese');
+            expect(cheese.querySelector('.mwi-alchemy-instead')).not.toBeNull();
+            expect(cheese.textContent).not.toContain(HINT);
+        });
+
+        test('the book calculator setting off draws no hint, as the dictionary shows no section', async () => {
+            settings.skillbook = false;
+            priceState.info = { '/items/frenzy': { ask: 1000, bid: 900 }, '/items/vampirism': { ask: 100, bid: 90 } };
+            const section = (await hover('Frenzy')).querySelector('.mwi-alchemy-instead');
+            expect(section.textContent).toContain('Transmute Vampirism');
+            expect(section.textContent).not.toContain(HINT);
+            delete settings.skillbook;
+        });
     });
 
     test('an unpriced output stays visible as a short suffix on the headline', () => {

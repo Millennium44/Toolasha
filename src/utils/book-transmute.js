@@ -105,6 +105,19 @@ export function transmuteSourcesOf(targetHrid, itemDetailMap) {
 }
 
 /**
+ * Whether the Item Dictionary's "Get it by transmuting" calculator covers an item: an ability book that some
+ * other item transmutes into. The dictionary only draws it while the player is below the ability's cap, which
+ * this cannot know, so a pointer to it is a hint, not a promise.
+ * @param {string} itemHrid
+ * @param {Object} itemDetailMap - The game's item map
+ * @returns {boolean}
+ */
+export function coveredByTransmuteCalculator(itemHrid, itemDetailMap) {
+    if (!itemHrid || !itemDetailMap?.[itemHrid]?.abilityBookDetail) return false;
+    return transmuteSourcesOf(itemHrid, itemDetailMap).length > 0;
+}
+
+/**
  * What transmuting one source item gives, per target book.
  *
  * @param {Object} input
