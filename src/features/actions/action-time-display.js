@@ -1023,6 +1023,7 @@ class ActionTimeDisplay {
         queueMenu.querySelectorAll('.mwi-queue-action-time').forEach((el) => el.remove());
         queueMenu.querySelectorAll('.mwi-queue-action-profit').forEach((el) => el.remove());
         queueMenu.querySelectorAll('.mwi-queue-action-xp').forEach((el) => el.remove());
+        queueMenu.querySelectorAll('.mwi-queue-action-catalysts').forEach((el) => el.remove());
         queueMenu.querySelectorAll(`.${ZONE_SIM_CLASS}`).forEach((el) => el.remove());
         queueMenu.querySelectorAll(`.${QUEUE_SIM_HEADER_CLASS}`).forEach((el) => el.remove());
         const existingTotal = document.querySelector('#mwi-queue-total-time');
@@ -4296,10 +4297,12 @@ class ActionTimeDisplay {
      * @param {boolean} [options.countSelfReturns=true] - Whether a transmute's expected
      *   self-returns stretch its input into more attempts. The action bar passes false: it shows
      *   the input-count floor and states the self-return estimate on its own line.
+     * @param {boolean} [options.ignoreCatalyst=false] - Leave the catalyst out of the limit, for the
+     *   queue's catalyst estimate: a row capped by the catalysts it holds can never show a shortage
      * @returns {Object|null} {maxActions: number, limitType: string, isEstimated: boolean} or null if unlimited
      */
     calculateMaterialLimit(actionDetails, inventoryLookup, artisanBonus, actionObj = null, options = {}) {
-        const { countSelfReturns = true } = options;
+        const { countSelfReturns = true, ignoreCatalyst = false } = options;
         if (!actionDetails || !inventoryLookup) {
             return null;
         }
@@ -4420,7 +4423,7 @@ class ActionTimeDisplay {
                     }
                 }
 
-                if (actionObj.secondaryItemHash) {
+                if (actionObj.secondaryItemHash && !ignoreCatalyst) {
                     const { itemHrid: catalystHrid } = this.parseItemHash(actionObj.secondaryItemHash);
                     if (catalystHrid) {
                         noteProvenance(catalystHrid);
@@ -4535,6 +4538,121 @@ class ActionTimeDisplay {
         if (!upgradeHrid || !actionObj?.primaryItemHash) return 0;
         const { itemHrid, level } = this.parseItemHash(actionObj.primaryItemHash);
         return itemHrid === upgradeHrid && Number.isFinite(level) && level > 0 ? level : 0;
+    }
+
+    /**
+     * The catalysts one queued alchemy row will use, for the "catalysts: ~N" line and the footer.
+     *
+     * The draw per attempt is the one the material limit and the ledger already use
+     * ({@link getAlchemyQueuedSuccessRate}: a catalyst is spent on each success). The attempts are
+     * the row's own: a counted row's remaining request, or, for an endless row, the attempts that
+     * fit in the sim window. Both are capped by everything the row needs except its catalyst, so a
+     * row never claims catalysts for attempts its input or coins cannot pay for, and a row whose
+     * catalysts bind still shows the shortfall instead of being cut to what is held.
+     *
+     * @param {Object} actionDetails - Action detail object
+     * @param {Object} actionObj - The queued (or running) action
+     * @param {Object} inventoryLookup - The queue's running ledger; read, never mutated
+     * @returns {{catalystHrid: string, needed: number, windowed: boolean, attempts: number}|null} Null for a
+     *   row that is not an alchemy action with a catalyst set
+     */
+    queueCatalystNeed(actionDetails, actionObj, inventoryLookup) {
+        try {
+            if (actionDetails?.type !== '/action_types/alchemy' || !actionObj?.secondaryItemHash) return null;
+            if (!actionObj.primaryItemHash || !getAlchemyTypeFromActionHrid(actionObj.actionHrid)) return null;
+            const { itemHrid: catalystHrid } = this.parseItemHash(actionObj.secondaryItemHash);
+            const { itemHrid: alchItemHrid } = this.parseItemHash(actionObj.primaryItemHash);
+            if (!catalystHrid || !alchItemHrid) return null;
+            const windowed = !actionObj.hasMaxCount;
+            let attempts;
+            if (windowed) {
+                const timeData = this.calculateActionTime(actionDetails, actionObj.actionHrid, actionObj);
+                if (!timeData || !(timeData.actionTime > 0)) return null;
+                attempts = Math.floor(
+                    (ZONE_SIM_HOURS * 3600 * calculateEfficiencyMultiplier(timeData.totalEfficiency)) /
+                        timeData.actionTime
+                );
+            } else {
+                attempts = Math.max(0, Math.floor(actionObj.maxCount - actionObj.currentCount));
+            }
+            const limit = this.calculateMaterialLimit(
+                actionDetails,
+                inventoryLookup,
+                this.getArtisanBonusForAction(actionDetails, actionObj),
+                actionObj,
+                { ignoreCatalyst: true }
+            );
+            if (limit && Number.isFinite(limit.maxActions))
+                attempts = Math.min(attempts, Math.max(0, limit.maxActions));
+            const alchItemDetails = dataManager.getItemDetails(alchItemHrid);
+            const perAttempt = this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj);
+            if (!(perAttempt > 0) || !Number.isFinite(attempts)) return null;
+            return { catalystHrid, needed: Math.ceil(attempts * perAttempt), windowed, attempts };
+        } catch (error) {
+            console.error('[ActionTimeDisplay] Working out a queued row’s catalysts failed:', error);
+            return null;
+        }
+    }
+
+    /**
+     * Fold one row's catalyst need into the footer tally.
+     * @param {{byHrid: Object, windowed: boolean}} tally - The running tally
+     * @param {{catalystHrid: string, needed: number, windowed: boolean}|null} need - From {@link queueCatalystNeed}
+     * @param {boolean} [behindEndless=false] - The row sits behind an endless action, so it is counted as if that ends
+     */
+    addCatalystNeed(tally, need, behindEndless = false) {
+        if (!need) return;
+        if (behindEndless) tally.behindEndless = true;
+        tally.byHrid[need.catalystHrid] = (tally.byHrid[need.catalystHrid] || 0) + need.needed;
+        if (need.windowed) tally.windowed = true;
+    }
+
+    /**
+     * Draw a row's catalyst estimate on its own line, as the XP line does.
+     * @param {HTMLElement} actionDiv - The row
+     * @param {{catalystHrid: string, needed: number, windowed: boolean}|null} need - From {@link queueCatalystNeed}
+     */
+    appendQueueRowCatalysts(actionDiv, need) {
+        if (!need) return;
+        const div = document.createElement('div');
+        div.className = 'mwi-queue-action-catalysts';
+        div.style.cssText = `
+            color: var(--text-color-secondary, ${config.COLOR_TEXT_SECONDARY});
+            font-size: 0.85em;
+            margin-top: 2px;
+        `;
+        div.textContent = `catalysts: ~${formatLargeNumber(need.needed)}`;
+        div.title = need.windowed
+            ? 'Catalysts this endless row uses over the 24 hour sim window, capped by the input and coins it holds.'
+            : 'Catalysts this row uses for the actions still queued, capped by the input and coins it holds.';
+        const container = actionDiv.querySelector('[class*="QueuedActions_actionText"]');
+        (container || actionDiv).appendChild(div);
+    }
+
+    /**
+     * The footer's catalyst lines, or '' when no queued row uses a catalyst.
+     * @param {{byHrid: Object, windowed: boolean}} tally - What the rows need, by catalyst
+     * @param {Object} held - Inventory counts by hrid at the start of the pass
+     * @returns {string} HTML to append after the total lines
+     */
+    queueCatalystTotalText(tally, held) {
+        const hrids = Object.keys(tally?.byHrid || {}).filter((hrid) => tally.byHrid[hrid] > 0);
+        if (hrids.length === 0) return '';
+        const lines = hrids.map((hrid) => {
+            const needed = tally.byHrid[hrid];
+            const have = held?.[hrid] || 0;
+            const name = dataManager.getItemDetails(hrid)?.name || hrid;
+            const short = have < needed;
+            const style = short ? ` style="color: ${config.COLOR_LOSS};"` : '';
+            return `<br><span${style}>Catalysts: ~${formatLargeNumber(needed)} ${name} needed, you hold ${formatLargeNumber(have)}</span>`;
+        });
+        const note = tally.windowed
+            ? '<br><span style="font-weight: normal; font-size: 0.85em;">(∞ actions counted over the sim window)</span>'
+            : '';
+        const behind = tally.behindEndless
+            ? '<br><span style="font-weight: normal; font-size: 0.85em;">(counted as if the endless action before it ends)</span>'
+            : '';
+        return lines.join('') + note + behind;
     }
 
     /**
@@ -4891,7 +5009,9 @@ class ActionTimeDisplay {
      * @param {Object} timing - The row's timing, needing only {count, isTrulyInfinite}
      * @param {Object} [options] - {creditStochastic} — false credits deterministic outputs only,
      *   which is what the activity projection wants: it warns about an idle alt, so an expected
-     *   yield that may not arrive must not push its deadline out
+     *   yield that may not arrive must not push its deadline out. {ignoreCatalyst} — true neither
+     *   caps the row by its catalyst nor spends it: the footer's "what would the queue need"
+     *   ledger, where a shortfall must not shrink the rows after it
      * @returns {number} Actions actually paid for, which is what the row performs
      */
     deductQueueActionMaterials(inventoryLookup, actionDetails, actionObj, timing, options = {}) {
@@ -4915,6 +5035,7 @@ class ActionTimeDisplay {
         const creditStochastic = options.creditStochastic !== false;
         const limit = this.calculateMaterialLimit(actionDetails, inventoryLookup, artisanBonus, actionObj, {
             countSelfReturns: creditStochastic,
+            ignoreCatalyst: options.ignoreCatalyst === true,
         });
         if (limit && Number.isFinite(limit.maxActions)) {
             performed = Math.min(performed, Math.max(0, limit.maxActions));
@@ -4978,7 +5099,7 @@ class ActionTimeDisplay {
                     alchemyType && alchemyType !== 'coinify' ? getAlchemyCoinCost(alchItemDetails, alchemyType) : 0;
                 spend('/items/coin', performed * alchemyCoinCost);
 
-                if (actionObj.secondaryItemHash) {
+                if (actionObj.secondaryItemHash && options.ignoreCatalyst !== true) {
                     const { itemHrid: catalystHrid } = this.parseItemHash(actionObj.secondaryItemHash);
                     spend(
                         catalystHrid,
@@ -5191,6 +5312,7 @@ class ActionTimeDisplay {
             queueMenu.querySelectorAll('.mwi-queue-action-time').forEach((el) => el.remove());
             queueMenu.querySelectorAll('.mwi-queue-action-profit').forEach((el) => el.remove());
             queueMenu.querySelectorAll('.mwi-queue-action-xp').forEach((el) => el.remove());
+            queueMenu.querySelectorAll('.mwi-queue-action-catalysts').forEach((el) => el.remove());
             queueMenu.querySelectorAll(`.${ZONE_SIM_CLASS}`).forEach((el) => el.remove());
             queueMenu.querySelectorAll(`.${QUEUE_SIM_HEADER_CLASS}`).forEach((el) => el.remove());
             const existingTotal = document.querySelector('#mwi-queue-total-time');
@@ -5232,6 +5354,13 @@ class ActionTimeDisplay {
             // missing on its own. A row with no XP total marks this tally incomplete rather than
             // adding a zero, so the footer's Total XP says `+ [?]` instead of reading low.
             const xpTally = { total: 0, hasAny: false, incomplete: false };
+            // Catalysts the alchemy rows will use, against what the bag held before the ledger
+            // spent anything (a second lookup: the ledger below is mutated row by row)
+            const catalystTally = { byHrid: {}, windowed: false, behindEndless: false };
+            const heldAtStart = this.buildInventoryLookup(dataManager.getInventory()).byHrid;
+            // The same queue walked as if every catalyst were on hand: the timing ledger above caps a row
+            // by the catalysts held, so two rows would each claim the input the first one's shortfall left
+            const catalystLedger = this.buildInventoryLookup(dataManager.getInventory());
 
             // Detect current action from DOM so we can avoid double-counting
             let currentAction = null;
@@ -5401,6 +5530,15 @@ class ActionTimeDisplay {
                     // to be charged. `count` is 0 for an action with no count, so the
                     // helper's own `performed <= 0` guard is what stops the endless case,
                     // and a material-limited one still spends what it performs.
+                    const currentNeed = this.queueCatalystNeed(actionDetails, currentAction, catalystLedger);
+                    this.addCatalystNeed(catalystTally, currentNeed);
+                    this.deductQueueActionMaterials(
+                        catalystLedger,
+                        actionDetails,
+                        currentAction,
+                        { count: currentNeed ? currentNeed.attempts : count },
+                        { ignoreCatalyst: true }
+                    );
                     this.deductQueueActionMaterials(inventoryLookup, actionDetails, currentAction, { count });
 
                     // The running action has no row of its own in the edit menu, but it is part of
@@ -5624,6 +5762,17 @@ class ActionTimeDisplay {
                     }
                 }
 
+                // Read before this row spends its materials: its own input and coins cap it
+                const catalystNeed = this.queueCatalystNeed(actionDetails, actionObj, catalystLedger);
+                this.addCatalystNeed(catalystTally, catalystNeed, !isReachable);
+                this.deductQueueActionMaterials(
+                    catalystLedger,
+                    actionDetails,
+                    actionObj,
+                    { count: catalystNeed ? catalystNeed.attempts : count, isTrulyInfinite },
+                    { ignoreCatalyst: true }
+                );
+
                 // Spend this row's materials before the next row is costed — the queue runs in
                 // order, so without this every row claims the whole starting bag
                 this.deductQueueActionMaterials(inventoryLookup, actionDetails, actionObj, {
@@ -5752,6 +5901,7 @@ class ActionTimeDisplay {
                     this.appendQueueRowXp(actionDiv, skillXp);
                     if (isReachable) this.addQueueXp(xpTally, skillXp);
                 }
+                this.appendQueueRowCatalysts(actionDiv, catalystNeed);
             }
 
             // One button for the whole queue, above the rows it covers
@@ -5795,7 +5945,7 @@ class ActionTimeDisplay {
             // Total XP sits under Total profit, and is written here rather than in the async pass
             // because it needs nothing from the market: a queue with the value line switched off,
             // or with nothing the market can answer, still shows it.
-            const xpText = this.queueXpTotalText(xpTally);
+            const xpText = this.queueXpTotalText(xpTally) + this.queueCatalystTotalText(catalystTally, heldAtStart);
 
             totalDiv.innerHTML = totalText + xpText;
             if (unmatchedRows > 0) totalDiv.title = this.unmatchedRowsTitle(unmatchedRows);

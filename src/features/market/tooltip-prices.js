@@ -71,6 +71,8 @@ import {
 } from '../../utils/self-use-alchemy.js';
 import { maximizeChainRatio } from '../../utils/decompose-chain-value.js';
 import { getScrollBuffSeconds } from '../../utils/scroll-buff.js';
+import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
+import { retransmuteValue, describeRetransmutePolicy, RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import selfUseWanted, {
     KEEP_SECTION_CLASS,
     MARK_MEANING_SETTING,
@@ -246,6 +248,27 @@ function buySideWord() {
 function formatInsteadUnitsPerHour(unitsPerHour) {
     if (unitsPerHour < 10) return unitsPerHour.toFixed(1);
     return unitsPerHour >= 1000 ? formatKMB(unitsPerHour) : String(Math.round(unitsPerHour));
+}
+
+/** The heading and list wrapper every tooltip section uses, matching the "Profits:" section */
+function sectionHeading(text) {
+    return `<div style="font-weight: bold; margin-bottom: 4px;">${text}</div><div style="font-size: 0.9em; margin-left: 8px;">`;
+}
+
+/**
+ * The muted last line of the "Instead of buying" group for an ability book the Item Dictionary's transmuting
+ * calculator covers: where to find how many source items a number of books takes. Nothing for any other item,
+ * or while the book calculator's own setting is off (the dictionary then draws no calculator).
+ * @param {string} itemHrid
+ * @returns {string}
+ */
+function calculatorHintHTML(itemHrid) {
+    if (!itemHrid || !config.getSetting('skillbook')) return '';
+    if (!coveredByTransmuteCalculator(itemHrid, dataManager.getInitClientData()?.itemDetailMap)) return '';
+    return (
+        `<div style="opacity: 0.7; font-size: 0.9em; margin-top: 2px;">` +
+        'Amounts: item dictionary \u2192 Get it by transmuting</div>'
+    );
 }
 
 /**
@@ -1313,8 +1336,8 @@ class TooltipPrices {
                 INSTEAD_SECTION_CLASS
             );
             div.innerHTML = found.alternatives.length
-                ? this.buildInsteadOfBuyingHTML(found.targetAsk, found.alternatives)
-                : this.buildNoCheaperRouteHTML(found.noRouteUncertain);
+                ? this.buildInsteadOfBuyingHTML(found.targetAsk, found.alternatives, itemHrid)
+                : this.buildNoCheaperRouteHTML(found.noRouteUncertain, itemHrid);
             tooltipText.appendChild(div);
         } catch (error) {
             console.error('[TooltipPrices] Instead-of-buying lines failed:', error);
@@ -1343,8 +1366,8 @@ class TooltipPrices {
                 return;
             }
             section.innerHTML = alternatives.length
-                ? this.buildInsteadOfBuyingHTML(targetAsk, alternatives)
-                : this.buildNoCheaperRouteHTML(noRouteUncertain);
+                ? this.buildInsteadOfBuyingHTML(targetAsk, alternatives, itemHrid)
+                : this.buildNoCheaperRouteHTML(noRouteUncertain, itemHrid);
             section.style.display = '';
             dom.fixTooltipOverflow(tooltipElement, { forceTop: config.getSetting('itemTooltip_pinTop') });
         } catch (error) {
@@ -1356,13 +1379,16 @@ class TooltipPrices {
      * The dim line for an item that has alchemy sources, none of which beat its price on the
      * player's buy side (the ask, bid or bid +1, as the routes were compared).
      * @param {boolean} [uncertain] - A losing route had an unpriced output, so pricing it could change the answer
+     * @param {string} [itemHrid] - The hovered item, for the pointer to the dictionary calculator
      * @returns {string}
      */
-    buildNoCheaperRouteHTML(uncertain = false) {
+    buildNoCheaperRouteHTML(uncertain = false, itemHrid = '') {
         return (
             '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' +
+            sectionHeading('Instead of buying:') +
             `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${escapeAttribute(insteadTitle())}">` +
-            `Instead of buying: no alchemy route beats the ${buySideWord()}${uncertain ? ' (some outputs unpriced)' : ''}</div></div>`
+            `• No alchemy route beats the ${buySideWord()}${uncertain ? ' (some outputs unpriced)' : ''}</div>` +
+            `${calculatorHintHTML(itemHrid)}</div></div>`
         );
     }
 
@@ -1370,15 +1396,19 @@ class TooltipPrices {
      * The "Instead of buying" section's contents.
      * @param {number} targetAsk
      * @param {Array<Object>} alternatives - From `liveAlternatives`, cheapest first
+     * @param {string} [itemHrid] - The hovered item, for the pointer to the dictionary calculator
      * @returns {string}
      */
-    buildInsteadOfBuyingHTML(targetAsk, alternatives) {
+    buildInsteadOfBuyingHTML(targetAsk, alternatives, itemHrid = '') {
+        if (!alternatives.length) return '';
         const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
-        let html = '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">';
+        let html =
+            '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' +
+            sectionHeading('Instead of buying:');
         for (const alt of alternatives) {
             const verb = ['decompose', 'coinify'].includes(alt.actionType) ? alt.actionType : 'transmute';
             const atLeast = alt.partlyUnpriced ? '≥' : '';
-            const mode = config.getSettingValue(INSTEAD_HEADLINE_SETTING, 'perUnit');
+            const mode = config.getSettingValue(INSTEAD_HEADLINE_SETTING, 'perHour');
             const hasRate = alt.savingPerHour !== null && alt.savingPerHour !== undefined && alt.secondsPerUnit > 0;
             const units = hasRate ? formatInsteadUnitsPerHour(3600 / alt.secondsPerUnit) : '';
             const overRate = alt.timeCostPerUnit > 0;
@@ -1389,26 +1419,33 @@ class TooltipPrices {
                 return `<span style="color: ${color}; font-weight: bold;">${figure}</span>`;
             };
             const perUnitText = `${atLeast}${formatKMB(alt.saving)}/unit`;
-            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(alt.savingPerHour)}/hr of alchemy${
+            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(alt.savingPerHour)}/hr${
                 overRate ? ' over your gold rate' : ''
             }`;
+            // The hourly rate leads every line, the other figures follow in the brackets
+
             let headline;
             const extra = [];
-            if (hasRate && mode === 'perHour') {
-                headline = ` — ${mark(overRateText, alt.savingPerHour)}, using ~${units}/hr · saves ${perUnitText}`;
-                if (overRate) extra.push(`alchemy ${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
+            const detail = [`saves ${perUnitText}`];
+            if (hasRate) detail.push(`~${units} units/hr`);
+            if (hasRate && mode === 'perUnit') {
+                // The per-unit saving leads; the hourly figures move into the brackets
+                headline = mark(`saves ${perUnitText}`, alt.saving);
+                detail.length = 0;
+                detail.push(overRateText, `~${units} units/hr`);
+                if (overRate) extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
             } else if (hasRate && mode === 'grossPerHour') {
-                const grossText = `${atLeast}${formatKMB(grossPerHour)}/hr of alchemy`;
-                headline = ` — ${mark(grossText, grossPerHour)}, using ~${units}/hr · saves ${perUnitText}`;
-                if (overRate) extra.push(`${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr over your gold rate`);
-            } else {
-                headline = ` — saves ${mark(perUnitText, alt.saving)}`;
-                if (hasRate) {
-                    headline += overRate
-                        ? ` — ${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr of alchemy over your gold rate, using ~${units}/hr`
-                        : ` — ${atLeast}${formatKMB(alt.savingPerHour)} per hour of alchemy if you use ~${units}/hr`;
-                    if (overRate) extra.push(`alchemy ${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
+                headline = mark(`${atLeast}${formatKMB(grossPerHour)}/hr`, grossPerHour);
+                if (overRate) {
+                    detail.push(`${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr over your gold rate`);
+                    extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
                 }
+            } else if (hasRate) {
+                headline = mark(overRateText, alt.savingPerHour);
+                if (overRate) extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
+            } else {
+                headline = mark(`saves ${perUnitText}`, alt.saving);
+                detail.shift();
             }
             // By-products worth more than the input make the route pay to run: say gain, not a minus sign.
             // An unpriced output makes the cost an upper bound, so the gain is a lower bound
@@ -1444,10 +1481,12 @@ class TooltipPrices {
             // The whole line carries the answer's color, so it reads at a glance: green when the route saves
             const lineColor = alt.saving < 0 ? config.COLOR_TOOLTIP_LOSS : config.COLOR_TOOLTIP_PROFIT;
             html += `<div style="color: ${lineColor};" title="${hover}">`;
-            html += `Instead of buying: ${verb} ${nameOf(alt.sourceHrid)}${headline}${caveat}`;
+            const label = verb.charAt(0).toUpperCase() + verb.slice(1);
+            const brackets = detail.length ? ` (${detail.join(', ')})` : '';
+            html += `• ${label} ${nameOf(alt.sourceHrid)}: ${headline}${brackets}${caveat}`;
             html += '</div>';
         }
-        html += '</div>';
+        html += `${calculatorHintHTML(itemHrid)}</div></div>`;
         return html;
     }
 
@@ -1488,8 +1527,11 @@ class TooltipPrices {
      * @returns {string}
      */
     buildInsteadOfSellingHTML(sellValue, routes, divided = true, bestLoser = null) {
+        if (!routes.length && !bestLoser) return '';
         const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
-        let html = divided ? '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' : '<div>';
+        let html =
+            (divided ? '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' : '<div>') +
+            sectionHeading('Instead of selling:');
         for (const route of routes) {
             const atLeast = route.partlyUnpriced ? '≥' : '';
             const figure = `${atLeast}${formatKMB(route.valuePerUnit)}/unit`;
@@ -1503,7 +1545,7 @@ class TooltipPrices {
             // Per hour of alchemy, like the "Instead of buying" figure: over the gold rate when one is charged
             const gainPerHour = route.secondsPerUnit > 0 ? (route.margin * 3600) / route.secondsPerUnit : null;
             const overRate = route.timeCostPerUnit > 0 ? ' over your gold rate' : '';
-            const hourly = gainPerHour > 0 ? ` (${atLeast}+${formatKMB(gainPerHour)}/hr${overRate})` : '';
+            const hourly = gainPerHour > 0 ? `${atLeast}+${formatKMB(gainPerHour)}/hr${overRate}` : '';
             if (hourly) parts.push(`${atLeast}${formatKMB(gainPerHour)}/hr of alchemy more than selling${overRate}`);
             const caveat = route.partlyUnpriced
                 ? '<span style="opacity: 0.7; font-size: 0.9em;"> (an output unpriced)</span>'
@@ -1512,9 +1554,14 @@ class TooltipPrices {
             if (missing) parts.push(missing);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
             html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
-            html += `Instead of selling: ${route.actionType} — `;
-            html += `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${figure}</span>`;
-            html += ` vs ${formatKMB(sellValue)} after tax${hourly}${caveat}</div>`;
+            const label = route.actionType.charAt(0).toUpperCase() + route.actionType.slice(1);
+            const versus = `vs ${formatKMB(sellValue)} after tax`;
+            const bold = (text) =>
+                `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;
+            // The hourly gain leads; without one the per-unit value leads
+            html += hourly
+                ? `• ${label}: ${bold(hourly)} (${figure} ${versus})${caveat}</div>`
+                : `• ${label}: ${bold(figure)} ${versus}${caveat}</div>`;
         }
         if (!routes.length && bestLoser) {
             const atLeast = bestLoser.partlyUnpriced ? '≥' : '';
@@ -1539,10 +1586,10 @@ class TooltipPrices {
             const hover = escapeAttribute(parts.length ? `${sellingTitle()}\n${parts.join(' · ')}` : sellingTitle());
             // Red: selling beats every alchemy action, so the line reads at a glance like the winning ones
             html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${hover}">`;
-            html += `Instead of selling: selling wins — ${formatKMB(sellValue)} after tax vs best alchemy `;
+            html += `• Selling wins: ${formatKMB(sellValue)} after tax vs best alchemy `;
             html += `${atLeast}${formatKMB(bestLoser.valuePerUnit)}/unit (${bestLoser.actionType})${caveat}</div>`;
         }
-        html += '</div>';
+        html += '</div></div>';
         return html;
     }
 
@@ -2634,6 +2681,26 @@ class TooltipPrices {
             return partialDiff !== 0 ? partialDiff : b.profitPerHour - a.profitPerHour;
         });
 
+        // The Retransmute line under Transmute: the alchemy panel's own figure, worked from the same sale-valued
+        // transmute result (never the personal-use one) under the equipped setup; absent unless it differs
+        const retransmute =
+            config.getSetting('itemTooltip_multiActionProfit') && config.getSetting(RETRANSMUTE_SETTING)
+                ? this.buildRetransmuteTooltipFigure(
+                      // the equipped setup, as the panel works it: `calculateAllProfits` prices the best
+                      // catalyst and tea, which later attempts under the equipped setup would not use
+                      alchemyProfits?.transmute
+                          ? alchemyProfitCalculator.calculateTransmuteProfit(
+                                itemHrid,
+                                true,
+                                null,
+                                null,
+                                null,
+                                enhancementLevel
+                            )
+                          : null
+                  )
+                : null;
+
         // Check if item is craftable (has a production action)
         const isCraftable = profitCalculator.findProductionAction(itemHrid) !== null;
 
@@ -2706,6 +2773,29 @@ class TooltipPrices {
             }
 
             html += '</div>';
+
+            if (retransmute && profit.actionType === 'transmute') {
+                const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
+                const perActionColor = retransmute.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
+                // The mark follows the equipped result's own missing prices (an unpriced tea the optimized row drops
+                // still counts here), or a chain book with no real order (a floor)
+                const plainOutput = (retransmute.plain.unpricedOutputs?.length ?? 0) > 0;
+                const plainTea = Boolean(retransmute.plain.hasMissingPrices);
+                const [mark, warning] =
+                    plainOutput && plainTea
+                        ? ['~ ', 'An output and a tea have no market price, so this is rough.']
+                        : plainTea
+                          ? ['≤ ', 'A tea has no market price, so its cost is left out: a ceiling.']
+                          : plainOutput
+                            ? ['≥ ', 'An output has no market price, so this is a floor.']
+                            : retransmute.partial
+                              ? ['≥ ', 'Some outputs have no market price, so this is rough or a floor.']
+                              : ['', ''];
+                const title = `${retransmute.title}${warning ? `\n${warning}` : ''}`;
+                html += `<div style="color: ${color};" title="${escapeAttribute(title)}">• Retransmute: ${mark}${formatKMB(retransmute.perHour)}/hr`;
+                html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(retransmute.perAction)}/action)</span>`;
+                html += '</div>';
+            }
         }
 
         // An untradable cape has no market: say that its figure, and the other capes it can return, are assumed
@@ -2737,6 +2827,32 @@ class TooltipPrices {
 
         profitDiv.innerHTML = html;
         tooltipText.appendChild(profitDiv);
+    }
+
+    /**
+     * The figures of the tooltip's Retransmute line: what the alchemy panel's Retransmute figure says for this
+     * transmute, per hour and per action. Null (no line) when there is no figure, or it does not differ from the
+     * plain transmute.
+     * @param {Object|null|undefined} plain - The sale-valued transmute result under the equipped setup
+     * @returns {{perHour: number, perAction: number, partial: boolean, title: string, plain: Object}|null}
+     */
+    buildRetransmuteTooltipFigure(plain) {
+        if (!plain) return null;
+        try {
+            const result = retransmuteValue(plain, { useLiveSetup: true, catalystChoice: null });
+            if (result?.status !== 'ok' || !result.differs) return null;
+            if (!(plain.actionsPerHour > 0)) return null;
+            return {
+                perHour: result.adjustedPerHour,
+                perAction: result.adjustedPerHour / plain.actionsPerHour,
+                partial: Boolean(result.partial),
+                title: describeRetransmutePolicy(result),
+                plain,
+            };
+        } catch (error) {
+            console.error('[TooltipPrices] Retransmute figure failed:', error);
+            return null;
+        }
     }
 
     /**

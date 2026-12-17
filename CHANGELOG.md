@@ -10,6 +10,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The "market listing has finished" notification now names each one, such as "Bought 10 Egg for up to 70 — ready to collect, 150 coins back" or "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect", with up to three listed when several finish at once.
 
+### Catalysts needed for your queue
+
+The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
+
+### Tidier "Instead of" lines in item tooltips
+
+The Instead of buying and Instead of selling lines now sit under their own headings like the Profits section, one bullet per route with the hourly figure first. Everyone moves to hourly-first once; "Saving per unit" is still an option in the setting.
+
+### Pointers to the transmute calculator
+
+An ability book you can get by transmuting now says where to work out amounts: its tooltip points to the item dictionary's Get it by transmuting section, and the Best Items breakdown has a "how many?" link that opens it.
+
+### Retransmute in item tooltips
+
+The alchemy Profits section of an item tooltip now has a Retransmute line under Transmute, the same per-hour and per-action figure the alchemy panel shows, when retransmuting the outputs beats selling them.
+
 ### Transmute calculator: best catalyst and a tidier layout
 
 The book calculator now picks the catalyst that makes each book cheapest by default and says which it chose. Its verdict comes first, prices and Keep/Sell/Retransmute sit in one table, details fold away, and the whole section can be collapsed.

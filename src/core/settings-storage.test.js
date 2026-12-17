@@ -1410,6 +1410,27 @@ describe('a one-time change whose done record cannot be read is not made again',
         expect(stored.get(`json:${state}`)).toEqual(ALL_MIGRATIONS);
     });
 
+    describe('the Instead of buying highlighted figure moves from per unit to per hour, once', () => {
+        const ID = 'itemTooltip_alchemyInsteadHeadline';
+        const pick = (value) => ({ [ID]: { id: ID, type: 'select', value } });
+
+        test('a stored per-unit choice becomes per hour, saved, and a later re-pick sticks', async () => {
+            stored.set(`json:${KEY}`, pick('perUnit'));
+            expect((await settingsStorage.loadSettings())[ID].value).toBe('perHour');
+            expect(stored.get(`json:${KEY}`)[ID].value).toBe('perHour');
+
+            stored.set(`json:${KEY}`, pick('perUnit'));
+            expect((await settingsStorage.loadSettings())[ID].value).toBe('perUnit');
+        });
+
+        test('another stored choice is left alone, and an unset one and a fresh install read per hour', async () => {
+            stored.set(`json:${KEY}`, pick('grossPerHour'));
+            expect((await settingsStorage.loadSettings())[ID].value).toBe('grossPerHour');
+            stored.clear();
+            expect((await settingsStorage.loadSettings())[ID].value).toBe('perHour');
+        });
+    });
+
     test('a rewrite never made is still made after a save in between', async () => {
         stored.set(`json:${KEY}`, { ...KEEP });
 

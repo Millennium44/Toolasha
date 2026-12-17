@@ -326,9 +326,9 @@ describe('selfUse_markMeaning setting', () => {
 });
 
 describe('instead-of-buying headline default', () => {
-    test('highlights the saving per unit unless the player picks another figure', () => {
+    test('leads with the hourly saving by default, and keeps a real per-unit option', () => {
         const def = getSettingDefinition('itemTooltip_alchemyInsteadHeadline');
-        expect(def.default).toBe('perUnit');
+        expect(def.default).toBe('perHour');
         expect(def.options.map((o) => o.value)).toEqual(['perUnit', 'perHour', 'grossPerHour']);
     });
 });
