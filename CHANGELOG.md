@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue transmutes from a custom tab
+
+Turn on "Show a Queue transmutes button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each as Transmute on repeat with the best catalyst you hold, one press per item.
+
 ### Inventory dot when transmuting beats selling
 
 An optional small dot marks +0 inventory items where transmuting pays more per hour than selling, after your gold rate; hover it for the figure. Off by default.

@@ -63,6 +63,8 @@ import coinifyHistoryViewer from '../features/alchemy/coinify-history-viewer.js'
 import decomposeHistoryTracker from '../features/alchemy/decompose-history-tracker.js';
 import decomposeHistoryViewer from '../features/alchemy/decompose-history-viewer.js';
 import alchemyActionProtection from '../features/alchemy/alchemy-action-protection.js';
+// Started from a custom inventory tab's header (market bundle), which reaches it through the bundle bridge
+import transmuteQueueWalk from '../features/alchemy/transmute-queue-walk.js';
 
 // Skilling optimizer
 import skillingOptimizer from '../features/skilling-optimizer/skilling-optimizer-ui.js';
@@ -133,6 +135,7 @@ toolashaRoot.Actions = {
     decomposeHistoryTracker,
     decomposeHistoryViewer,
     alchemyActionProtection,
+    transmuteQueueWalk,
     teaRecommendation,
     skillingBuySupplies,
     inventoryCountDisplay,

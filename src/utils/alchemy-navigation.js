@@ -87,7 +87,7 @@ const ALCHEMY_PANEL_SELECTOR = '[class*="SkillActionDetail_alchemyComponent"]';
  * @param {Element} panel - The alchemy component
  * @returns {string|null} The hrid
  */
-function selectedAlchemyItem(panel) {
+export function selectedAlchemyItem(panel) {
     const container = panel.querySelector(
         '[class*="SkillActionDetail_itemRequirements"] [class*="Item_itemContainer"]'
     );
