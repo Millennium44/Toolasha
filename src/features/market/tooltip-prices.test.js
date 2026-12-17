@@ -1597,15 +1597,15 @@ describe('self-use alchemy lines', () => {
         const rows = [...block.querySelectorAll('div > div > div')].map((d) => d.textContent);
         const at = rows.findIndex((t) => t.startsWith('• Transmute:'));
         expect(rows[at + 1]).toBe('• Retransmute: 6.0K/hr (60/action)');
-        // asked of the sale-valued transmute result under the equipped setup, as the panel does
+        // asked of the sale-valued transmute result the Transmute line shows, under its own catalyst and tea
         expect(retState.calls).toHaveLength(1);
         expect(retState.calls[0].plain.actionType).toBe('transmute');
-        expect(alchemyState.transmuteCalls).toEqual([{ hrid: '/items/cheese_sword', useLiveSetup: true }]);
-        expect(retState.calls[0].setup).toEqual({ useLiveSetup: true, catalystChoice: null });
+        expect(alchemyState.transmuteCalls).toEqual([]);
+        expect(retState.calls[0].setup).toEqual({});
         expect(block.innerHTML).toContain('policy hover');
     });
 
-    test('Retransmute is asked about the equipped-setup transmute, not the best-combo one', async () => {
+    test('Retransmute is asked about the best-combo transmute the Transmute line shows, not the equipped one', async () => {
         settings.multiAction = true;
         const best = { ...cheeseTransmute(), marker: 'best-combo' };
         const live = { ...cheeseTransmute(), marker: 'equipped' };
@@ -1613,7 +1613,7 @@ describe('self-use alchemy lines', () => {
         alchemyState.liveTransmute = live;
         retState.result = okRetransmute();
         await blockFor('/items/cheese_sword');
-        expect(retState.calls[0].plain.marker).toBe('equipped');
+        expect(retState.calls[0].plain.marker).toBe('best-combo');
     });
 
     test('no Retransmute line when the helper has no figure, it does not differ, or the setting is off', async () => {
@@ -1642,14 +1642,19 @@ describe('self-use alchemy lines', () => {
         expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
     });
 
-    test('an unpriced equipped tea marks the Retransmute line even when the optimized Transmute row is complete', async () => {
+    test('the Retransmute line takes its marks from the Transmute row, never from the equipped setup', async () => {
         settings.multiAction = true;
         alchemyState.profits = { transmute: cheeseTransmute() };
+        // An unpriced tea slotted in the panel but not in the best combo: neither line is marked
         alchemyState.liveTransmute = { ...cheeseTransmute(), hasMissingPrices: true };
         retState.result = okRetransmute();
-        const block = await blockFor('/items/cheese_sword');
+        let block = await blockFor('/items/cheese_sword');
+        expect(block.textContent).toContain('• Retransmute: 6.0K/hr (60/action)');
+        // The best combo's own unpriced tea marks the Retransmute line built on it
+        alchemyState.liveTransmute = null;
+        alchemyState.profits = { transmute: { ...cheeseTransmute(), hasMissingPrices: true } };
+        block = await blockFor('/items/cheese_sword');
         expect(block.textContent).toContain('• Retransmute: ≤ 6.0K/hr (≤ 60/action)');
-        expect(block.textContent).not.toContain('• Transmute: ≤');
         expect(block.innerHTML).toContain('A tea has no market price');
     });
 
