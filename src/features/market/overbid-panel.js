@@ -124,7 +124,7 @@ function silencedStorageKey(owner) {
  * @returns {boolean}
  */
 export function beatsSilence(entry, price) {
-    if (!Number.isFinite(price)) return false;
+    if (!Number.isFinite(price) || entry.beatenBy === null) return false;
     return entry.side === 'sell' ? price < entry.beatenBy : price > entry.beatenBy;
 }
 
@@ -137,7 +137,8 @@ function readSilenced(saved) {
     const map = new Map();
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return map;
     for (const [id, entry] of Object.entries(saved)) {
-        if (!entry || !Number.isFinite(entry.beatenBy) || !Number.isFinite(entry.ownPrice)) continue;
+        if (!entry || !(entry.beatenBy === null || Number.isFinite(entry.beatenBy))) continue;
+        if (!Number.isFinite(entry.ownPrice)) continue;
         if (entry.side !== 'sell' && entry.side !== 'buy') continue;
         map.set(id, { beatenBy: entry.beatenBy, side: entry.side, ownPrice: entry.ownPrice, at: entry.at || 0 });
     }
@@ -787,7 +788,8 @@ class OverbidPanel {
      * (higher for a buy, lower for a sell), and ends when the listing closes, is cancelled or is repriced.
      * @param {number|string} listingId - The listing's id as the game sends it
      * @param {{beatenBy?: number}} [options] - The price it was beaten by; defaults to the panel's current figure.
-     *   A listing that is not beaten right now needs `beatenBy` given (nothing is recorded otherwise)
+     *   A listing not beaten right now and given none is held with `beatenBy: null`: the first overbid seen
+     *   is recorded as its price without an alert
      * @returns {boolean} True when silenced; false for an unknown or inactive listing, a bad id or price, or
      *   when the panel is off
      */
@@ -812,8 +814,8 @@ class OverbidPanel {
             return false;
         }
         const row = [...classification.beaten, ...classification.probable].find((r) => String(r.id) === id);
-        const recorded = beatenBy ?? row?.bestPrice;
-        if (!Number.isFinite(recorded)) return false;
+        // Not beaten and nothing given: held with no price yet, the first overbid seen is recorded quietly
+        const recorded = beatenBy ?? row?.bestPrice ?? null;
         const entry = {
             beatenBy: recorded,
             side: listing.isSell === true ? 'sell' : 'buy',
@@ -863,6 +865,7 @@ class OverbidPanel {
         const listings = dataManager.getMarketListings() || [];
         const loaded = Boolean(dataManager.characterData);
         const ended = [];
+        const recorded = [];
         for (const [id, entry] of this.silenced) {
             const listing = listings.find((l) => l?.status === ACTIVE_STATUS && String(l.id) === id);
             if (!listing) {
@@ -875,12 +878,17 @@ class OverbidPanel {
                 continue;
             }
             const row = [...classification.beaten, ...classification.probable].find((r) => String(r.id) === id);
-            if (row && beatsSilence(entry, row.bestPrice)) {
+            const fresh = classification.beaten.find((r) => String(r.id) === id);
+            if (entry.beatenBy === null && fresh && Number.isFinite(fresh.bestPrice)) {
+                entry.beatenBy = fresh.bestPrice;
+                recorded.push([id, entry]);
+            } else if (row && beatsSilence(entry, row.bestPrice)) {
                 ended.push(id);
                 continue;
             }
             quiet.add(id);
         }
+        if (recorded.length) this.saveSilenced(this.silencedOwner, recorded);
         if (ended.length) {
             for (const id of ended) this.silenced.delete(id);
             this.saveSilenced(

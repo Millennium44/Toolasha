@@ -1103,7 +1103,7 @@ describe('panel', () => {
             expect(Object.keys(hoisted.store[KEY])).toEqual(['12']);
         });
 
-        it('unknown, inactive and malformed ids and a listing not overbid return false and silence nothing', () => {
+        it('unknown, inactive and malformed ids return false; an unbeaten listing is held', () => {
             setup();
             expect(overbidPanel.silenceListing(999)).toBe(false);
             expect(overbidPanel.silenceListing(null)).toBe(false);
@@ -1111,8 +1111,8 @@ describe('panel', () => {
             expect(overbidPanel.silenceListing('')).toBe(false);
             hoisted.listings = [...hoisted.listings, listing({ id: 20, itemHrid: SWORD, price: 50 })];
             hoisted.observations[`${SWORD}:0:sell`] = fresh(60); // not beaten
-            expect(overbidPanel.silenceListing(20)).toBe(false);
-            expect(overbidPanel.isListingSilenced(20)).toBe(false);
+            expect(overbidPanel.silenceListing(20)).toBe(true);
+            expect(overbidPanel.isListingSilenced(20)).toBe(true);
             hoisted.listings = hoisted.listings.map((l) =>
                 l.id === 11 ? { ...l, status: '/market_listing_status/filled' } : l
             );
@@ -1128,6 +1128,47 @@ describe('panel', () => {
             hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
             fire();
             expect(tableRows()).toHaveLength(0);
+        });
+
+        it('an unbeaten listing is held; the first overbid is recorded quietly; only a better price alerts, once', async () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);
+            fire();
+            expect(overbidPanel.silenceListing(11)).toBe(true);
+            await flush();
+            expect(hoisted.store[KEY]['11'].beatenBy).toBeNull();
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            await flush();
+            expect(tableRows()).toHaveLength(0);
+            expect(hoisted.store[KEY]['11'].beatenBy).toBe(90);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(95);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(85);
+            fire();
+            expect(tableRows()).toHaveLength(1);
+            root().querySelector('.toolasha-minimize-btn').nextElementSibling.click();
+            fire();
+            expect(root()).toBeNull();
+        });
+
+        it('a stored null survives a reload', async () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);
+            fire();
+            overbidPanel.silenceListing(11);
+            await flush();
+            overbidPanel.disable();
+            await overbidPanel.initialize();
+            expect(overbidPanel.isListingSilenced(11)).toBe(true);
+            expect(overbidPanel.silenced.get('11').beatenBy).toBeNull();
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+            expect(overbidPanel.silenced.get('11').beatenBy).toBe(90);
         });
 
         it('persists across a new panel instance and does not announce again', async () => {
