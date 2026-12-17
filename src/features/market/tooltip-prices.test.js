@@ -39,6 +39,9 @@ const alchemyState = vi.hoisted(() => ({
     honoredProfits: null,
     /** The options each calculateAllProfits call carried */
     allProfitsCalls: [],
+    /** The equipped-setup transmute the calculator answers (null: same as `profits.transmute`) */
+    liveTransmute: null,
+    transmuteCalls: [],
 }));
 /** What the alchemy panel's retransmute helper answers, and the plain results it was asked about */
 const retState = vi.hoisted(() => ({ result: { status: 'noFigure' }, calls: [] }));
@@ -246,6 +249,10 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
                 : alchemyState.profits;
         },
         calculateDecomposeProfit: (hrid) => alchemyState.decompose[hrid] ?? null,
+        calculateTransmuteProfit: (hrid, useLiveSetup) => {
+            alchemyState.transmuteCalls.push({ hrid, useLiveSetup });
+            return useLiveSetup ? (alchemyState.liveTransmute ?? alchemyState.profits?.transmute ?? null) : null;
+        },
         calculateCandidateResults: (type, hrid) => alchemyState.candidates[`${type}|${hrid}`] ?? [],
     },
 }));
@@ -462,6 +469,8 @@ beforeEach(async () => {
     alchemyState.decompose = {};
     alchemyState.honoredProfits = null;
     alchemyState.allProfitsCalls = [];
+    alchemyState.liveTransmute = null;
+    alchemyState.transmuteCalls = [];
     openableState.drops = {};
     gatheringState.actionDetailMap = {};
     gatheringState.profitData = null;
@@ -1591,8 +1600,20 @@ describe('self-use alchemy lines', () => {
         // asked of the sale-valued transmute result under the equipped setup, as the panel does
         expect(retState.calls).toHaveLength(1);
         expect(retState.calls[0].plain.actionType).toBe('transmute');
+        expect(alchemyState.transmuteCalls).toEqual([{ hrid: '/items/cheese_sword', useLiveSetup: true }]);
         expect(retState.calls[0].setup).toEqual({ useLiveSetup: true, catalystChoice: null });
         expect(block.innerHTML).toContain('policy hover');
+    });
+
+    test('Retransmute is asked about the equipped-setup transmute, not the best-combo one', async () => {
+        settings.multiAction = true;
+        const best = { ...cheeseTransmute(), marker: 'best-combo' };
+        const live = { ...cheeseTransmute(), marker: 'equipped' };
+        alchemyState.profits = { transmute: best };
+        alchemyState.liveTransmute = live;
+        retState.result = okRetransmute();
+        await blockFor('/items/cheese_sword');
+        expect(retState.calls[0].plain.marker).toBe('equipped');
     });
 
     test('no Retransmute line when the helper has no figure, it does not differ, or the setting is off', async () => {
