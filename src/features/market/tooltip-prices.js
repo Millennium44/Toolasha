@@ -2685,7 +2685,20 @@ class TooltipPrices {
         // transmute result (never the personal-use one) under the equipped setup; absent unless it differs
         const retransmute =
             config.getSetting('itemTooltip_multiActionProfit') && config.getSetting(RETRANSMUTE_SETTING)
-                ? this.buildRetransmuteTooltipFigure(alchemyProfits?.transmute)
+                ? this.buildRetransmuteTooltipFigure(
+                      // the equipped setup, as the panel works it: `calculateAllProfits` prices the best
+                      // catalyst and tea, which later attempts under the equipped setup would not use
+                      alchemyProfits?.transmute
+                          ? alchemyProfitCalculator.calculateTransmuteProfit(
+                                itemHrid,
+                                true,
+                                null,
+                                null,
+                                null,
+                                enhancementLevel
+                            )
+                          : null
+                  )
                 : null;
 
         // Check if item is craftable (has a production action)
@@ -2808,7 +2821,7 @@ class TooltipPrices {
      * The figures of the tooltip's Retransmute line: what the alchemy panel's Retransmute figure says for this
      * transmute, per hour and per action. Null (no line) when there is no figure, or it does not differ from the
      * plain transmute.
-     * @param {Object|null|undefined} plain - The sale-valued transmute result from `calculateAllProfits`
+     * @param {Object|null|undefined} plain - The sale-valued transmute result under the equipped setup
      * @returns {{perHour: number, perAction: number, partial: boolean, title: string, plain: Object}|null}
      */
     buildRetransmuteTooltipFigure(plain) {
