@@ -1275,14 +1275,14 @@ export const settingsGroups = {
                 id: 'itemTooltip_alchemyInsteadHeadline',
                 label: 'Highlighted figure for cheaper alchemy routes',
                 type: 'select',
-                default: 'perUnit',
+                default: 'perHour',
                 requires: 'itemTooltip_alchemyInsteadOfBuying',
                 options: [
-                    { value: 'perUnit', label: 'Saving per hour (default)' },
-                    { value: 'perHour', label: 'Saving per hour over your time value' },
+                    { value: 'perUnit', label: 'Saving per unit' },
+                    { value: 'perHour', label: 'Saving per hour over your time value (default)' },
                     { value: 'grossPerHour', label: 'Alchemy gold/hr' },
                 ],
-                help: 'Which hourly figure the "Instead of buying" lines show first, in green. The saving per unit and the other figures follow in brackets, and the working is in its hover text. Alchemy gold/hr is the hourly saving before your time value is taken off.',
+                help: 'Which figure the "Instead of buying" lines show first, in green. The other figures follow in brackets, and the working is in the hover text. Alchemy gold/hr is the hourly saving before your time value is taken off.',
             },
             itemTooltip_alchemyInsteadOfSelling: {
                 id: 'itemTooltip_alchemyInsteadOfSelling',

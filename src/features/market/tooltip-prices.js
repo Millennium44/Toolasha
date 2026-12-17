@@ -1388,7 +1388,7 @@ class TooltipPrices {
         for (const alt of alternatives) {
             const verb = ['decompose', 'coinify'].includes(alt.actionType) ? alt.actionType : 'transmute';
             const atLeast = alt.partlyUnpriced ? '≥' : '';
-            const mode = config.getSettingValue(INSTEAD_HEADLINE_SETTING, 'perUnit');
+            const mode = config.getSettingValue(INSTEAD_HEADLINE_SETTING, 'perHour');
             const hasRate = alt.savingPerHour !== null && alt.savingPerHour !== undefined && alt.secondsPerUnit > 0;
             const units = hasRate ? formatInsteadUnitsPerHour(3600 / alt.secondsPerUnit) : '';
             const overRate = alt.timeCostPerUnit > 0;
@@ -1408,7 +1408,13 @@ class TooltipPrices {
             const extra = [];
             const detail = [`saves ${perUnitText}`];
             if (hasRate) detail.push(`~${units} units/hr`);
-            if (hasRate && mode === 'grossPerHour') {
+            if (hasRate && mode === 'perUnit') {
+                // The per-unit saving leads; the hourly figures move into the brackets
+                headline = mark(`saves ${perUnitText}`, alt.saving);
+                detail.length = 0;
+                detail.push(overRateText, `~${units} units/hr`);
+                if (overRate) extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
+            } else if (hasRate && mode === 'grossPerHour') {
                 headline = mark(`${atLeast}${formatKMB(grossPerHour)}/hr`, grossPerHour);
                 if (overRate) {
                     detail.push(`${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr over your gold rate`);
