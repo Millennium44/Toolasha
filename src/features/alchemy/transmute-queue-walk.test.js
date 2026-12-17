@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
     successRate: 0.6,
     bulk: 1,
     ev: null,
+    conservation: 0,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -64,6 +65,14 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
 }));
 vi.mock('./alchemy-action-protection.js', () => ({
     default: { protectedCategoryFor: () => state.protectedCategory },
+}));
+vi.mock('../../utils/action-context.js', () => ({
+    resolveActionContext: () => ({ equipment: new Map([['talisman', 'stub']]), drinks: [] }),
+}));
+vi.mock('../../utils/talisman-bonuses.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    talismanStat: (equipment, stat) =>
+        equipment?.get?.('talisman') === 'stub' && stat === 'conservation' ? state.conservation : 0,
 }));
 vi.mock('../crafting-plan/crafting-plan-walk.js', () => ({ default: { active: false } }));
 vi.mock('./alchemy-catalyst-mark.js', async (importOriginal) => ({
@@ -187,6 +196,7 @@ beforeEach(() => {
     state.successRate = 0.6;
     state.bulk = 1;
     state.ev = null;
+    state.conservation = 0;
     state.answer = priced(100, 200, 300);
     state.details = {
         [CRYSTAL]: {
@@ -516,6 +526,20 @@ describe('the walk', () => {
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test("the buy count leaves out the catalysts the talisman's Conservation keeps", async () => {
+        // 1,000 held, one per action, 60% success, no self-return, 25% Conservation: 600 × 0.75 = 450
+        state.details[CRYSTAL].alchemyDetail = {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 0.5,
+            transmuteDropTable: table([GEM, 1]),
+        };
+        state.inventory = [stack(CRYSTAL, 1000), stack(TYPE, 3)];
+        state.conservation = 0.25;
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('you hold none; buy ~450');
+        expect(expectedCatalysts({ held: 1000, bulk: 1, successRate: 0.6, conservation: 0.25 })).toBe(450);
     });
 
     test('an unprotected item queues on the first press', async () => {

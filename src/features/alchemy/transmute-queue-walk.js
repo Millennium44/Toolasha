@@ -46,6 +46,8 @@ import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { clickThroughReact } from '../../utils/react-click.js';
 import { readQueueSlots } from '../../utils/queue-slots.js';
+import { resolveActionContext } from '../../utils/action-context.js';
+import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
 import { classifyTransmuteEntries, heldCounts, TRANSMUTE_ACTION } from '../../utils/transmute-queue-items.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
@@ -86,16 +88,19 @@ function meanCount(drop) {
 }
 
 /**
- * Catalysts a Repeat ∞ row on the whole stack is expected to use: one per success. An action uses `bulk` items and a
- * success hands back `selfReturn` of the item on average, so the stack lasts held / (bulk - p * selfReturn) actions.
+ * Catalysts a Repeat ∞ row on the whole stack is expected to use: one per success, less the share the talisman's
+ * Conservation keeps (as the profit calculator charges it, successRate * (1 - conservation)). An action uses `bulk`
+ * items and a success hands back `selfReturn` of the item on average, so the stack lasts
+ * held / (bulk - p * selfReturn) actions; Conservation does not touch that.
  *
- * @param {{held: number, bulk: number, successRate: number, selfReturn?: number}} input
+ * @param {{held: number, bulk: number, successRate: number, selfReturn?: number, conservation?: number}} input
  * @returns {number|null} Whole catalysts, or null when it cannot be said
  */
-export function expectedCatalysts({ held, bulk, successRate, selfReturn = 0 }) {
+export function expectedCatalysts({ held, bulk, successRate, selfReturn = 0, conservation = 0 }) {
     const perAction = (bulk || 1) - successRate * selfReturn;
     if (!(held > 0) || !(successRate > 0) || !(perAction > 0)) return null;
-    return Math.ceil((held / perAction) * successRate - 1e-9);
+    const kept = Math.min(1, Math.max(0, Number(conservation) || 0));
+    return Math.ceil((held / perAction) * successRate * (1 - kept) - 1e-9);
 }
 
 /**
@@ -371,7 +376,16 @@ class TransmuteQueueWalk {
             // A success hands back the mean count times the bulk multiplier, as the profit calculator counts it
             // (alchemy-profit-calculator.js selfReturnCount). Kept local: the shared self-return helper is not on main.
             const selfReturn = self ? (Number(self.dropRate) || 0) * meanCount(self) * bulk : 0;
-            return expectedCatalysts({ held: step.held, bulk, successRate: terms?.successRate, selfReturn });
+            // The setup's Conservation, resolved as the profit calculator resolves it for alchemy
+            const equipment = resolveActionContext('/action_types/alchemy')?.equipment ?? dataManager.getEquipment?.();
+            const conservation = talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation) || 0;
+            return expectedCatalysts({
+                held: step.held,
+                bulk,
+                successRate: terms?.successRate,
+                selfReturn,
+                conservation,
+            });
         } catch (error) {
             console.error('[TransmuteQueueWalk] Catalyst count failed:', error);
             return null;
