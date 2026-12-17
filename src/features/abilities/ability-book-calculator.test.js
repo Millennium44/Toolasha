@@ -58,7 +58,7 @@ vi.mock('../../utils/tester-shop-nav.js', () => ({
     setShopFilter: (...args) => calls.filter.push(args),
 }));
 
-const sections = vi.hoisted(() => ({ made: [], updates: [] }));
+const sections = vi.hoisted(() => ({ made: [], updates: [], disposed: [] }));
 vi.mock('./book-transmute-section.js', () => ({
     // A stand-in that records what the dictionary asks of it: the section itself has its own tests
     createTransmuteSection: ({ targetHrid }) => {
@@ -66,7 +66,12 @@ vi.mock('./book-transmute-section.js', () => ({
         const element = document.createElement('div');
         element.className = 'tillLevelTransmute';
         sections.made.push(targetHrid);
-        return { element, update: (n) => sections.updates.push(n), refreshDefaults: () => {}, dispose: () => {} };
+        return {
+            element,
+            update: (n) => sections.updates.push(n),
+            refreshDefaults: () => {},
+            dispose: () => sections.disposed.push(targetHrid),
+        };
     },
     disposeTransmuteSections: () => {},
 }));
@@ -391,6 +396,7 @@ describe('an item that is not an ability book', () => {
         sections.covered = ['/items/golem_essence', '/items/star_fragment'];
         sections.made.length = 0;
         sections.updates.length = 0;
+        sections.disposed.length = 0;
     });
     const page = (title, listed = []) => {
         const el = panel();
@@ -405,6 +411,36 @@ describe('an item that is not an ability book', () => {
         document.body.appendChild(el);
         return el;
     };
+
+    test('the dictionary moving to another item in the same modal replaces the calculator, or drops it', async () => {
+        const el = page('Golem Essence');
+        await abilityBookCalculator.handleItemDictionary(el);
+        const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+        // The game swaps the item in place (handleOpenItemDictionary): no new modal, only the title changes
+        el.querySelector('h1').textContent = 'Star Fragment';
+        await flush();
+        expect(sections.made).toEqual(['/items/golem_essence', '/items/star_fragment']);
+        expect(sections.disposed).toEqual(['/items/golem_essence']);
+        expect([...el.querySelectorAll('.tillLevel')].map((c) => c.dataset.itemHrid)).toEqual(['/items/star_fragment']);
+        // The handler driven again for the same item (the observer firing too) keeps the one it has
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(sections.made).toHaveLength(2);
+        // Typing in the calculator is not an item change
+        el.querySelector('#tillLevelWant').value = '7';
+        el.querySelector('.tillLevel').appendChild(document.createElement('span'));
+        await flush();
+        expect(sections.made).toHaveLength(2);
+        // An item with no transmuting route: the old calculator goes and none comes
+        el.querySelector('h1').textContent = 'Rock';
+        await flush();
+        expect(el.querySelector('.tillLevel')).toBeNull();
+        expect(sections.disposed).toEqual(['/items/golem_essence', '/items/star_fragment']);
+        // Turning the feature off stops watching
+        abilityBookCalculator.disable();
+        el.querySelector('h1').textContent = 'Golem Essence';
+        await flush();
+        expect(el.querySelector('.tillLevel')).toBeNull();
+    });
 
     test('an item another item transmutes into gets a Want box and the section, wanting 1 to start', async () => {
         const el = page('Golem Essence');

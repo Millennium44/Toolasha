@@ -34,6 +34,10 @@ class AbilityBookCalculator {
         this.isActive = false;
         this.isInitialized = false;
         this.autofillManager = createAutofillManager('AbilityBookCalculator');
+        /** Each open dictionary's watcher: the game keeps the modal and swaps its item in place */
+        this.panelWatchers = new Map();
+        /** The transmuting section inside each injected calculator, disposed when the calculator goes */
+        this.sectionsByCalculator = new WeakMap();
     }
 
     /**
@@ -90,6 +94,14 @@ class AbilityBookCalculator {
      */
     async handleItemDictionary(panel) {
         try {
+            this.watchPanel(panel);
+            // A calculator for another item (the dictionary moved from one item to the next in the same modal) goes
+            const existing = panel.querySelector('.tillLevel');
+            if (existing) {
+                if (existing.dataset.itemHrid === this.currentItemHrid(panel)) return;
+                this.removeCalculator(existing);
+            }
+
             // Extract ability HRID from modal title
             const abilityHrid = this.extractAbilityHrid(panel);
             if (!abilityHrid) {
@@ -120,6 +132,62 @@ class AbilityBookCalculator {
         } catch (error) {
             console.error('[AbilityBookCalculator] Error handling dictionary:', error);
         }
+    }
+
+    /**
+     * The item the dictionary shows: the book for an ability book's title, otherwise the item by name or by what it
+     * is transmuted from.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {string|null}
+     */
+    currentItemHrid(panel) {
+        const abilityHrid = this.extractAbilityHrid(panel);
+        if (abilityHrid) {
+            const itemHrid = abilityHrid.replace('/abilities/', '/items/');
+            if (dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.abilityBookDetail) return itemHrid;
+        }
+        return this.extractItemHrid(panel);
+    }
+
+    /**
+     * Watch an open dictionary for its item changing in place, and redo the calculator when it does. Changes inside
+     * the calculator itself are ignored; the watcher ends when the dictionary closes or the feature is turned off.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {void}
+     */
+    watchPanel(panel) {
+        if (this.panelWatchers.has(panel) || typeof MutationObserver === 'undefined') return;
+        let queued = false;
+        const observer = new MutationObserver((mutations) => {
+            if (!panel.isConnected) {
+                observer.disconnect();
+                this.panelWatchers.delete(panel);
+                return;
+            }
+            const outside = mutations.some((m) => {
+                const node = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+                return !node?.closest?.('.tillLevel');
+            });
+            if (!outside || queued) return;
+            queued = true;
+            queueMicrotask(() => {
+                queued = false;
+                if (this.panelWatchers.get(panel) === observer) this.handleItemDictionary(panel);
+            });
+        });
+        observer.observe(panel, { childList: true, subtree: true, characterData: true });
+        this.panelWatchers.set(panel, observer);
+    }
+
+    /**
+     * Take an injected calculator out, with its transmuting section.
+     * @param {Element} calculator - A `.tillLevel` element
+     * @returns {void}
+     */
+    removeCalculator(calculator) {
+        this.sectionsByCalculator.get(calculator)?.dispose();
+        this.sectionsByCalculator.delete(calculator);
+        calculator.remove();
     }
 
     /**
@@ -287,6 +355,7 @@ class AbilityBookCalculator {
             '',
             'tillLevel'
         );
+        calculatorDiv.dataset.itemHrid = itemHrid;
 
         // At the cap there is nothing to aim an input at — min would be 201
         // against a max of 200, and a coerced-to-zero books count would read
@@ -426,6 +495,7 @@ class AbilityBookCalculator {
      * @returns {void}
      */
     injectTransmuteCalculator(panel) {
+        // A calculator for another item was taken out by the caller; one for this item stays
         if (panel.querySelector('.tillLevel')) return;
         const itemHrid = this.extractItemHrid(panel);
         const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
@@ -446,6 +516,8 @@ class AbilityBookCalculator {
             '',
             'tillLevel'
         );
+        calculatorDiv.dataset.itemHrid = itemHrid;
+        this.sectionsByCalculator.set(calculatorDiv, section);
         calculatorDiv.innerHTML = `
             <div style="font-size: 0.95em;">
                 <label for="tillLevelWant">Want: </label>
@@ -532,6 +604,8 @@ class AbilityBookCalculator {
             }
             this.autofillManager.cleanup();
             disposeTransmuteSections('dictionary');
+            for (const observer of this.panelWatchers.values()) observer.disconnect();
+            this.panelWatchers.clear();
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {
