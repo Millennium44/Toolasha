@@ -1000,3 +1000,62 @@ describe('the need line', () => {
         expect(need(section)).toContain('Provoke');
     });
 });
+
+describe('the box works its sources out a catalyst a task', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const mountBox = () => {
+        const section = createTransmuteSection({ targetHrid: FRENZY, mode: 'box' });
+        document.body.appendChild(section.element);
+        return section;
+    };
+    const summary = (section) => section.element.querySelector('.bt-box-verdict').textContent;
+    // As the Lookup does, the box's fold state is read before it is built
+    beforeEach(async () => {
+        await loadOpenPref('box');
+    });
+
+    test('building it draws nothing: its owner pushes the amount, then it draws in a task of its own', async () => {
+        const section = mountBox();
+        await tick();
+        expect(summary(section)).toBe('');
+        section.update(10, { defer: true });
+        expect(summary(section)).toBe('');
+        await tick();
+        expect(summary(section)).not.toBe('');
+        section.dispose();
+    });
+
+    test('prepare yields after each catalyst Best tries, and nothing once they are in', async () => {
+        const section = mountBox();
+        const yields = [];
+        await section.prepare(async () => {
+            yields.push(game.termsCalls.length);
+        });
+        // none, type-specific, prime and the alchemy panel's own: one task each
+        expect(yields).toHaveLength(4);
+        // Each task asked for more attempt terms than the one before it: the work is spread over the tasks
+        expect(new Set(yields).size).toBe(4);
+        const again = [];
+        await section.prepare(async () => again.push(1));
+        expect(again).toHaveLength(0);
+        // The figures read what prepare worked out
+        const calls = game.termsCalls.length;
+        section.update(10, { defer: true });
+        expect(section.figures().size).toBeGreaterThan(0);
+        expect(game.termsCalls.length).toBe(calls);
+        section.dispose();
+    });
+
+    test('a press in the box works the sources out in slices before drawing', async () => {
+        const section = mountBox();
+        section.update(10, { defer: true });
+        await tick();
+        pressAll(section, 'keep');
+        const keep = section.element.querySelector('.bt-allrows-choice[data-choice="keep"]');
+        // Not drawn in the press's own task
+        expect(keep.getAttribute('aria-pressed')).not.toBe('true');
+        for (let i = 0; i < 6; i++) await tick();
+        expect(keep.getAttribute('aria-pressed')).toBe('true');
+        section.dispose();
+    });
+});

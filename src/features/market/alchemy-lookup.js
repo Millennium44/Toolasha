@@ -552,11 +552,29 @@ export async function warmRetransmute(itemHrid, prepared, goldPerHour, isCurrent
     for (const source of prepared.sources ?? [])
         add(source.sourceHrid, sourceCandidates(source.actionType, source.sourceHrid));
     for (const actionType of itemAlchemyActions(itemHrid)) add(itemHrid, itemCandidates(actionType, itemHrid));
+    // One slice clock across the groups: each group alone stays under a slice, but many in a row would not
+    const sliceMs = timing.sliceMs ?? 8;
+    let sliceStart = Date.now();
+    const yieldTracked = async () => {
+        await yieldFn();
+        sliceStart = Date.now();
+    };
     for (const { result, hrids } of groups.values()) {
         if (!isCurrent()) return false;
-        const done = await warmBookTerms([...hrids], result, { goldRate: goldPerHour, isCurrent, yieldFn, ...timing });
+        if (Date.now() - sliceStart >= sliceMs) {
+            await yieldTracked();
+            if (!isCurrent()) return false;
+        }
+        const done = await warmBookTerms([...hrids], result, {
+            goldRate: goldPerHour,
+            isCurrent,
+            ...timing,
+            yieldFn: yieldTracked,
+        });
         if (!done) return false;
     }
+    // The sums that follow run in a task of their own
+    await yieldFn();
     return isCurrent();
 }
 

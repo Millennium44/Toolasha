@@ -623,7 +623,7 @@ export function createTransmuteSection({
     }
     catalystSelect.addEventListener('change', () => {
         state.catalystChoice = CATALYST_CHOICES.find((c) => c.value === catalystSelect.value)?.choice ?? null;
-        render();
+        renderAfterWork();
     });
     const catalystLabel = document.createElement('label');
     catalystLabel.textContent = 'Catalyst ';
@@ -659,7 +659,7 @@ export function createTransmuteSection({
             // An All rows press starts every row over, as in the Lookup
             state.allRows = choice;
             state.modes.clear();
-            render();
+            renderAfterWork();
         });
         allBar.appendChild(button);
     }
@@ -716,7 +716,7 @@ export function createTransmuteSection({
             input.addEventListener('input', () => {
                 if (input.value === '') state.overrides.delete(priceKey(row));
                 else state.overrides.set(priceKey(row), Number(input.value));
-                render();
+                renderAfterWork();
             });
             row.input = input;
             if (row.role === 'sell') {
@@ -736,7 +736,7 @@ export function createTransmuteSection({
                     button.style.cssText = segmentStyle(mode);
                     button.addEventListener('click', () => {
                         state.modes.set(row.hrid, mode);
-                        render();
+                        renderAfterWork();
                     });
                     row.modeButtons[mode] = button;
                     row.choices.appendChild(button);
@@ -852,9 +852,11 @@ export function createTransmuteSection({
 
     /**
      * Put the market's price in every field nothing was typed in, and redraw. A folded dictionary section does nothing.
+     * @param {boolean} [reprice=true] - Read every remembered figure again
+     * @param {'now'|'none'} [when='now'] - 'none': no draw (the box's owner draws it when it pushes the amount)
      * @returns {void}
      */
-    function refreshDefaults(reprice = true) {
+    function refreshDefaults(reprice = true, when = 'now') {
         // Prices (or the pricing mode, the setup) moved: every remembered figure is read again, folded or not, so an
         // unfold never draws from a price that has since moved
         if (reprice) invalidate();
@@ -869,7 +871,7 @@ export function createTransmuteSection({
             const price = priceOf(row);
             row.input.value = price === null ? '' : String(Math.round(price * 100) / 100);
         }
-        render();
+        if (when === 'now') render();
     }
 
     // ---- the figures ----
@@ -882,6 +884,8 @@ export function createTransmuteSection({
     let inputsVersion = 0;
     /** The last evaluation and what it was worked out from; an amount change alone reuses it */
     let evaluationCache = { key: null, evaluations: null };
+    /** Each catalyst's evaluation for the inputs named by `key`: `prepare` fills it a catalyst a task */
+    let catalystRuns = { key: null, runs: new Map() };
     /**
      * Forget every remembered price, attempt term and evaluation.
      * @returns {void}
@@ -891,18 +895,20 @@ export function createTransmuteSection({
         defaultsCache.clear();
         inputsVersion++;
         evaluationCache = { key: null, evaluations: null };
+        catalystRuns = { key: null, runs: new Map() };
     }
     /**
-     * Every source costed, reused while nothing it depends on has changed (the amount wanted is not one of them).
-     * @returns {Object[]}
+     * What the evaluations are worked out from (the amount wanted is not part of it).
+     * @returns {string}
      */
-    function evaluationsNow() {
+    function evaluationKey() {
         // As set in the alchemy panel reads the panel's catalyst live, so that one choice is read on every draw
         if (state.catalystChoice === null) {
             for (const key of [...termsCache.keys()]) if (key.endsWith('|null')) termsCache.delete(key);
             evaluationCache = { key: null, evaluations: null };
+            catalystRuns = { key: null, runs: new Map() };
         }
-        const key = JSON.stringify([
+        return JSON.stringify([
             inputsVersion,
             goldRateNow(),
             canRetransmuteHere(),
@@ -912,9 +918,60 @@ export function createTransmuteSection({
             [...state.modes],
             [...state.overrides],
         ]);
-        if (evaluationCache.key !== key) evaluationCache = { key, evaluations: evaluateAll() };
+    }
+    /**
+     * Every source costed, reused while nothing it depends on has changed (the amount wanted is not one of them).
+     * @returns {Object[]}
+     */
+    function evaluationsNow() {
+        const key = evaluationKey();
+        if (evaluationCache.key !== key) evaluationCache = { key, evaluations: evaluateAll(key) };
         return evaluationCache.evaluations;
     }
+    /**
+     * One catalyst's evaluation, remembered for these inputs.
+     * @param {string|null} choice
+     * @param {string} key - From `evaluationKey`
+     * @returns {Object[]}
+     */
+    function evaluateAtFor(choice, key) {
+        if (catalystRuns.key !== key) catalystRuns = { key, runs: new Map() };
+        if (!catalystRuns.runs.has(choice)) catalystRuns.runs.set(choice, evaluateAt(choice));
+        return catalystRuns.runs.get(choice);
+    }
+    /**
+     * Work every source out a catalyst a task, so the draw that follows only reads it: a long source list never holds
+     * the page for all four catalysts at once.
+     * @param {() => Promise<void>} [yieldFn]
+     * @returns {Promise<void>}
+     */
+    async function prepare(yieldFn = () => new Promise((resolve) => setTimeout(resolve, 0))) {
+        if (!state.ready || state.disposed) return;
+        if (state.catalystChoice === 'best') {
+            for (const choice of [...BEST_CANDIDATES, null]) {
+                const key = evaluationKey();
+                if (evaluationCache.key === key || state.disposed) return;
+                if (catalystRuns.key === key && catalystRuns.runs.has(choice)) continue;
+                evaluateAtFor(choice, key);
+                await yieldFn();
+            }
+        }
+        if (!state.disposed) evaluationsNow();
+    }
+    /**
+     * A press in the box: work the sources out in slices, then draw (and tell the owner). The dictionary draws at once.
+     * @returns {Promise<void>}
+     */
+    async function renderAfterWork() {
+        if (!box) {
+            render();
+            return;
+        }
+        const pending = ++pressVersion;
+        await prepare();
+        if (pending === pressVersion && !state.disposed) render();
+    }
+    let pressVersion = 0;
 
     /**
      * What each source costs to attempt, for a catalyst.
@@ -1114,9 +1171,9 @@ export function createTransmuteSection({
      * alchemy panel's catalyst and says so.
      * @returns {Object[]}
      */
-    function evaluateAll() {
+    function evaluateAll(key) {
         if (state.catalystChoice !== 'best') return evaluateAt(state.catalystChoice);
-        const runs = new Map([...BEST_CANDIDATES, null].map((choice) => [choice, evaluateAt(choice)]));
+        const runs = new Map([...BEST_CANDIDATES, null].map((choice) => [choice, evaluateAtFor(choice, key)]));
         const qualifies = (e) => e.plan && e.net?.status === 'ok' && e.incomplete.length === 0;
         return sources.map((_, i) => {
             let best = null;
@@ -1748,6 +1805,7 @@ export function createTransmuteSection({
             else render();
         },
         refreshDefaults,
+        prepare,
         /**
          * Stop watching: the section is gone or the feature is off.
          * @returns {void}
@@ -1772,7 +1830,9 @@ export function createTransmuteSection({
     });
 
     applyOpen();
-    if (state.ready) refreshDefaults();
+    // The box draws when its owner pushes the amount (the Lookup works the sources out in slices first): a draw here
+    // would work every source out in the task that builds it
+    if (state.ready) refreshDefaults(true, box ? 'none' : 'now');
     else {
         // The first section of the session: wait for the saved fold state before drawing anything
         (async () => {

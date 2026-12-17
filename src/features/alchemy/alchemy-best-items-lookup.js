@@ -114,6 +114,9 @@ function el(tag, css = '', text = '') {
 }
 
 const CELL = 'padding: 3px 6px; text-align: right; white-space: nowrap;';
+/** GET IT rows drawn at once; the rest follow this many a task, so a long list never blocks the page for long */
+const GET_IT_FIRST_ROWS = 12;
+const GET_IT_SLICE_ROWS = 12;
 const CELL_LEFT = 'padding: 3px 6px; text-align: left;';
 
 export class AlchemyLookupPanel {
@@ -152,6 +155,8 @@ export class AlchemyLookupPanel {
         this.transmute = null;
         /** A redraw the calculator asked for (its own table changed a figure) */
         this.redrawTimer = null;
+        /** Bumped by every GET IT draw, so a slice of an older draw stops */
+        this.getItToken = 0;
         /** Set while the Lookup itself pushes the amount into the calculator, so it does not ask back */
         this.pushing = false;
     }
@@ -418,7 +423,15 @@ export class AlchemyLookupPanel {
             return;
         }
         this.result = result;
-        this.ensureTransmute(result?.itemHrid ?? null);
+        // A new item builds a new calculator in a task of its own, then the calculator works its sources out a
+        // catalyst a task (`prepare`), and only then is the page drawn, on those figures: no one task does it all
+        if (this.transmute?.hrid !== (result?.itemHrid ?? null)) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (token !== this.token || !this.root) return;
+            this.ensureTransmute(result?.itemHrid ?? null);
+        }
+        await this.transmute?.section.prepare?.();
+        if (token !== this.token || !this.root) return;
         // Every run pushes the amount again: the gold rate or the prices may have moved even when the amount has not
         if (this.transmute) this.transmute.want = undefined;
         this.render();
@@ -976,7 +989,7 @@ export class AlchemyLookupPanel {
         table.appendChild(thead);
         // A saving that is only a lower bound (an unpriced side output) is never called worse
         const worse = (row) => row.netSaved !== null && row.netSaved < 0 && !row.partlyUnpriced;
-        const draw = (row, index, dim) => {
+        const draw = (row, index, dim, before = null) => {
             const key = `${row.actionType}|${row.sourceHrid}`;
             const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');
             if (dim) tr.style.opacity = '0.55';
@@ -1038,21 +1051,33 @@ export class AlchemyLookupPanel {
                 else this.expanded.add(key);
                 this.render();
             });
-            table.appendChild(tr);
+            table.insertBefore(tr, before);
             if (this.expanded.has(key) && !row.fromCalculator) {
                 const detail = el('tr');
                 const td = el('td', 'padding: 4px 6px 8px 24px;');
                 td.colSpan = 8;
                 td.appendChild(this.outputsTable(row, { forWant: true }));
                 detail.appendChild(td);
-                table.appendChild(detail);
+                table.insertBefore(detail, before);
             }
         };
         const losers = [];
+        const later = [];
         getIt.rows.forEach((row, index) => {
             if (worse(row)) losers.push([row, index]);
-            else draw(row, index, false);
+            else if (index < GET_IT_FIRST_ROWS) draw(row, index, false);
+            else later.push([row, index]);
         });
+        // A long list paints its first rows now and the rest a slice at a time, so no one task builds them all
+        const token = ++this.getItToken;
+        const anchor = document.createComment('later rows');
+        table.appendChild(anchor);
+        const fill = () => {
+            if (token !== this.getItToken || !table.isConnected) return;
+            for (const [row, index] of later.splice(0, GET_IT_SLICE_ROWS)) draw(row, index, false, anchor);
+            if (later.length) setTimeout(fill, 0);
+        };
+        if (later.length) setTimeout(fill, 0);
         if (losers.length > 0) {
             const toggle = el(
                 'tr',
@@ -1075,7 +1100,18 @@ export class AlchemyLookupPanel {
                 this.render();
             });
             table.appendChild(toggle);
-            if (this.worseOpen) for (const [row, index] of losers) draw(row, index, true);
+            if (this.worseOpen) {
+                const toggleAnchor = toggle.nextSibling;
+                const fillWorse = () => {
+                    if (token !== this.getItToken || !table.isConnected) return;
+                    for (const [row, index] of losers.splice(0, GET_IT_SLICE_ROWS))
+                        draw(row, index, true, toggleAnchor);
+                    if (losers.length) setTimeout(fillWorse, 0);
+                };
+                // The first slice now, as for the better rows
+                for (const [row, index] of losers.splice(0, GET_IT_FIRST_ROWS)) draw(row, index, true, toggleAnchor);
+                if (losers.length) setTimeout(fillWorse, 0);
+            }
         }
         host.appendChild(table);
     }

@@ -1028,6 +1028,56 @@ describe('the Lookup tab', () => {
     });
 });
 
+describe('a long GET IT list', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const rows = (n) =>
+        Array.from({ length: n }, (_, i) => ({
+            actionType: 'decompose',
+            sourceHrid: TARGET,
+            netSaved: 1000 - i,
+            savingPerUnit: 200 - i,
+            effectiveCost: 800,
+            runs: 5,
+            seconds: 60,
+            extrasValue: 0,
+            partlyUnpriced: false,
+            lines: [],
+            held: 0,
+            result: {},
+            inputUnits: 5,
+        }));
+    const drawn = () => bestItems.lookupPanel.getItEl.querySelectorAll('[data-mwi-lookup-source]').length;
+    const draw = (n) => {
+        const panel = bestItems.lookupPanel;
+        panel.getItEl.replaceChildren();
+        panel.drawGetIt({ itemHrid: TARGET, getIt: { want: 5, targetAsk: 1000, buyCost: 5000, rows: rows(n) } });
+    };
+
+    test('draws its first rows at once and the rest a slice a task, in order', async () => {
+        openLookup();
+        await pick('provoke');
+        draw(30);
+        expect(drawn()).toBe(12);
+        await tick();
+        expect(drawn()).toBe(24);
+        await tick();
+        expect(drawn()).toBe(30);
+        const numbers = [...bestItems.lookupPanel.getItEl.querySelectorAll('[data-mwi-lookup-source]')].map(
+            (tr) => tr.firstChild.textContent
+        );
+        expect(numbers).toEqual(Array.from({ length: 30 }, (_, i) => `▸ ${i + 1}`));
+    });
+
+    test('a newer draw stops the slices of the one it replaced', async () => {
+        openLookup();
+        await pick('provoke');
+        draw(30);
+        draw(14);
+        for (let i = 0; i < 4; i++) await tick();
+        expect(drawn()).toBe(14);
+    });
+});
+
 describe('the folded dialog header', () => {
     const line = () => q('.toolasha-minimize-summary');
 
