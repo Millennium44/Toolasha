@@ -249,6 +249,11 @@ function formatInsteadUnitsPerHour(unitsPerHour) {
     return unitsPerHour >= 1000 ? formatKMB(unitsPerHour) : String(Math.round(unitsPerHour));
 }
 
+/** The heading and list wrapper every tooltip section uses, matching the "Profits:" section */
+function sectionHeading(text) {
+    return `<div style="font-weight: bold; margin-bottom: 4px;">${text}</div><div style="font-size: 0.9em; margin-left: 8px;">`;
+}
+
 /**
  * The dim notes under an alchemy row that values untradable capes at an assumption: the cape being
  * transmuted, and a count of the other capes the row values the same way.
@@ -1362,8 +1367,9 @@ class TooltipPrices {
     buildNoCheaperRouteHTML(uncertain = false) {
         return (
             '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' +
+            sectionHeading('Instead of buying:') +
             `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${escapeAttribute(insteadTitle())}">` +
-            `Instead of buying: no alchemy route beats the ${buySideWord()}${uncertain ? ' (some outputs unpriced)' : ''}</div></div>`
+            `• No alchemy route beats the ${buySideWord()}${uncertain ? ' (some outputs unpriced)' : ''}</div></div></div>`
         );
     }
 
@@ -1374,8 +1380,11 @@ class TooltipPrices {
      * @returns {string}
      */
     buildInsteadOfBuyingHTML(targetAsk, alternatives) {
+        if (!alternatives.length) return '';
         const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
-        let html = '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">';
+        let html =
+            '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' +
+            sectionHeading('Instead of buying:');
         for (const alt of alternatives) {
             const verb = ['decompose', 'coinify'].includes(alt.actionType) ? alt.actionType : 'transmute';
             const atLeast = alt.partlyUnpriced ? '≥' : '';
@@ -1390,26 +1399,27 @@ class TooltipPrices {
                 return `<span style="color: ${color}; font-weight: bold;">${figure}</span>`;
             };
             const perUnitText = `${atLeast}${formatKMB(alt.saving)}/unit`;
-            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(alt.savingPerHour)}/hr of alchemy${
+            const overRateText = `${atLeast || (overRate ? '+' : '')}${formatKMB(alt.savingPerHour)}/hr${
                 overRate ? ' over your gold rate' : ''
             }`;
+            // The hourly rate leads every line, the other figures follow in the brackets
+
             let headline;
             const extra = [];
-            if (hasRate && mode === 'perHour') {
-                headline = ` — ${mark(overRateText, alt.savingPerHour)}, using ~${units}/hr · saves ${perUnitText}`;
-                if (overRate) extra.push(`alchemy ${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
-            } else if (hasRate && mode === 'grossPerHour') {
-                const grossText = `${atLeast}${formatKMB(grossPerHour)}/hr of alchemy`;
-                headline = ` — ${mark(grossText, grossPerHour)}, using ~${units}/hr · saves ${perUnitText}`;
-                if (overRate) extra.push(`${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr over your gold rate`);
-            } else {
-                headline = ` — saves ${mark(perUnitText, alt.saving)}`;
-                if (hasRate) {
-                    headline += overRate
-                        ? ` — ${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr of alchemy over your gold rate, using ~${units}/hr`
-                        : ` — ${atLeast}${formatKMB(alt.savingPerHour)} per hour of alchemy if you use ~${units}/hr`;
-                    if (overRate) extra.push(`alchemy ${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
+            const detail = [`saves ${perUnitText}`];
+            if (hasRate) detail.push(`~${units} units/hr`);
+            if (hasRate && mode === 'grossPerHour') {
+                headline = mark(`${atLeast}${formatKMB(grossPerHour)}/hr`, grossPerHour);
+                if (overRate) {
+                    detail.push(`${atLeast || '+'}${formatKMB(alt.savingPerHour)}/hr over your gold rate`);
+                    extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
                 }
+            } else if (hasRate) {
+                headline = mark(overRateText, alt.savingPerHour);
+                if (overRate) extra.push(`${atLeast}${formatKMB(grossPerHour)}/hr before time value`);
+            } else {
+                headline = mark(`saves ${perUnitText}`, alt.saving);
+                detail.shift();
             }
             // By-products worth more than the input make the route pay to run: say gain, not a minus sign.
             // An unpriced output makes the cost an upper bound, so the gain is a lower bound
@@ -1445,10 +1455,12 @@ class TooltipPrices {
             // The whole line carries the answer's color, so it reads at a glance: green when the route saves
             const lineColor = alt.saving < 0 ? config.COLOR_TOOLTIP_LOSS : config.COLOR_TOOLTIP_PROFIT;
             html += `<div style="color: ${lineColor};" title="${hover}">`;
-            html += `Instead of buying: ${verb} ${nameOf(alt.sourceHrid)}${headline}${caveat}`;
+            const label = verb.charAt(0).toUpperCase() + verb.slice(1);
+            const brackets = detail.length ? ` (${detail.join(', ')})` : '';
+            html += `• ${label} ${nameOf(alt.sourceHrid)}: ${headline}${brackets}${caveat}`;
             html += '</div>';
         }
-        html += '</div>';
+        html += '</div></div>';
         return html;
     }
 
@@ -1489,8 +1501,11 @@ class TooltipPrices {
      * @returns {string}
      */
     buildInsteadOfSellingHTML(sellValue, routes, divided = true, bestLoser = null) {
+        if (!routes.length && !bestLoser) return '';
         const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
-        let html = divided ? '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' : '<div>';
+        let html =
+            (divided ? '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' : '<div>') +
+            sectionHeading('Instead of selling:');
         for (const route of routes) {
             const atLeast = route.partlyUnpriced ? '≥' : '';
             const figure = `${atLeast}${formatKMB(route.valuePerUnit)}/unit`;
@@ -1504,7 +1519,7 @@ class TooltipPrices {
             // Per hour of alchemy, like the "Instead of buying" figure: over the gold rate when one is charged
             const gainPerHour = route.secondsPerUnit > 0 ? (route.margin * 3600) / route.secondsPerUnit : null;
             const overRate = route.timeCostPerUnit > 0 ? ' over your gold rate' : '';
-            const hourly = gainPerHour > 0 ? ` (${atLeast}+${formatKMB(gainPerHour)}/hr${overRate})` : '';
+            const hourly = gainPerHour > 0 ? `${atLeast}+${formatKMB(gainPerHour)}/hr${overRate}` : '';
             if (hourly) parts.push(`${atLeast}${formatKMB(gainPerHour)}/hr of alchemy more than selling${overRate}`);
             const caveat = route.partlyUnpriced
                 ? '<span style="opacity: 0.7; font-size: 0.9em;"> (an output unpriced)</span>'
@@ -1513,9 +1528,14 @@ class TooltipPrices {
             if (missing) parts.push(missing);
             const hover = escapeAttribute(`${sellingTitle()}\n${parts.join(' · ')}`);
             html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
-            html += `Instead of selling: ${route.actionType} — `;
-            html += `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${figure}</span>`;
-            html += ` vs ${formatKMB(sellValue)} after tax${hourly}${caveat}</div>`;
+            const label = route.actionType.charAt(0).toUpperCase() + route.actionType.slice(1);
+            const versus = `vs ${formatKMB(sellValue)} after tax`;
+            const bold = (text) =>
+                `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;
+            // The hourly gain leads; without one the per-unit value leads
+            html += hourly
+                ? `• ${label}: ${bold(hourly)} (${figure} ${versus})${caveat}</div>`
+                : `• ${label}: ${bold(figure)} ${versus}${caveat}</div>`;
         }
         if (!routes.length && bestLoser) {
             const atLeast = bestLoser.partlyUnpriced ? '≥' : '';
@@ -1540,10 +1560,10 @@ class TooltipPrices {
             const hover = escapeAttribute(parts.length ? `${sellingTitle()}\n${parts.join(' · ')}` : sellingTitle());
             // Red: selling beats every alchemy action, so the line reads at a glance like the winning ones
             html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${hover}">`;
-            html += `Instead of selling: selling wins — ${formatKMB(sellValue)} after tax vs best alchemy `;
+            html += `• Selling wins: ${formatKMB(sellValue)} after tax vs best alchemy `;
             html += `${atLeast}${formatKMB(bestLoser.valuePerUnit)}/unit (${bestLoser.actionType})${caveat}</div>`;
         }
-        html += '</div>';
+        html += '</div></div>';
         return html;
     }
 
