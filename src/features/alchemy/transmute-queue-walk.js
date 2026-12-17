@@ -165,7 +165,7 @@ const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
  *
  * @param {string} hrid - A base item
  * @param {Array<string>} candidates - The actions the walk may use for it
- * @returns {{action: string, perHour: number|null, partial: boolean, loses: boolean}|null} Null when no candidate
+ * @returns {{action: string, perHour: number|null, partial: boolean, bound: string, loses: boolean}|null} Null when no candidate
  *   has a figure
  */
 export function rankAlchemyActions(hrid, candidates) {
@@ -175,20 +175,30 @@ export function rankAlchemyActions(hrid, candidates) {
     } catch (error) {
         console.error('[TransmuteQueueWalk] Profit figures failed:', error);
     }
-    const isPartial = (p) => Boolean(p.hasMissingPrices) || (p.unpricedOutputs?.length ?? 0) > 0;
+    const missingOutput = (p) => (p.unpricedOutputs?.length ?? 0) > 0;
+    const missingTea = (p) => Boolean(p.hasMissingPrices);
+    const isPartial = (p) => missingTea(p) || missingOutput(p);
+    // An unpriced output counts as 0 revenue, so the figure is a floor (the true profit is at least this)
+    const isFloor = (p) => missingOutput(p) && !missingTea(p);
     const rows = ALCHEMY_ACTION_TYPES.filter((type) => candidates.includes(type) && profits?.[type])
         .map((type) => ({ type, profit: profits[type] }))
         .filter(({ profit }) => Number.isFinite(profit.profitPerHour));
-    rows.sort((a, b) => {
-        const partial = Number(isPartial(a.profit)) - Number(isPartial(b.profit));
-        return partial !== 0 ? partial : b.profit.profitPerHour - a.profit.profitPerHour;
-    });
-    const top = rows[0];
+    const byProfit = (a, b) => b.profit.profitPerHour - a.profit.profitPerHour;
+    const complete = rows.filter(({ profit }) => !isPartial(profit)).sort(byProfit);
+    const bestComplete = complete.length ? complete[0].profit.profitPerHour : -Infinity;
+    // A floor above the best complete figure is certainly better, so it ranks first; any other partial is unknown
+    // and ranks after every complete one
+    const promoted = rows.filter(({ profit }) => isFloor(profit) && profit.profitPerHour > bestComplete).sort(byProfit);
+    const rest = rows.filter((row) => !promoted.includes(row) && isPartial(row.profit)).sort(byProfit);
+    const top = [...promoted, ...complete, ...rest][0];
     if (!top) return null;
     const partial = isPartial(top.profit);
-    // A floor (unpriced output) that is negative could still be a gain, so it is not called a loss
-    const loses = top.profit.profitPerHour < 0 && !((top.profit.unpricedOutputs?.length ?? 0) > 0);
-    return { action: top.type, perHour: top.profit.profitPerHour, partial, loses };
+    const bound = !partial ? '' : isFloor(top.profit) ? '≥' : missingOutput(top.profit) ? '~' : '≤';
+    // A loss is claimed only when every candidate has a complete figure and each is negative
+    const loses = candidates.every(
+        (type) => profits?.[type] && !isPartial(profits[type]) && profits[type].profitPerHour < 0
+    );
+    return { action: top.type, perHour: top.profit.profitPerHour, partial, bound, loses };
 }
 
 /**
@@ -400,6 +410,7 @@ class TransmuteQueueWalk {
             ranked?.action || (step.actions?.includes('transmute') ? 'transmute' : step.actions?.[0]) || 'transmute';
         step.perHour = ranked?.perHour ?? null;
         step.partial = ranked?.partial ?? false;
+        step.bound = ranked?.bound ?? '';
         step.loses = ranked?.loses ?? false;
         let answer = null;
         try {
@@ -425,7 +436,8 @@ class TransmuteQueueWalk {
     _refreshCatalyst() {
         const step = this.currentStep();
         if (!step || this.waiting) return;
-        const snapshot = () => JSON.stringify([step.action, step.perHour, step.loses, step.catalyst, step.buyCount]);
+        const snapshot = () =>
+            JSON.stringify([step.action, step.perHour, step.partial, step.loses, step.catalyst, step.buyCount]);
         const before = snapshot();
         const pickBefore = step.catalyst?.pick ?? null;
         const actionBefore = step.action;
@@ -769,6 +781,13 @@ class TransmuteQueueWalk {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
             line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
+            if (step.partial && !step.loses && step.perHour !== null) {
+                line(
+                    `Profit not fully priced (${step.bound} ${formatKMB(step.perHour)}/hr)`,
+                    'partial',
+                    GAME_COLORS.textDim
+                );
+            }
             if (step.loses) {
                 line(
                     `All alchemy actions lose here (best: ${actionLabel(step.action)} ${formatKMB(step.perHour)}/hr)`,
