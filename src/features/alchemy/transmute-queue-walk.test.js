@@ -17,11 +17,30 @@ const state = vi.hoisted(() => ({
     profits: {},
     characterData: null,
     tabs: [],
+    geometry: {},
     coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
 }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => false, getSettingValue: (_k, fallback) => fallback, onSettingChange: () => () => {} },
+    default: {
+        getSetting: () => false,
+        getSettingValue: (_k, fallback) => fallback,
+        onSettingChange: () => () => {},
+        Z_FLOATING_PANEL: 1100,
+    },
+}));
+// Geometry kept in memory: what a drag saves is what the next restore reads
+vi.mock('../../utils/panel-geometry.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    saveGeometry: async (key, geometry) => {
+        state.geometry[key] = { ...state.geometry[key], ...geometry };
+    },
+    restoreGeometry: async (panel, key) => {
+        const saved = state.geometry[key];
+        if (!saved || !panel.isConnected) return;
+        panel.style.left = `${saved.left}px`;
+        panel.style.top = `${saved.top}px`;
+    },
 }));
 vi.mock('../../core/storage.js', () => ({ default: { get: async () => null, set: async () => {} } }));
 vi.mock('../../core/dom-observer.js', () => ({
@@ -215,6 +234,7 @@ beforeEach(() => {
     state.profits = {};
     state.characterData = null;
     state.tabs = [];
+    state.geometry = {};
     state.answer = priced(100, 200, 300);
     state.details = {
         [CRYSTAL]: {
@@ -814,5 +834,49 @@ describe('the walk', () => {
         await startWalk([CRYSTAL]);
         expect(walk.active).toBe(false);
         expect(text()).toContain('Queue is full');
+    });
+
+    describe('the walk panel', () => {
+        const drag = (to) => {
+            const handle = walkPanel().querySelector('[data-role="handle"]');
+            // makeDraggable listens for pointer events; happy-dom's MouseEvent carries pointerId as undefined
+            const pointer = (target, type, x, y) => {
+                const event = new Event(type, { bubbles: true });
+                Object.assign(event, { clientX: x, clientY: y, button: 0, pointerId: 1 });
+                target.dispatchEvent(event);
+            };
+            pointer(handle, 'pointerdown', 10, 10);
+            pointer(document, 'pointermove', to.left + 10, to.top + 10);
+            pointer(document, 'pointerup', to.left + 10, to.top + 10);
+        };
+
+        test('sits in the floating-panel band, above the game text', async () => {
+            await startWalk([CRYSTAL]);
+            expect(Number(walkPanel().style.zIndex)).toBeGreaterThanOrEqual(1100);
+        });
+
+        test('nothing saved: centered', async () => {
+            await startWalk([CRYSTAL]);
+            expect(walkPanel().style.left).toMatch(/px$/);
+            expect(state.geometry['transmute-queue-walk']).toBeUndefined();
+        });
+
+        test('a drag holds through a step change and the next walk opens where it was left', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            drag({ left: 300, top: 200 });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(walkPanel().style.left).toBe('300px');
+            expect(walkPanel().style.top).toBe('200px');
+            expect(state.geometry['transmute-queue-walk']).toEqual({ left: 300, top: 200 });
+            press('skip');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(walkPanel().style.left).toBe('300px');
+            expect(walkPanel().style.top).toBe('200px');
+            walk.reset();
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(walkPanel().style.left).toBe('300px');
+            expect(walkPanel().style.top).toBe('200px');
+        });
     });
 });
