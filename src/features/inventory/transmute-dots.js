@@ -195,11 +195,16 @@ export default {
         dataManager.on('items_updated', onItems);
         unsubscribers.push(() => dataManager.off('items_updated', onItems));
         // The gold rate, the pricing mode and every other setting a figure reads
-        const offSettings = config.onAnySettingChange?.(() => {
+        const onSettings = () => {
             if (!config.getSetting(SETTING)) removeAllDots();
             invalidate();
-        });
+        };
+        const offSettings = config.onAnySettingChange?.(onSettings);
         if (offSettings) unsubscribers.push(offSettings);
+        // A whole-map reload (sync pull, copying another character's settings, a character switch) fires no
+        // per-key change, so the gold rate or pricing mode can move without the listener above hearing it
+        const offLoaded = config.onSettingsLoaded?.(onSettings);
+        if (offLoaded) unsubscribers.push(offLoaded);
         scheduleSweep();
     },
     cleanup: () => {

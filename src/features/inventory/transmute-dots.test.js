@@ -12,6 +12,7 @@ const world = vi.hoisted(() => ({
     calls: 0,
     providers: new Map(),
     anySettingListeners: new Set(),
+    loadedListeners: new Set(),
     priceListeners: new Set(),
 }));
 
@@ -21,6 +22,10 @@ vi.mock('../../core/config.js', () => ({
         onAnySettingChange: (cb) => {
             world.anySettingListeners.add(cb);
             return () => world.anySettingListeners.delete(cb);
+        },
+        onSettingsLoaded: (cb) => {
+            world.loadedListeners.add(cb);
+            return () => world.loadedListeners.delete(cb);
         },
     },
 }));
@@ -84,6 +89,7 @@ beforeEach(() => {
     world.calls = 0;
     world.providers.clear();
     world.anySettingListeners.clear();
+    world.loadedListeners.clear();
     world.priceListeners.clear();
 });
 
@@ -194,6 +200,21 @@ describe('redraws', () => {
         expect(world.calls).toBe(before);
     });
 
+    test('a whole-map settings reload (sync pull) that moves the figure redraws the dots', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a).title).toContain('+2K/hr');
+
+        // The pulled gold rate makes selling win; loadSettings fires no per-key change
+        delete world.gains['/items/gem'];
+        world.loadedListeners.forEach((cb) => cb());
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a)).toBeNull();
+    });
+
     test('switching the setting off removes the dots at once', () => {
         world.gains['/items/gem'] = '2K';
         const a = tile('gem');
@@ -216,5 +237,6 @@ describe('redraws', () => {
         expect(world.providers.size).toBe(0);
         expect(world.priceListeners.size).toBe(0);
         expect(world.anySettingListeners.size).toBe(0);
+        expect(world.loadedListeners.size).toBe(0);
     });
 });
