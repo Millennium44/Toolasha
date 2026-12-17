@@ -14,9 +14,21 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
+vi.mock('../../utils/talisman-bonuses.js', async (importOriginal) => {
+    const original = await importOriginal();
+    return {
+        ...original,
+        talismanStat: (equipment, ...names) =>
+            names.includes(original.SKILLING_SPECIAL_STATS.conservation)
+                ? game.conservation
+                : original.talismanStat(equipment, ...names),
+    };
+});
+
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 
 const game = vi.hoisted(() => ({
+    conservation: 0,
     currentActions: [],
     actionDetails: {},
     itemDetails: {},
@@ -169,6 +181,7 @@ beforeEach(() => {
     // Plenty of input and coins: only the request or the window binds unless a test says otherwise
     game.inventory = [stack(STAR_FRUIT, 1e6), stack(FORAGING_ESSENCE, 1e6), stack(COIN, 1e12)];
     game.currentActions = [];
+    game.conservation = 0;
 });
 
 afterEach(() => {
@@ -185,6 +198,25 @@ describe('catalysts on a queued alchemy row', () => {
         expect(catalystLines(menu)).toEqual(['catalysts: ~58']);
         expect(footer().textContent).toContain('Catalysts: ~58 Catalyst Of Transmutation needed, you hold 500');
         expect(footer().textContent).not.toContain('sim window');
+    });
+
+    test('a talisman keeping 25% of catalysts cuts the row and the footer by a quarter', async () => {
+        game.conservation = 0.25;
+        game.inventory.push(stack(TRANS_CAT, 5000));
+        game.currentActions = [row(1, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 1000 })];
+        const menu = await draw(['Transmute: Star Fruit']);
+
+        // 1000 attempts at 57.5% = 575 uses; a quarter kept leaves 431.25
+        expect(catalystLines(menu)).toEqual(['catalysts: ~432']);
+        expect(footer().textContent).toContain('Catalysts: ~432 Catalyst Of Transmutation needed, you hold 5.00K');
+    });
+
+    test('without a talisman the same row is unchanged', async () => {
+        game.inventory.push(stack(TRANS_CAT, 5000));
+        game.currentActions = [row(1, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 1000 })];
+        const menu = await draw(['Transmute: Star Fruit']);
+
+        expect(catalystLines(menu)).toEqual(['catalysts: ~575']);
     });
 
     test('a transmute with no catalyst set shows nothing and adds no footer line', async () => {

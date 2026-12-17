@@ -4587,7 +4587,11 @@ class ActionTimeDisplay {
             const alchItemDetails = dataManager.getItemDetails(alchItemHrid);
             const perAttempt = this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj);
             if (!(perAttempt > 0) || !Number.isFinite(attempts)) return null;
-            return { catalystHrid, needed: Math.ceil(attempts * perAttempt), windowed, attempts };
+            // Conservation (the equipped talisman) keeps a catalyst a success would use, as the profit
+            // calculator charges it. Catalysts only: the input and self-return maths never see it.
+            const conservation = this.getQueuedConservation(actionDetails, actionObj);
+            const needed = Math.ceil(attempts * perAttempt * (1 - conservation) - 1e-9);
+            return { catalystHrid, needed, windowed, attempts };
         } catch (error) {
             console.error('[ActionTimeDisplay] Working out a queued row’s catalysts failed:', error);
             return null;
@@ -4701,6 +4705,27 @@ class ActionTimeDisplay {
         // count is then the only honest bound
         if (!(returned > 0) || returned >= 1) return exact;
         return { perAction: bulkMultiplier * (1 - returned), isEstimated: true };
+    }
+
+    /**
+     * The chance the setup a queued alchemy row runs with keeps a catalyst a success would use up
+     * (the talisman's Conservation), resolved as the profit calculator resolves it.
+     * @param {Object} actionDetails - Action detail object
+     * @param {Object|null} actionObj - The queued action, for its loadout
+     * @returns {number} Chance 0..1
+     */
+    getQueuedConservation(actionDetails, actionObj) {
+        try {
+            const equipment =
+                this.queuedActionContext(actionDetails, actionObj)?.equipment ??
+                resolveActionContext(actionDetails.type)?.equipment ??
+                dataManager.getEquipment?.();
+            const kept = Number(talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation)) || 0;
+            return Math.min(1, Math.max(0, kept));
+        } catch (error) {
+            console.error('[ActionTimeDisplay] Reading a queued row’s Conservation failed:', error);
+            return 0;
+        }
     }
 
     /**
