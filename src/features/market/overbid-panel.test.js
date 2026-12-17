@@ -26,6 +26,13 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) =>
             hoisted.storageGet ? hoisted.storageGet(key) : (hoisted.store[key] ?? fallback),
+        // A read-modify-write: `mutate` is handed what is stored (undefined when nothing is)
+        update: async (key, mutate) => {
+            const stored = key in hoisted.store ? structuredClone(hoisted.store[key]) : undefined;
+            const next = mutate(stored, stored !== undefined);
+            if (next !== undefined) hoisted.store[key] = next;
+            return { written: next !== undefined, value: next };
+        },
         // A write's fold runs against what is stored, as IndexedDB does inside the write's own transaction
         set: (...args) => {
             hoisted.storageSet(...args);
@@ -970,6 +977,307 @@ describe('panel', () => {
             expect(overbidPanel.hidden.size).toBe(200);
             expect(overbidPanel.hidden.has('/items/i0:0:sell')).toBe(false);
             expect(overbidPanel.hidden.has('/items/i204:0:sell')).toBe(true);
+        });
+    });
+
+    describe('silencing one listing', () => {
+        const SWORD = '/items/sword';
+        const KEY = 'overbidPanel_silenced_c1';
+        const tableRows = () => (root() ? [...root().querySelectorAll('tbody tr')] : []);
+        const toggleLine = () => root().querySelector('[data-overbid-toggle-hidden]');
+        const flush = async () => {
+            for (let i = 0; i < 5; i++) await Promise.resolve();
+        };
+
+        function setup() {
+            hoisted.listings = [
+                listing({ id: 11, price: 100 }), // sell, beaten by 90
+                listing({ id: 12, isSell: false, price: 100 }), // buy, beaten by 110
+                listing({ id: 13, price: 120 }), // a second sell cheese, beaten by 90 as well
+            ];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            hoisted.observations[`${CHEESE}:0:buy`] = fresh(110);
+            fire();
+        }
+
+        it('silences a sell and a buy listing: counted out, shown only under Show hidden', () => {
+            setup();
+            expect(tableRows()).toHaveLength(3);
+            expect(overbidPanel.silenceListing(11)).toBe(true);
+            expect(overbidPanel.silenceListing(12)).toBe(true);
+            expect(overbidPanel.isListingSilenced(11)).toBe(true);
+            expect(tableRows().map((r) => r.dataset.listingId)).toEqual(['13']);
+            expect(root().textContent).toContain('Overbid table (1, 2 hidden)');
+            expect(toggleLine().textContent).toBe('Show hidden (2)');
+            toggleLine().click();
+            const dimmed = root().querySelectorAll('tr[data-overbid-hidden="true"]');
+            expect(dimmed).toHaveLength(2);
+            expect(dimmed[0].querySelector('[data-overbid-unhide]').title).toBe('Stop silencing this listing');
+        });
+
+        it('the undo control ends the silence', () => {
+            setup();
+            overbidPanel.silenceListing(11);
+            toggleLine().click();
+            root().querySelector('tr[data-overbid-hidden="true"] [data-overbid-unhide]').click();
+            expect(overbidPanel.isListingSilenced(11)).toBe(false);
+            expect(tableRows()).toHaveLength(3);
+        });
+
+        it('a second listing of the same item stays alerted and counted', () => {
+            setup();
+            overbidPanel.silenceListing(11);
+            expect(tableRows().map((r) => r.dataset.listingId)).toContain('13');
+            expect(overbidPanel.isListingSilenced(13)).toBe(false);
+        });
+
+        it('a strictly better price brings a sell back and announces it once; an equal price does not', () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            overbidPanel.silenceListing(11);
+            expect(tableRows()).toHaveLength(0);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(95); // worse for the rival: still quiet
+            fire();
+            expect(tableRows()).toHaveLength(0);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(89);
+            fire();
+            expect(overbidPanel.isListingSilenced(11)).toBe(false);
+            expect(tableRows()).toHaveLength(1);
+            // Announced once: the player closes it, and the same figure does not open it again
+            root().querySelector('.toolasha-minimize-btn').nextElementSibling.click();
+            fire();
+            expect(root()).toBeNull();
+        });
+
+        it('a higher bid beats a silenced buy; an equal one does not', () => {
+            hoisted.listings = [listing({ id: 12, isSell: false, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:buy`] = fresh(110);
+            fire();
+            overbidPanel.silenceListing(12);
+            hoisted.observations[`${CHEESE}:0:buy`] = fresh(110);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+            hoisted.observations[`${CHEESE}:0:buy`] = fresh(111);
+            fire();
+            expect(tableRows()).toHaveLength(1);
+        });
+
+        it('beatenBy given is the recorded price', () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            expect(overbidPanel.silenceListing(11, { beatenBy: 80 })).toBe(true);
+            // 90 is not better than 80 for a sell, so it stays silenced
+            expect(tableRows()).toHaveLength(0);
+            expect(overbidPanel.silenceListing(11, { beatenBy: 0 })).toBe(false);
+            expect(overbidPanel.silenceListing(11, { beatenBy: 'x' })).toBe(false);
+        });
+
+        it("a reprice of the player's own listing clears the silence", () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            overbidPanel.silenceListing(11);
+            hoisted.listings = [listing({ id: 11, price: 99 })];
+            fire();
+            expect(overbidPanel.isListingSilenced(11)).toBe(false);
+            expect(tableRows()).toHaveLength(1);
+        });
+
+        it('a closed or cancelled listing is pruned from memory and storage', async () => {
+            setup();
+            overbidPanel.silenceListing(11);
+            overbidPanel.silenceListing(12);
+            await flush();
+            expect(Object.keys(hoisted.store[KEY]).sort()).toEqual(['11', '12']);
+            hoisted.listings = hoisted.listings.map((l) =>
+                l.id === 11 ? { ...l, status: '/market_listing_status/cancelled' } : l
+            );
+            fire();
+            await flush();
+            expect(overbidPanel.isListingSilenced(11)).toBe(false);
+            expect(Object.keys(hoisted.store[KEY])).toEqual(['12']);
+        });
+
+        it('unknown, inactive and malformed ids return false; an unbeaten listing is held', () => {
+            setup();
+            expect(overbidPanel.silenceListing(999)).toBe(false);
+            expect(overbidPanel.silenceListing(null)).toBe(false);
+            expect(overbidPanel.silenceListing(undefined)).toBe(false);
+            expect(overbidPanel.silenceListing('')).toBe(false);
+            hoisted.listings = [...hoisted.listings, listing({ id: 20, itemHrid: SWORD, price: 50 })];
+            hoisted.observations[`${SWORD}:0:sell`] = fresh(60); // not beaten
+            expect(overbidPanel.silenceListing(20)).toBe(true);
+            expect(overbidPanel.isListingSilenced(20)).toBe(true);
+            hoisted.listings = hoisted.listings.map((l) =>
+                l.id === 11 ? { ...l, status: '/market_listing_status/filled' } : l
+            );
+            expect(overbidPanel.silenceListing(11)).toBe(false);
+            expect(overbidPanel.unsilenceListing(999)).toBe(false);
+        });
+
+        it('a listing not overbid can be silenced with beatenBy, so a later overbid at that price stays quiet', () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);
+            fire();
+            expect(overbidPanel.silenceListing(11, { beatenBy: 90 })).toBe(true);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+        });
+
+        it('an unbeaten listing is held; the first overbid is recorded quietly; only a better price alerts, once', async () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);
+            fire();
+            expect(overbidPanel.silenceListing(11)).toBe(true);
+            await flush();
+            expect(hoisted.store[KEY]['11'].beatenBy).toBeNull();
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            await flush();
+            expect(tableRows()).toHaveLength(0);
+            expect(hoisted.store[KEY]['11'].beatenBy).toBe(90);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(95);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(85);
+            fire();
+            expect(tableRows()).toHaveLength(1);
+            root().querySelector('.toolasha-minimize-btn').nextElementSibling.click();
+            fire();
+            expect(root()).toBeNull();
+        });
+
+        describe('automatic writes against another tab', () => {
+            const other = (beatenBy) => ({ beatenBy, side: 'sell', ownPrice: 100, at: 777 });
+
+            async function held(beatenBy) {
+                hoisted.listings = [listing({ id: 11, price: 100 })];
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);
+                fire();
+                overbidPanel.silenceListing(11, beatenBy === null ? {} : { beatenBy });
+                await flush();
+            }
+
+            it('an expiry does not delete a silence another tab wrote since', async () => {
+                await held(90);
+                // Tab B silences the same listing against 80 after this tab last wrote
+                hoisted.store[KEY] = { 11: other(80) };
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(85);
+                fire();
+                await flush();
+                expect(hoisted.store[KEY]['11']).toEqual(other(80));
+                // Adopted: 85 is worse for a sell than 80, so it stays quiet
+                expect(overbidPanel.silenced.get('11')).toEqual(other(80));
+                expect(tableRows()).toHaveLength(0);
+            });
+
+            it('a matching record expires as before', async () => {
+                await held(90);
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(85);
+                fire();
+                await flush();
+                expect(hoisted.store[KEY]['11']).toBeUndefined();
+                expect(tableRows()).toHaveLength(1);
+            });
+
+            it('a first-overbid record racing a newer silence adopts the newer one', async () => {
+                await held(null);
+                hoisted.store[KEY] = { 11: other(70) };
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+                fire();
+                await flush();
+                expect(hoisted.store[KEY]['11']).toEqual(other(70));
+                expect(overbidPanel.silenced.get('11')).toEqual(other(70));
+            });
+        });
+
+        it('a stored null survives a reload', async () => {
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);
+            fire();
+            overbidPanel.silenceListing(11);
+            await flush();
+            overbidPanel.disable();
+            await overbidPanel.initialize();
+            expect(overbidPanel.isListingSilenced(11)).toBe(true);
+            expect(overbidPanel.silenced.get('11').beatenBy).toBeNull();
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+            expect(overbidPanel.silenced.get('11').beatenBy).toBe(90);
+        });
+
+        it('persists across a new panel instance and does not announce again', async () => {
+            setup();
+            overbidPanel.silenceListing(11);
+            await flush();
+            expect(hoisted.store[KEY]['11']).toMatchObject({ beatenBy: 90, side: 'sell', ownPrice: 100 });
+            overbidPanel.disable();
+            expect(overbidPanel.silenced.size).toBe(0);
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            await overbidPanel.initialize();
+            expect(overbidPanel.isListingSilenced(11)).toBe(true);
+            fire();
+            expect(tableRows()).toHaveLength(0);
+        });
+
+        it("another character does not get the first one's silences", async () => {
+            setup();
+            overbidPanel.silenceListing(11);
+            await flush();
+            overbidPanel.disable();
+            hoisted.characterId = 'c2';
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            await overbidPanel.initialize();
+            expect(overbidPanel.isListingSilenced(11)).toBe(false);
+            fire();
+            expect(tableRows()).toHaveLength(1);
+            expect(hoisted.store['overbidPanel_silenced_c2']).toBeUndefined();
+        });
+
+        it('a silence read that resolves after a character switch is not applied to the new one', async () => {
+            overbidPanel.disable();
+            let release;
+            hoisted.storageGet = (key) =>
+                key.startsWith('overbidPanel_silenced_')
+                    ? new Promise((resolve) => (release = resolve))
+                    : (hoisted.store[key] ?? []);
+            const starting = overbidPanel.initialize();
+            await flush();
+            overbidPanel.disable();
+            hoisted.characterId = 'c2';
+            release({ 11: { beatenBy: 90, side: 'sell', ownPrice: 100, at: 1 } });
+            await starting;
+            expect(overbidPanel.silenced.size).toBe(0);
+        });
+
+        it('a malformed stored record is ignored', async () => {
+            overbidPanel.disable();
+            hoisted.store[KEY] = [1, 2];
+            await overbidPanel.initialize();
+            expect(overbidPanel.silenced.size).toBe(0);
+            overbidPanel.disable();
+            hoisted.listings = [listing({ id: 6, price: 10 })];
+            hoisted.store[KEY] = { 5: { beatenBy: 'x' }, 6: { beatenBy: 9, side: 'sell', ownPrice: 10 } };
+            await overbidPanel.initialize();
+            expect([...overbidPanel.silenced.keys()]).toEqual(['6']);
+        });
+
+        it('exposes the three methods on the export, and the market library exports the panel', async () => {
+            for (const name of ['silenceListing', 'unsilenceListing', 'isListingSilenced']) {
+                expect(typeof overbidPanel[name]).toBe('function');
+            }
+            const { readFileSync } = await import('node:fs');
+            expect(readFileSync('src/libraries/market.js', 'utf8')).toMatch(/^\s+overbidPanel,$/m);
         });
     });
 

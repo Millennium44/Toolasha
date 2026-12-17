@@ -247,6 +247,7 @@ export const OWNED_KEY_PREFIXES = [
     'mooketPanelPrefs',
     'market_volumeStats_columns',
     'overbidPanel_hidden_',
+    'overbidPanel_silenced_', // device-local, but ours — see LOCAL_ONLY_KEY_PREFIXES
     // Alchemy Best Items: the type last chosen in the modal, and the items hidden per type (both per character)
     'alchemyBestItems_lastType_',
     'alchemyBestItems_hidden_',

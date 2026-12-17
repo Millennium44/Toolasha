@@ -203,6 +203,8 @@ export const LOCAL_ONLY_KEY_PREFIXES = [
     'guildTrialSectionFolds',
     // Which enhancing-calculator sub-sections this device has folded: a display preference, like the folds above
     'enhancementCalcFolds',
+    // Silenced overbid listings, per character: listing ids are only meaningful on the device that held them
+    'overbidPanel_silenced_',
 ];
 
 /**

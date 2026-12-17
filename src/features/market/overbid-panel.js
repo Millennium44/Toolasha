@@ -39,6 +39,16 @@
  * rows are not counted, never open the panel and are not part of a dismissal; "Show hidden" draws them
  * dimmed with a control to bring each back. The set is remembered per character, and a key is forgotten
  * only when the full listings snapshot at login shows no active listing of that item, level and side.
+ *
+ * ## Silencing one listing
+ *
+ * Another script can quiet a single listing through `silenceListing(listingId, { beatenBy })`. Unlike a hide
+ * it is per listing id (a second listing of the same item stays alerted) and it rides the same machinery: a
+ * silenced row leaves the count, the announcement and the auto-open, and is drawn dimmed under "Show hidden",
+ * where its undo control ends the silence. It holds until the listing is beaten by a strictly better price
+ * than `beatenBy` (higher for a buy, lower for a sell; the panel's own current figure when omitted), and
+ * ends when the listing closes, is cancelled or is repriced. Silences are kept per character in storage
+ * (`overbidPanel_silenced_<character>`, device-local) so a reload does not alert again.
  */
 
 import config from '../../core/config.js';
@@ -77,6 +87,7 @@ const MUTED = 'rgba(232, 236, 245, 0.55)';
 /** Most hidden keys remembered per character; the oldest go first */
 const MAX_HIDDEN = 200;
 const HIDDEN_STORE = 'settings';
+const SILENCED_STORE = 'settings';
 
 /**
  * What hiding is keyed on: the item at its level on one side, so a relisting stays hidden.
@@ -94,6 +105,44 @@ export function hiddenKey(row) {
  */
 function hiddenStorageKey(owner) {
     return `overbidPanel_hidden_${owner}`;
+}
+
+/**
+ * Where a character's silenced listings are kept: `{listingId: {beatenBy, side, ownPrice, at}}`.
+ * @param {string} owner - Character id
+ * @returns {string}
+ */
+function silencedStorageKey(owner) {
+    return `overbidPanel_silenced_${owner}`;
+}
+
+/**
+ * Whether a competing price is strictly better than the one a silence was recorded against: higher for a
+ * buy order, lower for a sell listing. An equal price is not better.
+ * @param {{beatenBy: number, side: string}} entry - The recorded silence
+ * @param {number} price - The price now in front of the listing
+ * @returns {boolean}
+ */
+export function beatsSilence(entry, price) {
+    if (!Number.isFinite(price) || entry.beatenBy === null) return false;
+    return entry.side === 'sell' ? price < entry.beatenBy : price > entry.beatenBy;
+}
+
+/**
+ * A stored silence map read defensively; anything that is not a well-formed entry is dropped.
+ * @param {*} saved - What storage returned
+ * @returns {Map<string, {beatenBy: number, side: string, ownPrice: number, at: number}>}
+ */
+function readSilenced(saved) {
+    const map = new Map();
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return map;
+    for (const [id, entry] of Object.entries(saved)) {
+        if (!entry || !(entry.beatenBy === null || Number.isFinite(entry.beatenBy))) continue;
+        if (!Number.isFinite(entry.ownPrice)) continue;
+        if (entry.side !== 'sell' && entry.side !== 'buy') continue;
+        map.set(id, { beatenBy: entry.beatenBy, side: entry.side, ownPrice: entry.ownPrice, at: entry.at || 0 });
+    }
+    return map;
 }
 
 /**
@@ -416,7 +465,11 @@ function drawGroup(body, drawn, hiddenRows, showHidden, options, probable) {
             control.setAttribute('role', 'button');
             control.dataset[isHidden ? 'overbidUnhide' : 'overbidHide'] = 'true';
             control.textContent = isHidden ? '↺' : '✕';
-            control.title = isHidden ? 'Show this item in the table again' : 'Hide this item from the table';
+            control.title = isHidden
+                ? row.silenced
+                    ? 'Stop silencing this listing'
+                    : 'Show this item in the table again'
+                : 'Hide this item from the table';
             Object.assign(control.style, { color: MUTED, cursor: 'pointer', marginRight: '6px' });
             control.addEventListener('click', (event) => {
                 event.preventDefault();
@@ -487,6 +540,12 @@ class OverbidPanel {
         this.touchedKeys = new Set();
         /** Draw the hidden rows too. In memory only */
         this.showHidden = false;
+        /** Silenced listings (see the module note) of {@link silencedOwner}: id string → entry */
+        this.silenced = new Map();
+        /** Whose silences are in memory; null until loaded or set */
+        this.silencedOwner = null;
+        /** The character whose silences have been read from storage, so the table never draws before that */
+        this.silencedLoadedFor = null;
         /** Listing ids the player closed the panel on, so they are not announced again until resolved */
         this.dismissed = new Set();
         /** Whether the panel is open because this module (or the button) opened it and has not seen it close */
@@ -554,7 +613,10 @@ class OverbidPanel {
                     unknownRows: this.unknownRows,
                     showHidden: this.showHidden,
                     onHide: (row) => this.setHidden(row, true),
-                    onUnhide: (row) => this.setHidden(row, false),
+                    onUnhide: (row) => {
+                        if (row.silenced) this.unsilenceListing(row.id);
+                        if (this.hidden.has(hiddenKey(row))) this.setHidden(row, false);
+                    },
                     onToggleHidden: () => {
                         this.showHidden = !this.showHidden;
                         this.panel?.render();
@@ -569,6 +631,8 @@ class OverbidPanel {
             // Judged against the listings as they stand now, not as they stand once the read returns
             const live = this.liveHiddenKeys();
             const loaded = await this.loadHidden();
+            if (generation !== this.generation) return;
+            await this.loadSilenced();
             if (generation !== this.generation) return;
             this.pruneHidden(live, loaded, this.liveHiddenKeys());
             this.prunedOwner = this.hiddenOwner;
@@ -605,8 +669,11 @@ class OverbidPanel {
         this.cleanup.registerCleanup(() => dataManager.off('character_switching', switching));
         this.update();
         const live = this.liveHiddenKeys();
+        const generation = this.generation;
         const loaded = await this.loadHidden();
-        if (!this.isInitialized) return;
+        if (!this.isInitialized || generation !== this.generation) return;
+        await this.loadSilenced();
+        if (!this.isInitialized || generation !== this.generation) return;
         // A start that follows a login (the registry may start this after `character_initialized` fired)
         // prunes once; a later start for the same character is a settings toggle and leaves the hides alone
         if (this.prunedOwner !== this.hiddenOwner) {
@@ -649,6 +716,208 @@ class OverbidPanel {
             }
             return [];
         }
+    }
+
+    /**
+     * Read this character's silences from storage. The character and session are captured before the read
+     * and checked after it, so a read resolving after a switch never lands on the new character. A silence
+     * made while the read was in flight stays.
+     * @returns {Promise<void>}
+     */
+    async loadSilenced() {
+        const owner = currentOwner();
+        const generation = this.generation;
+        let loaded = new Map();
+        try {
+            loaded = readSilenced(await storage.get(silencedStorageKey(owner), SILENCED_STORE, {}));
+        } catch (error) {
+            console.error('[OverbidPanel] Loading silenced listings failed:', error);
+        }
+        if (generation !== this.generation || owner !== currentOwner()) return;
+        const inMemory = this.silencedOwner === owner ? this.silenced : new Map();
+        this.silenced = new Map([...loaded, ...inMemory]);
+        this.silencedOwner = owner;
+        this.silencedLoadedFor = owner;
+    }
+
+    /**
+     * Write silence changes for one character inside one read-modify-write, so another tab's silences
+     * survive, and drop stored entries whose listing is gone.
+     * @param {string} owner - Whose silences
+     * @param {Array<[string, Object|null, Object?]>} edits - `[id, entry]` to set, or `[id, null]` to remove.
+     *   A third item is the record this tab decided about (an automatic edit): the edit applies only while the
+     *   stored record still equals it, otherwise another tab wrote a newer one and that record is adopted here.
+     *   Explicit silence and unsilence carry none and are last-writer-wins.
+     * @returns {Promise<void>}
+     */
+    async saveSilenced(owner, edits) {
+        const live = this.liveActiveIds();
+        const generation = this.generation;
+        let mismatched = [];
+        const same = (a, b) =>
+            a && b && a.beatenBy === b.beatenBy && a.ownPrice === b.ownPrice && a.side === b.side && a.at === b.at;
+        try {
+            const result = await storage.update(
+                silencedStorageKey(owner),
+                (current) => {
+                    const next =
+                        current && typeof current === 'object' && !Array.isArray(current) ? { ...current } : {};
+                    const touched = new Set(edits.map(([id]) => id));
+                    mismatched = [];
+                    for (const [id, entry, expect] of edits) {
+                        if (expect && !same(next[id], expect)) {
+                            mismatched.push(id);
+                            continue;
+                        }
+                        if (entry) next[id] = entry;
+                        else delete next[id];
+                    }
+                    if (live)
+                        for (const id of Object.keys(next)) if (!touched.has(id) && !live.has(id)) delete next[id];
+                    return next;
+                },
+                SILENCED_STORE
+            );
+            if (!result || !mismatched.length) return;
+            if (generation !== this.generation || owner !== currentOwner() || this.silencedOwner !== owner) return;
+            const stored = readSilenced(result.value);
+            for (const id of mismatched) {
+                if (stored.has(id)) this.silenced.set(id, stored.get(id));
+                else this.silenced.delete(id);
+            }
+            this.update();
+        } catch (error) {
+            console.error('[OverbidPanel] Saving silenced listings failed:', error);
+        }
+    }
+
+    /**
+     * The ids (as strings) of the active listings right now, or null while the character's data has not loaded.
+     * @returns {Set<string>|null}
+     */
+    liveActiveIds() {
+        if (!dataManager.characterData) return null;
+        const listings = dataManager.getMarketListings();
+        if (!Array.isArray(listings)) return null;
+        return new Set(listings.filter((l) => l?.status === ACTIVE_STATUS).map((l) => String(l.id)));
+    }
+
+    /**
+     * Silence one listing: it leaves the count, the announcements and the auto-open, and shows only under
+     * "Show hidden". It stays quiet until the listing is beaten by a strictly better price than `beatenBy`
+     * (higher for a buy, lower for a sell), and ends when the listing closes, is cancelled or is repriced.
+     * @param {number|string} listingId - The listing's id as the game sends it
+     * @param {{beatenBy?: number}} [options] - The price it was beaten by; defaults to the panel's current figure.
+     *   A listing not beaten right now and given none is held with `beatenBy: null`: the first overbid seen
+     *   is recorded as its price without an alert
+     * @returns {boolean} True when silenced; false for an unknown or inactive listing, a bad id or price, or
+     *   when the panel is off
+     */
+    silenceListing(listingId, { beatenBy } = {}) {
+        const isId =
+            (typeof listingId === 'number' && Number.isFinite(listingId)) ||
+            (typeof listingId === 'string' && listingId);
+        if (!isId || !this.isInitialized || !this.panel) return false;
+        const owner = currentOwner();
+        if (this.silencedOwner !== null && this.silencedOwner !== owner) return false;
+        if (beatenBy !== undefined && beatenBy !== null && !(Number.isFinite(beatenBy) && beatenBy > 0)) return false;
+        const id = String(listingId);
+        const listing = (dataManager.getMarketListings() || []).find(
+            (l) => l?.status === ACTIVE_STATUS && l.itemHrid && String(l.id) === id
+        );
+        if (!listing || !Number.isFinite(listing.price)) return false;
+        let classification;
+        try {
+            classification = currentClassification();
+        } catch (error) {
+            console.error('[OverbidPanel] Checking listings failed:', error);
+            return false;
+        }
+        const row = [...classification.beaten, ...classification.probable].find((r) => String(r.id) === id);
+        // Not beaten and nothing given: held with no price yet, the first overbid seen is recorded quietly
+        const recorded = beatenBy ?? row?.bestPrice ?? null;
+        const entry = {
+            beatenBy: recorded,
+            side: listing.isSell === true ? 'sell' : 'buy',
+            ownPrice: listing.price,
+            at: Date.now(),
+        };
+        this.silencedOwner = owner;
+        this.silenced.set(id, entry);
+        this.saveSilenced(owner, [[id, entry]]);
+        this.update();
+        return true;
+    }
+
+    /**
+     * End a silence and let the listing show (and announce) again.
+     * @param {number|string} listingId - The listing's id
+     * @returns {boolean} True when a silence was removed
+     */
+    unsilenceListing(listingId) {
+        const owner = currentOwner();
+        const id = String(listingId);
+        if (this.silencedOwner !== owner || !this.silenced.delete(id)) return false;
+        this.saveSilenced(owner, [[id, null]]);
+        this.update();
+        return true;
+    }
+
+    /**
+     * Whether a listing is silenced right now.
+     * @param {number|string} listingId - The listing's id
+     * @returns {boolean}
+     */
+    isListingSilenced(listingId) {
+        return this.silencedOwner === currentOwner() && this.silenced.has(String(listingId));
+    }
+
+    /**
+     * Drop the silences that have ended and answer which listings are silenced now. A silence ends when its
+     * listing is no longer active (checked only once the character's data has loaded), when its own price
+     * changed, or when it is beaten by a strictly better price than the recorded one.
+     * @param {ReturnType<typeof classifyListings>} classification - The current classification
+     * @returns {Set<string>} Ids (as strings) of the listings silenced now
+     */
+    applySilences(classification) {
+        const quiet = new Set();
+        if (!this.silenced.size) return quiet;
+        const listings = dataManager.getMarketListings() || [];
+        const loaded = Boolean(dataManager.characterData);
+        const ended = [];
+        const recorded = [];
+        for (const [id, entry] of this.silenced) {
+            const listing = listings.find((l) => l?.status === ACTIVE_STATUS && String(l.id) === id);
+            if (!listing) {
+                if (loaded) ended.push([id, entry]);
+                else quiet.add(id);
+                continue;
+            }
+            if (listing.price !== entry.ownPrice || (listing.isSell === true ? 'sell' : 'buy') !== entry.side) {
+                ended.push([id, entry]);
+                continue;
+            }
+            const row = [...classification.beaten, ...classification.probable].find((r) => String(r.id) === id);
+            const fresh = classification.beaten.find((r) => String(r.id) === id);
+            if (entry.beatenBy === null && fresh && Number.isFinite(fresh.bestPrice)) {
+                const next = { ...entry, beatenBy: fresh.bestPrice };
+                this.silenced.set(id, next);
+                recorded.push([id, next, entry]);
+            } else if (row && beatsSilence(entry, row.bestPrice)) {
+                ended.push([id, entry]);
+                continue;
+            }
+            quiet.add(id);
+        }
+        if (recorded.length) this.saveSilenced(this.silencedOwner, recorded);
+        if (ended.length) {
+            for (const [id] of ended) this.silenced.delete(id);
+            this.saveSilenced(
+                this.silencedOwner,
+                ended.map(([id, entry]) => [id, null, entry])
+            );
+        }
+        return quiet;
     }
 
     /**
@@ -828,14 +1097,21 @@ class OverbidPanel {
     update() {
         // Until this character's hidden set is loaded nothing can be told apart from what the player hid
         if (!this.isInitialized || !this.panel || this.hiddenOwner !== currentOwner()) return;
+        // Nor can a silenced listing be told apart from a beaten one before its silences are read
+        if (this.silencedLoadedFor !== currentOwner()) return;
         const shownRows = this.rows;
         let classification;
         try {
             classification = currentClassification();
-            this.rows = classification.beaten.filter((row) => !this.hidden.has(hiddenKey(row)));
+            const quiet = this.applySilences(classification);
+            // A silenced listing is carried with the hidden rows, marked so its undo control ends the silence
+            const isQuiet = (row) => quiet.has(String(row.id));
+            const isHiddenRow = (row) => this.hidden.has(hiddenKey(row)) || isQuiet(row);
+            this.rows = classification.beaten.filter((row) => !isHiddenRow(row));
             // Probable rows hide by the same key; hiding one never touches the dismissal bookkeeping
-            const hiddenAmong = (list) => list.filter((row) => this.hidden.has(hiddenKey(row)));
-            this.probableRows = classification.probable.filter((row) => !this.hidden.has(hiddenKey(row)));
+            const hiddenAmong = (list) =>
+                list.filter(isHiddenRow).map((row) => (isQuiet(row) ? { ...row, silenced: true } : row));
+            this.probableRows = classification.probable.filter((row) => !isHiddenRow(row));
             this.hiddenRows = [...hiddenAmong(classification.beaten), ...hiddenAmong(classification.probable)];
         } catch (error) {
             console.error('[OverbidPanel] Checking listings failed:', error);
@@ -996,6 +1272,10 @@ class OverbidPanel {
         this.hiddenRows = [];
         this.hidden = new Set();
         this.hiddenOwner = null;
+        // Stored silences stay; only the in-memory copy goes, and a re-enable reads them again
+        this.silenced = new Map();
+        this.silencedOwner = null;
+        this.silencedLoadedFor = null;
         this.touchedKeys = new Set();
         this.showHidden = false;
         this.dismissed.clear();
