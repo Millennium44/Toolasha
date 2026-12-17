@@ -211,6 +211,25 @@ describe('remembered per character', () => {
         expect(box.picker.value).toBe('/items/twilight_essence');
     });
 
+    test('an amount typed while the saved choice is being read keeps the stored item (never saves a null item)', async () => {
+        store.data.set(`${BOX_KEY_PREFIX}1`, { itemHrid: '/items/golem_essence', amount: 25 });
+        let release;
+        store.gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const box = mountBox();
+        const loading = box.load();
+        type(box.amountInput, '40');
+        // Nothing written while the read is out
+        expect(store.writes).toEqual([]);
+        release();
+        await loading;
+        expect(box.picker.value).toBe('/items/golem_essence');
+        expect(box.amountInput.value).toBe('40');
+        expect(store.data.get(`${BOX_KEY_PREFIX}1`)).toEqual({ itemHrid: '/items/golem_essence', amount: 40 });
+        expect(store.writes.every(([, value]) => value.itemHrid !== null)).toBe(true);
+    });
+
     test('a read that lands after a character switch is not applied to the new character', async () => {
         store.data.set(`${BOX_KEY_PREFIX}1`, { itemHrid: '/items/golem_essence', amount: 25 });
         let release;

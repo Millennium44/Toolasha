@@ -51,6 +51,9 @@ export class TransmuteBox {
         this.sectionHrid = null;
         /** Bumped by every load and every pick, so a read that lands late never overrides a newer choice */
         this.loadToken = 0;
+        /** The token of the read still out, or null */
+        this.loading = null;
+        this.pending = null;
         this.amountTimer = null;
     }
 
@@ -164,6 +167,9 @@ export class TransmuteBox {
      */
     async load() {
         const token = ++this.loadToken;
+        /** Changes made while this read is out, merged into what it brings back: null when none */
+        this.pending = null;
+        this.loading = token;
         const owner = currentOwner();
         let saved = null;
         try {
@@ -171,12 +177,19 @@ export class TransmuteBox {
         } catch (error) {
             console.error('[AlchemyBestItems] Could not read the transmuting box:', error);
         }
+        if (this.loading === token) this.loading = null;
+        const pending = this.pending;
+        this.pending = null;
         if (token !== this.loadToken || owner !== currentOwner()) return;
         const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
         const hrid = typeof saved?.itemHrid === 'string' ? saved.itemHrid : null;
         // Another character's choice never carries over: what is not saved for this one starts empty
         this.itemHrid = hrid && coveredByTransmuteCalculator(hrid, itemDetailMap) ? hrid : null;
         this.amount = saved && 'amount' in saved ? parseAmount(saved.amount) : 1;
+        // What the player did while the read was out wins, field by field, and only then is anything written
+        if (pending && 'itemHrid' in pending) this.itemHrid = pending.itemHrid;
+        if (pending && 'amount' in pending) this.amount = pending.amount;
+        if (pending) this.save();
         if (this.amountInput) this.amountInput.value = this.amount === null ? '' : String(this.amount);
         this.fillPicker();
         this.render();
@@ -206,13 +219,13 @@ export class TransmuteBox {
      */
     setItem(itemHrid, { scroll = false } = {}) {
         if (!coveredByTransmuteCalculator(itemHrid, dataManager.getInitClientData()?.itemDetailMap)) return false;
-        // A pick beats a saved choice still being read
-        this.loadToken++;
         this.itemHrid = itemHrid;
         if (this.search && this.search.value) this.search.value = '';
         this.fillPicker();
         this.render();
-        this.save();
+        // A pick beats a saved choice still being read: merged when the read lands, written then
+        if (this.isLoading()) this.pending = { ...this.pending, itemHrid };
+        else this.save();
         if (scroll) this.root?.scrollIntoView?.({ block: 'nearest' });
         return true;
     }
@@ -223,10 +236,19 @@ export class TransmuteBox {
      * @returns {void}
      */
     setAmount(value) {
-        this.loadToken++;
         this.amount = parseAmount(value);
         this.section?.update(this.amount);
-        this.save();
+        // Mid-read: kept for the merge, never written over the stored item
+        if (this.isLoading()) this.pending = { ...this.pending, amount: this.amount };
+        else this.save();
+    }
+
+    /**
+     * Whether a read of the saved choice is still out.
+     * @returns {boolean}
+     */
+    isLoading() {
+        return this.loading !== null && this.loading === this.loadToken;
     }
 
     /**
