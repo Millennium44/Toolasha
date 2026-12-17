@@ -4598,9 +4598,11 @@ class ActionTimeDisplay {
      * Fold one row's catalyst need into the footer tally.
      * @param {{byHrid: Object, windowed: boolean}} tally - The running tally
      * @param {{catalystHrid: string, needed: number, windowed: boolean}|null} need - From {@link queueCatalystNeed}
+     * @param {boolean} [behindEndless=false] - The row sits behind an endless action, so it is counted as if that ends
      */
-    addCatalystNeed(tally, need) {
+    addCatalystNeed(tally, need, behindEndless = false) {
         if (!need) return;
+        if (behindEndless) tally.behindEndless = true;
         tally.byHrid[need.catalystHrid] = (tally.byHrid[need.catalystHrid] || 0) + need.needed;
         if (need.windowed) tally.windowed = true;
     }
@@ -4647,7 +4649,10 @@ class ActionTimeDisplay {
         const note = tally.windowed
             ? '<br><span style="font-weight: normal; font-size: 0.85em;">(∞ actions counted over the sim window)</span>'
             : '';
-        return lines.join('') + note;
+        const behind = tally.behindEndless
+            ? '<br><span style="font-weight: normal; font-size: 0.85em;">(counted as if the endless action before it ends)</span>'
+            : '';
+        return lines.join('') + note + behind;
     }
 
     /**
@@ -5348,7 +5353,7 @@ class ActionTimeDisplay {
             const xpTally = { total: 0, hasAny: false, incomplete: false };
             // Catalysts the alchemy rows will use, against what the bag held before the ledger
             // spent anything (a second lookup: the ledger below is mutated row by row)
-            const catalystTally = { byHrid: {}, windowed: false };
+            const catalystTally = { byHrid: {}, windowed: false, behindEndless: false };
             const heldAtStart = this.buildInventoryLookup(dataManager.getInventory()).byHrid;
 
             // Detect current action from DOM so we can avoid double-counting
@@ -5748,7 +5753,7 @@ class ActionTimeDisplay {
 
                 // Read before this row spends its materials: its own input and coins cap it
                 const catalystNeed = this.queueCatalystNeed(actionDetails, actionObj, inventoryLookup);
-                if (isReachable) this.addCatalystNeed(catalystTally, catalystNeed);
+                this.addCatalystNeed(catalystTally, catalystNeed, !isReachable);
 
                 // Spend this row's materials before the next row is costed — the queue runs in
                 // order, so without this every row claims the whole starting bag

@@ -255,3 +255,42 @@ describe('catalysts on a queued alchemy row', () => {
         expect(footer().textContent.match(/Catalysts: ~58/g)).toHaveLength(1);
     });
 });
+
+describe('catalysts behind an endless action', () => {
+    test('rows after an endless running action are still totaled, with a note saying so', async () => {
+        const MILK = '/actions/milking/cow';
+        game.actionDetails[MILK] = {
+            hrid: MILK,
+            name: 'Milk Cow',
+            type: '/action_types/milking',
+            inputItems: [],
+            outputItems: [{ itemHrid: '/items/milk', count: 1 }],
+            experienceGain: { skillHrid: '/skills/milking', value: 50 },
+        };
+        game.inventory.push(stack(TRANS_CAT, 50));
+        game.currentActions = [
+            {
+                id: 9,
+                ordinal: 0,
+                actionHrid: MILK,
+                primaryItemHash: '',
+                secondaryItemHash: '',
+                hasMaxCount: false,
+                maxCount: 0,
+                currentCount: 0,
+            },
+            row(1, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 100 }),
+            row(2, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 100 }),
+        ];
+        const header = document.createElement('div');
+        header.className = 'Header_actionName_abc123';
+        header.textContent = 'Milk Cow';
+        document.body.appendChild(header);
+        const menu = await draw(['Transmute: Star Fruit', 'Transmute: Star Fruit']);
+
+        expect(catalystLines(menu)).toEqual(['catalysts: ~58', 'catalysts: ~58']);
+        expect(footer().textContent).toContain('Catalysts: ~116 Catalyst Of Transmutation needed, you hold 50');
+        expect(footer().innerHTML).toContain('color: #f87171');
+        expect(footer().textContent).toContain('(counted as if the endless action before it ends)');
+    });
+});
