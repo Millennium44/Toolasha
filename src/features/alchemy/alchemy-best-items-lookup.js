@@ -483,10 +483,9 @@ export class AlchemyLookupPanel {
             mode: 'box',
             // Time is charged at the Lookup's own gold rate, as its other routes are
             goldRate: () => this.goldOverride,
-            // The Lookup's own rules, as its other routes follow them: its real quotes, each output's start (the keep
+            // The Lookup's own rules, as its other routes follow them: each output's start (the keep
             // list, the Keep / Sell / Ignore / All rows choice), Keep worth the buy price, the Retransmute setting (and
             // a gold rate, which a retransmute figure needs), and the Iron Cow wording
-            priceSource: (itemHrid, side) => alchemyLookup.bookPrice(itemHrid, side),
             startMode: (itemHrid) => this.modeOf(itemHrid),
             retransmuteAllowed: () => this.result?.retransmuteEnabled !== false && this.result?.goldPerHour > 0,
             keptAtBuyPrice: true,

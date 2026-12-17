@@ -75,7 +75,14 @@ vi.mock('../market/expected-value-calculator.js', () => ({ default: {} }));
 vi.mock('../market/tooltip-prices.js', () => ({ default: {} }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getItemPriceInfo: () => ({ price: null, source: null, estimated: false }),
+    // The same book quotes the lookup's own price reads use, so the calculator (the dictionary's) and the other routes
+    // stand on one table
+    getItemPriceInfo: (hrid, options) => {
+        const quote = fakes.prices?.[hrid]?.[options?.side === 'sell' ? 'bid' : 'ask'];
+        return quote == null
+            ? { price: null, source: null, estimated: false }
+            : { price: quote, source: 'book', estimated: false };
+    },
     withProfitPricingMode: (_mode, fn) => fn(),
     getPricingMode: () => 'ask',
 }));
@@ -133,8 +140,6 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
         default: {
             ...real.default,
             defaultGoldRate: () => books.settingGold,
-            // The Lookup's real quotes, which the calculator reads too
-            bookPrice: (hrid, side) => (side === 'buy' ? fakes.prices[hrid]?.ask : fakes.prices[hrid]?.bid) ?? null,
             initialModeOf: (hrid) => (fakes.keptByList.has(hrid) ? 'keep' : 'sell'),
             resolveItem: (text) =>
                 Object.entries(game.items).find(
@@ -286,13 +291,14 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
-const { createTransmuteSection } = await import('../abilities/book-transmute-section.js');
+const { createTransmuteSection, loadOpenPref } = await import('../abilities/book-transmute-section.js');
 const { formatKMB } = await import('../../utils/formatters.js');
 
 const ABYSSAL = '/items/abyssal_essence';
 const GOLEM = '/items/golem_essence';
 const TWILIGHT = '/items/twilight_essence';
 const ESSENCE_NAMES = ['abyssal_essence', 'golem_essence', 'twilight_essence'];
+// The game's essence transmute table: three essences, a third each, ten to an action
 const essence = (name) => ({
     name,
     alchemyDetail: {
@@ -307,19 +313,11 @@ const essence = (name) => ({
     },
 });
 
-/** The dictionary's figures for the same item and amount, with the Lookup's price reads and choices */
-const dictionaryFigure = (want, options = {}) => {
-    const panel = bestItems.lookupPanel;
-    const section = createTransmuteSection({
-        targetHrid: GOLEM,
-        mode: 'box',
-        priceSource: (hrid, side) => (side === 'buy' ? fakes.prices[hrid]?.ask : fakes.prices[hrid]?.bid) ?? null,
-        startMode: (hrid) => panel.modeOf(hrid),
-        retransmuteAllowed: () => panel.result?.retransmuteEnabled !== false && panel.result?.goldPerHour > 0,
-        keptAtBuyPrice: true,
-        goldRate: () => panel.goldOverride,
-        ...options,
-    });
+/** The item dictionary's calculator for the same item and amount, mounted as the dictionary mounts it */
+const dictionaryFigure = async (want) => {
+    // Its fold preference is read before it draws, as the dictionary page waits for it
+    await loadOpenPref('dictionary');
+    const section = createTransmuteSection({ targetHrid: GOLEM, mode: 'dictionary' });
     document.body.appendChild(section.element);
     section.update(want);
     const fig = section.figures().get(ABYSSAL);
@@ -327,23 +325,41 @@ const dictionaryFigure = (want, options = {}) => {
     section.element.remove();
     return fig;
 };
-/** Open the calculator's full table (its fold is remembered between tests) */
-const unfoldBox = (box) => {
-    const toggle = box.querySelector('.bt-toggle');
-    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
-};
+const box = () => q('[data-mwi-lookup-transmute]');
+/** The Lookup's own calculator's figure for the source */
+const lookupFigure = () => bestItems.lookupPanel.transmute.section.figures().get(ABYSSAL);
 const transmuteRow = () => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Abyssal Essence'));
 const cellOf = (row) => row.children[4].textContent;
 const signedKMB = (value) => `${value > 0 ? '+' : ''}${formatKMB(value)}`;
+const pressedMode = (hrid) =>
+    box().querySelector(`.bt-mode[data-hrid="${hrid}"][aria-pressed="true"]`)?.getAttribute('data-mode') ?? null;
+async function redrawn() {
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await settle();
+}
 async function want(n) {
     const input = q('[data-mwi-lookup-want]');
     input.value = String(n);
     input.dispatchEvent(new Event('input'));
-    await new Promise((resolve) => setTimeout(resolve, 350));
-    await settle();
+    await redrawn();
 }
-const openWorse = () =>
-    q('[data-mwi-lookup-worse-toggle]')?.textContent.startsWith('▸') && q('[data-mwi-lookup-worse-toggle]').click();
+/** Open the worse-options fold, where a route that loses to buying is listed */
+const openWorse = () => {
+    const toggle = q('[data-mwi-lookup-worse-toggle]');
+    if (toggle?.textContent.startsWith('▸')) toggle.click();
+};
+/** Open the calculator's full table (its fold is remembered between tests) */
+const unfoldBox = () => {
+    const toggle = box().querySelector('.bt-toggle');
+    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
+};
+async function openGolem() {
+    openLookup();
+    await pick('Golem Essence');
+    await want(25);
+    openWorse();
+}
 
 describe('transmute rows through the real lookup', () => {
     beforeEach(() => {
@@ -362,82 +378,81 @@ describe('transmute rows through the real lookup', () => {
         books.figures = {};
     });
 
-    test("a transmute row's saving is the dictionary's figure for the same item and amount", async () => {
-        openLookup();
-        await pick('Golem Essence');
-        await want(25);
-        openWorse();
-        const fig = dictionaryFigure(25);
+    test("a transmute row's saving is the item dictionary's figure for the same item and amount", async () => {
+        await openGolem();
+        const fig = await dictionaryFigure(25);
         expect(fig.saving).not.toBeNull();
         expect(cellOf(transmuteRow())).toBe(signedKMB(fig.saving));
-        expect(q('[data-mwi-lookup-transmute] .bt-need-summary').textContent).toMatch(/^Need about [\d,]+ Abyssal/);
+        expect(box().querySelector('.bt-need-summary').textContent).toMatch(/^Need about [\d,]+ Abyssal/);
     });
 
     test('copies held are charged at their sell price after tax, as on every other route', async () => {
         fakes.held = { [ABYSSAL]: 30 };
-        openLookup();
-        await pick('Golem Essence');
-        await want(25);
-        openWorse();
-        const fig = dictionaryFigure(25);
-        // 30 held, each worth its bid after tax instead of its ask
-        const heldValue = 90 * 0.9;
-        const discount = Math.min(30, fig.count) * (100 - heldValue);
+        await openGolem();
+        const fig = await dictionaryFigure(25);
+        // 30 held, each charged at its bid after tax (the harness's 0.9) instead of its ask
+        const discount = Math.min(30, fig.count) * (100 - 90 * 0.9);
         expect(discount).toBeGreaterThan(0);
         expect(cellOf(transmuteRow())).toBe(signedKMB(fig.saving + discount));
     });
 
-    test("the Lookup's Keep / All rows choice and the keep list start the calculator's drop choices", async () => {
-        openLookup();
-        await pick('Golem Essence');
-        await want(25);
-        openWorse();
-        const before = cellOf(transmuteRow());
-        // All rows: Keep in the Lookup; Keep is worth the buy price there, and now in the calculator too
+    test("the Lookup's All rows Keep starts the calculator's drops on Keep, counted at their buy price", async () => {
+        await openGolem();
+        const before = fakeNumber(cellOf(transmuteRow()));
         bestItems.lookupPanel.setAllRows('keep');
-        await settle();
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        await settle();
+        await redrawn();
         openWorse();
-        const kept = dictionaryFigure(25);
-        expect(cellOf(transmuteRow())).toBe(signedKMB(kept.saving));
-        expect(cellOf(transmuteRow())).not.toBe(before);
-        const box = q('[data-mwi-lookup-transmute]');
-        unfoldBox(box);
-        expect(
-            box.querySelector(`.bt-mode[data-hrid="${TWILIGHT}"][data-mode="keep"]`).getAttribute('aria-pressed')
-        ).toBe('true');
+        unfoldBox();
+        expect(pressedMode(TWILIGHT)).toBe('keep');
+        // Kept at its 120 ask rather than sold for 110 after tax: the route saves more
+        expect(fakeNumber(cellOf(transmuteRow()))).toBeGreaterThan(before);
+        expect(cellOf(transmuteRow())).toBe(signedKMB(lookupFigure().saving));
+    });
+
+    test("an output on the saved keep list starts on Keep in the calculator; the calculator's own press still wins", async () => {
+        fakes.keptByList = new Set([TWILIGHT]);
+        await openGolem();
+        unfoldBox();
+        expect(pressedMode(TWILIGHT)).toBe('keep');
+        const kept = cellOf(transmuteRow());
+        box().querySelector(`.bt-mode[data-hrid="${TWILIGHT}"][data-mode="sell"]`).click();
+        await redrawn();
+        openWorse();
+        expect(pressedMode(TWILIGHT)).toBe('sell');
+        expect(cellOf(transmuteRow())).not.toBe(kept);
+        expect(cellOf(transmuteRow())).toBe(signedKMB(lookupFigure().saving));
     });
 
     test('with the Retransmute setting off, the calculator transmutes no drop again', async () => {
-        // Twilight sells for almost nothing, so transmuting it again wins wherever it is allowed
+        // Twilight sells for almost nothing, so transmuting it again wins wherever it is allowed; the gold rate is low
+        // enough that time is no obstacle
         fakes.prices[TWILIGHT] = { ask: 120, bid: 1 };
-        // A gold rate (a retransmute figure needs one), low enough that the time is no obstacle
         books.settingGold = 1;
-        openLookup();
-        await pick('Golem Essence');
-        await want(25);
-        const box = q('[data-mwi-lookup-transmute]');
-        unfoldBox(box);
-        const again = () =>
-            box
-                .querySelector(`.bt-mode[data-hrid="${TWILIGHT}"][data-mode="retransmute"]`)
-                ?.getAttribute('aria-pressed');
-        expect(again()).toBe('true');
+        await openGolem();
+        unfoldBox();
+        expect(pressedMode(TWILIGHT)).toBe('retransmute');
         settings.values.alchemy_retransmute = false;
         settings.listeners.alchemy_retransmute?.forEach((cb) => cb(false));
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        await settle();
-        expect(again()).not.toBe('true');
+        await redrawn();
+        expect(pressedMode(TWILIGHT)).toBe('sell');
     });
 
-    test('an Iron Cow reads market value wording in the calculator, never buying', async () => {
+    test('an Iron Cow reads market value in the calculator, never buying', async () => {
         openLookup();
         bestItems.lookupPanel.hooks.canBuy = () => false;
         await pick('Golem Essence');
         await want(25);
-        const verdictText = q('[data-mwi-lookup-transmute] .bt-box-verdict').textContent;
-        expect(verdictText).toMatch(/market value/);
-        expect(verdictText).not.toMatch(/Buying is cheaper|costs under/);
+        unfoldBox();
+        const text = box().textContent + [...box().querySelectorAll('[title]')].map((n) => n.title).join(' ');
+        expect(text).toMatch(/market value/);
+        expect(text).not.toMatch(/buying|bought|Buy prices/i);
     });
 });
+
+/** A signed K/M/B cell back to a number, for comparing two figures */
+function fakeNumber(text) {
+    const match = /^([+-]?)([\d.,]+)([KMB]?)$/.exec(text.trim());
+    if (!match) throw new Error(`not a figure: ${text}`);
+    const scale = { '': 1, K: 1e3, M: 1e6, B: 1e9 }[match[3]];
+    return (match[1] === '-' ? -1 : 1) * Number(match[2].replace(/,/g, '')) * scale;
+}

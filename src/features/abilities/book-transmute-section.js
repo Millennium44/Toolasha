@@ -334,7 +334,6 @@ export function createTransmuteSection({
     mode = 'dictionary',
     goldRate = null,
     onChange = null,
-    priceSource = null,
     startMode = null,
     retransmuteAllowed = null,
     keptAtBuyPrice = false,
@@ -752,11 +751,6 @@ export function createTransmuteSection({
      * @returns {{price: number|null, estimated: boolean}}
      */
     function readDefault(hrid, side) {
-        // The caller's own price reads (the Lookup's real quotes), so every route it ranks stands on one price
-        if (typeof priceSource === 'function') {
-            const price = priceSource(hrid, side);
-            return { price: Number.isFinite(price) ? price : null, estimated: false };
-        }
         return side === 'buy' ? buyDefault(hrid) : sellDefault(hrid);
     }
 
@@ -1215,7 +1209,7 @@ export function createTransmuteSection({
             // Only an estimate the coin figure reads: the target's own price never enters it
             const estimated = chosen.estimated.some((h) => h !== targetHrid);
             parts.push(
-                `<span title="For the count shown: the inputs bought, coin fees, catalyst and tea, less what the other outputs sell for after tax (kept ones count as nothing)">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}</span>`
+                `<span title="For the count shown: the inputs ${isValued() ? 'at their market value' : 'bought'}, coin fees, catalyst and tea, less what the other outputs sell for after tax (${keptAtBuyPrice ? 'kept ones count at their buy price, ignored ones as nothing' : 'kept ones count as nothing'})">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}</span>`
             );
         } else {
             const names = (chosen.net?.missing || []).map((m) =>
@@ -1397,7 +1391,7 @@ export function createTransmuteSection({
             lines.push(`<span style="color: #999;">${words.none}</span>`);
         }
         lines.push(
-            '<span style="color: #999;">Buy prices follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.</span>'
+            `<span style="color: #999;">${isValued() ? 'Market values (the Buy column)' : 'Buy prices'} follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.</span>`
         );
         planBox.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
     }
@@ -1540,7 +1534,6 @@ export function createTransmuteSection({
                     runs: (e.plan.attemptsPerBook * wanted) / bulk,
                     seconds: secondsFor(e, wanted),
                     catalystHrid: e.terms.catalystHrid ?? null,
-                    sourcePrice: e.sourcePrice,
                     chosen: e === chosen,
                 });
             }
