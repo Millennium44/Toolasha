@@ -16,6 +16,7 @@ const game = vi.hoisted(() => ({
     stored: {},
     saved: [],
     priceAsks: [],
+    estimated: new Set(),
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -45,7 +46,7 @@ vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getItemPriceInfo: (hrid, options) => {
         game.priceAsks.push([hrid, options]);
-        return { price: game.sell[hrid] ?? null, source: 'book', estimated: false };
+        return { price: game.sell[hrid] ?? null, source: 'book', estimated: game.estimated.has(hrid) };
     },
     onProfitPriceInputsChange: () => {},
 }));
@@ -57,7 +58,12 @@ vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     ...(await importOriginal()),
     resolveItemPrice: (hrid, options) => {
         game.priceAsks.push([hrid, options]);
-        return { price: game.buy[hrid] ?? null, custom: false, missing: !(hrid in game.buy), estimated: false };
+        return {
+            price: game.buy[hrid] ?? null,
+            custom: false,
+            missing: !(hrid in game.buy),
+            estimated: game.estimated.has(hrid),
+        };
     },
     calculatePriceAfterTax: (price) => price * 0.98,
 }));
@@ -105,6 +111,7 @@ beforeEach(async () => {
     game.stored = {};
     game.saved = [];
     game.priceAsks = [];
+    game.estimated = new Set();
     disposeTransmuteSections();
     await loadOpenPref();
     await loadOpenPref('box');
@@ -342,6 +349,51 @@ describe('the Best Items box', () => {
     });
 });
 
+describe('the box coin line and verdict', () => {
+    const coinsOf = (section) => needSummary(section).match(/~([\d.,]+K?) coins/)?.[1] ?? null;
+    const boxVerdict = (section) => section.element.querySelector('.bt-box-verdict').textContent.trim();
+
+    test('the coins are for the count shown: 1 and 2 wanted need the same ten-item action, so the same coins', () => {
+        game.terms = termsFor({ rate: 0.7 });
+        const one = mount(1, { mode: 'box' });
+        const two = mount(2, { mode: 'box' });
+        const count = (section) => needSummary(section).match(/Need about ([\d,]+)/)[1];
+        expect(count(one)).toBe(count(two));
+        expect(coinsOf(one)).not.toBeNull();
+        expect(coinsOf(one)).toBe(coinsOf(two));
+    });
+
+    test('an estimated target price never marks the coins estimated; an estimated input does', () => {
+        game.estimated = new Set([GOLEM]);
+        const section = mount(10, { mode: 'box' });
+        expect(needSummary(section)).toMatch(/coins/);
+        expect(needSummary(section)).not.toContain('(estimated)');
+        game.estimated = new Set([GOLEM, ABYSSAL, TWILIGHT]);
+        section.refreshDefaults();
+        expect(needSummary(section)).toContain('(estimated)');
+    });
+
+    test('the box shows the dictionary verdict under the need line, and none without an amount', () => {
+        const section = mount(25, { mode: 'box' });
+        expect(boxVerdict(section)).toMatch(/^(Counting time: )?(Transmuting .+ saves|Buying is cheaper by)/);
+        expect(boxVerdict(section)).toMatch(
+            /Worth transmuting while .+ costs under|Not worth transmuting .+ at any price/
+        );
+        // The same words the dictionary's verdict block has
+        const dict = mount(25);
+        const headline = dict.element.querySelector('.bt-verdict div').textContent;
+        expect(boxVerdict(section)).toContain(headline);
+        section.update(null);
+        expect(boxVerdict(section)).toBe('');
+    });
+
+    test('the box verdict asks for the target price when it has none', () => {
+        delete game.buy[GOLEM];
+        const section = mount(10, { mode: 'box' });
+        expect(boxVerdict(section)).toBe('Enter a price for Golem Essence to compare with buying.');
+    });
+});
+
 describe('many inputs', () => {
     test('past eight inputs the table shows the cheapest eight and the shown one, with Show all', () => {
         const map = game.data.itemDetailMap;
@@ -459,6 +511,10 @@ describe('redraws reuse what has not changed', () => {
         expect(performance.now() - started).toBeLessThan(150);
         started = performance.now();
         unfold(section);
+        expect(performance.now() - started).toBeLessThan(150);
+        // Open, a new amount simulates a new range: that too stays under the cap
+        started = performance.now();
+        section.update(130);
         expect(performance.now() - started).toBeLessThan(150);
         expect(section.element.querySelector('.bt-plan').textContent).toContain('Per impale');
     });

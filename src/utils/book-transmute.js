@@ -57,11 +57,11 @@ export const SIMULATE_MAX_BOOKS = 300;
 /** Trials in a simulated range */
 export const DEFAULT_TRIALS = 2000;
 /**
- * Simulated attempts one range may draw in all, so one call stays near 100 ms (about 15M attempts a second). A big
+ * Simulated attempts one range may draw in all, so one call stays near 35 ms (about 15M attempts a second). A big
  * order has its trials cut to fit; a very rare route (an energy drink at 0.007% a success, some 14,000 attempts an
  * item) cannot fit the fewest trials even for one item, and gets no range
  */
-export const RANGE_ATTEMPT_BUDGET = 1_500_000;
+export const RANGE_ATTEMPT_BUDGET = 500_000;
 /** Fewest trials a range is drawn from; with fewer it is left out */
 const MIN_TRIALS = 200;
 /** Hard stop for one trial's attempts, so a near-impossible table cannot hang the panel */

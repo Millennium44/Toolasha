@@ -390,7 +390,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         'padding: 1px 6px; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px; cursor: pointer;';
 
     element.innerHTML = `
-        ${box ? '<div class="bt-summary" style="font-size: 0.95em;"><div class="bt-best"></div><div class="bt-need-summary"></div></div>' : ''}
+        ${box ? '<div class="bt-summary" style="font-size: 0.95em;"><div class="bt-best"></div><div class="bt-need-summary"></div><div class="bt-box-verdict" style="font-size: 0.95em;"></div></div>' : ''}
         <div class="bt-head" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 6px;${box ? ' margin-top: 4px;' : ''}">
             <button type="button" class="bt-toggle" style="background: none; border: none; color: inherit; font: inherit; font-weight: ${box ? 'normal' : 'bold'}; padding: 0; cursor: pointer;"></button>
             <div class="bt-pickers" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;"></div>
@@ -1030,6 +1030,9 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     function renderSummary(evaluations, cheapest, chosen) {
         const bestLine = element.querySelector('.bt-best');
         const needBox = element.querySelector('.bt-need-summary');
+        const verdictLine = element.querySelector('.bt-box-verdict');
+        // Every early ending below leaves no verdict; only a drawn need line gets one
+        verdictLine.innerHTML = '';
         const muted = (text) => `<span style="color: #999;">${text}</span>`;
         if (!evaluations.some((e) => e.plan)) {
             bestLine.innerHTML = muted(`Nothing can be transmuted into ${esc(targetName)} with this character.`);
@@ -1065,11 +1068,15 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         const count = needCount(chosen.plan, wanted, chosen.source.bulkMultiplier);
         const parts = [`Need about <strong>${numberFormatter(count)}</strong> ${esc(chosen.source.name)}`];
         if (chosen.net?.status === 'ok') {
-            const coins = chosen.net.coinsOnly.costPerBook * wanted;
+            // The coins for the count shown: the mean cost scaled up to the whole actions that count rounds to
+            const mean = chosen.plan.sourceItemsPerBook * wanted;
+            const coins = chosen.net.coinsOnly.costPerBook * wanted * (mean > 0 ? count / mean : 1);
             const figure =
                 coins < 0 ? `earns ~${formatKMB(Math.round(-coins))}` : `~${formatKMB(Math.round(coins))} coins`;
+            // Only an estimate the coin figure reads: the target's own price never enters it
+            const estimated = chosen.estimated.some((h) => h !== targetHrid);
             parts.push(
-                `<span title="The inputs bought, coin fees, catalyst and tea, less what the other outputs sell for after tax (kept ones count as nothing)">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${chosen.estimated.length ? ' (estimated)' : ''}</span>`
+                `<span title="For the count shown: the inputs bought, coin fees, catalyst and tea, less what the other outputs sell for after tax (kept ones count as nothing)">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}</span>`
             );
         } else {
             const names = (chosen.net?.missing || []).map((m) =>
@@ -1080,6 +1087,9 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         const seconds = secondsFor(chosen, wanted);
         if (seconds !== null) parts.push(`~${timeReadable(seconds)}`);
         needBox.innerHTML = parts.join(' · ');
+        // The same verdict against buying the dictionary shows
+        const lines = verdictLines(chosen);
+        if (lines) verdictLine.innerHTML = lines.missing || `${lines.headline}<div>${lines.breakeven}</div>`;
     }
 
     /**
@@ -1274,11 +1284,33 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * @returns {void}
      */
     function renderVerdict(chosen) {
-        const { source, plan } = chosen;
-        if (!plan || !(state.books > 0)) {
+        const lines = verdictLines(chosen);
+        if (!lines) {
             verdictBox.innerHTML = '';
             return;
         }
+        if (lines.missing) {
+            verdictBox.innerHTML = lines.missing;
+            return;
+        }
+        const wanted = Math.ceil(state.books);
+        verdictBox.innerHTML = `
+            ${lines.headline}
+            <div>${lines.breakeven}</div>
+            <div class="bt-need">${needLine(chosen, wanted)}</div>
+            ${chosen.estimated.length ? `<div style="color: #999; font-size: 0.9em;">Estimated: ${esc(chosen.estimated.map((h) => nameOf(h) + ' price').join(', '))} (no market quote, an official value stands in).</div>` : ''}
+            ${chosen.incomplete.length ? `<div style="color: #999; font-size: 0.9em;">Not complete: catalyst and tea spend of ${esc(chosen.incomplete.map(nameOf).join(', '))} is unknown and left out.</div>` : ''}
+        `;
+    }
+
+    /**
+     * The verdict against buying, as lines of HTML: the dictionary's verdict block and the box's summary share it.
+     * @param {Object} chosen
+     * @returns {{missing?: string, headline?: string, breakeven?: string}|null} Null with nothing to compare
+     */
+    function verdictLines(chosen) {
+        const { source, plan } = chosen;
+        if (!plan || !(state.books > 0)) return null;
         const verdict = transmuteVerdict({
             plan,
             books: Math.ceil(state.books),
@@ -1292,8 +1324,9 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
             const names = verdict.missing.map((m) =>
                 m === 'source' ? source.name : m === 'target' ? targetName : nameOf(m)
             );
-            verdictBox.innerHTML = `<span style="color: #999;">Enter a price for ${esc(names.join(', '))} to compare with buying.</span>`;
-            return;
+            return {
+                missing: `<span style="color: #999;">Enter a price for ${esc(names.join(', '))} to compare with buying.</span>`,
+            };
         }
         const wanted = Math.ceil(state.books);
         const perBook = Math.round(Math.abs(verdict.savingPerBook));
@@ -1312,13 +1345,10 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
                       : `buying is cheaper by ${formatKMB(Math.round(-coins.savingPerBook))} ${words.per}`
               })</span>`
             : '';
-        verdictBox.innerHTML = `
-            <div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}${coinsPart}</div>
-            <div>${breakeven}</div>
-            <div class="bt-need">${needLine(chosen, wanted)}</div>
-            ${chosen.estimated.length ? `<div style="color: #999; font-size: 0.9em;">Estimated: ${esc(chosen.estimated.map((h) => nameOf(h) + ' price').join(', '))} (no market quote, an official value stands in).</div>` : ''}
-            ${chosen.incomplete.length ? `<div style="color: #999; font-size: 0.9em;">Not complete: catalyst and tea spend of ${esc(chosen.incomplete.map(nameOf).join(', '))} is unknown and left out.</div>` : ''}
-        `;
+        return {
+            headline: `<div style="color: ${verdict.transmuteBetter ? '#4ade80' : '#f87171'};">${verdict.timeCounted ? 'Counting time: ' : ''}${headline}${coinsPart}</div>`,
+            breakeven,
+        };
     }
 
     const section = {
