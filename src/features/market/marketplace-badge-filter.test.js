@@ -58,6 +58,7 @@ vi.mock('../notifications/notification-service.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
+        getItemDetails: (hrid) => ({ '/items/egg': { name: 'Egg' }, '/items/wheat': { name: 'Wheat' } })[hrid],
         get characterData() {
             return game.listings === null ? null : { myMarketListings: game.listings };
         },
@@ -115,6 +116,10 @@ const listing = (over = {}) => ({
     filledQuantity: 200,
     unclaimedItemCount: 200,
     unclaimedCoinCount: 0,
+    itemHrid: '/items/egg',
+    enhancementLevel: 0,
+    isSell: false,
+    price: 70,
     ...over,
 });
 
@@ -472,12 +477,14 @@ describe('which listing array the handler believes', () => {
         expect(badgeFilter.lastSeen).toEqual([]);
         expect(badgeFilter.showing).toBe(0);
         expect(hiding()).toBe(true);
-        expect(badgeFilter.lastFinishedCount).toBe(0);
+        expect(badgeFilter.knownFinished.size).toBe(0);
 
         game.listings = [listing({ id: 2 })];
         emit({ myMarketListings: game.listings });
         expect(badgeFilter.showing).toBe(1);
-        expect(game.notified).toEqual([{ id: 'market-listing-filled', message: '1 market listing has finished.' }]);
+        expect(game.notified).toEqual([
+            { id: 'market-listing-filled', message: 'Bought 200 Egg for up to 70 — ready to collect' },
+        ]);
     });
 
     test('an empty full payload replaces the remembered fallback even before character data is available', () => {
@@ -543,7 +550,12 @@ describe('which listing array the handler believes', () => {
 
         expect(hiding()).toBe(false);
         expect(marketBadge().textContent).toBe('1');
-        expect(game.notified).toEqual([{ id: 'market-listing-filled', message: '1 market listing has finished.' }]);
+        expect(game.notified).toEqual([
+            {
+                id: 'market-listing-filled',
+                message: 'Cancelled, bought 20 of 100 Egg for up to 70 — 1,900 coins and 80 items to collect',
+            },
+        ]);
     });
 
     test('and stops once the refund has been claimed', () => {
@@ -563,6 +575,116 @@ describe('which listing array the handler believes', () => {
         emit({ myMarketListings: [working] });
 
         expect(hiding()).toBe(true);
+    });
+});
+
+describe('what the finished-listing notification says', () => {
+    const emit = (payload) =>
+        game.handlers.filter((e) => e.event === 'market_listings_updated').forEach((e) => e.handler(payload));
+    const working = (id) => listing({ id, filledQuantity: 3, unclaimedItemCount: 3 });
+    const sold = (id, over = {}) =>
+        listing({
+            id,
+            itemHrid: '/items/wheat',
+            enhancementLevel: 7,
+            isSell: true,
+            price: 5000,
+            orderQuantity: 2,
+            filledQuantity: 2,
+            unclaimedItemCount: 0,
+            unclaimedCoinCount: 9600,
+            ...over,
+        });
+    const said = () => game.notified.map((entry) => entry.message);
+
+    beforeEach(() => {
+        game.handlers.length = 0;
+        game.notified.length = 0;
+        game.settings = {};
+        game.listings = [working(1)];
+        badgeFilter.disable();
+        badgeFilter.initialize();
+    });
+
+    test('one bought listing names the item, quantity and price', () => {
+        game.listings = [listing({ id: 1, orderQuantity: 10, filledQuantity: 10, unclaimedItemCount: 10 })];
+        emit({ myMarketListings: game.listings });
+        expect(said()).toEqual(['Bought 10 Egg for up to 70 — ready to collect']);
+    });
+
+    test('one sold enhanced listing shows the level and the coins waiting', () => {
+        game.listings = [sold(1)];
+        emit({ myMarketListings: game.listings });
+        expect(said()).toEqual(['Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect']);
+    });
+
+    test('three at once get a count and a line each', () => {
+        game.listings = [sold(1), sold(2), listing({ id: 3 })];
+        emit({ myMarketListings: game.listings });
+        expect(said()).toHaveLength(1);
+        expect(said()[0].split('\n')).toEqual([
+            '3 market listings have finished.',
+            'Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect',
+            'Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect',
+            'Bought 200 Egg for up to 70 — ready to collect',
+        ]);
+    });
+
+    test('more than three are cut with a "+N more" line', () => {
+        game.listings = [1, 2, 3, 4, 5].map((id) => sold(id));
+        emit({ myMarketListings: game.listings });
+        const lines = said()[0].split('\n');
+        expect(lines[0]).toBe('5 market listings have finished.');
+        expect(lines).toHaveLength(5);
+        expect(lines[4]).toBe('+2 more');
+    });
+
+    test('the same listing is not announced twice while it waits', () => {
+        game.listings = [sold(1)];
+        emit({ myMarketListings: game.listings });
+        emit({ myMarketListings: game.listings });
+        badgeFilter.refresh();
+        expect(said()).toHaveLength(1);
+    });
+
+    test('a new listing finishing after another was collected is announced', () => {
+        game.listings = [sold(1)];
+        emit({ myMarketListings: game.listings });
+        game.listings = [];
+        emit({ myMarketListings: game.listings });
+        game.listings = [sold(2)];
+        emit({ myMarketListings: game.listings });
+        expect(said()).toHaveLength(2);
+    });
+
+    test('a swap of one finished listing for another still announces the new one', () => {
+        game.listings = [sold(1)];
+        emit({ myMarketListings: game.listings });
+        game.listings = [sold(2)];
+        emit({ myMarketListings: game.listings });
+        expect(said()).toHaveLength(2);
+    });
+
+    test('with the setting off it tracks silently, so turning it on announces no backlog', () => {
+        game.settings.notifications_marketListingFilled = false;
+        game.listings = [sold(1)];
+        emit({ myMarketListings: game.listings });
+        expect(said()).toEqual([]);
+
+        game.settings.notifications_marketListingFilled = true;
+        badgeFilter.refresh();
+        expect(said()).toEqual([]);
+
+        game.listings = [sold(1), sold(2)];
+        emit({ myMarketListings: game.listings });
+        expect(said()).toHaveLength(1);
+    });
+
+    test('a character switch does not announce the other character’s backlog', () => {
+        badgeFilter.disable();
+        game.listings = [sold(9), sold(10)];
+        badgeFilter.initialize();
+        expect(said()).toEqual([]);
     });
 });
 
@@ -586,5 +708,26 @@ describe('where the number goes', () => {
     test('but not past a fork, where "the same box drawn deeper" stops being true', () => {
         const element = badge('<span>2</span><span>!</span>');
         expect(countHolder(element)).toBe(element);
+    });
+});
+
+describe('a filled buy names its limit and the coins it got back', () => {
+    test('the price reads as a ceiling and the refund is shown', async () => {
+        const { describeFinishedListing } = await import('./marketplace-badge-filter.js');
+        const text = describeFinishedListing({
+            id: 1,
+            itemHrid: '/items/egg',
+            enhancementLevel: 0,
+            price: 70,
+            orderQuantity: 3,
+            filledQuantity: 3,
+            isSell: false,
+            status: '/market_listing_status/filled',
+            unclaimedItemCount: 3,
+            unclaimedCoinCount: 45,
+        });
+        expect(text).toContain('for up to 70');
+        expect(text).toContain('45 coins back');
+        expect(text).not.toContain(' at 70');
     });
 });

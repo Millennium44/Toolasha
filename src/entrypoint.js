@@ -1261,6 +1261,15 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'inventoryTransmuteDots',
+            name: 'Transmute Dots',
+            category: 'Inventory',
+            module: Market.transmuteDots,
+            async: false,
+            setting: 'inventory_transmuteDots',
+            liveStop: true,
+        },
+        {
             key: 'watchlist',
             name: 'Watchlist',
             category: 'Inventory',

@@ -24,7 +24,8 @@ import inventoryBadgeManager from '../inventory-badge-manager.js';
 // from Combat (it loads first). Resolve at runtime through the bundle bridge, with a fallback
 // to the static import for dev single-bundle builds.
 import loadoutSnapshotLocal from '../../combat/loadout-snapshot.js';
-import { loadoutSnapshot } from '../../../utils/bundle-bridge.js';
+import { loadoutSnapshot, transmuteQueueWalk } from '../../../utils/bundle-bridge.js';
+import { hasTransmutableEntry } from '../../../utils/transmute-queue-items.js';
 import { itemHridFromIcon } from '../../../utils/item-icon.js';
 function getLoadoutSnapshot() {
     return loadoutSnapshot() || loadoutSnapshotLocal;
@@ -45,6 +46,7 @@ import {
     importCategoryTabs,
     renameTab,
     setTabColor,
+    setTabTransmuteButton,
     moveTab,
     addItem,
     moveItem,
@@ -403,6 +405,19 @@ export const PANEL_CSS = `
     font-size: 11px;
     color: #aaa;
 }
+.toolasha-ct-transmute-btn {
+    background: ${GAME_COLORS.raisedMore};
+    border: 1px solid ${GAME_COLORS.border};
+    border-radius: 3px;
+    color: #d4d4d4;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 1.3;
+    padding: 0 6px;
+    white-space: nowrap;
+}
+.toolasha-ct-transmute-btn:hover { color: #fff; border-color: #6b6fa8; }
 .toolasha-ct-section-actions {
     display: none;
     gap: 2px;
@@ -3170,6 +3185,42 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
+     * The header's "Queue transmutes" button, for a tab the player turned it on for (the editor's "Show a Queue
+     * transmutes button", off by default) that holds at least one item the transmute queue walk can take.
+     * The walk lives in the actions bundle and is reached through the bundle bridge when pressed.
+     * @param {Object} tab
+     * @returns {HTMLButtonElement|null}
+     */
+    _transmuteButton(tab) {
+        try {
+            if (tab.transmuteButton !== true) return null;
+            if (!transmuteQueueWalk() || !hasTransmutableEntry(tab.items)) return null;
+        } catch (error) {
+            console.error('[CustomTabs] Transmute check failed:', error);
+            return null;
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'toolasha-ct-transmute-btn';
+        button.textContent = 'Queue transmutes';
+        button.title = "Walk this tab's items through Alchemy → Transmute, one Add Queue press each";
+        button.draggable = false;
+        button.addEventListener('click', (event) => {
+            // The header's own click opens and closes the tab
+            event.stopPropagation();
+            const walk = transmuteQueueWalk();
+            const result = walk?.start({ tabName: tab.name, entries: [...tab.items] });
+            if (result && !result.started && !result.shown && result.message) {
+                button.textContent = result.message;
+                setTimeout(() => {
+                    if (button.isConnected) button.textContent = 'Queue transmutes';
+                }, 3000);
+            }
+        });
+        return button;
+    }
+
+    /**
      * Inject a single section header + show its tiles via CSS order
      * @param {HTMLElement} invContainer
      * @param {Object} tab
@@ -3244,6 +3295,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         const rightGroup = document.createElement('span');
         rightGroup.className = 'toolasha-ct-section-right';
+
+        const transmuteButton = this._transmuteButton(tab);
+        if (transmuteButton) rightGroup.appendChild(transmuteButton);
 
         const configuredItemCount = tab.items.filter((h) => h !== LINEBREAK_HRID).length;
         if (configuredItemCount > 0) {
@@ -3844,6 +3898,8 @@ ${unpricedTitle(unpriced)}`;
                 <label>Color</label>
                 <div class="toolasha-ct-swatches"></div>
 
+                <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue transmutes button</label>
+
                 <label>Add Category <span class="toolasha-ct-addall-label"><input type="checkbox" class="toolasha-ct-addall-cb"${config.getSetting('inventoryTabs_categoryAddAll') ? ' checked' : ''}> All items</span></label>
                 <div class="toolasha-ct-categories"></div>
 
@@ -3880,6 +3936,12 @@ ${unpricedTitle(unpriced)}`;
         nameInput.addEventListener('change', () => {
             this._config = renameTab(this._config, tabId, nameInput.value.trim() || 'Untitled');
             this._save();
+        });
+
+        modal.querySelector('.toolasha-ct-transmute-cb').addEventListener('change', (event) => {
+            this._config = setTabTransmuteButton(this._config, tabId, event.target.checked);
+            this._save();
+            this._applyLayout();
         });
 
         const swatchContainer = modal.querySelector('.toolasha-ct-swatches');

@@ -10,6 +10,26 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The transmute calculator now covers every item another item transmutes into (essences, charms, Philosopher's Stone), not only ability books. Best Items' Lookup tab shows it under a transmute route: best catalyst, how many inputs to buy, cost, time and whether buying is cheaper, using your keep list and drop choices. A small amount is charged for the whole inputs it takes, less what the spare outputs are worth by your Keep/Sell choice, and the dictionary and Lookup now give the same answer. The how many? links open Lookup on that item.
 
+### Queue transmutes from a custom tab
+
+Turn on "Show a Queue transmutes button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each as Transmute on repeat with the best catalyst you hold, one press per item.
+
+### Inventory dot when transmuting beats selling
+
+An optional small dot marks +0 inventory items where transmuting pays more per hour than selling, after your gold rate; hover it for the figure. Off by default.
+
+### Bulk sell says when to transmute instead
+
+When the Bulk Sell Assistant reaches an item that transmutes for more per hour than selling it, the strip says so and Skip keeps it; kept items are listed when the run ends.
+
+### Queue catalyst estimate notes retransmuting
+
+The Queued Actions catalyst total now says "(expected, counting retransmuted outputs)" when it counts items that transmute back into themselves or outputs of an earlier queued transmute.
+
+### Listing notifications say what finished
+
+The "market listing has finished" notification now names each one, such as "Bought 10 Egg for up to 70 — ready to collect, 150 coins back" or "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect", with up to three listed when several finish at once.
+
 ### Catalysts needed for your queue
 
 The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
