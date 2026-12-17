@@ -17,6 +17,7 @@ Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header g
 ### Custom tab headers no longer shift on hover
 
 The edit buttons that appear when you hover a custom tab's header keep their space, so header buttons stay put.
+Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each with its most profitable action (Coinify, Decompose or Transmute) on repeat with the best catalyst you hold, one press per item.
 
 ### Inventory dot when transmuting beats selling
 
