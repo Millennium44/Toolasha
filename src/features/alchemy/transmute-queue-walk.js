@@ -1,16 +1,18 @@
 /**
- * Transmute queue walk.
+ * Alchemy queue walk (the file keeps its old name).
  *
- * Started from a custom inventory tab's "Queue transmutes" button. It takes the tab's items one at a time, in tab
- * order, and for each opens Alchemy → Transmute on the item, sets Repeat to ∞ (an item that transmutes back into
- * itself keeps going until the stack is gone) and puts the best held catalyst in the slot. The player then presses
- * Queue it, which is one press of the game's own Add Queue button, or Skip.
+ * Started from a custom inventory tab's "Queue alchemy" button. It takes the tab's items one at a time, in tab
+ * order, and for each picks the best alchemy action (the highest profit per hour of Coinify, Decompose and
+ * Transmute, ranked as the item tooltip's Profits section ranks them), opens that tab on the item, sets Repeat to ∞
+ * (an item that transmutes back into itself keeps going until the stack is gone) and puts the best held catalyst
+ * for that action in the slot. When every action loses money the step says so and Skip is the highlighted button.
+ * The player then presses Queue it, which is one press of the game's own Add Queue button, or Skip.
  *
  * **One user press is one game action.** Opening the panel, typing ∞ and choosing the catalyst are client state.
  * The only thing that reaches the server is Add Queue, pressed once per Queue it through the game's React handler
  * (`clickThroughReact(button, { reactFirst: true })`) on the live host button, found again at press time, on the
  * next task after the player's own click. The walk moves on only when the server answers with a new transmute row
- * for the step's item (`actions_updated`), so a press the game ignores is reported, never assumed. A press of the
+ * for the step's item and action (`actions_updated`), so a press the game ignores is reported, never assumed. A press of the
  * game's own Add Queue counts the same.
  *
  * The best catalyst is the alchemy panel's own rule (`computeCatalystAnswer` and `rankCatalystOptions`, as the
@@ -48,9 +50,14 @@ import { clickThroughReact } from '../../utils/react-click.js';
 import { readQueueSlots } from '../../utils/queue-slots.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { SKILLING_SPECIAL_STATS, talismanStat } from '../../utils/talisman-bonuses.js';
-import { classifyTransmuteEntries, heldCounts, TRANSMUTE_ACTION } from '../../utils/transmute-queue-items.js';
+import {
+    ALCHEMY_ACTION_TYPES,
+    alchemyActionHrid,
+    classifyTransmuteEntries,
+    heldCounts,
+} from '../../utils/transmute-queue-items.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
-import { formatWithSeparator } from '../../utils/formatters.js';
+import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
@@ -147,6 +154,57 @@ export function chooseCatalyst(answer, owned) {
     };
 }
 
+/** @param {string} type @returns {string} */
+const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
+
+/**
+ * The best alchemy action for an item, ranked as the item tooltip's Profits section ranks its rows: the figures are
+ * `calculateAllProfits` under the equipped setup (following the personal-use sell-tax switch), a partial figure (an
+ * unpriced output or tea) sorts after every complete one, then higher profit per hour first; a tie keeps the
+ * Coinify, Decompose, Transmute order.
+ *
+ * @param {string} hrid - A base item
+ * @param {Array<string>} candidates - The actions the walk may use for it
+ * @returns {{action: string, perHour: number|null, partial: boolean, loses: boolean}|null} Null when no candidate
+ *   has a figure
+ */
+export function rankAlchemyActions(hrid, candidates) {
+    let profits = null;
+    try {
+        profits = alchemyProfitCalculator.calculateAllProfits?.(hrid, 0, { honorExcludeSellTax: true }) || null;
+    } catch (error) {
+        console.error('[TransmuteQueueWalk] Profit figures failed:', error);
+    }
+    const isPartial = (p) => Boolean(p.hasMissingPrices) || (p.unpricedOutputs?.length ?? 0) > 0;
+    const rows = ALCHEMY_ACTION_TYPES.filter((type) => candidates.includes(type) && profits?.[type])
+        .map((type) => ({ type, profit: profits[type] }))
+        .filter(({ profit }) => Number.isFinite(profit.profitPerHour));
+    rows.sort((a, b) => {
+        const partial = Number(isPartial(a.profit)) - Number(isPartial(b.profit));
+        return partial !== 0 ? partial : b.profit.profitPerHour - a.profit.profitPerHour;
+    });
+    const top = rows[0];
+    if (!top) return null;
+    const partial = isPartial(top.profit);
+    // A floor (unpriced output) that is negative could still be a gain, so it is not called a loss
+    const loses = top.profit.profitPerHour < 0 && !((top.profit.unpricedOutputs?.length ?? 0) > 0);
+    return { action: top.type, perHour: top.profit.profitPerHour, partial, loses };
+}
+
+/**
+ * Give a walk button another look. `styleGameButton` adds its hover listeners every call, so only the colors it
+ * sets are redone here (the listeners read `_restBg` and `_hoverBg` at event time).
+ * @param {HTMLElement} button
+ * @param {'primary'|'quiet'} variant
+ */
+function restyle(button, variant) {
+    const scratch = styleGameButton(document.createElement('button'), variant, true);
+    button._restBg = scratch._restBg;
+    button._hoverBg = scratch._hoverBg;
+    button.style.background = scratch._restBg;
+    button.dataset.variant = variant;
+}
+
 class TransmuteQueueWalk {
     constructor() {
         this.active = false;
@@ -183,7 +241,7 @@ class TransmuteQueueWalk {
      *   start, so the caller need not
      */
     start({ tabName = '', entries = [] } = {}) {
-        if (this.active) return { started: false, message: 'A transmute walk is already running.' };
+        if (this.active) return { started: false, message: 'An alchemy walk is already running.' };
         if (craftingPlanWalk?.active) {
             return { started: false, message: 'Finish or stop the crafting walk first.' };
         }
@@ -195,9 +253,16 @@ class TransmuteQueueWalk {
         const { items, skipped } = classifyTransmuteEntries(entries);
         this.skipped = [...skipped];
         for (const item of items) {
-            const blocked = this._levelBlock(item.hrid);
-            if (blocked) this.skipped.push({ hrid: item.hrid, name: item.name, reason: blocked });
-            else this.steps.push({ ...item, status: 'pending' });
+            // An action the character's level cannot run is not offered; the item is skipped when none is left
+            const reasons = [];
+            const actions = [];
+            for (const type of item.actions) {
+                const blocked = this._actionBlock(type, item.hrid);
+                if (blocked) reasons.push(blocked);
+                else actions.push(type);
+            }
+            if (actions.length === 0) this.skipped.push({ hrid: item.hrid, name: item.name, reason: reasons[0] });
+            else this.steps.push({ ...item, actions, status: 'pending' });
         }
         // Essence and crate drops price only once the expected-value calculator has run; when it has, this walk's
         // ranking is worked out again
@@ -207,7 +272,7 @@ class TransmuteQueueWalk {
 
         if (this.steps.length === 0) {
             this.ending = 'empty';
-            this.message = `Nothing in ${tabName || 'this tab'} can be transmuted now.`;
+            this.message = `Nothing in ${tabName || 'this tab'} can be queued for alchemy now.`;
             this._render();
             return { started: false, shown: true, message: this.message };
         }
@@ -234,21 +299,22 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * Why an item cannot be transmuted at this character's alchemy level, or '' when it can.
+     * Why an item cannot be put through an alchemy action at this character's alchemy level, or '' when it can.
+     * @param {string} type - coinify, decompose or transmute
      * @param {string} hrid
      * @returns {string}
      * @private
      */
-    _levelBlock(hrid) {
+    _actionBlock(type, hrid) {
         const gameData = dataManager.getInitClientData?.();
-        const requirement = gameData?.actionDetailMap?.[TRANSMUTE_ACTION]?.levelRequirement;
+        const requirement = gameData?.actionDetailMap?.[alchemyActionHrid(type)]?.levelRequirement;
         const level = dataManager.getSkills?.()?.find((skill) => skill.skillHrid === '/skills/alchemy')?.level || 1;
         if (requirement?.skillHrid === '/skills/alchemy' && level < (requirement.level || 1)) {
-            return `needs Alchemy level ${requirement.level}`;
+            return `needs Alchemy level ${requirement.level} to ${type}`;
         }
         try {
             const details = dataManager.getItemDetails?.(hrid);
-            const base = alchemyProfitCalculator.baseSuccessRateFor?.('transmute', details) ?? null;
+            const base = alchemyProfitCalculator.baseSuccessRateFor?.(type, details) ?? null;
             const penalty = alchemyProfitCalculator.getUnderLevelPenalty?.(details?.itemLevel) ?? 0;
             const rate = alchemyProfitCalculator.calculateSuccessRateBreakdown?.(base, 0, null, penalty)?.total;
             if (base !== null && Number.isFinite(rate) && rate <= 0) return 'alchemy level too low to succeed';
@@ -271,11 +337,12 @@ class TransmuteQueueWalk {
         this.unsubscribers.push(() => dataManager.off?.('character_switching', onSwitch));
     }
 
-    /** Ids of the transmute rows the queue holds now. @private */
-    _transmuteIds() {
+    /** Ids of the alchemy rows the queue holds now, whichever action. @private */
+    _alchemyIds() {
+        const hrids = ALCHEMY_ACTION_TYPES.map(alchemyActionHrid);
         return new Set(
             (dataManager.getCurrentActions?.() || [])
-                .filter((row) => row?.actionHrid === TRANSMUTE_ACTION)
+                .filter((row) => hrids.includes(row?.actionHrid))
                 .map((row) => row.id)
         );
     }
@@ -309,19 +376,26 @@ class TransmuteQueueWalk {
         }
 
         this._chooseCatalyst(step);
-        this.queuedBefore = this._transmuteIds();
+        this.queuedBefore = this._alchemyIds();
         step.openedAt = Date.now();
-        navigateToAlchemyItem(step.hrid, 'transmute');
-        selectAlchemyTab('transmute', this.timers.scheduleTimeout, () => this.currentStep() === step);
+        navigateToAlchemyItem(step.hrid, step.action);
+        selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
         this._render();
         this.timers.scheduleTimeout(() => this._tick(step), SETUP_TICK_MS);
     }
 
     /** @private */
     _chooseCatalyst(step) {
+        const ranked = rankAlchemyActions(step.hrid, step.actions || ['transmute']);
+        // No figures at all (prices not loaded): keep the old behavior, Transmute where the item has it
+        step.action =
+            ranked?.action || (step.actions?.includes('transmute') ? 'transmute' : step.actions?.[0]) || 'transmute';
+        step.perHour = ranked?.perHour ?? null;
+        step.partial = ranked?.partial ?? false;
+        step.loses = ranked?.loses ?? false;
         let answer = null;
         try {
-            answer = computeCatalystAnswer('transmute', { itemHrid: step.hrid, enhancementLevel: 0 });
+            answer = computeCatalystAnswer(step.action, { itemHrid: step.hrid, enhancementLevel: 0 });
         } catch (error) {
             console.error('[TransmuteQueueWalk] Catalyst figures failed:', error);
         }
@@ -343,11 +417,13 @@ class TransmuteQueueWalk {
     _refreshCatalyst() {
         const step = this.currentStep();
         if (!step || this.waiting) return;
-        const before = JSON.stringify([step.catalyst, step.buyCount]);
+        const snapshot = () => JSON.stringify([step.action, step.perHour, step.loses, step.catalyst, step.buyCount]);
+        const before = snapshot();
         const pickBefore = step.catalyst?.pick ?? null;
+        const actionBefore = step.action;
         this._chooseCatalyst(step);
-        if (JSON.stringify([step.catalyst, step.buyCount]) === before) return;
-        if ((step.catalyst?.pick ?? null) !== pickBefore) {
+        if (snapshot() === before) return;
+        if ((step.catalyst?.pick ?? null) !== pickBefore || step.action !== actionBefore) {
             step.openedAt = Date.now();
             if (this.armed) {
                 this.armed = null;
@@ -366,13 +442,29 @@ class TransmuteQueueWalk {
      */
     _buyCount(step, key) {
         try {
-            const terms = alchemyProfitCalculator.calculateTransmuteAttemptTerms?.(step.hrid, {
-                useLiveSetup: true,
-                catalystChoice: key,
-            });
             const details = dataManager.getItemDetails?.(step.hrid);
+            let terms = null;
+            if (step.action === 'transmute') {
+                terms = alchemyProfitCalculator.calculateTransmuteAttemptTerms?.(step.hrid, {
+                    useLiveSetup: true,
+                    catalystChoice: key,
+                });
+            } else {
+                // Coinify and Decompose: the live-setup figure with this catalyst forced, as the panel's own
+                const result =
+                    step.action === 'coinify'
+                        ? alchemyProfitCalculator.calculateCoinifyProfit?.(step.hrid, 0, true, null, null, key)
+                        : alchemyProfitCalculator.calculateDecomposeProfit?.(step.hrid, 0, true, null, null, key);
+                terms = result
+                    ? { successRate: result.successRate, bulkMultiplier: result.requirementCosts?.[0]?.count }
+                    : null;
+            }
             const bulk = terms?.bulkMultiplier || details?.alchemyDetail?.bulkMultiplier || 1;
-            const self = (details?.alchemyDetail?.transmuteDropTable || []).find((drop) => drop.itemHrid === step.hrid);
+            // Only Transmute can hand the item back: Coinify and Decompose consume it for good
+            const self =
+                step.action === 'transmute'
+                    ? (details?.alchemyDetail?.transmuteDropTable || []).find((drop) => drop.itemHrid === step.hrid)
+                    : null;
             // A success hands back the mean count times the bulk multiplier, as the profit calculator counts it
             // (alchemy-profit-calculator.js selfReturnCount). Kept local: the shared self-return helper is not on main.
             const selfReturn = self ? (Number(self.dropRate) || 0) * meanCount(self) * bulk : 0;
@@ -404,9 +496,9 @@ class TransmuteQueueWalk {
         const mayAssert = Date.now() - step.openedAt <= ASSERT_WINDOW_MS && !this.waiting;
         if (mayAssert && setup.panel) {
             if (setup.itemHrid !== step.hrid) {
-                navigateToAlchemyItem(step.hrid, 'transmute');
-            } else if (setup.tab !== null && setup.tab !== 'transmute') {
-                selectAlchemyTab('transmute', this.timers.scheduleTimeout, () => this.currentStep() === step);
+                navigateToAlchemyItem(step.hrid, step.action);
+            } else if (setup.tab !== null && setup.tab !== step.action) {
+                selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
             } else {
                 if (!setup.infinite) setRepeatInfinite(setup.panel);
                 const pick = step.catalyst?.pick ?? null;
@@ -430,7 +522,7 @@ class TransmuteQueueWalk {
     _problem(step, setup) {
         if (!setup.panel) return 'Opening Alchemy…';
         if (setup.itemHrid !== step.hrid) return `The panel does not show ${step.name} yet.`;
-        if (setup.tab !== null && setup.tab !== 'transmute') return 'Open the Transmute tab.';
+        if (setup.tab !== null && setup.tab !== step.action) return `Open the ${actionLabel(step.action)} tab.`;
         if (!setup.infinite) return 'Set Repeat to ∞.';
         const pick = step.catalyst?.pick ?? null;
         if (setup.catalyst === undefined) return 'The catalyst slot cannot be read.';
@@ -571,7 +663,7 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * Take a transmute row for the current step's item that was not there when the step opened.
+     * Take an alchemy row of the step's action and item that was not there when the step opened.
      * @param {Array} rows
      * @returns {boolean} Whether one was found (and the step finished)
      * @private
@@ -581,7 +673,7 @@ class TransmuteQueueWalk {
         if (!step || !Array.isArray(rows)) return false;
         const added = rows.find(
             (row) =>
-                row?.actionHrid === TRANSMUTE_ACTION &&
+                row?.actionHrid === alchemyActionHrid(step.action) &&
                 !this.queuedBefore.has(row.id) &&
                 parseItemHash(row.primaryItemHash).itemHrid === step.hrid
         );
@@ -591,7 +683,7 @@ class TransmuteQueueWalk {
         const note = added.hasMaxCount
             ? ` (queued with a count of ${formatWithSeparator(Number(added.maxCount))})`
             : '';
-        this.queued.push({ hrid: step.hrid, name: step.name, catalyst, note });
+        this.queued.push({ hrid: step.hrid, name: step.name, action: step.action, catalyst, note });
         this._beginStep(this.index + 1);
         return true;
     }
@@ -668,7 +760,14 @@ class TransmuteQueueWalk {
         if (step) {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
-            line(`Transmute · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
+            line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
+            if (step.loses) {
+                line(
+                    `All alchemy actions lose here (best: ${actionLabel(step.action)} ${formatKMB(step.perHour)}/hr)`,
+                    'loses',
+                    WARN_COLOR
+                );
+            }
             if (step.catalyst?.buyHrid) {
                 const name = catalystName({ hrid: step.catalyst.buyHrid });
                 const count = step.buyCount ? ` buy ~${formatWithSeparator(step.buyCount)}` : ' buy some';
@@ -699,7 +798,11 @@ class TransmuteQueueWalk {
             line(this.message, 'status');
         }
         if (this.queued.length && !step) {
-            line(`Queued: ${this.queued.map((item) => item.name + item.note).join(', ')}`, 'queued', GAME_COLORS.good);
+            line(
+                `Queued: ${this.queued.map((item) => `${item.name} (${actionLabel(item.action)})${item.note}`).join(', ')}`,
+                'queued',
+                GAME_COLORS.good
+            );
         }
         for (const item of this.skipped) {
             line(`Skipped ${item.name}: ${item.reason}`, 'skipped', GAME_COLORS.textDim);
@@ -707,9 +810,17 @@ class TransmuteQueueWalk {
         body.replaceChildren(...lines);
 
         const buttons = panel.querySelector('[data-role="buttons"]');
-        buttons.querySelector('[data-role="queue"]').hidden = !step;
-        buttons.querySelector('[data-role="queue"]').disabled = !step || this.waiting;
-        buttons.querySelector('[data-role="skip"]').hidden = !step;
+        const queueButton = buttons.querySelector('[data-role="queue"]');
+        const skipButton = buttons.querySelector('[data-role="skip"]');
+        queueButton.hidden = !step;
+        queueButton.disabled = !step || this.waiting;
+        skipButton.hidden = !step;
+        // When every action loses, Skip is the highlighted choice and Queue it the quiet one
+        const lose = Boolean(step?.loses);
+        if (queueButton.dataset.variant !== (lose ? 'quiet' : 'primary')) {
+            restyle(queueButton, lose ? 'quiet' : 'primary');
+            restyle(skipButton, lose ? 'primary' : 'quiet');
+        }
         buttons.querySelector('[data-role="stop"]').textContent = step ? 'Stop' : 'Close';
     }
 
@@ -738,7 +849,7 @@ class TransmuteQueueWalk {
         });
         const handle = document.createElement('div');
         handle.dataset.role = 'handle';
-        handle.textContent = `Queue transmutes${this.tabName ? ` — ${this.tabName}` : ''}`;
+        handle.textContent = `Queue alchemy${this.tabName ? ` — ${this.tabName}` : ''}`;
         Object.assign(handle.style, { fontWeight: '600', cursor: 'move', touchAction: 'none' });
         panel.appendChild(handle);
         const body = document.createElement('div');
@@ -752,6 +863,7 @@ class TransmuteQueueWalk {
             button.type = 'button';
             button.textContent = text;
             button.dataset.role = role;
+            button.dataset.variant = variant;
             styleGameButton(button, variant, true);
             button.addEventListener('click', onClick);
             buttons.appendChild(button);

@@ -1667,7 +1667,7 @@ export function setTabColor(config, tabId, color) {
 }
 
 /**
- * Show or hide a tab's "Queue transmutes" header button. Off is stored as no field at all, so a tab that never
+ * Show or hide a tab's "Queue alchemy" header button (stored as `transmuteButton`). Off is stored as no field at all, so a tab that never
  * turned it on keeps the shape every older build wrote; a build that does not know the field ignores it.
  * @param {Object} config
  * @param {string} tabId
