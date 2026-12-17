@@ -37,6 +37,10 @@ vi.mock('../../utils/panel-geometry.js', async (importOriginal) => ({
     saveGeometry: async (key, geometry) => {
         state.geometry[key] = { ...state.geometry[key], ...geometry };
     },
+    saveCollapsed: async (key, collapsed) => {
+        state.geometry[key] = { ...state.geometry[key], collapsed };
+    },
+    wasCollapsed: async (key) => Boolean(state.geometry[key]?.collapsed),
     restoreGeometry: async (panel, key) => {
         const saved = state.geometry[key];
         if (!saved || !panel.isConnected) return;
@@ -248,6 +252,7 @@ beforeEach(() => {
     state.characterData = null;
     state.tabs = [];
     state.geometry = {};
+    walk.collapsed = false;
     state.asks = {};
     state.buyPanel = { startBuyWalk: vi.fn(() => true) };
     state.answer = priced(100, 200, 300);
@@ -1056,6 +1061,35 @@ describe('the walk', () => {
             again.click();
             expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
             expect(text()).toContain('Opening Alchemy');
+        });
+    });
+
+    describe('folding the panel', () => {
+        test('the toggle folds the panel to the title and step line and unfolds it again; the choice is saved', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const toggle = () => walkPanel().querySelector('[data-role="collapse"]');
+            expect(text()).toContain('catalyst:');
+            toggle().click();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(text()).toContain('Step 1 of 2: Crystal Shard ×20');
+            expect(text()).not.toContain('catalyst:');
+            expect(walkPanel().querySelector('[data-role="buttons"]').style.display).toBe('none');
+            expect(state.geometry['transmute-queue-walk'].collapsed).toBe(true);
+            toggle().click();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(text()).toContain('catalyst:');
+            expect(walkPanel().querySelector('[data-role="buttons"]').style.display).toBe('flex');
+            expect(state.geometry['transmute-queue-walk'].collapsed).toBe(false);
+        });
+
+        test('a fold survives a new start()', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            walkPanel().querySelector('[data-role="collapse"]').click();
+            walk.reset();
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(text()).not.toContain('catalyst:');
+            expect(text()).toContain('Step 1 of 1');
         });
     });
 });

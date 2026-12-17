@@ -64,7 +64,7 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
-import { restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
+import { restoreGeometry, saveGeometry, saveCollapsed, wasCollapsed } from '../../utils/panel-geometry.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 const GEOMETRY_KEY = 'transmute-queue-walk';
@@ -253,6 +253,8 @@ class TransmuteQueueWalk {
         this.timers = createTimerRegistry();
         this.unsubscribers = [];
         this.panelCleanup = null;
+        /** The panel folded to its step line; kept across walks and saved with the panel's geometry */
+        this.collapsed = false;
         this._reset();
     }
 
@@ -1007,9 +1009,18 @@ class TransmuteQueueWalk {
         for (const item of this.skipped) {
             line(`Skipped ${item.name}: ${item.reason}`, 'skipped', GAME_COLORS.textDim);
         }
-        body.replaceChildren(...lines);
+        // Folded: the title line (above) and the one-line summary of the step, or of how the walk ended
+        const shown = this.collapsed ? lines.filter((el) => el.dataset.role === 'step') : lines;
+        body.replaceChildren(...(this.collapsed && !shown.length ? lines.slice(0, 1) : shown));
+        const toggle = panel.querySelector('[data-role="collapse"]');
+        if (toggle) {
+            toggle.textContent = this.collapsed ? '▸' : '▾';
+            toggle.title = this.collapsed ? 'Unfold the panel' : 'Fold the panel to its step line';
+        }
 
         const buttons = panel.querySelector('[data-role="buttons"]');
+        // The buttons fold away with the detail: a Queue it without the status line above it would be a blind press
+        buttons.style.display = this.collapsed ? 'none' : 'flex';
         const queueButton = buttons.querySelector('[data-role="queue"]');
         const skipButton = buttons.querySelector('[data-role="skip"]');
         const buyStep = this.active && this.buy;
@@ -1053,8 +1064,35 @@ class TransmuteQueueWalk {
         });
         const handle = document.createElement('div');
         handle.dataset.role = 'handle';
-        handle.textContent = `Queue alchemy${this.tabName ? ` — ${this.tabName}` : ''}`;
-        Object.assign(handle.style, { fontWeight: '600', cursor: 'move', touchAction: 'none' });
+        Object.assign(handle.style, {
+            fontWeight: '600',
+            cursor: 'move',
+            touchAction: 'none',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+        });
+        const title = document.createElement('span');
+        title.textContent = `Queue alchemy${this.tabName ? ` — ${this.tabName}` : ''}`;
+        handle.appendChild(title);
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.dataset.role = 'collapse';
+        Object.assign(toggle.style, {
+            background: 'none',
+            border: 'none',
+            color: GAME_COLORS.text,
+            cursor: 'pointer',
+            padding: '0 4px',
+            font: 'inherit',
+        });
+        toggle.addEventListener('click', () => {
+            this.collapsed = !this.collapsed;
+            saveCollapsed(GEOMETRY_KEY, this.collapsed);
+            this._render();
+        });
+        handle.appendChild(toggle);
         panel.appendChild(handle);
         const body = document.createElement('div');
         body.dataset.role = 'body';
@@ -1086,6 +1124,13 @@ class TransmuteQueueWalk {
         restoreGeometry(panel, GEOMETRY_KEY, { width: 200, height: 80 }).catch((error) =>
             console.error('[TransmuteQueueWalk] Restoring the panel position failed:', error)
         );
+        // Left folded last time: fold again once storage answers (an unfold or fold meanwhile is newer and wins)
+        const foldedBefore = this.collapsed;
+        wasCollapsed(GEOMETRY_KEY).then((saved) => {
+            if (this.collapsed !== foldedBefore || !panel.isConnected || saved === this.collapsed) return;
+            this.collapsed = saved;
+            this._render();
+        });
         const detach = makeDraggable(panel, handle, (position) => {
             saveGeometry(GEOMETRY_KEY, { left: parseFloat(position.left), top: parseFloat(position.top) });
         });
