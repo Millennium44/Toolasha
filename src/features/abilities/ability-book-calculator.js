@@ -430,7 +430,7 @@ class AbilityBookCalculator {
                 this.unregisterObserver = null;
             }
             this.autofillManager.cleanup();
-            disposeTransmuteSections();
+            disposeTransmuteSections('dictionary');
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {

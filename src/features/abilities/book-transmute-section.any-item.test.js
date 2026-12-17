@@ -1,0 +1,341 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * "Get it by transmuting" for items that are not ability books, and the Best Items box mode. The essence tables
+ * are the game's (dist/live-icd.json, 2026-12-15): Abyssal, Golem and Twilight Essence each transmute at 0.7
+ * success, ten items an action, into the three essences at 0.333333 each. So Golem Essence has two inputs.
+ */
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({
+    data: {},
+    buy: {},
+    sell: {},
+    terms: null,
+    metrics: null,
+    stored: {},
+    saved: [],
+    priceAsks: [],
+}));
+
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getInitClientData: () => game.data,
+        getItemDetails: (hrid) => game.data?.itemDetailMap?.[hrid] || null,
+    },
+}));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: async (key, store, fallback) => (key in game.stored ? game.stored[key] : fallback),
+        set: async (key, value) => {
+            game.stored[key] = value;
+            game.saved.push([key, value]);
+        },
+    },
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    alchemyProfitCalculator: () => ({
+        calculateTransmuteAttemptTerms: (hrid, setup) =>
+            typeof game.terms === 'function' ? game.terms(hrid, setup) : game.terms,
+        calculateTransmuteMetrics: () => game.metrics,
+    }),
+}));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPriceInfo: (hrid, options) => {
+        game.priceAsks.push([hrid, options]);
+        return { price: game.sell[hrid] ?? null, source: 'book', estimated: false };
+    },
+    onProfitPriceInputsChange: () => {},
+}));
+vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    retransmuteGoldRate: () => 0,
+}));
+vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    resolveItemPrice: (hrid, options) => {
+        game.priceAsks.push([hrid, options]);
+        return { price: game.buy[hrid] ?? null, custom: false, missing: !(hrid in game.buy), estimated: false };
+    },
+    calculatePriceAfterTax: (price) => price * 0.98,
+}));
+
+const { createTransmuteSection, disposeTransmuteSections, loadOpenPref, needCount, TABLE_ROWS } =
+    await import('./book-transmute-section.js');
+
+const ABYSSAL = '/items/abyssal_essence';
+const GOLEM = '/items/golem_essence';
+const TWILIGHT = '/items/twilight_essence';
+const ESSENCES = ['abyssal_essence', 'golem_essence', 'twilight_essence'];
+const essence = (name) => ({
+    name,
+    alchemyDetail: {
+        bulkMultiplier: 10,
+        transmuteSuccessRate: 0.7,
+        transmuteDropTable: ESSENCES.map((n) => ({
+            itemHrid: `/items/${n}`,
+            dropRate: 0.333333,
+            minCount: 1,
+            maxCount: 1,
+        })),
+    },
+});
+/** Terms per item for each catalyst: none at the base rate, prime at a higher rate with a catalyst cost */
+const termsFor =
+    ({ primeIncomplete = false, rate = 0.7 } = {}) =>
+    (hrid, setup) => {
+        const prime = setup?.catalystChoice === 'prime';
+        const typed = setup?.catalystChoice === 'typeSpecific';
+        return {
+            successRate: rate === 0 ? 0 : prime ? 0.9 : typed ? 0.8 : rate,
+            actionsPerHour: 360,
+            coinCost: 100,
+            catalystCostPerAttempt: prime ? 10 : typed ? 5 : 0,
+            teaCostPerAttempt: 0,
+            bulkMultiplier: 10,
+            catalystHrid: prime ? '/items/prime_catalyst' : typed ? '/items/catalyst_of_transmutation' : null,
+            // The prime catalyst has no price here: its spend is unknown, not free
+            spendIncomplete: prime && primeIncomplete,
+        };
+    };
+
+beforeEach(async () => {
+    game.stored = {};
+    game.saved = [];
+    game.priceAsks = [];
+    disposeTransmuteSections();
+    await loadOpenPref();
+    await loadOpenPref('box');
+    game.data = {
+        itemDetailMap: {
+            [ABYSSAL]: essence('Abyssal Essence'),
+            [GOLEM]: essence('Golem Essence'),
+            [TWILIGHT]: essence('Twilight Essence'),
+            '/items/rock': { name: 'Rock' },
+        },
+    };
+    game.buy = { [ABYSSAL]: 100, [TWILIGHT]: 120, [GOLEM]: 400 };
+    game.sell = { [ABYSSAL]: 90, [TWILIGHT]: 110 };
+    game.terms = termsFor();
+    game.metrics = null;
+    document.body.innerHTML = '';
+});
+
+const mount = (amount, { target = GOLEM, mode = 'dictionary', all = 'sell' } = {}) => {
+    const section = createTransmuteSection({ targetHrid: target, mode });
+    if (!section) return null;
+    document.body.appendChild(section.element);
+    section.update(amount);
+    if (all) section.element.querySelector(`.bt-allrows-choice[data-choice="${all}"]`).click();
+    return section;
+};
+const best = (section) => section.element.querySelector('.bt-best').textContent;
+const needSummary = (section) => section.element.querySelector('.bt-need-summary').textContent;
+
+describe('an item that is not a book', () => {
+    test('Golem Essence has a section with its two inputs, worded for the item', () => {
+        const section = mount(25);
+        const rows = [...section.element.querySelectorAll('.bt-row')].map((r) => r.dataset.hrid);
+        expect(rows.sort()).toEqual([ABYSSAL, TWILIGHT]);
+        const head = section.element.querySelector('thead').textContent;
+        expect(head).toContain('Item');
+        expect(head).toContain('Net each');
+        expect(head).not.toContain('Book');
+        // Abyssal is cheaper: 3 items an essence at 0.7 (the Abyssal return transmuted again, Twilight sold)
+        const need = section.element.querySelector('.bt-need').textContent;
+        expect(need).toMatch(/^Need about [\d,]+ Abyssal Essence for 25 Golem Essence/);
+        expect(section.element.querySelector('.bt-verdict').textContent).toMatch(/ each \(/);
+        expect(section.element.textContent).toContain('Other items you also get');
+        expect(section.element.textContent).toContain('10 go into each action');
+    });
+
+    test('an item nothing transmutes into has no section', () => {
+        expect(createTransmuteSection({ targetHrid: '/items/rock' })).toBeNull();
+    });
+
+    test('a target listed twice in one table counts both entries', () => {
+        const map = game.data.itemDetailMap;
+        map[ABYSSAL].alchemyDetail.transmuteDropTable.push({
+            itemHrid: GOLEM,
+            dropRate: 0.333333,
+            minCount: 1,
+            maxCount: 1,
+        });
+        const twice = mount(30, { mode: 'box' });
+        // The input is listed once
+        expect(twice.element.querySelectorAll(`.bt-row[data-hrid="${ABYSSAL}"]`)).toHaveLength(1);
+        const twiceCount = Number(
+            needSummary(twice)
+                .match(/Need about ([\d,]+)/)[1]
+                .replace(/,/g, '')
+        );
+        map[ABYSSAL].alchemyDetail.transmuteDropTable.pop();
+        const once = mount(30, { mode: 'box' });
+        const onceCount = Number(
+            needSummary(once)
+                .match(/Need about ([\d,]+)/)[1]
+                .replace(/,/g, '')
+        );
+        expect(twiceCount).toBeLessThan(onceCount);
+    });
+
+    test('prices are asked for the base item only, never an enhanced copy', () => {
+        mount(5);
+        expect(game.priceAsks.length).toBeGreaterThan(0);
+        for (const [, options] of game.priceAsks) expect(options?.enhancementLevel ?? 0).toBe(0);
+    });
+
+    test('an input far above the alchemy level (rate 0) cannot make it, rather than falling back to the base rate', () => {
+        game.terms = termsFor({ rate: 0 });
+        game.metrics = { successRate: 0, actionsPerHour: 360 };
+        const section = mount(5, { mode: 'box' });
+        expect(best(section)).toBe(
+            'Your alchemy level is too low to transmute anything into Golem Essence (every input fails).'
+        );
+        expect(needSummary(section)).toBe('');
+        expect(section.element.querySelector(`.bt-row[data-hrid="${ABYSSAL}"]`).textContent).toContain(
+            'cannot make it'
+        );
+    });
+});
+
+describe('the counts round up to whole actions', () => {
+    test('needCount rounds the mean up, then up to a multiple of the items an action uses', () => {
+        const plan = { sourceItemsPerBook: 2.14 };
+        expect(needCount(plan, 10, 1)).toBe(22);
+        expect(needCount(plan, 10, 10)).toBe(30);
+        expect(needCount({ sourceItemsPerBook: 3 }, 10, 10)).toBe(30);
+        expect(needCount({ sourceItemsPerBook: 3 }, 10)).toBe(30);
+    });
+});
+
+describe('the Best Items box', () => {
+    test('Best names the input and catalyst; the need line has the count, the coins and the time', () => {
+        const section = mount(25, { mode: 'box' });
+        expect(best(section)).toMatch(
+            /^Best: transmute Abyssal Essence \+ (No catalyst|Prime catalyst|Type-specific catalyst) \(\d+\.\d%\)$/
+        );
+        const need = needSummary(section);
+        expect(need).toMatch(/^Need about ([\d,]+) Abyssal Essence · ~[\d.,]+K? coins · ~/);
+        // A whole number of ten-item actions
+        expect(Number(need.match(/Need about ([\d,]+)/)[1].replace(/,/g, '')) % 10).toBe(0);
+    });
+
+    test('the full table starts folded and remembers its own fold, not the dictionary one', () => {
+        const section = mount(5, { mode: 'box' });
+        const toggle = section.element.querySelector('.bt-toggle');
+        expect(toggle.textContent).toBe('▸ Full table');
+        expect(section.element.querySelector('.bt-body').style.display).toBe('none');
+        // Folded, the summary is still drawn
+        expect(best(section)).toContain('Best: transmute');
+        toggle.click();
+        expect(section.element.querySelector('.bt-body').style.display).toBe('');
+        expect(game.saved).toEqual([['toolasha_local_transmuteBoxTableOpen', true]]);
+        // A dictionary section opened afterwards keeps its own default (open)
+        const dict = mount(5);
+        expect(dict.element.querySelector('.bt-toggle').textContent).toBe('▾ Get it by transmuting');
+    });
+
+    test('an amount of 0 or none asks for one', () => {
+        const section = mount(0, { mode: 'box' });
+        expect(needSummary(section)).toBe('Enter how many you want.');
+        section.update(null);
+        expect(needSummary(section)).toBe('Enter how many you want.');
+        expect(best(section)).toContain('Best: transmute');
+    });
+
+    test('no priced input: nothing is ranked, the count still shows, the cost is named as unknown', () => {
+        game.buy = { [GOLEM]: 400 };
+        const section = mount(10, { mode: 'box' });
+        expect(best(section)).toContain(
+            'Best: no input has a price, so none can be ranked. Enter one under Full table.'
+        );
+        expect(best(section)).toMatch(/Shown: transmute (Abyssal|Twilight) Essence/);
+        expect(needSummary(section)).toMatch(
+            /^Need about [\d,]+ (Abyssal|Twilight) Essence · cost unknown \(no price for /
+        );
+    });
+
+    test('everything unpriced (inputs, other outputs, the target): the same, never a zero cost', () => {
+        game.buy = {};
+        game.sell = {};
+        const section = mount(10, { mode: 'box' });
+        expect(best(section)).toContain('no input has a price');
+        expect(needSummary(section)).toContain('cost unknown');
+        expect(needSummary(section)).not.toMatch(/~0 coins/);
+    });
+
+    test('an unpriced catalyst is never the Best pick: its spend is unknown, not free', () => {
+        // Prime's higher rate would win if its unknown spend were read as nothing
+        game.terms = termsFor({ primeIncomplete: true });
+        const section = mount(25, { mode: 'box' });
+        expect(best(section)).not.toContain('Prime catalyst');
+        expect(best(section)).toMatch(/^Best: transmute Abyssal Essence \+ (No catalyst|Type-specific catalyst)/);
+        // With its price known, Prime is a candidate like the others
+        game.terms = termsFor();
+        const priced = mount(25, { mode: 'box' });
+        expect(best(priced)).toContain('+ Prime catalyst');
+    });
+
+    test('an input picked in the table reads Chosen, not Best', () => {
+        const section = mount(10, { mode: 'box' });
+        section.element.querySelector(`.bt-row[data-hrid="${TWILIGHT}"]`).click();
+        expect(best(section)).toMatch(/^Chosen: transmute Twilight Essence/);
+        expect(needSummary(section)).toMatch(/^Need about [\d,]+ Twilight Essence/);
+    });
+
+    test('the untradable target (no price) does not touch the summary; the verdict asks for its price', () => {
+        delete game.buy[GOLEM];
+        const section = mount(10, { mode: 'box' });
+        expect(needSummary(section)).toMatch(/~[\d.,]+K? coins/);
+        expect(section.element.querySelector('.bt-verdict').textContent).toContain(
+            'Enter a price for Golem Essence to compare with buying.'
+        );
+    });
+});
+
+describe('many inputs', () => {
+    test('past eight inputs the table shows the cheapest eight and the shown one, with Show all', () => {
+        const map = game.data.itemDetailMap;
+        const many = 12;
+        for (let i = 0; i < many; i++) {
+            const hrid = `/items/gear_${String(i).padStart(2, '0')}`;
+            map[hrid] = {
+                name: `Gear ${i}`,
+                alchemyDetail: {
+                    bulkMultiplier: 1,
+                    transmuteSuccessRate: 0.5,
+                    transmuteDropTable: [
+                        { itemHrid: hrid, dropRate: 0.9, minCount: 1, maxCount: 1 },
+                        { itemHrid: '/items/stone', dropRate: 0.1, minCount: 1, maxCount: 1 },
+                    ],
+                },
+            };
+            game.buy[hrid] = 1000 + i * 100;
+        }
+        map['/items/stone'] = { name: 'Stone' };
+        game.terms = termsFor();
+        const section = mount(1, { target: '/items/stone', mode: 'box' });
+        const rows = [...section.element.querySelectorAll('.bt-row')];
+        expect(rows).toHaveLength(many);
+        const visible = () => rows.filter((r) => r.style.display !== 'none').map((r) => r.dataset.hrid);
+        expect(visible()).toHaveLength(TABLE_ROWS);
+        // The cheapest eight
+        expect(visible().sort()).toEqual(
+            Array.from({ length: TABLE_ROWS }, (_, i) => `/items/gear_${String(i).padStart(2, '0')}`)
+        );
+        const showAll = section.element.querySelector('.bt-show-all');
+        expect(showAll.textContent).toBe('Show all 12 inputs');
+        showAll.click();
+        expect(visible()).toHaveLength(many);
+        expect(showAll.textContent).toBe('Show the cheapest 8');
+        showAll.click();
+        // A picked input outside the cheapest eight stays shown
+        section.element.querySelector('.bt-source').value = '/items/gear_11';
+        section.element.querySelector('.bt-source').dispatchEvent(new Event('change'));
+        expect(visible()).toHaveLength(TABLE_ROWS + 1);
+        expect(visible()).toContain('/items/gear_11');
+    });
+});

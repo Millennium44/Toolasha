@@ -1,7 +1,10 @@
 /**
- * "Get it by transmuting" section of the Item Dictionary ability book calculator.
+ * "Get it by transmuting": the Item Dictionary section (an ability book's calculator, or the want box of any other
+ * item another item transmutes into) and the Best Items box. One evaluation serves both; the box draws two summary
+ * lines over the same table, folded.
  *
- * Any item whose transmute drop table lists the viewed book is a source. Every source is costed (its price,
+ * Any item whose transmute drop table lists the viewed item is a source (a book is worded as a book; any other
+ * item by its name). Every source is costed (its price,
  * source items per book with returned copies re-transmuted, net cost per book after reselling its other drops)
  * and listed in a table; the cheapest priced one is the default and a click or the picker overrides it. The
  * chosen one gets its totals, a likely range, the editable prices and a verdict against buying the book. The arithmetic is `utils/book-transmute.js`; this file reads the
@@ -50,25 +53,51 @@ const ACCENT_BG = 'rgba(74, 222, 128, 0.22)';
 const BEST_CANDIDATES = ['none', 'typeSpecific', 'prime'];
 const CATALYST_NAMES = { none: 'No catalyst', typeSpecific: 'Type-specific catalyst', prime: 'Prime catalyst' };
 
-/** Whether the section is open, remembered across openings and books (this device only: `toolasha_local_`) */
-const OPEN_KEY = 'toolasha_local_transmuteSectionOpen';
-/** The saved open state once read this session; null until then */
-let openPref = null;
+/**
+ * Where the section is drawn. Each remembers its own fold (this device only: `toolasha_local_`): the dictionary's
+ * whole section starts open, the Best Items box's full table starts folded under its summary lines.
+ */
+const FOLDS = {
+    dictionary: { key: 'toolasha_local_transmuteSectionOpen', fallback: true },
+    box: { key: 'toolasha_local_transmuteBoxTableOpen', fallback: false },
+};
+/** The saved open state per place once read this session; absent until then */
+const openPrefs = new Map();
+
+/** Source rows the table shows before "Show all": the cheapest, plus the one shown */
+export const TABLE_ROWS = 8;
 
 /**
- * Read the saved open state (open when nothing is saved).
+ * Read the saved open state of one place.
+ * @param {'dictionary'|'box'} [mode='dictionary']
  * @returns {Promise<boolean>}
  */
-export async function loadOpenPref() {
-    if (openPref !== null) return openPref;
-    let saved = true;
+export async function loadOpenPref(mode = 'dictionary') {
+    const fold = FOLDS[mode] || FOLDS.dictionary;
+    if (openPrefs.has(mode)) return openPrefs.get(mode);
+    let saved = fold.fallback;
     try {
-        saved = (await storage.get(OPEN_KEY, 'settings', true)) !== false;
+        const stored = await storage.get(fold.key, 'settings', fold.fallback);
+        saved = fold.fallback ? stored !== false : stored === true;
     } catch (error) {
         console.error('[BookTransmute] Could not read the section state:', error);
     }
-    if (openPref === null) openPref = saved;
-    return openPref;
+    if (!openPrefs.has(mode)) openPrefs.set(mode, saved);
+    return openPrefs.get(mode);
+}
+
+/**
+ * Items to buy for a number of targets: the mean, rounded up, and up again to whole actions when an action uses
+ * several items (ten essences an action), since a part action cannot run.
+ * @param {Object} plan - From `chainPlan`
+ * @param {number} wanted - Whole targets
+ * @param {number} [bulk=1] - Items an action uses
+ * @returns {number}
+ */
+export function needCount(plan, wanted, bulk = 1) {
+    const total = Math.ceil(plan.sourceItemsPerBook * wanted - 1e-9);
+    const per = Math.max(1, Math.floor(Number(bulk) || 1));
+    return Math.ceil(total / per) * per;
 }
 
 /** Sections on screen, redrawn when prices move; one subscription serves them all (it cannot be undone) */
@@ -93,9 +122,10 @@ function refreshLiveSections() {
  * Forget every section (the feature was turned off).
  * @returns {void}
  */
-export function disposeTransmuteSections() {
-    for (const section of [...liveSections]) section.dispose();
-    openPref = null;
+export function disposeTransmuteSections(mode = null) {
+    for (const section of [...liveSections]) if (!mode || section.mode === mode) section.dispose();
+    if (mode) openPrefs.delete(mode);
+    else openPrefs.clear();
 }
 
 /**
@@ -181,7 +211,11 @@ function attemptTerms(source, catalystChoice) {
     } catch (error) {
         console.error('[BookTransmute] Could not read the success rate:', error);
     }
-    const fromBase = !(successRate > 0);
+    // A rate of 0 is real: the under-level penalty can take it all (an item far above the alchemy level). Only a
+    // calculator with no figure at all falls back to the table's base rate
+    const measuredZero = terms?.successRate === 0 || successRate === 0;
+    if (measuredZero) successRate = 0;
+    const fromBase = !measuredZero && !(successRate > 0);
     const coinPerAttempt = getAlchemyCoinCost(details, 'transmute') / bulk;
     return {
         successRate: fromBase ? source.baseSuccessRate : successRate,
@@ -222,29 +256,88 @@ const ALL_ROWS = [
 ];
 
 /**
- * Build the section for a book, or nothing when no item transmutes into it.
+ * Build the section for an item (an ability book, or anything else another item transmutes into), or nothing when
+ * no item transmutes into it.
  *
  * @param {Object} input
- * @param {string} input.targetHrid - The viewed book
- * @returns {{element: HTMLElement, update: (books: number|null) => void, refreshDefaults: () => void}|null}
+ * @param {string} input.targetHrid - The item wanted
+ * @param {'dictionary'|'box'} [input.mode='dictionary'] - `dictionary`: the Item Dictionary section, all of it
+ *   under one fold. `box`: the Best Items box, two summary lines (what to transmute, how much to buy) always drawn,
+ *   with the table and the verdict under a "Full table" fold
+ * @returns {{element: HTMLElement, update: (books: number|null) => void, refreshDefaults: () => void,
+ *   dispose: () => void, mode: string}|null}
  */
-export function createTransmuteSection({ targetHrid }) {
+export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
     const sources = transmuteSourcesOf(targetHrid, itemDetailMap);
     if (sources.length === 0) return null;
+    const box = mode === 'box';
+    const foldMode = box ? 'box' : 'dictionary';
 
     const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
     const targetName = nameOf(targetHrid);
+    // A book keeps its own words; any other item is named
+    const isBook = Boolean(itemDetailMap?.[targetHrid]?.abilityBookDetail);
+    const words = isBook
+        ? {
+              count: (n) => (n === 1 ? 'book' : 'books'),
+              per: 'per book',
+              column: 'Book',
+              net: 'Net/book',
+              others: 'Other books you also get',
+              none: 'No books needed.',
+              one: 'the book',
+          }
+        : {
+              count: () => targetName,
+              per: 'each',
+              column: 'Item',
+              net: 'Net each',
+              others: 'Other items you also get',
+              none: 'None needed.',
+              one: `one ${targetName}`,
+          };
     const sourceHrids = new Set(sources.map((s) => s.hrid));
-    /** A drop can be transmuted again here when it is itself a source of the book and the game can transmute it */
+    /** A drop can be transmuted again here when it is itself a source of the target and the game can transmute it */
     const retransmutable = (hrid) => sourceHrids.has(hrid) && canRetransmuteItem(hrid);
+    const sourceByHrid = new Map(sources.map((s) => [s.hrid, s]));
+    /**
+     * Every item a source's figures can depend on: its drops, and theirs through every other source it reaches.
+     * A drop's Keep/Sell/Retransmute choice cannot move a source that never reaches it.
+     */
+    const reachOf = new Map();
+    for (const source of sources) {
+        const seen = new Set();
+        const queue = [source.hrid];
+        while (queue.length) {
+            const hrid = queue.shift();
+            for (const drop of sourceByHrid.get(hrid)?.table || []) {
+                const next = drop?.itemHrid;
+                if (!next || next === targetHrid || seen.has(next)) continue;
+                seen.add(next);
+                if (sourceByHrid.has(next)) queue.push(next);
+            }
+        }
+        reachOf.set(source.hrid, [...seen].sort());
+    }
+    /** Drops some source makes other than itself: only their choice can change a figure */
+    const crossDrops = new Set();
+    for (const source of sources) {
+        for (const drop of source.table) {
+            if (drop?.itemHrid && drop.itemHrid !== source.hrid && drop.itemHrid !== targetHrid) {
+                crossDrops.add(drop.itemHrid);
+            }
+        }
+    }
 
     const state = {
         books: null,
-        /** The section is unfolded; a folded one does no work */
-        open: openPref ?? true,
+        /** The section (or the box's full table) is unfolded; a folded dictionary section does no work */
+        open: openPrefs.get(foldMode) ?? FOLDS[foldMode].fallback,
         /** The saved open state is known, so the section may draw */
-        ready: openPref !== null,
+        ready: openPrefs.has(foldMode),
+        /** Every source row, not only the cheapest few */
+        showAll: false,
         userToggled: false,
         /** The Details fold, kept through redraws */
         detailsOpen: false,
@@ -263,8 +356,10 @@ export function createTransmuteSection({ targetHrid }) {
     };
 
     const element = document.createElement('div');
-    element.className = 'tillLevelTransmute';
-    element.style.cssText = 'margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.2);';
+    element.className = box ? 'tillLevelTransmute bt-box' : 'tillLevelTransmute';
+    element.style.cssText = box
+        ? 'margin-top: 4px;'
+        : 'margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.2);';
 
     const inputStyle =
         'width: 7ch; padding: 1px 3px; box-sizing: content-box; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;';
@@ -273,8 +368,9 @@ export function createTransmuteSection({ targetHrid }) {
         'padding: 1px 6px; font-size: 0.85em; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px; cursor: pointer;';
 
     element.innerHTML = `
-        <div class="bt-head" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 6px;">
-            <button type="button" class="bt-toggle" style="background: none; border: none; color: inherit; font: inherit; font-weight: bold; padding: 0; cursor: pointer;"></button>
+        ${box ? '<div class="bt-summary" style="font-size: 0.95em;"><div class="bt-best"></div><div class="bt-need-summary"></div></div>' : ''}
+        <div class="bt-head" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 6px;${box ? ' margin-top: 4px;' : ''}">
+            <button type="button" class="bt-toggle" style="background: none; border: none; color: inherit; font: inherit; font-weight: ${box ? 'normal' : 'bold'}; padding: 0; cursor: pointer;"></button>
             <div class="bt-pickers" style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;"></div>
         </div>
         <div class="bt-body">
@@ -304,7 +400,7 @@ export function createTransmuteSection({ targetHrid }) {
      * @returns {void}
      */
     function applyOpen() {
-        toggle.textContent = `${state.open ? '\u25BE' : '\u25B8'} Get it by transmuting`;
+        toggle.textContent = `${state.open ? '\u25BE' : '\u25B8'} ${box ? 'Full table' : 'Get it by transmuting'}`;
         toggle.setAttribute('aria-expanded', String(state.open));
         bodyBox.style.display = state.open ? '' : 'none';
         pickers.style.display = state.open ? 'flex' : 'none';
@@ -312,10 +408,10 @@ export function createTransmuteSection({ targetHrid }) {
     toggle.addEventListener('click', () => {
         state.userToggled = true;
         state.open = !state.open;
-        openPref = state.open;
+        openPrefs.set(foldMode, state.open);
         applyOpen();
         try {
-            Promise.resolve(storage.set(OPEN_KEY, state.open, 'settings')).catch((error) => {
+            Promise.resolve(storage.set(FOLDS[foldMode].key, state.open, 'settings')).catch((error) => {
                 console.error('[BookTransmute] Could not save the section state:', error);
             });
         } catch (error) {
@@ -462,16 +558,31 @@ export function createTransmuteSection({ targetHrid }) {
     const table = document.createElement('table');
     table.style.cssText = 'border-collapse: collapse; width: 100%; table-layout: auto;';
     table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
-        <th style="${cellStyle}">Book</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
+        <th style="${cellStyle}">${words.column}</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
         <th style="${cellStyle}" title="What to do with it when it drops: Keep, Sell or Retransmute. This panel only.">Drop</th>
-        <th style="${cellStyle}" title="Net cost per ${esc(targetName)}">Net/book</th>
+        <th style="${cellStyle}" title="Net cost per ${esc(targetName)}">${words.net}</th>
     </tr></thead>`;
     const tbody = document.createElement('tbody');
     table.appendChild(tbody);
     tableBox.appendChild(table);
+    // Many inputs (a hundred items make a Philosopher's Stone): the cheapest few, and a way to see the rest
+    let showAllButton = null;
+    if (sources.length > TABLE_ROWS) {
+        showAllButton = document.createElement('button');
+        showAllButton.type = 'button';
+        showAllButton.className = 'bt-show-all';
+        showAllButton.style.cssText = buttonStyle + ' margin-top: 4px;';
+        showAllButton.addEventListener('click', () => {
+            state.showAll = !state.showAll;
+            render();
+        });
+        tableBox.appendChild(showAllButton);
+    }
 
     /** hrid -> the table row of a source, with the cells the figures fill */
     const sourceRows = new Map();
+    /** hrid -> the table row of a drop that is no source */
+    const sideRows = new Map();
     const addBookRow = (hrid, kind) => {
         const tr = document.createElement('tr');
         const cells = {};
@@ -491,8 +602,10 @@ export function createTransmuteSection({ targetHrid }) {
         cell('modes', sell?.choices || (kind === 'target' ? '' : '\u2014'));
         cell('net', kind === 'target' ? '(target)' : '');
         if (kind === 'target') tr.className = 'bt-targetrow';
-        else if (kind === 'side') tr.className = 'bt-siderow';
-        else {
+        else if (kind === 'side') {
+            tr.className = 'bt-siderow';
+            sideRows.set(hrid, tr);
+        } else {
             tr.className = 'bt-row';
             tr.dataset.hrid = hrid;
             tr.style.cursor = 'pointer';
@@ -541,11 +654,11 @@ export function createTransmuteSection({ targetHrid }) {
     }
 
     /**
-     * Put the market's price in every field nothing was typed in, and redraw. A folded section does nothing.
+     * Put the market's price in every field nothing was typed in, and redraw. A folded dictionary section does nothing.
      * @returns {void}
      */
     function refreshDefaults() {
-        if (!state.open || !state.ready) return;
+        if ((!state.open && !box) || !state.ready || state.disposed) return;
         for (const row of rows) {
             if (state.overrides.has(priceKey(row))) {
                 row.input.value = String(state.overrides.get(priceKey(row)));
@@ -559,13 +672,22 @@ export function createTransmuteSection({ targetHrid }) {
 
     // ---- the figures ----
 
+    /** Attempt terms per "source|catalyst", for the draw in progress (emptied at the start of each) */
+    const termsCache = new Map();
+
     /**
      * What each source costs to attempt, for a catalyst.
      * @param {string|null} catalystChoice - 'none', 'typeSpecific', 'prime', or null for the alchemy panel's
      * @returns {{terms: Map<string, Object>, members: Map<string, Object>}}
      */
     function readMembers(catalystChoice) {
-        const terms = new Map(sources.map((s) => [s.hrid, attemptTerms(s, catalystChoice)]));
+        // One draw asks the alchemy calculator once per source and catalyst, however often it is asked here
+        const termsOf = (s) => {
+            const key = `${s.hrid}|${catalystChoice}`;
+            if (!termsCache.has(key)) termsCache.set(key, attemptTerms(s, catalystChoice));
+            return termsCache.get(key);
+        };
+        const terms = new Map(sources.map((s) => [s.hrid, termsOf(s)]));
         const members = new Map(
             sources.map((s) => [
                 s.hrid,
@@ -602,15 +724,26 @@ export function createTransmuteSection({ targetHrid }) {
             if (mode === 'retransmute' && !retransmutable(hrid)) mode = 'sell';
             if (mode) fixed.set(hrid, mode);
             else if (!retransmutable(hrid)) fixed.set(hrid, 'sell');
+            // Only ever its own source's return, which is always transmuted again: no choice moves a figure
+            else if (!crossDrops.has(hrid)) fixed.set(hrid, 'retransmute');
             else free.push(hrid);
         }
         const unsellable = new Set(free.filter((hrid) => priceOf(rowOf(hrid, 'sell')) === null));
         const choosable = free.filter((hrid) => !unsellable.has(hrid));
 
+        // A source's figures depend only on the choices of what it reaches: the search re-costs only the sources a
+        // flip can move
+        const memo = new Map();
+        const evaluateMemo = (source, modes) => {
+            const key = `${source.hrid}|${reachOf
+                .get(source.hrid)
+                .map((h) => modes.get(h) || '')
+                .join(',')}`;
+            if (!memo.has(key)) memo.set(key, evaluate(source, { ...shared, modes }));
+            return memo.get(key);
+        };
         const costOf = (modes) => {
-            const ok = sources
-                .map((source) => evaluate(source, { ...shared, modes }))
-                .filter((e) => e.net?.status === 'ok');
+            const ok = sources.map((source) => evaluateMemo(source, modes)).filter((e) => e.net?.status === 'ok');
             const quoted = ok.filter((e) => !e.sourceEstimated);
             return Math.min(Infinity, ...(quoted.length ? quoted : ok).map((e) => e.net.costPerBook));
         };
@@ -769,8 +902,10 @@ export function createTransmuteSection({ targetHrid }) {
      * @returns {void}
      */
     function render() {
-        // A folded section (or one still reading whether it is folded) does no work
-        if (!state.open || !state.ready) return;
+        // A folded section (or one still reading whether it is folded) does no work; the box's summary lines are
+        // always on screen, so the box works folded too
+        if ((!state.open && !box) || !state.ready || state.disposed) return;
+        termsCache.clear();
         const evaluations = evaluateAll();
         // The cheapest net cost among sources with every price known; an unpriced source never wins
         // A source priced by an estimate never beats one with a real quote; it leads only when all are estimated
@@ -801,6 +936,84 @@ export function createTransmuteSection({ targetHrid }) {
         renderTable(evaluations, cheapest, chosen);
         renderPlan(chosen, chosen.modes);
         renderVerdict(chosen);
+        if (box) renderSummary(evaluations, cheapest, chosen);
+    }
+
+    /**
+     * The time a number of targets takes, when every item the chain transmutes has an action speed.
+     * @param {Object} chosen
+     * @param {number} wanted
+     * @returns {number|null} Seconds
+     */
+    function secondsFor(chosen, wanted) {
+        const { plan } = chosen;
+        if (!plan || !plan.transmuted.every((hrid) => chosen.chain.get(hrid)?.hoursPerAttempt > 0)) return null;
+        return plan.hoursPerBook * wanted * 3600;
+    }
+
+    /**
+     * The box's two lines: what to transmute (Best, or the input the player picked), and how much of it to buy
+     * with the coins and the time. Drawn from the same evaluation the table and the verdict use.
+     * @param {Object[]} evaluations
+     * @param {Object|null} cheapest
+     * @param {Object} chosen
+     * @returns {void}
+     */
+    function renderSummary(evaluations, cheapest, chosen) {
+        const bestLine = element.querySelector('.bt-best');
+        const needBox = element.querySelector('.bt-need-summary');
+        const muted = (text) => `<span style="color: #999;">${text}</span>`;
+        if (!evaluations.some((e) => e.plan)) {
+            bestLine.innerHTML = muted(
+                `Your alchemy level is too low to transmute anything into ${esc(targetName)} (every input fails).`
+            );
+            needBox.innerHTML = '';
+            return;
+        }
+        const picked = state.chosenHrid !== null && chosen.source.hrid === state.chosenHrid;
+        const catalystName = (() => {
+            if (state.catalystChoice === 'best' && !chosen.bestFallback) return CATALYST_NAMES[chosen.catalyst];
+            if (state.catalystChoice && state.catalystChoice !== 'best') return CATALYST_NAMES[state.catalystChoice];
+            const hrid = chosen.terms.catalystHrid;
+            return hrid === undefined ? "the alchemy panel's catalyst" : hrid ? nameOf(hrid) : CATALYST_NAMES.none;
+        })();
+        const rate = chosen.plan ? ` (${(chosen.terms.successRate * 100).toFixed(1)}%)` : '';
+        if (!picked && !cheapest) {
+            bestLine.innerHTML =
+                `Best: ${muted('no input has a price, so none can be ranked. Enter one under Full table.')}` +
+                `<div>Shown: transmute <strong>${esc(chosen.source.name)}</strong> + ${esc(catalystName)}${rate}</div>`;
+        } else {
+            bestLine.innerHTML = `${picked ? 'Chosen' : 'Best'}: transmute <strong>${esc(chosen.source.name)}</strong> + ${esc(catalystName)}${rate}`;
+        }
+        if (!chosen.plan) {
+            needBox.innerHTML = muted(
+                `${esc(chosen.source.name)} cannot be transmuted into ${esc(targetName)} at your alchemy level.`
+            );
+            return;
+        }
+        if (!(state.books > 0)) {
+            needBox.innerHTML = muted('Enter how many you want.');
+            return;
+        }
+        const wanted = Math.ceil(state.books);
+        const count = needCount(chosen.plan, wanted, chosen.source.bulkMultiplier);
+        const parts = [`Need about <strong>${numberFormatter(count)}</strong> ${esc(chosen.source.name)}`];
+        if (chosen.net?.status === 'ok') {
+            const coins = chosen.net.coinsOnly.costPerBook * wanted;
+            const figure =
+                coins < 0 ? `earns ~${formatKMB(Math.round(-coins))}` : `~${formatKMB(Math.round(coins))} coins`;
+            parts.push(
+                `<span title="The inputs bought, coin fees, catalyst and tea, less what the other outputs sell for after tax (kept ones count as nothing)">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${chosen.estimated.length ? ' (estimated)' : ''}</span>`
+            );
+        } else {
+            const names = (chosen.net?.missing || []).map((m) =>
+                m === 'source' ? chosen.source.name : m === 'target' ? targetName : nameOf(m)
+            );
+            parts.push(muted(`cost unknown (no price for ${esc(names.join(', '))})`));
+        }
+        const seconds = secondsFor(chosen, wanted);
+        if (seconds !== null) parts.push(`~${timeReadable(seconds)}`);
+        needBox.innerHTML = parts.join(' · ');
     }
 
     /**
@@ -830,6 +1043,30 @@ export function createTransmuteSection({ targetHrid }) {
             }
             cells.net.innerHTML = `${esc(net)}${cheapest === e ? ' <strong title="Cheapest source">\u2713</strong>' : ''}`;
         }
+        if (!showAllButton) return;
+        // The cheapest few priced sources, then the unpriced, then the ones that cannot make it; the shown one always
+        // Priced by net cost, unpriced by fewest inputs per target
+        const rank = (e) => {
+            if (!e.plan) return [2, 0];
+            return e.net?.status === 'ok' ? [0, e.net.costPerBook] : [1, e.plan.sourceItemsPerBook];
+        };
+        const order = [...evaluations].sort((x, y) => {
+            const [gx, vx] = rank(x);
+            const [gy, vy] = rank(y);
+            return gx - gy || vx - vy;
+        });
+        const visible = new Set(order.slice(0, TABLE_ROWS).map((e) => e.source.hrid));
+        visible.add(chosen.source.hrid);
+        for (const [hrid, { tr }] of sourceRows) tr.style.display = state.showAll || visible.has(hrid) ? '' : 'none';
+        // A drop that is no source shows while some shown source makes it
+        for (const [hrid, tr] of sideRows) {
+            const shown =
+                state.showAll || [...visible].some((s) => sourceByHrid.get(s).table.some((d) => d?.itemHrid === hrid));
+            tr.style.display = shown ? '' : 'none';
+        }
+        showAllButton.textContent = state.showAll
+            ? `Show the cheapest ${TABLE_ROWS}`
+            : `Show all ${numberFormatter(sources.length)} inputs`;
     }
 
     /** The simulated range for a chosen source, once per draw (the verdict line and Details both show it) */
@@ -876,7 +1113,10 @@ export function createTransmuteSection({ targetHrid }) {
                 `(${plan.attemptsPerBook.toFixed(1)} attempts` +
                 (plan.selfPerAttempt > 0 ? ', returned copies transmuted again' : '') +
                 (again.length ? `; also transmuting ${again.join(', ')}` : '') +
-                ')'
+                ')' +
+                (source.bulkMultiplier > 1
+                    ? `; ${numberFormatter(source.bulkMultiplier)} go into each action, so counts round up to that`
+                    : '')
         );
         if (chosen.incomplete.length) {
             const names = chosen.incomplete.map((h) => esc(nameOf(h))).join(', ');
@@ -887,8 +1127,8 @@ export function createTransmuteSection({ targetHrid }) {
 
         if (books > 0) {
             const wanted = Math.ceil(books);
-            const noun = wanted === 1 ? 'book' : 'books';
-            const total = Math.ceil(plan.sourceItemsPerBook * wanted);
+            const noun = esc(words.count(wanted));
+            const total = needCount(plan, wanted, source.bulkMultiplier);
             const range = rangeOf(chosen, wanted);
             lines.push(
                 `For ${numberFormatter(wanted)} ${noun}: about <strong>${numberFormatter(total)}</strong> ${sourceName}` +
@@ -917,10 +1157,10 @@ export function createTransmuteSection({ targetHrid }) {
                             (modes.get(s.itemHrid) === 'keep' ? ' (kept)' : '')
                     )
                     .join(', ');
-                lines.push(`Other books you also get: ${sides}`);
+                lines.push(`${words.others}: ${sides}`);
             }
         } else {
-            lines.push('<span style="color: #999;">No books needed.</span>');
+            lines.push(`<span style="color: #999;">${words.none}</span>`);
         }
         lines.push(
             '<span style="color: #999;">Buy prices follow your profit pricing mode; resale prices are taxed. Blank means no price known. Choices here are not saved.</span>'
@@ -938,9 +1178,9 @@ export function createTransmuteSection({ targetHrid }) {
         const { plan, source } = chosen;
         if (!plan) return '';
         const range = rangeOf(chosen, wanted);
-        const total = Math.ceil(plan.sourceItemsPerBook * wanted);
+        const total = needCount(plan, wanted, source.bulkMultiplier);
         return (
-            `Need about <strong>${numberFormatter(total)}</strong> ${esc(source.name)} for ${numberFormatter(wanted)} ${wanted === 1 ? 'book' : 'books'}` +
+            `Need about <strong>${numberFormatter(total)}</strong> ${esc(source.name)} for ${numberFormatter(wanted)} ${esc(words.count(wanted))}` +
             (range ? ` (likely ${numberFormatter(range.low)} to ${numberFormatter(range.high)})` : '') +
             ` \u00B7 ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted))} in fees`
         );
@@ -978,17 +1218,17 @@ export function createTransmuteSection({ targetHrid }) {
         const perBook = Math.round(Math.abs(verdict.savingPerBook));
         const total = Math.round(Math.abs(verdict.savingTotal));
         const headline = verdict.transmuteBetter
-            ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> per book (${formatKMB(total)} total for ${numberFormatter(wanted)})`
-            : `Buying is cheaper by <strong>${formatKMB(perBook)}</strong> per book (${formatKMB(total)} total for ${numberFormatter(wanted)})`;
+            ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
+            : `Buying is cheaper by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`;
         const breakeven = verdict.neverWorthIt
-            ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed the book).`
+            ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed ${esc(words.one)}).`
             : `Worth transmuting while ${esc(source.name)} costs under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
         const coins = verdict.coinsOnly;
         const coinsPart = verdict.timeCounted
             ? ` <span style="font-size: 0.9em;">(on coins alone: ${
                   coins.savingPerBook > 0
-                      ? `transmuting saves ${formatKMB(Math.round(coins.savingPerBook))} per book`
-                      : `buying is cheaper by ${formatKMB(Math.round(-coins.savingPerBook))} per book`
+                      ? `transmuting saves ${formatKMB(Math.round(coins.savingPerBook))} ${words.per}`
+                      : `buying is cheaper by ${formatKMB(Math.round(-coins.savingPerBook))} ${words.per}`
               })</span>`
             : '';
         verdictBox.innerHTML = `
@@ -1002,8 +1242,9 @@ export function createTransmuteSection({ targetHrid }) {
 
     const section = {
         element,
+        mode: foldMode,
         /**
-         * The number of books wanted changed.
+         * The number wanted changed.
          * @param {number|null} books
          * @returns {void}
          */
@@ -1035,7 +1276,7 @@ export function createTransmuteSection({ targetHrid }) {
     else {
         // The first section of the session: wait for the saved fold state before drawing anything
         (async () => {
-            const open = await loadOpenPref();
+            const open = await loadOpenPref(foldMode);
             if (state.disposed) return;
             state.ready = true;
             if (!state.userToggled) state.open = open;
