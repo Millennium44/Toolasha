@@ -177,8 +177,8 @@ describe('an item that is not a book', () => {
             maxCount: 1,
         });
         const twice = mount(30, { mode: 'box' });
-        // The input is listed once
-        expect(twice.element.querySelectorAll(`.bt-row[data-hrid="${ABYSSAL}"]`)).toHaveLength(1);
+        // The input is listed once (in the table, built on the unfold)
+        expect(unfold(twice).element.querySelectorAll(`.bt-row[data-hrid="${ABYSSAL}"]`)).toHaveLength(1);
         const twiceCount = Number(
             needSummary(twice)
                 .match(/Need about ([\d,]+)/)[1]
@@ -333,7 +333,7 @@ describe('the Best Items box', () => {
     });
 
     test('an input picked in the table reads Chosen, not Best', () => {
-        const section = mount(10, { mode: 'box' });
+        const section = unfold(mount(10, { mode: 'box' }));
         section.element.querySelector(`.bt-row[data-hrid="${TWILIGHT}"]`).click();
         expect(best(section)).toMatch(/^Chosen: transmute Twilight Essence/);
         expect(needSummary(section)).toMatch(/^Need about [\d,]+ Twilight Essence/);
@@ -343,9 +343,11 @@ describe('the Best Items box', () => {
         delete game.buy[GOLEM];
         const section = mount(10, { mode: 'box' });
         expect(needSummary(section)).toMatch(/~[\d.,]+K? coins/);
-        expect(unfold(section).element.querySelector('.bt-verdict').textContent).toContain(
+        // Asked once, in the summary; the unfolded table does not repeat it
+        expect(section.element.querySelector('.bt-box-verdict').textContent).toContain(
             'Enter a price for Golem Essence to compare with buying.'
         );
+        expect(unfold(section).element.querySelector('.bt-verdict').textContent).not.toContain('Enter a price');
     });
 });
 
@@ -523,18 +525,51 @@ describe('redraws reuse what has not changed', () => {
         expect(section.element.querySelectorAll('.bt-mode[aria-pressed="true"]').length).toBeGreaterThan(0);
     });
 
-    test('Impale want 100 in the box: an amount change and the Full table unfold stay under 150 ms', () => {
+    test('Impale want 100 in the box: an amount change and the unfold read no price again; a folded box builds no table', () => {
         const section = mount(100, { target: '/items/impale', mode: 'box', all: null });
-        let started = performance.now();
+        // Folded, the hundred-row table is not built at all
+        expect(section.element.querySelectorAll('.bt-price').length).toBe(0);
+        const asks = game.priceAsks.length;
         section.update(120);
-        expect(performance.now() - started).toBeLessThan(150);
-        started = performance.now();
         unfold(section);
-        expect(performance.now() - started).toBeLessThan(150);
-        // Open, a new amount simulates a new range: that too stays under the cap
-        started = performance.now();
+        expect(section.element.querySelectorAll('.bt-price').length).toBeGreaterThan(0);
+        // Each price field shows the market's price once built
+        expect(section.element.querySelector('.bt-price[data-hrid="/items/heal"][data-role="buy"]').value).toBe(
+            String(game.buy['/items/heal'])
+        );
         section.update(130);
-        expect(performance.now() - started).toBeLessThan(150);
+        expect(game.priceAsks.length).toBe(asks);
         expect(section.element.querySelector('.bt-plan').textContent).toContain('Per impale');
+    });
+
+    test('a folded dictionary that missed a price move draws the new price when unfolded', () => {
+        const section = mount(10, { target: '/items/impale', all: null });
+        const toggle = section.element.querySelector('.bt-toggle');
+        toggle.click();
+        expect(toggle.getAttribute('aria-expanded')).toBe('false');
+        game.buy['/items/heal'] = 777;
+        // The price subscription reaches a folded section too
+        section.refreshDefaults();
+        toggle.click();
+        expect(section.element.querySelector(`.bt-price[data-hrid="/items/heal"][data-role="buy"]`).value).toBe('777');
+    });
+
+    test('a level, gear or tea change is picked up within 30 seconds even with no price move', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-12-16T12:00:00Z'));
+            const section = mount(10, { target: '/items/impale', mode: 'box' });
+            const before = best(section);
+            expect(before).toMatch(/\((70|80|90)\.0%\)$/);
+            game.terms = termsFor({ rate: 0.5 });
+            section.update(11);
+            expect(best(section)).toBe(before);
+            vi.setSystemTime(new Date('2026-12-16T12:00:31Z'));
+            section.update(12);
+            expect(best(section)).toMatch(/\((50|60|70)\.0%\)$/);
+            expect(best(section)).not.toBe(before);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

@@ -230,6 +230,24 @@ describe('remembered per character', () => {
         expect(store.writes.every(([, value]) => value.itemHrid !== null)).toBe(true);
     });
 
+    test('an amount typed during a read that a second read replaces still lands with the second read', async () => {
+        store.data.set(`${BOX_KEY_PREFIX}1`, { itemHrid: '/items/golem_essence', amount: 25 });
+        let release;
+        store.gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const box = mountBox();
+        const first = box.load();
+        type(box.amountInput, '40');
+        // The modal is opened again before the first read lands
+        const second = box.load();
+        release();
+        await Promise.all([first, second]);
+        expect(box.amountInput.value).toBe('40');
+        expect(store.data.get(`${BOX_KEY_PREFIX}1`)).toEqual({ itemHrid: '/items/golem_essence', amount: 40 });
+        expect(store.writes.every(([, value]) => value.itemHrid !== null)).toBe(true);
+    });
+
     test('a read that lands after a character switch is not applied to the new character', async () => {
         store.data.set(`${BOX_KEY_PREFIX}1`, { itemHrid: '/items/golem_essence', amount: 25 });
         let release;

@@ -53,6 +53,9 @@ export class TransmuteBox {
         this.loadToken = 0;
         /** The token of the read still out, or null */
         this.loading = null;
+        /** The character the read still out is for */
+        this.loadingOwner = null;
+        /** Changes made while a read is out (an amount, a pick), merged into what it brings back: null when none */
         this.pending = null;
         this.amountTimer = null;
     }
@@ -166,21 +169,25 @@ export class TransmuteBox {
      * @returns {Promise<void>}
      */
     async load() {
-        const token = ++this.loadToken;
-        /** Changes made while this read is out, merged into what it brings back: null when none */
-        this.pending = null;
-        this.loading = token;
         const owner = currentOwner();
+        // Changes made while a read is out are merged into what it brings back. A read that replaces one still out
+        // for the same character takes them over; any other starts with none
+        if (!this.isLoading() || this.loadingOwner !== owner) this.pending = null;
+        const token = ++this.loadToken;
+        this.loading = token;
+        this.loadingOwner = owner;
         let saved = null;
         try {
             saved = await storage.get(BOX_KEY_PREFIX + owner, STORE, null);
         } catch (error) {
             console.error('[AlchemyBestItems] Could not read the transmuting box:', error);
         }
-        if (this.loading === token) this.loading = null;
+        // A read another read replaced leaves the newer read's held changes alone
+        if (token !== this.loadToken) return;
+        this.loading = null;
         const pending = this.pending;
         this.pending = null;
-        if (token !== this.loadToken || owner !== currentOwner()) return;
+        if (owner !== currentOwner()) return;
         const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
         const hrid = typeof saved?.itemHrid === 'string' ? saved.itemHrid : null;
         // Another character's choice never carries over: what is not saved for this one starts empty
@@ -309,6 +316,8 @@ export class TransmuteBox {
      */
     dispose() {
         this.loadToken++;
+        this.loading = null;
+        this.pending = null;
         if (this.amountTimer) clearTimeout(this.amountTimer);
         this.amountTimer = null;
         this.dropSection();

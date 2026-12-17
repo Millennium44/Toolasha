@@ -74,6 +74,8 @@ const FOLDS = {
 /** The saved open state per place once read this session; absent until then */
 const openPrefs = new Map();
 
+/** How long a section trusts the prices and attempt terms it read before reading them again */
+const FIGURES_MAX_AGE_MS = 30_000;
 /** Ranges one section remembers (amounts and drop choices it has shown) */
 const RANGE_CACHE_SIZE = 16;
 /** The simulator, through a seam a test can count calls on */
@@ -534,116 +536,126 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     const rowOf = (hrid, role) => rows.find((r) => r.hrid === hrid && r.role === role);
     const priceKey = (row) => `${row.role}:${row.hrid}`;
 
-    const segmentStyle = (mode) =>
-        `${buttonStyle} padding: 1px 5px; border-radius: ${mode === 'keep' ? '3px 0 0 3px' : mode === 'retransmute' ? '0 3px 3px 0' : '0'}; ${mode === 'keep' ? '' : 'margin-left: -1px;'}`;
-    for (const row of rows) {
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.inputMode = 'numeric';
-        input.className = 'bt-price';
-        input.dataset.hrid = row.hrid;
-        input.dataset.role = row.role;
-        input.title = row.label;
-        input.setAttribute('aria-label', row.label);
-        input.style.cssText = inputStyle;
-        input.addEventListener('input', () => {
-            if (input.value === '') state.overrides.delete(priceKey(row));
-            else state.overrides.set(priceKey(row), Number(input.value));
-            render();
-        });
-        row.input = input;
-        if (row.role === 'sell') {
-            row.modeButtons = {};
-            row.choices = document.createElement('span');
-            row.choices.style.cssText = 'display: inline-flex; gap: 3px;';
-            for (const mode of ['keep', 'sell', 'retransmute']) {
-                if (mode === 'retransmute' && !retransmutable(row.hrid)) continue;
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.className = 'bt-mode';
-                button.dataset.hrid = row.hrid;
-                button.dataset.mode = mode;
-                button.textContent = MODE_LABELS[mode];
-                button.title = MODE_TITLES[mode];
-                button.style.cssText = segmentStyle(mode);
-                button.addEventListener('click', () => {
-                    state.modes.set(row.hrid, mode);
-                    render();
-                });
-                row.modeButtons[mode] = button;
-                row.choices.appendChild(button);
-            }
-        }
-    }
-
-    const cellStyle = 'padding: 1px 4px 1px 0;';
-    const nameStyle = `${cellStyle} white-space: nowrap;`;
-    const table = document.createElement('table');
-    table.style.cssText = 'border-collapse: collapse; width: 100%; table-layout: auto;';
-    table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
-        <th style="${cellStyle}">${words.column}</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
-        <th style="${cellStyle}" title="What to do with it when it drops: Keep, Sell or Retransmute. This panel only.">Drop</th>
-        <th style="${cellStyle}" title="Net cost per ${esc(targetName)}">${words.net}</th>
-    </tr></thead>`;
-    const tbody = document.createElement('tbody');
-    table.appendChild(tbody);
-    tableBox.appendChild(table);
-    // Many inputs (a hundred items make a Philosopher's Stone): the cheapest few, and a way to see the rest
-    let showAllButton = null;
-    if (sources.length > TABLE_ROWS) {
-        showAllButton = document.createElement('button');
-        showAllButton.type = 'button';
-        showAllButton.className = 'bt-show-all';
-        showAllButton.style.cssText = buttonStyle + ' margin-top: 4px;';
-        showAllButton.addEventListener('click', () => {
-            state.showAll = !state.showAll;
-            render();
-        });
-        tableBox.appendChild(showAllButton);
-    }
-
-    /** hrid -> the table row of a source, with the cells the figures fill */
+    /** hrid -> the table row of a source, with the cells the figures fill (once the table is built) */
     const sourceRows = new Map();
     /** hrid -> the table row of a drop that is no source */
     const sideRows = new Map();
-    const addBookRow = (hrid, kind) => {
-        const tr = document.createElement('tr');
-        const cells = {};
-        const cell = (name, node) => {
-            const td = document.createElement('td');
-            td.style.cssText = name === 'name' ? nameStyle : cellStyle;
-            if (typeof node === 'string') td.textContent = node;
-            else if (node) td.appendChild(node);
-            tr.appendChild(td);
-            cells[name] = td;
-        };
-        const buy = kind === 'target' || sources.some((s) => s.hrid === hrid) ? rowOf(hrid, 'buy') : null;
-        const sell = rowOf(hrid, 'sell');
-        cell('name', nameOf(hrid));
-        cell('buy', buy?.input || '');
-        cell('sell', sell?.input || '\u2014');
-        cell('modes', sell?.choices || (kind === 'target' ? '' : '\u2014'));
-        cell('net', kind === 'target' ? '(target)' : '');
-        if (kind === 'target') tr.className = 'bt-targetrow';
-        else if (kind === 'side') {
-            tr.className = 'bt-siderow';
-            sideRows.set(hrid, tr);
-        } else {
-            tr.className = 'bt-row';
-            tr.dataset.hrid = hrid;
-            tr.style.cursor = 'pointer';
-            tr.addEventListener('click', (event) => {
-                if (event.target.closest?.('input, button')) return;
-                state.chosenHrid = hrid;
+    let showAllButton = null;
+    let tableBuilt = false;
+    /**
+     * Build the price fields, drop choices and table rows the first time the table is shown: a Philosopher's Stone
+     * has over a hundred inputs, and a folded section shows none of them.
+     * @returns {void}
+     */
+    function ensureTable() {
+        if (tableBuilt) return;
+        tableBuilt = true;
+        const segmentStyle = (mode) =>
+            `${buttonStyle} padding: 1px 5px; border-radius: ${mode === 'keep' ? '3px 0 0 3px' : mode === 'retransmute' ? '0 3px 3px 0' : '0'}; ${mode === 'keep' ? '' : 'margin-left: -1px;'}`;
+        for (const row of rows) {
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.inputMode = 'numeric';
+            input.className = 'bt-price';
+            input.dataset.hrid = row.hrid;
+            input.dataset.role = row.role;
+            input.title = row.label;
+            input.setAttribute('aria-label', row.label);
+            input.style.cssText = inputStyle;
+            input.addEventListener('input', () => {
+                if (input.value === '') state.overrides.delete(priceKey(row));
+                else state.overrides.set(priceKey(row), Number(input.value));
                 render();
             });
-            sourceRows.set(hrid, { tr, cells });
+            row.input = input;
+            if (row.role === 'sell') {
+                row.modeButtons = {};
+                row.choices = document.createElement('span');
+                row.choices.style.cssText = 'display: inline-flex; gap: 3px;';
+                for (const mode of ['keep', 'sell', 'retransmute']) {
+                    if (mode === 'retransmute' && !retransmutable(row.hrid)) continue;
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'bt-mode';
+                    button.dataset.hrid = row.hrid;
+                    button.dataset.mode = mode;
+                    button.textContent = MODE_LABELS[mode];
+                    button.title = MODE_TITLES[mode];
+                    button.style.cssText = segmentStyle(mode);
+                    button.addEventListener('click', () => {
+                        state.modes.set(row.hrid, mode);
+                        render();
+                    });
+                    row.modeButtons[mode] = button;
+                    row.choices.appendChild(button);
+                }
+            }
         }
-        tbody.appendChild(tr);
-    };
-    for (const s of sources) addBookRow(s.hrid, 'source');
-    for (const hrid of sideHrids) if (!sourceHrids.has(hrid)) addBookRow(hrid, 'side');
-    addBookRow(targetHrid, 'target');
+
+        const cellStyle = 'padding: 1px 4px 1px 0;';
+        const nameStyle = `${cellStyle} white-space: nowrap;`;
+        const table = document.createElement('table');
+        table.style.cssText = 'border-collapse: collapse; width: 100%; table-layout: auto;';
+        table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
+            <th style="${cellStyle}">${words.column}</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
+            <th style="${cellStyle}" title="What to do with it when it drops: Keep, Sell or Retransmute. This panel only.">Drop</th>
+            <th style="${cellStyle}" title="Net cost per ${esc(targetName)}">${words.net}</th>
+        </tr></thead>`;
+        const tbody = document.createElement('tbody');
+        table.appendChild(tbody);
+        tableBox.appendChild(table);
+        // Many inputs (a hundred items make a Philosopher's Stone): the cheapest few, and a way to see the rest
+        if (sources.length > TABLE_ROWS) {
+            showAllButton = document.createElement('button');
+            showAllButton.type = 'button';
+            showAllButton.className = 'bt-show-all';
+            showAllButton.style.cssText = buttonStyle + ' margin-top: 4px;';
+            showAllButton.addEventListener('click', () => {
+                state.showAll = !state.showAll;
+                render();
+            });
+            tableBox.appendChild(showAllButton);
+        }
+
+        const addBookRow = (hrid, kind) => {
+            const tr = document.createElement('tr');
+            const cells = {};
+            const cell = (name, node) => {
+                const td = document.createElement('td');
+                td.style.cssText = name === 'name' ? nameStyle : cellStyle;
+                if (typeof node === 'string') td.textContent = node;
+                else if (node) td.appendChild(node);
+                tr.appendChild(td);
+                cells[name] = td;
+            };
+            const buy = kind === 'target' || sources.some((s) => s.hrid === hrid) ? rowOf(hrid, 'buy') : null;
+            const sell = rowOf(hrid, 'sell');
+            cell('name', nameOf(hrid));
+            cell('buy', buy?.input || '');
+            cell('sell', sell?.input || '\u2014');
+            cell('modes', sell?.choices || (kind === 'target' ? '' : '\u2014'));
+            cell('net', kind === 'target' ? '(target)' : '');
+            if (kind === 'target') tr.className = 'bt-targetrow';
+            else if (kind === 'side') {
+                tr.className = 'bt-siderow';
+                sideRows.set(hrid, tr);
+            } else {
+                tr.className = 'bt-row';
+                tr.dataset.hrid = hrid;
+                tr.style.cursor = 'pointer';
+                tr.addEventListener('click', (event) => {
+                    if (event.target.closest?.('input, button')) return;
+                    state.chosenHrid = hrid;
+                    render();
+                });
+                sourceRows.set(hrid, { tr, cells });
+            }
+            tbody.appendChild(tr);
+        };
+        for (const s of sources) addBookRow(s.hrid, 'source');
+        for (const hrid of sideHrids) if (!sourceHrids.has(hrid)) addBookRow(hrid, 'side');
+        addBookRow(targetHrid, 'target');
+    }
 
     /**
      * The price a row uses: what was typed, else the market's.
@@ -687,10 +699,13 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * @returns {void}
      */
     function refreshDefaults(reprice = true) {
-        if ((!state.open && !box) || !state.ready || state.disposed) return;
-        // Prices (or the pricing mode, the setup) moved: every remembered figure is read again
+        // Prices (or the pricing mode, the setup) moved: every remembered figure is read again, folded or not, so an
+        // unfold never draws from a price that has since moved
         if (reprice) invalidate();
+        if ((!state.open && !box) || !state.ready || state.disposed) return;
+        if (state.open) ensureTable();
         for (const row of rows) {
+            if (!row.input) continue;
             if (state.overrides.has(priceKey(row))) {
                 row.input.value = String(state.overrides.get(priceKey(row)));
                 continue;
@@ -707,6 +722,8 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     const termsCache = new Map();
     /** Market prices per row, read again on every reprice */
     const defaultsCache = new Map();
+    /** When the prices and attempt terms in use were read */
+    let readAt = Date.now();
     /** Bumped by every reprice and gold rate change: part of the evaluation key */
     let inputsVersion = 0;
     /** The last evaluation and what it was worked out from; an amount change alone reuses it */
@@ -716,6 +733,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * @returns {void}
      */
     function invalidate() {
+        readAt = Date.now();
         termsCache.clear();
         defaultsCache.clear();
         inputsVersion++;
@@ -726,6 +744,8 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * @returns {Object[]}
      */
     function evaluationsNow() {
+        // The live setup (level, gear, tea, buffs) has no change signal here: what was read is trusted for a while
+        if (Date.now() - readAt > FIGURES_MAX_AGE_MS) invalidate();
         // As set in the alchemy panel reads the panel's catalyst live, so that one choice is read on every draw
         if (state.catalystChoice === null) {
             for (const key of [...termsCache.keys()]) if (key.endsWith('|null')) termsCache.delete(key);
@@ -991,6 +1011,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         if (box) renderSummary(evaluations, cheapest, chosen);
         // A folded box shows only its summary: the table, Details and the range wait for the unfold
         if (box && !state.open) return;
+        ensureTable();
         for (const row of rows) {
             for (const [mode, button] of Object.entries(row.modeButtons || {})) {
                 const pressed = chosen.modes.get(row.hrid) === mode;
@@ -1289,14 +1310,14 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
             verdictBox.innerHTML = '';
             return;
         }
+        // The box shows the verdict in its summary, above the table: the table's copy would only repeat it
         if (lines.missing) {
-            verdictBox.innerHTML = lines.missing;
+            verdictBox.innerHTML = box ? '' : lines.missing;
             return;
         }
         const wanted = Math.ceil(state.books);
         verdictBox.innerHTML = `
-            ${lines.headline}
-            <div>${lines.breakeven}</div>
+            ${box ? '' : `${lines.headline}<div>${lines.breakeven}</div>`}
             <div class="bt-need">${needLine(chosen, wanted)}</div>
             ${chosen.estimated.length ? `<div style="color: #999; font-size: 0.9em;">Estimated: ${esc(chosen.estimated.map((h) => nameOf(h) + ' price').join(', '))} (no market quote, an official value stands in).</div>` : ''}
             ${chosen.incomplete.length ? `<div style="color: #999; font-size: 0.9em;">Not complete: catalyst and tea spend of ${esc(chosen.incomplete.map(nameOf).join(', '))} is unknown and left out.</div>` : ''}

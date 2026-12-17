@@ -442,6 +442,17 @@ describe('an item that is not an ability book', () => {
         expect(el.querySelector('.tillLevel')).toBeNull();
     });
 
+    test('a closed dictionary stops being watched when the next one opens', async () => {
+        abilityBookCalculator.disable();
+        const first = page('Golem Essence');
+        await abilityBookCalculator.handleItemDictionary(first);
+        expect(abilityBookCalculator.panelWatchers.has(first)).toBe(true);
+        first.remove();
+        const second = page('Star Fragment');
+        await abilityBookCalculator.handleItemDictionary(second);
+        expect([...abilityBookCalculator.panelWatchers.keys()]).toEqual([second]);
+    });
+
     test('an item another item transmutes into gets a Want box and the section, wanting 1 to start', async () => {
         const el = page('Golem Essence');
         await abilityBookCalculator.handleItemDictionary(el);

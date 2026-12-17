@@ -156,6 +156,13 @@ class AbilityBookCalculator {
      * @returns {void}
      */
     watchPanel(panel) {
+        // A closed dictionary sends no change to its own watcher: drop those here
+        for (const [watched, observer] of this.panelWatchers) {
+            if (!watched.isConnected) {
+                observer.disconnect();
+                this.panelWatchers.delete(watched);
+            }
+        }
         if (this.panelWatchers.has(panel) || typeof MutationObserver === 'undefined') return;
         let queued = false;
         const observer = new MutationObserver((mutations) => {
