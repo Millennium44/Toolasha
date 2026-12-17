@@ -1894,7 +1894,13 @@ class IronCowFarmPanel {
         const missing = this._missing(batch);
         const rows = queueRowsNeeded(this.loop, missing.batch);
         // The game limits queue rows (the header reads "Queued Actions (3/6)"); unreadable means unknown
-        const slots = rows > 0 ? readQueueSlots() : null;
+        const slots =
+            rows > 0
+                ? readQueueSlots(undefined, {
+                      characterData: dataManager.characterData,
+                      actions: dataManager.getCurrentActions?.() || null,
+                  })
+                : null;
         let blocked = missing.blocked;
         if (!blocked && slots && rows > slots.free) {
             blocked =

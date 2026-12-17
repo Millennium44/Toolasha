@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
     ev: null,
     conservation: 0,
     profits: {},
+    characterData: null,
     tabs: [],
     coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
 }));
@@ -36,6 +37,9 @@ vi.mock('../../core/data-manager.js', () => ({
         off: (event, fn) => state.dmHandlers.get(event)?.delete(fn),
         getCurrentCharacterId: () => state.charId,
         getInventory: () => state.inventory,
+        get characterData() {
+            return state.characterData;
+        },
         getCurrentActions: () => state.actions,
         getItemDetails: (hrid) => state.details[hrid] || null,
         getInitClientData: () => ({
@@ -209,6 +213,7 @@ beforeEach(() => {
     state.ev = null;
     state.conservation = 0;
     state.profits = {};
+    state.characterData = null;
     state.tabs = [];
     state.answer = priced(100, 200, 300);
     state.details = {
@@ -738,5 +743,40 @@ describe('the walk', () => {
         state.details[CHEESE] = { name: 'Cheese', alchemyDetail: { isCoinifiable: true } };
         const { items } = classifyTransmuteEntries([CHEESE], state.inventory);
         expect(items.map((item) => [item.hrid, item.actions])).toEqual([[CHEESE, ['coinify']]]);
+    });
+
+    test('the queue slots come from the character data when the header is not drawn', async () => {
+        drawPanel('');
+        state.characterData = { characterInfo: { actionQueueCap: 611 } };
+        state.actions = [{ id: 1, actionHrid: '/actions/combat/fly', partyID: 0 }];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: 1 of 611 used');
+    });
+
+    test('a party row is not counted, and a missing cap falls back to the header, then unknown', async () => {
+        state.characterData = { characterInfo: { actionQueueCap: 5 } };
+        state.actions = [
+            { id: 1, actionHrid: '/actions/combat/fly', partyID: 9 },
+            { id: 2, actionHrid: '/actions/combat/fly', partyID: 0 },
+        ];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: 1 of 5 used');
+        walk.reset();
+        state.characterData = { characterInfo: {} };
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: 1 of 3 used');
+        walk.reset();
+        drawPanel('Queue');
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: unknown');
+    });
+
+    test('a full queue by the character data ends the walk', async () => {
+        drawPanel('');
+        state.characterData = { characterInfo: { actionQueueCap: 2 } };
+        state.actions = [row(1, GEM), row(2, GEM)];
+        await startWalk([CRYSTAL]);
+        expect(walk.active).toBe(false);
+        expect(text()).toContain('Queue is full');
     });
 });
