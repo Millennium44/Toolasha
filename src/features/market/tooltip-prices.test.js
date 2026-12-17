@@ -40,6 +40,8 @@ const alchemyState = vi.hoisted(() => ({
     /** The options each calculateAllProfits call carried */
     allProfitsCalls: [],
 }));
+/** What the alchemy panel's retransmute helper answers, and the plain results it was asked about */
+const retState = vi.hoisted(() => ({ result: { status: 'noFigure' }, calls: [] }));
 const openableState = vi.hoisted(() => ({ drops: {} }));
 const gatheringState = vi.hoisted(() => ({ actionDetailMap: {}, profitData: null, options: [] }));
 /** Items the market cannot price, and the shop-conversion value (if any) for each */
@@ -57,6 +59,7 @@ vi.mock('../../core/config.js', () => ({
             if (id === 'itemTooltip_loadoutMarks') return settings.loadoutMarksEnabled;
             if (id === 'itemTooltip_selfUseAlchemy') return settings.selfUseAlchemy;
             if (id === 'itemTooltip_multiActionProfit') return settings.multiAction;
+            if (id === 'alchemy_retransmute') return settings.retransmute ?? true;
             if (id === 'itemTooltip_selfUseKeepChip') return settings.keepChip;
             if (id === 'itemTooltip_alchemyInsteadOfBuying') return settings.insteadOfBuying;
             if (id === 'itemTooltip_alchemyInsteadOfSelling') return settings.insteadOfSelling;
@@ -243,6 +246,14 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
         calculateDecomposeProfit: (hrid) => alchemyState.decompose[hrid] ?? null,
         calculateCandidateResults: (type, hrid) => alchemyState.candidates[`${type}|${hrid}`] ?? [],
     },
+}));
+vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    retransmuteValue: (plain, setup) => {
+        retState.calls.push({ plain, setup });
+        return retState.result;
+    },
+    describeRetransmutePolicy: () => 'policy hover',
 }));
 vi.mock('./expected-value-calculator.js', () => ({
     default: {
@@ -442,6 +453,9 @@ beforeEach(async () => {
     settings.gathering = undefined;
     settings.detailedProfit = undefined;
     alchemyState.profits = {};
+    retState.result = { status: 'noFigure' };
+    retState.calls = [];
+    delete settings.retransmute;
     alchemyState.candidates = {};
     alchemyState.decompose = {};
     alchemyState.honoredProfits = null;
@@ -1539,6 +1553,70 @@ describe('self-use alchemy lines', () => {
         } finally {
             delete settings.excludeSellTax;
         }
+    });
+
+    const cheeseTransmute = () => ({
+        actionType: 'transmute',
+        itemHrid: '/items/cheese_sword',
+        profitPerHour: 4000,
+        profitPerAction: 40,
+        actionsPerHour: 100,
+        enhancementLevel: 0,
+        requirementCosts: [{ itemHrid: '/items/cheese_sword', count: 1, price: 50 }],
+        catalystCostPerHour: 0,
+        totalTeaCostPerHour: 0,
+    });
+    const okRetransmute = (extra = {}) => ({
+        status: 'ok',
+        adjustedPerHour: 6000,
+        plainPerHour: 4000,
+        differs: true,
+        partial: false,
+        ...extra,
+    });
+
+    test('Retransmute sits right under Transmute with the panel helper figure, per hour and per action', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = {
+            transmute: cheeseTransmute(),
+            decompose: { ...cheeseSwordDecompose(), profitPerHour: 9000 },
+        };
+        retState.result = okRetransmute();
+        const block = await blockFor('/items/cheese_sword');
+        const rows = [...block.querySelectorAll('div > div > div')].map((d) => d.textContent);
+        const at = rows.findIndex((t) => t.startsWith('• Transmute:'));
+        expect(rows[at + 1]).toBe('• Retransmute: 6.0K/hr (60/action)');
+        // asked of the sale-valued transmute result under the equipped setup, as the panel does
+        expect(retState.calls).toHaveLength(1);
+        expect(retState.calls[0].plain.actionType).toBe('transmute');
+        expect(retState.calls[0].setup).toEqual({ useLiveSetup: true, catalystChoice: null });
+        expect(block.innerHTML).toContain('policy hover');
+    });
+
+    test('no Retransmute line when the helper has no figure, it does not differ, or the setting is off', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        for (const result of [
+            { status: 'noGoldRate' },
+            { status: 'noFigure', reason: 'enhanced input' },
+            okRetransmute({ differs: false }),
+        ]) {
+            retState.result = result;
+            expect((await blockFor('/items/cheese_sword')).textContent).not.toContain('Retransmute');
+        }
+        retState.result = okRetransmute();
+        settings.retransmute = false;
+        expect((await blockFor('/items/cheese_sword')).textContent).not.toContain('Retransmute');
+    });
+
+    test('a partial retransmute figure carries the floor mark; a partial transmute carries its own mark', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        retState.result = okRetransmute({ partial: true });
+        expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
+        alchemyState.profits = { transmute: { ...cheeseTransmute(), unpricedOutputs: ['/items/cheese'] } };
+        retState.result = okRetransmute();
+        expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
     });
 
     test('the setting off leaves the alternative actions exactly as they were', async () => {
