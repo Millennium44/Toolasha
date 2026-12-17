@@ -8,6 +8,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 const world = vi.hoisted(() => ({
     settings: {},
     gains: {},
+    actionOf: {},
     actions: {},
     calls: 0,
     providers: new Map(),
@@ -58,11 +59,14 @@ vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     alchemySetupSignature: () => world.setup,
 }));
 vi.mock('../market/transmute-beats-selling.js', () => ({
-    transmuteBeatsSelling: (hrid) => {
+    alchemyBeatsSelling: (hrid) => {
         world.calls += 1;
-        return world.gains[hrid] ? { gainPerHour: world.gains[hrid] } : null;
+        return world.gains[hrid]
+            ? { gainPerHour: world.gains[hrid], actionType: world.actionOf[hrid] ?? 'transmute' }
+            : null;
     },
-    transmuteBeatsSellingText: (gain) => `Transmuting beats selling: +${gain}/hr over your gold rate`,
+    alchemyBeatsSellingText: (gain, action) =>
+        `${action === 'coinify' ? 'Coinifying' : 'Transmuting'} beats selling: +${gain}/hr over your gold rate`,
 }));
 
 const dots = (await import('./transmute-dots.js')).default;
@@ -91,6 +95,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     world.settings = { inventory_transmuteDots: true };
     world.gains = {};
+    world.actionOf = {};
     world.actions = {};
     world.calls = 0;
     world.providers.clear();
@@ -138,15 +143,27 @@ describe('which tiles get a dot', () => {
         expect(dotOf(a)).toBeNull();
     });
 
-    test('an item with no transmute action is not asked about at all', () => {
+    test('an item with no alchemy action is not asked about at all', () => {
         world.gains['/items/gem'] = '2K';
-        world.actions['/items/gem'] = ['coinify'];
+        world.actions['/items/gem'] = [];
         const a = tile('gem');
         grid(a);
         dots.initialize();
         vi.advanceTimersByTime(500);
         expect(dotOf(a)).toBeNull();
         expect(world.calls).toBe(0);
+    });
+
+    test('an item whose coinify wins is dotted, and the hover names coinify', () => {
+        world.gains['/items/gem'] = '31M';
+        world.actionOf['/items/gem'] = 'coinify';
+        world.actions['/items/gem'] = ['coinify'];
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a)).not.toBeNull();
+        expect(dotOf(a).title).toBe('Coinifying beats selling: +31M/hr over your gold rate');
     });
 
     test('the setting off draws nothing and registers nothing', () => {

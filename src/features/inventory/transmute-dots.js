@@ -1,7 +1,8 @@
 /**
- * A dot on inventory items where transmuting beats selling by more than your gold rate.
+ * A dot on inventory items where an alchemy action (transmute, coinify or decompose) beats selling by more than
+ * your gold rate.
  *
- * The figure is the tooltip's "Instead of selling: Transmute" line, read through `transmuteBeatsSelling`
+ * The figure is the tooltip's best "Instead of selling" line, read through `alchemyBeatsSelling`
  * (one formula, never a second). Only +0 items get a dot, and none when no gold rate is set or the figure is
  * partial. The work is kept off the render path: a figure is worked out once per item per price snapshot,
  * and a sweep over the grid runs in short slices after a price, setting or inventory change.
@@ -12,7 +13,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
 import { alchemySetupSignature, itemAlchemyActions } from '../market/alchemy-instead-of-buying.js';
-import { transmuteBeatsSelling, transmuteBeatsSellingText } from '../market/transmute-beats-selling.js';
+import { alchemyBeatsSelling, alchemyBeatsSellingText } from '../market/transmute-beats-selling.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 
 const SETTING = 'inventory_transmuteDots';
@@ -28,7 +29,7 @@ const SLICE_BUDGET_MS = 6;
 /** The dot's colour is the Labyrinth beacon dot's */
 const DOT_COLOR = '#26d0aa';
 
-/** hrid -> {epoch, at, gainPerHour|null} */
+/** hrid -> {epoch, at, win: {gainPerHour, actionType}|null} */
 let memo = new Map();
 /** Bumped by every event that can move a figure, so the memo is read as stale */
 let epoch = 0;
@@ -58,20 +59,19 @@ let unsubscribers = [];
 /**
  * The figure for one item, memoized for the current epoch.
  * @param {string} hrid
- * @returns {number|null} Gain per hour over the gold rate, null when there is no dot
+ * @returns {{gainPerHour: number, actionType: string}|null} The winning action over the gold rate, null for no dot
  */
 function figureFor(hrid) {
     const hit = memo.get(hrid);
-    if (hit && hit.epoch === epoch && Date.now() - hit.at < MEMO_TTL_MS) return hit.gainPerHour;
-    let gainPerHour = null;
+    if (hit && hit.epoch === epoch && Date.now() - hit.at < MEMO_TTL_MS) return hit.win;
+    let win = null;
     try {
-        if (itemAlchemyActions(hrid).includes('transmute'))
-            gainPerHour = transmuteBeatsSelling(hrid)?.gainPerHour ?? null;
+        if (itemAlchemyActions(hrid).length > 0) win = alchemyBeatsSelling(hrid);
     } catch (error) {
         console.error('[TransmuteDots] Figure failed for', hrid, error);
     }
-    memo.set(hrid, { epoch, at: Date.now(), gainPerHour });
-    return gainPerHour;
+    memo.set(hrid, { epoch, at: Date.now(), win });
+    return win;
 }
 
 /** Whether a figure is held for this item and still current, so a provider call can draw without working */
@@ -93,15 +93,15 @@ function hridOf(itemElem) {
 /**
  * Draw, update or remove the dot on one tile.
  * @param {HTMLElement} itemElem
- * @param {number|null} gainPerHour
+ * @param {{gainPerHour: number, actionType: string}|null} win
  */
-function paint(itemElem, gainPerHour) {
+function paint(itemElem, win) {
     const existing = itemElem.querySelector(`.${DOT_CLASS}`);
-    if (gainPerHour === null) {
+    if (!win) {
         existing?.remove();
         return;
     }
-    const title = transmuteBeatsSellingText(gainPerHour);
+    const title = alchemyBeatsSellingText(win.gainPerHour, win.actionType);
     if (existing) {
         existing.title = title;
         return;

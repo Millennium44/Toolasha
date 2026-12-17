@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The gold rate box now shows 3,300,000 instead of 3300000, and the bulk sell minimum stack value works the same way, so it also accepts amounts like 1.5m.
 
+### Inventory dot covers coinify and decompose
+
+The dot on inventory items, and the Bulk Sell hint, now mark an item when coinifying or decomposing it beats selling, not only transmuting; the hover names the action that wins.
+
 ### Transmute calculator's catalyst follows what you hold
 
 The catalyst Best picks for an order is now worked out again when the inputs you hold change, so holding enough inputs can switch it (for example from Prime to none) without changing the amount first.

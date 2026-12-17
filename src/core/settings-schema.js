@@ -1298,10 +1298,10 @@ export const settingsGroups = {
             inventory_transmuteDots: {
                 id: 'inventory_transmuteDots',
                 needsPrices: true,
-                label: 'Dot inventory items where transmuting beats selling',
+                label: 'Dot inventory items where alchemy beats selling',
                 type: 'checkbox',
                 default: false,
-                help: 'Puts a small dot on +0 inventory items where transmuting pays more per hour than selling, after your gold rate. Needs "Your gold rate (gold/hr)" set. Hover the dot for the figure. Off by default because it marks icons.',
+                help: 'Puts a small dot on +0 inventory items where transmuting, coinifying or decomposing pays more per hour than selling, after your gold rate. Needs "Your gold rate (gold/hr)" set. Hover the dot for the figure. Off by default because it marks icons.',
             },
             itemTooltip_expectedValue: {
                 id: 'itemTooltip_expectedValue',
@@ -2310,10 +2310,10 @@ export const settingsGroups = {
             market_bulkSellTransmuteHint: {
                 id: 'market_bulkSellTransmuteHint',
                 needsPrices: true,
-                label: 'Market: Bulk sell hints when transmuting beats selling',
+                label: 'Market: Bulk sell hints when alchemy beats selling',
                 type: 'checkbox',
                 default: true,
-                help: 'When a step reaches a +0 item that transmutes for more per hour than selling it, after your gold rate, the strip says so and Skip leaves it unsold. The skipped items are listed when the run ends. Needs your gold rate set.',
+                help: 'When a step reaches a +0 item that transmutes, coinifies or decomposes for more per hour than selling it, after your gold rate, the strip says so and Skip leaves it unsold. The skipped items are listed when the run ends. Needs your gold rate set.',
                 requires: 'market_bulkSellAssistant',
             },
             market_bulkSellMinListingValue: {

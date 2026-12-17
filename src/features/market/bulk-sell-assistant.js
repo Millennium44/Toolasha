@@ -73,7 +73,7 @@ import { watchlistEntries } from '../inventory/watchlist.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { clickThroughReact } from '../../utils/react-click.js';
-import { transmuteBeatsSelling, transmuteBeatsSellingText } from './transmute-beats-selling.js';
+import { alchemyBeatsSelling, alchemyBeatsSellingText } from './transmute-beats-selling.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 
 /**
@@ -489,7 +489,7 @@ class BulkSellAssistant {
         this.favoriteSkipped = 0;
         /** Locked item quantity left out of the queue — the game refuses to sell these (item count, not stack count) */
         this.lockedSkipped = 0;
-        /** Names the player skipped because transmuting beats selling them, in the order skipped, for the end summary */
+        /** Names the player skipped because an alchemy action beats selling them, in the order skipped, for the end summary */
         this.keptToTransmute = [];
         /** The transmute hint worked out for the current step: {key, at, text} */
         this._transmuteHintMemo = null;
@@ -576,13 +576,14 @@ class BulkSellAssistant {
         if (this.lockedSkipped > 0) {
             parts.push(`${this.lockedSkipped} locked item${this.lockedSkipped === 1 ? '' : 's'} skipped`);
         }
-        if (this.keptToTransmute.length > 0) parts.push(`Kept to transmute: ${this.keptToTransmute.join(', ')}`);
+        if (this.keptToTransmute.length > 0) parts.push(`Kept for alchemy: ${this.keptToTransmute.join(', ')}`);
         if (!parts.length) return '';
         return bare ? parts.join(' · ') : ` (${parts.join(', ')})`;
     }
 
     /**
-     * The hint for the current step when transmuting beats selling it: the tooltip's own figure, for a +0 item
+     * The hint for the current step when transmuting, coinifying or decomposing beats selling it: the tooltip's own
+     * figure, for a +0 item
      * only. Memoized per step for a short while, since the strip redraws often and the figure moves with prices.
      * @returns {string} The line, or '' for none
      */
@@ -595,8 +596,8 @@ class BulkSellAssistant {
         if (memo && memo.key === key && Date.now() - memo.at < 15_000) return memo.text;
         let text = '';
         try {
-            const found = transmuteBeatsSelling(this.current.itemHrid);
-            if (found) text = transmuteBeatsSellingText(found.gainPerHour);
+            const found = alchemyBeatsSelling(this.current.itemHrid);
+            if (found) text = alchemyBeatsSellingText(found.gainPerHour, found.actionType);
         } catch (error) {
             console.error('[BulkSellAssistant] Transmute hint failed:', error);
         }

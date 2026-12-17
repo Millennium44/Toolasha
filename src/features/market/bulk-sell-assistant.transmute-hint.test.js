@@ -69,8 +69,12 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
 vi.mock('../../utils/server-notices.js', () => ({ SALE_REFUSAL_KEYS: [], onServerNotice: () => () => {} }));
 vi.mock('../inventory/watchlist.js', () => ({ watchlistEntries: () => [] }));
 vi.mock('./transmute-beats-selling.js', () => ({
-    transmuteBeatsSelling: (hrid) => (world.gains[hrid] ? { gainPerHour: world.gains[hrid] } : null),
-    transmuteBeatsSellingText: (gain) => `Transmuting beats selling: +${gain}/hr over your gold rate`,
+    alchemyBeatsSelling: (hrid) =>
+        world.gains[hrid]
+            ? { gainPerHour: world.gains[hrid], actionType: world.actionOf?.[hrid] ?? 'transmute' }
+            : null,
+    alchemyBeatsSellingText: (gain, action) =>
+        `${action === 'coinify' ? 'Coinifying' : 'Transmuting'} beats selling: +${gain}/hr over your gold rate`,
 }));
 
 const { default: bulkSell } = await import('./bulk-sell-assistant.js');
@@ -193,9 +197,9 @@ describe('Skip on a hinted step', () => {
         vi.advanceTimersByTime(700);
 
         expect(bulkSell.state).toBe('done');
-        expect(bulkSell.statusDetail).toContain('Kept to transmute: cheese, egg');
+        expect(bulkSell.statusDetail).toContain('Kept for alchemy: cheese, egg');
         expect(bulkSell.statusDetail).not.toContain('milk');
-        expect(detail().textContent).toContain('Kept to transmute: cheese, egg');
+        expect(detail().textContent).toContain('Kept for alchemy: cheese, egg');
     });
 
     test('a skip with the setting off is not listed', () => {
