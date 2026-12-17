@@ -1,12 +1,12 @@
 /**
  * "Get it by transmuting": the Item Dictionary section (an ability book's calculator, or the want box of any other
- * item another item transmutes into) and the Best Items box. One evaluation serves both; the box draws two summary
+ * item another item transmutes into) and the Best Items Lookup tab. One evaluation serves both; the box draws two summary
  * lines over the same table, folded.
  *
  * Any item whose transmute drop table lists the viewed item is a source (a book is worded as a book; any other
  * item by its name).
  *
- * The module is inline in two bundles (combat: the dictionary; actions: the Best Items box), so each has its own
+ * The module is inline in two bundles (combat: the dictionary; actions: the Lookup tab), so each has its own
  * live-section set, price subscription and fold memory. That is safe because each mode is only created in one of
  * them, and each mode keeps its fold under its own key. Every source is costed (its price,
  * source items per book with returned copies re-transmuted, net cost per book after reselling its other drops)
@@ -65,7 +65,7 @@ const CATALYST_NAMES = { none: 'No catalyst', typeSpecific: 'Type-specific catal
 
 /**
  * Where the section is drawn. Each remembers its own fold (this device only: `toolasha_local_`): the dictionary's
- * whole section starts open, the Best Items box's full table starts folded under its summary lines.
+ * whole section starts open, the Lookup tab's full table starts folded under its summary lines.
  */
 const FOLDS = {
     dictionary: { key: 'toolasha_local_transmuteSectionOpen', fallback: true },
@@ -322,12 +322,19 @@ const ALL_ROWS = [
  * @param {Object} input
  * @param {string} input.targetHrid - The item wanted
  * @param {'dictionary'|'box'} [input.mode='dictionary'] - `dictionary`: the Item Dictionary section, all of it
- *   under one fold. `box`: the Best Items box, two summary lines (what to transmute, how much to buy) always drawn,
+ *   under one fold. `box`: the Lookup tab's transmute route, two summary lines (what to transmute, how much to buy) always drawn,
  *   with the table and the verdict under a "Full table" fold
+ * @param {() => (number|null)} [input.goldRate] - The caller's own gold rate for the time (null: the setting)
+ * @param {() => void} [input.onChange] - Called after each draw, so a caller showing `figures()` can redraw
  * @returns {{element: HTMLElement, update: (books: number|null) => void, refreshDefaults: () => void,
- *   dispose: () => void, mode: string}|null}
+ *   figures: () => (Map|null), choose: (hrid: string) => void, dispose: () => void, mode: string}|null}
  */
-export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
+export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRate = null, onChange = null }) {
+    /** The gold rate time is charged at: the caller's own (the Lookup's), else the setting */
+    const goldRateNow = () => {
+        const own = typeof goldRate === 'function' ? goldRate() : null;
+        return Number.isFinite(own) && own >= 0 ? own : retransmuteGoldRate();
+    };
     const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
     const sources = transmuteSourcesOf(targetHrid, itemDetailMap);
     if (sources.length === 0) return null;
@@ -784,6 +791,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         }
         const key = JSON.stringify([
             inputsVersion,
+            goldRateNow(),
             state.catalystChoice,
             state.allRows,
             [...state.modes],
@@ -817,7 +825,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
                 },
             ])
         );
-        return { terms, members, goldRate: retransmuteGoldRate() };
+        return { terms, members, goldRate: goldRateNow() };
     }
 
     /**
@@ -1019,11 +1027,12 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     /**
      * @returns {void}
      */
-    function render() {
-        // A folded section (or one still reading whether it is folded) does no work; the box's summary lines are
-        // always on screen, so the box works folded too
-        if ((!state.open && !box) || !state.ready || state.disposed) return;
-        const evaluations = evaluationsNow();
+    /**
+     * The cheapest source and the one shown (the player's pick, else the cheapest).
+     * @param {Object[]} evaluations
+     * @returns {{cheapest: Object|null, chosen: Object}}
+     */
+    function pick(evaluations) {
         // The cheapest net cost among sources with every price known; an unpriced source never wins
         // A source priced by an estimate never beats one with a real quote; it leads only when all are estimated
         const ok = evaluations.filter((e) => e.net?.status === 'ok');
@@ -1033,6 +1042,27 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
             if (!cheapest || e.net.costPerBook < cheapest.net.costPerBook) cheapest = e;
         }
         const chosen = evaluations.find((e) => e.source.hrid === state.chosenHrid) || cheapest || evaluations[0];
+        return { cheapest, chosen };
+    }
+
+    /**
+     * Draw, then tell the caller the figures may have moved.
+     * @returns {void}
+     */
+    function render() {
+        draw();
+        if (onChange && state.ready && !state.disposed) onChange();
+    }
+
+    /**
+     * @returns {void}
+     */
+    function draw() {
+        // A folded section (or one still reading whether it is folded) does no work; the box's summary lines are
+        // always on screen, so the box works folded too
+        if ((!state.open && !box) || !state.ready || state.disposed) return;
+        const evaluations = evaluationsNow();
+        const { cheapest, chosen } = pick(evaluations);
         if (sourceSelect) sourceSelect.value = chosen.source.hrid;
         renderBestNote(chosen);
         for (const button of allBar.querySelectorAll('.bt-allrows-choice')) {
@@ -1363,15 +1393,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     function verdictLines(chosen) {
         const { source, plan } = chosen;
         if (!plan || !(state.books > 0)) return null;
-        const verdict = transmuteVerdict({
-            plan,
-            books: Math.ceil(state.books),
-            sourcePrice: chosen.sourcePrice,
-            targetPrice: chosen.targetPrice,
-            sidePrices: chosen.sidePrices,
-            sideModes: chosen.sideModes,
-            timeCostPerBook: chosen.time.cost,
-        });
+        const verdict = verdictOf(chosen, Math.ceil(state.books));
         if (verdict.status === 'missing') {
             const names = verdict.missing.map((m) =>
                 m === 'source' ? source.name : m === 'target' ? targetName : nameOf(m)
@@ -1403,9 +1425,70 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         };
     }
 
+    /**
+     * The verdict against buying for one source and amount: the dictionary's line, the box's and `figures` all read it.
+     * @param {Object} e - An evaluation
+     * @param {number} wanted
+     * @returns {Object}
+     */
+    function verdictOf(e, wanted) {
+        return transmuteVerdict({
+            plan: e.plan,
+            books: wanted,
+            sourcePrice: e.sourcePrice,
+            targetPrice: e.targetPrice,
+            sidePrices: e.sidePrices,
+            sideModes: e.sideModes,
+            timeCostPerBook: e.time.cost,
+        });
+    }
+
     const section = {
         element,
         mode: foldMode,
+        /**
+         * Every source's figures for the amount wanted, from the evaluation the section draws: what a caller that
+         * ranks routes (the Lookup) shows, so the two never disagree. Null until the section is ready.
+         * @returns {Map<string, Object>|null} By source: `{saving, savingPerUnit, costPerUnit, sideValue, count, runs,
+         *   seconds, catalystHrid, chosen}`; `saving` is null when a price is missing
+         */
+        figures() {
+            if (!state.ready || state.disposed) return null;
+            const out = new Map();
+            const wanted = Math.ceil(state.books);
+            if (!(wanted > 0)) return out;
+            const evaluations = evaluationsNow();
+            const { chosen } = pick(evaluations);
+            for (const e of evaluations) {
+                if (!e.plan) continue;
+                const verdict = verdictOf(e, wanted);
+                const ok = verdict.status === 'ok';
+                const bulk = Math.max(1, Math.floor(Number(e.source.bulkMultiplier) || 1));
+                const count = needCount(e.plan, wanted, bulk);
+                out.set(e.source.hrid, {
+                    saving: ok ? verdict.savingTotal : null,
+                    savingPerUnit: ok ? verdict.savingPerBook : null,
+                    costPerUnit: ok ? verdict.costPerBook : null,
+                    sideValue: ok ? verdict.sideValuePerBook * wanted : null,
+                    count,
+                    runs: count / bulk,
+                    seconds: secondsFor(e, wanted),
+                    catalystHrid: e.terms.catalystHrid ?? null,
+                    chosen: e === chosen,
+                });
+            }
+            return out;
+        },
+        /**
+         * Show one source, as a press on its table row does.
+         * @param {string} hrid
+         * @returns {void}
+         */
+        choose(hrid) {
+            if (!sources.some((s) => s.hrid === hrid)) return;
+            state.chosenHrid = hrid;
+            render();
+        },
         /**
          * The number wanted changed.
          * @param {number|null} books

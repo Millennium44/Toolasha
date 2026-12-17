@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  *
- * "Get it by transmuting" for items that are not ability books, and the Best Items box mode. The essence tables
+ * "Get it by transmuting" for items that are not ability books, and the box mode the Best Items Lookup tab draws. The essence tables
  * are the game's (dist/live-icd.json, 2026-12-15): Abyssal, Golem and Twilight Essence each transmute at 0.7
  * success, ten items an action, into the three essences at 0.333333 each. So Golem Essence has two inputs.
  */
@@ -266,7 +266,7 @@ describe('the counts round up to whole actions', () => {
     });
 });
 
-describe('the Best Items box', () => {
+describe('the box mode (the Lookup tab)', () => {
     test('Best names the input and catalyst; the need line has the count, the coins and the time', () => {
         const section = mount(25, { mode: 'box' });
         expect(best(section)).toMatch(

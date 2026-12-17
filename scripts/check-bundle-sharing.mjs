@@ -111,7 +111,7 @@ const SINGLE_COPY_FEATURES = new Set([
 const ALLOWLIST = new Map([
     [
         'src/utils/book-transmute.js',
-        // The Item Dictionary calculator, the tooltip pointer and the best-items transmuting box
+        // The Item Dictionary calculator, the tooltip pointer and the Best Items Lookup tab
         'Pure arithmetic over the game item map. Its only state is two target indexes memoized on the itemDetailMap object they were built from; every copy rebuilds the same indexes from the same map, so copies cannot disagree.',
     ],
     [

@@ -298,7 +298,7 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 
-/** The Get by transmuting section the box draws: a stand-in recording what it was asked (it has its own tests) */
+/** The transmute calculator the Lookup tab draws: a stand-in recording what it was asked (it has its own tests) */
 const boxSections = vi.hoisted(() => ({ made: [], updates: [] }));
 vi.mock('../abilities/book-transmute-section.js', () => ({
     createTransmuteSection: ({ targetHrid, mode }) => {
@@ -309,9 +309,12 @@ vi.mock('../abilities/book-transmute-section.js', () => ({
             element,
             update: (n) => boxSections.updates.push([targetHrid, n]),
             refreshDefaults: () => {},
+            figures: () => new Map(),
+            choose: () => {},
             dispose: () => {},
         };
     },
+    loadOpenPref: async () => false,
 }));
 
 const nav = vi.hoisted(() => ({ game: null, opened: [], tabSelected: [], dictionary: [] }));
@@ -3459,7 +3462,7 @@ describe('the Retransmute/hr sort', () => {
             expect(text).toContain('@ 500 →');
         });
 
-        test('an output some item transmutes into gets a how-many link that fills the box at the top', () => {
+        test('an output some item transmutes into gets a how-many link that opens it in the Lookup tab', () => {
             const base = bestItems.cachedRankings.transmute[0];
             const drop = (itemHrid) => ({
                 itemHrid,
@@ -3526,36 +3529,32 @@ describe('the Retransmute/hr sort', () => {
             ]);
             expect(links[1].textContent).toBe('how many?');
 
-            // The real click: the box at the top shows that output, keeps the amount, and is scrolled to
-            const box = bestItems.modal.querySelector('[data-mwi-transmute-box]');
-            // Above the ranking, and hidden with it when a panel tab (Lookup, Keep list) takes over
-            expect(box.parentElement.hasAttribute('data-mwi-ranking-only')).toBe(true);
-            expect(
-                box.parentElement.compareDocumentPosition(bestItems.modal.querySelector('[data-mwi-best-table]')) &
-                    Node.DOCUMENT_POSITION_FOLLOWING
-            ).toBeTruthy();
-            let scrolled = 0;
-            box.scrollIntoView = () => scrolled++;
-            boxSections.made.length = 0;
-            boxSections.updates.length = 0;
+            // The real click: the Lookup tab opens on that output, keeps its amount, and is scrolled to
+            const scrolledTo = [];
+            const realScroll = Element.prototype.scrollIntoView;
+            Element.prototype.scrollIntoView = function () {
+                scrolledTo.push(this);
+            };
             nav.dictionary.length = 0;
-            links[1].click();
-            expect(bestItems.modal.querySelector('[data-mwi-transmute-item]').value).toBe('/items/golem_essence');
-            expect(boxSections.made).toEqual([['/items/golem_essence', 'box']]);
-            expect(boxSections.updates).toEqual([['/items/golem_essence', 1]]);
-            expect(box.querySelector('[data-test-section="/items/golem_essence"]')).not.toBeNull();
-            expect(scrolled).toBe(1);
-            // The breakdown stays open, and nothing leaves the modal for the dictionary
-            expect(bestItems.modal.querySelectorAll('.mwi-best-items-breakdown')).toHaveLength(1);
+            try {
+                links[1].click();
+            } finally {
+                Element.prototype.scrollIntoView = realScroll;
+            }
+            expect(bestItems.panel).toBe('lookup');
+            const lookup = bestItems.modal.querySelector('[data-mwi-lookup]');
+            // The name as this file's data stand-in gives it
+            expect(lookup.querySelector('[data-mwi-lookup-item]').value).toMatch(/golem.essence/i);
+            expect(lookup.querySelector('[data-mwi-lookup-want]').value).toBe('1');
+            expect(scrolledTo).toEqual([lookup]);
+            // Nothing leaves the modal for the dictionary, and no box sits above the ranking
             expect(nav.dictionary).toEqual([]);
             expect(bestItems.modal.style.display).not.toBe('none');
-            // Remembered for this character
-            expect(store.data.get('toolasha_local_transmuteBox_1')).toEqual({
-                itemHrid: '/items/golem_essence',
-                amount: 1,
-            });
+            expect(bestItems.modal.querySelector('[data-mwi-transmute-box]')).toBeNull();
+            expect([...store.data.keys()].some((key) => key.startsWith('toolasha_local_transmuteBox_'))).toBe(false);
+            bestItems.showRanking();
 
-            // The book calculator's setting no longer matters here: the box is the panel's own
+            // The book calculator's setting does not matter here: the link is the panel's own
             settings.values.skillbook = false;
             bestItems.renderTable();
             expect(bestItems.modal.querySelectorAll('[data-mwi-transmute-calc]')).toHaveLength(2);
