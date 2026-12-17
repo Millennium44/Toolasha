@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  *
- * The "Queue transmutes" button on a custom tab's header: drawn only for a tab holding an item the transmute queue
+ * The "Queue alchemy" button on a custom tab's header: drawn only for a tab holding an item the transmute queue
  * walk can take, it starts the walk (reached through the bundle bridge) without opening or closing the tab.
  */
 
@@ -50,10 +50,10 @@ beforeEach(() => {
     state.walk = { start: vi.fn(() => ({ started: true, message: '' })) };
 });
 
-describe('Queue transmutes header button', () => {
+describe('Queue alchemy header button', () => {
     test('a tab with a held transmutable item gets the button; one without does not', () => {
         expect(button({ name: 'T', transmuteButton: true, items: ['/items/crystal_shard'] })?.textContent).toBe(
-            'Queue transmutes'
+            'Queue alchemy'
         );
         expect(button({ name: 'C', transmuteButton: true, items: ['/items/cheese'] })).toBeNull();
         expect(button({ name: 'E', transmuteButton: true, items: ['/items/crystal_shard+2'] })).toBeNull();
@@ -96,7 +96,7 @@ describe('Queue transmutes header button', () => {
 
         config = setTabTransmuteButton(config, id, true);
         expect(tabOf().transmuteButton).toBe(true);
-        expect(button(tabOf())?.textContent).toBe('Queue transmutes');
+        expect(button(tabOf())?.textContent).toBe('Queue alchemy');
 
         config = setTabTransmuteButton(config, id, false);
         expect(Object.hasOwn(tabOf(), 'transmuteButton')).toBe(false);
