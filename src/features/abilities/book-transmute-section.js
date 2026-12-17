@@ -116,6 +116,18 @@ function simulateRange(input) {
 export const TABLE_ROWS = 8;
 
 /**
+ * Save the open state of one place. Each key is written out, so the sync key scan can see it (both are
+ * device-local: `toolasha_local_`).
+ * @param {'dictionary'|'box'} mode
+ * @param {boolean} open
+ * @returns {Promise<void>}
+ */
+function saveOpenPref(mode, open) {
+    if (mode === 'box') return storage.set('toolasha_local_transmuteBoxTableOpen', open, 'settings');
+    return storage.set('toolasha_local_transmuteSectionOpen', open, 'settings');
+}
+
+/**
  * Read the saved open state of one place.
  * @param {'dictionary'|'box'} [mode='dictionary']
  * @returns {Promise<boolean>}
@@ -459,7 +471,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         openPrefs.set(foldMode, state.open);
         applyOpen();
         try {
-            Promise.resolve(storage.set(FOLDS[foldMode].key, state.open, 'settings')).catch((error) => {
+            Promise.resolve(saveOpenPref(foldMode, state.open)).catch((error) => {
                 console.error('[BookTransmute] Could not save the section state:', error);
             });
         } catch (error) {
