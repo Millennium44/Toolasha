@@ -12,7 +12,7 @@ The "market listing has finished" notification now names each one, such as "Boug
 
 ### Catalysts needed for your queue
 
-The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
+The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window, and catalysts your talisman's Conservation keeps are left out.
 
 ### Tidier "Instead of" lines in item tooltips
 
