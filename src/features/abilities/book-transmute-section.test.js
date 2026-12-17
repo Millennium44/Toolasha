@@ -1126,3 +1126,50 @@ describe("Best's catalyst is chosen for the whole order (Codex review)", () => {
         section.dispose();
     });
 });
+
+describe('the threshold with copies held (Codex review)', () => {
+    const mountHeld = (held, books = 1) => {
+        const section = createTransmuteSection({
+            targetHrid: FRENZY,
+            heldOf: (hrid) => (hrid === ELUSIVENESS ? held : 0),
+        });
+        document.body.appendChild(section.element);
+        section.update(books);
+        section.choose(ELUSIVENESS);
+        return section;
+    };
+    const threshold = (section) => {
+        const match = /under ([\d.,]+K?)\./.exec(verdictText(section));
+        return match ? Number(match[1].replace(/,/g, '').replace('K', '')) * (match[1].endsWith('K') ? 1000 : 1) : null;
+    };
+
+    test.each([
+        ["under the held copies' value, where a held copy counts at the buy price too", 1000],
+        ['above it, where the held copies stand in at their value', 20_000],
+    ])('the price to stay under is for the copies still bought (%s): at it the order breaks even', (_, frenzy) => {
+        // Elusiveness sells for 100 (98 after tax) and costs far more, so each held copy is worth the gap
+        game.buy[ELUSIVENESS] = 400;
+        game.buy[FRENZY] = frenzy;
+        const section = mountHeld(5);
+        const fig = section.figures().get(ELUSIVENESS);
+        expect(fig.heldUsed).toBe(5);
+        expect(fig.count).toBeGreaterThan(5);
+        const under = threshold(section);
+        expect(under).not.toBeNull();
+        // Bought at the threshold (shown cut down to its last digit: to the hundred above 1K), the order saves nothing
+        // more than that cut, on each input still bought
+        type(priceInput(section, ELUSIVENESS, 'buy'), String(under));
+        const atIt = section.figures().get(ELUSIVENESS);
+        expect(atIt.saving).toBeGreaterThanOrEqual(0);
+        expect(atIt.saving).toBeLessThanOrEqual((fig.count - 5) * (under >= 1000 ? 100 : 1));
+        section.dispose();
+    });
+
+    test('every input held: nothing to buy and no price to stay under', () => {
+        game.buy[ELUSIVENESS] = 400;
+        const section = mountHeld(10_000);
+        expect(verdictText(section)).toContain('you hold cover the order: nothing to buy');
+        expect(verdictText(section)).not.toMatch(/Worth transmuting while/);
+        section.dispose();
+    });
+});

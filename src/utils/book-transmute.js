@@ -512,20 +512,98 @@ export function sourceItemRange({
         return { low: quantile(results, 0.1), median: quantile(results, 0.5), high: quantile(results, 0.9) };
     }
 
-    // Many books (or a rare route): one book's cost is the unit, and N of them add up to a normal
-    const oneTrials = Math.min(Math.max(trials, 4000), Math.floor(RANGE_ATTEMPT_BUDGET / perTarget));
-    if (oneTrials < MIN_TRIALS) return null;
-    const one = sample(1, oneTrials);
-    if (one.length < MIN_TRIALS) return null;
-    const mean = one.reduce((sum, v) => sum + v, 0) / one.length;
-    const variance = one.reduce((sum, v) => sum + (v - mean) ** 2, 0) / one.length;
-    const total = mean * wanted;
-    const spread = Math.sqrt(variance * wanted);
+    // A target that only ever drops one at a time: one target's cost is the unit, and N of them add up to a normal
+    // (no surplus to lose, and a rare target is sampled per target rather than per mostly-empty input)
+    const singles = [...members.values()].every((member) =>
+        (member.table || []).every((d) => d?.itemHrid !== targetHrid || Number(d.maxCount ?? meanCount(d)) <= 1)
+    );
+    if (singles) {
+        const oneTrials = Math.min(Math.max(trials, 4000), Math.floor(RANGE_ATTEMPT_BUDGET / perTarget));
+        if (oneTrials < MIN_TRIALS) return null;
+        const one = sample(1, oneTrials);
+        if (one.length < MIN_TRIALS) return null;
+        const oneMean = one.reduce((sum, v) => sum + v, 0) / one.length;
+        const oneVariance = one.reduce((sum, v) => sum + (v - oneMean) ** 2, 0) / one.length;
+        const total = oneMean * wanted;
+        const oneSpread = Math.sqrt(oneVariance * wanted);
+        return {
+            low: Math.max(1, Math.round(total - Z_90 * oneSpread)),
+            median: Math.round(total),
+            high: Math.round(total + Z_90 * oneSpread),
+        };
+    }
+
+    // A drop worth many targets at once (800 Star Fragments): one bought input is the unit. Each one, with every
+    // copy it leads to, yields some targets, surplus kept; an order needs inputs until their yields reach N
+    const attemptsPerInput = Math.max(1, plan.attemptsPerBook / plan.sourceItemsPerBook);
+    const inputTrials = Math.min(Math.max(trials, 4000), Math.floor(RANGE_ATTEMPT_BUDGET / attemptsPerInput));
+    if (inputTrials < MIN_TRIALS) return null;
+    const yields = [];
+    for (let i = 0; i < inputTrials; i++) {
+        if (i % CLOCK_EVERY === 0 && i > 0 && now() > deadline) break;
+        const made = simulateInput(args);
+        if (made !== null) yields.push(made);
+    }
+    if (yields.length < MIN_TRIALS) return null;
+    const mean = yields.reduce((sum, v) => sum + v, 0) / yields.length;
+    if (!(mean > 0)) return null;
+    const expectedInputs = wanted / mean;
+    // Few inputs per order: draw whole orders from the sampled yields, so a drop worth many targets keeps its surplus
+    if (expectedInputs * trials <= RANGE_ATTEMPT_BUDGET * 4) {
+        const results = [];
+        for (let t = 0; t < trials; t++) {
+            let made = 0;
+            let bought = 0;
+            while (made < wanted) {
+                made += yields[Math.floor(random() * yields.length)];
+                bought++;
+            }
+            results.push(bought);
+        }
+        results.sort((x, y) => x - y);
+        return { low: quantile(results, 0.1), median: quantile(results, 0.5), high: quantile(results, 0.9) };
+    }
+    // Many inputs per order: the inputs to reach N add up to a normal (a renewal count)
+    const variance = yields.reduce((sum, v) => sum + (v - mean) ** 2, 0) / yields.length;
+    const spread = Math.sqrt((wanted * variance) / mean ** 3);
     return {
-        low: Math.max(wanted > 0 ? 1 : 0, Math.round(total - Z_90 * spread)),
-        median: Math.round(total),
-        high: Math.round(total + Z_90 * spread),
+        low: Math.max(1, Math.round(expectedInputs - Z_90 * spread)),
+        median: Math.round(expectedInputs),
+        high: Math.round(expectedInputs + Z_90 * spread),
     };
+}
+
+/**
+ * One bought input transmuted, with every copy it returns and every retransmuted drop it leads to, until none is left.
+ * @returns {number|null} Targets it made, or null past the attempt cap
+ */
+function simulateInput({ members, order, sourceHrid, targetHrid, random }) {
+    const inventory = new Map(order.map((hrid) => [hrid, 0]));
+    inventory.set(sourceHrid, 1);
+    let made = 0;
+    let attempts = 0;
+    for (;;) {
+        const hrid = order.find((h) => inventory.get(h) > 0);
+        if (!hrid) return made;
+        if (++attempts > MAX_ATTEMPTS_PER_TRIAL) return null;
+        inventory.set(hrid, inventory.get(hrid) - 1);
+        const member = members.get(hrid);
+        if (random() >= member.successRate) continue;
+        let roll = random();
+        for (const drop of member.table) {
+            const rate = Number(drop?.dropRate || 0);
+            if (roll >= rate) {
+                roll -= rate;
+                continue;
+            }
+            const min = Number.isFinite(Number(drop.minCount)) ? Number(drop.minCount) : meanCount(drop);
+            const max = Number.isFinite(Number(drop.maxCount)) ? Number(drop.maxCount) : min;
+            const count = min + Math.floor(random() * (max - min + 1));
+            if (drop.itemHrid === targetHrid) made += count;
+            else if (inventory.has(drop.itemHrid)) inventory.set(drop.itemHrid, inventory.get(drop.itemHrid) + count);
+            break;
+        }
+    }
 }
 
 /**

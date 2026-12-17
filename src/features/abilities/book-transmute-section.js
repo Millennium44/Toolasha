@@ -1690,9 +1690,11 @@ export function createTransmuteSection({
             : verdict.transmuteBetter
               ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
               : `Buying is cheaper by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`;
-        const breakeven = verdict.neverWorthIt
-            ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed ${esc(words.one)}).`
-            : `Worth transmuting while ${esc(source.name)} ${isValued() ? 'is valued' : 'costs'} under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
+        const breakeven = verdict.noPurchase
+            ? `The ${esc(source.name)} you hold cover the order: nothing to buy, so no price to stay under.`
+            : verdict.neverWorthIt
+              ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed ${esc(words.one)}).`
+              : `Worth transmuting while ${esc(source.name)} ${isValued() ? 'is valued' : 'costs'} under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
         const coins = verdict.coinsOnly;
         const coinsPart = verdict.timeCounted
             ? ` <span style="font-size: 0.9em;">(on coins alone: ${
@@ -1760,10 +1762,19 @@ export function createTransmuteSection({
             sideModes: e.sideModes,
             timeCostPerBook: e.time.cost,
         });
-        const { discount } = heldSaving(e, wanted);
+        const { discount, used } = heldSaving(e, wanted);
         if (verdict.status !== 'ok' || !(discount > 0)) return verdict;
+        // Held copies stand in at their own value: the threshold is for the copies still to buy
+        const heldValue = e.sourcePrice - discount / used;
+        const bought = verdict.count - used;
         const held = (v) => {
             const savingPerBook = v.savingPerBook + discount / wanted;
+            // What the inputs bought may cost in all, before the order stops saving: the item's worth, less the rest
+            // of the order and the held copies at their value. Below that value a held copy counts at the buy price
+            // like the rest (the cheaper of the two), so a threshold under it is the all-bought one
+            const room = v.savingTotal + verdict.count * e.sourcePrice - used * heldValue;
+            const allBought = (v.savingTotal + verdict.count * e.sourcePrice) / verdict.count;
+            const breakeven = bought <= 0 ? null : allBought < heldValue ? allBought : room / bought;
             return {
                 ...v,
                 costTotal: v.costTotal - discount,
@@ -1771,6 +1782,10 @@ export function createTransmuteSection({
                 savingPerBook,
                 savingTotal: v.savingTotal + discount,
                 transmuteBetter: savingPerBook > 0,
+                // Every input held: nothing to buy, so no price to stay under
+                noPurchase: bought <= 0,
+                breakevenSourcePrice: breakeven === null ? null : Math.max(0, breakeven),
+                neverWorthIt: breakeven !== null && breakeven <= 0,
             };
         };
         return { ...held(verdict), coinsOnly: held(verdict.coinsOnly), heldDiscount: discount };

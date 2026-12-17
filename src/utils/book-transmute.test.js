@@ -478,3 +478,42 @@ describe('transmuteOrderVerdict: an amount costs the whole inputs it takes, less
         expect(exact.breakevenSourcePrice).toBeCloseTo(unit.breakevenSourcePrice, 6);
     });
 });
+
+describe('sourceItemRange: a drop worth many targets keeps its surplus on a large order (Codex review)', () => {
+    // Mirror of Protection as the game has it: 50% success, a quarter of successes give 800 Star Fragments
+    const table = [
+        { itemHrid: '/items/mirror_of_protection', dropRate: 0.49, minCount: 1, maxCount: 1 },
+        { itemHrid: '/items/star_fragment', dropRate: 0.25, minCount: 800, maxCount: 800 },
+        { itemHrid: '/items/sunstone', dropRate: 0.25, minCount: 1, maxCount: 1 },
+        { itemHrid: '/items/philosophers_stone', dropRate: 0.01, minCount: 1, maxCount: 1 },
+    ];
+    const range = (books) =>
+        sourceItemRange({
+            successRate: 0.5,
+            table,
+            sourceHrid: '/items/mirror_of_protection',
+            targetHrid: '/items/star_fragment',
+            books,
+            timeLimitMs: Infinity,
+        });
+
+    test('300 (simulated whole) and 301 (the large-order path) give the same range', () => {
+        const at300 = range(300);
+        const at301 = range(301);
+        expect(at300.high).toBeLessThan(40);
+        for (const key of ['low', 'median', 'high']) {
+            expect(Math.abs(at301[key] - at300[key])).toBeLessThanOrEqual(Math.max(2, at300[key] * 0.25));
+        }
+    });
+
+    test('a large order of many inputs still reads about N over the targets one input makes', () => {
+        const result = range(80_000);
+        // Each attempt makes 0.5 x 0.25 x 800 = 100 fragments, and returns its mirror 0.5 x 0.49 of the time, so an
+        // input is 1 / (1 - 0.245) attempts: about 132 fragments, 604 inputs for 80,000
+        const expected = 80_000 / (100 / (1 - 0.245));
+        expect(result.median).toBeGreaterThan(expected * 0.9);
+        expect(result.median).toBeLessThan(expected * 1.1);
+        expect(result.low).toBeLessThan(result.median);
+        expect(result.high).toBeGreaterThan(result.median);
+    });
+});
