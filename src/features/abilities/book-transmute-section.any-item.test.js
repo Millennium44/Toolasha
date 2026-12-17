@@ -89,7 +89,7 @@ const termsFor =
         const prime = setup?.catalystChoice === 'prime';
         const typed = setup?.catalystChoice === 'typeSpecific';
         return {
-            successRate: rate === 0 ? 0 : prime ? 0.9 : typed ? 0.8 : rate,
+            successRate: rate === 0 ? 0 : prime ? rate + 0.2 : typed ? rate + 0.1 : rate,
             actionsPerHour: 360,
             coinCost: 100,
             catalystCostPerAttempt: prime ? 10 : typed ? 5 : 0,
@@ -129,6 +129,12 @@ const mount = (amount, { target = GOLEM, mode = 'dictionary', all = 'sell' } = {
     document.body.appendChild(section.element);
     section.update(amount);
     if (all) section.element.querySelector(`.bt-allrows-choice[data-choice="${all}"]`).click();
+    return section;
+};
+/** Open the box's Full table (it starts folded, and a folded box draws only its summary) */
+const unfold = (section) => {
+    const toggle = section.element.querySelector('.bt-toggle');
+    if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click();
     return section;
 };
 const best = (section) => section.element.querySelector('.bt-best').textContent;
@@ -187,17 +193,57 @@ describe('an item that is not a book', () => {
         for (const [, options] of game.priceAsks) expect(options?.enhancementLevel ?? 0).toBe(0);
     });
 
-    test('an input far above the alchemy level (rate 0) cannot make it, rather than falling back to the base rate', () => {
+    test('a measured rate of 0 means the input cannot make it, rather than falling back to the base rate', () => {
         game.terms = termsFor({ rate: 0 });
         game.metrics = { successRate: 0, actionsPerHour: 360 };
         const section = mount(5, { mode: 'box' });
-        expect(best(section)).toBe(
-            'Your alchemy level is too low to transmute anything into Golem Essence (every input fails).'
-        );
+        expect(best(section)).toBe('Nothing can be transmuted into Golem Essence with this character.');
         expect(needSummary(section)).toBe('');
-        expect(section.element.querySelector(`.bt-row[data-hrid="${ABYSSAL}"]`).textContent).toContain(
+        expect(unfold(section).element.querySelector(`.bt-row[data-hrid="${ABYSSAL}"]`).textContent).toContain(
             'cannot make it'
         );
+    });
+});
+
+describe('a low alchemy level', () => {
+    test('the under-level penalty lowers the rate (never to 0): the rate shows and more inputs are needed', () => {
+        // Alchemy level 1 against a level-60 item keeps a tenth of the base rate: 0.7 becomes about 0.07
+        const normal = mount(10, { mode: 'box' });
+        const normalCount = Number(
+            needSummary(normal)
+                .match(/Need about ([\d,]+)/)[1]
+                .replace(/,/g, '')
+        );
+        game.terms = termsFor({ rate: 0.07 });
+        const low = mount(10, { mode: 'box', all: null });
+        // The penalized rate is what shows (7% bare, at most 27% with a catalyst), not the 70% base
+        expect(Number(best(low).match(/\((\d+\.\d)%\)$/)[1])).toBeLessThanOrEqual(27);
+        const lowCount = Number(
+            needSummary(low)
+                .match(/Need about ([\d,]+)/)[1]
+                .replace(/,/g, '')
+        );
+        expect(lowCount).toBeGreaterThan(normalCount);
+    });
+});
+
+describe('the box folded', () => {
+    test('draws only its summary: no table figures, no Details, no range until it is unfolded', () => {
+        const section = mount(25, { mode: 'box', all: null });
+        expect(needSummary(section)).toMatch(/^Need about/);
+        expect(section.element.querySelector('.bt-plan').textContent).toBe('');
+        expect(section.element.querySelector('.bt-verdict').textContent).toBe('');
+        section.element.querySelector('.bt-toggle').click();
+        expect(section.element.querySelector('.bt-plan').textContent).toContain('Per Golem Essence');
+        expect(section.element.querySelector('.bt-verdict').textContent).toContain('Need about');
+    });
+});
+
+describe('ten items an action', () => {
+    test('no likely range is drawn: the per-item simulation would be too narrow if the game rolls per action', () => {
+        const section = mount(25);
+        expect(section.element.querySelector('.bt-need').textContent).not.toContain('likely');
+        expect(section.element.querySelector('.bt-plan').textContent).not.toContain('percentile');
     });
 });
 
@@ -290,7 +336,7 @@ describe('the Best Items box', () => {
         delete game.buy[GOLEM];
         const section = mount(10, { mode: 'box' });
         expect(needSummary(section)).toMatch(/~[\d.,]+K? coins/);
-        expect(section.element.querySelector('.bt-verdict').textContent).toContain(
+        expect(unfold(section).element.querySelector('.bt-verdict').textContent).toContain(
             'Enter a price for Golem Essence to compare with buying.'
         );
     });
@@ -317,7 +363,7 @@ describe('many inputs', () => {
         }
         map['/items/stone'] = { name: 'Stone' };
         game.terms = termsFor();
-        const section = mount(1, { target: '/items/stone', mode: 'box' });
+        const section = unfold(mount(1, { target: '/items/stone', mode: 'box' }));
         const rows = [...section.element.querySelectorAll('.bt-row')];
         expect(rows).toHaveLength(many);
         const visible = () => rows.filter((r) => r.style.display !== 'none').map((r) => r.dataset.hrid);

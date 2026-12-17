@@ -309,7 +309,7 @@ const essenceMap = () => ({
     '/items/abyssal_essence': essence('Abyssal Essence', ['golem_essence', 'twilight_essence']),
     '/items/golem_essence': essence('Golem Essence', ['abyssal_essence', 'twilight_essence']),
     '/items/twilight_essence': essence('Twilight Essence', ['abyssal_essence', 'golem_essence']),
-    // An enhanced copy is not an item of its own: nothing here may list one as a source
+    // An item nothing transmutes into
     '/items/rock': { name: 'Rock' },
     // An item whose table has the target only at a zero rate is no source of it
     '/items/dud': {
