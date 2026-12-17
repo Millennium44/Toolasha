@@ -17,12 +17,14 @@ const game = vi.hoisted(() => ({
     saved: [],
     priceAsks: [],
     estimated: new Set(),
+    listeners: {},
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.data,
         getItemDetails: (hrid) => game.data?.itemDetailMap?.[hrid] || null,
+        on: (event, handler) => (game.listeners[event] ||= []).push(handler),
     },
 }));
 vi.mock('../../core/storage.js', () => ({
@@ -554,19 +556,29 @@ describe('redraws reuse what has not changed', () => {
         expect(section.element.querySelector(`.bt-price[data-hrid="/items/heal"][data-role="buy"]`).value).toBe('777');
     });
 
-    test('a level, gear or tea change is picked up within 30 seconds even with no price move', () => {
+    test('typing never re-reads the attempt terms, however late; a level or drink change re-reads them a moment after', () => {
         vi.useFakeTimers();
         try {
             vi.setSystemTime(new Date('2026-12-16T12:00:00Z'));
             const section = mount(10, { target: '/items/impale', mode: 'box' });
             const before = best(section);
-            expect(before).toMatch(/\((70|80|90)\.0%\)$/);
-            game.terms = termsFor({ rate: 0.5 });
-            section.update(11);
+            let reads = 0;
+            const terms = termsFor({ rate: 0.5 });
+            game.terms = (hrid, setup) => {
+                reads++;
+                return terms(hrid, setup);
+            };
+            // An hour later, a typed amount reuses what was read
+            vi.setSystemTime(new Date('2026-12-16T13:00:00Z'));
+            section.update(50);
+            expect(reads).toBe(0);
             expect(best(section)).toBe(before);
-            vi.setSystemTime(new Date('2026-12-16T12:00:31Z'));
-            section.update(12);
-            expect(best(section)).toMatch(/\((50|60|70)\.0%\)$/);
+            // A skill level or drink message: read again after the pause, not in the message's own handler
+            game.listeners.skills_updated.forEach((handler) => handler());
+            game.listeners.consumables_updated.forEach((handler) => handler());
+            expect(reads).toBe(0);
+            vi.advanceTimersByTime(1000);
+            expect(reads).toBeGreaterThan(0);
             expect(best(section)).not.toBe(before);
         } finally {
             vi.useRealTimers();

@@ -72,7 +72,12 @@ vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     calculatePriceAfterTax: (price) => price * 0.98,
 }));
 
-const { createTransmuteSection, disposeTransmuteSections, loadOpenPref } = await import('./book-transmute-section.js');
+const { createTransmuteSection, disposeTransmuteSections, loadOpenPref, rangeSimulator } =
+    await import('./book-transmute-section.js');
+
+// The ranges asserted here are seeded: a busy machine must not cut them short
+const simulate = rangeSimulator.run;
+rangeSimulator.run = (input) => simulate({ ...input, timeLimitMs: Infinity });
 const { default: config } = await import('../../core/config.js');
 const GOLD_KEY = 'actionPanel_craftingPlanGoldPerHour';
 

@@ -116,6 +116,8 @@ describe('sourceItemRange', () => {
             sourceHrid: '/items/elusiveness',
             targetHrid: '/items/frenzy',
             books,
+            // Seeded results stay equal on a busy machine: no wall-time cut
+            timeLimitMs: Infinity,
             ...extra,
         });
 
@@ -387,6 +389,17 @@ describe('any item another item transmutes into', () => {
         // 1,000 attempts an item: the trials are cut to the budget
         const uncommon = [drop('guzzling_energy', 0.001), drop('coffee', 0.999)];
         const range = sourceItemRange({ ...input, table: uncommon });
+        // A slow machine: the clock runs out after a few trials, and too few trials give no range rather than a
+        // narrow one; the clock is read every few trials, not per attempt
+        let reads = 0;
+        let clock = 0;
+        const slow = () => {
+            reads++;
+            clock += 10;
+            return clock;
+        };
+        expect(sourceItemRange({ ...input, table: uncommon, now: slow, timeLimitMs: 60 })).toBeNull();
+        expect(reads).toBeLessThan(10);
         // About 15M simulated attempts a second: the budget keeps one call near 35 ms
         expect(RANGE_ATTEMPT_BUDGET).toBeLessThanOrEqual(500_000);
         expect(range.median / 50).toBeGreaterThan(850);

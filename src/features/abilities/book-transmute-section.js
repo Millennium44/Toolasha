@@ -74,8 +74,32 @@ const FOLDS = {
 /** The saved open state per place once read this session; absent until then */
 const openPrefs = new Map();
 
-/** How long a section trusts the prices and attempt terms it read before reading them again */
-const FIGURES_MAX_AGE_MS = 30_000;
+/**
+ * Game messages that change the attempt terms (level, drinks, buffs, talismans, the character): every open section
+ * reads its figures again a moment after one, never in the redraw a keystroke makes. Gear arrives in items_updated,
+ * which also fires on every loot, so a gear change waits for the next price move or a reopen
+ */
+const SETUP_EVENTS = [
+    'skills_updated',
+    'consumables_updated',
+    'buffs_updated',
+    'personal_buffs_updated',
+    'talismans_updated',
+    'character_switched',
+];
+/** The pause after a setup message before the sections read again (a burst of them is one read) */
+const SETUP_REFRESH_MS = 1000;
+let setupTimer = null;
+/**
+ * @returns {void}
+ */
+function scheduleSetupRefresh() {
+    if (setupTimer) clearTimeout(setupTimer);
+    setupTimer = setTimeout(() => {
+        setupTimer = null;
+        refreshLiveSections();
+    }, SETUP_REFRESH_MS);
+}
 /** Ranges one section remembers (amounts and drop choices it has shown) */
 const RANGE_CACHE_SIZE = 16;
 /** The simulator, through a seam a test can count calls on */
@@ -722,8 +746,6 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     const termsCache = new Map();
     /** Market prices per row, read again on every reprice */
     const defaultsCache = new Map();
-    /** When the prices and attempt terms in use were read */
-    let readAt = Date.now();
     /** Bumped by every reprice and gold rate change: part of the evaluation key */
     let inputsVersion = 0;
     /** The last evaluation and what it was worked out from; an amount change alone reuses it */
@@ -733,7 +755,6 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * @returns {void}
      */
     function invalidate() {
-        readAt = Date.now();
         termsCache.clear();
         defaultsCache.clear();
         inputsVersion++;
@@ -744,8 +765,6 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * @returns {Object[]}
      */
     function evaluationsNow() {
-        // The live setup (level, gear, tea, buffs) has no change signal here: what was read is trusted for a while
-        if (Date.now() - readAt > FIGURES_MAX_AGE_MS) invalidate();
         // As set in the alchemy panel reads the panel's catalyst live, so that one choice is read on every draw
         if (state.catalystChoice === null) {
             for (const key of [...termsCache.keys()]) if (key.endsWith('|null')) termsCache.delete(key);
@@ -1423,6 +1442,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     if (!subscribed) {
         subscribed = true;
         onProfitPriceInputsChange(refreshLiveSections);
+        for (const event of SETUP_EVENTS) dataManager.on?.(event, scheduleSetupRefresh);
     }
     return section;
 }

@@ -64,6 +64,14 @@ export const DEFAULT_TRIALS = 2000;
 export const RANGE_ATTEMPT_BUDGET = 500_000;
 /** Fewest trials a range is drawn from; with fewer it is left out */
 const MIN_TRIALS = 200;
+/** Wall time one range may take: the attempt budget assumes a fast machine and a short chain */
+export const RANGE_TIME_LIMIT_MS = 60;
+/** Trials between clock reads */
+const CLOCK_EVERY = 8;
+/** @returns {number} */
+function defaultClock() {
+    return globalThis.performance?.now ? globalThis.performance.now() : Date.now();
+}
 /** Hard stop for one trial's attempts, so a near-impossible table cannot hang the panel */
 const MAX_ATTEMPTS_PER_TRIAL = 2_000_000;
 /** z of the 10th and 90th percentile of a normal */
@@ -423,6 +431,15 @@ function quantile(sorted, p) {
 }
 
 /**
+ * Whether a route is too rare for a range: even the fewest trials of one target would exceed the attempt budget.
+ * @param {number} attemptsPerTarget - From `chainPlan`'s `attemptsPerBook`
+ * @returns {boolean}
+ */
+export function tooRareForRange(attemptsPerTarget) {
+    return Math.floor(RANGE_ATTEMPT_BUDGET / Math.max(1, attemptsPerTarget)) < MIN_TRIALS;
+}
+
+/**
  * The spread of source items bought for a number of target books: its 10th and 90th percentile.
  *
  * @param {Object} input
@@ -435,18 +452,12 @@ function quantile(sorted, p) {
  * @param {number} input.books - Target books wanted (whole)
  * @param {number} [input.seed=1] - Generator seed
  * @param {number} [input.trials=DEFAULT_TRIALS]
- * @returns {{low: number, high: number, median: number}|null} Whole source items; null for no books, or a
- *   table that cannot make the book
+ * @param {number} [input.timeLimitMs=RANGE_TIME_LIMIT_MS] - Wall time one call may take: a slower machine samples
+ *   fewer trials, and one that cannot reach the fewest gets no range
+ * @param {Function} [input.now] - The clock, in ms (a test's seam)
+ * @returns {{low: number, high: number, median: number}|null} Whole source items; null for no books, a
+ *   table that cannot make the book, or too few trials in the time
  */
-/**
- * Whether a route is too rare for a range: even the fewest trials of one target would exceed the attempt budget.
- * @param {number} attemptsPerTarget - From `chainPlan`'s `attemptsPerBook`
- * @returns {boolean}
- */
-export function tooRareForRange(attemptsPerTarget) {
-    return Math.floor(RANGE_ATTEMPT_BUDGET / Math.max(1, attemptsPerTarget)) < MIN_TRIALS;
-}
-
 export function sourceItemRange({
     successRate,
     table,
@@ -457,7 +468,10 @@ export function sourceItemRange({
     books,
     seed = 1,
     trials = DEFAULT_TRIALS,
+    timeLimitMs = RANGE_TIME_LIMIT_MS,
+    now = defaultClock,
 }) {
+    const deadline = now() + timeLimitMs;
     const retransmute = [...retransmuteInput];
     const wanted = Math.ceil(Number(books));
     const all =
@@ -476,6 +490,8 @@ export function sourceItemRange({
     const sample = (count, n) => {
         const results = [];
         for (let i = 0; i < n; i++) {
+            // The clock is read every few trials; out of time, what was sampled stands
+            if (i % CLOCK_EVERY === 0 && i > 0 && now() > deadline) break;
             const bought = simulateOnce({ ...args, books: count });
             if (bought !== null) results.push(bought);
         }
@@ -486,7 +502,7 @@ export function sourceItemRange({
     const wholeTrials = Math.min(trials, Math.floor(RANGE_ATTEMPT_BUDGET / (wanted * perTarget)));
     if (wanted <= SIMULATE_MAX_BOOKS && wholeTrials >= Math.min(trials, MIN_TRIALS)) {
         const results = sample(wanted, wholeTrials);
-        if (results.length === 0) return null;
+        if (results.length < Math.min(wholeTrials, MIN_TRIALS)) return null;
         return { low: quantile(results, 0.1), median: quantile(results, 0.5), high: quantile(results, 0.9) };
     }
 
@@ -494,7 +510,7 @@ export function sourceItemRange({
     const oneTrials = Math.min(Math.max(trials, 4000), Math.floor(RANGE_ATTEMPT_BUDGET / perTarget));
     if (oneTrials < MIN_TRIALS) return null;
     const one = sample(1, oneTrials);
-    if (one.length === 0) return null;
+    if (one.length < MIN_TRIALS) return null;
     const mean = one.reduce((sum, v) => sum + v, 0) / one.length;
     const variance = one.reduce((sum, v) => sum + (v - mean) ** 2, 0) / one.length;
     const total = mean * wanted;
