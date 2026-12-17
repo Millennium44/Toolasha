@@ -194,8 +194,11 @@ class TransmuteQueueWalk {
             if (blocked) this.skipped.push({ hrid: item.hrid, name: item.name, reason: blocked });
             else this.steps.push({ ...item, status: 'pending' });
         }
-        // Essence and crate drops price only once the expected-value calculator has run
-        requestExpectedValue();
+        // Essence and crate drops price only once the expected-value calculator has run; when it has, this walk's
+        // ranking is worked out again
+        this.runId = (this.runId || 0) + 1;
+        const runId = this.runId;
+        this._afterExpectedValue(runId);
 
         if (this.steps.length === 0) {
             this.ending = 'empty';
@@ -208,6 +211,21 @@ class TransmuteQueueWalk {
         this._listen();
         this._beginStep(0);
         return { started: true, message: '' };
+    }
+
+    /**
+     * Wait for the expected-value calculator, then re-rank the current step's catalyst if this walk is still the one.
+     * @param {number} runId
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _afterExpectedValue(runId) {
+        try {
+            await requestExpectedValue();
+        } catch (error) {
+            console.error('[TransmuteQueueWalk] Expected value start failed:', error);
+        }
+        if (this.runId === runId) this._refreshCatalyst();
     }
 
     /**
@@ -312,6 +330,29 @@ class TransmuteQueueWalk {
     }
 
     /**
+     * Work the current step's catalyst out again (a catalyst bought, the stack changed, essence and crate prices
+     * arrived) and redraw. A changed pick reopens the short window in which the walk puts the slot right, and drops
+     * an armed protection confirm, which was for the old setup; an unchanged one leaves both alone.
+     * @private
+     */
+    _refreshCatalyst() {
+        const step = this.currentStep();
+        if (!step || this.waiting) return;
+        const before = JSON.stringify([step.catalyst, step.buyCount]);
+        const pickBefore = step.catalyst?.pick ?? null;
+        this._chooseCatalyst(step);
+        if (JSON.stringify([step.catalyst, step.buyCount]) === before) return;
+        if ((step.catalyst?.pick ?? null) !== pickBefore) {
+            step.openedAt = Date.now();
+            if (this.armed) {
+                this.armed = null;
+                this.message = '';
+            }
+        }
+        this._render();
+    }
+
+    /**
      * Rough count of the best catalyst the whole stack uses.
      * @param {Object} step
      * @param {string} key - The calculator's catalyst choice for it
@@ -327,7 +368,9 @@ class TransmuteQueueWalk {
             const details = dataManager.getItemDetails?.(step.hrid);
             const bulk = terms?.bulkMultiplier || details?.alchemyDetail?.bulkMultiplier || 1;
             const self = (details?.alchemyDetail?.transmuteDropTable || []).find((drop) => drop.itemHrid === step.hrid);
-            const selfReturn = self ? (Number(self.dropRate) || 0) * meanCount(self) : 0;
+            // A success hands back the mean count times the bulk multiplier, as the profit calculator counts it
+            // (alchemy-profit-calculator.js selfReturnCount). Kept local: the shared self-return helper is not on main.
+            const selfReturn = self ? (Number(self.dropRate) || 0) * meanCount(self) * bulk : 0;
             return expectedCatalysts({ held: step.held, bulk, successRate: terms?.successRate, selfReturn });
         } catch (error) {
             console.error('[TransmuteQueueWalk] Catalyst count failed:', error);
@@ -558,6 +601,8 @@ class TransmuteQueueWalk {
             step.held = held;
             this._render();
         }
+        // A catalyst bought (the market link) or used changes which one is held
+        this._refreshCatalyst();
     }
 
     /**

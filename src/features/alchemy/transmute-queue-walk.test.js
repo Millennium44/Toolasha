@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
     answer: null,
     protectedCategory: null,
     successRate: 0.6,
+    bulk: 1,
+    ev: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -57,7 +59,7 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         baseSuccessRateFor: (_type, details) => details?.alchemyDetail?.transmuteSuccessRate || 0,
         getUnderLevelPenalty: (itemLevel) => (itemLevel > 100 ? -2 : 0),
         calculateSuccessRateBreakdown: (base, _c, _t, penalty) => ({ total: Math.max(0, base * (1 + penalty)) }),
-        calculateTransmuteAttemptTerms: () => ({ successRate: state.successRate, bulkMultiplier: 1 }),
+        calculateTransmuteAttemptTerms: () => ({ successRate: state.successRate, bulkMultiplier: state.bulk }),
     },
 }));
 vi.mock('./alchemy-action-protection.js', () => ({
@@ -67,7 +69,7 @@ vi.mock('../crafting-plan/crafting-plan-walk.js', () => ({ default: { active: fa
 vi.mock('./alchemy-catalyst-mark.js', async (importOriginal) => ({
     ...(await importOriginal()),
     computeCatalystAnswer: () => state.answer,
-    requestExpectedValue: () => {},
+    requestExpectedValue: () => state.ev?.promise,
 }));
 vi.mock('./alchemy-tabs.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -183,6 +185,8 @@ beforeEach(() => {
     state.actions = [];
     state.protectedCategory = null;
     state.successRate = 0.6;
+    state.bulk = 1;
+    state.ev = null;
     state.answer = priced(100, 200, 300);
     state.details = {
         [CRYSTAL]: {
@@ -455,6 +459,63 @@ describe('the walk', () => {
         await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
         expect(text()).toContain('to confirm');
         expect(layout()).toEqual(idle);
+    });
+
+    test('the buy count scales the self-return by the bulk multiplier, as the profit calculator does', async () => {
+        // 100 held, 10 per action, 60% success, half of successes hand back one copy per bulk item:
+        // 100 / (10 - 0.6 * 0.5 * 10) actions = 14.29, × 0.6 = 8.57 → 9 (7 when the return was not scaled)
+        state.bulk = 10;
+        state.details[CRYSTAL].alchemyDetail = {
+            bulkMultiplier: 10,
+            transmuteSuccessRate: 0.5,
+            transmuteDropTable: table([CRYSTAL, 0.5], [GEM, 0.5]),
+        };
+        state.inventory = [stack(CRYSTAL, 100), stack(TYPE, 3)];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('Best catalyst is Prime Catalyst — you hold none; buy ~9');
+    });
+
+    test('a catalyst bought mid-step is taken up on items_updated: the hint goes and the slot gets it', async () => {
+        state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
+        await startWalk();
+        expect(text()).toContain('you hold none');
+        state.inventory = [...state.inventory, stack(PRIME, 13)];
+        emitDm('items_updated');
+        expect(text()).toContain('catalyst: Prime Catalyst (best)');
+        expect(text()).not.toContain('you hold none');
+        await vi.advanceTimersByTimeAsync(600);
+        expect(document.querySelector('[class*="catalystItemInputContainer"] use').getAttribute('href')).toContain(
+            'prime_catalyst'
+        );
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test('the ranking is worked out again once the expected-value calculator has run', async () => {
+        let resolve;
+        state.ev = { promise: new Promise((r) => (resolve = r)) };
+        // Before: essence drops unpriced, every option earns the same
+        state.answer = priced(100, 100, 100);
+        await startWalk();
+        expect(text()).toContain('catalyst: none (no catalyst changes profit)');
+        state.answer = priced(100, 200, 300);
+        resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(text()).toContain('catalyst: Prime Catalyst (best)');
+    });
+
+    test('an items_updated that changes nothing leaves an armed protection confirm alone', async () => {
+        state.protectedCategory = '/item_categories/resource';
+        await startWalk();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        emitDm('items_updated');
+        expect(text()).toContain('Unlocks in 3s');
+        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
     });
 
     test('an unprotected item queues on the first press', async () => {
