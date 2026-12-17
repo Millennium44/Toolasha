@@ -4429,9 +4429,13 @@ class ActionTimeDisplay {
                     if (catalystHrid) {
                         noteProvenance(catalystHrid);
                         const availableCatalyst = byHrid[catalystHrid] || 0;
-                        const successRate = this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj);
-                        if (successRate > 0) {
-                            const maxFromCatalyst = Math.floor(availableCatalyst / successRate);
+                        const catalystPerAttempt = this.getQueuedCatalystPerAttempt(
+                            actionDetails,
+                            alchItemDetails,
+                            actionObj
+                        );
+                        if (catalystPerAttempt > 0) {
+                            const maxFromCatalyst = Math.floor(availableCatalyst / catalystPerAttempt);
                             if (maxFromCatalyst < minLimit) {
                                 minLimit = maxFromCatalyst;
                                 limitType = `material:${catalystHrid}`;
@@ -4586,14 +4590,14 @@ class ActionTimeDisplay {
             if (limit && Number.isFinite(limit.maxActions))
                 attempts = Math.min(attempts, Math.max(0, limit.maxActions));
             const alchItemDetails = dataManager.getItemDetails(alchItemHrid);
-            const perAttempt = this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj);
+            const perAttempt = this.getQueuedCatalystPerAttempt(actionDetails, alchItemDetails, actionObj);
             if (!(perAttempt > 0) || !Number.isFinite(attempts)) return null;
             // The figure rests on retransmuting when the row's own copies come back (self-return) or
             // its input is an earlier transmute row's expected output
             const retransmuted =
                 this.getAlchemyNetInputPerAction(actionDetails, alchItemDetails, actionObj).isEstimated ||
                 inventoryLookup?.transmuteOutputHrids?.has(alchItemHrid) === true;
-            return { catalystHrid, needed: Math.ceil(attempts * perAttempt), windowed, attempts, retransmuted };
+            return { catalystHrid, needed: Math.ceil(attempts * perAttempt - 1e-9), windowed, attempts, retransmuted };
         } catch (error) {
             console.error('[ActionTimeDisplay] Working out a queued row’s catalysts failed:', error);
             return null;
@@ -4712,6 +4716,42 @@ class ActionTimeDisplay {
         // count is then the only honest bound
         const net = netInputPerAttempt(bulkMultiplier, successRate, selfShare);
         return { perAction: net.perAttempt, isEstimated: net.isEstimated };
+    }
+
+    /**
+     * The chance the setup a queued alchemy row runs with keeps a catalyst a success would use up
+     * (the talisman's Conservation), resolved as the profit calculator resolves it.
+     * @param {Object} actionDetails - Action detail object
+     * @param {Object|null} actionObj - The queued action, for its loadout
+     * @returns {number} Chance 0..1
+     */
+    getQueuedConservation(actionDetails, actionObj) {
+        try {
+            const equipment =
+                this.queuedActionContext(actionDetails, actionObj)?.equipment ??
+                resolveActionContext(actionDetails.type)?.equipment ??
+                dataManager.getEquipment?.();
+            const kept = Number(talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation)) || 0;
+            return Math.min(1, Math.max(0, kept));
+        } catch (error) {
+            console.error('[ActionTimeDisplay] Reading a queued row’s Conservation failed:', error);
+            return 0;
+        }
+    }
+
+    /**
+     * Catalysts one attempt of a queued alchemy row uses: a catalyst per success, less the share
+     * the equipped talisman's Conservation keeps (as the profit calculator charges it). The one
+     * figure the material limit, the timing ledger and the shown need all read. Catalysts only:
+     * the input and self-return maths never see Conservation.
+     * @param {Object} actionDetails - Action detail object
+     * @param {Object|null} alchItemDetails - Item details for the item being alchemized
+     * @param {Object|null} actionObj - The queued action
+     * @returns {number} Catalysts per attempt
+     */
+    getQueuedCatalystPerAttempt(actionDetails, alchItemDetails, actionObj) {
+        const successRate = this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj);
+        return successRate * (1 - this.getQueuedConservation(actionDetails, actionObj));
     }
 
     /**
@@ -5121,7 +5161,7 @@ class ActionTimeDisplay {
                     const { itemHrid: catalystHrid } = this.parseItemHash(actionObj.secondaryItemHash);
                     spend(
                         catalystHrid,
-                        performed * this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj)
+                        performed * this.getQueuedCatalystPerAttempt(actionDetails, alchItemDetails, actionObj)
                     );
                 }
                 return credit();
