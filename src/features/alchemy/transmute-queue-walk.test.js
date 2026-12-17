@@ -689,14 +689,50 @@ describe('the walk', () => {
         expect(text()).toContain('Queued: Basic Ranged Charm (Transmute), Crystal Shard (Transmute)');
     });
 
-    test('a partial figure never beats a complete one; ties keep Coinify, Decompose, Transmute order', async () => {
+    test('a partial floor that beats the complete figure ranks first; one below it, or a tea ceiling, ranks after', async () => {
+        const partial = { unpricedOutputs: ['/items/x'] };
+        state.tabs = ['transmute'];
         state.profits[CHARM] = {
-            coinify: profit('coinify', 9_000, { unpricedOutputs: ['/items/x'] }),
-            decompose: profit('decompose', 50),
-            transmute: profit('transmute', 50),
+            coinify: profit('coinify', -2_000),
+            transmute: profit('transmute', 9_000, partial),
         };
         await startWalk([CHARM]);
+        // The Codex example: Transmute's floor is already a gain, so there is no loss claim
+        expect(text()).toContain('Transmute · ∞');
+        expect(text()).not.toContain('lose here');
+        expect(text()).toContain('Profit not fully priced (≥ 9.0K/hr)');
+        walk.reset();
+
+        state.profits[CHARM] = { coinify: profit('coinify', 5_000), transmute: profit('transmute', 2_000, partial) };
+        await startWalk([CHARM]);
+        expect(text()).toContain('Coinify · ∞');
+        walk.reset();
+
+        // A tea ceiling is no lower bound: it never outranks a complete figure
+        state.profits[CHARM] = {
+            coinify: profit('coinify', 50),
+            transmute: profit('transmute', 9_000, { hasMissingPrices: true }),
+        };
+        await startWalk([CHARM]);
+        expect(text()).toContain('Coinify · ∞');
+    });
+
+    test('ties between complete figures keep Coinify, Decompose, Transmute order', async () => {
+        state.profits[CHARM] = { decompose: profit('decompose', 50), transmute: profit('transmute', 50) };
+        await startWalk([CHARM]);
         expect(text()).toContain('Decompose · ∞');
+    });
+
+    test('a complete loss next to a partial negative floor makes no loss claim', async () => {
+        const partial = { unpricedOutputs: ['/items/x'] };
+        state.profits[CHARM] = {
+            coinify: profit('coinify', -2_000),
+            decompose: profit('decompose', -9_000),
+            transmute: profit('transmute', -500, partial),
+        };
+        await startWalk([CHARM]);
+        expect(text()).not.toContain('lose here');
+        expect(walkPanel().querySelector('[data-role="skip"]').dataset.variant).toBe('quiet');
     });
 
     test('when every action loses the step warns, Skip is the highlighted button, and Queue it still works', async () => {
