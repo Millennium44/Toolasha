@@ -504,6 +504,25 @@ describe('redraws reuse what has not changed', () => {
         }
     });
 
+    test('a folded box restyles no drop-choice button on an amount change; the unfold draws them', () => {
+        const section = mount(100, { target: '/items/impale', mode: 'box', all: null });
+        const real = Element.prototype.setAttribute;
+        let writes = 0;
+        Element.prototype.setAttribute = function (name, value) {
+            if (name === 'aria-pressed' && this.classList?.contains('bt-mode')) writes++;
+            return real.call(this, name, value);
+        };
+        try {
+            section.update(120);
+            expect(writes).toBe(0);
+            unfold(section);
+            expect(writes).toBeGreaterThan(0);
+        } finally {
+            Element.prototype.setAttribute = real;
+        }
+        expect(section.element.querySelectorAll('.bt-mode[aria-pressed="true"]').length).toBeGreaterThan(0);
+    });
+
     test('Impale want 100 in the box: an amount change and the Full table unfold stay under 150 ms', () => {
         const section = mount(100, { target: '/items/impale', mode: 'box', all: null });
         let started = performance.now();

@@ -988,6 +988,9 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
             button.setAttribute('aria-pressed', String(button.dataset.choice === state.allRows));
             button.style.background = button.dataset.choice === state.allRows ? '#4a4a4a' : '#2a2a2a';
         }
+        if (box) renderSummary(evaluations, cheapest, chosen);
+        // A folded box shows only its summary: the table, Details and the range wait for the unfold
+        if (box && !state.open) return;
         for (const row of rows) {
             for (const [mode, button] of Object.entries(row.modeButtons || {})) {
                 const pressed = chosen.modes.get(row.hrid) === mode;
@@ -998,9 +1001,6 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
                 button.style.position = pressed ? 'relative' : '';
             }
         }
-        if (box) renderSummary(evaluations, cheapest, chosen);
-        // A folded box shows only its summary: the table, Details and the range wait for the unfold
-        if (box && !state.open) return;
         if (detailsBox.open !== state.detailsOpen) detailsBox.open = state.detailsOpen;
         renderTable(evaluations, cheapest, chosen);
         renderPlan(chosen, chosen.modes);
