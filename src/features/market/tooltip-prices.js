@@ -71,6 +71,7 @@ import {
 } from '../../utils/self-use-alchemy.js';
 import { maximizeChainRatio } from '../../utils/decompose-chain-value.js';
 import { getScrollBuffSeconds } from '../../utils/scroll-buff.js';
+import { retransmuteValue, describeRetransmutePolicy, RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import selfUseWanted, {
     KEEP_SECTION_CLASS,
     MARK_MEANING_SETTING,
@@ -2634,6 +2635,13 @@ class TooltipPrices {
             return partialDiff !== 0 ? partialDiff : b.profitPerHour - a.profitPerHour;
         });
 
+        // The Retransmute line under Transmute: the alchemy panel's own figure, worked from the same sale-valued
+        // transmute result (never the personal-use one) under the equipped setup; absent unless it differs
+        const retransmute =
+            config.getSetting('itemTooltip_multiActionProfit') && config.getSetting(RETRANSMUTE_SETTING)
+                ? this.buildRetransmuteTooltipFigure(alchemyProfits?.transmute)
+                : null;
+
         // Check if item is craftable (has a production action)
         const isCraftable = profitCalculator.findProductionAction(itemHrid) !== null;
 
@@ -2706,6 +2714,17 @@ class TooltipPrices {
             }
 
             html += '</div>';
+
+            if (retransmute && profit.actionType === 'transmute') {
+                const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
+                const perActionColor = retransmute.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
+                // The figure is a floor when a book of the chain has no real order, or the plain transmute is partial
+                const mark = isPartialProfit(retransmute.plain) ? boundMark : retransmute.partial ? '≥ ' : '';
+                const title = `${retransmute.title}${mark ? '\nSome outputs have no market price, so this is rough or a floor.' : ''}`;
+                html += `<div style="color: ${color};" title="${escapeAttribute(title)}">• Retransmute: ${mark}${formatKMB(retransmute.perHour)}/hr`;
+                html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(retransmute.perAction)}/action)</span>`;
+                html += '</div>';
+            }
         }
 
         // An untradable cape has no market: say that its figure, and the other capes it can return, are assumed
@@ -2737,6 +2756,32 @@ class TooltipPrices {
 
         profitDiv.innerHTML = html;
         tooltipText.appendChild(profitDiv);
+    }
+
+    /**
+     * The figures of the tooltip's Retransmute line: what the alchemy panel's Retransmute figure says for this
+     * transmute, per hour and per action. Null (no line) when there is no figure, or it does not differ from the
+     * plain transmute.
+     * @param {Object|null|undefined} plain - The sale-valued transmute result from `calculateAllProfits`
+     * @returns {{perHour: number, perAction: number, partial: boolean, title: string, plain: Object}|null}
+     */
+    buildRetransmuteTooltipFigure(plain) {
+        if (!plain) return null;
+        try {
+            const result = retransmuteValue(plain, { useLiveSetup: true, catalystChoice: null });
+            if (result?.status !== 'ok' || !result.differs) return null;
+            if (!(plain.actionsPerHour > 0)) return null;
+            return {
+                perHour: result.adjustedPerHour,
+                perAction: result.adjustedPerHour / plain.actionsPerHour,
+                partial: Boolean(result.partial),
+                title: describeRetransmutePolicy(result),
+                plain,
+            };
+        } catch (error) {
+            console.error('[TooltipPrices] Retransmute figure failed:', error);
+            return null;
+        }
     }
 
     /**
