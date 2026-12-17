@@ -409,9 +409,18 @@ class AbilityBookCalculator {
 
         // Transmuting another item into this book, when the game has such a route (not at the cap: nothing to buy)
         const transmuteSection = atMaxLevel ? null : createTransmuteSection({ targetHrid: itemHrid });
+        // The transmuting section follows the count, after it: a section that fails is logged and never leaves the
+        // books count on the level it showed before
+        const updateSection = (books) => {
+            try {
+                transmuteSection?.update(books);
+            } catch (error) {
+                console.error('[AbilityBookCalculator] Transmute section update failed:', error);
+            }
+        };
         if (transmuteSection) {
             calculatorDiv.appendChild(transmuteSection.element);
-            transmuteSection.update(booksNeeded);
+            updateSection(booksNeeded);
         }
 
         const updateDisplay = () => {
@@ -420,16 +429,16 @@ class AbilityBookCalculator {
             if (target > currentLevel && target <= levelCap) {
                 const books = this.calculateBooksNeeded(currentLevel, currentXp, target, xpPerBook, heldBooks);
                 currentBooks = books;
-                transmuteSection?.update(books);
                 display.innerHTML = `
                     Books needed: <strong>${numberFormatter(books)}</strong>${heldLine}
                     <br>
                     ${costLine(books)}
                 `;
+                updateSection(books);
             } else {
                 currentBooks = 0;
-                transmuteSection?.update(null);
                 display.innerHTML = `<span style="color: ${config.COLOR_LOSS};">Invalid target level</span>`;
+                updateSection(null);
             }
         };
 

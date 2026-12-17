@@ -68,7 +68,10 @@ vi.mock('./book-transmute-section.js', () => ({
         sections.made.push(targetHrid);
         return {
             element,
-            update: (n) => sections.updates.push(n),
+            update: (n) => {
+                sections.updates.push(n);
+                if (sections.failUpdate) throw new Error('section failed');
+            },
             refreshDefaults: () => {},
             dispose: () => sections.disposed.push(targetHrid),
         };
@@ -156,6 +159,27 @@ describe('books already in the bag', () => {
         el.querySelector('button').click();
         await Promise.resolve();
         expect(calls.quantity[0][0]).toBe(1);
+    });
+
+    test('a transmute section that fails never leaves the count on the level before', async () => {
+        game.inventory = [bag(3)];
+        sections.covered = ['/items/poke'];
+        sections.failUpdate = true;
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const el = panel();
+            await abilityBookCalculator.injectCalculator(el, { level: 1, xp: 0 }, 500, '/items/poke');
+            const input = el.querySelector('#tillLevelInput');
+            input.value = '3';
+            input.dispatchEvent(new Event('change'));
+            // Level 3 is at 2,000: 4 books, 3 held
+            expect(el.querySelector('#tillLevelNumber').textContent).toContain('Books needed: 1');
+            expect(errors).toHaveBeenCalled();
+        } finally {
+            sections.failUpdate = false;
+            sections.covered = undefined;
+            errors.mockRestore();
+        }
     });
 
     test('a retargeted level keeps counting them off', async () => {
