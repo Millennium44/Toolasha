@@ -58,6 +58,7 @@ import {
     setAllTabsOpen,
     findTab,
     getAssignedItemSet,
+    shownTabEntries,
     addLoadoutBinding,
     syncLoadoutBinding,
     cleanOrphanedBindings,
@@ -3195,7 +3196,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _transmuteButton(tab) {
         try {
             if (tab.transmuteButton !== true) return null;
-            if (!transmuteQueueWalk() || !hasTransmutableEntry(tab.items)) return null;
+            if (!transmuteQueueWalk() || !hasTransmutableEntry(shownTabEntries(this._config, tab))) return null;
         } catch (error) {
             console.error('[CustomTabs] Transmute check failed:', error);
             return null;
@@ -3210,7 +3211,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // The header's own click opens and closes the tab
             event.stopPropagation();
             const walk = transmuteQueueWalk();
-            const result = walk?.start({ tabName: tab.name, entries: [...tab.items] });
+            const result = walk?.start({ tabName: tab.name, entries: shownTabEntries(this._config, tab) });
             if (result && !result.started && !result.shown && result.message) {
                 button.textContent = result.message;
                 setTimeout(() => {
