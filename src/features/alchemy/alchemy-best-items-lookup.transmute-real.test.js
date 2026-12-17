@@ -410,8 +410,9 @@ describe('transmute rows through the real lookup', () => {
         openWorse();
         unfoldBox();
         expect(pressedMode(TWILIGHT)).toBe('keep');
-        // Kept at its 120 ask rather than sold for 110 after tax: the route saves more
-        expect(fakeNumber(cellOf(transmuteRow()))).toBeGreaterThan(before);
+        // Kept drops count at their buy price (the Lookup's Keep), not as nothing; spare Golems kept count nothing
+        expect(lookupFigure().sideValue).toBeGreaterThan(0);
+        expect(fakeNumber(cellOf(transmuteRow()))).not.toBe(before);
         expect(cellOf(transmuteRow())).toBe(signedKMB(lookupFigure().saving));
     });
 
@@ -569,6 +570,72 @@ describe('transmute rows through the real lookup', () => {
             details.open = false;
             details.dispatchEvent(new Event('toggle'));
         });
+    });
+
+    test("50 Star Fragment from one Philosopher's Stone: the whole stone, less the spare fragments by their choice", async () => {
+        // The game's own tables (live-icd), the test server's quotes for the stone and a fragment
+        const { readFileSync, existsSync } = await import('fs');
+        const icdPath = 'C:/dev/Toollennium/Toolasha/dist/live-icd.json';
+        const STONE = '/items/philosophers_stone';
+        const STAR = '/items/star_fragment';
+        const table = existsSync(icdPath)
+            ? JSON.parse(readFileSync(icdPath, 'utf8')).itemDetailMap
+            : {
+                  [STONE]: {
+                      name: "Philosopher's Stone",
+                      alchemyDetail: {
+                          bulkMultiplier: 1,
+                          transmuteSuccessRate: 1,
+                          transmuteDropTable: [
+                              { itemHrid: STAR, dropRate: 0.333333, minCount: 50000, maxCount: 50000 },
+                              { itemHrid: '/items/sunstone', dropRate: 0.333333, minCount: 600, maxCount: 600 },
+                              {
+                                  itemHrid: '/items/mirror_of_protection',
+                                  dropRate: 0.333333,
+                                  minCount: 50,
+                                  maxCount: 50,
+                              },
+                          ],
+                      },
+                  },
+                  [STAR]: { name: 'Star Fragment' },
+                  '/items/sunstone': { name: 'Sunstone' },
+                  '/items/mirror_of_protection': { name: 'Mirror Of Protection' },
+              };
+        game.items = table;
+        fakes.sources = { [STAR]: [{ sourceHrid: STONE, actionType: 'transmute' }] };
+        fakes.actions = { [STAR]: [] };
+        // The stone's quotes; a fragment at 14,800 (740,000 for 50); sunstone and mirrors unpriced
+        fakes.prices = { [STONE]: { ask: 11_640_000, bid: 10_000_000 }, [STAR]: { ask: 14_800, bid: 14_000 } };
+        const stoneRow = () =>
+            qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes("Philosopher's Stone"));
+        const stoneFigure = () => bestItems.lookupPanel.transmute.section.figures().get(STONE);
+        openLookup();
+        await pick('Star Fragment');
+        await want(50);
+        openWorse();
+        // Sold once at floor(14,000 x 0.96) = 13,440 each, the spares make the stone pay
+        const sold = stoneFigure();
+        expect(sold.count).toBe(1);
+        expect(sold.spareTargets).toBeGreaterThan(10_000);
+        const soldCost = 740_000 - sold.saving;
+        expect(cellOf(stoneRow())).toBe(signedKMB(sold.saving));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(box().querySelector('.bt-need-summary').textContent).toMatch(/\(leaves ~[\d,]+ spare Star Fragment\)/);
+
+        // Kept spares count nothing: the cost is the whole stone and its run, and buying the 50 wins
+        fakes.keptByList = new Set([STAR]);
+        bestItems.lookupPanel.setAllRows('best');
+        await redrawn();
+        openWorse();
+        const kept = stoneFigure();
+        const keptCost = 740_000 - kept.saving;
+        expect(keptCost).toBeGreaterThanOrEqual(11_640_000);
+        expect(keptCost - soldCost).toBeCloseTo(kept.spareTargets * 13_440, 0);
+        expect(kept.saving).toBeLessThan(0);
+        expect(cellOf(stoneRow())).toBe(signedKMB(kept.saving));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(box().querySelector('.bt-box-verdict').textContent).toContain('Buying is cheaper');
     });
 
     test('an Iron Cow reads market value in the calculator, never buying', async () => {

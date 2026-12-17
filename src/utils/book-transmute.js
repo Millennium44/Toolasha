@@ -612,3 +612,57 @@ export function transmuteVerdict({
         sourceCostPerBook,
     };
 }
+
+/**
+ * Transmuting against buying for an order of `books`: the whole inputs it takes (`count`, the "Need about" figure
+ * rounded up to whole actions), less what the spare outputs are worth. Buying `count` inputs runs them all, so the
+ * running cost, the time and the other drops scale up from the mean by `count / mean`, and the targets made beyond
+ * the order are spares, credited at `spareTargetValue` each (the caller's choice for them: a sell price after tax
+ * once, 0 when kept; null when it is unpriced, which marks the result partial and credits nothing). The per-book
+ * fields are the order's total over `books`.
+ *
+ * @param {Object} input - As {@link transmuteVerdict}, plus:
+ * @param {number} input.count - Whole source items the order takes
+ * @param {number|null} [input.spareTargetValue=0] - What one spare target is worth
+ * @returns {Object} As {@link transmuteVerdict}, with `costTotal`, `count`, `scale` (count over the mean),
+ *   `spareTargets` (expected spares), `partial` (a spare had no price) and `perUnit` (the per-book figures)
+ */
+export function transmuteOrderVerdict({ count, spareTargetValue = 0, ...input }) {
+    const unit = transmuteVerdict({ ...input, books: 1 });
+    if (unit.status !== 'ok') return unit;
+    const books = Number(input.books) || 0;
+    const mean = input.plan.sourceItemsPerBook * books;
+    const scale = mean > 0 && count > 0 ? count / mean : 1;
+    const spareTargets = Math.max(0, books * scale - books);
+    const spareKnown = spareTargetValue !== null && spareTargetValue !== undefined && Number.isFinite(spareTargetValue);
+    const spareCredit = spareKnown ? spareTargets * spareTargetValue : 0;
+    const sourcePrice = Number(input.sourcePrice);
+    const order = (v) => {
+        // Everything but the inputs themselves (running cost, time, less the other drops), for the mean
+        const restPerBook = v.costPerBook - unit.sourceCostPerBook;
+        const rest = restPerBook * books * scale - spareCredit;
+        const costTotal = count * sourcePrice + rest;
+        const savingTotal = unit.targetPrice * books - costTotal;
+        const breakeven = count > 0 ? (unit.targetPrice * books - rest) / count : 0;
+        return {
+            costTotal,
+            costPerBook: books > 0 ? costTotal / books : v.costPerBook,
+            savingTotal,
+            savingPerBook: books > 0 ? savingTotal / books : v.savingPerBook,
+            transmuteBetter: savingTotal > 0,
+            breakevenSourcePrice: Math.max(0, breakeven),
+            neverWorthIt: breakeven <= 0,
+        };
+    };
+    return {
+        ...unit,
+        ...order(unit),
+        coinsOnly: order(unit.coinsOnly),
+        perUnit: { costPerBook: unit.costPerBook, savingPerBook: unit.savingPerBook },
+        sideValuePerBook: unit.sideValuePerBook * scale,
+        count,
+        scale,
+        spareTargets,
+        partial: spareTargets > 1e-9 && !spareKnown,
+    };
+}

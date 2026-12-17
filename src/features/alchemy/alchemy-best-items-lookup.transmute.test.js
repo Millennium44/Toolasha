@@ -177,7 +177,8 @@ beforeEach(async () => {
         },
     };
     game.buy = { [ABYSSAL]: 100, [TWILIGHT]: 120, [GOLEM]: 400 };
-    game.sell = { [ABYSSAL]: 90, [TWILIGHT]: 110 };
+    // The item itself sells too, so the spares an order of whole essences leaves are priced
+    game.sell = { [ABYSSAL]: 90, [TWILIGHT]: 110, [GOLEM]: 380 };
     game.terms = terms;
     lookups.asked = [];
     document.body.innerHTML = '';

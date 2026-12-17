@@ -5,6 +5,7 @@ import {
     chainPlan,
     sourceItemRange,
     transmuteVerdict,
+    transmuteOrderVerdict,
     seededRandom,
     coveredByTransmuteCalculator,
     coveredTransmuteTargets,
@@ -405,5 +406,62 @@ describe('any item another item transmutes into', () => {
         expect(range.median / 50).toBeGreaterThan(850);
         expect(range.median / 50).toBeLessThan(1150);
         expect(range.low).toBeLessThan(range.high);
+    });
+});
+
+describe('transmuteOrderVerdict: an amount costs the whole inputs it takes, less the spares', () => {
+    // One stone makes 1,000 targets and 10 of another drop (sold for 100 after tax), with 5,000 coins of fees
+    const plan = {
+        sourceItemsPerBook: 0.001,
+        attemptsPerBook: 0.001,
+        runningCostPerBook: 5,
+        sides: [{ itemHrid: '/items/side', perBook: 0.01 }],
+    };
+    const order = (extra) =>
+        transmuteOrderVerdict({
+            plan,
+            books: 50,
+            count: 1,
+            sourcePrice: 10_000,
+            targetPrice: 200,
+            sidePrices: { '/items/side': 100 },
+            ...extra,
+        });
+
+    test('50 from one whole stone: the stone, its fees and its drops, less 950 spare targets by their choice', () => {
+        // Kept spares count nothing: 10,000 + 5,000 fees - 1,000 for the other drop = 14,000 against 10,000 to buy
+        const kept = order({ spareTargetValue: 0 });
+        expect(kept.costTotal).toBeCloseTo(14_000, 6);
+        expect(kept.savingTotal).toBeCloseTo(-4_000, 6);
+        expect(kept.transmuteBetter).toBe(false);
+        expect(kept.spareTargets).toBeCloseTo(950, 6);
+        // Worth transmuting while one stone costs under 10,000 - 4,000
+        expect(kept.breakevenSourcePrice).toBeCloseTo(6_000, 6);
+        // Sold once at 96 after tax: 14,000 - 950 x 96
+        const sold = order({ spareTargetValue: 96 });
+        expect(sold.costTotal).toBeCloseTo(14_000 - 91_200, 6);
+        expect(sold.savingTotal).toBeCloseTo(10_000 - (14_000 - 91_200), 6);
+        expect(sold.savingPerBook).toBeCloseTo(sold.savingTotal / 50, 9);
+        expect(sold.partial).toBe(false);
+    });
+
+    test('an unpriced spare credits nothing and marks the result partial', () => {
+        const unpriced = order({ spareTargetValue: null });
+        expect(unpriced.partial).toBe(true);
+        expect(unpriced.costTotal).toBeCloseTo(14_000, 6);
+    });
+
+    test('an amount the whole inputs make exactly is the per-book figure times the amount', () => {
+        const exact = order({ books: 1_000, count: 1, spareTargetValue: 96 });
+        const unit = transmuteVerdict({
+            plan,
+            books: 1_000,
+            sourcePrice: 10_000,
+            targetPrice: 200,
+            sidePrices: { '/items/side': 100 },
+        });
+        expect(exact.spareTargets).toBeCloseTo(0, 9);
+        expect(exact.savingTotal).toBeCloseTo(unit.savingTotal, 6);
+        expect(exact.breakevenSourcePrice).toBeCloseTo(unit.breakevenSourcePrice, 6);
     });
 });

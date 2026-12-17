@@ -569,7 +569,8 @@ export class AlchemyLookupPanel {
                 // The calculator's time; unknown when an item in its chain has no action speed
                 seconds: fig.seconds,
                 extrasValue: fig.sideValue ?? 0,
-                partlyUnpriced: false,
+                // A spare with no price leaves the saving a floor
+                partlyUnpriced: Boolean(fig.partial),
                 held: fig.held,
                 heldUsed: fig.heldUsed,
                 heldDiscount: fig.heldDiscount,

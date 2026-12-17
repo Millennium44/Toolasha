@@ -41,6 +41,7 @@ import {
     chainPlan,
     sourceItemRange,
     transmuteVerdict,
+    transmuteOrderVerdict,
     tooRareForRange,
 } from '../../utils/book-transmute.js';
 import { canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
@@ -110,6 +111,19 @@ export const rangeSimulator = { run: sourceItemRange };
  */
 function simulateRange(input) {
     return rangeSimulator.run(input);
+}
+
+/**
+ * Whole inputs over the mean an order uses: buying whole inputs runs that many more of everything.
+ * @param {Object} plan
+ * @param {number} wanted
+ * @param {number} [bulk=1]
+ * @returns {number}
+ */
+function orderScale(plan, wanted, bulk = 1) {
+    const mean = plan.sourceItemsPerBook * wanted;
+    const count = needCount(plan, wanted, bulk);
+    return mean > 0 && count > 0 ? count / mean : 1;
 }
 
 /** Source rows the table shows before "Show all": the cheapest, plus the one shown */
@@ -356,7 +370,8 @@ export function createTransmuteSection({
         const bid = sellDefault(e.source.hrid).price;
         if (bid === null) return { ...none, held };
         const perCopy = e.sourcePrice - calculatePriceAfterTax(bid);
-        const used = Math.min(held, e.plan.sourceItemsPerBook * wanted);
+        // The order buys whole inputs ("Need about"): held copies stand in for that many
+        const used = Math.min(held, needCount(e.plan, wanted, e.source.bulkMultiplier));
         return perCopy > 0 ? { discount: used * perCopy, used, held } : { ...none, held, used };
     };
     /** Market value wording (Iron Cow): no buying framing */
@@ -1116,7 +1131,12 @@ export function createTransmuteSection({
         let cheapest = null;
         // Held copies lower a source's cost for the amount wanted, as the Lookup ranks it
         const wanted = Math.ceil(state.books);
-        const costOf = (e) => e.net.costPerBook - (wanted > 0 ? heldSaving(e, wanted).discount / wanted : 0);
+        const costOf = (e) => {
+            if (!(wanted > 0)) return e.net.costPerBook;
+            // Ranked on cost, which needs no price for the item itself
+            const order = verdictOf(e, wanted, { targetPrice: 0 });
+            return order.status === 'ok' ? order.costPerBook : e.net.costPerBook;
+        };
         for (const e of quoted.length ? quoted : ok) {
             if (!cheapest || costOf(e) < costOf(cheapest)) cheapest = e;
         }
@@ -1195,7 +1215,7 @@ export function createTransmuteSection({
     function secondsFor(chosen, wanted) {
         const { plan } = chosen;
         if (!plan || !plan.transmuted.every((hrid) => chosen.chain.get(hrid)?.hoursPerAttempt > 0)) return null;
-        return plan.hoursPerBook * wanted * 3600;
+        return plan.hoursPerBook * wanted * orderScale(plan, wanted, chosen.source.bulkMultiplier) * 3600;
     }
 
     /**
@@ -1246,16 +1266,17 @@ export function createTransmuteSection({
         const wanted = Math.ceil(state.books);
         const count = needCount(chosen.plan, wanted, chosen.source.bulkMultiplier);
         const parts = [`Need about <strong>${numberFormatter(count)}</strong> ${esc(chosen.source.name)}`];
-        if (chosen.net?.status === 'ok') {
-            // The coins for the count shown: the mean cost scaled up to the whole actions that count rounds to
-            const mean = chosen.plan.sourceItemsPerBook * wanted;
-            const coins = chosen.net.coinsOnly.costPerBook * wanted * (mean > 0 ? count / mean : 1);
+        // The coins need no price for the item itself
+        const order = chosen.net?.status === 'ok' ? verdictOf(chosen, wanted, { targetPrice: 0 }) : null;
+        if (order?.status === 'ok') {
+            // The coins for the count shown (the order: whole inputs, less what the spares are worth)
+            const coins = order.coinsOnly.costTotal;
             const figure =
                 coins < 0 ? `earns ~${formatKMB(Math.round(-coins))}` : `~${formatKMB(Math.round(coins))} coins`;
             // Only an estimate the coin figure reads: the target's own price never enters it
             const estimated = chosen.estimated.some((h) => h !== targetHrid);
             parts.push(
-                `<span title="For the count shown: the inputs ${isValued() ? 'at their market value' : 'bought'}, coin fees, catalyst and tea, less what the other outputs sell for after tax (${keptAtBuyPrice ? 'kept ones count at their buy price, ignored ones as nothing' : 'kept ones count as nothing'})">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}</span>`
+                `<span title="For the count shown: the inputs ${isValued() ? 'at their market value' : 'bought'}, coin fees, catalyst and tea, less what the other outputs sell for after tax (${keptAtBuyPrice ? 'kept ones count at their buy price, ignored ones as nothing' : 'kept ones count as nothing'})">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}${order.partial ? ' (spares unpriced)' : ''}</span>`
             );
         } else {
             const names = (chosen.net?.missing || []).map((m) =>
@@ -1265,6 +1286,9 @@ export function createTransmuteSection({
         }
         const seconds = secondsFor(chosen, wanted);
         if (seconds !== null) parts.push(`~${timeReadable(seconds)}`);
+        // Whole inputs make more than the amount: the spares, worth what their choice says
+        const spares = order?.status === 'ok' ? Math.round(order.spareTargets) : 0;
+        if (spares >= 1) parts.push(`(leaves ~${numberFormatter(spares)} spare ${esc(targetName)})`);
         needBox.innerHTML = parts.join(' · ');
         // The same verdict against buying the dictionary shows
         const lines = verdictLines(chosen);
@@ -1407,7 +1431,7 @@ export function createTransmuteSection({
                     (range
                         ? `, likely ${numberFormatter(range.low)} to ${numberFormatter(range.high)} (10th to 90th percentile)`
                         : '') +
-                    `; ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted))} coins in fees`
+                    `; ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted * orderScale(plan, wanted, source.bulkMultiplier)))} coins in fees`
             );
             if (chosen.time.state === 'ok') {
                 const seconds = plan.hoursPerBook * wanted * 3600;
@@ -1458,7 +1482,7 @@ export function createTransmuteSection({
         return (
             `Need about <strong>${numberFormatter(total)}</strong> ${esc(source.name)} for ${numberFormatter(wanted)} ${esc(words.count(wanted))}` +
             (range ? ` (likely ${numberFormatter(range.low)} to ${numberFormatter(range.high)})` : '') +
-            ` \u00B7 ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted))} in fees`
+            ` \u00B7 ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted * orderScale(plan, wanted, source.bulkMultiplier)))} in fees`
         );
     }
 
@@ -1538,12 +1562,40 @@ export function createTransmuteSection({
      * @param {number} wanted
      * @returns {Object}
      */
-    function verdictOf(e, wanted) {
-        const verdict = transmuteVerdict({
+    /**
+     * What one spare target (made beyond the amount wanted, because whole inputs are bought) is worth, by its choice:
+     * its own press here, else All rows (Keep / Sell), else where the caller starts it; Sell by default. Kept or
+     * ignored: nothing. Sold (or transmuted again, which nothing here models for the item itself): its sell price
+     * after tax, once; null when it has none.
+     * @returns {number|null}
+     */
+    function spareTargetValue() {
+        const mode =
+            state.modes.get(targetHrid) ??
+            (state.allRows === 'keep' || state.allRows === 'sell' ? state.allRows : startOf(targetHrid)) ??
+            'sell';
+        if (mode === 'keep' || mode === 'ignore') return 0;
+        const row = rowOf(targetHrid, 'sell');
+        // Read once per reprice, as every other default
+        const price = row ? priceOf(row) : defaultOf({ hrid: targetHrid, role: 'sell' }).price;
+        return price === null || price === undefined ? null : calculatePriceAfterTax(price);
+    }
+
+    /**
+     * The verdict for an order of `wanted`: the whole inputs it takes less what the spares are worth, held copies
+     * charged at their sell price after tax (`transmuteOrderVerdict`).
+     * @param {Object} e - An evaluation
+     * @param {number} wanted
+     * @returns {Object}
+     */
+    function verdictOf(e, wanted, { targetPrice = e.targetPrice } = {}) {
+        const verdict = transmuteOrderVerdict({
             plan: e.plan,
             books: wanted,
+            count: needCount(e.plan, wanted, e.source.bulkMultiplier),
+            spareTargetValue: spareTargetValue(),
             sourcePrice: e.sourcePrice,
-            targetPrice: e.targetPrice,
+            targetPrice,
             sidePrices: e.sidePrices,
             sideModes: e.sideModes,
             timeCostPerBook: e.time.cost,
@@ -1554,6 +1606,7 @@ export function createTransmuteSection({
             const savingPerBook = v.savingPerBook + discount / wanted;
             return {
                 ...v,
+                costTotal: v.costTotal - discount,
                 costPerBook: v.costPerBook - discount / wanted,
                 savingPerBook,
                 savingTotal: v.savingTotal + discount,
@@ -1595,8 +1648,11 @@ export function createTransmuteSection({
                     costPerUnit: ok ? verdict.costPerBook : null,
                     sideValue: ok ? verdict.sideValuePerBook * wanted : null,
                     count,
-                    // Every transmute action the route takes (copies transmuted again included), as the time counts them
-                    runs: (e.plan.attemptsPerBook * wanted) / bulk,
+                    // Spare targets the whole inputs make beyond the amount; an unpriced one leaves the saving a floor
+                    spareTargets: ok ? verdict.spareTargets : 0,
+                    partial: ok ? verdict.partial : false,
+                    // Every transmute action the order takes (copies transmuted again included), as the time counts them
+                    runs: (e.plan.attemptsPerBook * wanted * orderScale(e.plan, wanted, bulk)) / bulk,
                     seconds: secondsFor(e, wanted),
                     catalystHrid: e.terms.catalystHrid ?? null,
                     chosen: e === chosen,

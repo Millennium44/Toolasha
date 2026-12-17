@@ -273,7 +273,7 @@ describe('the box mode (the Lookup tab)', () => {
             /^Best: transmute Abyssal Essence \+ (No catalyst|Prime catalyst|Type-specific catalyst) \(\d+\.\d%\)$/
         );
         const need = needSummary(section);
-        expect(need).toMatch(/^Need about ([\d,]+) Abyssal Essence · ~[\d.,]+K? coins · ~/);
+        expect(need).toMatch(/^Need about ([\d,]+) Abyssal Essence · ~[\d.,]+K? coins( \(spares unpriced\))? · ~/);
         // A whole number of ten-item actions
         expect(Number(need.match(/Need about ([\d,]+)/)[1].replace(/,/g, '')) % 10).toBe(0);
     });
