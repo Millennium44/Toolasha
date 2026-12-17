@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Get it by transmuting for any item, and a box in Best Items
+
+The transmute calculator now covers every item another item transmutes into (essences, charms, Philosopher's Stone), not only ability books. Best Items has a Get by transmuting box at the top: pick an item and an amount to see the best input and catalyst, how many to buy, the cost and whether buying is cheaper. The how many? links fill it.
+
 ### Catalysts needed for your queue
 
 The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
