@@ -303,6 +303,44 @@ describe('catalysts the bag cannot cover', () => {
     });
 });
 
+describe('catalysts under Conservation', () => {
+    const limitFor = (held) => {
+        const lookup = actionTimeDisplay.buildInventoryLookup([
+            stack(STAR_FRUIT, 1e6),
+            stack(COIN, 1e12),
+            stack(TRANS_CAT, held),
+        ]);
+        const action = row(1, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 100000 });
+        return actionTimeDisplay.calculateMaterialLimit(game.actionDetails[TRANSMUTE], lookup, 0, action);
+    };
+
+    test('a row capped by the catalysts it holds runs 1/(1 - 25%) more attempts', () => {
+        // 575 held at 57.5% success: 1000 attempts, or 1333 when a quarter of the catalysts are kept
+        expect(limitFor(575).maxActions).toBe(1000);
+        game.conservation = 0.25;
+        expect(limitFor(575).maxActions).toBe(1333);
+    });
+
+    test('the ledger spends the lower figure, so a later row sees more left', () => {
+        const spendOf = () => {
+            const lookup = actionTimeDisplay.buildInventoryLookup([
+                stack(STAR_FRUIT, 1e6),
+                stack(COIN, 1e12),
+                stack(TRANS_CAT, 1000),
+            ]);
+            const action = row(1, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 1000 });
+            actionTimeDisplay.deductQueueActionMaterials(lookup, game.actionDetails[TRANSMUTE], action, {
+                count: 1000,
+                isTrulyInfinite: false,
+            });
+            return lookup.byHrid[TRANS_CAT];
+        };
+        expect(spendOf()).toBeCloseTo(1000 - 575, 6);
+        game.conservation = 0.25;
+        expect(spendOf()).toBeCloseTo(1000 - 431.25, 6);
+    });
+});
+
 describe('catalysts behind an endless action', () => {
     test('rows after an endless running action are still totaled, with a note saying so', async () => {
         const MILK = '/actions/milking/cow';
