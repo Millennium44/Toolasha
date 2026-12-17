@@ -1295,6 +1295,14 @@ export const settingsGroups = {
                     'more for one unit you hold than selling it after tax. Outputs are sold after tax whatever your K ' +
                     'marks say. Estimated prices are left out. Alchemy time is charged at "Your gold rate (gold/hr)".',
             },
+            inventory_transmuteDots: {
+                id: 'inventory_transmuteDots',
+                needsPrices: true,
+                label: 'Dot inventory items where transmuting beats selling',
+                type: 'checkbox',
+                default: false,
+                help: 'Puts a small dot on +0 inventory items where transmuting pays more per hour than selling, after your gold rate. Needs "Your gold rate (gold/hr)" set. Hover the dot for the figure. Off by default because it marks icons.',
+            },
             itemTooltip_expectedValue: {
                 id: 'itemTooltip_expectedValue',
                 needsPrices: true,
@@ -2297,6 +2305,15 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: "When the vendor pays at least as much as the market after tax, the Bulk Sell Assistant opens the item's inventory menu with All selected, so one click vendors the stack. Unenhanced items only.",
+                requires: 'market_bulkSellAssistant',
+            },
+            market_bulkSellTransmuteHint: {
+                id: 'market_bulkSellTransmuteHint',
+                needsPrices: true,
+                label: 'Market: Bulk sell hints when transmuting beats selling',
+                type: 'checkbox',
+                default: true,
+                help: 'When a step reaches a +0 item that transmutes for more per hour than selling it, after your gold rate, the strip says so and Skip leaves it unsold. The skipped items are listed when the run ends. Needs your gold rate set.',
                 requires: 'market_bulkSellAssistant',
             },
             market_bulkSellMinListingValue: {

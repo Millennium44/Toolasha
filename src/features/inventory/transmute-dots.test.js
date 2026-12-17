@@ -1,0 +1,220 @@
+/** @vitest-environment happy-dom */
+/**
+ * The dot on inventory items where transmuting beats selling. The figure is a fixture here (the helper has its
+ * own tests); what is under test is which tiles get a dot and when it is redrawn.
+ */
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const world = vi.hoisted(() => ({
+    settings: {},
+    gains: {},
+    actions: {},
+    calls: 0,
+    providers: new Map(),
+    anySettingListeners: new Set(),
+    priceListeners: new Set(),
+}));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (key) => world.settings[key],
+        onAnySettingChange: (cb) => {
+            world.anySettingListeners.add(cb);
+            return () => world.anySettingListeners.delete(cb);
+        },
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getInitClientData: () => ({ itemDetailMap: { '/items/gem': {}, '/items/rock': {} } }),
+        on: () => {},
+        off: () => {},
+    },
+}));
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        on: (cb) => world.priceListeners.add(cb),
+        off: (cb) => world.priceListeners.delete(cb),
+    },
+}));
+vi.mock('./inventory-badge-manager.js', () => ({
+    default: {
+        registerProvider: (name, fn) => world.providers.set(name, fn),
+        unregisterProvider: (name) => world.providers.delete(name),
+    },
+}));
+vi.mock('../market/alchemy-instead-of-buying.js', () => ({
+    itemAlchemyActions: (hrid) => world.actions[hrid] ?? ['transmute'],
+}));
+vi.mock('../market/transmute-beats-selling.js', () => ({
+    transmuteBeatsSelling: (hrid) => {
+        world.calls += 1;
+        return world.gains[hrid] ? { gainPerHour: world.gains[hrid] } : null;
+    },
+    transmuteBeatsSellingText: (gain) => `Transmuting beats selling: +${gain}/hr over your gold rate`,
+}));
+
+const dots = (await import('./transmute-dots.js')).default;
+
+/** The game's tile: a container holding an icon whose `use` names the item, and an enhancement level when above +0 */
+const tile = (slug, level = '') => {
+    const el = document.createElement('div');
+    el.className = 'Item_itemContainer__x';
+    el.innerHTML =
+        `<svg><use href="/sprite.svg#${slug}"></use></svg>` +
+        (level ? `<div class="Item_enhancementLevel__y">${level}</div>` : '');
+    return el;
+};
+const grid = (...tiles) => {
+    document.body.textContent = '';
+    const inv = document.createElement('div');
+    inv.className = 'Inventory_items__z';
+    tiles.forEach((t) => inv.appendChild(t));
+    document.body.appendChild(inv);
+    return inv;
+};
+const dotOf = (el) => el.querySelector('.toolasha-transmute-dot');
+const provide = (el) => world.providers.get('transmute-dots')(el);
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    world.settings = { inventory_transmuteDots: true };
+    world.gains = {};
+    world.actions = {};
+    world.calls = 0;
+    world.providers.clear();
+    world.anySettingListeners.clear();
+    world.priceListeners.clear();
+});
+
+afterEach(() => {
+    dots.cleanup();
+    vi.useRealTimers();
+});
+
+describe('which tiles get a dot', () => {
+    test('a +0 item whose transmute wins is dotted, with the hover line', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        const b = tile('rock');
+        grid(a, b);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+
+        expect(dotOf(a)).not.toBeNull();
+        expect(dotOf(a).title).toBe('Transmuting beats selling: +2K/hr over your gold rate');
+        expect(dotOf(b)).toBeNull();
+    });
+
+    test('an enhanced copy is never dotted', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem', '+3');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a)).toBeNull();
+    });
+
+    test('no figure (no gold rate, partial, selling wins) means no dot', () => {
+        // The helper returns null for each of those; the dot only draws what it is handed
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a)).toBeNull();
+    });
+
+    test('an item with no transmute action is not asked about at all', () => {
+        world.gains['/items/gem'] = '2K';
+        world.actions['/items/gem'] = ['coinify'];
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a)).toBeNull();
+        expect(world.calls).toBe(0);
+    });
+
+    test('the setting off draws nothing and registers nothing', () => {
+        world.settings.inventory_transmuteDots = false;
+        world.gains['/items/gem'] = '2K';
+        grid(tile('gem'));
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(document.querySelector('.toolasha-transmute-dot')).toBeNull();
+        expect(world.providers.size).toBe(0);
+    });
+});
+
+describe('redraws', () => {
+    test('a price change moves the dot with the figure, and takes it away when selling wins again', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a).title).toContain('+2K/hr');
+
+        world.gains['/items/gem'] = '9K';
+        world.priceListeners.forEach((cb) => cb());
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a).title).toContain('+9K/hr');
+        expect(document.querySelectorAll('.toolasha-transmute-dot')).toHaveLength(1);
+
+        delete world.gains['/items/gem'];
+        world.priceListeners.forEach((cb) => cb());
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a)).toBeNull();
+    });
+
+    test('a burst of price changes shares one sweep, and an unchanged grid is worked out once per item', () => {
+        world.gains['/items/gem'] = '2K';
+        grid(tile('gem'), tile('gem'));
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(world.calls).toBe(1);
+
+        for (let i = 0; i < 20; i += 1) world.priceListeners.forEach((cb) => cb());
+        vi.advanceTimersByTime(500);
+        expect(world.calls).toBe(2);
+    });
+
+    test('a tile React rebuilt is drawn by the provider from the memo, without working the figure out again', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        const inv = grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        const before = world.calls;
+
+        const rebuilt = tile('gem');
+        inv.replaceChildren(rebuilt);
+        provide(rebuilt);
+        expect(dotOf(rebuilt)).not.toBeNull();
+        expect(world.calls).toBe(before);
+    });
+
+    test('switching the setting off removes the dots at once', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        world.settings.inventory_transmuteDots = false;
+        world.anySettingListeners.forEach((cb) => cb());
+        expect(dotOf(a)).toBeNull();
+    });
+
+    test('cleanup removes the dots, the provider and the listeners', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        dots.cleanup();
+        expect(dotOf(a)).toBeNull();
+        expect(world.providers.size).toBe(0);
+        expect(world.priceListeners.size).toBe(0);
+        expect(world.anySettingListeners.size).toBe(0);
+    });
+});
