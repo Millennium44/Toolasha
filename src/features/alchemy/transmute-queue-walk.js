@@ -57,6 +57,9 @@ import {
     classifyTransmuteEntries,
     heldCounts,
 } from '../../utils/transmute-queue-items.js';
+import { consumablesPanel } from '../../utils/bundle-bridge.js';
+import { getItemPrices } from '../../utils/market-data.js';
+import { showToast } from '../../utils/toast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
@@ -156,6 +159,30 @@ export function chooseCatalyst(answer, owned) {
     };
 }
 
+/**
+ * The catalysts to buy before a walk: each best-but-unheld catalyst summed over every step that wants it, less what
+ * is held now. A row queued without its catalyst never picks one up later, so these are bought first.
+ *
+ * @param {Array<{hrid: string, count: number}>} wants - One entry per step whose best catalyst is not held
+ * @param {(hrid: string) => number} owned - Held count of a catalyst
+ * @param {(hrid: string) => number|null} askOf - What one costs to buy now, null when nobody sells it
+ * @returns {Array<{hrid: string, count: number, ask: number|null, cost: number|null}>} Short ones only, in the order
+ *   first wanted; `ask` and `cost` are null for a catalyst with no seller
+ */
+export function planCatalystBuys(wants, owned, askOf) {
+    const sums = new Map();
+    for (const { hrid, count } of wants) sums.set(hrid, (sums.get(hrid) || 0) + (count > 0 ? count : 1));
+    const plan = [];
+    for (const [hrid, sum] of sums) {
+        const short = Math.max(0, sum - (owned(hrid) || 0));
+        if (short <= 0) continue;
+        const ask = askOf(hrid);
+        const priced = Number.isFinite(ask) && ask > 0;
+        plan.push({ hrid, count: short, ask: priced ? ask : null, cost: priced ? short * ask : null });
+    }
+    return plan;
+}
+
 /** @param {string} type @returns {string} */
 const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
 
@@ -239,6 +266,8 @@ class TransmuteQueueWalk {
         this.waiting = false;
         this.message = '';
         this.ending = null;
+        /** The optional first step, 'buy catalysts': {items, phase: 'offer'|'buying'}, null once left */
+        this.buy = null;
     }
 
     /** The queue's rows from the character data, else the game's header. @private */
@@ -251,7 +280,7 @@ class TransmuteQueueWalk {
 
     /** The step on screen, or null */
     currentStep() {
-        return this.active ? this.steps[this.index] || null : null;
+        return this.active && !this.buy ? this.steps[this.index] || null : null;
     }
 
     /**
@@ -299,8 +328,68 @@ class TransmuteQueueWalk {
 
         this.active = true;
         this._listen();
-        this._beginStep(0);
+        this.buy = this._planBuy();
+        if (this.buy) this._render();
+        else this._beginStep(0);
         return { started: true, message: '' };
+    }
+
+    /**
+     * The catalysts every step will want, worked out ahead of the first step. Null when none is short and buyable.
+     * @returns {{items: Array, phase: 'offer'}|null}
+     * @private
+     */
+    _planBuy() {
+        const wants = [];
+        for (const step of this.steps) {
+            this._chooseCatalyst(step);
+            if (step.catalyst?.buyHrid) wants.push({ hrid: step.catalyst.buyHrid, count: step.buyCount });
+        }
+        const items = planCatalystBuys(wants, ownedCatalystCount, (hrid) => {
+            const prices = getItemPrices(hrid);
+            return prices?.askEstimated ? null : Number(prices?.ask);
+        });
+        // Only a catalyst somebody sells makes the step worth showing
+        if (!items.some((item) => item.ask !== null)) return null;
+        return { items, phase: 'offer' };
+    }
+
+    /** What stands short now (a catalyst bought, prices arrived): the step moves on when nothing buyable is left. @private */
+    _replanBuy() {
+        if (!this.buy) return;
+        const next = this._planBuy();
+        if (!next) {
+            this._leaveBuy();
+            return;
+        }
+        this.buy = { ...next, phase: this.buy.phase };
+        this._render();
+    }
+
+    /** Leave the buy step for step 1. Not a skipped item. @private */
+    _leaveBuy() {
+        this.buy = null;
+        this._beginStep(0);
+    }
+
+    /** The buy step's Buy: hand the list to the Consumables panel's Buy all walk, one form per catalyst. @private */
+    _pressBuy() {
+        const queue = this.buy.items
+            .filter((item) => item.ask !== null)
+            .map(({ hrid, count }) => ({ itemHrid: hrid, count }));
+        let started = false;
+        try {
+            started = consumablesPanel()?.startBuyWalk?.(queue) === true;
+        } catch (error) {
+            console.error('[TransmuteQueueWalk] Starting the catalyst buy walk failed:', error);
+        }
+        if (!started) {
+            showToast('The buy walk is not available here, so the walk goes on without buying catalysts.');
+            this._leaveBuy();
+            return;
+        }
+        this.buy.phase = 'buying';
+        this._render();
     }
 
     /**
@@ -315,7 +404,9 @@ class TransmuteQueueWalk {
         } catch (error) {
             console.error('[TransmuteQueueWalk] Expected value start failed:', error);
         }
-        if (this.runId === runId) this._refreshCatalyst();
+        if (this.runId !== runId) return;
+        if (this.buy) this._replanBuy();
+        else this._refreshCatalyst();
     }
 
     /**
@@ -562,6 +653,11 @@ class TransmuteQueueWalk {
      * @returns {boolean} Whether a press was sent
      */
     queueIt() {
+        if (this.active && this.buy) {
+            if (this.buy.phase === 'buying') this._leaveBuy();
+            else this._pressBuy();
+            return false;
+        }
         const step = this.currentStep();
         if (!step) return false;
         if (dataManager.getCurrentCharacterId?.() !== this.characterId) {
@@ -660,6 +756,10 @@ class TransmuteQueueWalk {
 
     /** The player's Skip. */
     skip() {
+        if (this.active && this.buy) {
+            this._leaveBuy();
+            return;
+        }
         const step = this.currentStep();
         if (step) this._skip(step, 'skipped');
     }
@@ -718,6 +818,10 @@ class TransmuteQueueWalk {
 
     /** An item that leaves the bag before it is queued is skipped. @private */
     _onItemsUpdated() {
+        if (this.buy) {
+            this._replanBuy();
+            return;
+        }
         const step = this.currentStep();
         if (!step || this.waiting) return;
         if (heldCounts(step.hrid).plain <= 0) {
@@ -779,7 +883,26 @@ class TransmuteQueueWalk {
         };
 
         const step = this.currentStep();
-        if (step) {
+        if (this.active && this.buy) {
+            const total = this.steps.length;
+            const buying = this.buy.phase === 'buying';
+            line(`Before step 1 of ${total}: buy catalysts for this walk`, 'step');
+            for (const item of this.buy.items) {
+                const name = catalystName({ hrid: item.hrid });
+                const price =
+                    item.cost === null ? 'no seller' : `~${formatKMB(item.cost)} coins (${formatKMB(item.ask)} each)`;
+                line(`${name} ×${formatWithSeparator(item.count)} — ${price}`, 'buy-item');
+            }
+            const sum = this.buy.items.reduce((acc, item) => acc + (item.cost || 0), 0);
+            if (sum > 0) line(`Total ~${formatKMB(sum)} coins`, 'buy-total');
+            line(
+                buying
+                    ? 'Buying: use the buy walk, then press Continue (the later steps pick the catalysts you hold).'
+                    : 'A row queued without its catalyst never uses one bought later.',
+                'status',
+                GAME_COLORS.textDim
+            );
+        } else if (step) {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
             line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
@@ -841,16 +964,18 @@ class TransmuteQueueWalk {
         const buttons = panel.querySelector('[data-role="buttons"]');
         const queueButton = buttons.querySelector('[data-role="queue"]');
         const skipButton = buttons.querySelector('[data-role="skip"]');
-        queueButton.hidden = !step;
-        queueButton.disabled = !step || this.waiting;
-        skipButton.hidden = !step;
+        const buyStep = this.active && this.buy;
+        queueButton.hidden = !step && !buyStep;
+        queueButton.disabled = (!step && !buyStep) || this.waiting;
+        skipButton.hidden = (!step && !buyStep) || (buyStep && this.buy.phase === 'buying');
+        queueButton.textContent = buyStep ? (this.buy.phase === 'buying' ? 'Continue' : 'Buy') : 'Queue it';
         // When every action loses, Skip is the highlighted choice and Queue it the quiet one
         const lose = Boolean(step?.loses);
         if (queueButton.dataset.variant !== (lose ? 'quiet' : 'primary')) {
             restyle(queueButton, lose ? 'quiet' : 'primary');
             restyle(skipButton, lose ? 'primary' : 'quiet');
         }
-        buttons.querySelector('[data-role="stop"]').textContent = step ? 'Stop' : 'Close';
+        buttons.querySelector('[data-role="stop"]').textContent = step || buyStep ? 'Stop' : 'Close';
     }
 
     /** @private */

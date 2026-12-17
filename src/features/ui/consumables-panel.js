@@ -2152,6 +2152,21 @@ class ConsumablesPanel {
         this._buyQueues.push({ label, queue: queue.slice() });
     }
 
+    /**
+     * Start the Buy-all walk on a list another feature built (the alchemy queue walk's catalysts): the same
+     * floating control and one recommended buy form per item, nothing bought until the game's confirm is pressed.
+     * @param {Array<{itemHrid: string, count: number}>} items
+     * @returns {boolean} Whether a walk started
+     */
+    startBuyWalk(items) {
+        const queue = (Array.isArray(items) ? items : [])
+            .filter((item) => item?.itemHrid && Number(item.count) > 0)
+            .map((item) => ({ itemHrid: item.itemHrid, count: Math.ceil(Number(item.count)) }));
+        if (!queue.length) return false;
+        this._startBuyAll(queue);
+        return true;
+    }
+
     _startBuyAll(queue) {
         this._buyWidgetHidden = false;
         this._buyQueue = queue.slice();

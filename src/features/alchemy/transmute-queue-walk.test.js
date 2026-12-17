@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
     characterData: null,
     tabs: [],
     geometry: {},
+    asks: {},
+    buyPanel: null,
     coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
 }));
 
@@ -79,6 +81,15 @@ vi.mock('../../core/websocket.js', () => ({
         off: (event, fn) => state.wsHandlers.get(event)?.delete(fn),
     },
 }));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPrices: (hrid) => (state.asks[hrid] ? { ask: state.asks[hrid], bid: 1 } : null),
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    consumablesPanel: () => state.buyPanel,
+}));
+vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('../../api/marketplace.js', () => ({ default: { priceVersion: 0, on: () => {}, off: () => {} } }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: true, initialize: () => {} } }));
 vi.mock('../market/alchemy-profit-calculator.js', () => ({
@@ -147,9 +158,11 @@ const {
     expectedCatalysts,
     ACCEPT_TIMEOUT_MS,
     PROTECT_LOCK_MS,
+    planCatalystBuys,
 } = await import('./transmute-queue-walk.js');
 const { classifyTransmuteEntries } = await import('../../utils/transmute-queue-items.js');
 const { clickThroughReact } = await import('../../utils/react-click.js');
+const { showToast } = await import('../../utils/toast.js');
 const { navigateToMarketplace } = await import('../../utils/marketplace-tabs.js');
 const { rankCatalystOptions } = await import('./alchemy-catalyst-mark.js');
 
@@ -235,6 +248,8 @@ beforeEach(() => {
     state.characterData = null;
     state.tabs = [];
     state.geometry = {};
+    state.asks = {};
+    state.buyPanel = { startBuyWalk: vi.fn(() => true) };
     state.answer = priced(100, 200, 300);
     state.details = {
         [CRYSTAL]: {
@@ -877,6 +892,118 @@ describe('the walk', () => {
             await vi.advanceTimersByTimeAsync(0);
             expect(walkPanel().style.left).toBe('300px');
             expect(walkPanel().style.top).toBe('200px');
+        });
+    });
+
+    describe('the catalyst buy step', () => {
+        const heldTypeOnly = () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
+        };
+
+        test('two steps wanting one catalyst are summed into one line with its cost, before step 1', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            expect(text()).toContain('Before step 1 of 2: buy catalysts for this walk');
+            const lines = [...walkPanel().querySelectorAll('[data-role="buy-item"]')];
+            expect(lines).toHaveLength(1);
+            const count = Number(/×(\d+)/.exec(lines[0].textContent)[1]);
+            // 13 for the crystal stack alone (see the buy-count test above); the gem stack adds its own
+            expect(count).toBeGreaterThan(13);
+            expect(lines[0].textContent).toContain('Prime Catalyst');
+            expect(text()).toContain('Total ~');
+            expect(walk.steps.every((step) => step.status === 'pending')).toBe(true);
+            expect(walk.skipped).toHaveLength(0);
+        });
+
+        test('nothing short goes straight to step 1, and so does a catalyst with no seller', async () => {
+            heldTypeOnly();
+            await startWalk();
+            expect(text()).toContain('Step 1 of 2');
+            expect(text()).not.toContain('buy catalysts for this walk');
+            walk.reset();
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3), stack(PRIME, 1000)];
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            expect(text()).toContain('Step 1 of 2');
+        });
+
+        test('held copies are subtracted and an unsold catalyst is listed as no seller, not summed', () => {
+            const owned = (hrid) => ({ a: 4, b: 0 })[hrid] || 0;
+            const ask = (hrid) => ({ a: 10, b: null })[hrid] ?? null;
+            const plan = planCatalystBuys(
+                [
+                    { hrid: 'a', count: 5 },
+                    { hrid: 'a', count: 3 },
+                    { hrid: 'b', count: 2 },
+                    { hrid: 'c', count: 1 },
+                ],
+                (hrid) => (hrid === 'c' ? 9 : owned(hrid)),
+                ask
+            );
+            expect(plan).toEqual([
+                { hrid: 'a', count: 4, ask: 10, cost: 40 },
+                { hrid: 'b', count: 2, ask: null, cost: null },
+            ]);
+        });
+
+        test('Skip goes to step 1 without counting a skipped item', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('skip');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(text()).toContain('Step 1 of 2');
+            expect(walk.skipped).toHaveLength(0);
+        });
+
+        test('Buy hands the list to the buy walk; Continue then starts step 1', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('queue');
+            expect(state.buyPanel.startBuyWalk).toHaveBeenCalledTimes(1);
+            const [queue] = state.buyPanel.startBuyWalk.mock.calls[0];
+            expect(queue).toHaveLength(1);
+            expect(queue[0].itemHrid).toBe(PRIME);
+            expect(text()).toContain('Buying');
+            expect(walkPanel().querySelector('[data-role="queue"]').textContent).toBe('Continue');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(text()).toContain('Step 1 of 2');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test('buying everything moves on by itself', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('queue');
+            state.inventory = [...state.inventory, stack(PRIME, 1000)];
+            emitDm('items_updated', {});
+            await vi.advanceTimersByTimeAsync(600);
+            expect(text()).toContain('Step 1 of 2');
+            expect(text()).toContain('catalyst: Prime Catalyst');
+        });
+
+        test('no buy walk in the page: a toast, and the walk goes on', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            state.buyPanel = null;
+            await startWalk();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(showToast).toHaveBeenCalledTimes(1);
+            expect(text()).toContain('Step 1 of 2');
+        });
+
+        test('Stop in the buy step ends the walk with nothing queued', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('stop');
+            expect(walk.active).toBe(false);
+            expect(text()).toContain('Stopped — queued 0');
         });
     });
 });
