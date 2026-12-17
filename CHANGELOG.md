@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Inventory dot when transmuting beats selling
+
+An optional small dot marks +0 inventory items where transmuting pays more per hour than selling, after your gold rate; hover it for the figure. Off by default.
+
+### Bulk sell says when to transmute instead
+
+When the Bulk Sell Assistant reaches an item that transmutes for more per hour than selling it, the strip says so and Skip keeps it; kept items are listed when the run ends.
+
+### Queue catalyst estimate notes retransmuting
+
+The Queued Actions catalyst total now says "(expected, counting retransmuted outputs)" when it counts items that transmute back into themselves or outputs of an earlier queued transmute.
+
 ### Catalysts needed for your queue
 
 The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
