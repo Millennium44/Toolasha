@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Custom tab headers no longer shift on hover
+
+The edit buttons that appear when you hover a custom tab's header keep their space, so header buttons stay put.
+Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each with its most profitable action (Coinify, Decompose or Transmute) on repeat with the best catalyst you hold, one press per item.
+
 ### Overbid panel can keep one listing quiet
 
 A listing can now be silenced on its own: it leaves the Overbid count and alerts, shows dimmed under Show hidden with a way to undo, and comes back once a better price beats it, you change its price, or it closes. Another script can silence a listing this way when you choose to hold it.

@@ -390,6 +390,14 @@ describe('Buy never buys without the player, or the wrong thing', () => {
         expect(toasts()).not.toContain('Could not open');
     });
 
+    test('startBuyWalk takes an outside list into the same walk, and refuses an empty or zero one', () => {
+        expect(consumablesPanel.startBuyWalk([])).toBe(false);
+        expect(consumablesPanel.startBuyWalk([{ itemHrid: shortfall[0].itemHrid, count: 0 }])).toBe(false);
+        expect(consumablesPanel._buyQueue || []).toEqual([]);
+        expect(consumablesPanel.startBuyWalk([{ itemHrid: shortfall[0].itemHrid, count: 2.2 }])).toBe(true);
+        expect(consumablesPanel._buyStep || consumablesPanel._buyQueue?.length).toBeTruthy();
+    });
+
     test('the live New Buy Listing modal: exactly its Post Buy Listing confirm is pressed, once', async () => {
         consumablesPanel._startBuyAll([shortfall[1], shortfall[0]]);
         await tick(400);

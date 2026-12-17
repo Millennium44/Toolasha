@@ -47,7 +47,7 @@ vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
     transmuteQueueWalk: () => state.walk,
 }));
 
-const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
+const { default: CustomTabsUI, PANEL_CSS } = await import('./custom-tabs-ui.js');
 const { addTab, setTabTransmuteButton, findTab, shownTabEntries } = await import('./custom-tabs-data.js');
 
 const INV = '/item_locations/inventory';
@@ -131,7 +131,7 @@ describe('Queue alchemy header button', () => {
         const config = {
             version: 1,
             tabs: [
-                { id: 'a', name: 'A', items: ['/items/cheese', '/items/plum'], children: [] },
+                { id: 'a', name: 'A', open: true, items: ['/items/cheese', '/items/plum'], children: [] },
                 {
                     id: 'tx',
                     name: 'TX',
@@ -162,6 +162,22 @@ describe('Queue alchemy header button', () => {
         test('the first tab keeps everything, line breaks dropped', () => {
             const first = { ...config.tabs[0], items: ['/items/cheese', '__linebreak__', '/items/plum'] };
             expect(shownTabEntries(config, first)).toEqual(['/items/cheese', '/items/plum']);
+        });
+    });
+
+    describe('the header does not shift on hover', () => {
+        const rule = (selector) => {
+            const match = PANEL_CSS.match(new RegExp(`${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`));
+            return match ? match[1] : '';
+        };
+
+        test('the edit icons keep their room: hidden by visibility, never by display', () => {
+            const base = rule('.toolasha-ct-section-actions');
+            expect(base).toContain('visibility: hidden');
+            expect(base).not.toContain('display: none');
+            const hover = rule('.toolasha-ct-section-header:hover .toolasha-ct-section-actions');
+            expect(hover).toContain('visibility: visible');
+            expect(hover).not.toContain('display');
         });
     });
 });

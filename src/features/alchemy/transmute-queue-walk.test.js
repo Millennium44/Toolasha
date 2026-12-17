@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
     characterData: null,
     tabs: [],
     geometry: {},
+    asks: {},
+    buyPanel: null,
     coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
 }));
 
@@ -35,6 +37,10 @@ vi.mock('../../utils/panel-geometry.js', async (importOriginal) => ({
     saveGeometry: async (key, geometry) => {
         state.geometry[key] = { ...state.geometry[key], ...geometry };
     },
+    saveCollapsed: async (key, collapsed) => {
+        state.geometry[key] = { ...state.geometry[key], collapsed };
+    },
+    wasCollapsed: async (key) => Boolean(state.geometry[key]?.collapsed),
     restoreGeometry: async (panel, key) => {
         const saved = state.geometry[key];
         if (!saved || !panel.isConnected) return;
@@ -79,6 +85,15 @@ vi.mock('../../core/websocket.js', () => ({
         off: (event, fn) => state.wsHandlers.get(event)?.delete(fn),
     },
 }));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPrices: (hrid) => (state.asks[hrid] ? { ask: state.asks[hrid], bid: 1 } : null),
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    consumablesPanel: () => state.buyPanel,
+}));
+vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('../../api/marketplace.js', () => ({ default: { priceVersion: 0, on: () => {}, off: () => {} } }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: true, initialize: () => {} } }));
 vi.mock('../market/alchemy-profit-calculator.js', () => ({
@@ -147,9 +162,12 @@ const {
     expectedCatalysts,
     ACCEPT_TIMEOUT_MS,
     PROTECT_LOCK_MS,
+    planCatalystBuys,
 } = await import('./transmute-queue-walk.js');
 const { classifyTransmuteEntries } = await import('../../utils/transmute-queue-items.js');
 const { clickThroughReact } = await import('../../utils/react-click.js');
+const { showToast } = await import('../../utils/toast.js');
+const { selectCatalyst } = await import('./transmute-queue-game.js');
 const { navigateToMarketplace } = await import('../../utils/marketplace-tabs.js');
 const { rankCatalystOptions } = await import('./alchemy-catalyst-mark.js');
 
@@ -184,6 +202,9 @@ const priced = (none, type, prime) => ({
     missingTea: false,
 });
 
+/** What the game's catalyst slot holds in a drawn panel: by default the player has put the best held catalyst in */
+let slotHolds = 'prime_catalyst';
+
 function drawPanel(queueHeader = 'Queued Actions (1/3)', buttons = null) {
     document.body.innerHTML = `
         <div class="Header_queue__x"><div>${queueHeader}</div></div>
@@ -192,7 +213,11 @@ function drawPanel(queueHeader = 'Queued Actions (1/3)', buttons = null) {
                 <div class="Item_itemContainer__c"><svg><use href="/s.svg#nothing"></use></svg></div>
             </div>
             <div class="SkillActionDetail_maxActionCountInput__d"><input value="1" /></div>
-            <div class="SkillActionDetail_catalystItemInputContainer__e"><div class="ItemSelector_emptySlot__f"></div></div>
+            <div class="SkillActionDetail_catalystItemInputContainer__e">${
+                slotHolds
+                    ? `<div class="Item_itemContainer__c"><svg><use href="/s.svg#${slotHolds}"></use></svg></div>`
+                    : '<div class="ItemSelector_emptySlot__f"></div>'
+            }</div>
             <div class="SkillActionDetail_buttonsContainer__g">${
                 buttons ??
                 '<button class="Button_button__h Button_success__6d6kU">Start Now</button>' +
@@ -200,6 +225,13 @@ function drawPanel(queueHeader = 'Queued Actions (1/3)', buttons = null) {
             }</div>
         </div>`;
 }
+
+/** The player has the game's catalyst slot hold this item (or nothing) */
+const holdInSlot = (name) => {
+    document.querySelector('[class*="catalystItemInputContainer"]').innerHTML = name
+        ? `<div class="Item_itemContainer__c"><svg><use href="/s.svg#${name}"></use></svg></div>`
+        : '<div class="ItemSelector_emptySlot__f"></div>';
+};
 
 const walkPanel = () => document.getElementById('mwi-transmute-queue-walk');
 const text = () => walkPanel()?.textContent || '';
@@ -235,6 +267,10 @@ beforeEach(() => {
     state.characterData = null;
     state.tabs = [];
     state.geometry = {};
+    slotHolds = 'prime_catalyst';
+    walk.collapsed = false;
+    state.asks = {};
+    state.buyPanel = { startBuyWalk: vi.fn(() => true) };
     state.answer = priced(100, 200, 300);
     state.details = {
         [CRYSTAL]: {
@@ -398,9 +434,6 @@ describe('the walk', () => {
         await startWalk();
         expect(text()).toContain('catalyst: Catalyst of Transmutation (best held)');
         expect(text()).toContain('Best catalyst is Prime Catalyst — you hold none; buy ~13');
-        expect(document.querySelector('[class*="catalystItemInputContainer"] use').getAttribute('href')).toContain(
-            'catalyst_of_transmutation'
-        );
         walkPanel().querySelector('[data-role="market"]').click();
         expect(navigateToMarketplace).toHaveBeenCalledWith(PRIME);
     });
@@ -429,11 +462,42 @@ describe('the walk', () => {
         expect(text()).toContain('Step 2 of 2: Star Gem');
     });
 
-    test('a row for another item, or one that was already queued, is not this step', async () => {
-        state.actions = [row(1, CRYSTAL)];
+    test('a row for another item is not this step', async () => {
         await startWalk();
-        emitWs('actions_updated', { endCharacterActions: [row(1, CRYSTAL), row(2, GEM)] });
+        emitWs('actions_updated', { endCharacterActions: [row(2, GEM)] });
         expect(text()).toContain('Step 1 of 2: Crystal Shard');
+    });
+
+    test('an item already queued for the same action is skipped as already queued; another action does not skip it', async () => {
+        state.actions = [row(1, CRYSTAL), row(2, GEM, null, COINIFY)];
+        await startWalk();
+        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Skipped Crystal Shard: already queued');
+        walk.reset();
+        // The same item under a different action: not skipped
+        state.actions = [row(1, CRYSTAL, null, COINIFY)];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('Step 1 of 1: Crystal Shard');
+        expect(walk.skipped).toHaveLength(0);
+    });
+
+    test('a row the player queues by hand while an earlier step is open skips that step when it is reached', async () => {
+        await startWalk([CRYSTAL, GEM]);
+        state.actions = [row(5, GEM)];
+        press('skip');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(text()).toContain('Skipped Star Gem: already queued');
+        expect(walk.active).toBe(false);
+        expect(text()).toContain('skipped 2');
+    });
+
+    test('a row present at login but gone from the current queue does not skip the item', async () => {
+        // characterData.characterActions is the login snapshot and never updates
+        state.characterData = { characterActions: [row(5, CRYSTAL)], characterInfo: { actionQueueCap: 5 } };
+        state.actions = [];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('Step 1 of 1: Crystal Shard');
+        expect(walk.skipped).toHaveLength(0);
     });
 
     test('Skip moves on and Stop ends with what is left', async () => {
@@ -669,6 +733,7 @@ describe('the walk', () => {
             missingTea: false,
         };
         state.inventory = [stack(CHARM, 6), stack('/items/catalyst_of_coinification', 2)];
+        holdInSlot('catalyst_of_coinification');
         await startWalk([CHARM]);
         expect(text()).toContain('Step 1 of 1: Basic Ranged Charm ×6');
         expect(text()).toContain('Coinify · ∞ · catalyst: Catalyst of Coinification (best)');
@@ -877,6 +942,307 @@ describe('the walk', () => {
             await vi.advanceTimersByTimeAsync(0);
             expect(walkPanel().style.left).toBe('300px');
             expect(walkPanel().style.top).toBe('200px');
+        });
+    });
+
+    describe('the catalyst buy step', () => {
+        const heldTypeOnly = () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
+        };
+
+        test('two steps wanting one catalyst are summed into one line with its cost, before step 1', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            expect(text()).toContain('Before step 1 of 2: buy catalysts for this walk');
+            const lines = [...walkPanel().querySelectorAll('[data-role="buy-item"]')];
+            expect(lines).toHaveLength(1);
+            const count = Number(/×(\d+)/.exec(lines[0].textContent)[1]);
+            // 13 for the crystal stack alone (see the buy-count test above); the gem stack adds its own
+            expect(count).toBeGreaterThan(13);
+            expect(lines[0].textContent).toContain('Prime Catalyst');
+            expect(text()).toContain('Total ~');
+            expect(walk.steps.every((step) => step.status === 'pending')).toBe(true);
+            expect(walk.skipped).toHaveLength(0);
+        });
+
+        test('holding one copy of the best catalyst still offers the rest, and a partial purchase still shows what is left', async () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(PRIME, 1)];
+            state.asks[PRIME] = 1000;
+            await startWalk([CRYSTAL]);
+            // 13 are needed for the 20 crystal shards (see the buy-count test); 1 is held
+            expect(walkPanel().querySelector('[data-role="buy-item"]').textContent).toContain('×12');
+            state.inventory = [stack(CRYSTAL, 20), stack(PRIME, 8)];
+            emitDm('items_updated', {});
+            expect(walkPanel().querySelector('[data-role="buy-item"]').textContent).toContain('×5');
+            expect(text()).toContain('Before step 1');
+        });
+
+        test('a stack that halves during the buy step shrinks the offer; one that empties is left out', async () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 20), stack(TYPE, 3)];
+            state.asks[PRIME] = 1000;
+            await startWalk([CRYSTAL, GEM]);
+            const count = () =>
+                Number(/×(\d+)/.exec(walkPanel().querySelector('[data-role="buy-item"]').textContent)[1]);
+            const before = count();
+            state.inventory = [stack(CRYSTAL, 10), stack(GEM, 20), stack(TYPE, 3)];
+            emitDm('items_updated', {});
+            const halved = count();
+            expect(halved).toBeLessThan(before);
+            state.inventory = [stack(CRYSTAL, 0), stack(GEM, 20), stack(TYPE, 3)];
+            emitDm('items_updated', {});
+            const without = count();
+            expect(without).toBeLessThan(halved);
+            // Only the gem stack is left in the plan: the same figure a walk over the gems alone offers
+            walk.reset();
+            await startWalk([GEM]);
+            expect(count()).toBe(without);
+        });
+
+        test('nothing short goes straight to step 1, and so does a catalyst with no seller', async () => {
+            heldTypeOnly();
+            await startWalk();
+            expect(text()).toContain('Step 1 of 2');
+            expect(text()).not.toContain('buy catalysts for this walk');
+            walk.reset();
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3), stack(PRIME, 1000)];
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            expect(text()).toContain('Step 1 of 2');
+        });
+
+        test('held copies are subtracted and an unsold catalyst is listed as no seller, not summed', () => {
+            const owned = (hrid) => ({ a: 4, b: 0 })[hrid] || 0;
+            const ask = (hrid) => ({ a: 10, b: null })[hrid] ?? null;
+            const plan = planCatalystBuys(
+                [
+                    { hrid: 'a', count: 5 },
+                    { hrid: 'a', count: 3 },
+                    { hrid: 'b', count: 2 },
+                    { hrid: 'c', count: 1 },
+                ],
+                (hrid) => (hrid === 'c' ? 9 : owned(hrid)),
+                ask
+            );
+            expect(plan).toEqual([
+                { hrid: 'a', count: 4, ask: 10, cost: 40 },
+                { hrid: 'b', count: 2, ask: null, cost: null },
+            ]);
+        });
+
+        test('Skip goes to step 1 without counting a skipped item', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('skip');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(text()).toContain('Step 1 of 2');
+            expect(walk.skipped).toHaveLength(0);
+        });
+
+        test('Buy hands the list to the buy walk; Continue then starts step 1', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('queue');
+            expect(state.buyPanel.startBuyWalk).toHaveBeenCalledTimes(1);
+            const [queue] = state.buyPanel.startBuyWalk.mock.calls[0];
+            expect(queue).toHaveLength(1);
+            expect(queue[0].itemHrid).toBe(PRIME);
+            expect(text()).toContain('Buying');
+            expect(walkPanel().querySelector('[data-role="queue"]').textContent).toBe('Continue');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(text()).toContain('Step 1 of 2');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test('buying everything moves on by itself', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('queue');
+            state.inventory = [...state.inventory, stack(PRIME, 1000)];
+            emitDm('items_updated', {});
+            await vi.advanceTimersByTimeAsync(600);
+            expect(text()).toContain('Step 1 of 2');
+            expect(text()).toContain('catalyst: Prime Catalyst');
+        });
+
+        test('no buy walk in the page: a toast, and the walk goes on', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            state.buyPanel = null;
+            await startWalk();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(showToast).toHaveBeenCalledTimes(1);
+            expect(text()).toContain('Step 1 of 2');
+        });
+
+        test('Stop in the buy step ends the walk with nothing queued', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            press('stop');
+            expect(walk.active).toBe(false);
+            expect(text()).toContain('Stopped — queued 0');
+        });
+    });
+
+    describe('the alchemy panel gone or on another item', () => {
+        const navigated = async () => (await import('../../utils/item-navigation.js')).navigateToAlchemyItem;
+
+        test('panel gone: Queue it asks the game to open it again, and queues only on the next press', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const navigate = await navigated();
+            // The player went to the Shop: the alchemy panel left the page
+            const gamePage = [...document.body.children].filter((el) => el.id !== 'mwi-transmute-queue-walk');
+            gamePage.forEach((el) => el.remove());
+            await vi.advanceTimersByTimeAsync(9000);
+            navigate.mockClear();
+            walk.steps[0].openedAt = Date.now() - 20000;
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            document.body.append(...gamePage);
+            await vi.advanceTimersByTimeAsync(600);
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('panel on a different item: Queue it selects the step item again and does not press', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const navigate = await navigated();
+            document.querySelector('[data-test="item"] use').setAttribute('href', '/s.svg#other');
+            walk.steps[0].openedAt = Date.now() - 20000;
+            navigate.mockClear();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test('it never opens: after the window the panel says so and offers Open Alchemy again', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const navigate = await navigated();
+            [...document.body.children]
+                .filter((el) => el.id !== 'mwi-transmute-queue-walk')
+                .forEach((el) => el.remove());
+            await vi.advanceTimersByTimeAsync(9000);
+            expect(text()).toContain('Alchemy did not open');
+            const again = walkPanel().querySelector('[data-role="reopen"]');
+            expect(again).not.toBeNull();
+            navigate.mockClear();
+            again.click();
+            expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
+            expect(text()).toContain('Opening Alchemy');
+        });
+    });
+
+    describe('folding the panel', () => {
+        test('the toggle folds the panel to the title and step line and unfolds it again; the choice is saved', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const toggle = () => walkPanel().querySelector('[data-role="collapse"]');
+            expect(text()).toContain('catalyst:');
+            toggle().click();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(text()).toContain('Step 1 of 2: Crystal Shard ×20');
+            expect(text()).not.toContain('catalyst:');
+            // Folded, only Stop is left, so a folded walk can still be stopped
+            const role = (r) => walkPanel().querySelector(`[data-role="${r}"]`);
+            expect(role('queue').hidden).toBe(true);
+            expect(role('skip').hidden).toBe(true);
+            expect(role('stop').hidden).toBe(false);
+            expect(state.geometry['transmute-queue-walk'].collapsed).toBe(true);
+            toggle().click();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(text()).toContain('catalyst:');
+            expect(walkPanel().querySelector('[data-role="buttons"]').style.display).toBe('flex');
+            expect(walkPanel().querySelector('[data-role="queue"]').hidden).toBe(false);
+            expect(state.geometry['transmute-queue-walk'].collapsed).toBe(false);
+        });
+
+        test('a fold survives a new start()', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            walkPanel().querySelector('[data-role="collapse"]').click();
+            walk.reset();
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(text()).not.toContain('catalyst:');
+            expect(text()).toContain('Step 1 of 1');
+        });
+    });
+
+    describe("the catalyst slot is filled only by the player's own press", () => {
+        const slotHref = () =>
+            document.querySelector('[class*="catalystItemInputContainer"] use')?.getAttribute('href') ?? null;
+        const mainButton = () => walkPanel().querySelector('[data-role="queue"]');
+
+        test('arrival, the ticks and a later re-rank leave the slot alone', async () => {
+            holdInSlot(null);
+            selectCatalyst.mockClear();
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(9000);
+            state.inventory = [...state.inventory, stack(PRIME, 4)];
+            emitDm('items_updated', {});
+            await vi.advanceTimersByTimeAsync(600);
+            expect(selectCatalyst).not.toHaveBeenCalled();
+            expect(slotHref()).toBeNull();
+        });
+
+        test('Put catalyst in fills the slot and presses nothing; the next press queues', async () => {
+            holdInSlot(null);
+            selectCatalyst.mockClear();
+            clickThroughReact.mockClear();
+            await startWalk([CRYSTAL]);
+            expect(mainButton().textContent).toBe('Put catalyst in');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(300);
+            expect(selectCatalyst).toHaveBeenCalledWith(expect.anything(), PRIME);
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            expect(text()).toContain('Catalyst in — press Queue it');
+            expect(mainButton().textContent).toBe('Queue it');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+            expect(selectCatalyst).toHaveBeenCalledTimes(1);
+        });
+
+        test('already in the slot: a single Queue it', async () => {
+            selectCatalyst.mockClear();
+            await startWalk([CRYSTAL]);
+            expect(mainButton().textContent).toBe('Queue it');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(selectCatalyst).not.toHaveBeenCalled();
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('no catalyst chosen or none held: a single Queue it', async () => {
+            holdInSlot(null);
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5)];
+            selectCatalyst.mockClear();
+            await startWalk([CRYSTAL]);
+            expect(mainButton().textContent).toBe('Queue it');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(selectCatalyst).not.toHaveBeenCalled();
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('a slot that never takes it: a message and still no Add Queue', async () => {
+            holdInSlot(null);
+            await startWalk([CRYSTAL]);
+            selectCatalyst.mockImplementationOnce(() => true);
+            clickThroughReact.mockClear();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(text()).toContain('The catalyst slot did not take Prime Catalyst');
+            expect(clickThroughReact).not.toHaveBeenCalled();
         });
     });
 });

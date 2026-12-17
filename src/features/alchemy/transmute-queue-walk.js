@@ -57,11 +57,14 @@ import {
     classifyTransmuteEntries,
     heldCounts,
 } from '../../utils/transmute-queue-items.js';
+import { consumablesPanel } from '../../utils/bundle-bridge.js';
+import { getItemPrices } from '../../utils/market-data.js';
+import { showToast } from '../../utils/toast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
-import { restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
+import { restoreGeometry, saveGeometry, saveCollapsed, wasCollapsed } from '../../utils/panel-geometry.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 const GEOMETRY_KEY = 'transmute-queue-walk';
@@ -73,6 +76,12 @@ const SETUP_TICK_MS = 250;
 /** How long after a step opens the walk may put the panel right; after that the player is in charge of it */
 const ASSERT_WINDOW_MS = 8000;
 /** The amber the talisman advisor marks with: something for the player to act on */
+/** How often a missing alchemy panel is asked for again inside a step's window */
+const REOPEN_EVERY_MS = 2000;
+/** How long Queue it waits for the game to show a catalyst the walk just put in the slot */
+const CATALYST_WAIT_MS = 1500;
+const CATALYST_POLL_MS = 100;
+const DID_NOT_OPEN = 'Alchemy did not open — press Open Alchemy again.';
 const WARN_COLOR = '#f5c542';
 /**
  * A protected item's Queue it is two presses, timed as the alchemy action protection times its own: the first arms
@@ -156,6 +165,30 @@ export function chooseCatalyst(answer, owned) {
     };
 }
 
+/**
+ * The catalysts to buy before a walk: each best-but-unheld catalyst summed over every step that wants it, less what
+ * is held now. A row queued without its catalyst never picks one up later, so these are bought first.
+ *
+ * @param {Array<{hrid: string, count: number}>} wants - One entry per step whose best catalyst is not held
+ * @param {(hrid: string) => number} owned - Held count of a catalyst
+ * @param {(hrid: string) => number|null} askOf - What one costs to buy now, null when nobody sells it
+ * @returns {Array<{hrid: string, count: number, ask: number|null, cost: number|null}>} Short ones only, in the order
+ *   first wanted; `ask` and `cost` are null for a catalyst with no seller
+ */
+export function planCatalystBuys(wants, owned, askOf) {
+    const sums = new Map();
+    for (const { hrid, count } of wants) sums.set(hrid, (sums.get(hrid) || 0) + (count > 0 ? count : 1));
+    const plan = [];
+    for (const [hrid, sum] of sums) {
+        const short = Math.max(0, sum - (owned(hrid) || 0));
+        if (short <= 0) continue;
+        const ask = askOf(hrid);
+        const priced = Number.isFinite(ask) && ask > 0;
+        plan.push({ hrid, count: short, ask: priced ? ask : null, cost: priced ? short * ask : null });
+    }
+    return plan;
+}
+
 /** @param {string} type @returns {string} */
 const actionLabel = (type) => type.charAt(0).toUpperCase() + type.slice(1);
 
@@ -223,6 +256,8 @@ class TransmuteQueueWalk {
         this.timers = createTimerRegistry();
         this.unsubscribers = [];
         this.panelCleanup = null;
+        /** The panel folded to its step line; kept across walks and saved with the panel's geometry */
+        this.collapsed = false;
         this._reset();
     }
 
@@ -239,6 +274,8 @@ class TransmuteQueueWalk {
         this.waiting = false;
         this.message = '';
         this.ending = null;
+        /** The optional first step, 'buy catalysts': {items, phase: 'offer'|'buying'}, null once left */
+        this.buy = null;
     }
 
     /** The queue's rows from the character data, else the game's header. @private */
@@ -251,7 +288,7 @@ class TransmuteQueueWalk {
 
     /** The step on screen, or null */
     currentStep() {
-        return this.active ? this.steps[this.index] || null : null;
+        return this.active && !this.buy ? this.steps[this.index] || null : null;
     }
 
     /**
@@ -299,8 +336,74 @@ class TransmuteQueueWalk {
 
         this.active = true;
         this._listen();
-        this._beginStep(0);
+        this.buy = this._planBuy();
+        if (this.buy) this._render();
+        else this._beginStep(0);
         return { started: true, message: '' };
+    }
+
+    /**
+     * The catalysts every step will want, worked out ahead of the first step. Null when none is short and buyable.
+     * @returns {{items: Array, phase: 'offer'}|null}
+     * @private
+     */
+    _planBuy() {
+        const wants = [];
+        for (const step of this.steps) {
+            // The stack as it is now: one that was consumed or sold needs fewer catalysts, an empty one none (the walk
+            // skips it when it reaches it, as _beginStep does for a step no longer held)
+            const held = heldCounts(step.hrid).plain;
+            if (held <= 0) continue;
+            step.held = held;
+            this._chooseCatalyst(step);
+            if (this._alreadyQueued(step)) continue;
+            if (step.catalyst?.best) wants.push({ hrid: step.catalyst.best, count: step.buyCount });
+        }
+        const items = planCatalystBuys(wants, ownedCatalystCount, (hrid) => {
+            const prices = getItemPrices(hrid);
+            return prices?.askEstimated ? null : Number(prices?.ask);
+        });
+        // Only a catalyst somebody sells makes the step worth showing
+        if (!items.some((item) => item.ask !== null)) return null;
+        return { items, phase: 'offer' };
+    }
+
+    /** What stands short now (a catalyst bought, prices arrived): the step moves on when nothing buyable is left. @private */
+    _replanBuy() {
+        if (!this.buy) return;
+        const next = this._planBuy();
+        if (!next) {
+            this._leaveBuy();
+            return;
+        }
+        this.buy = { ...next, phase: this.buy.phase };
+        this._render();
+    }
+
+    /** Leave the buy step for step 1. Not a skipped item. @private */
+    _leaveBuy() {
+        this.buy = null;
+        this._beginStep(0);
+    }
+
+    /** The buy step's Buy: hand the list to the Consumables panel's Buy all walk, one form per catalyst. @private */
+    _pressBuy() {
+        const queue = this.buy.items
+            .filter((item) => item.ask !== null)
+            .map(({ hrid, count }) => ({ itemHrid: hrid, count }));
+        let started = false;
+        try {
+            started = consumablesPanel()?.startBuyWalk?.(queue) === true;
+        } catch (error) {
+            console.error('[TransmuteQueueWalk] Starting the catalyst buy walk failed:', error);
+        }
+        if (!started) {
+            showToast('The buy walk is not available here, so the walk goes on without buying catalysts.');
+            this._leaveBuy();
+            return;
+        }
+        this.buy.phase = 'buying';
+        this._render();
     }
 
     /**
@@ -315,7 +418,9 @@ class TransmuteQueueWalk {
         } catch (error) {
             console.error('[TransmuteQueueWalk] Expected value start failed:', error);
         }
-        if (this.runId === runId) this._refreshCatalyst();
+        if (this.runId !== runId) return;
+        if (this.buy) this._replanBuy();
+        else this._refreshCatalyst();
     }
 
     /**
@@ -357,6 +462,22 @@ class TransmuteQueueWalk {
         this.unsubscribers.push(() => dataManager.off?.('character_switching', onSwitch));
     }
 
+    /**
+     * Whether the queue already holds a row of this step's action on this item (queued by hand, or by an earlier
+     * walk). Read from the data manager's live queue, so a row the player added mid-walk counts and one that has finished does not.
+     * @param {Object} step
+     * @returns {boolean}
+     * @private
+     */
+    _alreadyQueued(step) {
+        // The data manager's queue is the live one; characterData.characterActions is the login snapshot and never updates
+        const rows = dataManager.getCurrentActions?.() || [];
+        const action = alchemyActionHrid(step.action);
+        return rows.some(
+            (row) => row?.actionHrid === action && parseItemHash(row.primaryItemHash).itemHrid === step.hrid
+        );
+    }
+
     /** Ids of the alchemy rows the queue holds now, whichever action. @private */
     _alchemyIds() {
         const hrids = ALCHEMY_ACTION_TYPES.map(alchemyActionHrid);
@@ -396,12 +517,39 @@ class TransmuteQueueWalk {
         }
 
         this._chooseCatalyst(step);
+        if (this._alreadyQueued(step)) {
+            this._skip(step, 'already queued');
+            return;
+        }
         this.queuedBefore = this._alchemyIds();
-        step.openedAt = Date.now();
-        navigateToAlchemyItem(step.hrid, step.action);
-        selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
+        this._openStep(step);
         this._render();
         this.timers.scheduleTimeout(() => this._tick(step), SETUP_TICK_MS);
+    }
+
+    /**
+     * Ask the game to open Alchemy on the step's item and action tab, and open the short window in which the ticks put
+     * ∞ and the catalyst right. The one open path: a step's arrival, a Queue it that finds the panel gone or on another
+     * item, and the Open Alchemy again button all come through here. Not a queue action: the press of Queue it is
+     * still the player's own, once the panel shows the step.
+     * @param {Object} step
+     * @private
+     */
+    _openStep(step) {
+        step.openedAt = Date.now();
+        step.openCalledAt = step.openedAt;
+        navigateToAlchemyItem(step.hrid, step.action);
+        selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
+    }
+
+    /** The player's Open Alchemy again (and a Queue it that finds the panel not on the step). */
+    reopen() {
+        const step = this.currentStep();
+        if (!step) return;
+        this.message = '';
+        this._openStep(step);
+        step.problem = this._problem(step, readTransmuteSetup());
+        this._render();
     }
 
     /** @private */
@@ -423,8 +571,10 @@ class TransmuteQueueWalk {
         const choice = chooseCatalyst(answer, ownedCatalystCount);
         step.catalyst = choice;
         step.buyCount = null;
-        if (choice.buyHrid) {
-            const key = answer?.options.find((option) => option.hrid === choice.buyHrid)?.key;
+        // The count of the best catalyst the whole stack uses, whether or not any is held: the buy plan subtracts what
+        // is in the bag, so holding one copy of 168 needed still leaves 167 to buy
+        if (choice.best) {
+            const key = answer?.options.find((option) => option.hrid === choice.best)?.key;
             step.buyCount = this._buyCount(step, key);
         }
     }
@@ -516,15 +666,19 @@ class TransmuteQueueWalk {
         if (this.currentStep() !== step) return;
         const setup = readTransmuteSetup();
         const mayAssert = Date.now() - step.openedAt <= ASSERT_WINDOW_MS && !this.waiting;
+        if (mayAssert && !setup.panel && Date.now() - (step.openCalledAt ?? 0) >= REOPEN_EVERY_MS) {
+            // The panel has gone (the player left Alchemy for another page): ask the game for it again
+            step.openCalledAt = Date.now();
+            navigateToAlchemyItem(step.hrid, step.action);
+        }
         if (mayAssert && setup.panel) {
             if (setup.itemHrid !== step.hrid) {
                 navigateToAlchemyItem(step.hrid, step.action);
             } else if (setup.tab !== null && setup.tab !== step.action) {
                 selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
-            } else {
-                if (!setup.infinite) setRepeatInfinite(setup.panel);
-                const pick = step.catalyst?.pick ?? null;
-                if (pick && setup.catalyst !== pick) selectCatalyst(setup.panel, pick);
+            } else if (!setup.infinite) {
+                // The catalyst slot is never filled here: only the player's own "Put catalyst in" press does that
+                setRepeatInfinite(setup.panel);
             }
         }
         if (this.armed && setup.itemHrid !== this.armed.hrid) this._disarm('');
@@ -542,7 +696,9 @@ class TransmuteQueueWalk {
      * @private
      */
     _problem(step, setup) {
-        if (!setup.panel) return 'Opening Alchemy…';
+        if (!setup.panel) {
+            return Date.now() - (step.openedAt ?? 0) > ASSERT_WINDOW_MS ? DID_NOT_OPEN : 'Opening Alchemy…';
+        }
         if (setup.itemHrid !== step.hrid) return `The panel does not show ${step.name} yet.`;
         if (setup.tab !== null && setup.tab !== step.action) return `Open the ${actionLabel(step.action)} tab.`;
         if (!setup.infinite) return 'Set Repeat to ∞.';
@@ -551,7 +707,7 @@ class TransmuteQueueWalk {
         if (setup.catalyst !== pick) {
             const slotName = setup.catalyst ? catalystName({ hrid: setup.catalyst }) : 'nothing';
             return pick
-                ? `The catalyst slot holds ${slotName}; choose ${catalystName({ hrid: pick })}.`
+                ? `The catalyst slot holds ${slotName}; press Put catalyst in for ${catalystName({ hrid: pick })}.`
                 : `The catalyst slot holds ${slotName}; remove it for no catalyst.`;
         }
         return '';
@@ -562,6 +718,11 @@ class TransmuteQueueWalk {
      * @returns {boolean} Whether a press was sent
      */
     queueIt() {
+        if (this.active && this.buy) {
+            if (this.buy.phase === 'buying') this._leaveBuy();
+            else this._pressBuy();
+            return false;
+        }
         const step = this.currentStep();
         if (!step) return false;
         if (dataManager.getCurrentCharacterId?.() !== this.characterId) {
@@ -573,6 +734,17 @@ class TransmuteQueueWalk {
         if (this.waiting) return false;
 
         const setup = readTransmuteSetup();
+        if (!setup.panel || setup.itemHrid !== step.hrid || (setup.tab !== null && setup.tab !== step.action)) {
+            // Not showing this step (left for another page, or on another item or tab): open it again by the step's own
+            // path and let the player press Queue it once it shows
+            this.reopen();
+            return false;
+        }
+        // The chosen catalyst is held but not in the slot: this press fills the slot and nothing else
+        if (this._needsCatalystFill(step, setup)) {
+            this._putCatalyst(step, setup.panel, step.catalyst.pick);
+            return false;
+        }
         const problem = this._problem(step, setup);
         if (problem) return this._say(problem);
         if (heldCounts(step.hrid).plain <= 0) {
@@ -621,6 +793,61 @@ class TransmuteQueueWalk {
     }
 
     /**
+     * Whether the primary button is "Put catalyst in": the step's chosen catalyst is held, the panel shows the step,
+     * and the slot holds something else.
+     * @param {Object} step
+     * @param {Object} setup - From readTransmuteSetup
+     * @returns {boolean}
+     * @private
+     */
+    _needsCatalystFill(step, setup) {
+        const pick = step.catalyst?.pick ?? null;
+        return Boolean(
+            pick &&
+            setup.panel &&
+            setup.itemHrid === step.hrid &&
+            (setup.tab === null || setup.tab === step.action) &&
+            setup.catalyst !== undefined &&
+            setup.catalyst !== pick
+        );
+    }
+
+    /**
+     * The player's "Put catalyst in": select the step's catalyst in the game's slot and wait (bounded) for the game
+     * to show it. Presses nothing else; the next press of the button is Queue it.
+     * @param {Object} step
+     * @param {Element} panel
+     * @param {string} pick - Catalyst hrid
+     * @private
+     */
+    _putCatalyst(step, panel, pick) {
+        const name = catalystName({ hrid: pick });
+        if (!selectCatalyst(panel, pick)) {
+            this._say(`Could not put ${name} in the catalyst slot — choose it yourself.`);
+            return;
+        }
+        this.waiting = true;
+        this.message = `Putting ${name} in the catalyst slot…`;
+        this._render();
+        const started = Date.now();
+        const poll = () => {
+            if (this.currentStep() !== step || !this.waiting) return;
+            if (readTransmuteSetup().catalyst === pick) {
+                this.waiting = false;
+                this._say('Catalyst in — press Queue it');
+                return;
+            }
+            if (Date.now() - started >= CATALYST_WAIT_MS) {
+                this.waiting = false;
+                this._say(`The catalyst slot did not take ${name} — choose it yourself.`);
+                return;
+            }
+            this.timers.scheduleTimeout(poll, CATALYST_POLL_MS);
+        };
+        this.timers.scheduleTimeout(poll, CATALYST_POLL_MS);
+    }
+
+    /**
      * The protected-category gate on Queue it: the first press arms and locks, a press while locked does nothing, and
      * a press in the confirm window that follows passes. Never a skip.
      * @param {Object} step
@@ -660,6 +887,10 @@ class TransmuteQueueWalk {
 
     /** The player's Skip. */
     skip() {
+        if (this.active && this.buy) {
+            this._leaveBuy();
+            return;
+        }
         const step = this.currentStep();
         if (step) this._skip(step, 'skipped');
     }
@@ -718,6 +949,10 @@ class TransmuteQueueWalk {
 
     /** An item that leaves the bag before it is queued is skipped. @private */
     _onItemsUpdated() {
+        if (this.buy) {
+            this._replanBuy();
+            return;
+        }
         const step = this.currentStep();
         if (!step || this.waiting) return;
         if (heldCounts(step.hrid).plain <= 0) {
@@ -779,7 +1014,26 @@ class TransmuteQueueWalk {
         };
 
         const step = this.currentStep();
-        if (step) {
+        if (this.active && this.buy) {
+            const total = this.steps.length;
+            const buying = this.buy.phase === 'buying';
+            line(`Before step 1 of ${total}: buy catalysts for this walk`, 'step');
+            for (const item of this.buy.items) {
+                const name = catalystName({ hrid: item.hrid });
+                const price =
+                    item.cost === null ? 'no seller' : `~${formatKMB(item.cost)} coins (${formatKMB(item.ask)} each)`;
+                line(`${name} ×${formatWithSeparator(item.count)} — ${price}`, 'buy-item');
+            }
+            const sum = this.buy.items.reduce((acc, item) => acc + (item.cost || 0), 0);
+            if (sum > 0) line(`Total ~${formatKMB(sum)} coins`, 'buy-total');
+            line(
+                buying
+                    ? 'Buying: use the buy walk, then press Continue (the later steps pick the catalysts you hold).'
+                    : 'A row queued without its catalyst never uses one bought later.',
+                'status',
+                GAME_COLORS.textDim
+            );
+        } else if (step) {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
             line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
@@ -821,6 +1075,15 @@ class TransmuteQueueWalk {
                 this.message ? WARN_COLOR : GAME_COLORS.textDim
             );
             status.style.minHeight = STATUS_MIN_HEIGHT;
+            if (!this.message && step.problem === DID_NOT_OPEN) {
+                const again = document.createElement('button');
+                again.type = 'button';
+                again.textContent = 'Open Alchemy again';
+                again.dataset.role = 'reopen';
+                styleGameButton(again, 'primary', true);
+                again.addEventListener('click', () => this.reopen());
+                lines.push(again);
+            }
             const slots = this._slots();
             line(slots ? `queue slots: ${slots.used} of ${slots.total} used` : 'queue slots: unknown', 'slots');
         } else if (this.message) {
@@ -836,21 +1099,43 @@ class TransmuteQueueWalk {
         for (const item of this.skipped) {
             line(`Skipped ${item.name}: ${item.reason}`, 'skipped', GAME_COLORS.textDim);
         }
-        body.replaceChildren(...lines);
+        // Folded: the title line (above) and the one-line summary of the step, or of how the walk ended
+        const shown = this.collapsed ? lines.filter((el) => el.dataset.role === 'step') : lines;
+        body.replaceChildren(...(this.collapsed && !shown.length ? lines.slice(0, 1) : shown));
+        const toggle = panel.querySelector('[data-role="collapse"]');
+        if (toggle) {
+            toggle.textContent = this.collapsed ? '▸' : '▾';
+            toggle.title = this.collapsed ? 'Unfold the panel' : 'Fold the panel to its step line';
+        }
 
         const buttons = panel.querySelector('[data-role="buttons"]');
+        // Folded, only Stop stays: a Queue it without the status line above it would be a blind press, and a
+        // folded walk must still be stoppable without unfolding it first
+        buttons.style.display = 'flex';
         const queueButton = buttons.querySelector('[data-role="queue"]');
         const skipButton = buttons.querySelector('[data-role="skip"]');
-        queueButton.hidden = !step;
-        queueButton.disabled = !step || this.waiting;
-        skipButton.hidden = !step;
+        const buyStep = this.active && this.buy;
+        queueButton.hidden = !step && !buyStep;
+        queueButton.disabled = (!step && !buyStep) || this.waiting;
+        skipButton.hidden = (!step && !buyStep) || (buyStep && this.buy.phase === 'buying');
+        const fill = Boolean(step) && this._needsCatalystFill(step, readTransmuteSetup());
+        queueButton.textContent = buyStep
+            ? this.buy.phase === 'buying'
+                ? 'Continue'
+                : 'Buy'
+            : fill
+              ? 'Put catalyst in'
+              : 'Queue it';
         // When every action loses, Skip is the highlighted choice and Queue it the quiet one
         const lose = Boolean(step?.loses);
         if (queueButton.dataset.variant !== (lose ? 'quiet' : 'primary')) {
             restyle(queueButton, lose ? 'quiet' : 'primary');
             restyle(skipButton, lose ? 'primary' : 'quiet');
         }
-        buttons.querySelector('[data-role="stop"]').textContent = step ? 'Stop' : 'Close';
+        buttons.querySelector('[data-role="stop"]').textContent = step || buyStep ? 'Stop' : 'Close';
+        for (const button of buttons.querySelectorAll('button')) {
+            if (this.collapsed && button.dataset.role !== 'stop') button.hidden = true;
+        }
     }
 
     /** @private */
@@ -880,8 +1165,35 @@ class TransmuteQueueWalk {
         });
         const handle = document.createElement('div');
         handle.dataset.role = 'handle';
-        handle.textContent = `Queue alchemy${this.tabName ? ` — ${this.tabName}` : ''}`;
-        Object.assign(handle.style, { fontWeight: '600', cursor: 'move', touchAction: 'none' });
+        Object.assign(handle.style, {
+            fontWeight: '600',
+            cursor: 'move',
+            touchAction: 'none',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '8px',
+        });
+        const title = document.createElement('span');
+        title.textContent = `Queue alchemy${this.tabName ? ` — ${this.tabName}` : ''}`;
+        handle.appendChild(title);
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.dataset.role = 'collapse';
+        Object.assign(toggle.style, {
+            background: 'none',
+            border: 'none',
+            color: GAME_COLORS.text,
+            cursor: 'pointer',
+            padding: '0 4px',
+            font: 'inherit',
+        });
+        toggle.addEventListener('click', () => {
+            this.collapsed = !this.collapsed;
+            saveCollapsed(GEOMETRY_KEY, this.collapsed);
+            this._render();
+        });
+        handle.appendChild(toggle);
         panel.appendChild(handle);
         const body = document.createElement('div');
         body.dataset.role = 'body';
@@ -913,6 +1225,13 @@ class TransmuteQueueWalk {
         restoreGeometry(panel, GEOMETRY_KEY, { width: 200, height: 80 }).catch((error) =>
             console.error('[TransmuteQueueWalk] Restoring the panel position failed:', error)
         );
+        // Left folded last time: fold again once storage answers (an unfold or fold meanwhile is newer and wins)
+        const foldedBefore = this.collapsed;
+        wasCollapsed(GEOMETRY_KEY).then((saved) => {
+            if (this.collapsed !== foldedBefore || !panel.isConnected || saved === this.collapsed) return;
+            this.collapsed = saved;
+            this._render();
+        });
         const detach = makeDraggable(panel, handle, (position) => {
             saveGeometry(GEOMETRY_KEY, { left: parseFloat(position.left), top: parseFloat(position.top) });
         });
