@@ -110,6 +110,16 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/queue-slots.js',
+        // The Iron Bell queue walk (ui) and the transmute queue walk (actions) read the queue header through it
+        'One pure DOM read; no module state to share.',
+    ],
+    [
+        'src/utils/transmute-queue-items.js',
+        // The custom tab header (market) and the transmute queue walk (actions) sort a tab's items with it
+        'Pure functions over the data manager and the belt alias table; no module state to share.',
+    ],
+    [
         'src/utils/rank-badge-data.js',
         // The leaderboard rank badges (guild) and the chat history extender and persistence (ui) skip the badge text
         'Frozen constants and pure parsing functions; no module state to share.',

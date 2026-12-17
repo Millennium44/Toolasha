@@ -87,6 +87,7 @@ const NOT_A_PALETTE_PANEL = {
     'combat/dungeon-tracker-ui-state.js': 'saved preferences of the Dungeon Tracker, which has its own command',
     'combat/labyrinth-room-distribution.js': 'popup bound to the labyrinth room it describes',
     'crafting-plan/crafting-plan-walk.js': 'walk widget that follows a plan in progress, started from the plan itself',
+    'alchemy/transmute-queue-walk.js': 'walk widget started from a custom inventory tab header, not a standing panel',
     'guild/guild-trial-input-capture.js': 'checklist inside the Trial Simulator’s setup, reached through its command',
     'market/market-history-viewer.js': 'the marketplace Market History tab: opens only from its tab on that page',
     'networth/networth-exclusion-popup.js': 'opened from the net worth settings and tile menu that it edits',
