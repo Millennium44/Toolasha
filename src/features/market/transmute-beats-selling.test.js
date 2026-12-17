@@ -5,7 +5,10 @@
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 
-const world = vi.hoisted(() => ({ routes: [] }));
+const world = vi.hoisted(() => ({ routes: [], ironCow: false }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => world.ironCow,
+}));
 vi.mock('./alchemy-instead-of-buying.js', () => ({
     liveSellRoutes: () => ({ sellValue: 100, routes: world.routes }),
 }));
@@ -26,6 +29,7 @@ const route = (over = {}) => ({
 
 beforeEach(() => {
     world.routes = [];
+    world.ironCow = false;
 });
 
 describe('alchemyBeatsSelling', () => {
@@ -80,6 +84,12 @@ describe('alchemyBeatsSelling', () => {
             gainPerUnit: 50,
             actionType: 'coinify',
         });
+    });
+
+    test('an Iron Cow character, which cannot sell on the market, gets nothing', () => {
+        world.routes = [route()];
+        world.ironCow = true;
+        expect(alchemyBeatsSelling('/items/x')).toBeNull();
     });
 
     test('no route at all: selling wins', () => {

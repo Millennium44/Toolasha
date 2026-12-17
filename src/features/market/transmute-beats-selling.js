@@ -9,6 +9,7 @@
 
 import { liveSellRoutes } from './alchemy-instead-of-buying.js';
 import { formatKMB } from '../../utils/formatters.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 /** The actions that can turn a held item into more than its sale */
 const ACTIONS = ['transmute', 'coinify', 'decompose'];
@@ -40,7 +41,8 @@ function gainOf(route) {
  *   `gainPerUnit` is one unit's margin over selling it, after the gold rate
  */
 export function alchemyBeatsSelling(itemHrid) {
-    if (!itemHrid) return null;
+    // An Iron Cow character cannot sell on the market, so the tooltip draws no "Instead of selling" for it
+    if (!itemHrid || isIronCowCharacter()) return null;
     const { routes } = liveSellRoutes(itemHrid);
     let best = null;
     for (const route of routes || []) {
