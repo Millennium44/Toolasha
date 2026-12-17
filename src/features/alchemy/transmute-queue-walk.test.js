@@ -1109,12 +1109,17 @@ describe('the walk', () => {
             await vi.advanceTimersByTimeAsync(0);
             expect(text()).toContain('Step 1 of 2: Crystal Shard ×20');
             expect(text()).not.toContain('catalyst:');
-            expect(walkPanel().querySelector('[data-role="buttons"]').style.display).toBe('none');
+            // Folded, only Stop is left, so a folded walk can still be stopped
+            const role = (r) => walkPanel().querySelector(`[data-role="${r}"]`);
+            expect(role('queue').hidden).toBe(true);
+            expect(role('skip').hidden).toBe(true);
+            expect(role('stop').hidden).toBe(false);
             expect(state.geometry['transmute-queue-walk'].collapsed).toBe(true);
             toggle().click();
             await vi.advanceTimersByTimeAsync(0);
             expect(text()).toContain('catalyst:');
             expect(walkPanel().querySelector('[data-role="buttons"]').style.display).toBe('flex');
+            expect(walkPanel().querySelector('[data-role="queue"]').hidden).toBe(false);
             expect(state.geometry['transmute-queue-walk'].collapsed).toBe(false);
         });
 

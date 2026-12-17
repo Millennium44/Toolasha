@@ -1106,8 +1106,9 @@ class TransmuteQueueWalk {
         }
 
         const buttons = panel.querySelector('[data-role="buttons"]');
-        // The buttons fold away with the detail: a Queue it without the status line above it would be a blind press
-        buttons.style.display = this.collapsed ? 'none' : 'flex';
+        // Folded, only Stop stays: a Queue it without the status line above it would be a blind press, and a
+        // folded walk must still be stoppable without unfolding it first
+        buttons.style.display = 'flex';
         const queueButton = buttons.querySelector('[data-role="queue"]');
         const skipButton = buttons.querySelector('[data-role="skip"]');
         const buyStep = this.active && this.buy;
@@ -1129,6 +1130,9 @@ class TransmuteQueueWalk {
             restyle(skipButton, lose ? 'primary' : 'quiet');
         }
         buttons.querySelector('[data-role="stop"]').textContent = step || buyStep ? 'Stop' : 'Close';
+        for (const button of buttons.querySelectorAll('button')) {
+            if (this.collapsed && button.dataset.role !== 'stop') button.hidden = true;
+        }
     }
 
     /** @private */
