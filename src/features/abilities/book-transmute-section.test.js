@@ -1033,8 +1033,9 @@ describe('the box works its sources out a catalyst a task', () => {
         });
         // none, type-specific, prime and the alchemy panel's own: one task each
         expect(yields).toHaveLength(4);
-        // Each task asked for more attempt terms than the one before it: the work is spread over the tasks
-        expect(new Set(yields).size).toBe(4);
+        // The attempt terms are read first (in slices of their own when slow), then one catalyst a task
+        expect(new Set(yields).size).toBe(1);
+        expect(yields[0]).toBeGreaterThan(0);
         const again = [];
         await section.prepare(async () => again.push(1));
         expect(again).toHaveLength(0);
@@ -1043,6 +1044,28 @@ describe('the box works its sources out a catalyst a task', () => {
         section.update(10, { defer: true });
         expect(section.figures().size).toBeGreaterThan(0);
         expect(game.termsCalls.length).toBe(calls);
+        section.dispose();
+    });
+
+    test('a cold prepare also hands the page back while it reads prices and attempt terms', async () => {
+        const section = mountBox();
+        // Every clock read is 5 ms later: each slow read of a cold start fills a slice
+        let now = 1_000_000;
+        const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 5));
+        const yields = [];
+        try {
+            await section.prepare(async () => {
+                yields.push(game.termsCalls.length);
+            });
+        } finally {
+            clock.mockRestore();
+        }
+        // More than the one yield per catalyst a warm prepare makes, and some before any attempt terms are asked
+        expect(yields.length).toBeGreaterThan(4);
+        expect(yields[0]).toBe(0);
+        const again = [];
+        await section.prepare(async () => again.push(1));
+        expect(again).toHaveLength(0);
         section.dispose();
     });
 

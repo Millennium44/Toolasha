@@ -66,6 +66,8 @@ const CATALYST_CHOICES = [
 const ACCENT = '#4ade80';
 const ACCENT_BG = 'rgba(74, 222, 128, 0.22)';
 const BEST_CANDIDATES = ['none', 'typeSpecific', 'prime'];
+/** `prepare` hands the page back after this long reading prices and attempt terms */
+const PREPARE_SLICE_MS = 8;
 const CATALYST_NAMES = { none: 'No catalyst', typeSpecific: 'Type-specific catalyst', prime: 'Prime catalyst' };
 
 /**
@@ -941,13 +943,35 @@ export function createTransmuteSection({
     }
     /**
      * Work every source out a catalyst a task, so the draw that follows only reads it: a long source list never holds
-     * the page for all four catalysts at once.
+     * the page for all four catalysts at once. The first time, the prices and each source's attempt terms (the costly
+     * reads of a cold start) are read first, yielding every few milliseconds.
      * @param {() => Promise<void>} [yieldFn]
      * @returns {Promise<void>}
      */
     async function prepare(yieldFn = () => new Promise((resolve) => setTimeout(resolve, 0))) {
         if (!state.ready || state.disposed) return;
         if (state.catalystChoice === 'best') {
+            let sliceStart = Date.now();
+            const pace = async () => {
+                if (Date.now() - sliceStart < PREPARE_SLICE_MS) return true;
+                await yieldFn();
+                sliceStart = Date.now();
+                return !state.disposed;
+            };
+            for (const hrid of new Set([...sources.map((source) => source.hrid), targetHrid, ...sideHrids])) {
+                for (const role of ['buy', 'sell']) {
+                    defaultOf({ hrid, role });
+                    if (!(await pace())) return;
+                }
+            }
+            for (const choice of [...BEST_CANDIDATES, null]) {
+                for (const source of sources) {
+                    const termsKey = `${source.hrid}|${choice}`;
+                    if (termsCache.has(termsKey)) continue;
+                    termsCache.set(termsKey, attemptTerms(source, choice));
+                    if (!(await pace())) return;
+                }
+            }
             for (const choice of [...BEST_CANDIDATES, null]) {
                 const key = evaluationKey();
                 if (evaluationCache.key === key || state.disposed) return;

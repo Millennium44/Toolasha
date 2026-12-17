@@ -429,6 +429,9 @@ export class AlchemyLookupPanel {
             await new Promise((resolve) => setTimeout(resolve, 0));
             if (token !== this.token || !this.root) return;
             this.ensureTransmute(result?.itemHrid ?? null);
+            // Building it is a task's work on its own
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (token !== this.token || !this.root) return;
         }
         await this.transmute?.section.prepare?.();
         if (token !== this.token || !this.root) return;
