@@ -113,6 +113,47 @@ export function transmuteTargetIndex(itemDetailMap) {
     return byTarget;
 }
 
+/** target hrid -> every item whose transmute drop table holds it, for one item map (rebuilt when the map changes) */
+let sourcesIndex = { map: null, byTarget: null };
+
+/**
+ * Every item that can transmute into each item, from the game's drop tables.
+ * @param {Object} itemDetailMap - Game item map
+ * @returns {Map<string, Set<string>>}
+ */
+function transmuteSourcesByTarget(itemDetailMap) {
+    if (sourcesIndex.map === itemDetailMap) return sourcesIndex.byTarget;
+    const byTarget = new Map();
+    for (const [hrid, details] of Object.entries(itemDetailMap)) {
+        for (const entry of details?.alchemyDetail?.transmuteDropTable || []) {
+            if (!entry?.itemHrid) continue;
+            if (!byTarget.has(entry.itemHrid)) byTarget.set(entry.itemHrid, new Set());
+            byTarget.get(entry.itemHrid).add(hrid);
+        }
+    }
+    sourcesIndex = { map: itemDetailMap, byTarget };
+    return byTarget;
+}
+
+/**
+ * The item a "Transmuted From" list belongs to, from the list itself: the one item whose sources in the
+ * game data are exactly the items listed. For a game running in another language, where the title does
+ * not name an item in English.
+ * @param {Array<string>} sourceHrids - The items the list shows
+ * @param {Object} itemDetailMap - Game item map
+ * @returns {string|null} null unless exactly one item fits
+ */
+export function inferTransmuteTarget(sourceHrids, itemDetailMap) {
+    if (!sourceHrids.length || !itemDetailMap) return null;
+    const listed = new Set(sourceHrids);
+    const matches = [];
+    for (const [target, sources] of transmuteSourcesByTarget(itemDetailMap)) {
+        if (sources.size !== listed.size) continue;
+        if ([...listed].every((hrid) => sources.has(hrid))) matches.push(target);
+    }
+    return matches.length === 1 ? matches[0] : null;
+}
+
 /**
  * Every item whose transmute drop table holds an item, other than the item itself.
  * @param {string} targetHrid - The item wanted (an ability book, an essence, a philosopher's stone...)

@@ -19,9 +19,8 @@ import { maxLevel } from '../../utils/game-maximums.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
 import { createTransmuteSection, disposeTransmuteSections } from './book-transmute-section.js';
-import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
-import { getItemHridFromName } from '../../utils/game-lookups.js';
-import { inferTransmuteTarget, sourceItemHridOf } from '../dictionary/transmute-rates.js';
+import { coveredByTransmuteCalculator, inferTransmuteTarget } from '../../utils/book-transmute.js';
+import { getItemHridFromName, getItemHridFromIconHref, getIconHref } from '../../utils/game-lookups.js';
 
 /**
  * AbilityBookCalculator class handles ability book calculations in Item Dictionary
@@ -407,7 +406,12 @@ class AbilityBookCalculator {
         if (byName) return byName;
         const list = panel.querySelector('[class*="ItemDictionary_transmutedFrom"]');
         if (!list) return null;
-        const sources = [...list.querySelectorAll('[class*="ItemDictionary_item"]')].map((el) => sourceItemHridOf(el));
+        // Each row by its icon sprite (the same in every language), its English name as the fallback
+        const sources = [...list.querySelectorAll('[class*="ItemDictionary_item"]')].map((el) => {
+            const fromIcon = getItemHridFromIconHref(getIconHref(el, 'items_sprite'));
+            const name = el.querySelector('[class*="Item_name"]')?.textContent.trim();
+            return fromIcon || (name ? getItemHridFromName(name) : null);
+        });
         if (!sources.length || !sources.every(Boolean)) return null;
         return inferTransmuteTarget(sources, dataManager.getInitClientData()?.itemDetailMap);
     }
