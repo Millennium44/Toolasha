@@ -6,6 +6,9 @@ import {
     sourceItemRange,
     transmuteVerdict,
     seededRandom,
+    coveredByTransmuteCalculator,
+    coveredTransmuteTargets,
+    transmuteTargetIndex,
 } from './book-transmute.js';
 
 const drop = (name, rate = 0.2, min = 1, max = 1) => ({
@@ -286,5 +289,106 @@ describe('chainPlan: other drops transmuted again', () => {
         expect(verdict.status).toBe('ok');
         expect(verdict.sideValuePerBook).toBe(0);
         expect(verdict.costPerBook).toBeCloseTo(900, 8);
+    });
+});
+
+/**
+ * The game's real essence tables (dist/live-icd.json, 2026-12-15): Abyssal Essence transmutes at 0.7 success, ten
+ * items an action, into Golem, Twilight and itself at 0.333333 each. dropRate and transmuteSuccessRate are fractions,
+ * bulkMultiplier is items per action.
+ */
+const essence = (name, others) => ({
+    name,
+    alchemyDetail: {
+        bulkMultiplier: 10,
+        transmuteSuccessRate: 0.7,
+        transmuteDropTable: [...others, name.toLowerCase().replace(' ', '_')].map((n) => drop(n, 0.333333)),
+    },
+});
+const essenceMap = () => ({
+    '/items/abyssal_essence': essence('Abyssal Essence', ['golem_essence', 'twilight_essence']),
+    '/items/golem_essence': essence('Golem Essence', ['abyssal_essence', 'twilight_essence']),
+    '/items/twilight_essence': essence('Twilight Essence', ['abyssal_essence', 'golem_essence']),
+    // An enhanced copy is not an item of its own: nothing here may list one as a source
+    '/items/rock': { name: 'Rock' },
+    // An item whose table has the target only at a zero rate is no source of it
+    '/items/dud': {
+        name: 'Dud',
+        alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [drop('golem_essence', 0)] },
+    },
+});
+
+describe('any item another item transmutes into', () => {
+    test('a non-book item with two possible inputs is covered, with both inputs and never itself', () => {
+        const map = essenceMap();
+        expect(coveredByTransmuteCalculator('/items/golem_essence', map)).toBe(true);
+        expect(transmuteSourcesOf('/items/golem_essence', map).map((s) => s.hrid)).toEqual([
+            '/items/abyssal_essence',
+            '/items/twilight_essence',
+        ]);
+        expect(transmuteSourcesOf('/items/golem_essence', map)[0].bulkMultiplier).toBe(10);
+        // Nothing makes a rock; an unknown hrid is not covered either
+        expect(coveredByTransmuteCalculator('/items/rock', map)).toBe(false);
+        expect(coveredByTransmuteCalculator('/items/nothing', map)).toBe(false);
+        expect(coveredByTransmuteCalculator('/items/dud', map)).toBe(false);
+    });
+
+    test('books are still covered, and an item made by nothing is not', () => {
+        expect(coveredByTransmuteCalculator('/items/frenzy', itemDetailMap)).toBe(true);
+        expect(coveredByTransmuteCalculator('/items/cheese', itemDetailMap)).toBe(false);
+        expect(coveredByTransmuteCalculator('/items/milk', itemDetailMap)).toBe(false);
+    });
+
+    test('the covered list is sorted by name, once per item, and skips an hrid with no details', () => {
+        const map = essenceMap();
+        expect(coveredTransmuteTargets(map).map((t) => t.name)).toEqual([
+            'Abyssal Essence',
+            'Golem Essence',
+            'Twilight Essence',
+        ]);
+        // cheese has no item details here
+        expect(coveredTransmuteTargets(itemDetailMap).map((t) => t.hrid)).not.toContain('/items/cheese');
+    });
+
+    test('the index is built once per map object and again for a replaced map', () => {
+        const map = essenceMap();
+        const first = transmuteTargetIndex(map);
+        expect(transmuteTargetIndex(map)).toBe(first);
+        const replaced = { ...map, '/items/golem_essence': { name: 'Golem Essence' } };
+        delete replaced['/items/abyssal_essence'];
+        expect(transmuteTargetIndex(replaced)).not.toBe(first);
+        expect(transmuteTargetIndex(replaced).get('/items/golem_essence')).toEqual(['/items/twilight_essence']);
+    });
+
+    test('a retransmuted member the source never drops changes nothing', () => {
+        const member = (table) => ({ successRate: 0.5, table, perAttemptCost: 10, hoursPerAttempt: 0.001 });
+        const members = new Map([
+            ['/items/elusiveness', member(elusiveness)],
+            ['/items/provoke', member(elusiveness)],
+            ['/items/stranger', member([drop('frenzy', 0.9)])],
+        ]);
+        const input = { sourceHrid: '/items/elusiveness', targetHrid: '/items/frenzy', members };
+        const without = chainPlan({ ...input, retransmute: ['/items/provoke'] });
+        const withStranger = chainPlan({ ...input, retransmute: ['/items/stranger', '/items/provoke'] });
+        expect(withStranger.transmuted).toEqual(['/items/elusiveness', '/items/provoke']);
+        expect(withStranger.sourceItemsPerBook).toBeCloseTo(without.sourceItemsPerBook, 12);
+        expect(withStranger.runningCostPerBook).toBeCloseTo(without.runningCostPerBook, 12);
+    });
+
+    test('a rare route (14,000 attempts an item) gets a range within the attempt budget, not a hang', () => {
+        const table = [drop('guzzling_energy', 0.00007), drop('coffee', 0.99993)];
+        const started = Date.now();
+        const range = sourceItemRange({
+            successRate: 1,
+            table,
+            sourceHrid: '/items/tea',
+            targetHrid: '/items/guzzling_energy',
+            books: 50,
+        });
+        expect(Date.now() - started).toBeLessThan(10_000);
+        // Every item bought is one attempt (the coffee is sold): about 14,286 per energy
+        expect(range.median / 50).toBeGreaterThan(12_000);
+        expect(range.median / 50).toBeLessThan(16_500);
+        expect(range.low).toBeLessThan(range.high);
     });
 });

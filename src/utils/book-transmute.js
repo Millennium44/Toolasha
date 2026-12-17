@@ -56,6 +56,13 @@
 export const SIMULATE_MAX_BOOKS = 300;
 /** Trials in a simulated range */
 export const DEFAULT_TRIALS = 2000;
+/**
+ * Simulated attempts one range may draw in all. A rare route (an energy drink at 0.007% a success) takes some
+ * 14,000 attempts per item, so its trials are cut to fit, and past that the range is left out
+ */
+export const RANGE_ATTEMPT_BUDGET = 12_000_000;
+/** Fewest trials a range is drawn from; with fewer it is left out */
+const MIN_TRIALS = 200;
 /** Hard stop for one trial's attempts, so a near-impossible table cannot hang the panel */
 const MAX_ATTEMPTS_PER_TRIAL = 2_000_000;
 /** z of the 10th and 90th percentile of a normal */
@@ -74,21 +81,51 @@ function meanCount(drop) {
     return Number.isFinite(count) && count > 0 ? count : 1;
 }
 
+/** The target index of the item map it was built from: one walk of the map, then lookups */
+let targetIndex = { map: null, byTarget: new Map() };
+
 /**
- * Every item whose transmute drop table holds a book, other than the book itself.
- * @param {string} targetHrid - The book wanted
+ * Every item some other item transmutes into, with the items that do (in item map order). An item that cannot
+ * succeed (no success rate) is no source, and an item's own return is not a way to make it.
+ *
+ * Memoized on the map object, so the tooltip, every breakdown line and the picker share one walk; a replaced
+ * map is walked again. Every copy of this module builds the same index from the same map.
  * @param {Object} itemDetailMap - The game's item map
- * @returns {Array<{hrid: string, name: string, baseSuccessRate: number, bulkMultiplier: number, table: Array}>}
- *   Sorted by most books per attempt first; an item that cannot succeed is left out
+ * @returns {Map<string, string[]>} target hrid -> source hrids
  */
-export function transmuteSourcesOf(targetHrid, itemDetailMap) {
-    const sources = [];
-    for (const [hrid, details] of Object.entries(itemDetailMap || {})) {
-        if (hrid === targetHrid) continue;
+export function transmuteTargetIndex(itemDetailMap) {
+    if (!itemDetailMap) return new Map();
+    if (targetIndex.map === itemDetailMap) return targetIndex.byTarget;
+    const byTarget = new Map();
+    for (const [hrid, details] of Object.entries(itemDetailMap)) {
         const alchemy = details?.alchemyDetail;
         const table = alchemy?.transmuteDropTable;
         if (!Array.isArray(table) || !(Number(alchemy.transmuteSuccessRate) > 0)) continue;
-        if (!table.some((drop) => drop?.itemHrid === targetHrid)) continue;
+        for (const drop of table) {
+            const target = drop?.itemHrid;
+            if (!target || target === hrid || !(Number(drop.dropRate) > 0)) continue;
+            if (!byTarget.has(target)) byTarget.set(target, []);
+            const list = byTarget.get(target);
+            if (!list.includes(hrid)) list.push(hrid);
+        }
+    }
+    targetIndex = { map: itemDetailMap, byTarget };
+    return byTarget;
+}
+
+/**
+ * Every item whose transmute drop table holds an item, other than the item itself.
+ * @param {string} targetHrid - The item wanted (an ability book, an essence, a philosopher's stone...)
+ * @param {Object} itemDetailMap - The game's item map
+ * @returns {Array<{hrid: string, name: string, baseSuccessRate: number, bulkMultiplier: number, table: Array}>}
+ *   Sorted by most targets per attempt first; an item that cannot succeed is left out
+ */
+export function transmuteSourcesOf(targetHrid, itemDetailMap) {
+    const sources = [];
+    for (const hrid of transmuteTargetIndex(itemDetailMap).get(targetHrid) || []) {
+        const details = itemDetailMap[hrid];
+        const alchemy = details.alchemyDetail;
+        const table = alchemy.transmuteDropTable;
         sources.push({
             hrid,
             name: details.name || hrid.split('/').pop(),
@@ -105,16 +142,31 @@ export function transmuteSourcesOf(targetHrid, itemDetailMap) {
 }
 
 /**
- * Whether the Item Dictionary's "Get it by transmuting" calculator covers an item: an ability book that some
- * other item transmutes into. The dictionary only draws it while the player is below the ability's cap, which
- * this cannot know, so a pointer to it is a hint, not a promise.
+ * Whether the "Get it by transmuting" calculator covers an item: any item that some other item transmutes into
+ * (an ability book, an essence, a philosopher's stone). The dictionary draws it for a book only while the player
+ * is below the ability's cap, which this cannot know, so a pointer to it is a hint, not a promise.
  * @param {string} itemHrid
  * @param {Object} itemDetailMap - The game's item map
  * @returns {boolean}
  */
 export function coveredByTransmuteCalculator(itemHrid, itemDetailMap) {
-    if (!itemHrid || !itemDetailMap?.[itemHrid]?.abilityBookDetail) return false;
-    return transmuteSourcesOf(itemHrid, itemDetailMap).length > 0;
+    if (!itemHrid || !itemDetailMap?.[itemHrid]) return false;
+    return (transmuteTargetIndex(itemDetailMap).get(itemHrid)?.length || 0) > 0;
+}
+
+/**
+ * Every item the calculator covers, by name.
+ * @param {Object} itemDetailMap - The game's item map
+ * @returns {Array<{hrid: string, name: string}>} Sorted by name, then hrid; an hrid with no item details is left out
+ */
+export function coveredTransmuteTargets(itemDetailMap) {
+    const list = [];
+    for (const hrid of transmuteTargetIndex(itemDetailMap).keys()) {
+        const details = itemDetailMap[hrid];
+        if (!details) continue;
+        list.push({ hrid, name: details.name || hrid.split('/').pop() });
+    }
+    return list.sort((x, y) => x.name.localeCompare(y.name) || x.hrid.localeCompare(y.hrid));
 }
 
 /**
@@ -201,9 +253,17 @@ export function chainPlan({ sourceHrid, targetHrid, members, retransmute = [] })
     const get = (hrid) => (members instanceof Map ? members.get(hrid) : members?.[hrid]);
     const source = get(sourceHrid);
     if (!source || !(Number(source.successRate) > 0)) return null;
+    const wanted = new Set(
+        [...retransmute].filter((hrid) => hrid !== sourceHrid && hrid !== targetHrid && Boolean(get(hrid)))
+    );
+    // Only the members the source can reach through retransmuted drops: one it never drops changes nothing, and
+    // with a hundred sources a full system would be solved for every one of them
     const ids = [sourceHrid];
-    for (const hrid of [...retransmute]) {
-        if (hrid !== sourceHrid && hrid !== targetHrid && get(hrid) && !ids.includes(hrid)) ids.push(hrid);
+    for (let i = 0; i < ids.length; i++) {
+        for (const drop of get(ids[i]).table || []) {
+            const hrid = drop?.itemHrid;
+            if (wanted.has(hrid) && !ids.includes(hrid) && Number(drop.dropRate) > 0) ids.push(hrid);
+        }
     }
     const index = new Map(ids.map((hrid, i) => [hrid, i]));
     const n = ids.length;
@@ -353,7 +413,10 @@ export function sourceItemRange({
         given instanceof Map ? given : new Map(Object.entries(given || { [sourceHrid]: { successRate, table } }));
     const root = all.get(sourceHrid);
     if (!(wanted > 0) || !(Number(root?.successRate) > 0)) return null;
-    if (!chainPlan({ sourceHrid, targetHrid, members: all, retransmute })) return null;
+    const plan = chainPlan({ sourceHrid, targetHrid, members: all, retransmute });
+    if (!plan) return null;
+    // Attempts drawn per trial for one target, on average: the budget divides by it
+    const perTarget = Math.max(1, plan.attemptsPerBook);
     const order = [sourceHrid, ...[...retransmute].filter((h) => h !== sourceHrid && h !== targetHrid && all.has(h))];
     const members = new Map(order.map((h) => [h, all.get(h)]));
     const random = seededRandom(seed);
@@ -368,14 +431,18 @@ export function sourceItemRange({
         return results.sort((x, y) => x - y);
     };
 
-    if (wanted <= SIMULATE_MAX_BOOKS) {
-        const results = sample(wanted, trials);
+    // Whole runs of N targets, when the budget allows enough of them
+    const wholeTrials = Math.min(trials, Math.floor(RANGE_ATTEMPT_BUDGET / (wanted * perTarget)));
+    if (wanted <= SIMULATE_MAX_BOOKS && wholeTrials >= Math.min(trials, MIN_TRIALS)) {
+        const results = sample(wanted, wholeTrials);
         if (results.length === 0) return null;
         return { low: quantile(results, 0.1), median: quantile(results, 0.5), high: quantile(results, 0.9) };
     }
 
-    // Many books: one book's cost is the unit, and N of them add up to a normal
-    const one = sample(1, Math.max(trials, 4000));
+    // Many books (or a rare route): one book's cost is the unit, and N of them add up to a normal
+    const oneTrials = Math.min(Math.max(trials, 4000), Math.floor(RANGE_ATTEMPT_BUDGET / perTarget));
+    if (oneTrials < MIN_TRIALS) return null;
+    const one = sample(1, oneTrials);
     if (one.length === 0) return null;
     const mean = one.reduce((sum, v) => sum + v, 0) / one.length;
     const variance = one.reduce((sum, v) => sum + (v - mean) ** 2, 0) / one.length;
