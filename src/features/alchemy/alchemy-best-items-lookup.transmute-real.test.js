@@ -294,6 +294,11 @@ afterEach(() => {
 const { createTransmuteSection, loadOpenPref, rangeSimulator } = await import('../abilities/book-transmute-section.js');
 const { formatKMB } = await import('../../utils/formatters.js');
 
+// The ranges asserted here are seeded: a busy machine (CI) must not cut them short, as in
+// book-transmute-section.test.js. The cap left a CI run with no "10th to 90th percentile" line.
+const simulateRange = rangeSimulator.run;
+rangeSimulator.run = (input) => simulateRange({ ...input, timeLimitMs: Infinity });
+
 const ABYSSAL = '/items/abyssal_essence';
 const GOLEM = '/items/golem_essence';
 const TWILIGHT = '/items/twilight_essence';
