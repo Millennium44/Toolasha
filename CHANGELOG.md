@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue transmutes from a custom tab
+
+Turn on "Show a Queue transmutes button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each as Transmute on repeat with the best catalyst you hold, one press per item.
+
 ### Transmute calculator: best catalyst and a tidier layout
 
 The book calculator now picks the catalyst that makes each book cheapest by default and says which it chose. Its verdict comes first, prices and Keep/Sell/Retransmute sit in one table, details fold away, and the whole section can be collapsed.
