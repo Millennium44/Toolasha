@@ -1155,6 +1155,50 @@ describe('panel', () => {
             expect(root()).toBeNull();
         });
 
+        describe('automatic writes against another tab', () => {
+            const other = (beatenBy) => ({ beatenBy, side: 'sell', ownPrice: 100, at: 777 });
+
+            async function held(beatenBy) {
+                hoisted.listings = [listing({ id: 11, price: 100 })];
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);
+                fire();
+                overbidPanel.silenceListing(11, beatenBy === null ? {} : { beatenBy });
+                await flush();
+            }
+
+            it('an expiry does not delete a silence another tab wrote since', async () => {
+                await held(90);
+                // Tab B silences the same listing against 80 after this tab last wrote
+                hoisted.store[KEY] = { 11: other(80) };
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(85);
+                fire();
+                await flush();
+                expect(hoisted.store[KEY]['11']).toEqual(other(80));
+                // Adopted: 85 is worse for a sell than 80, so it stays quiet
+                expect(overbidPanel.silenced.get('11')).toEqual(other(80));
+                expect(tableRows()).toHaveLength(0);
+            });
+
+            it('a matching record expires as before', async () => {
+                await held(90);
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(85);
+                fire();
+                await flush();
+                expect(hoisted.store[KEY]['11']).toBeUndefined();
+                expect(tableRows()).toHaveLength(1);
+            });
+
+            it('a first-overbid record racing a newer silence adopts the newer one', async () => {
+                await held(null);
+                hoisted.store[KEY] = { 11: other(70) };
+                hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+                fire();
+                await flush();
+                expect(hoisted.store[KEY]['11']).toEqual(other(70));
+                expect(overbidPanel.silenced.get('11')).toEqual(other(70));
+            });
+        });
+
         it('a stored null survives a reload', async () => {
             hoisted.listings = [listing({ id: 11, price: 100 })];
             hoisted.observations[`${CHEESE}:0:sell`] = fresh(100);

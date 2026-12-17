@@ -744,19 +744,31 @@ class OverbidPanel {
      * Write silence changes for one character inside one read-modify-write, so another tab's silences
      * survive, and drop stored entries whose listing is gone.
      * @param {string} owner - Whose silences
-     * @param {Array<[string, Object|null]>} edits - `[id, entry]` to set, or `[id, null]` to remove
+     * @param {Array<[string, Object|null, Object?]>} edits - `[id, entry]` to set, or `[id, null]` to remove.
+     *   A third item is the record this tab decided about (an automatic edit): the edit applies only while the
+     *   stored record still equals it, otherwise another tab wrote a newer one and that record is adopted here.
+     *   Explicit silence and unsilence carry none and are last-writer-wins.
      * @returns {Promise<void>}
      */
     async saveSilenced(owner, edits) {
         const live = this.liveActiveIds();
+        const generation = this.generation;
+        let mismatched = [];
+        const same = (a, b) =>
+            a && b && a.beatenBy === b.beatenBy && a.ownPrice === b.ownPrice && a.side === b.side && a.at === b.at;
         try {
-            await storage.update(
+            const result = await storage.update(
                 silencedStorageKey(owner),
                 (current) => {
                     const next =
                         current && typeof current === 'object' && !Array.isArray(current) ? { ...current } : {};
                     const touched = new Set(edits.map(([id]) => id));
-                    for (const [id, entry] of edits) {
+                    mismatched = [];
+                    for (const [id, entry, expect] of edits) {
+                        if (expect && !same(next[id], expect)) {
+                            mismatched.push(id);
+                            continue;
+                        }
                         if (entry) next[id] = entry;
                         else delete next[id];
                     }
@@ -766,6 +778,14 @@ class OverbidPanel {
                 },
                 SILENCED_STORE
             );
+            if (!result || !mismatched.length) return;
+            if (generation !== this.generation || owner !== currentOwner() || this.silencedOwner !== owner) return;
+            const stored = readSilenced(result.value);
+            for (const id of mismatched) {
+                if (stored.has(id)) this.silenced.set(id, stored.get(id));
+                else this.silenced.delete(id);
+            }
+            this.update();
         } catch (error) {
             console.error('[OverbidPanel] Saving silenced listings failed:', error);
         }
@@ -869,31 +889,32 @@ class OverbidPanel {
         for (const [id, entry] of this.silenced) {
             const listing = listings.find((l) => l?.status === ACTIVE_STATUS && String(l.id) === id);
             if (!listing) {
-                if (loaded) ended.push(id);
+                if (loaded) ended.push([id, entry]);
                 else quiet.add(id);
                 continue;
             }
             if (listing.price !== entry.ownPrice || (listing.isSell === true ? 'sell' : 'buy') !== entry.side) {
-                ended.push(id);
+                ended.push([id, entry]);
                 continue;
             }
             const row = [...classification.beaten, ...classification.probable].find((r) => String(r.id) === id);
             const fresh = classification.beaten.find((r) => String(r.id) === id);
             if (entry.beatenBy === null && fresh && Number.isFinite(fresh.bestPrice)) {
-                entry.beatenBy = fresh.bestPrice;
-                recorded.push([id, entry]);
+                const next = { ...entry, beatenBy: fresh.bestPrice };
+                this.silenced.set(id, next);
+                recorded.push([id, next, entry]);
             } else if (row && beatsSilence(entry, row.bestPrice)) {
-                ended.push(id);
+                ended.push([id, entry]);
                 continue;
             }
             quiet.add(id);
         }
         if (recorded.length) this.saveSilenced(this.silencedOwner, recorded);
         if (ended.length) {
-            for (const id of ended) this.silenced.delete(id);
+            for (const [id] of ended) this.silenced.delete(id);
             this.saveSilenced(
                 this.silencedOwner,
-                ended.map((id) => [id, null])
+                ended.map(([id, entry]) => [id, null, entry])
             );
         }
         return quiet;
