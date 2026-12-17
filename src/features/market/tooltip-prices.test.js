@@ -39,7 +39,12 @@ const alchemyState = vi.hoisted(() => ({
     honoredProfits: null,
     /** The options each calculateAllProfits call carried */
     allProfitsCalls: [],
+    /** The equipped-setup transmute the calculator answers (null: same as `profits.transmute`) */
+    liveTransmute: null,
+    transmuteCalls: [],
 }));
+/** What the alchemy panel's retransmute helper answers, and the plain results it was asked about */
+const retState = vi.hoisted(() => ({ result: { status: 'noFigure' }, calls: [] }));
 const openableState = vi.hoisted(() => ({ drops: {} }));
 const gatheringState = vi.hoisted(() => ({ actionDetailMap: {}, profitData: null, options: [] }));
 /** Items the market cannot price, and the shop-conversion value (if any) for each */
@@ -53,10 +58,12 @@ const keepState = vi.hoisted(() => ({ kept: new Set() }));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (id) => {
+            if (id === 'skillbook') return settings.skillbook ?? true;
             if (id === 'itemTooltip_hideInEnhanceSelector') return settings.hideInEnhanceSelector;
             if (id === 'itemTooltip_loadoutMarks') return settings.loadoutMarksEnabled;
             if (id === 'itemTooltip_selfUseAlchemy') return settings.selfUseAlchemy;
             if (id === 'itemTooltip_multiActionProfit') return settings.multiAction;
+            if (id === 'alchemy_retransmute') return settings.retransmute ?? true;
             if (id === 'itemTooltip_selfUseKeepChip') return settings.keepChip;
             if (id === 'itemTooltip_alchemyInsteadOfBuying') return settings.insteadOfBuying;
             if (id === 'itemTooltip_alchemyInsteadOfSelling') return settings.insteadOfSelling;
@@ -123,6 +130,7 @@ vi.mock('../../core/data-manager.js', () => {
         '/items/vampirism': {
             name: 'Vampirism',
             alchemyDetail: {
+                transmuteSuccessRate: 0.5,
                 transmuteDropTable: [
                     { itemHrid: '/items/frenzy', dropRate: 0.3, minCount: 1, maxCount: 1 },
                     { itemHrid: '/items/puncture', dropRate: 0.3, minCount: 1, maxCount: 1 },
@@ -130,7 +138,7 @@ vi.mock('../../core/data-manager.js', () => {
                 ],
             },
         },
-        '/items/frenzy': { name: 'Frenzy' },
+        '/items/frenzy': { name: 'Frenzy', abilityBookDetail: { experienceGain: 10 } },
         // A refined cape as the game sends it: untradable, back slot, itself and a Philosopher's Stone
         '/items/gatherer_cape_refined': {
             name: 'Gatherer Cape (Refined)',
@@ -241,8 +249,20 @@ vi.mock('./alchemy-profit-calculator.js', () => ({
                 : alchemyState.profits;
         },
         calculateDecomposeProfit: (hrid) => alchemyState.decompose[hrid] ?? null,
+        calculateTransmuteProfit: (hrid, useLiveSetup) => {
+            alchemyState.transmuteCalls.push({ hrid, useLiveSetup });
+            return useLiveSetup ? (alchemyState.liveTransmute ?? alchemyState.profits?.transmute ?? null) : null;
+        },
         calculateCandidateResults: (type, hrid) => alchemyState.candidates[`${type}|${hrid}`] ?? [],
     },
+}));
+vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    retransmuteValue: (plain, setup) => {
+        retState.calls.push({ plain, setup });
+        return retState.result;
+    },
+    describeRetransmutePolicy: () => 'policy hover',
 }));
 vi.mock('./expected-value-calculator.js', () => ({
     default: {
@@ -442,10 +462,15 @@ beforeEach(async () => {
     settings.gathering = undefined;
     settings.detailedProfit = undefined;
     alchemyState.profits = {};
+    retState.result = { status: 'noFigure' };
+    retState.calls = [];
+    delete settings.retransmute;
     alchemyState.candidates = {};
     alchemyState.decompose = {};
     alchemyState.honoredProfits = null;
     alchemyState.allProfitsCalls = [];
+    alchemyState.liveTransmute = null;
+    alchemyState.transmuteCalls = [];
     openableState.drops = {};
     gatheringState.actionDetailMap = {};
     gatheringState.profitData = null;
@@ -1541,6 +1566,93 @@ describe('self-use alchemy lines', () => {
         }
     });
 
+    const cheeseTransmute = () => ({
+        actionType: 'transmute',
+        itemHrid: '/items/cheese_sword',
+        profitPerHour: 4000,
+        profitPerAction: 40,
+        actionsPerHour: 100,
+        enhancementLevel: 0,
+        requirementCosts: [{ itemHrid: '/items/cheese_sword', count: 1, price: 50 }],
+        catalystCostPerHour: 0,
+        totalTeaCostPerHour: 0,
+    });
+    const okRetransmute = (extra = {}) => ({
+        status: 'ok',
+        adjustedPerHour: 6000,
+        plainPerHour: 4000,
+        differs: true,
+        partial: false,
+        ...extra,
+    });
+
+    test('Retransmute sits right under Transmute with the panel helper figure, per hour and per action', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = {
+            transmute: cheeseTransmute(),
+            decompose: { ...cheeseSwordDecompose(), profitPerHour: 9000 },
+        };
+        retState.result = okRetransmute();
+        const block = await blockFor('/items/cheese_sword');
+        const rows = [...block.querySelectorAll('div > div > div')].map((d) => d.textContent);
+        const at = rows.findIndex((t) => t.startsWith('• Transmute:'));
+        expect(rows[at + 1]).toBe('• Retransmute: 6.0K/hr (60/action)');
+        // asked of the sale-valued transmute result under the equipped setup, as the panel does
+        expect(retState.calls).toHaveLength(1);
+        expect(retState.calls[0].plain.actionType).toBe('transmute');
+        expect(alchemyState.transmuteCalls).toEqual([{ hrid: '/items/cheese_sword', useLiveSetup: true }]);
+        expect(retState.calls[0].setup).toEqual({ useLiveSetup: true, catalystChoice: null });
+        expect(block.innerHTML).toContain('policy hover');
+    });
+
+    test('Retransmute is asked about the equipped-setup transmute, not the best-combo one', async () => {
+        settings.multiAction = true;
+        const best = { ...cheeseTransmute(), marker: 'best-combo' };
+        const live = { ...cheeseTransmute(), marker: 'equipped' };
+        alchemyState.profits = { transmute: best };
+        alchemyState.liveTransmute = live;
+        retState.result = okRetransmute();
+        await blockFor('/items/cheese_sword');
+        expect(retState.calls[0].plain.marker).toBe('equipped');
+    });
+
+    test('no Retransmute line when the helper has no figure, it does not differ, or the setting is off', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        for (const result of [
+            { status: 'noGoldRate' },
+            { status: 'noFigure', reason: 'enhanced input' },
+            okRetransmute({ differs: false }),
+        ]) {
+            retState.result = result;
+            expect((await blockFor('/items/cheese_sword')).textContent).not.toContain('Retransmute');
+        }
+        retState.result = okRetransmute();
+        settings.retransmute = false;
+        expect((await blockFor('/items/cheese_sword')).textContent).not.toContain('Retransmute');
+    });
+
+    test('a partial retransmute figure carries the floor mark; a partial transmute carries its own mark', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        retState.result = okRetransmute({ partial: true });
+        expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
+        alchemyState.profits = { transmute: { ...cheeseTransmute(), unpricedOutputs: ['/items/cheese'] } };
+        retState.result = okRetransmute();
+        expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
+    });
+
+    test('an unpriced equipped tea marks the Retransmute line even when the optimized Transmute row is complete', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        alchemyState.liveTransmute = { ...cheeseTransmute(), hasMissingPrices: true };
+        retState.result = okRetransmute();
+        const block = await blockFor('/items/cheese_sword');
+        expect(block.textContent).toContain('• Retransmute: ≤ 6.0K/hr (≤ 60/action)');
+        expect(block.textContent).not.toContain('• Transmute: ≤');
+        expect(block.innerHTML).toContain('A tea has no market price');
+    });
+
     test('the setting off leaves the alternative actions exactly as they were', async () => {
         alchemyState.profits = { decompose: cheeseSwordDecompose() };
         const block = await blockFor('/items/cheese_sword');
@@ -2073,14 +2185,14 @@ describe('instead of selling', () => {
         expect(line).not.toBeNull();
         // 10.8 cheese at a bid of 9 = 97.2 an action against a sword bid of 45
         // 52 more than selling every 36 s = 5,200 an hour
-        expect(line.textContent).toBe('Instead of selling: decompose — 97/unit vs 45 after tax (+5.2K/hr)');
-        expect(line.querySelectorAll('div[style*="font-size: 0.9em"]')).toHaveLength(0);
+        expect(line.textContent).toBe('Instead of selling:• Decompose: +5.2K/hr (97/unit vs 45 after tax)');
+        expect(line.querySelectorAll('[title]')).toHaveLength(1);
         const title = line.querySelector('[title^="Instead of selling"]').title;
         expect(title).toContain('52/unit more than selling');
         expect(title).toContain('36s/unit');
         expect(title).toContain('5.2K/hr of alchemy more than selling');
         // The headline figure takes the profit color, and so does the whole line
-        expect(line.innerHTML).toContain('color: #0f0; font-weight: bold;">97/unit');
+        expect(line.innerHTML).toContain('color: #0f0; font-weight: bold;">+5.2K/hr');
         expect(line.querySelector('[title^="Instead of selling"]').getAttribute('style')).toContain('color: #0f0');
     });
 
@@ -2089,7 +2201,7 @@ describe('instead of selling', () => {
         settings.goldRate = 1000;
         const line = section(await hover());
         expect(line.textContent).toBe(
-            'Instead of selling: decompose — 87/unit vs 45 after tax (+4.2K/hr over your gold rate)'
+            'Instead of selling:• Decompose: +4.2K/hr over your gold rate (87/unit vs 45 after tax)'
         );
     });
 
@@ -2104,7 +2216,7 @@ describe('instead of selling', () => {
         taxState.rate = 0.5;
         // Cheese at 9 after tax 4.5 × 10.8 = 48.6 against a bid of 45 after tax 22.5
         expect((await hover()).querySelector('.mwi-alchemy-instead-selling').textContent).toBe(
-            'Instead of selling: decompose — 49/unit vs 23 after tax (+2.6K/hr)'
+            'Instead of selling:• Decompose: +2.6K/hr (49/unit vs 23 after tax)'
         );
     });
 
@@ -2117,7 +2229,7 @@ describe('instead of selling', () => {
         alchemyState.candidates['decompose|/items/cheese_sword'] = [swordDecompose({ catalystCostPerHour: 6000 })];
         const line = section(await hover());
         expect(line.textContent).toMatch(
-            /^Instead of selling: selling wins — 45 after tax vs best alchemy \d+\/unit \(decompose\)$/
+            /^Instead of selling:• Selling wins: 45 after tax vs best alchemy \d+\/unit \(decompose\)$/
         );
         // The whole line is the loss color, so it reads without reading it
         expect(line.querySelector('[title^="Instead of selling"]').getAttribute('style')).toContain('color: #f00');
@@ -2148,7 +2260,7 @@ describe('instead of selling', () => {
         ];
         const line = section(await hover('Twin Sword'));
         expect(line.textContent).toContain(
-            'selling wins — 400 after tax vs best alchemy ≥45/unit (decompose) (an output unpriced)'
+            'Selling wins: 400 after tax vs best alchemy ≥45/unit (decompose) (an output unpriced)'
         );
     });
 
@@ -2168,7 +2280,7 @@ describe('instead of selling', () => {
     });
 
     test('a winning route draws no "selling wins" line', async () => {
-        expect(section(await hover()).textContent).not.toContain('selling wins');
+        expect(section(await hover()).textContent).not.toContain('Selling wins');
     });
 
     test('every output unpriced draws nothing', async () => {
@@ -2186,7 +2298,7 @@ describe('instead of selling', () => {
         const line = section(await hover('Twin Sword'));
         // 5 cheese × 9 = 45 against a bid of 40; the cheese sword has no bid, so it adds nothing
         expect(line.textContent).toBe(
-            'Instead of selling: decompose — ≥45/unit vs 40 after tax (≥+500/hr) (an output unpriced)'
+            'Instead of selling:• Decompose: ≥+500/hr (≥45/unit vs 40 after tax) (an output unpriced)'
         );
     });
 
@@ -2245,9 +2357,11 @@ describe('instead of buying', () => {
         const section = el.querySelector('.mwi-alchemy-instead');
         expect(section).not.toBeNull();
         // 50 / (18 × 0.6) = 4.63 a cheese against an ask of 10: 5.37 saved, 1,080 cheese an hour
-        expect(section.textContent).toContain('Instead of buying: decompose Cheese Sword — saves 5/unit');
+        // Hourly first, the per-unit saving and the units an hour in brackets
         // 100 actions an hour at 60% × 18 cheese: 1,080 cheese an hour
-        expect(section.textContent).toContain('5.8K per hour of alchemy if you use ~1.1K/hr');
+        expect(section.textContent).toContain(
+            'Instead of buying:• Decompose Cheese Sword: 5.8K/hr (saves 5/unit, ~1.1K units/hr)'
+        );
         expect(section.textContent).not.toContain('gold rate');
         // A route that saves colors its whole line, not only the figure
         expect(section.querySelector('[title]').getAttribute('style')).toContain('color: #0f0');
@@ -2258,8 +2372,7 @@ describe('instead of buying', () => {
         settings.goldRate = 100;
         const el = await hoverCheese();
         const text = el.querySelector('.mwi-alchemy-instead').textContent;
-        expect(text).toMatch(/\+[\d.]+K?\/hr of alchemy over your gold rate, using ~1\.1K\/hr/);
-        expect(text).not.toContain('if you use');
+        expect(text).toMatch(/: \+[\d.]+K?\/hr over your gold rate \(saves [\d.]+\/unit, ~1\.1K units\/hr/);
     });
 
     test('the working is hover text, not a second line, and shows what making it to sell nets', async () => {
@@ -2268,7 +2381,7 @@ describe('instead of buying', () => {
         priceState.info['/items/cheese'] = { ask: 10, bid: 2 };
         const section = (await hoverCheese()).querySelector('.mwi-alchemy-instead');
         // One line per route: no muted detail line under the headline
-        expect(section.querySelectorAll('div[style*="font-size: 0.9em"]')).toHaveLength(0);
+        expect(section.querySelectorAll('[title]')).toHaveLength(1);
         expect(section.textContent).not.toContain('selling instead');
         expect(section.textContent).not.toContain('vs 10 ask');
         const hover = section.querySelector('[title^="Instead of buying"]').title;
@@ -2278,6 +2391,67 @@ describe('instead of buying', () => {
         priceState.info['/items/cheese'] = { ask: 10 };
         const none = (await hoverCheese()).querySelector('.mwi-alchemy-instead [title^="Instead of buying"]').title;
         expect(none).not.toContain('selling instead');
+    });
+
+    describe('the pointer to the dictionary calculator', () => {
+        const HINT = 'Amounts: item dictionary \u2192 Get it by transmuting';
+        const hover = async (name) => {
+            const el = itemTooltip(name);
+            observerState.handler(el);
+            for (let i = 0; i < 40; i++) await Promise.resolve();
+            return el;
+        };
+        const vampirismToFrenzy = () => ({
+            actionType: 'transmute',
+            itemHrid: '/items/vampirism',
+            actionsPerHour: 100,
+            successRate: 0.5,
+            requirementCosts: [{ itemHrid: '/items/vampirism', count: 1, price: 100 }],
+            catalystCostPerHour: 0,
+            totalTeaCostPerHour: 0,
+            dropRevenues: [],
+        });
+
+        beforeEach(() => {
+            settings.insteadOfBuying = true;
+            alchemyState.candidates = { 'transmute|/items/vampirism': [vampirismToFrenzy()] };
+        });
+
+        test('a book the calculator covers gets it as the last muted line of the group, when a route beats the ask', async () => {
+            priceState.info = { '/items/frenzy': { ask: 1000, bid: 900 }, '/items/vampirism': { ask: 100, bid: 90 } };
+            const section = (await hover('Frenzy')).querySelector('.mwi-alchemy-instead');
+            expect(section.textContent).toContain('Transmute Vampirism');
+            expect(section.textContent.endsWith(HINT)).toBe(true);
+            expect(section.textContent.match(/Amounts:/g)).toHaveLength(1);
+        });
+
+        test('it shows under the no-cheaper-route line too, since that group renders', async () => {
+            priceState.info = { '/items/frenzy': { ask: 100, bid: 90 }, '/items/vampirism': { ask: 700, bid: 600 } };
+            const section = (await hover('Frenzy')).querySelector('.mwi-alchemy-instead');
+            expect(section.textContent).toContain('No alchemy route beats');
+            expect(section.textContent.endsWith(HINT)).toBe(true);
+        });
+
+        test('no group, no hint; and an item the calculator does not cover gets none', async () => {
+            // Frenzy with no real ask: the group draws nothing
+            priceState.info = { '/items/vampirism': { ask: 100, bid: 90 } };
+            expect((await hover('Frenzy')).textContent).not.toContain(HINT);
+            // Cheese has its group (the sword route) but is not a transmutable book
+            priceState.info = { '/items/cheese': { ask: 10, bid: 9 }, '/items/cheese_sword': { ask: 50, bid: 45 } };
+            alchemyState.candidates = { 'decompose|/items/cheese_sword': [swordDecompose()] };
+            const cheese = await hover('Cheese');
+            expect(cheese.querySelector('.mwi-alchemy-instead')).not.toBeNull();
+            expect(cheese.textContent).not.toContain(HINT);
+        });
+
+        test('the book calculator setting off draws no hint, as the dictionary shows no section', async () => {
+            settings.skillbook = false;
+            priceState.info = { '/items/frenzy': { ask: 1000, bid: 900 }, '/items/vampirism': { ask: 100, bid: 90 } };
+            const section = (await hover('Frenzy')).querySelector('.mwi-alchemy-instead');
+            expect(section.textContent).toContain('Transmute Vampirism');
+            expect(section.textContent).not.toContain(HINT);
+            delete settings.skillbook;
+        });
     });
 
     test('an unpriced output stays visible as a short suffix on the headline', () => {
@@ -2344,10 +2518,11 @@ describe('instead of buying', () => {
         test('an hourly rate is a lower bound when an output is unpriced', () => {
             const withGold = { savingPerHour: 5000, timeCostPerUnit: 2 };
             const noGold = { savingPerHour: 5000, timeCostPerUnit: 0 };
-            expect(detail({ ...withGold, partlyUnpriced: true })).toContain('— ≥5.0K/hr of alchemy');
-            expect(detail({ ...noGold, partlyUnpriced: true })).toContain('≥5.0K per hour of alchemy');
-            expect(detail(withGold)).toContain('+5.0K/hr of alchemy');
-            expect(detail(noGold)).toContain('— 5.0K per hour of alchemy');
+            expect(detail({ ...withGold, partlyUnpriced: true })).toContain(': <span');
+            expect(detail({ ...withGold, partlyUnpriced: true })).toContain('">≥5.0K/hr over your gold rate</span>');
+            expect(detail({ ...noGold, partlyUnpriced: true })).toContain('">≥5.0K/hr</span>');
+            expect(detail(withGold)).toContain('">+5.0K/hr over your gold rate</span>');
+            expect(detail(noGold)).toContain('">5.0K/hr</span>');
         });
 
         describe('the highlighted figure', () => {
@@ -2359,50 +2534,62 @@ describe('instead of buying', () => {
                 settings.insteadHeadline = undefined;
             });
 
-            test('the saving per unit is green by default, with the rate after it', () => {
+            test('the hourly saving is green and first by default, the per-unit saving in brackets', () => {
                 const html = detail(timed);
-                green(html, '6/unit');
-                expect(html).toContain('+2.2K/hr of alchemy over your gold rate, using ~360/hr');
-                expect(html).toContain('alchemy 2.9K/hr before time value');
+                green(html, '+2.2K/hr over your gold rate');
+                expect(html).toContain('(saves 6/unit, ~360 units/hr)');
+                expect(html).not.toContain('font-weight: bold;">6/unit');
+                expect(html.indexOf('/hr over your gold rate')).toBeLessThan(html.indexOf('saves 6/unit'));
+            });
+
+            test('saving per unit leads when picked, the hourly figures in brackets', () => {
+                settings.insteadHeadline = 'perUnit';
+                const html = detail(timed);
+                green(html, 'saves 6/unit');
+                expect(html).toContain('(+2.2K/hr over your gold rate, ~360 units/hr)');
+                expect(html).not.toContain('font-weight: bold;">+2.2K');
+                expect(html).toContain('2.9K/hr before time value');
+                settings.insteadHeadline = 'perUnit';
+                green(detail({ ...timed, partlyUnpriced: true }), 'saves ≥6/unit');
             });
 
             test('saving per hour over the time value leads and is green; the per-unit saving stays', () => {
                 settings.insteadHeadline = 'perHour';
                 const html = detail(timed);
-                green(html, '+2.2K/hr of alchemy over your gold rate');
-                expect(html).toContain('using ~360/hr · saves 6/unit');
+                green(html, '+2.2K/hr over your gold rate');
+                expect(html).toContain('(saves 6/unit, ~360 units/hr)');
                 expect(html).not.toContain('font-weight: bold;">6/unit');
             });
 
             test('alchemy gold/hr adds the time value back', () => {
                 settings.insteadHeadline = 'grossPerHour';
                 const html = detail(timed);
-                green(html, '2.9K/hr of alchemy');
-                expect(html).toContain('+2.2K/hr over your gold rate');
+                green(html, '2.9K/hr');
+                expect(html).toContain('+2.2K/hr over your gold rate)');
                 expect(html).toContain('saves 6/unit');
             });
 
             test('without a time value the gross figure equals the saving rate', () => {
                 settings.insteadHeadline = 'grossPerHour';
-                green(detail({ savingPerHour: 2160, timeCostPerUnit: 0 }), '2.2K/hr of alchemy');
+                green(detail({ savingPerHour: 2160, timeCostPerUnit: 0 }), '2.2K/hr');
             });
 
             test('lower-bound markers stay on the highlighted figure in every mode', () => {
                 const partly = { ...timed, partlyUnpriced: true };
-                green(detail(partly), '≥6/unit');
+                green(detail(partly), '≥2.2K/hr over your gold rate');
                 settings.insteadHeadline = 'perHour';
-                green(detail(partly), '≥2.2K/hr of alchemy over your gold rate');
+                green(detail(partly), '≥2.2K/hr over your gold rate');
                 settings.insteadHeadline = 'grossPerHour';
-                green(detail(partly), '≥2.9K/hr of alchemy');
+                green(detail(partly), '≥2.9K/hr');
             });
 
             test('an hourly mode falls back to the per-unit saving when there is no rate', () => {
                 settings.insteadHeadline = 'perHour';
-                green(detail({ savingPerHour: null }), '6/unit');
+                green(detail({ savingPerHour: null }), 'saves 6/unit');
             });
 
             test('a negative figure takes the loss color', () => {
-                expect(detail({ saving: -3 })).toContain('color: #f00; font-weight: bold;">-3/unit');
+                expect(detail({ saving: -3 })).toContain('color: #f00; font-weight: bold;">saves -3/unit');
             });
         });
 
@@ -2478,7 +2665,8 @@ describe('instead of buying', () => {
             expect(section).toBe(placed);
             expect(section.style.display).toBe('');
             // 30 / 10 = 3 a curd against an ask of 100
-            expect(section.textContent).toContain('Instead of buying: decompose Curd Knife 3 — saves 97/unit');
+            expect(section.textContent).toContain('• Decompose Curd Knife 3:');
+            expect(section.textContent).toContain('(saves 97/unit');
         });
 
         test('a tooltip that moved on is not filled', async () => {
@@ -2516,13 +2704,13 @@ describe('instead of buying', () => {
             const section = el.querySelector('.mwi-alchemy-instead');
             expect(section).toBe(placed);
             expect(section.style.display).toBe('');
-            expect(section.textContent).toBe('Instead of buying: no alchemy route beats the ask');
+            expect(section.textContent).toBe('Instead of buying:• No alchemy route beats the ask');
         });
 
         test('the no-route line says so when a losing route had an unpriced output', () => {
             const div = document.createElement('div');
             div.innerHTML = tooltipPrices.buildNoCheaperRouteHTML(true);
-            expect(div.textContent).toBe('Instead of buying: no alchemy route beats the ask (some outputs unpriced)');
+            expect(div.textContent).toBe('Instead of buying:• No alchemy route beats the ask (some outputs unpriced)');
             // Buying wins: the whole line is the loss color, not dimmed
             const line = div.querySelector('[title]');
             expect(line.getAttribute('style')).toContain('color: #f00');
@@ -2535,7 +2723,7 @@ describe('instead of buying', () => {
             try {
                 const div = document.createElement('div');
                 div.innerHTML = tooltipPrices.buildNoCheaperRouteHTML();
-                expect(div.textContent).toBe('Instead of buying: no alchemy route beats the bid +1');
+                expect(div.textContent).toBe('Instead of buying:• No alchemy route beats the bid +1');
             } finally {
                 settings.pricingMode = undefined;
                 settings.patientTickBuy = false;
@@ -2558,7 +2746,7 @@ describe('instead of buying', () => {
         const el = await hoverCheese();
         expect(el.dataset.pricesProcessedItem).toBe('Cheese');
         expect(el.querySelector('.mwi-alchemy-instead').textContent).toBe(
-            'Instead of buying: no alchemy route beats the ask'
+            'Instead of buying:• No alchemy route beats the ask'
         );
     });
 
@@ -3289,6 +3477,95 @@ describe('the craft PROFIT block with simulated tile scrolls', () => {
         expect(block.textContent).toContain('Net:');
         expect(block.textContent).not.toContain('📜');
         expect(block.innerHTML).not.toContain('title=');
+    });
+});
+
+describe('the "Instead of" sections follow the Profits layout', () => {
+    const alt = (sourceHrid, overrides = {}) => ({
+        sourceHrid,
+        actionType: 'transmute',
+        costPerUnit: 4,
+        timeCostPerUnit: 0,
+        saving: 6,
+        savingPerHour: 2160,
+        sellingPerUnit: null,
+        secondsPerUnit: 10,
+        partlyUnpriced: false,
+        kept: [],
+        ...overrides,
+    });
+    const route = (overrides = {}) => ({
+        actionType: 'transmute',
+        valuePerUnit: 150,
+        margin: 8,
+        secondsPerUnit: 10,
+        timeCostPerUnit: 0,
+        partlyUnpriced: false,
+        unpriced: [],
+        kept: [],
+        ...overrides,
+    });
+    const dom = (html) => {
+        const el = document.createElement('div');
+        el.innerHTML = html;
+        return el;
+    };
+    const headings = (el) => [...el.querySelectorAll('div[style*="font-weight: bold"]')].map((d) => d.textContent);
+
+    test('several buying options sit under one heading, hourly figure first', () => {
+        const el = dom(
+            tooltipPrices.buildInsteadOfBuyingHTML(10, [alt('/items/cheese_sword'), alt('/items/cheese_sword')])
+        );
+        expect(headings(el)).toEqual(['Instead of buying:']);
+        const lines = [...el.querySelectorAll('[title]')];
+        expect(lines).toHaveLength(2);
+        for (const line of lines) {
+            expect(line.textContent).toMatch(/^• Transmute .+: 2\.2K\/hr \(saves 6\/unit, ~360 units\/hr\)$/);
+        }
+        // The heading and list use the Profits section's styles
+        expect(el.innerHTML).toContain('<div style="font-weight: bold; margin-bottom: 4px;">Instead of buying:</div>');
+        expect(el.innerHTML).toContain('<div style="font-size: 0.9em; margin-left: 8px;">');
+    });
+
+    test('a buying line keeps its good and bad colors', () => {
+        const good = dom(tooltipPrices.buildInsteadOfBuyingHTML(10, [alt('/items/cheese_sword')]));
+        expect(good.querySelector('[title]').getAttribute('style')).toContain('color: #0f0');
+        const bad = dom(
+            tooltipPrices.buildInsteadOfBuyingHTML(10, [
+                alt('/items/cheese_sword', { saving: -3, savingPerHour: -1080 }),
+            ])
+        );
+        expect(bad.querySelector('[title]').getAttribute('style')).toContain('color: #f00');
+        expect(bad.innerHTML).toContain('color: #f00; font-weight: bold;">-1.1K/hr');
+    });
+
+    test('the selling group has one heading, the hourly gain first, details in brackets', () => {
+        const el = dom(tooltipPrices.buildInsteadOfSellingHTML(142600, [route(), route({ actionType: 'decompose' })]));
+        expect(headings(el)).toEqual(['Instead of selling:']);
+        const lines = [...el.querySelectorAll('[title]')];
+        expect(lines.map((l) => l.textContent)).toEqual([
+            '• Transmute: +2.9K/hr (150/unit vs 142.6K after tax)',
+            '• Decompose: +2.9K/hr (150/unit vs 142.6K after tax)',
+        ]);
+        expect(lines[0].getAttribute('style')).toContain('color: #0f0');
+    });
+
+    test('a losing selling line stays red under the same heading', () => {
+        const el = dom(tooltipPrices.buildInsteadOfSellingHTML(500, [], true, route({ margin: -5 })));
+        expect(headings(el)).toEqual(['Instead of selling:']);
+        expect(el.querySelector('[title]').textContent).toMatch(/^• Selling wins: 500 after tax vs best alchemy/);
+        expect(el.querySelector('[title]').getAttribute('style')).toContain('color: #f00');
+    });
+
+    test('a group with no lines has no heading', () => {
+        expect(tooltipPrices.buildInsteadOfBuyingHTML(10, [])).toBe('');
+        expect(tooltipPrices.buildInsteadOfSellingHTML(10, [], true, null)).toBe('');
+    });
+
+    test('the no-route buying line sits under its heading, in red', () => {
+        const el = dom(tooltipPrices.buildNoCheaperRouteHTML());
+        expect(headings(el)).toEqual(['Instead of buying:']);
+        expect(el.querySelector('[title]').getAttribute('style')).toContain('color: #f00');
     });
 });
 

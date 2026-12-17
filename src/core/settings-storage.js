@@ -101,6 +101,10 @@ const DEFAULT_REWRITES = [
     // made under "keep these" would invert silently. A character that re-picks 'keep' afterwards
     // stays on it, as the flag is set.
     { batch: 'v4', id: 'selfUse_markMeaning', field: 'value', from: 'keep', to: 'sell' },
+    // Batch v5. The "Instead of buying" lines lead with the hourly saving by default, for everyone
+    // (maintainer, 2026-12-16). Existing characters stored 'perUnit', the old default, and move once;
+    // a character that re-picks 'perUnit' afterwards keeps it, as the flag is set.
+    { batch: 'v5', id: 'itemTooltip_alchemyInsteadHeadline', field: 'value', from: 'perUnit', to: 'perHour' },
 ];
 
 /**

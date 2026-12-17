@@ -26,7 +26,8 @@ import {
     setupMarketplaceCleanupObserver,
     visibleTabsContainer,
 } from '../../utils/marketplace-tabs.js';
-import { getGameObject } from '../../utils/item-navigation.js';
+import { getGameObject, openItemDictionary } from '../../utils/item-navigation.js';
+import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 import { openAlchemyOnItem, selectAlchemyTab, fillAlchemyCount } from '../../utils/alchemy-navigation.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
 import { showToast } from '../../utils/toast.js';
@@ -1141,6 +1142,19 @@ class AlchemyBestItems {
         const ctx = { type: this.currentType, scrollTop: content?.scrollTop || 0 };
         if (!navigateToMarketplace(itemHrid)) return;
         // Out of the way so the market page is in view; the return tab brings it back where it was
+        this.closeModal();
+        this.armReturnControl(ctx);
+    }
+
+    /**
+     * A "how many?" link was clicked: open the Item Dictionary on a book, where "Get it by transmuting" says how many
+     * source items a number of books takes. Leaves a way back, like a name click.
+     * @param {string} itemHrid - The book
+     */
+    openBookCalculator(itemHrid) {
+        const content = this.modal?.firstElementChild;
+        const ctx = { type: this.currentType, scrollTop: content?.scrollTop || 0 };
+        if (!openItemDictionary(itemHrid)) return;
         this.closeModal();
         this.armReturnControl(ctx);
     }
@@ -2769,6 +2783,24 @@ class AlchemyBestItems {
                     this._makeItemLink(itemName, drop.itemHrid),
                     `: ${dropsDisplay}/hr (${dropRatePct} \u00d7 ${formatPercentage(profitData.successRate, 1)} success) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} \u2192 ${formatKMB(Math.round(drop.revenuePerHour))}/hr`
                 );
+                // A book the dictionary's transmuting calculator covers: how many source items a number of books takes
+                if (
+                    !drop.isSelfReturn &&
+                    config.getSetting('skillbook') &&
+                    coveredByTransmuteCalculator(drop.itemHrid, dataManager.getInitClientData()?.itemDetailMap)
+                ) {
+                    const how = document.createElement('span');
+                    how.textContent = 'how many?';
+                    how.setAttribute('data-mwi-book-calc', drop.itemHrid);
+                    how.title = 'Open the item dictionary: Get it by transmuting says how many source items you need';
+                    how.style.cssText =
+                        'color: #93c5fd; cursor: pointer; text-decoration: underline; margin-left: 6px; font-size: 0.9em;';
+                    how.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.openBookCalculator(drop.itemHrid);
+                    });
+                    line.append(how);
+                }
                 container.appendChild(line);
             }
         }
