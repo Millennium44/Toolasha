@@ -882,11 +882,36 @@ describe('folding the section', () => {
     });
 });
 
+describe('the cost column', () => {
+    const chosenCell = (section) =>
+        [...section.element.querySelectorAll('.bt-row')].find((r) => r.textContent.includes('\u2605')).children[4];
+
+    test('a positive cost reads plain', () => {
+        const section = mount(10);
+        expect(chosenNet(section).startsWith('-')).toBe(false);
+        expect(chosenCell(section).querySelector('span')).toBeNull();
+    });
+
+    test('a negative cost is a gain, drawn in the profit color', () => {
+        // Sources almost free, every other book sells high: each book made comes with more than it costs
+        for (const hrid of Object.keys(game.sell)) {
+            game.buy[hrid] = 1;
+            game.sell[hrid] = 100000;
+        }
+        const section = mount(10);
+        expect(chosenNet(section).startsWith('-')).toBe(true);
+        const span = chosenCell(section).querySelector('span');
+        expect(span).not.toBeNull();
+        expect(span.style.color).not.toBe('');
+        expect(span.title).toContain('ahead');
+    });
+});
+
 describe('fitting a narrow dictionary (315px)', () => {
     test('five columns, no count column, and the fixed widths stay well under 315px', () => {
         const section = mount(10);
         const heads = [...section.element.querySelectorAll('.bt-table th')].map((th) => th.textContent);
-        expect(heads).toEqual(['Book', 'Buy', 'Sell', 'Drop', 'Net/book']);
+        expect(heads).toEqual(['Book', 'Buy', 'Sell', 'Drop', 'Cost per Frenzy']);
         const row = section.element.querySelector('.bt-row');
         expect(row.children).toHaveLength(5);
         const inputs = [...row.querySelectorAll('.bt-price')];
@@ -906,7 +931,7 @@ describe('fitting a narrow dictionary (315px)', () => {
         expect(priceInput(section, ELUSIVENESS, 'buy').value).toBe('36320');
         expect(rowText(section, ELUSIVENESS)).not.toContain('cheapest');
         const head = [...section.element.querySelectorAll('.bt-table th')].at(-1);
-        expect(head.title).toBe('Net cost per Frenzy');
+        expect(head.title).toBe('What one Frenzy costs you this way; a negative cost (green) is a gain');
         const mark = section.element.querySelector('.bt-row strong');
         expect(mark.title).toBe('Cheapest source');
     });

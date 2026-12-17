@@ -156,7 +156,7 @@ describe('an item that is not a book', () => {
         expect(rows.sort()).toEqual([ABYSSAL, TWILIGHT]);
         const head = section.element.querySelector('thead').textContent;
         expect(head).toContain('Item');
-        expect(head).toContain('Net each');
+        expect(head).toContain('Cost each');
         expect(head).not.toContain('Book');
         // Abyssal is cheaper: 3 items an essence at 0.7 (the Abyssal return transmuted again, Twilight sold)
         const need = section.element.querySelector('.bt-need').textContent;

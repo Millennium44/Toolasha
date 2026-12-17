@@ -6,10 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Transmute calculator shows a gain in green
+
+The calculator's last column is named for what you get, such as "Cost per Impale" ("Cost each" for items that are not books), and a negative cost, where transmuting leaves you ahead, is drawn in your profit color.
+
 ### Custom tab headers no longer shift on hover
 
 The edit buttons that appear when you hover a custom tab's header keep their space, so header buttons stay put.
-Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each with its most profitable action (Coinify, Decompose or Transmute) on repeat with the best catalyst you hold, one press per item.
 
 ### Overbid panel can keep one listing quiet
 

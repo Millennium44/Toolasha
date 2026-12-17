@@ -450,7 +450,7 @@ export function createTransmuteSection({
               count: (n) => (n === 1 ? 'book' : 'books'),
               per: 'per book',
               column: 'Book',
-              net: 'Net/book',
+              net: `Cost per ${targetName}`,
               others: 'Other books you also get',
               none: 'No books needed.',
               one: 'the book',
@@ -459,7 +459,7 @@ export function createTransmuteSection({
               count: () => targetName,
               per: 'each',
               column: 'Item',
-              net: 'Net each',
+              net: 'Cost each',
               others: 'Other items you also get',
               none: 'None needed.',
               one: `one ${targetName}`,
@@ -753,7 +753,7 @@ export function createTransmuteSection({
         table.innerHTML = `<thead><tr style="text-align: left; color: #999;">
             <th style="${cellStyle}">${words.column}</th><th style="${cellStyle}">Buy</th><th style="${cellStyle}">Sell</th>
             <th style="${cellStyle}" title="What to do with it when it drops: Keep, Sell or Retransmute. This panel only.">Drop</th>
-            <th style="${cellStyle}" title="Net cost per ${esc(targetName)}">${words.net}</th>
+            <th style="${cellStyle}" title="What one ${esc(targetName)} costs you this way; a negative cost (green) is a gain">${words.net}</th>
         </tr></thead>`;
         const tbody = document.createElement('tbody');
         table.appendChild(tbody);
@@ -1425,9 +1425,11 @@ export function createTransmuteSection({
             tr.style.background = isChosen ? 'rgba(255,255,255,0.1)' : '';
             cells.name.textContent = `${e.source.name}${isChosen ? ' \u2605' : ''}`;
             let net;
+            let gain = false;
             if (!e.plan) net = 'cannot make it';
             else if (e.net.status === 'ok') {
                 net = formatKMB(Math.round(e.net.costPerBook));
+                gain = Math.round(e.net.costPerBook) < 0;
                 if (e.sourceEstimated) net += ' (estimated)';
                 if (e.incomplete.length) net += ' (catalyst/tea not counted)';
             } else {
@@ -1436,7 +1438,7 @@ export function createTransmuteSection({
                 );
                 net = `unpriced (${names.join(', ')})`;
             }
-            cells.net.innerHTML = `${esc(net)}${cheapest === e ? ' <strong title="Cheapest source">\u2713</strong>' : ''}`;
+            cells.net.innerHTML = `${gain ? `<span style="color: ${config.COLOR_PROFIT}" title="A negative cost: you come out ahead">${esc(net)}</span>` : esc(net)}${cheapest === e ? ' <strong title="Cheapest source">\u2713</strong>' : ''}`;
         }
         if (!showAllButton) return;
         // The cheapest few priced sources, then the unpriced, then the ones that cannot make it; the shown one always
