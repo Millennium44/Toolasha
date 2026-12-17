@@ -26,7 +26,7 @@ import {
     setupMarketplaceCleanupObserver,
     visibleTabsContainer,
 } from '../../utils/marketplace-tabs.js';
-import { getGameObject, openItemDictionary } from '../../utils/item-navigation.js';
+import { getGameObject } from '../../utils/item-navigation.js';
 import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 import { openAlchemyOnItem, selectAlchemyTab, fillAlchemyCount } from '../../utils/alchemy-navigation.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
@@ -1147,16 +1147,14 @@ class AlchemyBestItems {
     }
 
     /**
-     * A "how many?" link was clicked: open the Item Dictionary on a book, where "Get it by transmuting" says how many
-     * source items a number of books takes. Leaves a way back, like a name click.
-     * @param {string} itemHrid - The book
+     * A "how many?" link was clicked: open the Lookup tab on that output (every route to it, the transmute one with
+     * the calculator's lines), keeping the Lookup's amount wanted, and bring it into view.
+     * @param {string} itemHrid - The output
+     * @returns {void}
      */
-    openBookCalculator(itemHrid) {
-        const content = this.modal?.firstElementChild;
-        const ctx = { type: this.currentType, scrollTop: content?.scrollTop || 0 };
-        if (!openItemDictionary(itemHrid)) return;
-        this.closeModal();
-        this.armReturnControl(ctx);
+    showInLookup(itemHrid) {
+        this.openPanel('lookup', { itemHrid });
+        this.lookupPanel?.root?.scrollIntoView?.({ block: 'nearest' });
     }
 
     /**
@@ -1983,6 +1981,7 @@ class AlchemyBestItems {
         controls.appendChild(gearLabel);
 
         content.appendChild(controls);
+
         // Everything after the tabs belongs to the ranking: a panel tab hides it
         let afterTabs = false;
         for (const child of controls.children) {
@@ -2783,21 +2782,21 @@ class AlchemyBestItems {
                     this._makeItemLink(itemName, drop.itemHrid),
                     `: ${dropsDisplay}/hr (${dropRatePct} \u00d7 ${formatPercentage(profitData.successRate, 1)} success) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} \u2192 ${formatKMB(Math.round(drop.revenuePerHour))}/hr`
                 );
-                // A book the dictionary's transmuting calculator covers: how many source items a number of books takes
+                // An output some item transmutes into: the Lookup tab says what to transmute for it and how many
                 if (
                     !drop.isSelfReturn &&
-                    config.getSetting('skillbook') &&
+                    this.modal &&
                     coveredByTransmuteCalculator(drop.itemHrid, dataManager.getInitClientData()?.itemDetailMap)
                 ) {
                     const how = document.createElement('span');
                     how.textContent = 'how many?';
-                    how.setAttribute('data-mwi-book-calc', drop.itemHrid);
-                    how.title = 'Open the item dictionary: Get it by transmuting says how many source items you need';
+                    how.setAttribute('data-mwi-transmute-calc', drop.itemHrid);
+                    how.title = 'Open it in the Lookup tab: every route to it, what to transmute and how many to buy';
                     how.style.cssText =
                         'color: #93c5fd; cursor: pointer; text-decoration: underline; margin-left: 6px; font-size: 0.9em;';
                     how.addEventListener('click', (e) => {
                         e.stopPropagation();
-                        this.openBookCalculator(drop.itemHrid);
+                        this.showInLookup(drop.itemHrid);
                     });
                     line.append(how);
                 }

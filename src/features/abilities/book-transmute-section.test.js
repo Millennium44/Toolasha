@@ -72,7 +72,12 @@ vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     calculatePriceAfterTax: (price) => price * 0.98,
 }));
 
-const { createTransmuteSection, disposeTransmuteSections, loadOpenPref } = await import('./book-transmute-section.js');
+const { createTransmuteSection, disposeTransmuteSections, loadOpenPref, rangeSimulator } =
+    await import('./book-transmute-section.js');
+
+// The ranges asserted here are seeded: a busy machine must not cut them short
+const simulate = rangeSimulator.run;
+rangeSimulator.run = (input) => simulate({ ...input, timeLimitMs: Infinity });
 const { default: config } = await import('../../core/config.js');
 const GOLD_KEY = 'actionPanel_craftingPlanGoldPerHour';
 
@@ -81,6 +86,8 @@ const table = () => ['provoke', 'elusiveness', 'frenzy', 'spike_shell', 'vampiri
 const book = (name) => ({
     name,
     sellPrice: 5000,
+    // As the game's books carry it: the section words its lines for a book by this
+    abilityBookDetail: { abilityHrid: `/abilities/${name.toLowerCase().replace(' ', '_')}`, experienceGain: 50 },
     alchemyDetail: { transmuteSuccessRate: 0.5, bulkMultiplier: 1, transmuteDropTable: table() },
 });
 
@@ -221,7 +228,8 @@ describe('the figures', () => {
         const select = section.element.querySelector('.bt-catalyst');
         select.value = 'prime';
         select.dispatchEvent(new Event('change'));
-        expect(game.termsCalls.at(-1)[1].catalystChoice).toBe('prime');
+        // Best already asked for it; the forced choice reuses those terms rather than asking again
+        expect(game.termsCalls.some(([, setup]) => setup.catalystChoice === 'prime')).toBe(true);
     });
 
     test('without terms, the live rate and a coin fee still show, and the missing extras are said', () => {
@@ -248,6 +256,8 @@ describe('the Keep / Sell / Retransmute choice of each other drop', () => {
         // One more input is worth (1000 - 500 fees) / 6 = 83 a copy when all four sources are transmuted again
         game.sell['/items/provoke'] = 5000;
         game.sell['/items/spike_shell'] = 50;
+        // A drop is transmuted again only with a gold rate, which a retransmute figure needs (the Lookup's rule)
+        game.goldRate = 1;
         const section = mount(10, { all: 'best' });
         expect(pressed(section, '/items/provoke', 'sell')).toBe(true);
         expect(pressed(section, '/items/spike_shell', 'retransmute')).toBe(true);
@@ -257,6 +267,7 @@ describe('the Keep / Sell / Retransmute choice of each other drop', () => {
 
     test('a drop that is unpriced and can be transmuted starts as Retransmute; one nothing can transmute starts as Sell', () => {
         delete game.sell['/items/vampirism'];
+        game.goldRate = 1;
         const section = mount(10, { all: 'best' });
         expect(pressed(section, '/items/vampirism', 'retransmute')).toBe(true);
     });
@@ -285,12 +296,12 @@ describe('the Keep / Sell / Retransmute choice of each other drop', () => {
         expect(text(section)).toContain('8.0 Elusiveness');
     });
 
-    test('Keep shows the count, marks it kept and credits nothing', () => {
+    test("Keep shows the count, marks it kept and counts it at its buy price (the Lookup's Keep)", () => {
         const section = mount(10, { all: 'keep' });
         expect(text(section)).toContain('Provoke 10 (kept)');
-        // 9 * 100 + 10 * 50 = 1,400 a book, no credit; the book costs 1,000
-        expect(verdictText(section)).toContain('Buying is cheaper by 400 per book');
-        expect(chosenNet(section)).toBe('1.4K');
+        // 9 * 100 + 10 * 50 = 1,400 a book, less the kept drops at their 100 buy price; the book costs 1,000
+        expect(verdictText(section)).toContain('Buying is cheaper by 100 per book');
+        expect(chosenNet(section)).toBe('1.1K');
     });
 
     test('a kept drop needs no price; a sold one without a price blocks the verdict', () => {
@@ -593,6 +604,7 @@ describe('Best minimizes the net cost per book (Codex review)', () => {
 
     test('a drop with no sell price is retransmuted by Best, never sold at nothing', () => {
         delete game.sell['/items/vampirism'];
+        game.goldRate = 1;
         const section = mount(10, { all: 'best' });
         expect(pressed(section, '/items/vampirism', 'retransmute')).toBe(true);
     });
@@ -903,7 +915,7 @@ describe('fitting a narrow dictionary (315px)', () => {
         const section = mount(10, { all: 'sell' });
         const buttons = [...section.element.querySelectorAll(`.bt-mode[data-hrid="/items/provoke"]`)];
         expect(buttons.map((b) => b.textContent)).toEqual(['K', 'S', 'R']);
-        expect(buttons.map((b) => b.title)).toEqual(['Keep', 'Sell', 'Retransmute']);
+        expect(buttons.map((b) => b.title)).toEqual(['Keep (counted at its buy price)', 'Sell', 'Retransmute']);
         const sell = buttons[1];
         expect(sell.getAttribute('aria-pressed')).toBe('true');
         expect(sell.style.borderColor).not.toBe(buttons[0].style.borderColor);
@@ -949,7 +961,7 @@ describe('the need line', () => {
         const section = mount(507);
         expect(section.element.querySelector('details.bt-details').open).toBe(false);
         expect(need(section)).toMatch(
-            /^Need about 4,563 Elusiveness for 507 books \(likely [\d,]+ to [\d,]+\) · [\d.]+K? in fees$/
+            /^Need about 4,563 Elusiveness for 507 books \(likely [\d,]+ to [\d,]+\) · [\d.]+K? in fees · ~[\d.]+K coins$/
         );
         const body = section.element.querySelector('.bt-body');
         expect([...body.children].map((c) => c.className)[0]).toBe('bt-verdict');
@@ -986,5 +998,178 @@ describe('the need line', () => {
         expect(need(section)).toContain('about 62 ');
         section.element.querySelector('.bt-row[data-hrid="/items/provoke"] td').click();
         expect(need(section)).toContain('Provoke');
+    });
+});
+
+describe('the box works its sources out a catalyst a task', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const mountBox = () => {
+        const section = createTransmuteSection({ targetHrid: FRENZY, mode: 'box' });
+        document.body.appendChild(section.element);
+        return section;
+    };
+    const summary = (section) => section.element.querySelector('.bt-box-verdict').textContent;
+    // As the Lookup does, the box's fold state is read before it is built
+    beforeEach(async () => {
+        await loadOpenPref('box');
+    });
+
+    test('building it draws nothing: its owner pushes the amount, then it draws in a task of its own', async () => {
+        const section = mountBox();
+        await tick();
+        expect(summary(section)).toBe('');
+        section.update(10, { defer: true });
+        expect(summary(section)).toBe('');
+        await tick();
+        expect(summary(section)).not.toBe('');
+        section.dispose();
+    });
+
+    test('prepare yields after each catalyst Best tries, and nothing once they are in', async () => {
+        const section = mountBox();
+        const yields = [];
+        await section.prepare(async () => {
+            yields.push(game.termsCalls.length);
+        });
+        // none, type-specific, prime and the alchemy panel's own: one task each
+        expect(yields).toHaveLength(4);
+        // The attempt terms are read first (in slices of their own when slow), then one catalyst a task
+        expect(new Set(yields).size).toBe(1);
+        expect(yields[0]).toBeGreaterThan(0);
+        const again = [];
+        await section.prepare(async () => again.push(1));
+        expect(again).toHaveLength(0);
+        // The figures read what prepare worked out
+        const calls = game.termsCalls.length;
+        section.update(10, { defer: true });
+        expect(section.figures().size).toBeGreaterThan(0);
+        expect(game.termsCalls.length).toBe(calls);
+        section.dispose();
+    });
+
+    test('a cold prepare also hands the page back while it reads prices and attempt terms', async () => {
+        const section = mountBox();
+        // Every clock read is 5 ms later: each slow read of a cold start fills a slice
+        let now = 1_000_000;
+        const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 5));
+        const yields = [];
+        try {
+            await section.prepare(async () => {
+                yields.push(game.termsCalls.length);
+            });
+        } finally {
+            clock.mockRestore();
+        }
+        // More than the one yield per catalyst a warm prepare makes, and some before any attempt terms are asked
+        expect(yields.length).toBeGreaterThan(4);
+        expect(yields[0]).toBe(0);
+        const again = [];
+        await section.prepare(async () => again.push(1));
+        expect(again).toHaveLength(0);
+        section.dispose();
+    });
+
+    test('a press in the box works the sources out in slices before drawing', async () => {
+        const section = mountBox();
+        section.update(10, { defer: true });
+        await tick();
+        pressAll(section, 'keep');
+        const keep = section.element.querySelector('.bt-allrows-choice[data-choice="keep"]');
+        // Not drawn in the press's own task
+        expect(keep.getAttribute('aria-pressed')).not.toBe('true');
+        for (let i = 0; i < 6; i++) await tick();
+        expect(keep.getAttribute('aria-pressed')).toBe('true');
+        section.dispose();
+    });
+});
+
+describe("Best's catalyst is chosen for the whole order (Codex review)", () => {
+    const STONE = '/items/stone';
+    const JUNK = '/items/junk';
+    beforeEach(() => {
+        game.data.itemDetailMap[STONE] = {
+            name: 'Stone',
+            alchemyDetail: {
+                transmuteSuccessRate: 0.7,
+                bulkMultiplier: 1,
+                transmuteDropTable: [
+                    { itemHrid: FRENZY, dropRate: 0.36, minCount: 1, maxCount: 1 },
+                    { itemHrid: JUNK, dropRate: 0.64, minCount: 1, maxCount: 1 },
+                ],
+            },
+        };
+        game.data.itemDetailMap[JUNK] = { name: 'Junk' };
+        game.buy[STONE] = 100;
+        game.sell[JUNK] = 0;
+        game.sell[FRENZY] = 0;
+        // No catalyst: 70%, 100 coins. Prime: 90%, 100 coins and 10 of catalyst. Type-specific never wins
+        game.terms = (hrid, setup) => {
+            const base = { actionsPerHour: 3600, coinCost: 100, teaCostPerAttempt: 0, bulkMultiplier: 1 };
+            if (setup.catalystChoice === 'prime') {
+                return { ...base, successRate: 0.9, catalystCostPerAttempt: 10, catalystHrid: '/items/prime_catalyst' };
+            }
+            if (setup.catalystChoice === 'typeSpecific') {
+                return { ...base, successRate: 0.7, catalystCostPerAttempt: 50, catalystHrid: '/items/type_catalyst' };
+            }
+            return { ...base, successRate: 0.7, catalystCostPerAttempt: 0, catalystHrid: null };
+        };
+    });
+
+    test('one wanted: both take 4 whole stones, so no catalyst (800) beats prime (840) though prime wins per book', () => {
+        const section = mount(1, { all: null });
+        const figures = section.figures();
+        expect(figures.get(STONE).count).toBe(4);
+        expect(figures.get(STONE).catalystHrid).toBeNull();
+        // Many wanted: the per-book rate decides, and prime wins
+        section.update(1000);
+        expect(section.figures().get(STONE).catalystHrid).toBe('/items/prime_catalyst');
+        section.dispose();
+    });
+});
+
+describe('the threshold with copies held (Codex review)', () => {
+    const mountHeld = (held, books = 1) => {
+        const section = createTransmuteSection({
+            targetHrid: FRENZY,
+            heldOf: (hrid) => (hrid === ELUSIVENESS ? held : 0),
+        });
+        document.body.appendChild(section.element);
+        section.update(books);
+        section.choose(ELUSIVENESS);
+        return section;
+    };
+    const threshold = (section) => {
+        const match = /under ([\d.,]+K?)\./.exec(verdictText(section));
+        return match ? Number(match[1].replace(/,/g, '').replace('K', '')) * (match[1].endsWith('K') ? 1000 : 1) : null;
+    };
+
+    test.each([
+        ["under the held copies' value, where a held copy counts at the buy price too", 1000],
+        ['above it, where the held copies stand in at their value', 20_000],
+    ])('the price to stay under is for the copies still bought (%s): at it the order breaks even', (_, frenzy) => {
+        // Elusiveness sells for 100 (98 after tax) and costs far more, so each held copy is worth the gap
+        game.buy[ELUSIVENESS] = 400;
+        game.buy[FRENZY] = frenzy;
+        const section = mountHeld(5);
+        const fig = section.figures().get(ELUSIVENESS);
+        expect(fig.heldUsed).toBe(5);
+        expect(fig.count).toBeGreaterThan(5);
+        const under = threshold(section);
+        expect(under).not.toBeNull();
+        // Bought at the threshold (shown cut down to its last digit: to the hundred above 1K), the order saves nothing
+        // more than that cut, on each input still bought
+        type(priceInput(section, ELUSIVENESS, 'buy'), String(under));
+        const atIt = section.figures().get(ELUSIVENESS);
+        expect(atIt.saving).toBeGreaterThanOrEqual(0);
+        expect(atIt.saving).toBeLessThanOrEqual((fig.count - 5) * (under >= 1000 ? 100 : 1));
+        section.dispose();
+    });
+
+    test('every input held: nothing to buy and no price to stay under', () => {
+        game.buy[ELUSIVENESS] = 400;
+        const section = mountHeld(10_000);
+        expect(verdictText(section)).toContain('you hold cover the order: nothing to buy');
+        expect(verdictText(section)).not.toMatch(/Worth transmuting while/);
+        section.dispose();
     });
 });

@@ -6,6 +6,10 @@
  * The figures come from the market bundle's `alchemyLookup` (the "Instead of buying" sources,
  * setups and prices); this file draws them. The what-ifs never touch the saved keep list.
  *
+ * Transmute routes are costed by the "Get it by transmuting" calculator (`abilities/book-transmute-section.js`, the
+ * same one the item dictionary shows): its figures replace the transmute rows' own, so the table, the Best line and
+ * the calculator drawn under the table never disagree on a route.
+ *
  * Item names are the game's English names. A client running another language still matches the
  * English name, or an item hrid pasted in.
  */
@@ -17,6 +21,8 @@ import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { cachedItemVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { GAME_COLORS, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import alchemyLookup from '../market/alchemy-lookup.js';
+import { createTransmuteSection, loadOpenPref } from '../abilities/book-transmute-section.js';
+import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 
 /** How long typing settles before a lookup runs */
 export const LOOKUP_DEBOUNCE_MS = 300;
@@ -108,6 +114,9 @@ function el(tag, css = '', text = '') {
 }
 
 const CELL = 'padding: 3px 6px; text-align: right; white-space: nowrap;';
+/** GET IT rows drawn at once; the rest follow this many a task, so a long list never blocks the page for long */
+const GET_IT_FIRST_ROWS = 12;
+const GET_IT_SLICE_ROWS = 12;
 const CELL_LEFT = 'padding: 3px 6px; text-align: left;';
 
 export class AlchemyLookupPanel {
@@ -142,6 +151,14 @@ export class AlchemyLookupPanel {
         this.timer = null;
         this.volumeOwner = null;
         this.unsubscribeSetting = null;
+        /** The transmute calculator for the item looked up: `{hrid, section, want}`, or null */
+        this.transmute = null;
+        /** A redraw the calculator asked for (its own table changed a figure) */
+        this.redrawTimer = null;
+        /** Bumped by every GET IT draw, so a slice of an older draw stops */
+        this.getItToken = 0;
+        /** Set while the Lookup itself pushes the amount into the calculator, so it does not ask back */
+        this.pushing = false;
     }
 
     /**
@@ -204,9 +221,13 @@ export class AlchemyLookupPanel {
         this.statusEl.setAttribute('data-mwi-lookup-status', 'true');
         this.getItEl = el('div');
         this.getItEl.setAttribute('data-mwi-lookup-getit', 'true');
+        // The transmute calculator sits under GET IT in a host of its own, so redraws of the table never move it (a
+        // price being typed in its full table keeps its focus)
+        this.transmuteHost = el('div', 'margin-top: 8px; display: none;');
+        this.transmuteHost.setAttribute('data-mwi-lookup-transmute', 'true');
         this.useItEl = el('div', 'margin-top: 12px;');
         this.useItEl.setAttribute('data-mwi-lookup-useit', 'true');
-        this.root.append(this.statusEl, this.getItEl, this.useItEl);
+        this.root.append(this.statusEl, this.getItEl, this.transmuteHost, this.useItEl);
         container.appendChild(this.root);
         this.itemInput = itemInput;
         this.datalist = datalist;
@@ -380,6 +401,9 @@ export class AlchemyLookupPanel {
         this.statusEl.textContent = 'Working it out…';
         let result = null;
         try {
+            // The calculator's fold state, so it can cost the transmute routes the moment the lookup lands
+            await loadOpenPref('box');
+            if (token !== this.token || !this.root) return;
             result = await alchemyLookup.lookup(this.itemHrid, {
                 want: this.want ?? 0,
                 goldPerHour: this.goldOverride,
@@ -399,6 +423,20 @@ export class AlchemyLookupPanel {
             return;
         }
         this.result = result;
+        // A new item builds a new calculator in a task of its own, then the calculator works its sources out a
+        // catalyst a task (`prepare`), and only then is the page drawn, on those figures: no one task does it all
+        if (this.transmute?.hrid !== (result?.itemHrid ?? null)) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (token !== this.token || !this.root) return;
+            this.ensureTransmute(result?.itemHrid ?? null);
+            // Building it is a task's work on its own
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (token !== this.token || !this.root) return;
+        }
+        await this.transmute?.section.prepare?.();
+        if (token !== this.token || !this.root) return;
+        // Every run pushes the amount again: the gold rate or the prices may have moved even when the amount has not
+        if (this.transmute) this.transmute.want = undefined;
         this.render();
         this.checkResale(token);
     }
@@ -423,6 +461,9 @@ export class AlchemyLookupPanel {
      * Stop everything: timers, a lookup in flight, the setting listener and the volume line.
      */
     dispose() {
+        this.dropTransmute();
+        clearTimeout(this.redrawTimer);
+        this.redrawTimer = null;
         this.unsubscribeSetting?.();
         this.unsubscribeSetting = null;
         clearTimeout(this.timer);
@@ -441,6 +482,149 @@ export class AlchemyLookupPanel {
         this.unsubscribeSetting = null;
         this.root?.remove();
         this.root = null;
+    }
+
+    /**
+     * The transmute calculator for an item some other item transmutes into; any other item has none.
+     * @param {string|null} hrid
+     * @returns {void}
+     */
+    ensureTransmute(hrid) {
+        if (this.transmute?.hrid === hrid && hrid) return;
+        this.dropTransmute();
+        if (!hrid || !this.transmuteHost) return;
+        if (!coveredByTransmuteCalculator(hrid, dataManager.getInitClientData()?.itemDetailMap)) return;
+        const section = createTransmuteSection({
+            targetHrid: hrid,
+            mode: 'box',
+            // Time is charged at the Lookup's own gold rate, as its other routes are
+            goldRate: () => this.goldOverride,
+            // The Lookup's own rules, as its other routes follow them: each output's start (the keep
+            // list, the Keep / Sell / Ignore / All rows choice), Keep worth the buy price, the Retransmute setting (and
+            // a gold rate, which a retransmute figure needs), and the Iron Cow wording
+            startMode: (itemHrid) => this.modeOf(itemHrid),
+            retransmuteAllowed: () => this.result?.retransmuteEnabled !== false && this.result?.goldPerHour > 0,
+            keptAtBuyPrice: true,
+            valued: () => this.hooks.canBuy?.() === false,
+            heldOf: (itemHrid) => this.hooks.heldOf?.(itemHrid) ?? 0,
+            onChange: () => {
+                if (!this.pushing) this.scheduleRedraw();
+            },
+        });
+        if (!section) return;
+        this.transmuteHost.appendChild(section.element);
+        this.transmute = { hrid, section, want: null };
+    }
+
+    /**
+     * Take the transmute calculator out.
+     * @returns {void}
+     */
+    dropTransmute() {
+        if (!this.transmute) return;
+        this.transmute.section.dispose();
+        this.transmute.section.element.remove();
+        this.transmute = null;
+        if (this.transmuteHost) this.transmuteHost.style.display = 'none';
+    }
+
+    /**
+     * The calculator's own table changed a figure: redraw the routes once its burst settles.
+     * @returns {void}
+     */
+    scheduleRedraw() {
+        clearTimeout(this.redrawTimer);
+        this.redrawTimer = setTimeout(() => {
+            this.redrawTimer = null;
+            this.render();
+        }, 150);
+    }
+
+    /**
+     * GET IT with every transmute row costed by the calculator: its saving, cost, runs, time, side outputs and
+     * catalyst. A transmute source the calculator cannot cost is left out; the rows are ranked again by the saving.
+     * @param {Object} getIt
+     * @returns {Object}
+     */
+    reconciled(getIt) {
+        const transmute = this.transmute;
+        if (!transmute || transmute.hrid !== this.result?.itemHrid) return getIt;
+        if (transmute.want !== getIt.want) {
+            this.pushing = true;
+            try {
+                // Its figures need no drawing: the calculator draws in a task of its own, after this page
+                transmute.section.update(getIt.want > 0 ? getIt.want : null, { defer: true });
+            } finally {
+                this.pushing = false;
+            }
+            transmute.want = getIt.want;
+        }
+        const figures = transmute.section.figures();
+        // Not drawn yet: no transmute route is shown on figures the calculator under it does not share
+        if (!figures) {
+            const rows = (getIt.rows || []).filter((row) => row.actionType !== 'transmute');
+            return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
+        }
+        const rows = [];
+        // No real buy price for the item: no saving, as for every other route
+        const priced = getIt.targetAsk !== null && getIt.targetAsk !== undefined;
+        /**
+         * One transmute route on the calculator's figures (held copies are already in them).
+         * @param {Object} row - The lookup's own row for the source, or a bare one
+         * @param {Object} fig - From `figures()`
+         * @returns {Object}
+         */
+        const fromCalculator = (row, fig) => ({
+            ...row,
+            netSaved: priced ? fig.saving : null,
+            savingPerUnit: priced ? fig.savingPerUnit : null,
+            effectiveCost: fig.costPerUnit,
+            runs: fig.runs,
+            // Repeat on the source takes its own actions only; other outputs transmuted again follow after it
+            sourceRuns: fig.sourceRuns ?? fig.runs,
+            retransmutes: fig.retransmutes ?? [],
+            // Catalyst or tea spend with no figure: the cost is short, the saving at most what it shows
+            spendIncomplete: fig.incomplete ?? [],
+            // The source's price is only an estimate: nobody sells it there, so no Buy and never Best over a quote
+            sourceEstimated: Boolean(fig.estimated),
+            // The calculator's time; unknown when an item in its chain has no action speed
+            seconds: fig.seconds,
+            extrasValue: fig.sideValue ?? 0,
+            // A spare with no price leaves the saving a floor
+            partlyUnpriced: Boolean(fig.partial),
+            held: fig.held,
+            heldUsed: fig.heldUsed,
+            heldDiscount: fig.heldDiscount,
+            // What Buy fills: the calculator's "Need about" count, not runs times the action's items
+            needCount: fig.count,
+            fromCalculator: true,
+            result: { ...row.result, winningCatalystHrid: fig.catalystHrid },
+        });
+        for (const row of getIt.rows || []) {
+            if (row.actionType !== 'transmute') {
+                rows.push(row);
+                continue;
+            }
+            const fig = figures.get(row.sourceHrid);
+            if (fig) rows.push(fromCalculator(row, fig));
+        }
+        // The source the calculator shows is always a route in the list, even where the lookup's own sums had no
+        // row for it (no costed setup): the block under the list never names a route the list leaves out
+        const shown = [...figures].find(([, fig]) => fig.chosen);
+        if (shown && !rows.some((row) => row.actionType === 'transmute' && row.sourceHrid === shown[0])) {
+            rows.push(
+                fromCalculator({ sourceHrid: shown[0], actionType: 'transmute', result: {}, lines: [] }, shown[1])
+            );
+        }
+        const rank = (row) => (row.netSaved === null || row.netSaved === undefined ? -Infinity : row.netSaved);
+        // A route whose figure leaves a cost out never ranks above one costed in full
+        const short = (row) => (row.spendIncomplete?.length ? 1 : 0);
+        // ...and one costed on an estimated price (no seller) never ranks above one on a real quote
+        const guessed = (row) => (row.sourceEstimated ? 1 : 0);
+        rows.sort((a, b) => guessed(a) - guessed(b) || short(a) - short(b) || rank(b) - rank(a));
+        // The calculator shows the top transmute route, so the two name the same input
+        transmute.section.lead?.(rows.find((row) => row.actionType === 'transmute')?.sourceHrid ?? null);
+        return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
     }
 
     /**
@@ -464,7 +648,8 @@ export class AlchemyLookupPanel {
                 }
             }
         }
-        if (items.length === 0) return;
+        // Every volume already measured: this draw already flagged them, so no second draw of the page
+        if (items.every((item) => cachedItemVolume(item.itemHrid, item.enhancementLevel) !== null)) return;
         const owner = {};
         this.volumeOwner = owner;
         this.hooks.startProgress?.(owner);
@@ -506,12 +691,19 @@ export class AlchemyLookupPanel {
      */
     render() {
         if (!this.root) return;
+        // A redraw of the same item keeps the list's height until its last slice of rows is in, so the dialog never
+        // scrolls back up under the player; a new item starts from nothing
+        const sameItem = this.getItDrawnFor === this.itemHrid && Boolean(this.itemHrid);
+        this.getItKeptHeight = sameItem ? this.getItEl.offsetHeight : 0;
+        this.getItEl.style.minHeight = '';
+        this.getItDrawnFor = this.itemHrid;
         this.getItEl.replaceChildren();
         this.useItEl.replaceChildren();
         const result = this.result;
         const status = this.statusEl;
         status.textContent = '';
         this.summaryText = '';
+        this.transmuteHost.style.display = 'none';
         if (!this.itemHrid && result?.status !== 'unknown') {
             status.textContent =
                 'Type an item to see every alchemy route to it and what it turns into. English item names.';
@@ -534,6 +726,13 @@ export class AlchemyLookupPanel {
             return;
         }
         if (result.itemHrid !== this.itemHrid) return;
+        // The calculator is rebuilt here too, so a tab that was left (which takes it out) and shown again on the same
+        // item never draws the transmute rows without it
+        if (result.status === 'ok' && !this.transmute) {
+            this.ensureTransmute(result.itemHrid);
+            if (this.transmute) this.transmute.want = undefined;
+        }
+        if (this.transmute?.hrid === result.itemHrid && result.getIt?.want > 0) this.transmuteHost.style.display = '';
         this.section(this.getItEl, 'GET IT', () => this.drawGetIt(result));
         this.section(this.useItEl, 'USE IT', () => this.drawUseIt(result));
     }
@@ -576,13 +775,17 @@ export class AlchemyLookupPanel {
             group.appendChild(button);
             return button;
         };
-        const runs = Math.ceil(row.runs - 1e-9);
+        // The source's own actions: copies of other outputs transmuted again are not run on it
+        const runs = Math.ceil((row.sourceRuns ?? row.runs) - 1e-9);
         const source = itemName(row.sourceHrid);
         // Whole runs are what Set up fills in, so whole runs are what the stock has to cover
         // the gross recipe requirement: Repeat cannot start without every copy in hand, returns come later
-        const wholeNeed = Math.ceil(runs * (row.inputBulk ?? row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
+        const wholeNeed = row.fromCalculator
+            ? row.needCount
+            : Math.ceil(runs * (row.inputBulk ?? row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
         const shortfall = Math.max(0, wholeNeed - Math.floor(row.held ?? 0));
-        const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false;
+        // An estimated price has no seller behind it: there is nothing to buy at it
+        const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false && !row.sourceEstimated;
         const buy = () =>
             this.hooks.buy(
                 [{ itemHrid: row.sourceHrid, name: source, count: shortfall }],
@@ -602,7 +805,8 @@ export class AlchemyLookupPanel {
             } else {
                 const button = make(
                     'Set up',
-                    `You hold none of ${source}; get some first`,
+                    `You hold none of ${source}; get some first` +
+                        (row.sourceEstimated ? ' (estimated price, no seller)' : ''),
                     'data-mwi-lookup-setup',
                     () => {}
                 );
@@ -616,6 +820,7 @@ export class AlchemyLookupPanel {
                 'Set up',
                 `Opens Alchemy on ${source} (${ACTION_LABELS[row.actionType] || row.actionType} ` +
                     `tab) and fills Repeat with ${qtyText(runs)}. It does not press Start. ` +
+                    this.retransmuteNote(row) +
                     (catalyst
                         ? `This row assumes ${itemName(catalyst)}: put it in the catalyst slot yourself.`
                         : 'This row assumes no catalyst.'),
@@ -636,6 +841,18 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * The other outputs a transmute route transmutes again after the source, for the Set up hover and the runs cell.
+     * @param {Object} row
+     * @returns {string} Empty when there are none
+     */
+    retransmuteNote(row) {
+        const list = (row.retransmutes ?? []).filter((entry) => entry.attempts >= 0.5);
+        if (!list.length) return '';
+        const parts = list.map((entry) => `~${qtyText(Math.round(entry.attempts))} of ${itemName(entry.itemHrid)}`);
+        return `Retransmutes follow, set up separately: ${parts.join(', ')}. `;
+    }
+
+    /**
      * The one-line answer above GET IT, from the figure the ranking uses (`netSaved`).
      * @param {Object} getIt
      * @returns {string|null} Null when no real buy price or no costed source gives anything to say
@@ -653,13 +870,14 @@ export class AlchemyLookupPanel {
             }
             return valued ? `Best: no route beats its market value of ${price}` : `Best: buy it at ${price}`;
         }
-        const gain = `${best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)}`;
+        const gain = `${best.sourceEstimated ? '~' : best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)}`;
         return (
-            `Best: ${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → ` +
+            `${best.sourceEstimated ? 'Estimated only (no seller of the input)' : 'Best'}: ` +
+            `${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → ` +
             (valued
                 ? `worth ${gain} more than its market value of ${price} `
                 : `saves ${gain} vs buying at ${price} `) +
-            `(${qtyText(Math.ceil(best.runs))} runs · ${timeReadable(best.seconds)})`
+            `(${qtyText(Math.ceil(best.runs))} runs · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})`
         );
     }
 
@@ -669,13 +887,14 @@ export class AlchemyLookupPanel {
      */
     drawGetIt(result) {
         const host = this.getItEl;
-        const getIt = result.getIt;
+        const getIt = this.reconciled(result.getIt);
         const target = result.itemHrid;
         // What the folded header says: the best route's saving, or the plain buy price
         {
             const name = itemName(target);
             const rows = getIt.rows || [];
-            const priced = rows.filter((row) => Number.isFinite(row.savingPerUnit));
+            // A saving on an estimated input price is no offer anyone makes: the header names real quotes only
+            const priced = rows.filter((row) => Number.isFinite(row.savingPerUnit) && !row.sourceEstimated);
             const best = priced.reduce((top, row) => (top && top.savingPerUnit >= row.savingPerUnit ? top : row), null);
             // A saving worked out with some input unpriced is a floor, as in the table
             if (getIt.targetAsk === null) this.summaryText = `${name} \u2014 no buy price`;
@@ -707,7 +926,8 @@ export class AlchemyLookupPanel {
             `You hold ${qtyText(held)}. ${this.hooks.canBuy?.() === false ? 'Market value' : 'Buying cost'} is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
-            'and Retransmute pays more (Sell where retransmuting is not offered).' +
+            'and Retransmute pays more (Sell where retransmuting is not offered). Transmute rows are costed by the ' +
+            'transmute calculator under this table, which starts each output on the same choice.' +
             (result.retransmuteEnabled === false
                 ? ' Retransmute is turned off in settings (Alchemy panel: Retransmute figure for Transmute).'
                 : result.goldPerHour > 0
@@ -748,7 +968,9 @@ export class AlchemyLookupPanel {
         if (getIt.rows.length === 0) {
             const empty = el('div', `color: ${GAME_COLORS.textDim};`);
             if (result.sourceCount === 0) empty.textContent = 'No alchemy action yields this item.';
-            else if (getIt.unpricedSources > 0) {
+            else if (getIt.calculatorDropped) {
+                empty.textContent = 'No route here can be costed; the transmute calculator below says why.';
+            } else if (getIt.unpricedSources > 0) {
                 empty.textContent =
                     `${getIt.unpricedSources} source(s) have no real price (only an estimate, or no listing), ` +
                     'so none can be costed.';
@@ -793,7 +1015,7 @@ export class AlchemyLookupPanel {
             if (label.startsWith('Saves vs')) {
                 th.title =
                     `For the amount wanted, against ${this.hooks.canBuy?.() === false ? 'its market value' : 'buying it'}; copies of the source you hold are charged at ` +
-                    'their sell price after tax. The list is ranked by this figure.';
+                    "their sell price after tax (transmute rows: the calculator's figure). The list is ranked by this figure.";
             }
             if (label === 'Side outputs') {
                 th.title =
@@ -805,13 +1027,21 @@ export class AlchemyLookupPanel {
         table.appendChild(thead);
         // A saving that is only a lower bound (an unpriced side output) is never called worse
         const worse = (row) => row.netSaved !== null && row.netSaved < 0 && !row.partlyUnpriced;
-        const draw = (row, index, dim) => {
+        const draw = (row, index, dim, before = null) => {
             const key = `${row.actionType}|${row.sourceHrid}`;
             const tr = el('tr', 'cursor: pointer; border-top: 1px solid rgba(255,255,255,0.06);');
             if (dim) tr.style.opacity = '0.55';
             tr.setAttribute('data-mwi-lookup-source', key);
-            tr.title = 'Show every output, the spend, and the Keep / Sell / Retransmute / Ignore choices';
-            const bound = row.partlyUnpriced ? '≤' : '';
+            tr.title = row.fromCalculator
+                ? 'Costed by the transmute calculator below: show this input there, with its drop choices and full table'
+                : 'Show every output, the spend, and the Keep / Sell / Retransmute / Ignore choices';
+            // An unpriced side output leaves the cost a ceiling and the saving a floor; a spend with no figure the other
+            // way round. Both at once is no bound either way
+            const short = row.spendIncomplete?.length > 0;
+            const bound = row.partlyUnpriced && !short ? '≤' : short && !row.partlyUnpriced ? '≥' : '';
+            const netBound = row.partlyUnpriced && !short ? '≥' : short && !row.partlyUnpriced ? '≤' : '';
+            // An estimated input price (no seller) marks both figures as approximate
+            const approx = row.sourceEstimated ? '~' : '';
             const resale = row.lines.map((line) => this.resaleNote(line)).filter((note) => note?.flagged);
             const sourceCell = el('td', CELL_LEFT, itemName(row.sourceHrid));
             if (row.held > 0) {
@@ -825,12 +1055,18 @@ export class AlchemyLookupPanel {
                 sourceCell.appendChild(badge);
             }
             const cells = [
-                [`${this.expanded.has(key) ? '▾' : '▸'} ${index + 1}`, CELL_LEFT],
+                [
+                    row.fromCalculator ? `↓ ${index + 1}` : `${this.expanded.has(key) ? '▾' : '▸'} ${index + 1}`,
+                    CELL_LEFT,
+                ],
                 null,
                 [ACTION_LABELS[row.actionType] || row.actionType, CELL_LEFT],
-                [`${bound}${money(row.effectiveCost)}`, CELL],
-                [row.netSaved === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.netSaved)}`, CELL],
-                [`${qtyText(Math.ceil(row.runs))} runs · ${timeReadable(row.seconds)}`, CELL],
+                [`${approx}${bound}${money(row.effectiveCost)}`, CELL],
+                [row.netSaved === null ? '—' : `${approx}${netBound}${signed(row.netSaved)}`, CELL],
+                [
+                    `${qtyText(Math.ceil((row.sourceRuns ?? row.runs) - 1e-9))} runs${this.retransmuteNote(row) ? ' + retransmutes' : ''} · ${Number.isFinite(row.seconds) ? timeReadable(row.seconds) : 'time unknown'}`,
+                    CELL,
+                ],
                 [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
                 [''],
             ];
@@ -847,28 +1083,58 @@ export class AlchemyLookupPanel {
                       (row.heldDiscount > 0
                           ? `Copies you hold are charged at their sell price: ${signed(row.heldDiscount)} more. `
                           : '') +
-                      `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.`;
+                      `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.` +
+                      (short
+                          ? ` Catalyst/tea not counted (spend of ${row.spendIncomplete.map(itemName).join(', ')} has no price): the saving is at most this.`
+                          : '') +
+                      (row.sourceEstimated ? ` Estimated price, no seller of ${itemName(row.sourceHrid)}.` : '');
             if (resale.length) tr.children[6].title = 'Some extras would take over a day of market volume to sell';
+            // The runs are the source's own; the time also counts the other outputs transmuted again after it
+            if (row.retransmutes?.length) tr.children[5].title = this.retransmuteNote(row).trim();
             tr.addEventListener('click', () => {
+                if (row.fromCalculator) {
+                    this.transmute?.section.choose(row.sourceHrid);
+                    this.transmuteHost.scrollIntoView?.({ block: 'nearest' });
+                    return;
+                }
                 if (this.expanded.has(key)) this.expanded.delete(key);
                 else this.expanded.add(key);
                 this.render();
             });
-            table.appendChild(tr);
-            if (this.expanded.has(key)) {
+            table.insertBefore(tr, before);
+            if (this.expanded.has(key) && !row.fromCalculator) {
                 const detail = el('tr');
                 const td = el('td', 'padding: 4px 6px 8px 24px;');
                 td.colSpan = 8;
                 td.appendChild(this.outputsTable(row, { forWant: true }));
                 detail.appendChild(td);
-                table.appendChild(detail);
+                table.insertBefore(detail, before);
             }
         };
         const losers = [];
+        const later = [];
         getIt.rows.forEach((row, index) => {
             if (worse(row)) losers.push([row, index]);
-            else draw(row, index, false);
+            else if (index < GET_IT_FIRST_ROWS) draw(row, index, false);
+            else later.push([row, index]);
         });
+        // A long list paints its first rows now and the rest a slice at a time, so no one task builds them all
+        const token = ++this.getItToken;
+        const anchor = document.createComment('later rows');
+        table.appendChild(anchor);
+        const worseShown = this.worseOpen;
+        if (this.getItKeptHeight > 0) host.style.minHeight = `${this.getItKeptHeight}px`;
+        // Every row is in: the height kept from the last draw is let go
+        const settle = () => {
+            if (!later.length && !(worseShown && losers.length)) host.style.minHeight = '';
+        };
+        const fill = () => {
+            if (token !== this.getItToken || !table.isConnected) return;
+            for (const [row, index] of later.splice(0, GET_IT_SLICE_ROWS)) draw(row, index, false, anchor);
+            if (later.length) setTimeout(fill, 0);
+            settle();
+        };
+        if (later.length) setTimeout(fill, 0);
         if (losers.length > 0) {
             const toggle = el(
                 'tr',
@@ -891,9 +1157,22 @@ export class AlchemyLookupPanel {
                 this.render();
             });
             table.appendChild(toggle);
-            if (this.worseOpen) for (const [row, index] of losers) draw(row, index, true);
+            if (this.worseOpen) {
+                const toggleAnchor = toggle.nextSibling;
+                const fillWorse = () => {
+                    if (token !== this.getItToken || !table.isConnected) return;
+                    for (const [row, index] of losers.splice(0, GET_IT_SLICE_ROWS))
+                        draw(row, index, true, toggleAnchor);
+                    if (losers.length) setTimeout(fillWorse, 0);
+                    settle();
+                };
+                // The first slice now, as for the better rows
+                for (const [row, index] of losers.splice(0, GET_IT_FIRST_ROWS)) draw(row, index, true, toggleAnchor);
+                if (losers.length) setTimeout(fillWorse, 0);
+            }
         }
         host.appendChild(table);
+        settle();
     }
 
     /**

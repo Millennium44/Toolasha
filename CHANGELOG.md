@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Get it by transmuting for any item, in the dictionary and Lookup
+
+The transmute calculator now covers every item another item transmutes into (essences, charms, Philosopher's Stone), not only ability books. Best Items' Lookup tab shows it under a transmute route: best catalyst, how many inputs to buy, cost, time and whether buying is cheaper, using your keep list and drop choices. A small amount is charged for the whole inputs it takes, less what the spare outputs are worth by your Keep/Sell choice, and the dictionary and Lookup now give the same answer. The how many? links open Lookup on that item.
+
 ### Queue transmutes from a custom tab
 
 Turn on "Show a Queue transmutes button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each as Transmute on repeat with the best catalyst you hold, one press per item.

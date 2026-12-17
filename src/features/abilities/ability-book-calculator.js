@@ -19,6 +19,11 @@ import { maxLevel } from '../../utils/game-maximums.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
 import { createTransmuteSection, disposeTransmuteSections } from './book-transmute-section.js';
+import { coveredByTransmuteCalculator, inferTransmuteTarget } from '../../utils/book-transmute.js';
+import { getItemHridFromName, getItemHridFromIconHref, getIconHref } from '../../utils/game-lookups.js';
+
+/** The Want box redraws this long after the typing stops */
+const WANT_DEBOUNCE_MS = 250;
 
 /**
  * AbilityBookCalculator class handles ability book calculations in Item Dictionary
@@ -29,6 +34,10 @@ class AbilityBookCalculator {
         this.isActive = false;
         this.isInitialized = false;
         this.autofillManager = createAutofillManager('AbilityBookCalculator');
+        /** Each open dictionary's watcher: the game keeps the modal and swaps its item in place */
+        this.panelWatchers = new Map();
+        /** The transmuting section inside each injected calculator, disposed when the calculator goes */
+        this.sectionsByCalculator = new WeakMap();
     }
 
     /**
@@ -85,10 +94,20 @@ class AbilityBookCalculator {
      */
     async handleItemDictionary(panel) {
         try {
+            this.watchPanel(panel);
+            // A calculator for another item (the dictionary moved from one item to the next in the same modal) goes
+            const existing = panel.querySelector('.tillLevel');
+            if (existing) {
+                if (existing.dataset.itemHrid === this.currentItemHrid(panel)) return;
+                this.removeCalculator(existing);
+            }
+
             // Extract ability HRID from modal title
             const abilityHrid = this.extractAbilityHrid(panel);
             if (!abilityHrid) {
-                return; // Not an ability book
+                // Not an ability book: any other item some item transmutes into gets the transmuting calculator
+                this.injectTransmuteCalculator(panel);
+                return;
             }
 
             // Get ability book data
@@ -98,7 +117,9 @@ class AbilityBookCalculator {
 
             const itemDetails = gameData.itemDetailMap[itemHrid];
             if (!itemDetails?.abilityBookDetail) {
-                return; // Not an ability book
+                // Not an ability book (a title that merely contains an ability's name)
+                this.injectTransmuteCalculator(panel);
+                return;
             }
 
             const xpPerBook = itemDetails.abilityBookDetail.experienceGain;
@@ -111,6 +132,69 @@ class AbilityBookCalculator {
         } catch (error) {
             console.error('[AbilityBookCalculator] Error handling dictionary:', error);
         }
+    }
+
+    /**
+     * The item the dictionary shows: the book for an ability book's title, otherwise the item by name or by what it
+     * is transmuted from.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {string|null}
+     */
+    currentItemHrid(panel) {
+        const abilityHrid = this.extractAbilityHrid(panel);
+        if (abilityHrid) {
+            const itemHrid = abilityHrid.replace('/abilities/', '/items/');
+            if (dataManager.getInitClientData()?.itemDetailMap?.[itemHrid]?.abilityBookDetail) return itemHrid;
+        }
+        return this.extractItemHrid(panel);
+    }
+
+    /**
+     * Watch an open dictionary for its item changing in place, and redo the calculator when it does. Changes inside
+     * the calculator itself are ignored; the watcher ends when the dictionary closes or the feature is turned off.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {void}
+     */
+    watchPanel(panel) {
+        // A closed dictionary sends no change to its own watcher: drop those here
+        for (const [watched, observer] of this.panelWatchers) {
+            if (!watched.isConnected) {
+                observer.disconnect();
+                this.panelWatchers.delete(watched);
+            }
+        }
+        if (this.panelWatchers.has(panel) || typeof MutationObserver === 'undefined') return;
+        let queued = false;
+        const observer = new MutationObserver((mutations) => {
+            if (!panel.isConnected) {
+                observer.disconnect();
+                this.panelWatchers.delete(panel);
+                return;
+            }
+            const outside = mutations.some((m) => {
+                const node = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+                return !node?.closest?.('.tillLevel');
+            });
+            if (!outside || queued) return;
+            queued = true;
+            queueMicrotask(() => {
+                queued = false;
+                if (this.panelWatchers.get(panel) === observer) this.handleItemDictionary(panel);
+            });
+        });
+        observer.observe(panel, { childList: true, subtree: true, characterData: true });
+        this.panelWatchers.set(panel, observer);
+    }
+
+    /**
+     * Take an injected calculator out, with its transmuting section.
+     * @param {Element} calculator - A `.tillLevel` element
+     * @returns {void}
+     */
+    removeCalculator(calculator) {
+        this.sectionsByCalculator.get(calculator)?.dispose();
+        this.sectionsByCalculator.delete(calculator);
+        calculator.remove();
     }
 
     /**
@@ -278,6 +362,7 @@ class AbilityBookCalculator {
             '',
             'tillLevel'
         );
+        calculatorDiv.dataset.itemHrid = itemHrid;
 
         // At the cap there is nothing to aim an input at — min would be 201
         // against a max of 200, and a coerced-to-zero books count would read
@@ -324,9 +409,18 @@ class AbilityBookCalculator {
 
         // Transmuting another item into this book, when the game has such a route (not at the cap: nothing to buy)
         const transmuteSection = atMaxLevel ? null : createTransmuteSection({ targetHrid: itemHrid });
+        // The transmuting section follows the count, after it: a section that fails is logged and never leaves the
+        // books count on the level it showed before
+        const updateSection = (books) => {
+            try {
+                transmuteSection?.update(books);
+            } catch (error) {
+                console.error('[AbilityBookCalculator] Transmute section update failed:', error);
+            }
+        };
         if (transmuteSection) {
             calculatorDiv.appendChild(transmuteSection.element);
-            transmuteSection.update(booksNeeded);
+            updateSection(booksNeeded);
         }
 
         const updateDisplay = () => {
@@ -335,16 +429,16 @@ class AbilityBookCalculator {
             if (target > currentLevel && target <= levelCap) {
                 const books = this.calculateBooksNeeded(currentLevel, currentXp, target, xpPerBook, heldBooks);
                 currentBooks = books;
-                transmuteSection?.update(books);
                 display.innerHTML = `
                     Books needed: <strong>${numberFormatter(books)}</strong>${heldLine}
                     <br>
                     ${costLine(books)}
                 `;
+                updateSection(books);
             } else {
                 currentBooks = 0;
-                transmuteSection?.update(null);
                 display.innerHTML = `<span style="color: ${config.COLOR_LOSS};">Invalid target level</span>`;
+                updateSection(null);
             }
         };
 
@@ -385,7 +479,102 @@ class AbilityBookCalculator {
             navigateToMarketplace(itemHrid);
         });
         calculatorDiv.appendChild(buyButton);
+        this.placeInDictionary(panel, calculatorDiv);
+    }
 
+    /**
+     * The item a dictionary page shows: its English title, or (a game in another language) the one item whose
+     * sources are exactly the "Transmuted From" list.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {string|null}
+     */
+    extractItemHrid(panel) {
+        const title = panel.querySelector('[class*="ItemDictionary_title"]');
+        const byName = title ? getItemHridFromName(title.textContent.trim()) : null;
+        if (byName) return byName;
+        const list = panel.querySelector('[class*="ItemDictionary_transmutedFrom"]');
+        if (!list) return null;
+        // Each row by its icon sprite (the same in every language), its English name as the fallback
+        const sources = [...list.querySelectorAll('[class*="ItemDictionary_item"]')].map((el) => {
+            const fromIcon = getItemHridFromIconHref(getIconHref(el, 'items_sprite'));
+            const name = el.querySelector('[class*="Item_name"]')?.textContent.trim();
+            return fromIcon || (name ? getItemHridFromName(name) : null);
+        });
+        if (!sources.length || !sources.every(Boolean)) return null;
+        return inferTransmuteTarget(sources, dataManager.getInitClientData()?.itemDetailMap);
+    }
+
+    /**
+     * "Get it by transmuting" for an item that is not an ability book: how many to want, then the section. Drawn
+     * only for an item some other item transmutes into.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {void}
+     */
+    injectTransmuteCalculator(panel) {
+        // A calculator for another item was taken out by the caller; one for this item stays
+        if (panel.querySelector('.tillLevel')) return;
+        const itemHrid = this.extractItemHrid(panel);
+        const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
+        if (!itemHrid || itemDetailMap?.[itemHrid]?.abilityBookDetail) return;
+        if (!coveredByTransmuteCalculator(itemHrid, itemDetailMap)) return;
+
+        const section = createTransmuteSection({ targetHrid: itemHrid });
+        if (!section) return;
+        const calculatorDiv = dom.createStyledDiv(
+            {
+                color: config.COLOR_ACCENT,
+                textAlign: 'left',
+                marginTop: '16px',
+                padding: '12px',
+                border: '1px solid rgba(255,255,255,0.2)',
+                borderRadius: '4px',
+            },
+            '',
+            'tillLevel'
+        );
+        calculatorDiv.dataset.itemHrid = itemHrid;
+        this.sectionsByCalculator.set(calculatorDiv, section);
+        calculatorDiv.innerHTML = `
+            <div style="font-size: 0.95em;">
+                <label for="tillLevelWant">Want: </label>
+                <input
+                    id="tillLevelWant"
+                    type="number"
+                    value="1"
+                    min="0"
+                    style="width: 80px; padding: 4px; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;"
+                >
+            </div>
+        `;
+        const input = calculatorDiv.querySelector('#tillLevelWant');
+        const update = () => {
+            const wanted = Number(input.value);
+            section.update(input.value !== '' && wanted > 0 ? wanted : null);
+        };
+        // One handler, after a pause in the typing: a big table takes a moment to cost
+        let timer = null;
+        input.addEventListener('input', () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
+                timer = null;
+                update();
+            }, WANT_DEBOUNCE_MS);
+        });
+        // The section has no border of its own to sit under here
+        section.element.style.borderTop = 'none';
+        section.element.style.paddingTop = '0';
+        calculatorDiv.appendChild(section.element);
+        update();
+        this.placeInDictionary(panel, calculatorDiv);
+    }
+
+    /**
+     * Put a calculator in the dictionary's left column, or at the bottom when the columns cannot be found.
+     * @param {Element} panel - Item Dictionary content element
+     * @param {HTMLElement} calculatorDiv
+     * @returns {void}
+     */
+    placeInDictionary(panel, calculatorDiv) {
         // Try to find the left column by looking for the modal's main content structure
         // The Item Dictionary modal typically has its content in direct children of the panel
         const directChildren = Array.from(panel.children);
@@ -430,7 +619,9 @@ class AbilityBookCalculator {
                 this.unregisterObserver = null;
             }
             this.autofillManager.cleanup();
-            disposeTransmuteSections();
+            disposeTransmuteSections('dictionary');
+            for (const observer of this.panelWatchers.values()) observer.disconnect();
+            this.panelWatchers.clear();
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {

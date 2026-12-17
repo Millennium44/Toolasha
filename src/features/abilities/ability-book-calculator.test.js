@@ -58,6 +58,27 @@ vi.mock('../../utils/tester-shop-nav.js', () => ({
     setShopFilter: (...args) => calls.filter.push(args),
 }));
 
+const sections = vi.hoisted(() => ({ made: [], updates: [], disposed: [] }));
+vi.mock('./book-transmute-section.js', () => ({
+    // A stand-in that records what the dictionary asks of it: the section itself has its own tests
+    createTransmuteSection: ({ targetHrid }) => {
+        if (!sections.covered?.includes(targetHrid)) return null;
+        const element = document.createElement('div');
+        element.className = 'tillLevelTransmute';
+        sections.made.push(targetHrid);
+        return {
+            element,
+            update: (n) => {
+                sections.updates.push(n);
+                if (sections.failUpdate) throw new Error('section failed');
+            },
+            refreshDefaults: () => {},
+            dispose: () => sections.disposed.push(targetHrid),
+        };
+    },
+    disposeTransmuteSections: () => {},
+}));
+
 const { default: abilityBookCalculator } = await import('./ability-book-calculator.js');
 
 /** Each level costs 1,000 more experience than the last, up to the level 200 cap */
@@ -138,6 +159,27 @@ describe('books already in the bag', () => {
         el.querySelector('button').click();
         await Promise.resolve();
         expect(calls.quantity[0][0]).toBe(1);
+    });
+
+    test('a transmute section that fails never leaves the count on the level before', async () => {
+        game.inventory = [bag(3)];
+        sections.covered = ['/items/poke'];
+        sections.failUpdate = true;
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const el = panel();
+            await abilityBookCalculator.injectCalculator(el, { level: 1, xp: 0 }, 500, '/items/poke');
+            const input = el.querySelector('#tillLevelInput');
+            input.value = '3';
+            input.dispatchEvent(new Event('change'));
+            // Level 3 is at 2,000: 4 books, 3 held
+            expect(el.querySelector('#tillLevelNumber').textContent).toContain('Books needed: 1');
+            expect(errors).toHaveBeenCalled();
+        } finally {
+            sections.failUpdate = false;
+            sections.covered = undefined;
+            errors.mockRestore();
+        }
     });
 
     test('a retargeted level keeps counting them off', async () => {
@@ -333,5 +375,166 @@ describe('an Iron Cow valuing items at Vendor or Best', () => {
         await abilityBookCalculator.injectCalculator(el, { level: 9, xp: table[9] }, 500, '/items/poke');
 
         expect(el.textContent).toContain('Cost: 200 / 180 (ask / bid)');
+    });
+});
+
+describe('an item that is not an ability book', () => {
+    const essence = (name) => ({
+        name,
+        alchemyDetail: {
+            bulkMultiplier: 10,
+            transmuteSuccessRate: 0.7,
+            transmuteDropTable: ['abyssal_essence', 'golem_essence', 'twilight_essence'].map((n) => ({
+                itemHrid: `/items/${n}`,
+                dropRate: 0.333333,
+                minCount: 1,
+                maxCount: 1,
+            })),
+        },
+    });
+    const gear = (name, hrid) => ({
+        name,
+        alchemyDetail: {
+            bulkMultiplier: 1,
+            transmuteSuccessRate: 0.5,
+            transmuteDropTable: [
+                { itemHrid: hrid, dropRate: 0.9, minCount: 1, maxCount: 1 },
+                { itemHrid: '/items/star_fragment', dropRate: 0.1, minCount: 1, maxCount: 1 },
+            ],
+        },
+    });
+    beforeEach(() => {
+        game.data = {
+            levelExperienceTable: table,
+            abilityDetailMap: { '/abilities/poke': {} },
+            itemDetailMap: {
+                '/items/abyssal_essence': essence('Abyssal Essence'),
+                '/items/golem_essence': essence('Golem Essence'),
+                '/items/twilight_essence': essence('Twilight Essence'),
+                '/items/rock': { name: 'Rock' },
+                '/items/star_fragment': { name: 'Star Fragment' },
+                '/items/gear_a': gear('Gear A', '/items/gear_a'),
+                '/items/gear_b': gear('Gear B', '/items/gear_b'),
+            },
+        };
+        sections.covered = ['/items/golem_essence', '/items/star_fragment'];
+        sections.made.length = 0;
+        sections.updates.length = 0;
+        sections.disposed.length = 0;
+    });
+    const page = (title, listed = []) => {
+        const el = panel();
+        el.innerHTML =
+            `<h1 class="ItemDictionary_title__27cTd">${title}</h1>` +
+            `<div class="ItemDictionary_transmutedFrom__x">${listed
+                .map(
+                    (hrid) =>
+                        `<div class="ItemDictionary_item__y"><svg><use href="/static/media/items_sprite.abc.svg#${hrid.split('/').pop()}"></use></svg></div>`
+                )
+                .join('')}</div>`;
+        document.body.appendChild(el);
+        return el;
+    };
+
+    test('the dictionary moving to another item in the same modal replaces the calculator, or drops it', async () => {
+        const el = page('Golem Essence');
+        await abilityBookCalculator.handleItemDictionary(el);
+        const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+        // The game swaps the item in place (handleOpenItemDictionary): no new modal, only the title changes
+        el.querySelector('h1').textContent = 'Star Fragment';
+        await flush();
+        expect(sections.made).toEqual(['/items/golem_essence', '/items/star_fragment']);
+        expect(sections.disposed).toEqual(['/items/golem_essence']);
+        expect([...el.querySelectorAll('.tillLevel')].map((c) => c.dataset.itemHrid)).toEqual(['/items/star_fragment']);
+        // The handler driven again for the same item (the observer firing too) keeps the one it has
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(sections.made).toHaveLength(2);
+        // Typing in the calculator is not an item change
+        el.querySelector('#tillLevelWant').value = '7';
+        el.querySelector('.tillLevel').appendChild(document.createElement('span'));
+        await flush();
+        expect(sections.made).toHaveLength(2);
+        // An item with no transmuting route: the old calculator goes and none comes
+        el.querySelector('h1').textContent = 'Rock';
+        await flush();
+        expect(el.querySelector('.tillLevel')).toBeNull();
+        expect(sections.disposed).toEqual(['/items/golem_essence', '/items/star_fragment']);
+        // Turning the feature off stops watching
+        abilityBookCalculator.disable();
+        el.querySelector('h1').textContent = 'Golem Essence';
+        await flush();
+        expect(el.querySelector('.tillLevel')).toBeNull();
+    });
+
+    test('a closed dictionary stops being watched when the next one opens', async () => {
+        abilityBookCalculator.disable();
+        const first = page('Golem Essence');
+        await abilityBookCalculator.handleItemDictionary(first);
+        expect(abilityBookCalculator.panelWatchers.has(first)).toBe(true);
+        first.remove();
+        const second = page('Star Fragment');
+        await abilityBookCalculator.handleItemDictionary(second);
+        expect([...abilityBookCalculator.panelWatchers.keys()]).toEqual([second]);
+    });
+
+    test('an item another item transmutes into gets a Want box and the section, wanting 1 to start', async () => {
+        const el = page('Golem Essence');
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(sections.made).toEqual(['/items/golem_essence']);
+        const want = el.querySelector('#tillLevelWant');
+        expect(want.value).toBe('1');
+        expect(el.querySelector('.tillLevel .tillLevelTransmute')).not.toBeNull();
+        expect(sections.updates).toEqual([1]);
+        // No book parts: no level, no buy button
+        expect(el.querySelector('#tillLevelInput')).toBeNull();
+        expect(el.querySelector('button')).toBeNull();
+
+        // Typing redraws once, after a pause; change and keyup no longer draw on their own
+        vi.useFakeTimers();
+        try {
+            for (const value of ['2', '25']) {
+                want.value = value;
+                want.dispatchEvent(new Event('input'));
+            }
+            want.dispatchEvent(new Event('keyup'));
+            want.dispatchEvent(new Event('change'));
+            expect(sections.updates).toEqual([1]);
+            vi.advanceTimersByTime(300);
+            expect(sections.updates).toEqual([1, 25]);
+            want.value = '0';
+            want.dispatchEvent(new Event('input'));
+            vi.advanceTimersByTime(300);
+            want.value = '';
+            want.dispatchEvent(new Event('input'));
+            vi.advanceTimersByTime(300);
+            expect(sections.updates).toEqual([1, 25, null, null]);
+        } finally {
+            vi.useRealTimers();
+        }
+
+        // A second pass over the same page draws nothing twice
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(el.querySelectorAll('.tillLevel')).toHaveLength(1);
+    });
+
+    test('an item nothing transmutes into gets nothing', async () => {
+        const el = page('Rock');
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(el.querySelector('.tillLevel')).toBeNull();
+        expect(sections.made).toEqual([]);
+    });
+
+    test('a title in another language: the Transmuted From list names the item', async () => {
+        const el = page('星光碎片', ['/items/gear_a', '/items/gear_b']);
+        await abilityBookCalculator.handleItemDictionary(el);
+        expect(sections.made).toEqual(['/items/star_fragment']);
+        // The essences list the same three items each, so such a list names no one item: nothing is drawn
+        const essences = page('魔像精华', [
+            '/items/abyssal_essence',
+            '/items/twilight_essence',
+            '/items/golem_essence',
+        ]);
+        await abilityBookCalculator.handleItemDictionary(essences);
+        expect(essences.querySelector('.tillLevel')).toBeNull();
     });
 });

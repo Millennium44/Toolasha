@@ -56,6 +56,22 @@
 export const SIMULATE_MAX_BOOKS = 300;
 /** Trials in a simulated range */
 export const DEFAULT_TRIALS = 2000;
+/**
+ * Simulated attempts one range may draw in all, so one call stays near 35 ms (about 15M attempts a second). A big
+ * order has its trials cut to fit; a very rare route (an energy drink at 0.007% a success, some 14,000 attempts an
+ * item) cannot fit the fewest trials even for one item, and gets no range
+ */
+export const RANGE_ATTEMPT_BUDGET = 500_000;
+/** Fewest trials a range is drawn from; with fewer it is left out */
+const MIN_TRIALS = 200;
+/** Wall time one range may take: the attempt budget assumes a fast machine and a short chain */
+export const RANGE_TIME_LIMIT_MS = 60;
+/** Trials between clock reads */
+const CLOCK_EVERY = 8;
+/** @returns {number} */
+function defaultClock() {
+    return globalThis.performance?.now ? globalThis.performance.now() : Date.now();
+}
 /** Hard stop for one trial's attempts, so a near-impossible table cannot hang the panel */
 const MAX_ATTEMPTS_PER_TRIAL = 2_000_000;
 /** z of the 10th and 90th percentile of a normal */
@@ -74,21 +90,92 @@ function meanCount(drop) {
     return Number.isFinite(count) && count > 0 ? count : 1;
 }
 
+/** The target index of the item map it was built from: one walk of the map, then lookups */
+let targetIndex = { map: null, byTarget: new Map() };
+
 /**
- * Every item whose transmute drop table holds a book, other than the book itself.
- * @param {string} targetHrid - The book wanted
+ * Every item some other item transmutes into, with the items that do (in item map order). An item that cannot
+ * succeed (no success rate) is no source, and an item's own return is not a way to make it.
+ *
+ * Memoized on the map object, so the tooltip, every breakdown line and the picker share one walk; a replaced
+ * map is walked again. Every copy of this module builds the same index from the same map.
  * @param {Object} itemDetailMap - The game's item map
- * @returns {Array<{hrid: string, name: string, baseSuccessRate: number, bulkMultiplier: number, table: Array}>}
- *   Sorted by most books per attempt first; an item that cannot succeed is left out
+ * @returns {Map<string, string[]>} target hrid -> source hrids
  */
-export function transmuteSourcesOf(targetHrid, itemDetailMap) {
-    const sources = [];
-    for (const [hrid, details] of Object.entries(itemDetailMap || {})) {
-        if (hrid === targetHrid) continue;
+export function transmuteTargetIndex(itemDetailMap) {
+    if (!itemDetailMap) return new Map();
+    if (targetIndex.map === itemDetailMap) return targetIndex.byTarget;
+    const byTarget = new Map();
+    for (const [hrid, details] of Object.entries(itemDetailMap)) {
         const alchemy = details?.alchemyDetail;
         const table = alchemy?.transmuteDropTable;
         if (!Array.isArray(table) || !(Number(alchemy.transmuteSuccessRate) > 0)) continue;
-        if (!table.some((drop) => drop?.itemHrid === targetHrid)) continue;
+        for (const drop of table) {
+            const target = drop?.itemHrid;
+            if (!target || target === hrid || !(Number(drop.dropRate) > 0)) continue;
+            if (!byTarget.has(target)) byTarget.set(target, []);
+            const list = byTarget.get(target);
+            if (!list.includes(hrid)) list.push(hrid);
+        }
+    }
+    targetIndex = { map: itemDetailMap, byTarget };
+    return byTarget;
+}
+
+/** target hrid -> every item whose transmute drop table holds it, for one item map (rebuilt when the map changes) */
+let sourcesIndex = { map: null, byTarget: null };
+
+/**
+ * Every item that can transmute into each item, from the game's drop tables.
+ * @param {Object} itemDetailMap - Game item map
+ * @returns {Map<string, Set<string>>}
+ */
+function transmuteSourcesByTarget(itemDetailMap) {
+    if (sourcesIndex.map === itemDetailMap) return sourcesIndex.byTarget;
+    const byTarget = new Map();
+    for (const [hrid, details] of Object.entries(itemDetailMap)) {
+        for (const entry of details?.alchemyDetail?.transmuteDropTable || []) {
+            if (!entry?.itemHrid) continue;
+            if (!byTarget.has(entry.itemHrid)) byTarget.set(entry.itemHrid, new Set());
+            byTarget.get(entry.itemHrid).add(hrid);
+        }
+    }
+    sourcesIndex = { map: itemDetailMap, byTarget };
+    return byTarget;
+}
+
+/**
+ * The item a "Transmuted From" list belongs to, from the list itself: the one item whose sources in the
+ * game data are exactly the items listed. For a game running in another language, where the title does
+ * not name an item in English.
+ * @param {Array<string>} sourceHrids - The items the list shows
+ * @param {Object} itemDetailMap - Game item map
+ * @returns {string|null} null unless exactly one item fits
+ */
+export function inferTransmuteTarget(sourceHrids, itemDetailMap) {
+    if (!sourceHrids.length || !itemDetailMap) return null;
+    const listed = new Set(sourceHrids);
+    const matches = [];
+    for (const [target, sources] of transmuteSourcesByTarget(itemDetailMap)) {
+        if (sources.size !== listed.size) continue;
+        if ([...listed].every((hrid) => sources.has(hrid))) matches.push(target);
+    }
+    return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * Every item whose transmute drop table holds an item, other than the item itself.
+ * @param {string} targetHrid - The item wanted (an ability book, an essence, a philosopher's stone...)
+ * @param {Object} itemDetailMap - The game's item map
+ * @returns {Array<{hrid: string, name: string, baseSuccessRate: number, bulkMultiplier: number, table: Array}>}
+ *   Sorted by most targets per attempt first; an item that cannot succeed is left out
+ */
+export function transmuteSourcesOf(targetHrid, itemDetailMap) {
+    const sources = [];
+    for (const hrid of transmuteTargetIndex(itemDetailMap).get(targetHrid) || []) {
+        const details = itemDetailMap[hrid];
+        const alchemy = details.alchemyDetail;
+        const table = alchemy.transmuteDropTable;
         sources.push({
             hrid,
             name: details.name || hrid.split('/').pop(),
@@ -105,16 +192,31 @@ export function transmuteSourcesOf(targetHrid, itemDetailMap) {
 }
 
 /**
- * Whether the Item Dictionary's "Get it by transmuting" calculator covers an item: an ability book that some
- * other item transmutes into. The dictionary only draws it while the player is below the ability's cap, which
- * this cannot know, so a pointer to it is a hint, not a promise.
+ * Whether the "Get it by transmuting" calculator covers an item: any item that some other item transmutes into
+ * (an ability book, an essence, a philosopher's stone). The dictionary draws it for a book only while the player
+ * is below the ability's cap, which this cannot know, so a pointer to it is a hint, not a promise.
  * @param {string} itemHrid
  * @param {Object} itemDetailMap - The game's item map
  * @returns {boolean}
  */
 export function coveredByTransmuteCalculator(itemHrid, itemDetailMap) {
-    if (!itemHrid || !itemDetailMap?.[itemHrid]?.abilityBookDetail) return false;
-    return transmuteSourcesOf(itemHrid, itemDetailMap).length > 0;
+    if (!itemHrid || !itemDetailMap?.[itemHrid]) return false;
+    return (transmuteTargetIndex(itemDetailMap).get(itemHrid)?.length || 0) > 0;
+}
+
+/**
+ * Every item the calculator covers, by name.
+ * @param {Object} itemDetailMap - The game's item map
+ * @returns {Array<{hrid: string, name: string}>} Sorted by name, then hrid; an hrid with no item details is left out
+ */
+export function coveredTransmuteTargets(itemDetailMap) {
+    const list = [];
+    for (const hrid of transmuteTargetIndex(itemDetailMap).keys()) {
+        const details = itemDetailMap[hrid];
+        if (!details) continue;
+        list.push({ hrid, name: details.name || hrid.split('/').pop() });
+    }
+    return list.sort((x, y) => x.name.localeCompare(y.name) || x.hrid.localeCompare(y.hrid));
 }
 
 /**
@@ -192,7 +294,7 @@ function solveSystem(a, columns) {
  *   time figure, `hoursPerAttempt` (one item's share of an action)
  * @param {Iterable<string>} [input.retransmute] - Members, other than the source, whose copies are transmuted
  *   again. The source's own returned copies always are. A name that is not a member is ignored
- * @returns {{sourceItemsPerBook: number, attemptsPerBook: number, runningCostPerBook: number,
+ * @returns {{sourceItemsPerBook: number, attemptsPerBook: number, attemptsByMember: number[], runningCostPerBook: number,
  *   selfPerAttempt: number, perAttempt: number, transmuted: string[],
  *   sides: Array<{itemHrid: string, perBook: number}>}|null} Null when the source cannot make the book, or the
  *   chain never uses anything up. `sides` are the drops that are neither transmuted again nor the book
@@ -201,9 +303,17 @@ export function chainPlan({ sourceHrid, targetHrid, members, retransmute = [] })
     const get = (hrid) => (members instanceof Map ? members.get(hrid) : members?.[hrid]);
     const source = get(sourceHrid);
     if (!source || !(Number(source.successRate) > 0)) return null;
+    const wanted = new Set(
+        [...retransmute].filter((hrid) => hrid !== sourceHrid && hrid !== targetHrid && Boolean(get(hrid)))
+    );
+    // Only the members the source can reach through retransmuted drops: one it never drops changes nothing, and
+    // with a hundred sources a full system would be solved for every one of them
     const ids = [sourceHrid];
-    for (const hrid of [...retransmute]) {
-        if (hrid !== sourceHrid && hrid !== targetHrid && get(hrid) && !ids.includes(hrid)) ids.push(hrid);
+    for (let i = 0; i < ids.length; i++) {
+        for (const drop of get(ids[i]).table || []) {
+            const hrid = drop?.itemHrid;
+            if (wanted.has(hrid) && !ids.includes(hrid) && Number(drop.dropRate) > 0) ids.push(hrid);
+        }
     }
     const index = new Map(ids.map((hrid, i) => [hrid, i]));
     const n = ids.length;
@@ -238,15 +348,21 @@ export function chainPlan({ sourceHrid, targetHrid, members, retransmute = [] })
         Array(n).fill(1),
         fee,
         hours,
+        // Attempts on each member alone: a unit column per member
+        ...ids.map((_, j) => ids.map((__, i) => (i === j ? 1 : 0))),
         ...sideHrids.map((hrid) => sideRates.get(hrid)),
     ]);
     if (!solved) return null;
-    const [f, attempts, costs, timeHours, ...sideSolved] = solved;
+    const [f, attempts, costs, timeHours, ...rest] = solved;
+    const byMember = rest.slice(0, n);
+    const sideSolved = rest.slice(n);
     if (!(f[0] > 1e-12)) return null;
 
     return {
         sourceItemsPerBook: 1 / f[0],
         attemptsPerBook: attempts[0] / f[0],
+        // Of those, the attempts on each member (the source first), in `transmuted` order
+        attemptsByMember: byMember.map((column) => column[0] / f[0]),
         runningCostPerBook: costs[0] / f[0],
         hoursPerBook: timeHours[0] / f[0],
         selfPerAttempt: q[0][0],
@@ -321,6 +437,15 @@ function quantile(sorted, p) {
 }
 
 /**
+ * Whether a route is too rare for a range: even the fewest trials of one target would exceed the attempt budget.
+ * @param {number} attemptsPerTarget - From `chainPlan`'s `attemptsPerBook`
+ * @returns {boolean}
+ */
+export function tooRareForRange(attemptsPerTarget) {
+    return Math.floor(RANGE_ATTEMPT_BUDGET / Math.max(1, attemptsPerTarget)) < MIN_TRIALS;
+}
+
+/**
  * The spread of source items bought for a number of target books: its 10th and 90th percentile.
  *
  * @param {Object} input
@@ -333,8 +458,11 @@ function quantile(sorted, p) {
  * @param {number} input.books - Target books wanted (whole)
  * @param {number} [input.seed=1] - Generator seed
  * @param {number} [input.trials=DEFAULT_TRIALS]
- * @returns {{low: number, high: number, median: number}|null} Whole source items; null for no books, or a
- *   table that cannot make the book
+ * @param {number} [input.timeLimitMs=RANGE_TIME_LIMIT_MS] - Wall time one call may take: a slower machine samples
+ *   fewer trials, and one that cannot reach the fewest gets no range
+ * @param {Function} [input.now] - The clock, in ms (a test's seam)
+ * @returns {{low: number, high: number, median: number}|null} Whole source items; null for no books, a
+ *   table that cannot make the book, or too few trials in the time
  */
 export function sourceItemRange({
     successRate,
@@ -346,14 +474,20 @@ export function sourceItemRange({
     books,
     seed = 1,
     trials = DEFAULT_TRIALS,
+    timeLimitMs = RANGE_TIME_LIMIT_MS,
+    now = defaultClock,
 }) {
+    const deadline = now() + timeLimitMs;
     const retransmute = [...retransmuteInput];
     const wanted = Math.ceil(Number(books));
     const all =
         given instanceof Map ? given : new Map(Object.entries(given || { [sourceHrid]: { successRate, table } }));
     const root = all.get(sourceHrid);
     if (!(wanted > 0) || !(Number(root?.successRate) > 0)) return null;
-    if (!chainPlan({ sourceHrid, targetHrid, members: all, retransmute })) return null;
+    const plan = chainPlan({ sourceHrid, targetHrid, members: all, retransmute });
+    if (!plan) return null;
+    // Attempts drawn per trial for one target, on average: the budget divides by it
+    const perTarget = Math.max(1, plan.attemptsPerBook);
     const order = [sourceHrid, ...[...retransmute].filter((h) => h !== sourceHrid && h !== targetHrid && all.has(h))];
     const members = new Map(order.map((h) => [h, all.get(h)]));
     const random = seededRandom(seed);
@@ -362,30 +496,114 @@ export function sourceItemRange({
     const sample = (count, n) => {
         const results = [];
         for (let i = 0; i < n; i++) {
+            // The clock is read every few trials; out of time, what was sampled stands
+            if (i % CLOCK_EVERY === 0 && i > 0 && now() > deadline) break;
             const bought = simulateOnce({ ...args, books: count });
             if (bought !== null) results.push(bought);
         }
         return results.sort((x, y) => x - y);
     };
 
-    if (wanted <= SIMULATE_MAX_BOOKS) {
-        const results = sample(wanted, trials);
-        if (results.length === 0) return null;
+    // Whole runs of N targets, when the budget allows enough of them
+    const wholeTrials = Math.min(trials, Math.floor(RANGE_ATTEMPT_BUDGET / (wanted * perTarget)));
+    if (wanted <= SIMULATE_MAX_BOOKS && wholeTrials >= Math.min(trials, MIN_TRIALS)) {
+        const results = sample(wanted, wholeTrials);
+        if (results.length < Math.min(wholeTrials, MIN_TRIALS)) return null;
         return { low: quantile(results, 0.1), median: quantile(results, 0.5), high: quantile(results, 0.9) };
     }
 
-    // Many books: one book's cost is the unit, and N of them add up to a normal
-    const one = sample(1, Math.max(trials, 4000));
-    if (one.length === 0) return null;
-    const mean = one.reduce((sum, v) => sum + v, 0) / one.length;
-    const variance = one.reduce((sum, v) => sum + (v - mean) ** 2, 0) / one.length;
-    const total = mean * wanted;
-    const spread = Math.sqrt(variance * wanted);
+    // A target that only ever drops one at a time: one target's cost is the unit, and N of them add up to a normal
+    // (no surplus to lose, and a rare target is sampled per target rather than per mostly-empty input)
+    const singles = [...members.values()].every((member) =>
+        (member.table || []).every((d) => d?.itemHrid !== targetHrid || Number(d.maxCount ?? meanCount(d)) <= 1)
+    );
+    if (singles) {
+        const oneTrials = Math.min(Math.max(trials, 4000), Math.floor(RANGE_ATTEMPT_BUDGET / perTarget));
+        if (oneTrials < MIN_TRIALS) return null;
+        const one = sample(1, oneTrials);
+        if (one.length < MIN_TRIALS) return null;
+        const oneMean = one.reduce((sum, v) => sum + v, 0) / one.length;
+        const oneVariance = one.reduce((sum, v) => sum + (v - oneMean) ** 2, 0) / one.length;
+        const total = oneMean * wanted;
+        const oneSpread = Math.sqrt(oneVariance * wanted);
+        return {
+            low: Math.max(1, Math.round(total - Z_90 * oneSpread)),
+            median: Math.round(total),
+            high: Math.round(total + Z_90 * oneSpread),
+        };
+    }
+
+    // A drop worth many targets at once (800 Star Fragments): one bought input is the unit. Each one, with every
+    // copy it leads to, yields some targets, surplus kept; an order needs inputs until their yields reach N
+    const attemptsPerInput = Math.max(1, plan.attemptsPerBook / plan.sourceItemsPerBook);
+    const inputTrials = Math.min(Math.max(trials, 4000), Math.floor(RANGE_ATTEMPT_BUDGET / attemptsPerInput));
+    if (inputTrials < MIN_TRIALS) return null;
+    const yields = [];
+    for (let i = 0; i < inputTrials; i++) {
+        if (i % CLOCK_EVERY === 0 && i > 0 && now() > deadline) break;
+        const made = simulateInput(args);
+        if (made !== null) yields.push(made);
+    }
+    if (yields.length < MIN_TRIALS) return null;
+    const mean = yields.reduce((sum, v) => sum + v, 0) / yields.length;
+    if (!(mean > 0)) return null;
+    const expectedInputs = wanted / mean;
+    // Few inputs per order: draw whole orders from the sampled yields, so a drop worth many targets keeps its surplus
+    if (expectedInputs * trials <= RANGE_ATTEMPT_BUDGET * 4) {
+        const results = [];
+        for (let t = 0; t < trials; t++) {
+            let made = 0;
+            let bought = 0;
+            while (made < wanted) {
+                made += yields[Math.floor(random() * yields.length)];
+                bought++;
+            }
+            results.push(bought);
+        }
+        results.sort((x, y) => x - y);
+        return { low: quantile(results, 0.1), median: quantile(results, 0.5), high: quantile(results, 0.9) };
+    }
+    // Many inputs per order: the inputs to reach N add up to a normal (a renewal count)
+    const variance = yields.reduce((sum, v) => sum + (v - mean) ** 2, 0) / yields.length;
+    const spread = Math.sqrt((wanted * variance) / mean ** 3);
     return {
-        low: Math.max(wanted > 0 ? 1 : 0, Math.round(total - Z_90 * spread)),
-        median: Math.round(total),
-        high: Math.round(total + Z_90 * spread),
+        low: Math.max(1, Math.round(expectedInputs - Z_90 * spread)),
+        median: Math.round(expectedInputs),
+        high: Math.round(expectedInputs + Z_90 * spread),
     };
+}
+
+/**
+ * One bought input transmuted, with every copy it returns and every retransmuted drop it leads to, until none is left.
+ * @returns {number|null} Targets it made, or null past the attempt cap
+ */
+function simulateInput({ members, order, sourceHrid, targetHrid, random }) {
+    const inventory = new Map(order.map((hrid) => [hrid, 0]));
+    inventory.set(sourceHrid, 1);
+    let made = 0;
+    let attempts = 0;
+    for (;;) {
+        const hrid = order.find((h) => inventory.get(h) > 0);
+        if (!hrid) return made;
+        if (++attempts > MAX_ATTEMPTS_PER_TRIAL) return null;
+        inventory.set(hrid, inventory.get(hrid) - 1);
+        const member = members.get(hrid);
+        if (random() >= member.successRate) continue;
+        let roll = random();
+        for (const drop of member.table) {
+            const rate = Number(drop?.dropRate || 0);
+            if (roll >= rate) {
+                roll -= rate;
+                continue;
+            }
+            const min = Number.isFinite(Number(drop.minCount)) ? Number(drop.minCount) : meanCount(drop);
+            const max = Number.isFinite(Number(drop.maxCount)) ? Number(drop.maxCount) : min;
+            const count = min + Math.floor(random() * (max - min + 1));
+            if (drop.itemHrid === targetHrid) made += count;
+            else if (inventory.has(drop.itemHrid)) inventory.set(drop.itemHrid, inventory.get(drop.itemHrid) + count);
+            break;
+        }
+    }
 }
 
 /**
@@ -476,5 +694,59 @@ export function transmuteVerdict({
         sideValuePerBook,
         runningCostPerBook,
         sourceCostPerBook,
+    };
+}
+
+/**
+ * Transmuting against buying for an order of `books`: the whole inputs it takes (`count`, the "Need about" figure
+ * rounded up to whole actions), less what the spare outputs are worth. Buying `count` inputs runs them all, so the
+ * running cost, the time and the other drops scale up from the mean by `count / mean`, and the targets made beyond
+ * the order are spares, credited at `spareTargetValue` each (the caller's choice for them: a sell price after tax
+ * once, 0 when kept; null when it is unpriced, which marks the result partial and credits nothing). The per-book
+ * fields are the order's total over `books`.
+ *
+ * @param {Object} input - As {@link transmuteVerdict}, plus:
+ * @param {number} input.count - Whole source items the order takes
+ * @param {number|null} [input.spareTargetValue=0] - What one spare target is worth
+ * @returns {Object} As {@link transmuteVerdict}, with `costTotal`, `count`, `scale` (count over the mean),
+ *   `spareTargets` (expected spares), `partial` (a spare had no price) and `perUnit` (the per-book figures)
+ */
+export function transmuteOrderVerdict({ count, spareTargetValue = 0, ...input }) {
+    const unit = transmuteVerdict({ ...input, books: 1 });
+    if (unit.status !== 'ok') return unit;
+    const books = Number(input.books) || 0;
+    const mean = input.plan.sourceItemsPerBook * books;
+    const scale = mean > 0 && count > 0 ? count / mean : 1;
+    const spareTargets = Math.max(0, books * scale - books);
+    const spareKnown = spareTargetValue !== null && spareTargetValue !== undefined && Number.isFinite(spareTargetValue);
+    const spareCredit = spareKnown ? spareTargets * spareTargetValue : 0;
+    const sourcePrice = Number(input.sourcePrice);
+    const order = (v) => {
+        // Everything but the inputs themselves (running cost, time, less the other drops), for the mean
+        const restPerBook = v.costPerBook - unit.sourceCostPerBook;
+        const rest = restPerBook * books * scale - spareCredit;
+        const costTotal = count * sourcePrice + rest;
+        const savingTotal = unit.targetPrice * books - costTotal;
+        const breakeven = count > 0 ? (unit.targetPrice * books - rest) / count : 0;
+        return {
+            costTotal,
+            costPerBook: books > 0 ? costTotal / books : v.costPerBook,
+            savingTotal,
+            savingPerBook: books > 0 ? savingTotal / books : v.savingPerBook,
+            transmuteBetter: savingTotal > 0,
+            breakevenSourcePrice: Math.max(0, breakeven),
+            neverWorthIt: breakeven <= 0,
+        };
+    };
+    return {
+        ...unit,
+        ...order(unit),
+        coinsOnly: order(unit.coinsOnly),
+        perUnit: { costPerBook: unit.costPerBook, savingPerBook: unit.savingPerBook },
+        sideValuePerBook: unit.sideValuePerBook * scale,
+        count,
+        scale,
+        spareTargets,
+        partial: spareTargets > 1e-9 && !spareKnown,
     };
 }

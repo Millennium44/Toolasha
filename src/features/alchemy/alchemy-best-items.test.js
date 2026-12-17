@@ -298,6 +298,25 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 
+/** The transmute calculator the Lookup tab draws: a stand-in recording what it was asked (it has its own tests) */
+const boxSections = vi.hoisted(() => ({ made: [], updates: [] }));
+vi.mock('../abilities/book-transmute-section.js', () => ({
+    createTransmuteSection: ({ targetHrid, mode }) => {
+        const element = document.createElement('div');
+        element.setAttribute('data-test-section', targetHrid);
+        boxSections.made.push([targetHrid, mode]);
+        return {
+            element,
+            update: (n) => boxSections.updates.push([targetHrid, n]),
+            refreshDefaults: () => {},
+            figures: () => new Map(),
+            choose: () => {},
+            dispose: () => {},
+        };
+    },
+    loadOpenPref: async () => false,
+}));
+
 const nav = vi.hoisted(() => ({ game: null, opened: [], tabSelected: [], dictionary: [] }));
 vi.mock('../../utils/item-navigation.js', () => ({
     getGameObject: () => nav.game,
@@ -3443,7 +3462,7 @@ describe('the Retransmute/hr sort', () => {
             expect(text).toContain('@ 500 →');
         });
 
-        test('a book the transmuting calculator covers gets a how-many link that opens its dictionary page', () => {
+        test('an output some item transmutes into gets a how-many link that opens it in the Lookup tab', () => {
             const base = bestItems.cachedRankings.transmute[0];
             const drop = (itemHrid) => ({
                 itemHrid,
@@ -3456,17 +3475,30 @@ describe('the Retransmute/hr sort', () => {
                 revenuePerHour: 100,
                 dropsPerHour: 10,
             });
+            const saved = game.initClientData;
             game.initClientData = {
                 itemDetailMap: {
                     '/items/frenzy': { name: 'Frenzy', abilityBookDetail: { experienceGain: 10 } },
                     '/items/puncture': { name: 'Puncture', abilityBookDetail: { experienceGain: 10 } },
                     '/items/revive': { name: 'Revive' },
+                    '/items/golem_essence': { name: 'Golem Essence' },
                     '/items/vampirism': {
                         name: 'Vampirism',
                         alchemyDetail: {
                             transmuteSuccessRate: 0.5,
                             transmuteDropTable: [
                                 { itemHrid: '/items/frenzy', dropRate: 0.2, minCount: 1, maxCount: 1 },
+                                { itemHrid: '/items/vampirism', dropRate: 0.4, minCount: 1, maxCount: 1 },
+                            ],
+                        },
+                    },
+                    '/items/abyssal_essence': {
+                        name: 'Abyssal Essence',
+                        alchemyDetail: {
+                            transmuteSuccessRate: 0.7,
+                            bulkMultiplier: 10,
+                            transmuteDropTable: [
+                                { itemHrid: '/items/golem_essence', dropRate: 0.333333, minCount: 1, maxCount: 1 },
                             ],
                         },
                     },
@@ -3476,27 +3508,58 @@ describe('the Retransmute/hr sort', () => {
                 ...base,
                 profitData: {
                     ...base.profitData,
-                    dropRevenues: [drop('/items/frenzy'), drop('/items/puncture'), drop('/items/revive')],
+                    dropRevenues: [
+                        drop('/items/frenzy'),
+                        drop('/items/puncture'),
+                        drop('/items/revive'),
+                        drop('/items/golem_essence'),
+                        // A self return is never offered, though something makes it
+                        { ...drop('/items/vampirism'), isSelfReturn: true },
+                    ],
                 },
             };
             bestItems.renderTable();
             bestItems.modal.querySelector('tbody tr').click();
 
-            // Only the book some other item transmutes into: not a book nothing makes, not a plain item
-            const links = bestItems.modal.querySelectorAll('[data-mwi-book-calc]');
-            expect([...links].map((l) => l.getAttribute('data-mwi-book-calc'))).toEqual(['/items/frenzy']);
-            expect(links[0].textContent).toBe('how many?');
-            nav.dictionary.length = 0;
-            links[0].click();
-            expect(nav.dictionary).toEqual(['/items/frenzy']);
+            // Any output some other item transmutes into, book or not; not a book nothing makes, not a plain item
+            const links = bestItems.modal.querySelectorAll('[data-mwi-transmute-calc]');
+            expect([...links].map((l) => l.getAttribute('data-mwi-transmute-calc'))).toEqual([
+                '/items/frenzy',
+                '/items/golem_essence',
+            ]);
+            expect(links[1].textContent).toBe('how many?');
 
-            // With the book calculator's own setting off the dictionary draws no section, so no link
-            bestItems.openModal?.();
+            // The real click: the Lookup tab opens on that output, keeps its amount, and is scrolled to
+            const scrolledTo = [];
+            const realScroll = Element.prototype.scrollIntoView;
+            Element.prototype.scrollIntoView = function () {
+                scrolledTo.push(this);
+            };
+            nav.dictionary.length = 0;
+            try {
+                links[1].click();
+            } finally {
+                Element.prototype.scrollIntoView = realScroll;
+            }
+            expect(bestItems.panel).toBe('lookup');
+            const lookup = bestItems.modal.querySelector('[data-mwi-lookup]');
+            // The name as this file's data stand-in gives it
+            expect(lookup.querySelector('[data-mwi-lookup-item]').value).toMatch(/golem.essence/i);
+            expect(lookup.querySelector('[data-mwi-lookup-want]').value).toBe('1');
+            expect(scrolledTo).toEqual([lookup]);
+            // Nothing leaves the modal for the dictionary, and no box sits above the ranking
+            expect(nav.dictionary).toEqual([]);
+            expect(bestItems.modal.style.display).not.toBe('none');
+            expect(bestItems.modal.querySelector('[data-mwi-transmute-box]')).toBeNull();
+            expect([...store.data.keys()].some((key) => key.startsWith('toolasha_local_transmuteBox_'))).toBe(false);
+            bestItems.showRanking();
+
+            // The book calculator's setting does not matter here: the link is the panel's own
             settings.values.skillbook = false;
             bestItems.renderTable();
-            bestItems.modal.querySelector('tbody tr').click();
-            expect(bestItems.modal.querySelector('[data-mwi-book-calc]')).toBeNull();
+            expect(bestItems.modal.querySelectorAll('[data-mwi-transmute-calc]')).toHaveLength(2);
             delete settings.values.skillbook;
+            game.initClientData = saved;
         });
 
         test('a redraw keeps the open breakdown row open, and a second click still closes it', () => {
