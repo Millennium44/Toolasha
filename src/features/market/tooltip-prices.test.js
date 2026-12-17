@@ -2447,6 +2447,17 @@ describe('instead of buying', () => {
                 expect(html.indexOf('/hr over your gold rate')).toBeLessThan(html.indexOf('saves 6/unit'));
             });
 
+            test('saving per unit leads when picked, the hourly figures in brackets', () => {
+                settings.insteadHeadline = 'perUnit';
+                const html = detail(timed);
+                green(html, 'saves 6/unit');
+                expect(html).toContain('(+2.2K/hr over your gold rate, ~360 units/hr)');
+                expect(html).not.toContain('font-weight: bold;">+2.2K');
+                expect(html).toContain('2.9K/hr before time value');
+                settings.insteadHeadline = 'perUnit';
+                green(detail({ ...timed, partlyUnpriced: true }), 'saves ≥6/unit');
+            });
+
             test('saving per hour over the time value leads and is green; the per-unit saving stays', () => {
                 settings.insteadHeadline = 'perHour';
                 const html = detail(timed);
