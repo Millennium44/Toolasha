@@ -116,20 +116,35 @@ function presetLabels(ids) {
 const STATE_KEY_PREFIX = 'whatsNew_state';
 
 /**
- * The new settings an earlier load recorded but never showed, still in this build's schema and not new again now.
+ * The new settings an earlier load recorded but never showed, and not new again on this load.
+ *
+ * `ids`/`off` are the ones this build has, to list now. `kept`/`keptOff` are the ones it does not have (an older
+ * build, or a device behind this one): they stay on the record untouched, so the newer build lists them when it
+ * returns, since by then they are known and would otherwise never be new again.
  * @param {Object} stored - The saved record
  * @param {Array<string>} schemaIds - This build's settings
  * @param {Array<string>} fresh - The settings new on this load
- * @returns {{ids: Array<string>, off: Array<string>}}
+ * @returns {{ids: Array<string>, off: Array<string>, kept: Array<string>, keptOff: Array<string>}}
  */
 function unshownCarry(stored, schemaIds, fresh) {
     const inSchema = new Set(schemaIds);
     const isFresh = new Set(fresh);
-    const ids = (Array.isArray(stored?.unshownIds) ? stored.unshownIds : []).filter(
-        (id) => typeof id === 'string' && inSchema.has(id) && !isFresh.has(id)
-    );
-    const off = (Array.isArray(stored?.unshownOff) ? stored.unshownOff : []).filter((id) => ids.includes(id));
-    return { ids: [...new Set(ids)], off };
+    const all = [
+        ...new Set(
+            (Array.isArray(stored?.unshownIds) ? stored.unshownIds : []).filter(
+                (id) => typeof id === 'string' && !isFresh.has(id)
+            )
+        ),
+    ];
+    const storedOff = new Set(Array.isArray(stored?.unshownOff) ? stored.unshownOff : []);
+    const ids = all.filter((id) => inSchema.has(id));
+    const kept = all.filter((id) => !inSchema.has(id));
+    return {
+        ids,
+        off: ids.filter((id) => storedOff.has(id)),
+        kept,
+        keptOff: kept.filter((id) => storedOff.has(id)),
+    };
 }
 
 /**
@@ -619,15 +634,20 @@ class WhatsNew {
             // The known list only grows: an older build's smaller schema must not shrink it, or the next
             // upgrade would announce every setting in between as new (and, with new defaults off, switch
             // them off). The version still moves, so the changelog filter follows the build that ran.
-            // The new settings stay listed as unshown until the popup has drawn them (maybeShow clears them)
-            const unshown = this._pending ? { ids: shownNew, off: shownNew.filter((id) => shownOff.has(id)) } : null;
+            // The new settings stay listed as unshown until a popup has drawn them (maybeShow clears them), and
+            // the ones this build lacks are kept for the build that has them
+            const unshown = {
+                ids: [...carried.kept, ...shownNew],
+                off: [...carried.keptOff, ...shownNew.filter((id) => shownOff.has(id))],
+            };
             await this._saveState(
                 current,
                 [...new Set([...(stored.knownIds || []), ...schemaIds])],
                 markOffered(stored.offeredIds, REOFFERED_SETTINGS),
-                unshown
+                unshown,
+                stateKey
             );
-            this._unshown = unshown?.ids.length ? { key: stateKey, ids: unshown.ids } : null;
+            this._unshown = shownNew.length ? { key: stateKey, ids: shownNew } : null;
         } catch (error) {
             console.error('[WhatsNew] Reconciling the update state failed:', error);
         }
@@ -1030,16 +1050,19 @@ class WhatsNew {
      * recorded new settings of its own in between keeps them; a record of another character is never touched.
      * @private
      */
-    _clearUnshown() {
+    _clearUnshown(listed) {
         const unshown = this._unshown;
         this._unshown = null;
         if (!unshown) return;
-        const shown = new Set(unshown.ids);
+        // Only what this popup lists: a later popup (the setup button) may show a different list
+        const drawn = new Set(listed || []);
+        const shown = new Set(unshown.ids.filter((id) => drawn.has(id)));
+        if (shown.size === 0) return;
         storage
             .update(
                 unshown.key,
                 (current) => {
-                    const record = storage.parseJSON(current, unshown.key, null);
+                    const record = storage.parseJSON(current ?? null, unshown.key, null);
                     if (!record || !Array.isArray(record.unshownIds) || record.unshownIds.length === 0)
                         return undefined;
                     const left = record.unshownIds.filter((id) => !shown.has(id));
@@ -1054,11 +1077,12 @@ class WhatsNew {
     }
 
     /** @private */
-    async _saveState(identity, schemaIds, offeredIds = [], unshown = null) {
+    async _saveState(identity, schemaIds, offeredIds = [], unshown = null, key = this._stateKey()) {
         // Immediate: this sits on the startup path before features initialise,
         // and riding the 3-second write debounce held the whole start for it
         await storage.setJSON(
-            this._stateKey(),
+            // The key the record was read under: a character switch during startup must not move it
+            key,
             // `offeredIds`: the re-offered settings already shown, as keys: a plain id (round 1) or `id#N`
             // (round N; see REOFFERED_SETTINGS). Round N is always saved with every earlier round, so a build
             // that knows only plain ids sees each one as offered, and its markOffered keeps the `#N` keys it
@@ -1087,7 +1111,7 @@ class WhatsNew {
         // notes even for someone who has the after-update popup turned off.
         this._rememberShown(this._pending);
         // Delivered (or opted out of): the next load need not list them again
-        this._clearUnshown();
+        this._clearUnshown(this._pending.newIds);
         if (!config.getSetting('whatsNew_showPopup', true)) {
             this._pending = null;
             return;
