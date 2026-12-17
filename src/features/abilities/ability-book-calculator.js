@@ -22,6 +22,9 @@ import { createTransmuteSection, disposeTransmuteSections } from './book-transmu
 import { coveredByTransmuteCalculator, inferTransmuteTarget } from '../../utils/book-transmute.js';
 import { getItemHridFromName, getItemHridFromIconHref, getIconHref } from '../../utils/game-lookups.js';
 
+/** The Want box redraws this long after the typing stops */
+const WANT_DEBOUNCE_MS = 250;
+
 /**
  * AbilityBookCalculator class handles ability book calculations in Item Dictionary
  */
@@ -460,8 +463,15 @@ class AbilityBookCalculator {
             const wanted = Number(input.value);
             section.update(input.value !== '' && wanted > 0 ? wanted : null);
         };
-        input.addEventListener('change', update);
-        input.addEventListener('keyup', update);
+        // One handler, after a pause in the typing: a big table takes a moment to cost
+        let timer = null;
+        input.addEventListener('input', () => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
+                timer = null;
+                update();
+            }, WANT_DEBOUNCE_MS);
+        });
         // The section has no border of its own to sit under here
         section.element.style.borderTop = 'none';
         section.element.style.paddingTop = '0';

@@ -62,7 +62,7 @@ vi.mock('../../utils/profit-helpers.js', async (importOriginal) => ({
     calculatePriceAfterTax: (price) => price * 0.98,
 }));
 
-const { createTransmuteSection, disposeTransmuteSections, loadOpenPref, needCount, TABLE_ROWS } =
+const { createTransmuteSection, disposeTransmuteSections, loadOpenPref, needCount, TABLE_ROWS, rangeSimulator } =
     await import('./book-transmute-section.js');
 
 const ABYSSAL = '/items/abyssal_essence';
@@ -383,5 +383,83 @@ describe('many inputs', () => {
         section.element.querySelector('.bt-source').dispatchEvent(new Event('change'));
         expect(visible()).toHaveLength(TABLE_ROWS + 1);
         expect(visible()).toContain('/items/gear_11');
+    });
+});
+
+/** Nine books that each drop all ten at 10%, success 0.5: the game's Impale group */
+const IMPALE_GROUP = [
+    'impale',
+    'cleave',
+    'sweep',
+    'aqua_arrow',
+    'flame_arrow',
+    'rain_of_arrows',
+    'ice_spear',
+    'toxic_pollen',
+    'flame_blast',
+    'heal',
+];
+const impaleMap = () => {
+    const map = {};
+    for (const name of IMPALE_GROUP) {
+        map[`/items/${name}`] = {
+            name,
+            abilityBookDetail: { experienceGain: 50 },
+            alchemyDetail: {
+                bulkMultiplier: 1,
+                transmuteSuccessRate: 0.5,
+                transmuteDropTable: IMPALE_GROUP.map((n) => ({
+                    itemHrid: `/items/${n}`,
+                    dropRate: 0.1,
+                    minCount: 1,
+                    maxCount: 1,
+                })),
+            },
+        };
+    }
+    return map;
+};
+
+describe('redraws reuse what has not changed', () => {
+    beforeEach(() => {
+        game.data = { itemDetailMap: impaleMap() };
+        game.buy = Object.fromEntries(IMPALE_GROUP.map((n, i) => [`/items/${n}`, 1000 + i * 37]));
+        game.sell = Object.fromEntries(IMPALE_GROUP.map((n, i) => [`/items/${n}`, 900 + i * 31]));
+    });
+
+    test('an amount change reads no price again and simulates once per amount', () => {
+        const calls = [];
+        const real = rangeSimulator.run;
+        rangeSimulator.run = (input) => {
+            calls.push(input.books);
+            return real(input);
+        };
+        try {
+            const section = mount(100, { target: '/items/impale', all: null });
+            const asks = game.priceAsks.length;
+            section.update(100);
+            section.update(100);
+            expect(calls).toEqual([100]);
+            section.update(101);
+            section.update(100);
+            expect(calls).toEqual([100, 101]);
+            expect(game.priceAsks.length).toBe(asks);
+            // A reprice reads the prices again
+            section.refreshDefaults();
+            expect(game.priceAsks.length).toBeGreaterThan(asks);
+        } finally {
+            rangeSimulator.run = real;
+        }
+    });
+
+    test('Impale want 100 in the box: an amount change and the Full table unfold stay under 150 ms', () => {
+        const section = mount(100, { target: '/items/impale', mode: 'box', all: null });
+        let started = performance.now();
+        section.update(120);
+        expect(performance.now() - started).toBeLessThan(150);
+        started = performance.now();
+        unfold(section);
+        expect(performance.now() - started).toBeLessThan(150);
+        expect(section.element.querySelector('.bt-plan').textContent).toContain('Per impale');
     });
 });

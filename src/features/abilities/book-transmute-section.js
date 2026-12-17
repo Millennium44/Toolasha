@@ -36,7 +36,13 @@ import { alchemyProfitCalculator } from '../../utils/bundle-bridge.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { resolveItemPrice, calculatePriceAfterTax } from '../../utils/profit-helpers.js';
-import { transmuteSourcesOf, chainPlan, sourceItemRange, transmuteVerdict } from '../../utils/book-transmute.js';
+import {
+    transmuteSourcesOf,
+    chainPlan,
+    sourceItemRange,
+    transmuteVerdict,
+    tooRareForRange,
+} from '../../utils/book-transmute.js';
 import { canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
 
 /** The setting `retransmuteGoldRate` reads (the Lookup's own gold rate); a change redraws an open section */
@@ -67,6 +73,18 @@ const FOLDS = {
 };
 /** The saved open state per place once read this session; absent until then */
 const openPrefs = new Map();
+
+/** Ranges one section remembers (amounts and drop choices it has shown) */
+const RANGE_CACHE_SIZE = 16;
+/** The simulator, through a seam a test can count calls on */
+export const rangeSimulator = { run: sourceItemRange };
+/**
+ * @param {Object} input - As for `sourceItemRange`
+ * @returns {{low: number, high: number, median: number}|null}
+ */
+function simulateRange(input) {
+    return rangeSimulator.run(input);
+}
 
 /** Source rows the table shows before "Show all": the cheapest, plus the one shown */
 export const TABLE_ROWS = 8;
@@ -421,7 +439,8 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         } catch (error) {
             console.error('[BookTransmute] Could not save the section state:', error);
         }
-        if (state.open) refreshDefaults();
+        // Unfolding changes no input: the figures already worked out are reused
+        if (state.open) refreshDefaults(false);
     });
 
     // ---- pickers ----
@@ -643,7 +662,13 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * @returns {{price: number|null, estimated: boolean}}
      */
     function defaultOf(row) {
-        return row.role === 'buy' ? buyDefault(row.hrid) : sellDefault(row.hrid);
+        // Read once per reprice: the Best search reads every price thousands of times a draw, and a price with no
+        // quote can fall back to a whole production-cost estimate
+        const key = priceKey(row);
+        if (!defaultsCache.has(key)) {
+            defaultsCache.set(key, row.role === 'buy' ? buyDefault(row.hrid) : sellDefault(row.hrid));
+        }
+        return defaultsCache.get(key);
     }
 
     /**
@@ -661,8 +686,10 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
      * Put the market's price in every field nothing was typed in, and redraw. A folded dictionary section does nothing.
      * @returns {void}
      */
-    function refreshDefaults() {
+    function refreshDefaults(reprice = true) {
         if ((!state.open && !box) || !state.ready || state.disposed) return;
+        // Prices (or the pricing mode, the setup) moved: every remembered figure is read again
+        if (reprice) invalidate();
         for (const row of rows) {
             if (state.overrides.has(priceKey(row))) {
                 row.input.value = String(state.overrides.get(priceKey(row)));
@@ -676,8 +703,44 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
 
     // ---- the figures ----
 
-    /** Attempt terms per "source|catalyst", for the draw in progress (emptied at the start of each) */
+    /** Attempt terms per "source|catalyst", read again on every reprice */
     const termsCache = new Map();
+    /** Market prices per row, read again on every reprice */
+    const defaultsCache = new Map();
+    /** Bumped by every reprice and gold rate change: part of the evaluation key */
+    let inputsVersion = 0;
+    /** The last evaluation and what it was worked out from; an amount change alone reuses it */
+    let evaluationCache = { key: null, evaluations: null };
+    /**
+     * Forget every remembered price, attempt term and evaluation.
+     * @returns {void}
+     */
+    function invalidate() {
+        termsCache.clear();
+        defaultsCache.clear();
+        inputsVersion++;
+        evaluationCache = { key: null, evaluations: null };
+    }
+    /**
+     * Every source costed, reused while nothing it depends on has changed (the amount wanted is not one of them).
+     * @returns {Object[]}
+     */
+    function evaluationsNow() {
+        // As set in the alchemy panel reads the panel's catalyst live, so that one choice is read on every draw
+        if (state.catalystChoice === null) {
+            for (const key of [...termsCache.keys()]) if (key.endsWith('|null')) termsCache.delete(key);
+            evaluationCache = { key: null, evaluations: null };
+        }
+        const key = JSON.stringify([
+            inputsVersion,
+            state.catalystChoice,
+            state.allRows,
+            [...state.modes],
+            [...state.overrides],
+        ]);
+        if (evaluationCache.key !== key) evaluationCache = { key, evaluations: evaluateAll() };
+        return evaluationCache.evaluations;
+    }
 
     /**
      * What each source costs to attempt, for a catalyst.
@@ -909,8 +972,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         // A folded section (or one still reading whether it is folded) does no work; the box's summary lines are
         // always on screen, so the box works folded too
         if ((!state.open && !box) || !state.ready || state.disposed) return;
-        termsCache.clear();
-        const evaluations = evaluateAll();
+        const evaluations = evaluationsNow();
         // The cheapest net cost among sources with every price known; an unpriced source never wins
         // A source priced by an estimate never beats one with a real quote; it leads only when all are estimated
         const ok = evaluations.filter((e) => e.net?.status === 'ok');
@@ -1073,16 +1135,28 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
             : `Show all ${numberFormatter(sources.length)} inputs`;
     }
 
-    /** The simulated range for a chosen source, once per draw (the verdict line and Details both show it) */
-    const rangeCache = new WeakMap();
+    /**
+     * The simulated range for a chosen source, kept by everything the simulation reads (the source, the amount, what
+     * is transmuted again and each one's rate and table), so a redraw with the same inputs never simulates again
+     */
+    const rangeCache = new Map();
     function rangeOf(chosen, wanted) {
         // The simulation rolls each item on its own. Whether the game rolls once per action of ten essences is not
         // measured, and if it does the real spread is wider: no range is better than a falsely narrow one
-        if (chosen.source.bulkMultiplier > 1) return null;
-        if (!rangeCache.has(chosen)) {
+        if (chosen.source.bulkMultiplier > 1 || !chosen.plan) return null;
+        // Too rare a route to simulate in the time a draw has
+        if (tooRareForRange(chosen.plan.attemptsPerBook)) return null;
+        const key = JSON.stringify([
+            chosen.source.hrid,
+            wanted,
+            [...chosen.again].sort(),
+            [...chosen.chain].map(([hrid, m]) => [hrid, m.successRate]),
+        ]);
+        if (!rangeCache.has(key)) {
+            if (rangeCache.size >= RANGE_CACHE_SIZE) rangeCache.delete(rangeCache.keys().next().value);
             rangeCache.set(
-                chosen,
-                sourceItemRange({
+                key,
+                simulateRange({
                     members: chosen.chain,
                     retransmute: chosen.again,
                     sourceHrid: chosen.source.hrid,
@@ -1091,7 +1165,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
                 })
             );
         }
-        return rangeCache.get(chosen);
+        return rangeCache.get(key);
     }
 
     /**
@@ -1275,7 +1349,10 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     // The time line follows the gold rate setting while the section is open
     let unwatchGoldRate = config.onSettingChange?.(GOLD_RATE_SETTING, () => {
         if (!element.isConnected) section.dispose();
-        else render();
+        else {
+            inputsVersion++;
+            render();
+        }
     });
 
     applyOpen();

@@ -57,10 +57,11 @@ export const SIMULATE_MAX_BOOKS = 300;
 /** Trials in a simulated range */
 export const DEFAULT_TRIALS = 2000;
 /**
- * Simulated attempts one range may draw in all. A rare route (an energy drink at 0.007% a success) takes some
- * 14,000 attempts per item, so its trials are cut to fit, and past that the range is left out
+ * Simulated attempts one range may draw in all, so one call stays near 100 ms (about 15M attempts a second). A big
+ * order has its trials cut to fit; a very rare route (an energy drink at 0.007% a success, some 14,000 attempts an
+ * item) cannot fit the fewest trials even for one item, and gets no range
  */
-export const RANGE_ATTEMPT_BUDGET = 12_000_000;
+export const RANGE_ATTEMPT_BUDGET = 1_500_000;
 /** Fewest trials a range is drawn from; with fewer it is left out */
 const MIN_TRIALS = 200;
 /** Hard stop for one trial's attempts, so a near-impossible table cannot hang the panel */
@@ -437,6 +438,15 @@ function quantile(sorted, p) {
  * @returns {{low: number, high: number, median: number}|null} Whole source items; null for no books, or a
  *   table that cannot make the book
  */
+/**
+ * Whether a route is too rare for a range: even the fewest trials of one target would exceed the attempt budget.
+ * @param {number} attemptsPerTarget - From `chainPlan`'s `attemptsPerBook`
+ * @returns {boolean}
+ */
+export function tooRareForRange(attemptsPerTarget) {
+    return Math.floor(RANGE_ATTEMPT_BUDGET / Math.max(1, attemptsPerTarget)) < MIN_TRIALS;
+}
+
 export function sourceItemRange({
     successRate,
     table,

@@ -418,13 +418,28 @@ describe('an item that is not an ability book', () => {
         expect(el.querySelector('#tillLevelInput')).toBeNull();
         expect(el.querySelector('button')).toBeNull();
 
-        want.value = '25';
-        want.dispatchEvent(new Event('change'));
-        want.value = '0';
-        want.dispatchEvent(new Event('keyup'));
-        want.value = '';
-        want.dispatchEvent(new Event('change'));
-        expect(sections.updates).toEqual([1, 25, null, null]);
+        // Typing redraws once, after a pause; change and keyup no longer draw on their own
+        vi.useFakeTimers();
+        try {
+            for (const value of ['2', '25']) {
+                want.value = value;
+                want.dispatchEvent(new Event('input'));
+            }
+            want.dispatchEvent(new Event('keyup'));
+            want.dispatchEvent(new Event('change'));
+            expect(sections.updates).toEqual([1]);
+            vi.advanceTimersByTime(300);
+            expect(sections.updates).toEqual([1, 25]);
+            want.value = '0';
+            want.dispatchEvent(new Event('input'));
+            vi.advanceTimersByTime(300);
+            want.value = '';
+            want.dispatchEvent(new Event('input'));
+            vi.advanceTimersByTime(300);
+            expect(sections.updates).toEqual([1, 25, null, null]);
+        } finally {
+            vi.useRealTimers();
+        }
 
         // A second pass over the same page draws nothing twice
         await abilityBookCalculator.handleItemDictionary(el);

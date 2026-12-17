@@ -223,7 +223,8 @@ describe('the figures', () => {
         const select = section.element.querySelector('.bt-catalyst');
         select.value = 'prime';
         select.dispatchEvent(new Event('change'));
-        expect(game.termsCalls.at(-1)[1].catalystChoice).toBe('prime');
+        // Best already asked for it; the forced choice reuses those terms rather than asking again
+        expect(game.termsCalls.some(([, setup]) => setup.catalystChoice === 'prime')).toBe(true);
     });
 
     test('without terms, the live rate and a coin fee still show, and the missing extras are said', () => {

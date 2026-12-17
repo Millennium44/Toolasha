@@ -9,6 +9,7 @@ import {
     coveredByTransmuteCalculator,
     coveredTransmuteTargets,
     transmuteTargetIndex,
+    tooRareForRange,
 } from './book-transmute.js';
 
 const drop = (name, rate = 0.2, min = 1, max = 1) => ({
@@ -375,20 +376,22 @@ describe('any item another item transmutes into', () => {
         expect(withStranger.runningCostPerBook).toBeCloseTo(without.runningCostPerBook, 12);
     });
 
-    test('a rare route (14,000 attempts an item) gets a range within the attempt budget, not a hang', () => {
-        const table = [drop('guzzling_energy', 0.00007), drop('coffee', 0.99993)];
-        const started = Date.now();
-        const range = sourceItemRange({
-            successRate: 1,
-            table,
-            sourceHrid: '/items/tea',
-            targetHrid: '/items/guzzling_energy',
-            books: 50,
-        });
-        expect(Date.now() - started).toBeLessThan(10_000);
-        // Every item bought is one attempt (the coffee is sold): about 14,286 per energy
-        expect(range.median / 50).toBeGreaterThan(12_000);
-        expect(range.median / 50).toBeLessThan(16_500);
+    test('a very rare route (14,000 attempts an item) gets no range, fast; a 1-in-1,000 route still gets one under 150 ms', () => {
+        const rare = [drop('guzzling_energy', 0.00007), drop('coffee', 0.99993)];
+        const input = { successRate: 1, sourceHrid: '/items/tea', targetHrid: '/items/guzzling_energy', books: 50 };
+        let started = performance.now();
+        expect(sourceItemRange({ ...input, table: rare })).toBeNull();
+        expect(performance.now() - started).toBeLessThan(150);
+        expect(tooRareForRange(1 / 0.00007)).toBe(true);
+        expect(tooRareForRange(10)).toBe(false);
+
+        // 1,000 attempts an item: the trials are cut to the budget
+        const uncommon = [drop('guzzling_energy', 0.001), drop('coffee', 0.999)];
+        started = performance.now();
+        const range = sourceItemRange({ ...input, table: uncommon });
+        expect(performance.now() - started).toBeLessThan(150);
+        expect(range.median / 50).toBeGreaterThan(850);
+        expect(range.median / 50).toBeLessThan(1150);
         expect(range.low).toBeLessThan(range.high);
     });
 });
