@@ -32,6 +32,8 @@
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
+import alchemyLookup from '../market/alchemy-lookup.js';
+import selfUseWanted from '../market/self-use-wanted.js';
 import { alchemyProfitCalculator } from '../../utils/bundle-bridge.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
@@ -44,7 +46,9 @@ import {
     transmuteOrderVerdict,
     tooRareForRange,
 } from '../../utils/book-transmute.js';
-import { canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
+import { RETRANSMUTE_SETTING, canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
+import { effectiveInventory } from '../../utils/inventory-reservations.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
 /** The setting `retransmuteGoldRate` reads (the Lookup's own gold rate); a change redraws an open section */
 const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
@@ -126,6 +130,20 @@ function orderScale(plan, wanted, bulk = 1) {
     return mean > 0 && count > 0 ? count / mean : 1;
 }
 
+/**
+ * The player's own rules, which the dictionary and the Lookup tab both cost transmute routes by (the Lookup
+ * passes its own presses and All rows choice on top): each other drop starts where the keep list starts it
+ * (`alchemyLookup.startModeOf`), the Retransmute setting, Keep counted at the buy price, the Iron Cow wording,
+ * and the copies held.
+ */
+export const PLAYER_RULES = Object.freeze({
+    startMode: (hrid) => alchemyLookup.startModeOf?.(hrid) ?? null,
+    retransmuteAllowed: () => config.getSetting(RETRANSMUTE_SETTING) !== false,
+    keptAtBuyPrice: true,
+    valued: () => isIronCowCharacter(),
+    heldOf: (hrid) => effectiveInventory(hrid, 0),
+});
+
 /** Source rows the table shows before "Show all": the cheapest, plus the one shown */
 export const TABLE_ROWS = 8;
 
@@ -146,6 +164,19 @@ function saveOpenPref(mode, open) {
  * @param {'dictionary'|'box'} [mode='dictionary']
  * @returns {Promise<boolean>}
  */
+/**
+ * Load the keep list and its choices for the current character, as the Lookup does before it costs anything.
+ * @returns {Promise<void>}
+ */
+export async function loadKeepList() {
+    try {
+        await selfUseWanted.load?.();
+        await selfUseWanted.loadChoices?.();
+    } catch (error) {
+        console.error('[BookTransmute] Loading the keep list failed:', error);
+    }
+}
+
 export async function loadOpenPref(mode = 'dictionary') {
     const fold = FOLDS[mode] || FOLDS.dictionary;
     if (openPrefs.has(mode)) return openPrefs.get(mode);
@@ -348,11 +379,11 @@ export function createTransmuteSection({
     mode = 'dictionary',
     goldRate = null,
     onChange = null,
-    startMode = null,
-    retransmuteAllowed = null,
-    keptAtBuyPrice = false,
-    valued = null,
-    heldOf = null,
+    startMode = PLAYER_RULES.startMode,
+    retransmuteAllowed = PLAYER_RULES.retransmuteAllowed,
+    keptAtBuyPrice = PLAYER_RULES.keptAtBuyPrice,
+    valued = PLAYER_RULES.valued,
+    heldOf = PLAYER_RULES.heldOf,
 }) {
     /**
      * What copies of a source the player holds save, for an amount: each held copy is charged at its sell price
@@ -391,8 +422,12 @@ export function createTransmuteSection({
         if (start === 'retransmute' && !canRetransmuteHere()) return 'sell';
         return ['keep', 'sell', 'retransmute', 'ignore'].includes(start) ? start : null;
     };
-    /** Whether a drop may be transmuted again (the caller's Retransmute setting); the dictionary always may */
-    const canRetransmuteHere = () => typeof retransmuteAllowed !== 'function' || retransmuteAllowed() !== false;
+    /**
+     * Whether a drop may be transmuted again: the Retransmute setting (or the caller's own rule), and a gold rate,
+     * which a retransmute figure needs (the Lookup's rule, `retransmuteBookValue`)
+     */
+    const canRetransmuteHere = () =>
+        (typeof retransmuteAllowed !== 'function' || retransmuteAllowed() !== false) && goldRateNow() > 0;
     /** The gold rate time is charged at: the caller's own (the Lookup's), else the setting */
     const goldRateNow = () => {
         const own = typeof goldRate === 'function' ? goldRate() : null;
@@ -1266,29 +1301,11 @@ export function createTransmuteSection({
         const wanted = Math.ceil(state.books);
         const count = needCount(chosen.plan, wanted, chosen.source.bulkMultiplier);
         const parts = [`Need about <strong>${numberFormatter(count)}</strong> ${esc(chosen.source.name)}`];
-        // The coins need no price for the item itself
-        const order = chosen.net?.status === 'ok' ? verdictOf(chosen, wanted, { targetPrice: 0 }) : null;
-        if (order?.status === 'ok') {
-            // The coins for the count shown (the order: whole inputs, less what the spares are worth)
-            const coins = order.coinsOnly.costTotal;
-            const figure =
-                coins < 0 ? `earns ~${formatKMB(Math.round(-coins))}` : `~${formatKMB(Math.round(coins))} coins`;
-            // Only an estimate the coin figure reads: the target's own price never enters it
-            const estimated = chosen.estimated.some((h) => h !== targetHrid);
-            parts.push(
-                `<span title="For the count shown: the inputs ${isValued() ? 'at their market value' : 'bought'}, coin fees, catalyst and tea, less what the other outputs sell for after tax (${keptAtBuyPrice ? 'kept ones count at their buy price, ignored ones as nothing' : 'kept ones count as nothing'})">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}${order.partial ? ' (spares unpriced)' : ''}</span>`
-            );
-        } else {
-            const names = (chosen.net?.missing || []).map((m) =>
-                m === 'source' ? chosen.source.name : m === 'target' ? targetName : nameOf(m)
-            );
-            parts.push(muted(`cost unknown (no price for ${esc(names.join(', '))})`));
-        }
+        const order = orderLine(chosen, wanted);
+        parts.push(order.coins);
         const seconds = secondsFor(chosen, wanted);
         if (seconds !== null) parts.push(`~${timeReadable(seconds)}`);
-        // Whole inputs make more than the amount: the spares, worth what their choice says
-        const spares = order?.status === 'ok' ? Math.round(order.spareTargets) : 0;
-        if (spares >= 1) parts.push(`(leaves ~${numberFormatter(spares)} spare ${esc(targetName)})`);
+        if (order.spares) parts.push(order.spares);
         needBox.innerHTML = parts.join(' · ');
         // The same verdict against buying the dictionary shows
         const lines = verdictLines(chosen);
@@ -1469,6 +1486,38 @@ export function createTransmuteSection({
     }
 
     /**
+     * The coins an order of `wanted` takes (the whole inputs, less what the spares are worth) and the spares it
+     * leaves: one figure for the box's need line and the dictionary's.
+     * @param {Object} chosen
+     * @param {number} wanted
+     * @returns {{coins: string, spares: string}} HTML
+     */
+    function orderLine(chosen, wanted) {
+        const muted = (text) => `<span style="color: #999;">${text}</span>`;
+        // The coins need no price for the item itself
+        const order = chosen.net?.status === 'ok' ? verdictOf(chosen, wanted, { targetPrice: 0 }) : null;
+        let coins;
+        if (order?.status === 'ok') {
+            // The coins for the count shown (the order: whole inputs, less what the spares are worth)
+            const total = order.coinsOnly.costTotal;
+            const figure =
+                total < 0 ? `earns ~${formatKMB(Math.round(-total))}` : `~${formatKMB(Math.round(total))} coins`;
+            // Only an estimate the coin figure reads: the target's own price never enters it
+            const estimated = chosen.estimated.some((h) => h !== targetHrid);
+            coins = `<span title="For the count shown: the inputs ${isValued() ? 'at their market value' : 'bought'}, coin fees, catalyst and tea, less what the other outputs sell for after tax (${keptAtBuyPrice ? 'kept ones count at their buy price, ignored ones as nothing' : 'kept ones count as nothing'})">${figure}${chosen.incomplete.length ? ' (catalyst/tea not counted)' : ''}${estimated ? ' (estimated)' : ''}${order.partial ? ' (spares unpriced)' : ''}</span>`;
+        } else {
+            const names = (chosen.net?.missing || []).map((m) =>
+                m === 'source' ? chosen.source.name : m === 'target' ? targetName : nameOf(m)
+            );
+            coins = muted(`cost unknown (no price for ${esc(names.join(', '))})`);
+        }
+        // Whole inputs make more than the amount: the spares, worth what their choice says
+        const count = order?.status === 'ok' ? Math.round(order.spareTargets) : 0;
+        const spares = count >= 1 ? `(leaves ~${numberFormatter(count)} spare ${esc(targetName)})` : '';
+        return { coins, spares };
+    }
+
+    /**
      * How much of the shown source to buy, without opening Details: the count with its likely range and the fees.
      * @param {Object} chosen
      * @param {number} wanted - Whole books
@@ -1479,10 +1528,13 @@ export function createTransmuteSection({
         if (!plan) return '';
         const range = rangeOf(chosen, wanted);
         const total = needCount(plan, wanted, source.bulkMultiplier);
+        const order = orderLine(chosen, wanted);
         return (
             `Need about <strong>${numberFormatter(total)}</strong> ${esc(source.name)} for ${numberFormatter(wanted)} ${esc(words.count(wanted))}` +
             (range ? ` (likely ${numberFormatter(range.low)} to ${numberFormatter(range.high)})` : '') +
-            ` \u00B7 ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted * orderScale(plan, wanted, source.bulkMultiplier)))} in fees`
+            ` \u00B7 ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted * orderScale(plan, wanted, source.bulkMultiplier)))} in fees` +
+            (order.coins ? ` \u00B7 ${order.coins}` : '') +
+            (order.spares ? ` \u00B7 ${order.spares}` : '')
         );
     }
 
@@ -1725,6 +1777,8 @@ export function createTransmuteSection({
         // The first section of the session: wait for the saved fold state before drawing anything
         (async () => {
             const open = await loadOpenPref(foldMode);
+            // The keep list the start of each drop reads (cached per character; the Lookup loads it the same way)
+            if (startMode === PLAYER_RULES.startMode) await loadKeepList();
             if (state.disposed) return;
             state.ready = true;
             if (!state.userToggled) state.open = open;

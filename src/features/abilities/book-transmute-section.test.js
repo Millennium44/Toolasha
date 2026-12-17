@@ -256,6 +256,8 @@ describe('the Keep / Sell / Retransmute choice of each other drop', () => {
         // One more input is worth (1000 - 500 fees) / 6 = 83 a copy when all four sources are transmuted again
         game.sell['/items/provoke'] = 5000;
         game.sell['/items/spike_shell'] = 50;
+        // A drop is transmuted again only with a gold rate, which a retransmute figure needs (the Lookup's rule)
+        game.goldRate = 1;
         const section = mount(10, { all: 'best' });
         expect(pressed(section, '/items/provoke', 'sell')).toBe(true);
         expect(pressed(section, '/items/spike_shell', 'retransmute')).toBe(true);
@@ -265,6 +267,7 @@ describe('the Keep / Sell / Retransmute choice of each other drop', () => {
 
     test('a drop that is unpriced and can be transmuted starts as Retransmute; one nothing can transmute starts as Sell', () => {
         delete game.sell['/items/vampirism'];
+        game.goldRate = 1;
         const section = mount(10, { all: 'best' });
         expect(pressed(section, '/items/vampirism', 'retransmute')).toBe(true);
     });
@@ -293,12 +296,12 @@ describe('the Keep / Sell / Retransmute choice of each other drop', () => {
         expect(text(section)).toContain('8.0 Elusiveness');
     });
 
-    test('Keep shows the count, marks it kept and credits nothing', () => {
+    test("Keep shows the count, marks it kept and counts it at its buy price (the Lookup's Keep)", () => {
         const section = mount(10, { all: 'keep' });
         expect(text(section)).toContain('Provoke 10 (kept)');
-        // 9 * 100 + 10 * 50 = 1,400 a book, no credit; the book costs 1,000
-        expect(verdictText(section)).toContain('Buying is cheaper by 400 per book');
-        expect(chosenNet(section)).toBe('1.4K');
+        // 9 * 100 + 10 * 50 = 1,400 a book, less the kept drops at their 100 buy price; the book costs 1,000
+        expect(verdictText(section)).toContain('Buying is cheaper by 100 per book');
+        expect(chosenNet(section)).toBe('1.1K');
     });
 
     test('a kept drop needs no price; a sold one without a price blocks the verdict', () => {
@@ -601,6 +604,7 @@ describe('Best minimizes the net cost per book (Codex review)', () => {
 
     test('a drop with no sell price is retransmuted by Best, never sold at nothing', () => {
         delete game.sell['/items/vampirism'];
+        game.goldRate = 1;
         const section = mount(10, { all: 'best' });
         expect(pressed(section, '/items/vampirism', 'retransmute')).toBe(true);
     });
@@ -911,7 +915,7 @@ describe('fitting a narrow dictionary (315px)', () => {
         const section = mount(10, { all: 'sell' });
         const buttons = [...section.element.querySelectorAll(`.bt-mode[data-hrid="/items/provoke"]`)];
         expect(buttons.map((b) => b.textContent)).toEqual(['K', 'S', 'R']);
-        expect(buttons.map((b) => b.title)).toEqual(['Keep', 'Sell', 'Retransmute']);
+        expect(buttons.map((b) => b.title)).toEqual(['Keep (counted at its buy price)', 'Sell', 'Retransmute']);
         const sell = buttons[1];
         expect(sell.getAttribute('aria-pressed')).toBe('true');
         expect(sell.style.borderColor).not.toBe(buttons[0].style.borderColor);
@@ -957,7 +961,7 @@ describe('the need line', () => {
         const section = mount(507);
         expect(section.element.querySelector('details.bt-details').open).toBe(false);
         expect(need(section)).toMatch(
-            /^Need about 4,563 Elusiveness for 507 books \(likely [\d,]+ to [\d,]+\) · [\d.]+K? in fees$/
+            /^Need about 4,563 Elusiveness for 507 books \(likely [\d,]+ to [\d,]+\) · [\d.]+K? in fees · ~[\d.]+K coins$/
         );
         const body = section.element.querySelector('.bt-body');
         expect([...body.children].map((c) => c.className)[0]).toBe('bt-verdict');

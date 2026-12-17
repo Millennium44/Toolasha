@@ -395,11 +395,61 @@ describe('transmute rows through the real lookup', () => {
         expect(lookupFigure().count).toBeGreaterThan(30);
         const discount = 30 * (100 - 86);
         expect(lookupFigure().heldDiscount).toBe(discount);
-        expect(cellOf(transmuteRow())).toBe(signedKMB(fig.saving + discount));
+        // The dictionary counts the same copies held: one figure
+        expect(fig.heldDiscount).toBe(discount);
+        expect(cellOf(transmuteRow())).toBe(signedKMB(fig.saving));
+        expect(fig.saving).toBe(lookupFigure().saving);
+        await new Promise((resolve) => setTimeout(resolve, 0));
         // The calculator under it says the same
         expect(box().querySelector('.bt-box-verdict').textContent).toContain(
-            `${formatKMB(Math.round(Math.abs(fig.saving + discount)))} total for 25`
+            `${formatKMB(Math.round(Math.abs(fig.saving)))} total for 25`
         );
+    });
+
+    describe('the dictionary and the Lookup say the same for one item, amount and choices', () => {
+        const squash = (text) => text.replace(/\s+/g, ' ').trim();
+        const coinsOf = (text) => text.match(/earns ~[\d.,]+[KMB]?|~[\d.,]+[KMB]? coins/)?.[0] ?? null;
+        /** The dictionary's own section for the item, mounted as the dictionary mounts it */
+        async function dictionary(want) {
+            await loadOpenPref('dictionary');
+            const section = createTransmuteSection({ targetHrid: GOLEM });
+            document.body.appendChild(section.element);
+            section.update(want);
+            return section;
+        }
+        async function compare() {
+            await openGolem();
+            unfoldBox();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            const dict = await dictionary(25);
+            const dictVerdict = squash(dict.element.querySelector('.bt-verdict').textContent);
+            const boxVerdict = squash(box().querySelector('.bt-box-verdict').textContent);
+            expect(boxVerdict).not.toBe('');
+            // Headline and breakeven, word for word
+            expect(dictVerdict.startsWith(boxVerdict)).toBe(true);
+            // The coins for the order
+            const dictCoins = coinsOf(dict.element.querySelector('.bt-need').textContent);
+            expect(dictCoins).not.toBeNull();
+            expect(dictCoins).toBe(coinsOf(box().querySelector('.bt-need-summary').textContent));
+            // Each source's net figure in the table
+            for (const hrid of [ABYSSAL, TWILIGHT]) {
+                const cell = (root) => root.querySelector(`.bt-row[data-hrid="${hrid}"]`)?.children[4]?.textContent;
+                expect(cell(dict.element)).toBe(cell(box()));
+            }
+            expect(dict.figures().get(ABYSSAL).saving).toBe(lookupFigure().saving);
+            dict.dispose();
+            dict.element.remove();
+        }
+
+        test('with copies held', async () => {
+            fakes.held = { [ABYSSAL]: 30 };
+            await compare();
+        });
+
+        test('with an output on the keep list', async () => {
+            fakes.keptByList = new Set([TWILIGHT]);
+            await compare();
+        });
     });
 
     test("the Lookup's All rows Keep starts the calculator's drops on Keep, counted at their buy price", async () => {
