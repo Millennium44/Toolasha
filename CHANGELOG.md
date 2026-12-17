@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Catalysts needed for your queue
+
+The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
+
+### Retransmute in item tooltips
+
+The alchemy Profits section of an item tooltip now has a Retransmute line under Transmute, the same per-hour and per-action figure the alchemy panel shows, when retransmuting the outputs beats selling them.
+
 ### Transmute calculator: best catalyst and a tidier layout
 
 The book calculator now picks the catalyst that makes each book cheapest by default and says which it chose. Its verdict comes first, prices and Keep/Sell/Retransmute sit in one table, details fold away, and the whole section can be collapsed.
