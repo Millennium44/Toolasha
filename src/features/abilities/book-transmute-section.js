@@ -338,7 +338,27 @@ export function createTransmuteSection({
     retransmuteAllowed = null,
     keptAtBuyPrice = false,
     valued = null,
+    heldOf = null,
 }) {
+    /**
+     * What copies of a source the player holds save, for an amount: each held copy is charged at its sell price
+     * after tax instead of its buy price, over the copies the amount uses on average (the Lookup's rule,
+     * `computeGetIt`). Nothing without a `heldOf`, a sell price, or a spread.
+     * @param {Object} e - An evaluation
+     * @param {number} wanted
+     * @returns {{discount: number, used: number, held: number}}
+     */
+    const heldSaving = (e, wanted) => {
+        const none = { discount: 0, used: 0, held: 0 };
+        if (typeof heldOf !== 'function' || !e.plan || !(wanted > 0)) return none;
+        const held = Math.max(0, Number(heldOf(e.source.hrid)) || 0);
+        if (!(held > 0) || !Number.isFinite(e.sourcePrice)) return { ...none, held };
+        const bid = sellDefault(e.source.hrid).price;
+        if (bid === null) return { ...none, held };
+        const perCopy = e.sourcePrice - calculatePriceAfterTax(bid);
+        const used = Math.min(held, e.plan.sourceItemsPerBook * wanted);
+        return perCopy > 0 ? { discount: used * perCopy, used, held } : { ...none, held, used };
+    };
     /** Market value wording (Iron Cow): no buying framing */
     const isValued = () => typeof valued === 'function' && valued() === true;
     /**
@@ -440,6 +460,8 @@ export function createTransmuteSection({
         books2: null,
         /** The source the player picked (picker or row click); null follows the cheapest until Reset */
         chosenHrid: null,
+        // The caller's best source (the Lookup's top transmute route), shown while the player picked none here
+        leadHrid: null,
         /** 'best' (the cheapest of no, type-specific and prime catalyst per source), null (the alchemy panel's), or a forced one */
         catalystChoice: 'best',
         /** The All rows choice every drop starts from */
@@ -1089,10 +1111,17 @@ export function createTransmuteSection({
         const ok = evaluations.filter((e) => e.net?.status === 'ok');
         const quoted = ok.filter((e) => !e.sourceEstimated);
         let cheapest = null;
+        // Held copies lower a source's cost for the amount wanted, as the Lookup ranks it
+        const wanted = Math.ceil(state.books);
+        const costOf = (e) => e.net.costPerBook - (wanted > 0 ? heldSaving(e, wanted).discount / wanted : 0);
         for (const e of quoted.length ? quoted : ok) {
-            if (!cheapest || e.net.costPerBook < cheapest.net.costPerBook) cheapest = e;
+            if (!cheapest || costOf(e) < costOf(cheapest)) cheapest = e;
         }
-        const chosen = evaluations.find((e) => e.source.hrid === state.chosenHrid) || cheapest || evaluations[0];
+        const chosen =
+            evaluations.find((e) => e.source.hrid === state.chosenHrid) ||
+            evaluations.find((e) => e.source.hrid === state.leadHrid && e.plan) ||
+            cheapest ||
+            evaluations[0];
         return { cheapest, chosen };
     }
 
@@ -1491,7 +1520,7 @@ export function createTransmuteSection({
      * @returns {Object}
      */
     function verdictOf(e, wanted) {
-        return transmuteVerdict({
+        const verdict = transmuteVerdict({
             plan: e.plan,
             books: wanted,
             sourcePrice: e.sourcePrice,
@@ -1500,6 +1529,19 @@ export function createTransmuteSection({
             sideModes: e.sideModes,
             timeCostPerBook: e.time.cost,
         });
+        const { discount } = heldSaving(e, wanted);
+        if (verdict.status !== 'ok' || !(discount > 0)) return verdict;
+        const held = (v) => {
+            const savingPerBook = v.savingPerBook + discount / wanted;
+            return {
+                ...v,
+                costPerBook: v.costPerBook - discount / wanted,
+                savingPerBook,
+                savingTotal: v.savingTotal + discount,
+                transmuteBetter: savingPerBook > 0,
+            };
+        };
+        return { ...held(verdict), coinsOnly: held(verdict.coinsOnly), heldDiscount: discount };
     }
 
     const section = {
@@ -1524,8 +1566,12 @@ export function createTransmuteSection({
                 const ok = verdict.status === 'ok';
                 const bulk = Math.max(1, Math.floor(Number(e.source.bulkMultiplier) || 1));
                 const count = needCount(e.plan, wanted, bulk);
+                const holding = heldSaving(e, wanted);
                 out.set(e.source.hrid, {
                     saving: ok ? verdict.savingTotal : null,
+                    held: holding.held,
+                    heldUsed: holding.used,
+                    heldDiscount: ok ? holding.discount : 0,
                     savingPerUnit: ok ? verdict.savingPerBook : null,
                     costPerUnit: ok ? verdict.costPerBook : null,
                     sideValue: ok ? verdict.sideValuePerBook * wanted : null,
@@ -1544,6 +1590,16 @@ export function createTransmuteSection({
          * @param {string} hrid
          * @returns {void}
          */
+        /**
+         * Show this source unless the player picked one here: the caller's own best (the Lookup's top transmute
+         * route), so the two name the same input. No `onChange`.
+         * @param {string|null} hrid
+         */
+        lead(hrid) {
+            if (state.leadHrid === (hrid ?? null)) return;
+            state.leadHrid = hrid ?? null;
+            if (state.chosenHrid === null) draw();
+        },
         choose(hrid) {
             if (!sources.some((s) => s.hrid === hrid)) return;
             state.chosenHrid = hrid;

@@ -490,6 +490,7 @@ export class AlchemyLookupPanel {
             retransmuteAllowed: () => this.result?.retransmuteEnabled !== false && this.result?.goldPerHour > 0,
             keptAtBuyPrice: true,
             valued: () => this.hooks.canBuy?.() === false,
+            heldOf: (itemHrid) => this.hooks.heldOf?.(itemHrid) ?? 0,
             onChange: () => {
                 if (!this.pushing) this.scheduleRedraw();
             },
@@ -542,7 +543,11 @@ export class AlchemyLookupPanel {
             transmute.want = getIt.want;
         }
         const figures = transmute.section.figures();
-        if (!figures) return getIt;
+        // Not drawn yet: no transmute route is shown on figures the calculator under it does not share
+        if (!figures) {
+            const rows = (getIt.rows || []).filter((row) => row.actionType !== 'transmute');
+            return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
+        }
         const rows = [];
         for (const row of getIt.rows || []) {
             if (row.actionType !== 'transmute') {
@@ -553,24 +558,20 @@ export class AlchemyLookupPanel {
             if (!fig) continue;
             // No real buy price for the item: no saving, as for every other route
             const priced = getIt.targetAsk !== null && getIt.targetAsk !== undefined;
-            // Copies held are charged at their sell price after tax, as `computeGetIt` charges them on every route: its
-            // per-copy discount (buy price less the sell price after tax) over the copies the calculator's count uses
-            const held = Math.max(0, Number(row.held) || 0);
-            const perCopy = row.heldUsed > 0 ? (row.heldDiscount || 0) / row.heldUsed : 0;
-            const heldUsed = Math.min(held, fig.count);
-            const heldDiscount = perCopy > 0 ? heldUsed * perCopy : 0;
+            // Held copies are already in the calculator's figure (sell price after tax over the copies used on average)
             rows.push({
                 ...row,
-                netSaved: priced && fig.saving !== null ? fig.saving + heldDiscount : null,
+                netSaved: priced ? fig.saving : null,
                 savingPerUnit: priced ? fig.savingPerUnit : null,
                 effectiveCost: fig.costPerUnit,
                 runs: fig.runs,
-                seconds: fig.seconds ?? row.seconds,
+                // The calculator's time; unknown when an item in its chain has no action speed
+                seconds: fig.seconds,
                 extrasValue: fig.sideValue ?? 0,
                 partlyUnpriced: false,
-                held,
-                heldUsed,
-                heldDiscount,
+                held: fig.held,
+                heldUsed: fig.heldUsed,
+                heldDiscount: fig.heldDiscount,
                 // What Buy fills: the calculator's "Need about" count, not runs times the action's items
                 needCount: fig.count,
                 fromCalculator: true,
@@ -579,6 +580,8 @@ export class AlchemyLookupPanel {
         }
         const rank = (row) => (row.netSaved === null || row.netSaved === undefined ? -Infinity : row.netSaved);
         rows.sort((a, b) => rank(b) - rank(a));
+        // The calculator shows the top transmute route, so the two name the same input
+        transmute.section.lead?.(rows.find((row) => row.actionType === 'transmute')?.sourceHrid ?? null);
         return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
     }
 
@@ -808,7 +811,7 @@ export class AlchemyLookupPanel {
             (valued
                 ? `worth ${gain} more than its market value of ${price} `
                 : `saves ${gain} vs buying at ${price} `) +
-            `(${qtyText(Math.ceil(best.runs))} runs · ${timeReadable(best.seconds)})`
+            `(${qtyText(Math.ceil(best.runs))} runs · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})`
         );
     }
 
@@ -987,7 +990,10 @@ export class AlchemyLookupPanel {
                 [ACTION_LABELS[row.actionType] || row.actionType, CELL_LEFT],
                 [`${bound}${money(row.effectiveCost)}`, CELL],
                 [row.netSaved === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.netSaved)}`, CELL],
-                [`${qtyText(Math.ceil(row.runs))} runs · ${timeReadable(row.seconds)}`, CELL],
+                [
+                    `${qtyText(Math.ceil(row.runs))} runs · ${Number.isFinite(row.seconds) ? timeReadable(row.seconds) : 'time unknown'}`,
+                    CELL,
+                ],
                 [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
                 [''],
             ];

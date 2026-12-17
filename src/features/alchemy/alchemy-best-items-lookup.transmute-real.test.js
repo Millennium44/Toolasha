@@ -79,9 +79,9 @@ vi.mock('../../utils/market-data.js', () => ({
     // stand on one table
     getItemPriceInfo: (hrid, options) => {
         const quote = fakes.prices?.[hrid]?.[options?.side === 'sell' ? 'bid' : 'ask'];
-        return quote == null
-            ? { price: null, source: null, estimated: false }
-            : { price: quote, source: 'book', estimated: false };
+        if (quote == null) return { price: null, source: null, estimated: false };
+        // An item in `fakes.estimated` is priced by an estimate in the calculator's reads
+        return { price: quote, source: 'book', estimated: Boolean(fakes.estimated?.has(hrid)) };
     },
     withProfitPricingMode: (_mode, fn) => fn(),
     getPricingMode: () => 'ask',
@@ -390,10 +390,16 @@ describe('transmute rows through the real lookup', () => {
         fakes.held = { [ABYSSAL]: 30 };
         await openGolem();
         const fig = await dictionaryFigure(25);
-        // 30 held, each charged at its bid after tax (the harness's 0.9) instead of its ask
-        const discount = Math.min(30, fig.count) * (100 - 90 * 0.9);
-        expect(discount).toBeGreaterThan(0);
+        // 30 held, each charged at its bid after tax (floor(90 x 0.96) = 86) instead of its 100 ask, over the copies
+        // 25 use on average (more than 30)
+        expect(lookupFigure().count).toBeGreaterThan(30);
+        const discount = 30 * (100 - 86);
+        expect(lookupFigure().heldDiscount).toBe(discount);
         expect(cellOf(transmuteRow())).toBe(signedKMB(fig.saving + discount));
+        // The calculator under it says the same
+        expect(box().querySelector('.bt-box-verdict').textContent).toContain(
+            `${formatKMB(Math.round(Math.abs(fig.saving + discount)))} total for 25`
+        );
     });
 
     test("the Lookup's All rows Keep starts the calculator's drops on Keep, counted at their buy price", async () => {
@@ -435,6 +441,65 @@ describe('transmute rows through the real lookup', () => {
         settings.listeners.alchemy_retransmute?.forEach((cb) => cb(false));
         await redrawn();
         expect(pressedMode(TWILIGHT)).toBe('sell');
+    });
+
+    describe('the route and the calculator name the same input', () => {
+        // Twilight is the second source: a little dearer per Golem than Abyssal on its own
+        beforeEach(() => {
+            fakes.sources = {
+                [GOLEM]: [
+                    { sourceHrid: ABYSSAL, actionType: 'transmute' },
+                    { sourceHrid: TWILIGHT, actionType: 'transmute' },
+                ],
+            };
+            fakes.prices[TWILIGHT] = { ask: 104, bid: 60 };
+            fakes.estimated = new Set();
+        });
+        afterEach(() => {
+            fakes.estimated = new Set();
+        });
+        const topTransmute = () =>
+            qa('[data-mwi-lookup-source]').find((r) => /Abyssal Essence|Twilight Essence/.test(r.textContent));
+        const shownName = () => box().querySelector('.bt-best').textContent;
+        const check = (name) => {
+            expect(topTransmute().textContent).toContain(name);
+            expect(shownName()).toContain(name);
+            expect(cellOf(topTransmute())).toBe(signedKMB(lookupFigure().saving));
+            const total = formatKMB(Math.round(Math.abs(lookupFigure().saving)));
+            expect(box().querySelector('.bt-box-verdict').textContent).toContain(`${total} total for 25`);
+        };
+        const lookupFigure = () => {
+            const name = /Twilight/.test(topTransmute().textContent) ? TWILIGHT : ABYSSAL;
+            return bestItems.lookupPanel.transmute.section.figures().get(name);
+        };
+
+        test('held copies that make the dearer source the cheaper one move both', async () => {
+            await openGolem();
+            check('Abyssal Essence');
+            // Twilight held: charged at 57 (60 after tax) instead of 104, it now costs less than Abyssal for 25
+            fakes.held = { [TWILIGHT]: 1000 };
+            await want(26);
+            await want(25);
+            openWorse();
+            check('Twilight Essence');
+        });
+
+        test("a source the calculator prices by an estimate still shows when it is the Lookup's best", async () => {
+            // Twilight much cheaper, but its buy price in the calculator's reads is an estimate: the calculator alone
+            // would show Abyssal
+            fakes.prices[TWILIGHT] = { ask: 20, bid: 15 };
+            fakes.estimated = new Set([TWILIGHT]);
+            await openGolem();
+            check('Twilight Essence');
+            expect(shownName()).toMatch(/^Best:/);
+        });
+
+        test('a source the player picks in the calculator stays shown, as Chosen', async () => {
+            await openGolem();
+            bestItems.lookupPanel.transmute.section.choose(TWILIGHT);
+            await redrawn();
+            expect(shownName()).toMatch(/^Chosen: transmute Twilight Essence/);
+        });
     });
 
     test('an Iron Cow reads market value in the calculator, never buying', async () => {
