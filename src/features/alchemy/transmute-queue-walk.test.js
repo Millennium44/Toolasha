@@ -104,6 +104,7 @@ const {
     chooseCatalyst,
     expectedCatalysts,
     ACCEPT_TIMEOUT_MS,
+    PROTECT_LOCK_MS,
 } = await import('./transmute-queue-walk.js');
 const { classifyTransmuteEntries } = await import('../../utils/transmute-queue-items.js');
 const { clickThroughReact } = await import('../../utils/react-click.js');
@@ -406,13 +407,61 @@ describe('the walk', () => {
         expect(text()).toContain('Skipped Star Gem: alchemy level too low to succeed');
     });
 
-    test('a protected category is skipped, never pressed', async () => {
+    test('a protected category takes two presses: the first arms and sends nothing, the second queues once', async () => {
         state.protectedCategory = '/item_categories/resource';
         await startWalk();
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).not.toHaveBeenCalled();
-        expect(text()).toContain('Skipped Crystal Shard: in a protected alchemy category');
+        expect(text()).toContain('Protected category (Resource)! Unlocks in 3s...');
+        // Pressed again while locked: still nothing
+        press('queue');
+        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
+        expect(clickThroughReact).not.toHaveBeenCalled();
+        expect(text()).toContain('Protected category — press Queue it again to confirm.');
+
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        expect(clickThroughReact.mock.calls[0][0].textContent).toBe('Add Queue');
+        expect(text()).not.toContain('Skipped Crystal Shard');
+        state.actions = [row(3, CRYSTAL)];
+        emitWs('actions_updated', { endCharacterActions: state.actions });
+        expect(text()).toContain('Step 2 of 2: Star Gem');
+    });
+
+    test('an unprotected item queues on the first press', async () => {
+        await startWalk();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        expect(text()).not.toContain('Protected category');
+    });
+
+    test('Skip resets the arming: the next item starts unarmed', async () => {
+        state.protectedCategory = '/item_categories/resource';
+        await startWalk();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
+        press('skip');
+        await vi.advanceTimersByTimeAsync(600);
+        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).not.toContain('press Queue it again');
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).not.toHaveBeenCalled();
+        expect(text()).toContain('Unlocks in 3s');
+    });
+
+    test('the arming lapses after the confirm window', async () => {
+        state.protectedCategory = '/item_categories/resource';
+        await startWalk();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS * 2 + 10);
+        expect(text()).not.toContain('press Queue it again');
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).not.toHaveBeenCalled();
     });
 
     test('a strip whose Add Queue cannot be told from Start Now is never pressed', async () => {

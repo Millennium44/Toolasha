@@ -63,6 +63,12 @@ const SETUP_TICK_MS = 250;
 const ASSERT_WINDOW_MS = 8000;
 /** The amber the talisman advisor marks with: something for the player to act on */
 const WARN_COLOR = '#f5c542';
+/**
+ * A protected item's Queue it is two presses, timed as the alchemy action protection times its own: the first arms
+ * and locks for this long, the second (within the confirm window after that) queues.
+ */
+export const PROTECT_LOCK_MS = 3000;
+export const PROTECT_CONFIRM_MS = 3000;
 
 /**
  * Mean copies per success of a drop table entry.
@@ -152,6 +158,7 @@ class TransmuteQueueWalk {
         this.skipped = [];
         this.queued = [];
         this.queuedBefore = new Set();
+        this.armed = null;
         this.waiting = false;
         this.message = '';
         this.ending = null;
@@ -258,6 +265,7 @@ class TransmuteQueueWalk {
         this.index = index;
         this.waiting = false;
         this.message = '';
+        this.armed = null;
         const step = this.steps[index];
         if (!step) {
             this._end('done');
@@ -346,6 +354,7 @@ class TransmuteQueueWalk {
                 if (pick && setup.catalyst !== pick) selectCatalyst(setup.panel, pick);
             }
         }
+        if (this.armed && setup.itemHrid !== this.armed.hrid) this._disarm('');
         const before = step.problem;
         step.problem = this._problem(step, readTransmuteSetup());
         if (before !== step.problem) this._render();
@@ -411,15 +420,15 @@ class TransmuteQueueWalk {
         } catch (error) {
             console.error('[TransmuteQueueWalk] Protection check failed:', error);
         }
-        if (category) {
-            this._skip(step, 'in a protected alchemy category');
-            return false;
-        }
+        if (category && !this._confirmedProtected(step, category)) return false;
+        this.armed = null;
 
         this.waiting = true;
         this.message = 'Waiting for the game…';
         this._render();
-        // After the player's own click has finished, on the live button as it is then
+        // After the player's own click has finished, on the live button as it is then. The press calls the button's
+        // React handler directly and dispatches no DOM click, so the action protection's capture-phase guard never
+        // sees it: a protected item's confirmation is the walk's own two presses (`_confirmedProtected`), once.
         this.timers.scheduleTimeout(() => {
             if (this.currentStep() !== step || !this.waiting) return;
             const live = findAddQueueButton(document.querySelector(ALCHEMY_PANEL_SELECTOR)).button;
@@ -436,6 +445,44 @@ class TransmuteQueueWalk {
             this._say("The game didn't queue it — try Queue it again.");
         }, ACCEPT_TIMEOUT_MS);
         return true;
+    }
+
+    /**
+     * The protected-category gate on Queue it: the first press arms and locks, a press while locked does nothing, and
+     * a press in the confirm window that follows passes. Never a skip.
+     * @param {Object} step
+     * @param {string} categoryHrid
+     * @returns {boolean} True when this press is the confirming one
+     * @private
+     */
+    _confirmedProtected(step, categoryHrid) {
+        const armed = this.armed;
+        if (armed && armed.hrid === step.hrid && armed.confirmable) return true;
+        if (armed && armed.hrid === step.hrid) return false;
+        const name =
+            dataManager.getItemDetails?.(categoryHrid)?.name ||
+            String(categoryHrid)
+                .replace('/item_categories/', '')
+                .replace(/_/g, ' ')
+                .replace(/^./, (c) => c.toUpperCase());
+        const token = { hrid: step.hrid, confirmable: false };
+        this.armed = token;
+        this._say(`Protected category (${name})! Unlocks in 3s...`);
+        this.timers.scheduleTimeout(() => {
+            if (this.armed !== token || this.currentStep() !== step) return;
+            token.confirmable = true;
+            this._say('Protected category — press Queue it again to confirm.');
+            this.timers.scheduleTimeout(() => {
+                if (this.armed === token) this._disarm('');
+            }, PROTECT_CONFIRM_MS);
+        }, PROTECT_LOCK_MS);
+        return false;
+    }
+
+    /** @private */
+    _disarm(text) {
+        this.armed = null;
+        this._say(text);
     }
 
     /** The player's Skip. */
@@ -522,6 +569,7 @@ class TransmuteQueueWalk {
         this.unsubscribers = [];
         this.active = false;
         this.waiting = false;
+        this.armed = null;
         this.ending = how;
         const left = this.steps.slice(this.index).filter((step) => step.status === 'pending');
         const names = (list) => list.map((item) => item.name).join(', ');
