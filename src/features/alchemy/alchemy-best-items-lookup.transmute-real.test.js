@@ -406,6 +406,17 @@ describe('transmute rows through the real lookup', () => {
         );
     });
 
+    test("the calculator's source is a route in the list even when the lookup's own sums had no row for it", async () => {
+        // The lookup costs no transmute setup for Golem Essence (no row from its own sums)
+        fakes.sources = { [GOLEM]: [] };
+        await openGolem();
+        const row = transmuteRow();
+        expect(row).toBeTruthy();
+        expect(cellOf(row)).toBe(signedKMB(lookupFigure().saving));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(box().querySelector('.bt-best').textContent).toContain('Abyssal Essence');
+    });
+
     describe('the dictionary and the Lookup say the same for one item, amount and choices', () => {
         const squash = (text) => text.replace(/\s+/g, ' ').trim();
         const coinsOf = (text) => text.match(/earns ~[\d.,]+[KMB]?|~[\d.,]+[KMB]? coins/)?.[0] ?? null;

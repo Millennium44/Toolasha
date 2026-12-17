@@ -550,35 +550,48 @@ export class AlchemyLookupPanel {
             return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
         }
         const rows = [];
+        // No real buy price for the item: no saving, as for every other route
+        const priced = getIt.targetAsk !== null && getIt.targetAsk !== undefined;
+        /**
+         * One transmute route on the calculator's figures (held copies are already in them).
+         * @param {Object} row - The lookup's own row for the source, or a bare one
+         * @param {Object} fig - From `figures()`
+         * @returns {Object}
+         */
+        const fromCalculator = (row, fig) => ({
+            ...row,
+            netSaved: priced ? fig.saving : null,
+            savingPerUnit: priced ? fig.savingPerUnit : null,
+            effectiveCost: fig.costPerUnit,
+            runs: fig.runs,
+            // The calculator's time; unknown when an item in its chain has no action speed
+            seconds: fig.seconds,
+            extrasValue: fig.sideValue ?? 0,
+            // A spare with no price leaves the saving a floor
+            partlyUnpriced: Boolean(fig.partial),
+            held: fig.held,
+            heldUsed: fig.heldUsed,
+            heldDiscount: fig.heldDiscount,
+            // What Buy fills: the calculator's "Need about" count, not runs times the action's items
+            needCount: fig.count,
+            fromCalculator: true,
+            result: { ...row.result, winningCatalystHrid: fig.catalystHrid },
+        });
         for (const row of getIt.rows || []) {
             if (row.actionType !== 'transmute') {
                 rows.push(row);
                 continue;
             }
             const fig = figures.get(row.sourceHrid);
-            if (!fig) continue;
-            // No real buy price for the item: no saving, as for every other route
-            const priced = getIt.targetAsk !== null && getIt.targetAsk !== undefined;
-            // Held copies are already in the calculator's figure (sell price after tax over the copies used on average)
-            rows.push({
-                ...row,
-                netSaved: priced ? fig.saving : null,
-                savingPerUnit: priced ? fig.savingPerUnit : null,
-                effectiveCost: fig.costPerUnit,
-                runs: fig.runs,
-                // The calculator's time; unknown when an item in its chain has no action speed
-                seconds: fig.seconds,
-                extrasValue: fig.sideValue ?? 0,
-                // A spare with no price leaves the saving a floor
-                partlyUnpriced: Boolean(fig.partial),
-                held: fig.held,
-                heldUsed: fig.heldUsed,
-                heldDiscount: fig.heldDiscount,
-                // What Buy fills: the calculator's "Need about" count, not runs times the action's items
-                needCount: fig.count,
-                fromCalculator: true,
-                result: { ...row.result, winningCatalystHrid: fig.catalystHrid },
-            });
+            if (fig) rows.push(fromCalculator(row, fig));
+        }
+        // The source the calculator shows is always a route in the list, even where the lookup's own sums had no
+        // row for it (no costed setup): the block under the list never names a route the list leaves out
+        const shown = [...figures].find(([, fig]) => fig.chosen);
+        if (shown && !rows.some((row) => row.actionType === 'transmute' && row.sourceHrid === shown[0])) {
+            rows.push(
+                fromCalculator({ sourceHrid: shown[0], actionType: 'transmute', result: {}, lines: [] }, shown[1])
+            );
         }
         const rank = (row) => (row.netSaved === null || row.netSaved === undefined ? -Infinity : row.netSaved);
         rows.sort((a, b) => rank(b) - rank(a));
