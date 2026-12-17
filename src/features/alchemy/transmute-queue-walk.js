@@ -350,6 +350,11 @@ class TransmuteQueueWalk {
     _planBuy() {
         const wants = [];
         for (const step of this.steps) {
+            // The stack as it is now: one that was consumed or sold needs fewer catalysts, an empty one none (the walk
+            // skips it when it reaches it, as _beginStep does for a step no longer held)
+            const held = heldCounts(step.hrid).plain;
+            if (held <= 0) continue;
+            step.held = held;
             this._chooseCatalyst(step);
             if (this._alreadyQueued(step)) continue;
             if (step.catalyst?.best) wants.push({ hrid: step.catalyst.best, count: step.buyCount });

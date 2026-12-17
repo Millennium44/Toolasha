@@ -978,6 +978,27 @@ describe('the walk', () => {
             expect(text()).toContain('Before step 1');
         });
 
+        test('a stack that halves during the buy step shrinks the offer; one that empties is left out', async () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 20), stack(TYPE, 3)];
+            state.asks[PRIME] = 1000;
+            await startWalk([CRYSTAL, GEM]);
+            const count = () =>
+                Number(/×(\d+)/.exec(walkPanel().querySelector('[data-role="buy-item"]').textContent)[1]);
+            const before = count();
+            state.inventory = [stack(CRYSTAL, 10), stack(GEM, 20), stack(TYPE, 3)];
+            emitDm('items_updated', {});
+            const halved = count();
+            expect(halved).toBeLessThan(before);
+            state.inventory = [stack(CRYSTAL, 0), stack(GEM, 20), stack(TYPE, 3)];
+            emitDm('items_updated', {});
+            const without = count();
+            expect(without).toBeLessThan(halved);
+            // Only the gem stack is left in the plan: the same figure a walk over the gems alone offers
+            walk.reset();
+            await startWalk([GEM]);
+            expect(count()).toBe(without);
+        });
+
         test('nothing short goes straight to step 1, and so does a catalyst with no seller', async () => {
             heldTypeOnly();
             await startWalk();
