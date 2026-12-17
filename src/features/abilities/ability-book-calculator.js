@@ -19,6 +19,9 @@ import { maxLevel } from '../../utils/game-maximums.js';
 import { testerShopEnabled, testerShopCoinCost } from '../../utils/tester-shop.js';
 import { openTesterShopPage, setShopFilter } from '../../utils/tester-shop-nav.js';
 import { createTransmuteSection, disposeTransmuteSections } from './book-transmute-section.js';
+import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
+import { getItemHridFromName } from '../../utils/game-lookups.js';
+import { inferTransmuteTarget, sourceItemHridOf } from '../dictionary/transmute-rates.js';
 
 /**
  * AbilityBookCalculator class handles ability book calculations in Item Dictionary
@@ -88,7 +91,9 @@ class AbilityBookCalculator {
             // Extract ability HRID from modal title
             const abilityHrid = this.extractAbilityHrid(panel);
             if (!abilityHrid) {
-                return; // Not an ability book
+                // Not an ability book: any other item some item transmutes into gets the transmuting calculator
+                this.injectTransmuteCalculator(panel);
+                return;
             }
 
             // Get ability book data
@@ -98,7 +103,9 @@ class AbilityBookCalculator {
 
             const itemDetails = gameData.itemDetailMap[itemHrid];
             if (!itemDetails?.abilityBookDetail) {
-                return; // Not an ability book
+                // Not an ability book (a title that merely contains an ability's name)
+                this.injectTransmuteCalculator(panel);
+                return;
             }
 
             const xpPerBook = itemDetails.abilityBookDetail.experienceGain;
@@ -385,7 +392,87 @@ class AbilityBookCalculator {
             navigateToMarketplace(itemHrid);
         });
         calculatorDiv.appendChild(buyButton);
+        this.placeInDictionary(panel, calculatorDiv);
+    }
 
+    /**
+     * The item a dictionary page shows: its English title, or (a game in another language) the one item whose
+     * sources are exactly the "Transmuted From" list.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {string|null}
+     */
+    extractItemHrid(panel) {
+        const title = panel.querySelector('[class*="ItemDictionary_title"]');
+        const byName = title ? getItemHridFromName(title.textContent.trim()) : null;
+        if (byName) return byName;
+        const list = panel.querySelector('[class*="ItemDictionary_transmutedFrom"]');
+        if (!list) return null;
+        const sources = [...list.querySelectorAll('[class*="ItemDictionary_item"]')].map((el) => sourceItemHridOf(el));
+        if (!sources.length || !sources.every(Boolean)) return null;
+        return inferTransmuteTarget(sources, dataManager.getInitClientData()?.itemDetailMap);
+    }
+
+    /**
+     * "Get it by transmuting" for an item that is not an ability book: how many to want, then the section. Drawn
+     * only for an item some other item transmutes into.
+     * @param {Element} panel - Item Dictionary content element
+     * @returns {void}
+     */
+    injectTransmuteCalculator(panel) {
+        if (panel.querySelector('.tillLevel')) return;
+        const itemHrid = this.extractItemHrid(panel);
+        const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap;
+        if (!itemHrid || itemDetailMap?.[itemHrid]?.abilityBookDetail) return;
+        if (!coveredByTransmuteCalculator(itemHrid, itemDetailMap)) return;
+
+        const section = createTransmuteSection({ targetHrid: itemHrid });
+        if (!section) return;
+        const calculatorDiv = dom.createStyledDiv(
+            {
+                color: config.COLOR_ACCENT,
+                textAlign: 'left',
+                marginTop: '16px',
+                padding: '12px',
+                border: '1px solid rgba(255,255,255,0.2)',
+                borderRadius: '4px',
+            },
+            '',
+            'tillLevel'
+        );
+        calculatorDiv.innerHTML = `
+            <div style="font-size: 0.95em;">
+                <label for="tillLevelWant">Want: </label>
+                <input
+                    id="tillLevelWant"
+                    type="number"
+                    value="1"
+                    min="0"
+                    style="width: 80px; padding: 4px; background: #2a2a2a; color: white; border: 1px solid #555; border-radius: 3px;"
+                >
+            </div>
+        `;
+        const input = calculatorDiv.querySelector('#tillLevelWant');
+        const update = () => {
+            const wanted = Number(input.value);
+            section.update(input.value !== '' && wanted > 0 ? wanted : null);
+        };
+        input.addEventListener('change', update);
+        input.addEventListener('keyup', update);
+        // The section has no border of its own to sit under here
+        section.element.style.borderTop = 'none';
+        section.element.style.paddingTop = '0';
+        calculatorDiv.appendChild(section.element);
+        update();
+        this.placeInDictionary(panel, calculatorDiv);
+    }
+
+    /**
+     * Put a calculator in the dictionary's left column, or at the bottom when the columns cannot be found.
+     * @param {Element} panel - Item Dictionary content element
+     * @param {HTMLElement} calculatorDiv
+     * @returns {void}
+     */
+    placeInDictionary(panel, calculatorDiv) {
         // Try to find the left column by looking for the modal's main content structure
         // The Item Dictionary modal typically has its content in direct children of the panel
         const directChildren = Array.from(panel.children);
