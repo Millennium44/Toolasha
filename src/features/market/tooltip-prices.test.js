@@ -2452,6 +2452,26 @@ describe('instead of buying', () => {
             expect(section.textContent).not.toContain(HINT);
             delete settings.skillbook;
         });
+
+        test('any item some other item transmutes into gets it, not only a book', async () => {
+            const { default: dataManager } = await import('../../core/data-manager.js');
+            const table =
+                dataManager.getInitClientData().itemDetailMap['/items/vampirism'].alchemyDetail.transmuteDropTable;
+            // The book's table now also drops Cheese, a plain item: the calculator covers it
+            table.push({ itemHrid: '/items/cheese', dropRate: 0.1, minCount: 1, maxCount: 1 });
+            const swapped = { ...dataManager.getInitClientData().itemDetailMap };
+            const real = dataManager.getInitClientData;
+            dataManager.getInitClientData = () => ({ ...real(), itemDetailMap: swapped });
+            try {
+                priceState.info = { '/items/cheese': { ask: 10, bid: 9 }, '/items/cheese_sword': { ask: 50, bid: 45 } };
+                alchemyState.candidates = { 'decompose|/items/cheese_sword': [swordDecompose()] };
+                const cheese = (await hover('Cheese')).querySelector('.mwi-alchemy-instead');
+                expect(cheese.textContent.endsWith(HINT)).toBe(true);
+            } finally {
+                table.pop();
+                dataManager.getInitClientData = real;
+            }
+        });
     });
 
     test('an unpriced output stays visible as a short suffix on the headline', () => {

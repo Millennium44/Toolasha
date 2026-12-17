@@ -26,7 +26,7 @@ import {
     setupMarketplaceCleanupObserver,
     visibleTabsContainer,
 } from '../../utils/marketplace-tabs.js';
-import { getGameObject, openItemDictionary } from '../../utils/item-navigation.js';
+import { getGameObject } from '../../utils/item-navigation.js';
 import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 import { openAlchemyOnItem, selectAlchemyTab, fillAlchemyCount } from '../../utils/alchemy-navigation.js';
 import { openShoppingList } from '../../utils/shopping-list.js';
@@ -78,6 +78,7 @@ import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../.
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { AlchemyLookupPanel } from './alchemy-best-items-lookup.js';
 import { AlchemyKeepListPanel, KEEPLIST_NARROW_CSS } from './alchemy-best-items-keeplist.js';
+import { TransmuteBox } from './alchemy-best-items-transmute-box.js';
 import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js';
 
 /** The setting that remembers which sort the table was last left on */
@@ -283,6 +284,8 @@ class AlchemyBestItems {
         this.lookupPanel = null;
         /** The Keep list tab, built with the modal */
         this.keepListPanel = null;
+        /** The Get by transmuting box above the ranking, built with the modal */
+        this.transmuteBox = null;
         /** The type the player last chose inside the modal; null until one is read or chosen */
         this.savedType = null;
         /** Hidden item hrids per alchemy type, for the character in {@link prefsOwner} */
@@ -647,6 +650,8 @@ class AlchemyBestItems {
             }
             this.endCheckProgress(null);
             this.unmountPanels();
+            this.transmuteBox?.dispose();
+            this.transmuteBox = null;
             if (this.modal?.parentNode) this.modal.remove();
             this.minimizeCtl?.destroy();
             this.minimizeCtl = null;
@@ -1021,6 +1026,8 @@ class AlchemyBestItems {
         }
 
         this.modal.style.display = 'flex';
+        // This character's last item and amount (the box was stopped when the modal closed)
+        this.transmuteBox?.load();
 
         // Always recalculate on open so tea/gear changes are reflected
         this.loadRankings(this.currentType);
@@ -1147,16 +1154,13 @@ class AlchemyBestItems {
     }
 
     /**
-     * A "how many?" link was clicked: open the Item Dictionary on a book, where "Get it by transmuting" says how many
-     * source items a number of books takes. Leaves a way back, like a name click.
-     * @param {string} itemHrid - The book
+     * A "how many?" link was clicked: show that output in the Get by transmuting box at the top (what to transmute
+     * for it and how many to buy), keeping the amount wanted, and bring the box into view.
+     * @param {string} itemHrid - The output
+     * @returns {boolean} Whether the box took it
      */
-    openBookCalculator(itemHrid) {
-        const content = this.modal?.firstElementChild;
-        const ctx = { type: this.currentType, scrollTop: content?.scrollTop || 0 };
-        if (!openItemDictionary(itemHrid)) return;
-        this.closeModal();
-        this.armReturnControl(ctx);
+    fillTransmuteBox(itemHrid) {
+        return Boolean(this.transmuteBox?.setItem(itemHrid, { scroll: true }));
     }
 
     /**
@@ -1435,6 +1439,7 @@ class AlchemyBestItems {
         this.lookupPanel?.dispose();
         // Stop hearing keep-list changes while nothing shows them; the next opening reloads
         this.keepListPanel?.hide();
+        this.transmuteBox?.dispose();
         if (this.modal) {
             this.modal.style.display = 'none';
         }
@@ -1983,6 +1988,14 @@ class AlchemyBestItems {
         controls.appendChild(gearLabel);
 
         content.appendChild(controls);
+
+        // Get by transmuting: above the ranking, hidden with it by a panel tab
+        const transmuteHost = document.createElement('div');
+        transmuteHost.setAttribute('data-mwi-ranking-only', 'true');
+        this.transmuteBox?.dispose();
+        this.transmuteBox = new TransmuteBox();
+        this.transmuteBox.mount(transmuteHost);
+        content.appendChild(transmuteHost);
         // Everything after the tabs belongs to the ranking: a panel tab hides it
         let afterTabs = false;
         for (const child of controls.children) {
@@ -2175,7 +2188,7 @@ class AlchemyBestItems {
         this.minimizeCtl = attachMinimize({
             panel: content,
             header,
-            body: [controls, searchRow, filterRow, checkProgress, tableContainer, panelContainer],
+            body: [controls, transmuteHost, searchRow, filterRow, checkProgress, tableContainer, panelContainer],
             panelKey: 'alchemyBestItemsModal',
             beforeEl: closeBtn,
             accent: GAME_COLORS.text,
@@ -2783,21 +2796,22 @@ class AlchemyBestItems {
                     this._makeItemLink(itemName, drop.itemHrid),
                     `: ${dropsDisplay}/hr (${dropRatePct} \u00d7 ${formatPercentage(profitData.successRate, 1)} success) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} \u2192 ${formatKMB(Math.round(drop.revenuePerHour))}/hr`
                 );
-                // A book the dictionary's transmuting calculator covers: how many source items a number of books takes
+                // An output some item transmutes into: the box at the top says what to transmute for it and how many
                 if (
                     !drop.isSelfReturn &&
-                    config.getSetting('skillbook') &&
+                    this.transmuteBox &&
                     coveredByTransmuteCalculator(drop.itemHrid, dataManager.getInitClientData()?.itemDetailMap)
                 ) {
                     const how = document.createElement('span');
                     how.textContent = 'how many?';
-                    how.setAttribute('data-mwi-book-calc', drop.itemHrid);
-                    how.title = 'Open the item dictionary: Get it by transmuting says how many source items you need';
+                    how.setAttribute('data-mwi-transmute-calc', drop.itemHrid);
+                    how.title =
+                        'Show it in Get by transmuting at the top: what to transmute for it and how many to buy';
                     how.style.cssText =
                         'color: #93c5fd; cursor: pointer; text-decoration: underline; margin-left: 6px; font-size: 0.9em;';
                     how.addEventListener('click', (e) => {
                         e.stopPropagation();
-                        this.openBookCalculator(drop.itemHrid);
+                        this.fillTransmuteBox(drop.itemHrid);
                     });
                     line.append(how);
                 }
