@@ -58,6 +58,7 @@ import {
     setAllTabsOpen,
     findTab,
     getAssignedItemSet,
+    shownTabEntries,
     addLoadoutBinding,
     syncLoadoutBinding,
     cleanOrphanedBindings,
@@ -3185,8 +3186,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
-     * The header's "Queue transmutes" button, for a tab the player turned it on for (the editor's "Show a Queue
-     * transmutes button", off by default) that holds at least one item the transmute queue walk can take.
+     * The header's "Queue alchemy" button, for a tab the player turned it on for (the editor's "Show a Queue
+     * alchemy button", off by default; stored as `transmuteButton`) that holds at least one item the alchemy queue
+     * walk can take.
      * The walk lives in the actions bundle and is reached through the bundle bridge when pressed.
      * @param {Object} tab
      * @returns {HTMLButtonElement|null}
@@ -3194,7 +3196,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _transmuteButton(tab) {
         try {
             if (tab.transmuteButton !== true) return null;
-            if (!transmuteQueueWalk() || !hasTransmutableEntry(tab.items)) return null;
+            if (!transmuteQueueWalk() || !hasTransmutableEntry(shownTabEntries(this._config, tab))) return null;
         } catch (error) {
             console.error('[CustomTabs] Transmute check failed:', error);
             return null;
@@ -3202,18 +3204,18 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'toolasha-ct-transmute-btn';
-        button.textContent = 'Queue transmutes';
-        button.title = "Walk this tab's items through Alchemy → Transmute, one Add Queue press each";
+        button.textContent = 'Queue alchemy';
+        button.title = "Walk this tab's items through the best Alchemy action for each, one Add Queue press each";
         button.draggable = false;
         button.addEventListener('click', (event) => {
             // The header's own click opens and closes the tab
             event.stopPropagation();
             const walk = transmuteQueueWalk();
-            const result = walk?.start({ tabName: tab.name, entries: [...tab.items] });
+            const result = walk?.start({ tabName: tab.name, entries: shownTabEntries(this._config, tab) });
             if (result && !result.started && !result.shown && result.message) {
                 button.textContent = result.message;
                 setTimeout(() => {
-                    if (button.isConnected) button.textContent = 'Queue transmutes';
+                    if (button.isConnected) button.textContent = 'Queue alchemy';
                 }, 3000);
             }
         });
@@ -3898,7 +3900,7 @@ ${unpricedTitle(unpriced)}`;
                 <label>Color</label>
                 <div class="toolasha-ct-swatches"></div>
 
-                <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue transmutes button</label>
+                <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue alchemy button (best action per item)</label>
 
                 <label>Add Category <span class="toolasha-ct-addall-label"><input type="checkbox" class="toolasha-ct-addall-cb"${config.getSetting('inventoryTabs_categoryAddAll') ? ' checked' : ''}> All items</span></label>
                 <div class="toolasha-ct-categories"></div>

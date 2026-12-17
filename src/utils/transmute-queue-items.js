@@ -1,7 +1,7 @@
 /**
- * Which entries of a custom inventory tab the transmute queue walk can take.
+ * Which entries of a custom inventory tab the alchemy queue walk can take.
  *
- * Read by two bundles: the tab header (market) asks whether to draw its "Queue transmutes" button, and the walk
+ * Read by two bundles: the tab header (market) asks whether to draw its "Queue alchemy" button, and the walk
  * (actions) builds its steps from the same answer, so both agree on what counts. Pure functions over the game data
  * the data manager holds; no module state, so a copy per bundle is harmless.
  */
@@ -11,6 +11,32 @@ import { resolveStoredHrid } from './talisman-belt-aliases.js';
 
 /** The transmute action, one action for every item */
 export const TRANSMUTE_ACTION = '/actions/alchemy/transmute';
+/** The alchemy actions the walk may queue, in the order a tie between them is broken */
+export const ALCHEMY_ACTION_TYPES = ['coinify', 'decompose', 'transmute'];
+
+/**
+ * The action hrid of an alchemy tab.
+ * @param {string} type - coinify, decompose or transmute
+ * @returns {string}
+ */
+export function alchemyActionHrid(type) {
+    return `/actions/alchemy/${type}`;
+}
+
+/**
+ * The alchemy actions an item has, in tie-break order (the profit calculator's own tests for each).
+ * @param {Object|null|undefined} details - The item's game details
+ * @returns {Array<'coinify'|'decompose'|'transmute'>}
+ */
+export function availableAlchemyActions(details) {
+    const alchemy = details?.alchemyDetail;
+    if (!alchemy) return [];
+    const types = [];
+    if (alchemy.isCoinifiable === true) types.push('coinify');
+    if (alchemy.decomposeItems) types.push('decompose');
+    if (alchemy.transmuteDropTable) types.push('transmute');
+    return types;
+}
 /** The custom tabs' line-break marker (custom-tabs-data.js LINEBREAK_HRID), not an item */
 const LINEBREAK_HRID = '__linebreak__';
 const INVENTORY = '/item_locations/inventory';
@@ -47,13 +73,13 @@ export function heldCounts(hrid, inventory = dataManager.getInventory?.() || [])
 /**
  * Sort a tab's entries, in tab order, into items the walk can take and items it skips (with the reason).
  *
- * A `+N` entry is skipped (the walk transmutes +0 stacks), and so is an item with no transmute drop table, one not
+ * A `+N` entry is skipped (the walk queues +0 stacks), and so is an item with no alchemy action, one not
  * in the bag as a +0 stack, and a second entry naming an item already taken. Line breaks are not items. The alchemy
  * level check needs the calculator and is the walk's, not this list's.
  *
  * @param {Array<string>} entries - The tab's own `items`
  * @param {Array} [inventory] - Defaults to the data manager's
- * @returns {{items: Array<{hrid: string, name: string, held: number}>, skipped: Array<{hrid: string, name: string,
+ * @returns {{items: Array<{hrid: string, name: string, held: number, actions: string[]}>, skipped: Array<{hrid: string, name: string,
  *   reason: string}>}}
  */
 export function classifyTransmuteEntries(entries, inventory = dataManager.getInventory?.() || []) {
@@ -68,13 +94,14 @@ export function classifyTransmuteEntries(entries, inventory = dataManager.getInv
         const details = dataManager.getItemDetails?.(hrid);
         const name = details?.name || hrid.replace('/items/', '').replace(/_/g, ' ');
         if (level > 0) {
-            skipped.push({ hrid, name: `${name} +${level}`, reason: 'enhanced — only +0 stacks are transmuted' });
+            skipped.push({ hrid, name: `${name} +${level}`, reason: 'enhanced — only +0 stacks are queued' });
             continue;
         }
         if (seen.has(hrid)) continue;
         seen.add(hrid);
-        if (!details?.alchemyDetail?.transmuteDropTable) {
-            skipped.push({ hrid, name, reason: 'cannot be transmuted' });
+        const actions = availableAlchemyActions(details);
+        if (actions.length === 0) {
+            skipped.push({ hrid, name, reason: 'has no alchemy action' });
             continue;
         }
         const { plain, enhanced } = heldCounts(hrid, inventory);
@@ -86,7 +113,7 @@ export function classifyTransmuteEntries(entries, inventory = dataManager.getInv
             });
             continue;
         }
-        items.push({ hrid, name, held: plain });
+        items.push({ hrid, name, held: plain, actions });
     }
     return { items, skipped };
 }

@@ -6,16 +6,35 @@
  */
 
 /**
+ * The queue's used and total rows from the character data: the solo actions (rows without a party id) against
+ * `characterInfo.actionQueueCap`, as the game's Add Queue button counts them. Pure: the caller passes the data in.
+ *
+ * @param {Object|null} characterData - `dataManager.characterData`
+ * @param {Array|null} actions - `dataManager.getCurrentActions()`
+ * @returns {{used: number, total: number, free: number}|null} Null when the cap or the action list is missing
+ */
+export function queueSlotsFromData(characterData, actions) {
+    const total = Number(characterData?.characterInfo?.actionQueueCap);
+    if (!Array.isArray(actions) || !Number.isFinite(total) || total <= 0) return null;
+    const used = actions.filter((row) => row && !row.partyID).length;
+    return { used, total, free: Math.max(0, total - used) };
+}
+
+/**
  * The queue rows still free, read off the game's "Queued Actions (used/total)" header.
  *
- * The limit is not in the data the script holds, only in that header, so it is read from the page; an
+ * Without character data the limit is read from that header on the page; an
  * unreadable header (not drawn, another language) answers null and the caller says the limit is unknown
  * rather than assuming room.
  *
  * @param {Document|null} [doc] - Defaults to the page
+ * @param {{characterData?: Object|null, actions?: Array|null}} [source] - When given and complete, the character
+ *   data answers first (the header is drawn only while the queued-actions menu is open); the header is the fallback
  * @returns {{used: number, total: number, free: number}|null} Null when the header cannot be read
  */
-export function readQueueSlots(doc = typeof document === 'undefined' ? null : document) {
+export function readQueueSlots(doc = typeof document === 'undefined' ? null : document, source = null) {
+    const fromData = source ? queueSlotsFromData(source.characterData, source.actions) : null;
+    if (fromData) return fromData;
     if (!doc) return null;
     for (const element of doc.querySelectorAll('div, span, h1, h2, h3, h4, h5, h6')) {
         if (element.children.length > 0) continue;

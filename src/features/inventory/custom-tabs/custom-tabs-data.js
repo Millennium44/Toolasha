@@ -1667,7 +1667,7 @@ export function setTabColor(config, tabId, color) {
 }
 
 /**
- * Show or hide a tab's "Queue transmutes" header button. Off is stored as no field at all, so a tab that never
+ * Show or hide a tab's "Queue alchemy" header button (stored as `transmuteButton`). Off is stored as no field at all, so a tab that never
  * turned it on keeps the shape every older build wrote; a build that does not know the field ignores it.
  * @param {Object} config
  * @param {string} tabId
@@ -2011,6 +2011,21 @@ export function collectItemsAboveTab(config, tabId) {
     };
     walk(config.tabs);
     return set;
+}
+
+/**
+ * The entries a tab draws, in its own order: the tab's `items` less everything a tab above it claims first (the
+ * renderer gives an item to the first tab that names it; the Bulk Sell Assistant uses the same set as its keep-list).
+ * Line breaks are dropped. With no config (or a tab the config no longer holds) it is the tab's own entries.
+ * @param {Object|null|undefined} config
+ * @param {{id?: string, items: string[]}} tab
+ * @returns {string[]}
+ */
+export function shownTabEntries(config, tab) {
+    const items = (tab?.items || []).filter((hrid) => hrid !== LINEBREAK_HRID);
+    if (!config?.tabs || !tab?.id || !findTab(config, tab.id)) return items;
+    const above = collectItemsAboveTab(config, tab.id);
+    return items.filter((hrid) => !above.has(hrid));
 }
 
 // ---------------------------------------------------------------------------

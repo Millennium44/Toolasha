@@ -14,10 +14,33 @@ const state = vi.hoisted(() => ({
     bulk: 1,
     ev: null,
     conservation: 0,
+    profits: {},
+    characterData: null,
+    tabs: [],
+    geometry: {},
+    coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
 }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => false, getSettingValue: (_k, fallback) => fallback, onSettingChange: () => () => {} },
+    default: {
+        getSetting: () => false,
+        getSettingValue: (_k, fallback) => fallback,
+        onSettingChange: () => () => {},
+        Z_FLOATING_PANEL: 1100,
+    },
+}));
+// Geometry kept in memory: what a drag saves is what the next restore reads
+vi.mock('../../utils/panel-geometry.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    saveGeometry: async (key, geometry) => {
+        state.geometry[key] = { ...state.geometry[key], ...geometry };
+    },
+    restoreGeometry: async (panel, key) => {
+        const saved = state.geometry[key];
+        if (!saved || !panel.isConnected) return;
+        panel.style.left = `${saved.left}px`;
+        panel.style.top = `${saved.top}px`;
+    },
 }));
 vi.mock('../../core/storage.js', () => ({ default: { get: async () => null, set: async () => {} } }));
 vi.mock('../../core/dom-observer.js', () => ({
@@ -33,6 +56,9 @@ vi.mock('../../core/data-manager.js', () => ({
         off: (event, fn) => state.dmHandlers.get(event)?.delete(fn),
         getCurrentCharacterId: () => state.charId,
         getInventory: () => state.inventory,
+        get characterData() {
+            return state.characterData;
+        },
         getCurrentActions: () => state.actions,
         getItemDetails: (hrid) => state.details[hrid] || null,
         getInitClientData: () => ({
@@ -61,6 +87,11 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         getUnderLevelPenalty: (itemLevel) => (itemLevel > 100 ? -2 : 0),
         calculateSuccessRateBreakdown: (base, _c, _t, penalty) => ({ total: Math.max(0, base * (1 + penalty)) }),
         calculateTransmuteAttemptTerms: () => ({ successRate: state.successRate, bulkMultiplier: state.bulk }),
+        calculateCoinifyProfit: () => state.coinifyResult,
+        calculateDecomposeProfit: () => state.coinifyResult,
+        // The tooltip's own figures; an item with none listed is a plain winning transmute
+        calculateAllProfits: (hrid) =>
+            state.profits[hrid] || { transmute: { actionType: 'transmute', profitPerHour: 100, profitPerAction: 10 } },
     },
 }));
 vi.mock('./alchemy-action-protection.js', () => ({
@@ -82,7 +113,7 @@ vi.mock('./alchemy-catalyst-mark.js', async (importOriginal) => ({
 }));
 vi.mock('./alchemy-tabs.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    readAlchemyTabType: () => 'transmute',
+    readAlchemyTabType: () => state.tabs.at(-1) || 'transmute',
 }));
 vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAlchemyItem: vi.fn((hrid) => {
@@ -130,6 +161,9 @@ const SWORD = '/items/iron_sword';
 const TYPE = '/items/catalyst_of_transmutation';
 const PRIME = '/items/prime_catalyst';
 const TRANSMUTE = '/actions/alchemy/transmute';
+const COINIFY = '/actions/alchemy/coinify';
+const CHARM = '/items/basic_ranged_charm';
+const profit = (actionType, profitPerHour, extra = {}) => ({ actionType, profitPerHour, profitPerAction: 1, ...extra });
 
 const table = (...drops) => drops.map(([itemHrid, dropRate]) => ({ itemHrid, dropRate, minCount: 1, maxCount: 1 }));
 const stack = (itemHrid, count, enhancementLevel = 0) => ({
@@ -172,9 +206,9 @@ const text = () => walkPanel()?.textContent || '';
 const press = (role) => walkPanel().querySelector(`[data-role="${role}"]`).click();
 const emitWs = (event, data) => [...(state.wsHandlers.get(event) || [])].forEach((fn) => fn(data));
 const emitDm = (event, data) => [...(state.dmHandlers.get(event) || [])].forEach((fn) => fn(data));
-const row = (id, itemHrid, catalyst = null) => ({
+const row = (id, itemHrid, catalyst = null, actionHrid = TRANSMUTE) => ({
     id,
-    actionHrid: TRANSMUTE,
+    actionHrid,
     primaryItemHash: `7::${INV}::${itemHrid}::0`,
     secondaryItemHash: catalyst ? `7::${INV}::${catalyst}::0` : '',
     hasMaxCount: false,
@@ -197,6 +231,10 @@ beforeEach(() => {
     state.bulk = 1;
     state.ev = null;
     state.conservation = 0;
+    state.profits = {};
+    state.characterData = null;
+    state.tabs = [];
+    state.geometry = {};
     state.answer = priced(100, 200, 300);
     state.details = {
         [CRYSTAL]: {
@@ -220,10 +258,29 @@ beforeEach(() => {
             itemLevel: 5,
             alchemyDetail: { bulkMultiplier: 1, transmuteSuccessRate: 0.5, transmuteDropTable: table([GEM, 1]) },
         },
+        [CHARM]: {
+            name: 'Basic Ranged Charm',
+            itemLevel: 5,
+            alchemyDetail: {
+                bulkMultiplier: 1,
+                isCoinifiable: true,
+                decomposeItems: [{ itemHrid: GEM, count: 1 }],
+                transmuteSuccessRate: 0.5,
+                transmuteDropTable: table([GEM, 1]),
+            },
+        },
         [TYPE]: { name: 'Catalyst of Transmutation' },
+        '/items/catalyst_of_coinification': { name: 'Catalyst of Coinification' },
         [PRIME]: { name: 'Prime Catalyst' },
     };
-    state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(CHEESE, 3), stack(SWORD, 1, 3), stack(PRIME, 4)];
+    state.inventory = [
+        stack(CRYSTAL, 20),
+        stack(GEM, 5),
+        stack(CHEESE, 3),
+        stack(SWORD, 1, 3),
+        stack(PRIME, 4),
+        stack(CHARM, 6),
+    ];
     clickThroughReact.mockClear();
     navigateToMarketplace.mockClear();
     drawPanel();
@@ -246,8 +303,8 @@ describe('which entries a tab offers', () => {
             [GEM, 5],
         ]);
         expect(skipped).toEqual([
-            { hrid: CHEESE, name: 'Cheese', reason: 'cannot be transmuted' },
-            { hrid: SWORD, name: 'Iron Sword +3', reason: 'enhanced — only +0 stacks are transmuted' },
+            { hrid: CHEESE, name: 'Cheese', reason: 'has no alchemy action' },
+            { hrid: SWORD, name: 'Iron Sword +3', reason: 'enhanced — only +0 stacks are queued' },
             { hrid: SWORD, name: 'Iron Sword', reason: 'only enhanced copies are held' },
         ]);
     });
@@ -333,7 +390,7 @@ describe('the walk', () => {
         emitWs('actions_updated', { endCharacterActions: state.actions });
         expect(walk.active).toBe(false);
         expect(text()).toContain('Done — queued 2, skipped 1.');
-        expect(text()).toContain('Skipped Cheese: cannot be transmuted');
+        expect(text()).toContain('Skipped Cheese: has no alchemy action');
     });
 
     test('a best catalyst not held is named with a count and a market link', async () => {
@@ -410,8 +467,8 @@ describe('the walk', () => {
     test('a tab with nothing transmutable says so and does not start', () => {
         const result = walk.start({ tabName: 'Junk', entries: [CHEESE, `${SWORD}+3`] });
         expect(result).toMatchObject({ started: false, shown: true });
-        expect(text()).toContain('Nothing in Junk can be transmuted now.');
-        expect(text()).toContain('Skipped Cheese: cannot be transmuted');
+        expect(text()).toContain('Nothing in Junk can be queued for alchemy now.');
+        expect(text()).toContain('Skipped Cheese: has no alchemy action');
     });
 
     test('an item the alchemy level cannot succeed on is skipped before the walk starts', async () => {
@@ -591,5 +648,235 @@ describe('the walk', () => {
         await startWalk();
         expect(text()).toContain('queue slots: unknown');
         expect(walk.active).toBe(true);
+    });
+    test('a charm-like item queues Coinify: its tab, its catalyst, its row', async () => {
+        state.profits[CHARM] = {
+            coinify: profit('coinify', 5_000_000),
+            transmute: profit('transmute', -376_100_000),
+        };
+        const { selectAlchemyTab } = await import('../../utils/alchemy-navigation.js');
+        const { navigateToAlchemyItem } = await import('../../utils/item-navigation.js');
+        selectAlchemyTab.mockClear();
+        navigateToAlchemyItem.mockClear();
+        state.answer = {
+            options: [
+                { key: 'none', hrid: null, profitPerHour: 1 },
+                { key: 'typeSpecific', hrid: '/items/catalyst_of_coinification', profitPerHour: 5 },
+                { key: 'prime', hrid: PRIME, profitPerHour: 2 },
+            ],
+            skipped: [],
+            missingOutput: false,
+            missingTea: false,
+        };
+        state.inventory = [stack(CHARM, 6), stack('/items/catalyst_of_coinification', 2)];
+        await startWalk([CHARM]);
+        expect(text()).toContain('Step 1 of 1: Basic Ranged Charm ×6');
+        expect(text()).toContain('Coinify · ∞ · catalyst: Catalyst of Coinification (best)');
+        expect(text()).not.toContain('lose here');
+        expect(navigateToAlchemyItem).toHaveBeenCalledWith(CHARM, 'coinify');
+        expect(selectAlchemyTab.mock.calls[0][0]).toBe('coinify');
+
+        // The panel still shows another tab: the walk says which one to open
+        state.tabs = ['transmute'];
+        await vi.advanceTimersByTimeAsync(300);
+        expect(text()).toContain('Open the Coinify tab.');
+        state.tabs = ['coinify'];
+        await vi.advanceTimersByTimeAsync(300);
+
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        // A transmute row for the item is not this step's; the coinify row is
+        emitWs('actions_updated', { endCharacterActions: [row(1, CHARM, null, TRANSMUTE)] });
+        expect(walk.active).toBe(true);
+        emitWs('actions_updated', { endCharacterActions: [row(2, CHARM, null, COINIFY)] });
+        expect(walk.active).toBe(false);
+        expect(text()).toContain('Queued: Basic Ranged Charm (Coinify)');
+    });
+
+    test('an item whose best action is Transmute still transmutes, and the summary names the action', async () => {
+        state.profits[CHARM] = { coinify: profit('coinify', 10), transmute: profit('transmute', 900) };
+        await startWalk([CHARM, CRYSTAL]);
+        expect(text()).toContain('Transmute · ∞ · catalyst: Prime Catalyst (best)');
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        emitWs('actions_updated', { endCharacterActions: [row(1, CHARM)] });
+        await vi.advanceTimersByTimeAsync(600);
+        // Crystal Shard has no listed figures beyond the default winning transmute
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        emitWs('actions_updated', { endCharacterActions: [row(1, CHARM), row(2, CRYSTAL)] });
+        expect(text()).toContain('Queued: Basic Ranged Charm (Transmute), Crystal Shard (Transmute)');
+    });
+
+    test('a partial floor that beats the complete figure ranks first; one below it, or a tea ceiling, ranks after', async () => {
+        const partial = { unpricedOutputs: ['/items/x'] };
+        state.tabs = ['transmute'];
+        state.profits[CHARM] = {
+            coinify: profit('coinify', -2_000),
+            transmute: profit('transmute', 9_000, partial),
+        };
+        await startWalk([CHARM]);
+        // The Codex example: Transmute's floor is already a gain, so there is no loss claim
+        expect(text()).toContain('Transmute · ∞');
+        expect(text()).not.toContain('lose here');
+        expect(text()).toContain('Profit not fully priced (≥ 9.0K/hr)');
+        walk.reset();
+
+        state.profits[CHARM] = { coinify: profit('coinify', 5_000), transmute: profit('transmute', 2_000, partial) };
+        await startWalk([CHARM]);
+        expect(text()).toContain('Coinify · ∞');
+        walk.reset();
+
+        // A tea ceiling is no lower bound: it never outranks a complete figure
+        state.profits[CHARM] = {
+            coinify: profit('coinify', 50),
+            transmute: profit('transmute', 9_000, { hasMissingPrices: true }),
+        };
+        await startWalk([CHARM]);
+        expect(text()).toContain('Coinify · ∞');
+    });
+
+    test('ties between complete figures keep Coinify, Decompose, Transmute order', async () => {
+        state.profits[CHARM] = { decompose: profit('decompose', 50), transmute: profit('transmute', 50) };
+        await startWalk([CHARM]);
+        expect(text()).toContain('Decompose · ∞');
+    });
+
+    test('a complete loss next to a partial negative floor makes no loss claim', async () => {
+        const partial = { unpricedOutputs: ['/items/x'] };
+        state.profits[CHARM] = {
+            coinify: profit('coinify', -2_000),
+            decompose: profit('decompose', -9_000),
+            transmute: profit('transmute', -500, partial),
+        };
+        await startWalk([CHARM]);
+        expect(text()).not.toContain('lose here');
+        expect(walkPanel().querySelector('[data-role="skip"]').dataset.variant).toBe('quiet');
+    });
+
+    test('when every action loses the step warns, Skip is the highlighted button, and Queue it still works', async () => {
+        state.profits[CHARM] = {
+            coinify: profit('coinify', -2_000),
+            decompose: profit('decompose', -9_000),
+            transmute: profit('transmute', -376_100_000),
+        };
+        state.tabs = ['coinify'];
+        await startWalk([CHARM]);
+        expect(text()).toContain('All alchemy actions lose here (best: Coinify -2.0K/hr)');
+        expect(text()).toContain('Coinify · ∞');
+        const skipBg = walkPanel().querySelector('[data-role="skip"]').style.background;
+        const queueBg = walkPanel().querySelector('[data-role="queue"]').style.background;
+        expect(skipBg).not.toBe(queueBg);
+        expect(walkPanel().querySelector('[data-role="skip"]').dataset.variant).toBe('primary');
+        expect(walkPanel().querySelector('[data-role="queue"]').dataset.variant).toBe('quiet');
+
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
+    });
+
+    test("the buy count of a Coinify step has no self-return and uses that action's own success rate", async () => {
+        state.profits[CHARM] = { coinify: profit('coinify', 5) };
+        state.coinifyResult = { successRate: 0.5, requirementCosts: [{ count: 2 }] };
+        state.answer = {
+            options: [
+                { key: 'none', hrid: null, profitPerHour: 1 },
+                { key: 'typeSpecific', hrid: '/items/catalyst_of_coinification', profitPerHour: 5 },
+                { key: 'prime', hrid: PRIME, profitPerHour: 2 },
+            ],
+            skipped: [],
+            missingOutput: false,
+            missingTea: false,
+        };
+        state.inventory = [stack(CHARM, 100)];
+        await startWalk([CHARM]);
+        // 100 held, two per action: 50 actions at 50% success
+        expect(text()).toContain('Best catalyst is Catalyst of Coinification — you hold none; buy ~25');
+    });
+
+    test('the walk panel and a Coinify-only item: Decompose or Coinify items without a transmute table are taken', () => {
+        state.details[CHEESE] = { name: 'Cheese', alchemyDetail: { isCoinifiable: true } };
+        const { items } = classifyTransmuteEntries([CHEESE], state.inventory);
+        expect(items.map((item) => [item.hrid, item.actions])).toEqual([[CHEESE, ['coinify']]]);
+    });
+
+    test('the queue slots come from the character data when the header is not drawn', async () => {
+        drawPanel('');
+        state.characterData = { characterInfo: { actionQueueCap: 611 } };
+        state.actions = [{ id: 1, actionHrid: '/actions/combat/fly', partyID: 0 }];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: 1 of 611 used');
+    });
+
+    test('a party row is not counted, and a missing cap falls back to the header, then unknown', async () => {
+        state.characterData = { characterInfo: { actionQueueCap: 5 } };
+        state.actions = [
+            { id: 1, actionHrid: '/actions/combat/fly', partyID: 9 },
+            { id: 2, actionHrid: '/actions/combat/fly', partyID: 0 },
+        ];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: 1 of 5 used');
+        walk.reset();
+        state.characterData = { characterInfo: {} };
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: 1 of 3 used');
+        walk.reset();
+        drawPanel('Queue');
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('queue slots: unknown');
+    });
+
+    test('a full queue by the character data ends the walk', async () => {
+        drawPanel('');
+        state.characterData = { characterInfo: { actionQueueCap: 2 } };
+        state.actions = [row(1, GEM), row(2, GEM)];
+        await startWalk([CRYSTAL]);
+        expect(walk.active).toBe(false);
+        expect(text()).toContain('Queue is full');
+    });
+
+    describe('the walk panel', () => {
+        const drag = (to) => {
+            const handle = walkPanel().querySelector('[data-role="handle"]');
+            // makeDraggable listens for pointer events; happy-dom's MouseEvent carries pointerId as undefined
+            const pointer = (target, type, x, y) => {
+                const event = new Event(type, { bubbles: true });
+                Object.assign(event, { clientX: x, clientY: y, button: 0, pointerId: 1 });
+                target.dispatchEvent(event);
+            };
+            pointer(handle, 'pointerdown', 10, 10);
+            pointer(document, 'pointermove', to.left + 10, to.top + 10);
+            pointer(document, 'pointerup', to.left + 10, to.top + 10);
+        };
+
+        test('sits in the floating-panel band, above the game text', async () => {
+            await startWalk([CRYSTAL]);
+            expect(Number(walkPanel().style.zIndex)).toBeGreaterThanOrEqual(1100);
+        });
+
+        test('nothing saved: centered', async () => {
+            await startWalk([CRYSTAL]);
+            expect(walkPanel().style.left).toMatch(/px$/);
+            expect(state.geometry['transmute-queue-walk']).toBeUndefined();
+        });
+
+        test('a drag holds through a step change and the next walk opens where it was left', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            drag({ left: 300, top: 200 });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(walkPanel().style.left).toBe('300px');
+            expect(walkPanel().style.top).toBe('200px');
+            expect(state.geometry['transmute-queue-walk']).toEqual({ left: 300, top: 200 });
+            press('skip');
+            await vi.advanceTimersByTimeAsync(600);
+            expect(walkPanel().style.left).toBe('300px');
+            expect(walkPanel().style.top).toBe('200px');
+            walk.reset();
+            await startWalk([CRYSTAL]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(walkPanel().style.left).toBe('300px');
+            expect(walkPanel().style.top).toBe('200px');
+        });
     });
 });

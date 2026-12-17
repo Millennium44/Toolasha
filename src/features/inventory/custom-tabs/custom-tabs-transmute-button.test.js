@@ -1,7 +1,7 @@
 /**
  * @vitest-environment happy-dom
  *
- * The "Queue transmutes" button on a custom tab's header: drawn only for a tab holding an item the transmute queue
+ * The "Queue alchemy" button on a custom tab's header: drawn only for a tab holding an item the transmute queue
  * walk can take, it starts the walk (reached through the bundle bridge) without opening or closing the tab.
  */
 
@@ -24,6 +24,14 @@ vi.mock('../../../core/data-manager.js', () => ({
                     alchemyDetail: { transmuteDropTable: [{ itemHrid: '/items/star_gem', dropRate: 1 }] },
                 },
                 '/items/cheese': { name: 'Cheese', alchemyDetail: {} },
+                '/items/plum': {
+                    name: 'Plum',
+                    alchemyDetail: { transmuteDropTable: [{ itemHrid: '/items/star_gem', dropRate: 1 }] },
+                },
+                '/items/book': {
+                    name: 'Book',
+                    alchemyDetail: { transmuteDropTable: [{ itemHrid: '/items/star_gem', dropRate: 1 }] },
+                },
             })[hrid] || null,
     },
 }));
@@ -40,20 +48,25 @@ vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
 }));
 
 const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
-const { addTab, setTabTransmuteButton, findTab } = await import('./custom-tabs-data.js');
+const { addTab, setTabTransmuteButton, findTab, shownTabEntries } = await import('./custom-tabs-data.js');
 
 const INV = '/item_locations/inventory';
 const button = (tab) => CustomTabsUI.prototype._transmuteButton.call({}, tab);
 
 beforeEach(() => {
-    state.inventory = [{ itemHrid: '/items/crystal_shard', itemLocationHrid: INV, enhancementLevel: 0, count: 4 }];
+    state.inventory = ['crystal_shard', 'plum', 'book'].map((n) => ({
+        itemHrid: `/items/${n}`,
+        itemLocationHrid: INV,
+        enhancementLevel: 0,
+        count: 4,
+    }));
     state.walk = { start: vi.fn(() => ({ started: true, message: '' })) };
 });
 
-describe('Queue transmutes header button', () => {
+describe('Queue alchemy header button', () => {
     test('a tab with a held transmutable item gets the button; one without does not', () => {
         expect(button({ name: 'T', transmuteButton: true, items: ['/items/crystal_shard'] })?.textContent).toBe(
-            'Queue transmutes'
+            'Queue alchemy'
         );
         expect(button({ name: 'C', transmuteButton: true, items: ['/items/cheese'] })).toBeNull();
         expect(button({ name: 'E', transmuteButton: true, items: ['/items/crystal_shard+2'] })).toBeNull();
@@ -96,7 +109,7 @@ describe('Queue transmutes header button', () => {
 
         config = setTabTransmuteButton(config, id, true);
         expect(tabOf().transmuteButton).toBe(true);
-        expect(button(tabOf())?.textContent).toBe('Queue transmutes');
+        expect(button(tabOf())?.textContent).toBe('Queue alchemy');
 
         config = setTabTransmuteButton(config, id, false);
         expect(Object.hasOwn(tabOf(), 'transmuteButton')).toBe(false);
@@ -112,5 +125,43 @@ describe('Queue transmutes header button', () => {
             children: [],
         };
         expect(button(older)).toBeNull();
+    });
+
+    describe('only the items the tab draws', () => {
+        const config = {
+            version: 1,
+            tabs: [
+                { id: 'a', name: 'A', items: ['/items/cheese', '/items/plum'], children: [] },
+                {
+                    id: 'tx',
+                    name: 'TX',
+                    transmuteButton: true,
+                    items: ['/items/plum', '/items/book', '/items/cheese', '/items/crystal_shard'],
+                    children: [],
+                },
+            ],
+        };
+
+        test('an item an earlier tab shows is left out of the walk, in the render order, and of the count', () => {
+            const tx = config.tabs[1];
+            const el = CustomTabsUI.prototype._transmuteButton.call({ _config: config }, tx);
+            expect(el).not.toBeNull();
+            el.click();
+            expect(state.walk.start).toHaveBeenCalledWith({
+                tabName: 'TX',
+                entries: ['/items/book', '/items/crystal_shard'],
+            });
+            expect(shownTabEntries(config, tx)).toEqual(['/items/book', '/items/crystal_shard']);
+        });
+
+        test('a tab whose items an earlier tab claims entirely has no button', () => {
+            const only = { ...config, tabs: [config.tabs[0], { ...config.tabs[1], items: ['/items/plum'] }] };
+            expect(CustomTabsUI.prototype._transmuteButton.call({ _config: only }, only.tabs[1])).toBeNull();
+        });
+
+        test('the first tab keeps everything, line breaks dropped', () => {
+            const first = { ...config.tabs[0], items: ['/items/cheese', '__linebreak__', '/items/plum'] };
+            expect(shownTabEntries(config, first)).toEqual(['/items/cheese', '/items/plum']);
+        });
     });
 });
