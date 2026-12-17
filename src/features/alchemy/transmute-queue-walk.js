@@ -229,6 +229,14 @@ class TransmuteQueueWalk {
         this.ending = null;
     }
 
+    /** The queue's rows from the character data, else the game's header. @private */
+    _slots() {
+        return readQueueSlots(undefined, {
+            characterData: dataManager.characterData,
+            actions: dataManager.getCurrentActions?.() || null,
+        });
+    }
+
     /** The step on screen, or null */
     currentStep() {
         return this.active ? this.steps[this.index] || null : null;
@@ -369,7 +377,7 @@ class TransmuteQueueWalk {
             return;
         }
         step.held = held;
-        const slots = readQueueSlots();
+        const slots = this._slots();
         if (slots && slots.free <= 0) {
             this._end('full');
             return;
@@ -557,7 +565,7 @@ class TransmuteQueueWalk {
             this._skip(step, 'no longer in the inventory');
             return false;
         }
-        const slots = readQueueSlots();
+        const slots = this._slots();
         if (slots && slots.free <= 0) {
             this._end('full');
             return false;
@@ -792,7 +800,7 @@ class TransmuteQueueWalk {
                 this.message ? WARN_COLOR : GAME_COLORS.textDim
             );
             status.style.minHeight = STATUS_MIN_HEIGHT;
-            const slots = readQueueSlots();
+            const slots = this._slots();
             line(slots ? `queue slots: ${slots.used} of ${slots.total} used` : 'queue slots: unknown', 'slots');
         } else if (this.message) {
             line(this.message, 'status');
