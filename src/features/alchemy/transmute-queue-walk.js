@@ -76,6 +76,9 @@ const SETUP_TICK_MS = 250;
 /** How long after a step opens the walk may put the panel right; after that the player is in charge of it */
 const ASSERT_WINDOW_MS = 8000;
 /** The amber the talisman advisor marks with: something for the player to act on */
+/** How often a missing alchemy panel is asked for again inside a step's window */
+const REOPEN_EVERY_MS = 2000;
+const DID_NOT_OPEN = 'Alchemy did not open — press Open Alchemy again.';
 const WARN_COLOR = '#f5c542';
 /**
  * A protected item's Queue it is two presses, timed as the alchemy action protection times its own: the first arms
@@ -488,11 +491,34 @@ class TransmuteQueueWalk {
 
         this._chooseCatalyst(step);
         this.queuedBefore = this._alchemyIds();
-        step.openedAt = Date.now();
-        navigateToAlchemyItem(step.hrid, step.action);
-        selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
+        this._openStep(step);
         this._render();
         this.timers.scheduleTimeout(() => this._tick(step), SETUP_TICK_MS);
+    }
+
+    /**
+     * Ask the game to open Alchemy on the step's item and action tab, and open the short window in which the ticks put
+     * ∞ and the catalyst right. The one open path: a step's arrival, a Queue it that finds the panel gone or on another
+     * item, and the Open Alchemy again button all come through here. Not a queue action: the press of Queue it is
+     * still the player's own, once the panel shows the step.
+     * @param {Object} step
+     * @private
+     */
+    _openStep(step) {
+        step.openedAt = Date.now();
+        step.openCalledAt = step.openedAt;
+        navigateToAlchemyItem(step.hrid, step.action);
+        selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
+    }
+
+    /** The player's Open Alchemy again (and a Queue it that finds the panel not on the step). */
+    reopen() {
+        const step = this.currentStep();
+        if (!step) return;
+        this.message = '';
+        this._openStep(step);
+        step.problem = this._problem(step, readTransmuteSetup());
+        this._render();
     }
 
     /** @private */
@@ -607,6 +633,11 @@ class TransmuteQueueWalk {
         if (this.currentStep() !== step) return;
         const setup = readTransmuteSetup();
         const mayAssert = Date.now() - step.openedAt <= ASSERT_WINDOW_MS && !this.waiting;
+        if (mayAssert && !setup.panel && Date.now() - (step.openCalledAt ?? 0) >= REOPEN_EVERY_MS) {
+            // The panel has gone (the player left Alchemy for another page): ask the game for it again
+            step.openCalledAt = Date.now();
+            navigateToAlchemyItem(step.hrid, step.action);
+        }
         if (mayAssert && setup.panel) {
             if (setup.itemHrid !== step.hrid) {
                 navigateToAlchemyItem(step.hrid, step.action);
@@ -633,7 +664,9 @@ class TransmuteQueueWalk {
      * @private
      */
     _problem(step, setup) {
-        if (!setup.panel) return 'Opening Alchemy…';
+        if (!setup.panel) {
+            return Date.now() - (step.openedAt ?? 0) > ASSERT_WINDOW_MS ? DID_NOT_OPEN : 'Opening Alchemy…';
+        }
         if (setup.itemHrid !== step.hrid) return `The panel does not show ${step.name} yet.`;
         if (setup.tab !== null && setup.tab !== step.action) return `Open the ${actionLabel(step.action)} tab.`;
         if (!setup.infinite) return 'Set Repeat to ∞.';
@@ -669,6 +702,12 @@ class TransmuteQueueWalk {
         if (this.waiting) return false;
 
         const setup = readTransmuteSetup();
+        if (!setup.panel || setup.itemHrid !== step.hrid || (setup.tab !== null && setup.tab !== step.action)) {
+            // Not showing this step (left for another page, or on another item or tab): open it again by the step's own
+            // path and let the player press Queue it once it shows
+            this.reopen();
+            return false;
+        }
         const problem = this._problem(step, setup);
         if (problem) return this._say(problem);
         if (heldCounts(step.hrid).plain <= 0) {
@@ -944,6 +983,15 @@ class TransmuteQueueWalk {
                 this.message ? WARN_COLOR : GAME_COLORS.textDim
             );
             status.style.minHeight = STATUS_MIN_HEIGHT;
+            if (!this.message && step.problem === DID_NOT_OPEN) {
+                const again = document.createElement('button');
+                again.type = 'button';
+                again.textContent = 'Open Alchemy again';
+                again.dataset.role = 'reopen';
+                styleGameButton(again, 'primary', true);
+                again.addEventListener('click', () => this.reopen());
+                lines.push(again);
+            }
             const slots = this._slots();
             line(slots ? `queue slots: ${slots.used} of ${slots.total} used` : 'queue slots: unknown', 'slots');
         } else if (this.message) {

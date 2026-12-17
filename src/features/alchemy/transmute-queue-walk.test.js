@@ -1006,4 +1006,56 @@ describe('the walk', () => {
             expect(text()).toContain('Stopped — queued 0');
         });
     });
+
+    describe('the alchemy panel gone or on another item', () => {
+        const navigated = async () => (await import('../../utils/item-navigation.js')).navigateToAlchemyItem;
+
+        test('panel gone: Queue it asks the game to open it again, and queues only on the next press', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const navigate = await navigated();
+            // The player went to the Shop: the alchemy panel left the page
+            const gamePage = [...document.body.children].filter((el) => el.id !== 'mwi-transmute-queue-walk');
+            gamePage.forEach((el) => el.remove());
+            await vi.advanceTimersByTimeAsync(9000);
+            navigate.mockClear();
+            walk.steps[0].openedAt = Date.now() - 20000;
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            document.body.append(...gamePage);
+            await vi.advanceTimersByTimeAsync(600);
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('panel on a different item: Queue it selects the step item again and does not press', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const navigate = await navigated();
+            document.querySelector('[data-test="item"] use').setAttribute('href', '/s.svg#other');
+            walk.steps[0].openedAt = Date.now() - 20000;
+            navigate.mockClear();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
+            expect(clickThroughReact).not.toHaveBeenCalled();
+        });
+
+        test('it never opens: after the window the panel says so and offers Open Alchemy again', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            const navigate = await navigated();
+            [...document.body.children]
+                .filter((el) => el.id !== 'mwi-transmute-queue-walk')
+                .forEach((el) => el.remove());
+            await vi.advanceTimersByTimeAsync(9000);
+            expect(text()).toContain('Alchemy did not open');
+            const again = walkPanel().querySelector('[data-role="reopen"]');
+            expect(again).not.toBeNull();
+            navigate.mockClear();
+            again.click();
+            expect(navigate).toHaveBeenCalledWith(CRYSTAL, 'transmute');
+            expect(text()).toContain('Opening Alchemy');
+        });
+    });
 });
