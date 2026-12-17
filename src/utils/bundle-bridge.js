@@ -334,6 +334,14 @@ export function missingMaterialsButton() {
 }
 
 /**
+ * The transmute queue walk, started from a custom inventory tab's header.
+ * @returns {Object|null} The walk, or null when the actions bundle is absent
+ */
+export function transmuteQueueWalk() {
+    return toolashaRoot()?.Actions?.transmuteQueueWalk || null;
+}
+
+/**
  * The action-time engine, for its queue-walk ledger (`buildInventoryLookup`,
  * `calculateSingleQueueActionTime`, `deductQueueActionMaterials`). Reached
  * through the global because the engine is an actions-bundle singleton with

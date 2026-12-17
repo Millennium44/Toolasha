@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue transmutes from a custom tab
+
+Turn on "Show a Queue transmutes button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each as Transmute on repeat with the best catalyst you hold, one press per item.
+
+### Inventory dot when transmuting beats selling
+
+An optional small dot marks +0 inventory items where transmuting pays more per hour than selling, after your gold rate; hover it for the figure. Off by default.
+
+### Bulk sell says when to transmute instead
+
+When the Bulk Sell Assistant reaches an item that transmutes for more per hour than selling it, the strip says so and Skip keeps it; kept items are listed when the run ends.
+
+### Queue catalyst estimate notes retransmuting
+
+The Queued Actions catalyst total now says "(expected, counting retransmuted outputs)" when it counts items that transmute back into themselves or outputs of an earlier queued transmute.
+
 ### Listing notifications say what finished
 
 The "market listing has finished" notification now names each one, such as "Bought 10 Egg for up to 70 — ready to collect, 150 coins back" or "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect", with up to three listed when several finish at once.

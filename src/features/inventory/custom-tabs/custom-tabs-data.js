@@ -111,7 +111,7 @@ function itemsStampOf(tab) {
 }
 
 /** A tab's own fields: what `ownStampOf` dates, alongside the order of its children */
-const OWN_FIELDS = ['name', 'color'];
+const OWN_FIELDS = ['name', 'color', 'transmuteButton'];
 
 /**
  * When a tab's OWN fields last changed: its name, its color and the order of its children.
@@ -1661,6 +1661,25 @@ export function setTabColor(config, tabId, color) {
     const result = _findNode(c.tabs, tabId);
     if (result) {
         result.tab.color = color;
+        stampTab(c, tabId, serverNow(), { own: true });
+    }
+    return c;
+}
+
+/**
+ * Show or hide a tab's "Queue transmutes" header button. Off is stored as no field at all, so a tab that never
+ * turned it on keeps the shape every older build wrote; a build that does not know the field ignores it.
+ * @param {Object} config
+ * @param {string} tabId
+ * @param {boolean} on
+ * @returns {Object} new config
+ */
+export function setTabTransmuteButton(config, tabId, on) {
+    const c = clone(config);
+    const result = _findNode(c.tabs, tabId);
+    if (result) {
+        if (on) result.tab.transmuteButton = true;
+        else delete result.tab.transmuteButton;
         stampTab(c, tabId, serverNow(), { own: true });
     }
     return c;

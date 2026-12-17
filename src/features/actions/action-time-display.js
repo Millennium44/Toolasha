@@ -74,6 +74,7 @@ import {
     zoneSimRateKey,
 } from '../../utils/all-zones-snapshot.js';
 import { characterKey } from '../../utils/character-key.js';
+import { netInputPerAttempt } from '../../utils/transmute-self-return.js';
 import {
     drinkEffectConcentration,
     resolveLoadoutTalismans,
@@ -4591,8 +4592,12 @@ class ActionTimeDisplay {
             const alchItemDetails = dataManager.getItemDetails(alchItemHrid);
             const perAttempt = this.getQueuedCatalystPerAttempt(actionDetails, alchItemDetails, actionObj);
             if (!(perAttempt > 0) || !Number.isFinite(attempts)) return null;
-            const needed = Math.ceil(attempts * perAttempt - 1e-9);
-            return { catalystHrid, needed, windowed, attempts };
+            // The figure rests on retransmuting when the row's own copies come back (self-return) or
+            // its input is an earlier transmute row's expected output
+            const retransmuted =
+                this.getAlchemyNetInputPerAction(actionDetails, alchItemDetails, actionObj).isEstimated ||
+                inventoryLookup?.transmuteOutputHrids?.has(alchItemHrid) === true;
+            return { catalystHrid, needed: Math.ceil(attempts * perAttempt - 1e-9), windowed, attempts, retransmuted };
         } catch (error) {
             console.error('[ActionTimeDisplay] Working out a queued row’s catalysts failed:', error);
             return null;
@@ -4610,6 +4615,7 @@ class ActionTimeDisplay {
         if (behindEndless) tally.behindEndless = true;
         tally.byHrid[need.catalystHrid] = (tally.byHrid[need.catalystHrid] || 0) + need.needed;
         if (need.windowed) tally.windowed = true;
+        if (need.retransmuted) tally.retransmuted = true;
     }
 
     /**
@@ -4657,7 +4663,10 @@ class ActionTimeDisplay {
         const behind = tally.behindEndless
             ? '<br><span style="font-weight: normal; font-size: 0.85em;">(counted as if the endless action before it ends)</span>'
             : '';
-        return lines.join('') + note + behind;
+        const retransmuted = tally.retransmuted
+            ? '<br><span style="font-weight: normal; font-size: 0.85em;">(expected, counting retransmuted outputs)</span>'
+            : '';
+        return lines.join('') + note + behind + retransmuted;
     }
 
     /**
@@ -4701,11 +4710,12 @@ class ActionTimeDisplay {
         const dropRate = Number(selfDrop?.dropRate);
         if (!itemHrid || !(dropRate > 0)) return exact;
         const successRate = this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj);
-        const returned = successRate * dropRate * this.getDropAverageCount(selfDrop);
-        // A return rate at or past one attempt's consumption would never run dry; the input
+        // A drop's count is per bulk unit; a success returns it for every copy the attempt took
+        const selfShare = bulkMultiplier * dropRate * this.getDropAverageCount(selfDrop);
+        // A return at or past one attempt's consumption would never run dry; the input
         // count is then the only honest bound
-        if (!(returned > 0) || returned >= 1) return exact;
-        return { perAction: bulkMultiplier * (1 - returned), isEstimated: true };
+        const net = netInputPerAttempt(bulkMultiplier, successRate, selfShare);
+        return { perAction: net.perAttempt, isEstimated: net.isEstimated };
     }
 
     /**
@@ -5027,6 +5037,13 @@ class ActionTimeDisplay {
         if (creditStochastic) {
             for (const output of outputs.estimated) {
                 gain(output.itemHrid, output.count * performed, true);
+                // Remembered so a later transmute row resting on this output can say so
+                if (actionDetails.hrid?.includes('transmute') && output.count > 0) {
+                    if (!(inventoryLookup.transmuteOutputHrids instanceof Set)) {
+                        inventoryLookup.transmuteOutputHrids = new Set();
+                    }
+                    inventoryLookup.transmuteOutputHrids.add(output.itemHrid);
+                }
             }
         }
     }
@@ -5397,7 +5414,7 @@ class ActionTimeDisplay {
             const xpTally = { total: 0, hasAny: false, incomplete: false };
             // Catalysts the alchemy rows will use, against what the bag held before the ledger
             // spent anything (a second lookup: the ledger below is mutated row by row)
-            const catalystTally = { byHrid: {}, windowed: false, behindEndless: false };
+            const catalystTally = { byHrid: {}, windowed: false, behindEndless: false, retransmuted: false };
             const heldAtStart = this.buildInventoryLookup(dataManager.getInventory()).byHrid;
             // The same queue walked as if every catalyst were on hand: the timing ledger above caps a row
             // by the catalysts held, so two rows would each claim the input the first one's shortfall left
