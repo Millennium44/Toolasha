@@ -483,6 +483,14 @@ export class AlchemyLookupPanel {
             mode: 'box',
             // Time is charged at the Lookup's own gold rate, as its other routes are
             goldRate: () => this.goldOverride,
+            // The Lookup's own rules, as its other routes follow them: its real quotes, each output's start (the keep
+            // list, the Keep / Sell / Ignore / All rows choice), Keep worth the buy price, the Retransmute setting (and
+            // a gold rate, which a retransmute figure needs), and the Iron Cow wording
+            priceSource: (itemHrid, side) => alchemyLookup.bookPrice(itemHrid, side),
+            startMode: (itemHrid) => this.modeOf(itemHrid),
+            retransmuteAllowed: () => this.result?.retransmuteEnabled !== false && this.result?.goldPerHour > 0,
+            keptAtBuyPrice: true,
+            valued: () => this.hooks.canBuy?.() === false,
             onChange: () => {
                 if (!this.pushing) this.scheduleRedraw();
             },
@@ -546,16 +554,24 @@ export class AlchemyLookupPanel {
             if (!fig) continue;
             // No real buy price for the item: no saving, as for every other route
             const priced = getIt.targetAsk !== null && getIt.targetAsk !== undefined;
+            // Copies held are charged at their sell price after tax, as `computeGetIt` charges them on every route: its
+            // per-copy discount (buy price less the sell price after tax) over the copies the calculator's count uses
+            const held = Math.max(0, Number(row.held) || 0);
+            const perCopy = row.heldUsed > 0 ? (row.heldDiscount || 0) / row.heldUsed : 0;
+            const heldUsed = Math.min(held, fig.count);
+            const heldDiscount = perCopy > 0 ? heldUsed * perCopy : 0;
             rows.push({
                 ...row,
-                netSaved: priced ? fig.saving : null,
+                netSaved: priced && fig.saving !== null ? fig.saving + heldDiscount : null,
                 savingPerUnit: priced ? fig.savingPerUnit : null,
                 effectiveCost: fig.costPerUnit,
                 runs: fig.runs,
                 seconds: fig.seconds ?? row.seconds,
                 extrasValue: fig.sideValue ?? 0,
                 partlyUnpriced: false,
-                heldDiscount: 0,
+                held,
+                heldUsed,
+                heldDiscount,
                 // What Buy fills: the calculator's "Need about" count, not runs times the action's items
                 needCount: fig.count,
                 fromCalculator: true,
@@ -842,7 +858,7 @@ export class AlchemyLookupPanel {
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
             'and Retransmute pays more (Sell where retransmuting is not offered). Transmute rows are costed by the ' +
-            'transmute calculator under this table instead: its own drop choices, and copies you hold not discounted.' +
+            'transmute calculator under this table, which starts each output on the same choice.' +
             (result.retransmuteEnabled === false
                 ? ' Retransmute is turned off in settings (Alchemy panel: Retransmute figure for Transmute).'
                 : result.goldPerHour > 0
@@ -930,7 +946,7 @@ export class AlchemyLookupPanel {
             if (label.startsWith('Saves vs')) {
                 th.title =
                     `For the amount wanted, against ${this.hooks.canBuy?.() === false ? 'its market value' : 'buying it'}; copies of the source you hold are charged at ` +
-                    "their sell price after tax (transmute rows: the calculator's figure, no discount). The list is ranked by this figure.";
+                    "their sell price after tax (transmute rows: the calculator's figure). The list is ranked by this figure.";
             }
             if (label === 'Side outputs') {
                 th.title =

@@ -329,7 +329,36 @@ const ALL_ROWS = [
  * @returns {{element: HTMLElement, update: (books: number|null) => void, refreshDefaults: () => void,
  *   figures: () => (Map|null), choose: (hrid: string) => void, dispose: () => void, mode: string}|null}
  */
-export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRate = null, onChange = null }) {
+export function createTransmuteSection({
+    targetHrid,
+    mode = 'dictionary',
+    goldRate = null,
+    onChange = null,
+    priceSource = null,
+    startMode = null,
+    retransmuteAllowed = null,
+    keptAtBuyPrice = false,
+    valued = null,
+}) {
+    /** Market value wording (Iron Cow): no buying framing */
+    const isValued = () => typeof valued === 'function' && valued() === true;
+    /**
+     * Where a drop with no press of its own starts, from the caller's own choices (the Lookup: the keep list, its
+     * Keep / Sell / Ignore / All rows choice). Null: the section's Best search chooses.
+     * @param {string} hrid
+     * @returns {'keep'|'sell'|'retransmute'|'ignore'|null}
+     */
+    const startOf = (hrid) => {
+        if (typeof startMode !== 'function') return null;
+        let start = startMode(hrid);
+        if (typeof start === 'string' && start.startsWith('retransmute-else:')) {
+            start = retransmutable(hrid) ? 'retransmute' : start.slice('retransmute-else:'.length);
+        }
+        if (start === 'retransmute' && !canRetransmuteHere()) return 'sell';
+        return ['keep', 'sell', 'retransmute', 'ignore'].includes(start) ? start : null;
+    };
+    /** Whether a drop may be transmuted again (the caller's Retransmute setting); the dictionary always may */
+    const canRetransmuteHere = () => typeof retransmuteAllowed !== 'function' || retransmuteAllowed() !== false;
     /** The gold rate time is charged at: the caller's own (the Lookup's), else the setting */
     const goldRateNow = () => {
         const own = typeof goldRate === 'function' ? goldRate() : null;
@@ -545,7 +574,12 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
         button.className = 'bt-allrows-choice';
         button.dataset.choice = choice;
         button.textContent = label;
-        button.title = title;
+        button.title =
+            choice === 'best' && typeof startMode === 'function'
+                ? 'Start over from the Lookup choices: each output starts where the Lookup starts it. This panel only.'
+                : choice === 'keep' && keptAtBuyPrice
+                  ? 'Keep: every output is kept, counted at its buy price. This panel only.'
+                  : title;
         button.style.cssText = buttonStyle;
         button.addEventListener('click', () => {
             // An All rows press starts every row over, as in the Lookup
@@ -623,7 +657,8 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
                     button.dataset.hrid = row.hrid;
                     button.dataset.mode = mode;
                     button.textContent = MODE_LABELS[mode];
-                    button.title = MODE_TITLES[mode];
+                    button.title =
+                        mode === 'keep' && keptAtBuyPrice ? 'Keep (counted at its buy price)' : MODE_TITLES[mode];
                     button.style.cssText = segmentStyle(mode);
                     button.addEventListener('click', () => {
                         state.modes.set(row.hrid, mode);
@@ -716,12 +751,21 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
      * @param {{hrid: string, role: string}} row
      * @returns {{price: number|null, estimated: boolean}}
      */
+    function readDefault(hrid, side) {
+        // The caller's own price reads (the Lookup's real quotes), so every route it ranks stands on one price
+        if (typeof priceSource === 'function') {
+            const price = priceSource(hrid, side);
+            return { price: Number.isFinite(price) ? price : null, estimated: false };
+        }
+        return side === 'buy' ? buyDefault(hrid) : sellDefault(hrid);
+    }
+
     function defaultOf(row) {
         // Read once per reprice: the Best search reads every price thousands of times a draw, and a price with no
         // quote can fall back to a whole production-cost estimate
         const key = priceKey(row);
         if (!defaultsCache.has(key)) {
-            defaultsCache.set(key, row.role === 'buy' ? buyDefault(row.hrid) : sellDefault(row.hrid));
+            defaultsCache.set(key, readDefault(row.hrid, row.role));
         }
         return defaultsCache.get(key);
     }
@@ -792,6 +836,8 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
         const key = JSON.stringify([
             inputsVersion,
             goldRateNow(),
+            canRetransmuteHere(),
+            typeof startMode === 'function' ? sideHrids.map(startOf) : null,
             state.catalystChoice,
             state.allRows,
             [...state.modes],
@@ -847,9 +893,12 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
             if (own) mode = own;
             else if (state.allRows === 'sell' || state.allRows === 'keep') mode = state.allRows;
             else if (state.allRows === 'retransmute' && retransmutable(hrid)) mode = 'retransmute';
+            else mode = startOf(hrid);
             if (mode === 'retransmute' && !retransmutable(hrid)) mode = 'sell';
             if (mode) fixed.set(hrid, mode);
             else if (!retransmutable(hrid)) fixed.set(hrid, 'sell');
+            // The caller's Retransmute setting is off: what the search would choose is sold
+            else if (!canRetransmuteHere() && crossDrops.has(hrid)) fixed.set(hrid, 'sell');
             // Only ever its own source's return, which is always transmuted again: no choice moves a figure
             else if (!crossDrops.has(hrid)) fixed.set(hrid, 'retransmute');
             else free.push(hrid);
@@ -920,9 +969,17 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
         const sidePrices = {};
         const sideModes = {};
         for (const side of plan?.sides || []) {
+            const chosen = modes.get(side.itemHrid);
+            if (chosen === 'keep' && keptAtBuyPrice) {
+                // Kept, worth what buying it costs (the Lookup's Keep): its buy price, no tax
+                sidePrices[side.itemHrid] = readDefault(side.itemHrid, 'buy').price;
+                sideModes[side.itemHrid] = 'sell';
+                continue;
+            }
             const price = priceOf(rowOf(side.itemHrid, 'sell'));
             sidePrices[side.itemHrid] = price === null ? null : calculatePriceAfterTax(price);
-            sideModes[side.itemHrid] = modes.get(side.itemHrid) === 'keep' ? 'keep' : 'sell';
+            // Ignore counts as nothing, as the dictionary's Keep does
+            sideModes[side.itemHrid] = chosen === 'keep' || chosen === 'ignore' ? 'keep' : 'sell';
         }
         const targetPrice = priceOf(rowOf(targetHrid, 'buy'));
         // Ranking needs no book price: cost per book is the same whatever the book costs
@@ -1327,7 +1384,11 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
                     .map(
                         (s) =>
                             `${esc(nameOf(s.itemHrid))} ${numberFormatter(Math.round(s.perBook * wanted))}` +
-                            (modes.get(s.itemHrid) === 'keep' ? ' (kept)' : '')
+                            (modes.get(s.itemHrid) === 'keep'
+                                ? ' (kept)'
+                                : modes.get(s.itemHrid) === 'ignore'
+                                  ? ' (ignored)'
+                                  : '')
                     )
                     .join(', ');
                 lines.push(`${words.others}: ${sides}`);
@@ -1399,24 +1460,28 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
                 m === 'source' ? source.name : m === 'target' ? targetName : nameOf(m)
             );
             return {
-                missing: `<span style="color: #999;">Enter a price for ${esc(names.join(', '))} to compare with buying.</span>`,
+                missing: `<span style="color: #999;">Enter a price for ${esc(names.join(', '))} to compare with ${isValued() ? 'its market value' : 'buying'}.</span>`,
             };
         }
         const wanted = Math.ceil(state.books);
         const perBook = Math.round(Math.abs(verdict.savingPerBook));
         const total = Math.round(Math.abs(verdict.savingTotal));
-        const headline = verdict.transmuteBetter
-            ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
-            : `Buying is cheaper by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`;
+        const headline = isValued()
+            ? verdict.transmuteBetter
+                ? `Transmuting ${esc(source.name)} is worth <strong>${formatKMB(perBook)}</strong> more ${words.per} than its market value (${formatKMB(total)} total for ${numberFormatter(wanted)})`
+                : `Its market value is higher by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
+            : verdict.transmuteBetter
+              ? `Transmuting ${esc(source.name)} saves <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`
+              : `Buying is cheaper by <strong>${formatKMB(perBook)}</strong> ${words.per} (${formatKMB(total)} total for ${numberFormatter(wanted)})`;
         const breakeven = verdict.neverWorthIt
             ? `Not worth transmuting ${esc(source.name)} at any price (running costs alone exceed ${esc(words.one)}).`
-            : `Worth transmuting while ${esc(source.name)} costs under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
+            : `Worth transmuting while ${esc(source.name)} ${isValued() ? 'is valued' : 'costs'} under <strong>${formatKMB(Math.floor(verdict.breakevenSourcePrice))}</strong>.`;
         const coins = verdict.coinsOnly;
         const coinsPart = verdict.timeCounted
             ? ` <span style="font-size: 0.9em;">(on coins alone: ${
                   coins.savingPerBook > 0
                       ? `transmuting saves ${formatKMB(Math.round(coins.savingPerBook))} ${words.per}`
-                      : `buying is cheaper by ${formatKMB(Math.round(-coins.savingPerBook))} ${words.per}`
+                      : `${isValued() ? 'its market value is higher' : 'buying is cheaper'} by ${formatKMB(Math.round(-coins.savingPerBook))} ${words.per}`
               })</span>`
             : '';
         return {
@@ -1475,6 +1540,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
                     runs: (e.plan.attemptsPerBook * wanted) / bulk,
                     seconds: secondsFor(e, wanted),
                     catalystHrid: e.terms.catalystHrid ?? null,
+                    sourcePrice: e.sourcePrice,
                     chosen: e === chosen,
                 });
             }

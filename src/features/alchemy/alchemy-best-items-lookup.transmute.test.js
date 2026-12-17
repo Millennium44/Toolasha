@@ -80,6 +80,8 @@ vi.mock('../market/alchemy-lookup.js', () => ({
         startModeOf: () => 'sell',
         initialModeOf: () => 'sell',
         defaultGoldRate: () => 0,
+        // The Lookup's real quotes: the same table the calculator's own price reads use here
+        bookPrice: (hrid, side) => (side === 'buy' ? (game.buy[hrid] ?? null) : (game.sell[hrid] ?? null)),
         lookup: async (hrid, options) => {
             lookups.asked.push([hrid, options.want]);
             return typeof lookups.result === 'function' ? lookups.result(hrid, options) : lookups.result;
