@@ -4,7 +4,11 @@
  * lines over the same table, folded.
  *
  * Any item whose transmute drop table lists the viewed item is a source (a book is worded as a book; any other
- * item by its name). Every source is costed (its price,
+ * item by its name).
+ *
+ * The module is inline in two bundles (combat: the dictionary; actions: the Best Items box), so each has its own
+ * live-section set, price subscription and fold memory. That is safe because each mode is only created in one of
+ * them, and each mode keeps its fold under its own key. Every source is costed (its price,
  * source items per book with returned copies re-transmuted, net cost per book after reselling its other drops)
  * and listed in a table; the cheapest priced one is the default and a click or the picker overrides it. The
  * chosen one gets its totals, a likely range, the editable prices and a verdict against buying the book. The arithmetic is `utils/book-transmute.js`; this file reads the
@@ -211,8 +215,8 @@ function attemptTerms(source, catalystChoice) {
     } catch (error) {
         console.error('[BookTransmute] Could not read the success rate:', error);
     }
-    // A rate of 0 is real: the under-level penalty can take it all (an item far above the alchemy level). Only a
-    // calculator with no figure at all falls back to the table's base rate
+    // A measured rate of 0 means the input cannot succeed; only a calculator with no figure at all falls back to the
+    // table's base rate. (The under-level penalty alone never gets there: it keeps at least a tenth of the base rate.)
     const measuredZero = terms?.successRate === 0 || successRate === 0;
     if (measuredZero) successRate = 0;
     const fromBase = !measuredZero && !(successRate > 0);
@@ -932,11 +936,13 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
                 button.style.position = pressed ? 'relative' : '';
             }
         }
+        if (box) renderSummary(evaluations, cheapest, chosen);
+        // A folded box shows only its summary: the table, Details and the range wait for the unfold
+        if (box && !state.open) return;
         if (detailsBox.open !== state.detailsOpen) detailsBox.open = state.detailsOpen;
         renderTable(evaluations, cheapest, chosen);
         renderPlan(chosen, chosen.modes);
         renderVerdict(chosen);
-        if (box) renderSummary(evaluations, cheapest, chosen);
     }
 
     /**
@@ -964,9 +970,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         const needBox = element.querySelector('.bt-need-summary');
         const muted = (text) => `<span style="color: #999;">${text}</span>`;
         if (!evaluations.some((e) => e.plan)) {
-            bestLine.innerHTML = muted(
-                `Your alchemy level is too low to transmute anything into ${esc(targetName)} (every input fails).`
-            );
+            bestLine.innerHTML = muted(`Nothing can be transmuted into ${esc(targetName)} with this character.`);
             needBox.innerHTML = '';
             return;
         }
@@ -987,7 +991,7 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
         }
         if (!chosen.plan) {
             needBox.innerHTML = muted(
-                `${esc(chosen.source.name)} cannot be transmuted into ${esc(targetName)} at your alchemy level.`
+                `${esc(chosen.source.name)} cannot be transmuted into ${esc(targetName)} with this character.`
             );
             return;
         }
@@ -1072,6 +1076,9 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary' }) {
     /** The simulated range for a chosen source, once per draw (the verdict line and Details both show it) */
     const rangeCache = new WeakMap();
     function rangeOf(chosen, wanted) {
+        // The simulation rolls each item on its own. Whether the game rolls once per action of ten essences is not
+        // measured, and if it does the real spread is wider: no range is better than a falsely narrow one
+        if (chosen.source.bulkMultiplier > 1) return null;
         if (!rangeCache.has(chosen)) {
             rangeCache.set(
                 chosen,
