@@ -1278,11 +1278,11 @@ export const settingsGroups = {
                 default: 'perUnit',
                 requires: 'itemTooltip_alchemyInsteadOfBuying',
                 options: [
-                    { value: 'perUnit', label: 'Saving per unit' },
+                    { value: 'perUnit', label: 'Saving per hour (default)' },
                     { value: 'perHour', label: 'Saving per hour over your time value' },
                     { value: 'grossPerHour', label: 'Alchemy gold/hr' },
                 ],
-                help: 'Which figure the "Instead of buying" line shows first, in green. The other figures stay on the line, and the working is in its hover text. Alchemy gold/hr is the hourly saving before your time value is taken off.',
+                help: 'Which hourly figure the "Instead of buying" lines show first, in green. The saving per unit and the other figures follow in brackets, and the working is in its hover text. Alchemy gold/hr is the hourly saving before your time value is taken off.',
             },
             itemTooltip_alchemyInsteadOfSelling: {
                 id: 'itemTooltip_alchemyInsteadOfSelling',
