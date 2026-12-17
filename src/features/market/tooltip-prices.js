@@ -2777,9 +2777,21 @@ class TooltipPrices {
             if (retransmute && profit.actionType === 'transmute') {
                 const color = retransmute.perHour >= 0 ? config.COLOR_TOOLTIP_INFO : config.COLOR_TOOLTIP_LOSS;
                 const perActionColor = retransmute.perAction >= 0 ? 'inherit' : config.COLOR_TOOLTIP_LOSS;
-                // The figure is a floor when a book of the chain has no real order, or the plain transmute is partial
-                const mark = isPartialProfit(retransmute.plain) ? boundMark : retransmute.partial ? '≥ ' : '';
-                const title = `${retransmute.title}${mark ? '\nSome outputs have no market price, so this is rough or a floor.' : ''}`;
+                // The mark follows the equipped result's own missing prices (an unpriced tea the optimized row drops
+                // still counts here), or a chain book with no real order (a floor)
+                const plainOutput = (retransmute.plain.unpricedOutputs?.length ?? 0) > 0;
+                const plainTea = Boolean(retransmute.plain.hasMissingPrices);
+                const [mark, warning] =
+                    plainOutput && plainTea
+                        ? ['~ ', 'An output and a tea have no market price, so this is rough.']
+                        : plainTea
+                          ? ['≤ ', 'A tea has no market price, so its cost is left out: a ceiling.']
+                          : plainOutput
+                            ? ['≥ ', 'An output has no market price, so this is a floor.']
+                            : retransmute.partial
+                              ? ['≥ ', 'Some outputs have no market price, so this is rough or a floor.']
+                              : ['', ''];
+                const title = `${retransmute.title}${warning ? `\n${warning}` : ''}`;
                 html += `<div style="color: ${color};" title="${escapeAttribute(title)}">• Retransmute: ${mark}${formatKMB(retransmute.perHour)}/hr`;
                 html += ` <span style="opacity: 0.7; color: ${perActionColor};">(${mark}${formatKMB(retransmute.perAction)}/action)</span>`;
                 html += '</div>';
