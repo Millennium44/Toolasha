@@ -10,7 +10,8 @@ vi.mock('./alchemy-instead-of-buying.js', () => ({
     liveSellRoutes: () => ({ sellValue: 100, routes: world.routes }),
 }));
 
-const { alchemyBeatsSelling, alchemyBeatsSellingText } = await import('./transmute-beats-selling.js');
+const { alchemyBeatsSelling, alchemyBeatsSellingText, heldCopiesGainText } =
+    await import('./transmute-beats-selling.js');
 
 /** The shape `findAlchemySellRoutes` returns */
 const route = (over = {}) => ({
@@ -30,17 +31,29 @@ beforeEach(() => {
 describe('alchemyBeatsSelling', () => {
     test('a winning transmute route gives its gain per hour over the gold rate', () => {
         world.routes = [route()];
-        expect(alchemyBeatsSelling('/items/x')).toEqual({ gainPerHour: 10_000, actionType: 'transmute' });
+        expect(alchemyBeatsSelling('/items/x')).toEqual({
+            gainPerHour: 10_000,
+            gainPerUnit: 50,
+            actionType: 'transmute',
+        });
     });
 
     test('a coinify that wins alone is a win too', () => {
         world.routes = [route({ actionType: 'coinify' })];
-        expect(alchemyBeatsSelling('/items/x')).toEqual({ gainPerHour: 10_000, actionType: 'coinify' });
+        expect(alchemyBeatsSelling('/items/x')).toEqual({
+            gainPerHour: 10_000,
+            gainPerUnit: 50,
+            actionType: 'coinify',
+        });
     });
 
     test('a decompose that wins alone is a win too', () => {
         world.routes = [route({ actionType: 'decompose', margin: 5, secondsPerUnit: 3.6 })];
-        expect(alchemyBeatsSelling('/items/x')).toEqual({ gainPerHour: 5_000, actionType: 'decompose' });
+        expect(alchemyBeatsSelling('/items/x')).toEqual({
+            gainPerHour: 5_000,
+            gainPerUnit: 5,
+            actionType: 'decompose',
+        });
     });
 
     test('of several winners the best per hour is kept, whatever the list order', () => {
@@ -50,7 +63,11 @@ describe('alchemyBeatsSelling', () => {
             route({ actionType: 'transmute', margin: 50, secondsPerUnit: 18 }),
             route({ actionType: 'decompose', margin: 20, secondsPerUnit: 18 }),
         ];
-        expect(alchemyBeatsSelling('/items/x')).toEqual({ gainPerHour: 10_000, actionType: 'transmute' });
+        expect(alchemyBeatsSelling('/items/x')).toEqual({
+            gainPerHour: 10_000,
+            gainPerUnit: 50,
+            actionType: 'transmute',
+        });
     });
 
     test('a partial winner is skipped and a whole one behind it kept', () => {
@@ -58,7 +75,11 @@ describe('alchemyBeatsSelling', () => {
             route({ actionType: 'decompose', margin: 900, partlyUnpriced: true }),
             route({ actionType: 'coinify' }),
         ];
-        expect(alchemyBeatsSelling('/items/x')).toEqual({ gainPerHour: 10_000, actionType: 'coinify' });
+        expect(alchemyBeatsSelling('/items/x')).toEqual({
+            gainPerHour: 10_000,
+            gainPerUnit: 50,
+            actionType: 'coinify',
+        });
     });
 
     test('no route at all: selling wins', () => {
@@ -101,5 +122,18 @@ describe('alchemyBeatsSellingText', () => {
         expect(alchemyBeatsSellingText(2_000, 'decompose')).toBe(
             'Decomposing beats selling: +2.0K/hr over your gold rate'
         );
+    });
+});
+
+describe('heldCopiesGainText', () => {
+    test('says the copies held and what they earn over selling', () => {
+        expect(heldCopiesGainText(32_300, 8)).toBe('Your 8: +258.4K over selling them');
+        expect(heldCopiesGainText(40_000, 1_250)).toBe('Your 1,250: +50.0M over selling them');
+    });
+
+    test('nothing held, or no gain, says nothing', () => {
+        expect(heldCopiesGainText(32_300, 0)).toBe('');
+        expect(heldCopiesGainText(0, 8)).toBe('');
+        expect(heldCopiesGainText(Number.NaN, 8)).toBe('');
     });
 });

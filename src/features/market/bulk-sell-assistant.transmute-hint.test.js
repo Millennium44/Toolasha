@@ -73,6 +73,7 @@ vi.mock('./transmute-beats-selling.js', () => ({
         world.gains[hrid]
             ? { gainPerHour: world.gains[hrid], actionType: world.actionOf?.[hrid] ?? 'transmute' }
             : null,
+    heldCopiesGainText: () => '',
     alchemyBeatsSellingText: (gain, action) =>
         `${action === 'coinify' ? 'Coinifying' : 'Transmuting'} beats selling: +${gain}/hr over your gold rate`,
 }));

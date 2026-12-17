@@ -8,6 +8,8 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 const world = vi.hoisted(() => ({
     settings: {},
     gains: {},
+    perUnit: {},
+    inventory: [],
     actionOf: {},
     actions: {},
     calls: 0,
@@ -35,6 +37,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({ itemDetailMap: { '/items/gem': {}, '/items/rock': {} } }),
+        getInventory: () => world.inventory,
         on: (event, cb) => {
             if (!world.dmListeners.has(event)) world.dmListeners.set(event, new Set());
             world.dmListeners.get(event).add(cb);
@@ -62,11 +65,17 @@ vi.mock('../market/transmute-beats-selling.js', () => ({
     alchemyBeatsSelling: (hrid) => {
         world.calls += 1;
         return world.gains[hrid]
-            ? { gainPerHour: world.gains[hrid], actionType: world.actionOf[hrid] ?? 'transmute' }
+            ? {
+                  gainPerHour: world.gains[hrid],
+                  gainPerUnit: world.perUnit[hrid] ?? 0,
+                  actionType: world.actionOf[hrid] ?? 'transmute',
+              }
             : null;
     },
     alchemyBeatsSellingText: (gain, action) =>
         `${action === 'coinify' ? 'Coinifying' : 'Transmuting'} beats selling: +${gain}/hr over your gold rate`,
+    heldCopiesGainText: (perUnit, held) =>
+        held > 0 && perUnit > 0 ? `Your ${held}: +${perUnit * held} over selling them` : '',
 }));
 
 const dots = (await import('./transmute-dots.js')).default;
@@ -95,6 +104,8 @@ beforeEach(() => {
     vi.useFakeTimers();
     world.settings = { inventory_transmuteDots: true };
     world.gains = {};
+    world.perUnit = {};
+    world.inventory = [];
     world.actionOf = {};
     world.actions = {};
     world.calls = 0;
@@ -152,6 +163,37 @@ describe('which tiles get a dot', () => {
         vi.advanceTimersByTime(500);
         expect(dotOf(a)).toBeNull();
         expect(world.calls).toBe(0);
+    });
+
+    test('the hover adds what the held +0 copies earn over selling them, counting only bag +0 copies', () => {
+        world.gains['/items/gem'] = '31M';
+        world.perUnit['/items/gem'] = 32_000;
+        world.actionOf['/items/gem'] = 'coinify';
+        world.inventory = [
+            { itemHrid: '/items/gem', itemLocationHrid: '/item_locations/inventory', enhancementLevel: 0, count: 5 },
+            { itemHrid: '/items/gem', itemLocationHrid: '/item_locations/inventory', count: 3 },
+            { itemHrid: '/items/gem', itemLocationHrid: '/item_locations/inventory', enhancementLevel: 2, count: 4 },
+            { itemHrid: '/items/gem', itemLocationHrid: '/item_locations/neck', enhancementLevel: 0, count: 1 },
+            { itemHrid: '/items/rock', itemLocationHrid: '/item_locations/inventory', enhancementLevel: 0, count: 9 },
+        ];
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a).title).toBe(
+            'Coinifying beats selling: +31M/hr over your gold rate\nYour 8: +256000 over selling them'
+        );
+    });
+
+    test('no held line when the helper has none to say', () => {
+        world.gains['/items/gem'] = '2K';
+        world.perUnit['/items/gem'] = 0;
+        world.inventory = [{ itemHrid: '/items/gem', itemLocationHrid: '/item_locations/inventory', count: 5 }];
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        expect(dotOf(a).title).toBe('Transmuting beats selling: +2K/hr over your gold rate');
     });
 
     test('an item whose coinify wins is dotted, and the hover names coinify', () => {

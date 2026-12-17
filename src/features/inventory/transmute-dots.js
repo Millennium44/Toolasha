@@ -13,7 +13,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
 import { alchemySetupSignature, itemAlchemyActions } from '../market/alchemy-instead-of-buying.js';
-import { alchemyBeatsSelling, alchemyBeatsSellingText } from '../market/transmute-beats-selling.js';
+import { alchemyBeatsSelling, alchemyBeatsSellingText, heldCopiesGainText } from '../market/transmute-beats-selling.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 
 const SETTING = 'inventory_transmuteDots';
@@ -80,6 +80,22 @@ function hasFreshFigure(hrid) {
     return Boolean(hit && hit.epoch === epoch && Date.now() - hit.at < MEMO_TTL_MS);
 }
 
+/**
+ * How many +0 copies of an item sit in the bag (equipped and enhanced copies are not offered for this).
+ * @param {string} hrid
+ * @returns {number}
+ */
+function heldPlain(hrid) {
+    let held = 0;
+    for (const item of dataManager.getInventory?.() || []) {
+        if (!item || item.itemHrid !== hrid) continue;
+        if ((item.itemLocationHrid || '/item_locations/inventory') !== '/item_locations/inventory') continue;
+        if (Number(item.enhancementLevel) > 0) continue;
+        held += Number(item.count) || 0;
+    }
+    return held;
+}
+
 /** Whether a tile shows an enhancement level above +0 */
 function isEnhanced(itemElem) {
     const text = itemElem.querySelector('[class*="Item_enhancementLevel"]')?.textContent || '';
@@ -93,15 +109,18 @@ function hridOf(itemElem) {
 /**
  * Draw, update or remove the dot on one tile.
  * @param {HTMLElement} itemElem
- * @param {{gainPerHour: number, actionType: string}|null} win
+ * @param {{gainPerHour: number, gainPerUnit?: number, actionType: string}|null} win
+ * @param {string} [hrid] - The tile's item, for the held copies line
  */
-function paint(itemElem, win) {
+function paint(itemElem, win, hrid = '') {
     const existing = itemElem.querySelector(`.${DOT_CLASS}`);
     if (!win) {
         existing?.remove();
         return;
     }
-    const title = alchemyBeatsSellingText(win.gainPerHour, win.actionType);
+    // The hourly rate assumes a copy for every attempt; the held line says what the bag itself is worth doing
+    const heldLine = hrid ? heldCopiesGainText(win.gainPerUnit, heldPlain(hrid)) : '';
+    const title = alchemyBeatsSellingText(win.gainPerHour, win.actionType) + (heldLine ? `\n${heldLine}` : '');
     if (existing) {
         existing.title = title;
         return;
@@ -141,7 +160,7 @@ function markTile(itemElem, work = false) {
         return true;
     }
     if (!work && !hasFreshFigure(hrid)) return false;
-    paint(itemElem, figureFor(hrid));
+    paint(itemElem, figureFor(hrid), hrid);
     return true;
 }
 

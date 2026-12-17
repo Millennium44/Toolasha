@@ -12,7 +12,7 @@ The gold rate box now shows 3,300,000 instead of 3300000, and the bulk sell mini
 
 ### Inventory dot covers coinify and decompose
 
-The dot on inventory items, and the Bulk Sell hint, now mark an item when coinifying or decomposing it beats selling, not only transmuting; the hover names the action that wins.
+The dot on inventory items, and the Bulk Sell hint, now mark an item when coinifying or decomposing it beats selling, not only transmuting; the hover names the action that wins. The dot's hover also says what doing it to the +0 copies in your bag earns over selling them, since the hourly rate assumes a copy for every attempt.
 
 ### Transmute calculator's catalyst follows what you hold
 

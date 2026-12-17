@@ -36,7 +36,8 @@ function gainOf(route) {
  * The alchemy action that beats selling by the most per hour over the gold rate, if any clearly does.
  *
  * @param {string} itemHrid
- * @returns {{gainPerHour: number, actionType: 'transmute'|'coinify'|'decompose'}|null}
+ * @returns {{gainPerHour: number, gainPerUnit: number, actionType: 'transmute'|'coinify'|'decompose'}|null}
+ *   `gainPerUnit` is one unit's margin over selling it, after the gold rate
  */
 export function alchemyBeatsSelling(itemHrid) {
     if (!itemHrid) return null;
@@ -46,10 +47,21 @@ export function alchemyBeatsSelling(itemHrid) {
         if (!ACTIONS.includes(route.actionType)) continue;
         const gainPerHour = gainOf(route);
         if (gainPerHour !== null && (!best || gainPerHour > best.gainPerHour)) {
-            best = { gainPerHour, actionType: route.actionType };
+            best = { gainPerHour, gainPerUnit: route.margin, actionType: route.actionType };
         }
     }
     return best;
+}
+
+/**
+ * The hover's second line: what doing it to every held copy earns over selling them, once.
+ * @param {number} gainPerUnit - One unit's margin over selling, after the gold rate
+ * @param {number} held - Copies held
+ * @returns {string} '' when none are held
+ */
+export function heldCopiesGainText(gainPerUnit, held) {
+    if (!(held > 0) || !(gainPerUnit > 0)) return '';
+    return `Your ${held.toLocaleString('en-US')}: +${formatKMB(gainPerUnit * held)} over selling them`;
 }
 
 /**
