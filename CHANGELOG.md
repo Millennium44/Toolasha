@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
 
+### Tidier "Instead of" lines in item tooltips
+
+The Instead of buying and Instead of selling lines now sit under their own headings like the Profits section, one bullet per route with the hourly figure first. Everyone moves to hourly-first once; "Saving per unit" is still an option in the setting.
+
 ### Retransmute in item tooltips
 
 The alchemy Profits section of an item tooltip now has a Retransmute line under Transmute, the same per-hour and per-action figure the alchemy panel shows, when retransmuting the outputs beats selling them.
