@@ -1642,6 +1642,17 @@ describe('self-use alchemy lines', () => {
         expect((await blockFor('/items/cheese_sword')).textContent).toContain('• Retransmute: ≥ 6.0K/hr (≥ 60/action)');
     });
 
+    test('an unpriced equipped tea marks the Retransmute line even when the optimized Transmute row is complete', async () => {
+        settings.multiAction = true;
+        alchemyState.profits = { transmute: cheeseTransmute() };
+        alchemyState.liveTransmute = { ...cheeseTransmute(), hasMissingPrices: true };
+        retState.result = okRetransmute();
+        const block = await blockFor('/items/cheese_sword');
+        expect(block.textContent).toContain('• Retransmute: ≤ 6.0K/hr (≤ 60/action)');
+        expect(block.textContent).not.toContain('• Transmute: ≤');
+        expect(block.innerHTML).toContain('A tea has no market price');
+    });
+
     test('the setting off leaves the alternative actions exactly as they were', async () => {
         alchemyState.profits = { decompose: cheeseSwordDecompose() };
         const block = await blockFor('/items/cheese_sword');
