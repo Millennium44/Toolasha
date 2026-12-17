@@ -73,6 +73,7 @@ import { watchlistEntries } from '../inventory/watchlist.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import { transmuteBeatsSelling, transmuteBeatsSellingText } from './transmute-beats-selling.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 
 /**
@@ -488,6 +489,10 @@ class BulkSellAssistant {
         this.favoriteSkipped = 0;
         /** Locked item quantity left out of the queue — the game refuses to sell these (item count, not stack count) */
         this.lockedSkipped = 0;
+        /** Names the player skipped because transmuting beats selling them, in the order skipped, for the end summary */
+        this.keptToTransmute = [];
+        /** The transmute hint worked out for the current step: {key, at, text} */
+        this._transmuteHintMemo = null;
         this._hasTabs = false;
         this._tabPrefLoaded = false;
         this.toggleBtn = null;
@@ -571,8 +576,39 @@ class BulkSellAssistant {
         if (this.lockedSkipped > 0) {
             parts.push(`${this.lockedSkipped} locked item${this.lockedSkipped === 1 ? '' : 's'} skipped`);
         }
+        if (this.keptToTransmute.length > 0) parts.push(`Kept to transmute: ${this.keptToTransmute.join(', ')}`);
         if (!parts.length) return '';
         return bare ? parts.join(' · ') : ` (${parts.join(', ')})`;
+    }
+
+    /**
+     * The hint for the current step when transmuting beats selling it: the tooltip's own figure, for a +0 item
+     * only. Memoized per step for a short while, since the strip redraws often and the figure moves with prices.
+     * @returns {string} The line, or '' for none
+     */
+    _transmuteHint() {
+        if (!this.current || !config.getSetting('market_bulkSellTransmuteHint')) return '';
+        if ((this.current.enhancementLevel || 0) !== 0) return '';
+        if (this.state !== 'preparing' && this.state !== 'awaiting_confirm') return '';
+        const key = this._stepKey();
+        const memo = this._transmuteHintMemo;
+        if (memo && memo.key === key && Date.now() - memo.at < 15_000) return memo.text;
+        let text = '';
+        try {
+            const found = transmuteBeatsSelling(this.current.itemHrid);
+            if (found) text = transmuteBeatsSellingText(found.gainPerHour);
+        } catch (error) {
+            console.error('[BulkSellAssistant] Transmute hint failed:', error);
+        }
+        this._transmuteHintMemo = { key, at: Date.now(), text };
+        return text;
+    }
+
+    /** Skip was pressed while the hint was up: remember the item for the end summary, once per name */
+    _noteKeptToTransmute() {
+        if (!this._transmuteHint()) return;
+        const name = this.current?.name || this.current?.itemHrid;
+        if (name && !this.keptToTransmute.includes(name)) this.keptToTransmute.push(name);
     }
 
     /**
@@ -893,6 +929,7 @@ class BulkSellAssistant {
             'font-weight:700; font-size:12px; padding:3px 7px; cursor:pointer; font-family:inherit;';
         skipBtn.addEventListener('click', () => {
             this._navigatedSinceClick = false;
+            this._noteKeptToTransmute();
             this._skip('skipped');
         });
 
@@ -1239,7 +1276,13 @@ class BulkSellAssistant {
                 const why = this.statusNote && this.statusNote !== 'skipped' ? ` (${this.statusNote})` : '';
                 return { headline: `${lead}Moving on…`, detail: sentence(`Skipped ${name}${why}`), urgent: false };
             }
-            return { headline: `${lead}Checking ${name}…`, detail: '', urgent: false };
+            const checking = this._transmuteHint();
+            return {
+                headline: `${lead}Checking ${name}…`,
+                detail: checking,
+                urgent: false,
+                pinned: Boolean(checking),
+            };
         }
         if (this.state === 'awaiting_confirm') {
             const d = this.decision;
@@ -1254,11 +1297,14 @@ class BulkSellAssistant {
                   ? 'Click Sell For in the item menu, or press Confirm here.'
                   : 'Confirm in the modal, or press Confirm here.';
             const urgent = Boolean(this.confirmNote || warning);
+            const transmute = this._transmuteHint();
             return {
                 // The mark ahead of the progress, so the first row says something needs a look even when the
                 // detail under it is folded away
                 headline: `${urgent ? '⚠ ' : ''}${lead}${action}`,
+                pinned: Boolean(transmute),
                 detail: join(
+                    sentence(transmute),
                     this.confirmNote ? sentence(`can’t confirm: ${this.confirmNote}`) : '',
                     sentence(warning),
                     sentence(d?.reason),
@@ -1309,8 +1355,9 @@ class BulkSellAssistant {
         // The headline in the row; what it lacks underneath when there is any, folded out by the toggle (or
         // held open while it carries a refusal); the whole of it on hover either way. No detail, no second
         // row — and the toggle keeps its slot but is not offered.
-        const { headline, detail, urgent } = this._statusParts();
-        const open = Boolean(detail) && (this.statusExpanded || urgent);
+        const { headline, detail, urgent, pinned } = this._statusParts();
+        // The transmute hint is held open: it is a reason to press Skip, so it is not folded away
+        const open = Boolean(detail) && (this.statusExpanded || urgent || pinned);
         status.textContent = headline;
         status.title = detail ? `${headline}\n${detail}` : headline;
         if (detailBox) {
@@ -1318,7 +1365,7 @@ class BulkSellAssistant {
             detailBox.style.display = open ? '' : 'none';
         }
         if (moreBtn) {
-            moreBtn.style.visibility = detail && !urgent ? 'visible' : 'hidden';
+            moreBtn.style.visibility = detail && !urgent && !pinned ? 'visible' : 'hidden';
             moreBtn.textContent = open ? '▴' : '▾';
             moreBtn.title = open ? 'Fold the details away' : 'Show the details under the headline';
             moreBtn.setAttribute('aria-expanded', String(open));
@@ -1367,7 +1414,9 @@ class BulkSellAssistant {
             setMain('✔ Confirm');
             setMainEnabled(false, 'Checking this item — nothing to confirm yet');
             show(skipBtn, true);
-            skipBtn.title = 'Skip this item';
+            skipBtn.title = this._transmuteHint()
+                ? 'Leave this item unsold, to transmute it, and move on'
+                : 'Skip this item';
         } else if (this.state === 'awaiting_confirm') {
             const d = this.decision;
             setMain('✔ Confirm');
@@ -1390,7 +1439,9 @@ class BulkSellAssistant {
                 );
             }
             show(skipBtn, true);
-            skipBtn.title = 'Close the modal and skip this item';
+            skipBtn.title = this._transmuteHint()
+                ? 'Close the modal, leave this item unsold to transmute it, and move on'
+                : 'Close the modal and skip this item';
         } else if (this.state === 'awaiting_next' && this._sellAgain > 0) {
             setMain('▶ Sell again');
             setMainEnabled(true, 'Open this item again for what is left. Its own click, one game action.');
@@ -2481,6 +2532,7 @@ class BulkSellAssistant {
         this.enhancedSkipped = enhanced;
         this.lockedSkipped = locked;
         this.favoriteSkipped = favorite;
+        this.keptToTransmute = [];
         this.heldLoadouts = [...heldLoadouts].slice(0, 3);
         // Most expensive stack first: cached market unit price (ask, else bid) × count
         this.queue = items
