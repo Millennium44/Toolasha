@@ -12,7 +12,11 @@ The transmute calculator now covers every item another item transmutes into (ess
 
 ### Queue alchemy from a custom tab
 
-Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each with its most profitable action (Coinify, Decompose or Transmute) on repeat with the best catalyst you hold, one press per item.
+Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each with its most profitable action (Coinify, Decompose or Transmute) on repeat, one press per item. It walks only the items the tab draws, skips items already queued, can first buy the catalysts the whole walk needs, puts a catalyst in only on its own press, and its panel folds and remembers where you drag it.
+
+### Custom tab headers no longer shift on hover
+
+The edit buttons that appear when you hover a custom tab's header keep their space, so header buttons stay put.
 
 ### Inventory dot when transmuting beats selling
 
