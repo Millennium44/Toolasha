@@ -50,6 +50,7 @@ const mocks = vi.hoisted(() => ({
     // The saved-settings read: {readable, ids}.
     idsRead: { readable: true, ids: null },
     saved: [],
+    updated: [],
     // Whether config's settings map was read from storage this load.
     settingsLoaded: true,
     // What config.getSetting answers per id (anything absent reads as off)
@@ -96,6 +97,16 @@ vi.mock('../../core/storage.js', () => ({
             mocks.saved.push(args);
         },
         tryGet: async () => mocks.stateRead,
+        // One read-merge-write over the stored record, as the real update runs it
+        update: async (key, mutate) => {
+            const next = mutate(
+                mocks.stateRead?.found ? mocks.stateRead.value : undefined,
+                Boolean(mocks.stateRead?.found)
+            );
+            mocks.updated.push([key, next]);
+            if (next !== undefined) mocks.stateRead = { found: true, value: next };
+            return { written: next !== undefined, value: next };
+        },
         parseJSON: (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw),
     },
 }));
@@ -180,6 +191,7 @@ function defineSchema(onIds = [], offIds = []) {
 }
 
 beforeEach(() => {
+    mocks.updated = [];
     mocks.answer = null;
     mocks.tick = [];
     mocks.lastChoiceOptions = null;
@@ -1226,5 +1238,132 @@ describe('new defaults off, and an older build that runs in between', () => {
 
         expect(whatsNew._pending.newIds).toEqual(['a', 'b']);
         expect(lastState().knownIds).toEqual(['a', 'b']);
+    });
+});
+
+describe('new settings a load recorded but never showed', () => {
+    const OLD = { fork: 'Toollennium', version: '3.99.0' };
+    const NEW = { fork: 'Toollennium', version: '3.100.0' };
+    const OFFERED = [
+        'simulateScrollEffects',
+        'simulateScrollEffects#2',
+        'networth_abilityBooksAsInventory',
+        'scrollPlanner',
+    ];
+    const lastState = () => mocks.saved.filter(([key]) => key === 'whatsNew_state_char-1').at(-1)?.[1];
+    beforeEach(() => {
+        domWindow.Toolasha = { ...NEW };
+        // Skip drawing: the popup's own tests cover it, and an opted-out popup still counts as delivered
+        mocks.settingValues = { whatsNew_showPopup: false };
+    });
+
+    test('a same-version build (a dev build) that closes before its popup lists the setting on the next load', async () => {
+        defineSchema(['old'], ['dot', 'hint']);
+        mocks.stateRead = { found: true, value: { ...NEW, knownIds: ['old'], offeredIds: OFFERED } };
+
+        await whatsNew.applyPolicy();
+        expect(whatsNew._pending.newIds).toEqual(['dot', 'hint']);
+        expect(lastState().knownIds).toEqual(['old', 'dot', 'hint']);
+        expect(lastState().unshownIds).toEqual(['dot', 'hint']);
+
+        // The page reloads before maybeShow: nothing is new any more, the record still says unshown
+        mocks.stateRead = { found: true, value: lastState() };
+        mocks.saved = [];
+        whatsNew._pending = null;
+        await whatsNew.applyPolicy();
+
+        expect(whatsNew._pending.newIds).toEqual(['dot', 'hint']);
+        expect(whatsNew._pending.headline).not.toBe('Settings worth another look');
+        expect(lastState().unshownIds).toEqual(['dot', 'hint']);
+    });
+
+    test('the popup clears them, and the load after it is quiet', async () => {
+        defineSchema(['old'], ['dot']);
+        mocks.stateRead = { found: true, value: { ...NEW, knownIds: ['old'], offeredIds: OFFERED } };
+        await whatsNew.applyPolicy();
+        mocks.stateRead = { found: true, value: lastState() };
+
+        whatsNew.maybeShow();
+        await Promise.resolve();
+
+        expect(mocks.updated).toHaveLength(1);
+        expect(mocks.updated[0][0]).toBe('whatsNew_state_char-1');
+        expect(mocks.updated[0][1].unshownIds).toEqual([]);
+        expect(mocks.updated[0][1].knownIds).toEqual(['old', 'dot']);
+
+        mocks.saved = [];
+        mocks.updated = [];
+        whatsNew._pending = null;
+        await whatsNew.applyPolicy();
+        expect(whatsNew._pending).toBeNull();
+        expect(mocks.saved).toEqual([]);
+    });
+
+    test('a setting the policy turned off is not turned off again, and still reads "kept off"', async () => {
+        mocks.settingValues = { whatsNew_showPopup: false, whatsNew_newDefaultsOff: true };
+        mocks.playerChanged = { readable: true, ids: new Set() };
+        defineSchema(['old', 'loud']);
+        mocks.stateRead = { found: true, value: { ...OLD, knownIds: ['old'], offeredIds: OFFERED } };
+
+        await whatsNew.applyPolicy();
+        expect(mocks.written).toEqual([['loud', false]]);
+        expect(lastState().unshownOff).toEqual(['loud']);
+
+        // The player switches it back on before the reload that finally shows the popup
+        mocks.written = [];
+        mocks.stateRead = { found: true, value: lastState() };
+        mocks.saved = [];
+        whatsNew._pending = null;
+        await whatsNew.applyPolicy();
+
+        expect(mocks.written).toEqual([]);
+        expect(whatsNew._pending.newIds).toEqual(['loud']);
+        expect([...whatsNew._pending.turnedOff]).toEqual(['loud']);
+    });
+
+    test('one shown while another tab recorded a newer one clears only what was shown', async () => {
+        defineSchema(['old'], ['dot']);
+        mocks.stateRead = { found: true, value: { ...NEW, knownIds: ['old'], offeredIds: OFFERED } };
+        await whatsNew.applyPolicy();
+        // Another tab's newer build recorded its own unshown setting meanwhile
+        mocks.stateRead = {
+            found: true,
+            value: {
+                ...lastState(),
+                knownIds: ['old', 'dot', 'other'],
+                unshownIds: ['dot', 'other'],
+                unshownOff: ['other'],
+            },
+        };
+
+        whatsNew.maybeShow();
+        await Promise.resolve();
+
+        expect(mocks.updated[0][1].unshownIds).toEqual(['other']);
+        expect(mocks.updated[0][1].unshownOff).toEqual(['other']);
+    });
+
+    test('a record an older build wrote (no unshown list) works as before', async () => {
+        defineSchema(['old'], []);
+        mocks.stateRead = { found: true, value: { ...NEW, knownIds: ['old'], offeredIds: OFFERED } };
+        await whatsNew.applyPolicy();
+        expect(whatsNew._pending).toBeNull();
+        expect(mocks.saved).toEqual([]);
+    });
+
+    test('an unshown setting this build does not have is dropped, junk is ignored', async () => {
+        defineSchema(['old', 'dot'], []);
+        mocks.stateRead = {
+            found: true,
+            value: {
+                ...NEW,
+                knownIds: ['old', 'dot', 'gone'],
+                offeredIds: OFFERED,
+                unshownIds: ['gone', 'dot', 7, 'dot'],
+            },
+        };
+        await whatsNew.applyPolicy();
+        expect(whatsNew._pending.newIds).toEqual(['dot']);
+        expect(lastState().unshownIds).toEqual(['dot']);
     });
 });

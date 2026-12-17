@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### What's New no longer loses new settings on a quick reload
+
+A page reload or close between startup and the popup used to mark a build's new settings as seen without ever listing them. They are now listed on the next load, and a setting already kept off is not switched off again.
+
 ### Big amounts in settings show commas
 
 The gold rate box now shows 3,300,000 instead of 3300000, and the bulk sell minimum stack value works the same way, so it also accepts amounts like 1.5m.

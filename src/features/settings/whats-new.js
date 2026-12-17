@@ -116,6 +116,23 @@ function presetLabels(ids) {
 const STATE_KEY_PREFIX = 'whatsNew_state';
 
 /**
+ * The new settings an earlier load recorded but never showed, still in this build's schema and not new again now.
+ * @param {Object} stored - The saved record
+ * @param {Array<string>} schemaIds - This build's settings
+ * @param {Array<string>} fresh - The settings new on this load
+ * @returns {{ids: Array<string>, off: Array<string>}}
+ */
+function unshownCarry(stored, schemaIds, fresh) {
+    const inSchema = new Set(schemaIds);
+    const isFresh = new Set(fresh);
+    const ids = (Array.isArray(stored?.unshownIds) ? stored.unshownIds : []).filter(
+        (id) => typeof id === 'string' && inSchema.has(id) && !isFresh.has(id)
+    );
+    const off = (Array.isArray(stored?.unshownOff) ? stored.unshownOff : []).filter((id) => ids.includes(id));
+    return { ids: [...new Set(ids)], off };
+}
+
+/**
  * Put text on the clipboard; the async API where it exists, a hidden textarea
  * and `execCommand` where it does not — the same fallback the diagnostics
  * section uses, kept local rather than shared because the two are small enough
@@ -368,6 +385,8 @@ class WhatsNew {
         // reopen it after it was dismissed (kept in memory for this session,
         // persisted below so it survives a refresh).
         this._shownData = null;
+        // The new settings this load recorded as unshown: {key, ids}, cleared once a popup draws them
+        this._unshown = null;
     }
 
     /**
@@ -547,7 +566,11 @@ class WhatsNew {
             const reoffer = reofferedSettingIds(REOFFERED_SETTINGS, stored.offeredIds, (id) =>
                 Boolean(config.getSetting(id, getSettingDefinition(id)?.default ?? false))
             );
-            if (!changed && fresh.length === 0 && unoffered.length === 0) return;
+            // New settings an earlier load recorded but never showed: the page closed or reloaded between this
+            // reconcile and the popup (a dev build's second reload lands there often). They are listed again;
+            // the policy above is never applied to them twice, and "kept off" is carried as it was.
+            const carried = unshownCarry(stored, schemaIds, fresh);
+            if (!changed && fresh.length === 0 && unoffered.length === 0 && carried.ids.length === 0) return;
 
             // An older build of the same fork than the one that last ran: nothing was updated, so a version
             // change alone says nothing. Settings this build genuinely has not seen are still announced.
@@ -566,19 +589,21 @@ class WhatsNew {
                 for (const id of turnedOff) config.setSetting(id, false);
             }
 
+            const shownNew = [...carried.ids, ...fresh];
+            const shownOff = new Set([...carried.off, ...turnedOff]);
             // A re-offer alone (nothing new, same build) still speaks; a mark with nothing to show does not
-            if ((changed && !downgraded) || fresh.length > 0 || reoffer.length > 0) {
+            if ((changed && !downgraded) || shownNew.length > 0 || reoffer.length > 0) {
                 this._pending = {
                     // Only a re-offer to speak of on a build that did not change: "New in <version>" would
                     // claim an update that did not happen
                     headline:
-                        (!changed || downgraded) && fresh.length === 0
+                        (!changed || downgraded) && shownNew.length === 0
                             ? 'Settings worth another look'
                             : describeUpdate(stored, current),
                     forkChanged: Boolean(stored.fork && stored.fork !== current.fork),
-                    newIds: fresh,
+                    newIds: shownNew,
                     reoffered: reoffer,
-                    turnedOff: new Set(turnedOff),
+                    turnedOff: shownOff,
                     isNewcomer: false,
                     // What the changelog gets filtered against. Only within one
                     // fork: forks share version numbers, so "3.46.0" from another
@@ -594,11 +619,15 @@ class WhatsNew {
             // The known list only grows: an older build's smaller schema must not shrink it, or the next
             // upgrade would announce every setting in between as new (and, with new defaults off, switch
             // them off). The version still moves, so the changelog filter follows the build that ran.
+            // The new settings stay listed as unshown until the popup has drawn them (maybeShow clears them)
+            const unshown = this._pending ? { ids: shownNew, off: shownNew.filter((id) => shownOff.has(id)) } : null;
             await this._saveState(
                 current,
                 [...new Set([...(stored.knownIds || []), ...schemaIds])],
-                markOffered(stored.offeredIds, REOFFERED_SETTINGS)
+                markOffered(stored.offeredIds, REOFFERED_SETTINGS),
+                unshown
             );
+            this._unshown = unshown?.ids.length ? { key: stateKey, ids: unshown.ids } : null;
         } catch (error) {
             console.error('[WhatsNew] Reconciling the update state failed:', error);
         }
@@ -996,8 +1025,36 @@ class WhatsNew {
         }
     }
 
+    /**
+     * Take the settings this popup listed off the record's unshown list. One read-merge-write, so a tab that
+     * recorded new settings of its own in between keeps them; a record of another character is never touched.
+     * @private
+     */
+    _clearUnshown() {
+        const unshown = this._unshown;
+        this._unshown = null;
+        if (!unshown) return;
+        const shown = new Set(unshown.ids);
+        storage
+            .update(
+                unshown.key,
+                (current) => {
+                    const record = storage.parseJSON(current, unshown.key, null);
+                    if (!record || !Array.isArray(record.unshownIds) || record.unshownIds.length === 0)
+                        return undefined;
+                    const left = record.unshownIds.filter((id) => !shown.has(id));
+                    const leftOff = (Array.isArray(record.unshownOff) ? record.unshownOff : []).filter((id) =>
+                        left.includes(id)
+                    );
+                    return { ...record, unshownIds: left, unshownOff: leftOff };
+                },
+                'settings'
+            )
+            .catch((error) => console.error('[WhatsNew] Clearing the unshown settings failed:', error));
+    }
+
     /** @private */
-    async _saveState(identity, schemaIds, offeredIds = []) {
+    async _saveState(identity, schemaIds, offeredIds = [], unshown = null) {
         // Immediate: this sits on the startup path before features initialise,
         // and riding the 3-second write debounce held the whole start for it
         await storage.setJSON(
@@ -1007,7 +1064,17 @@ class WhatsNew {
             // that knows only plain ids sees each one as offered, and its markOffered keeps the `#N` keys it
             // does not know. Only a build from before `offeredIds` existed drops the field when it rewrites
             // the record, which at worst offers a setting that is still off once more.
-            { ...identity, knownIds: schemaIds, offeredIds, seenAt: Date.now() },
+            // `unshownIds`: new settings recorded but not yet drawn in a popup, and `unshownOff` the ones of them
+            // the policy turned off. A build without these fields drops them when it rewrites the record, which at
+            // worst loses one listing; it never re-applies the policy.
+            {
+                ...identity,
+                knownIds: schemaIds,
+                offeredIds,
+                unshownIds: unshown?.ids || [],
+                unshownOff: unshown?.off || [],
+                seenAt: Date.now(),
+            },
             'settings',
             true
         );
@@ -1019,6 +1086,8 @@ class WhatsNew {
         // Remembered before the opt-out check, so the reopen button can show the
         // notes even for someone who has the after-update popup turned off.
         this._rememberShown(this._pending);
+        // Delivered (or opted out of): the next load need not list them again
+        this._clearUnshown();
         if (!config.getSetting('whatsNew_showPopup', true)) {
             this._pending = null;
             return;
