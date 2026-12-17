@@ -348,6 +348,7 @@ class TransmuteQueueWalk {
         const wants = [];
         for (const step of this.steps) {
             this._chooseCatalyst(step);
+            if (this._alreadyQueued(step)) continue;
             if (step.catalyst?.buyHrid) wants.push({ hrid: step.catalyst.buyHrid, count: step.buyCount });
         }
         const items = planCatalystBuys(wants, ownedCatalystCount, (hrid) => {
@@ -453,6 +454,26 @@ class TransmuteQueueWalk {
         this.unsubscribers.push(() => dataManager.off?.('character_switching', onSwitch));
     }
 
+    /**
+     * Whether the queue already holds a row of this step's action on this item (queued by hand, or by an earlier
+     * walk). Read from the character data's queue and the data manager's, so a row the player added mid-walk counts.
+     * @param {Object} step
+     * @returns {boolean}
+     * @private
+     */
+    _alreadyQueued(step) {
+        const rows = [
+            ...(Array.isArray(dataManager.characterData?.characterActions)
+                ? dataManager.characterData.characterActions
+                : []),
+            ...(dataManager.getCurrentActions?.() || []),
+        ];
+        const action = alchemyActionHrid(step.action);
+        return rows.some(
+            (row) => row?.actionHrid === action && parseItemHash(row.primaryItemHash).itemHrid === step.hrid
+        );
+    }
+
     /** Ids of the alchemy rows the queue holds now, whichever action. @private */
     _alchemyIds() {
         const hrids = ALCHEMY_ACTION_TYPES.map(alchemyActionHrid);
@@ -492,6 +513,10 @@ class TransmuteQueueWalk {
         }
 
         this._chooseCatalyst(step);
+        if (this._alreadyQueued(step)) {
+            this._skip(step, 'already queued');
+            return;
+        }
         this.queuedBefore = this._alchemyIds();
         this._openStep(step);
         this._render();

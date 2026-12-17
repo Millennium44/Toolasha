@@ -449,11 +449,33 @@ describe('the walk', () => {
         expect(text()).toContain('Step 2 of 2: Star Gem');
     });
 
-    test('a row for another item, or one that was already queued, is not this step', async () => {
-        state.actions = [row(1, CRYSTAL)];
+    test('a row for another item is not this step', async () => {
         await startWalk();
-        emitWs('actions_updated', { endCharacterActions: [row(1, CRYSTAL), row(2, GEM)] });
+        emitWs('actions_updated', { endCharacterActions: [row(2, GEM)] });
         expect(text()).toContain('Step 1 of 2: Crystal Shard');
+    });
+
+    test('an item already queued for the same action is skipped as already queued; another action does not skip it', async () => {
+        state.actions = [row(1, CRYSTAL), row(2, GEM, null, COINIFY)];
+        await startWalk();
+        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Skipped Crystal Shard: already queued');
+        walk.reset();
+        // The same item under a different action: not skipped
+        state.actions = [row(1, CRYSTAL, null, COINIFY)];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('Step 1 of 1: Crystal Shard');
+        expect(walk.skipped).toHaveLength(0);
+    });
+
+    test('a row the player queues by hand while an earlier step is open skips that step when it is reached', async () => {
+        await startWalk([CRYSTAL, GEM]);
+        state.characterData = { characterActions: [row(5, GEM)], characterInfo: { actionQueueCap: 5 } };
+        press('skip');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(text()).toContain('Skipped Star Gem: already queued');
+        expect(walk.active).toBe(false);
+        expect(text()).toContain('skipped 2');
     });
 
     test('Skip moves on and Stop ends with what is left', async () => {
