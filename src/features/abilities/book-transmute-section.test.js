@@ -81,6 +81,8 @@ const table = () => ['provoke', 'elusiveness', 'frenzy', 'spike_shell', 'vampiri
 const book = (name) => ({
     name,
     sellPrice: 5000,
+    // As the game's books carry it: the section words its lines for a book by this
+    abilityBookDetail: { abilityHrid: `/abilities/${name.toLowerCase().replace(' ', '_')}`, experienceGain: 50 },
     alchemyDetail: { transmuteSuccessRate: 0.5, bulkMultiplier: 1, transmuteDropTable: table() },
 });
 
