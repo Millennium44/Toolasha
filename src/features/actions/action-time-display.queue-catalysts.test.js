@@ -256,6 +256,21 @@ describe('catalysts on a queued alchemy row', () => {
     });
 });
 
+describe('catalysts the bag cannot cover', () => {
+    test('two counted rows over 100 inputs and no catalysts do not both claim the whole stack', async () => {
+        game.inventory = [stack(STAR_FRUIT, 100), stack(COIN, 1e12)];
+        game.currentActions = [
+            row(1, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 100 }),
+            row(2, TRANSMUTE, STAR_FRUIT, { catalyst: TRANS_CAT, maxCount: 100 }),
+        ];
+        const menu = await draw(['Transmute: Star Fruit', 'Transmute: Star Fruit']);
+
+        // 100 inputs at 57.5% success: 58 catalysts for the first row, none left for the second
+        expect(catalystLines(menu)[0]).toBe('catalysts: ~58');
+        expect(footer().textContent).toContain('Catalysts: ~58 Catalyst Of Transmutation needed, you hold 0');
+    });
+});
+
 describe('catalysts behind an endless action', () => {
     test('rows after an endless running action are still totaled, with a note saying so', async () => {
         const MILK = '/actions/milking/cow';

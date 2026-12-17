@@ -4553,8 +4553,8 @@ class ActionTimeDisplay {
      * @param {Object} actionDetails - Action detail object
      * @param {Object} actionObj - The queued (or running) action
      * @param {Object} inventoryLookup - The queue's running ledger; read, never mutated
-     * @returns {{catalystHrid: string, needed: number, windowed: boolean}|null} Null for a row
-     *   that is not an alchemy action with a catalyst set
+     * @returns {{catalystHrid: string, needed: number, windowed: boolean, attempts: number}|null} Null for a
+     *   row that is not an alchemy action with a catalyst set
      */
     queueCatalystNeed(actionDetails, actionObj, inventoryLookup) {
         try {
@@ -4587,7 +4587,7 @@ class ActionTimeDisplay {
             const alchItemDetails = dataManager.getItemDetails(alchItemHrid);
             const perAttempt = this.getAlchemyQueuedSuccessRate(actionDetails, alchItemDetails, actionObj);
             if (!(perAttempt > 0) || !Number.isFinite(attempts)) return null;
-            return { catalystHrid, needed: Math.ceil(attempts * perAttempt), windowed };
+            return { catalystHrid, needed: Math.ceil(attempts * perAttempt), windowed, attempts };
         } catch (error) {
             console.error('[ActionTimeDisplay] Working out a queued row’s catalysts failed:', error);
             return null;
@@ -5009,7 +5009,9 @@ class ActionTimeDisplay {
      * @param {Object} timing - The row's timing, needing only {count, isTrulyInfinite}
      * @param {Object} [options] - {creditStochastic} — false credits deterministic outputs only,
      *   which is what the activity projection wants: it warns about an idle alt, so an expected
-     *   yield that may not arrive must not push its deadline out
+     *   yield that may not arrive must not push its deadline out. {ignoreCatalyst} — true neither
+     *   caps the row by its catalyst nor spends it: the footer's "what would the queue need"
+     *   ledger, where a shortfall must not shrink the rows after it
      * @returns {number} Actions actually paid for, which is what the row performs
      */
     deductQueueActionMaterials(inventoryLookup, actionDetails, actionObj, timing, options = {}) {
@@ -5033,6 +5035,7 @@ class ActionTimeDisplay {
         const creditStochastic = options.creditStochastic !== false;
         const limit = this.calculateMaterialLimit(actionDetails, inventoryLookup, artisanBonus, actionObj, {
             countSelfReturns: creditStochastic,
+            ignoreCatalyst: options.ignoreCatalyst === true,
         });
         if (limit && Number.isFinite(limit.maxActions)) {
             performed = Math.min(performed, Math.max(0, limit.maxActions));
@@ -5096,7 +5099,7 @@ class ActionTimeDisplay {
                     alchemyType && alchemyType !== 'coinify' ? getAlchemyCoinCost(alchItemDetails, alchemyType) : 0;
                 spend('/items/coin', performed * alchemyCoinCost);
 
-                if (actionObj.secondaryItemHash) {
+                if (actionObj.secondaryItemHash && options.ignoreCatalyst !== true) {
                     const { itemHrid: catalystHrid } = this.parseItemHash(actionObj.secondaryItemHash);
                     spend(
                         catalystHrid,
@@ -5355,6 +5358,9 @@ class ActionTimeDisplay {
             // spent anything (a second lookup: the ledger below is mutated row by row)
             const catalystTally = { byHrid: {}, windowed: false, behindEndless: false };
             const heldAtStart = this.buildInventoryLookup(dataManager.getInventory()).byHrid;
+            // The same queue walked as if every catalyst were on hand: the timing ledger above caps a row
+            // by the catalysts held, so two rows would each claim the input the first one's shortfall left
+            const catalystLedger = this.buildInventoryLookup(dataManager.getInventory());
 
             // Detect current action from DOM so we can avoid double-counting
             let currentAction = null;
@@ -5524,9 +5530,14 @@ class ActionTimeDisplay {
                     // to be charged. `count` is 0 for an action with no count, so the
                     // helper's own `performed <= 0` guard is what stops the endless case,
                     // and a material-limited one still spends what it performs.
-                    this.addCatalystNeed(
-                        catalystTally,
-                        this.queueCatalystNeed(actionDetails, currentAction, inventoryLookup)
+                    const currentNeed = this.queueCatalystNeed(actionDetails, currentAction, catalystLedger);
+                    this.addCatalystNeed(catalystTally, currentNeed);
+                    this.deductQueueActionMaterials(
+                        catalystLedger,
+                        actionDetails,
+                        currentAction,
+                        { count: currentNeed ? currentNeed.attempts : count },
+                        { ignoreCatalyst: true }
                     );
                     this.deductQueueActionMaterials(inventoryLookup, actionDetails, currentAction, { count });
 
@@ -5752,8 +5763,15 @@ class ActionTimeDisplay {
                 }
 
                 // Read before this row spends its materials: its own input and coins cap it
-                const catalystNeed = this.queueCatalystNeed(actionDetails, actionObj, inventoryLookup);
+                const catalystNeed = this.queueCatalystNeed(actionDetails, actionObj, catalystLedger);
                 this.addCatalystNeed(catalystTally, catalystNeed, !isReachable);
+                this.deductQueueActionMaterials(
+                    catalystLedger,
+                    actionDetails,
+                    actionObj,
+                    { count: catalystNeed ? catalystNeed.attempts : count, isTrulyInfinite },
+                    { ignoreCatalyst: true }
+                );
 
                 // Spend this row's materials before the next row is costed — the queue runs in
                 // order, so without this every row claims the whole starting bag
