@@ -22,6 +22,7 @@
  * The walk lives in memory: a reload ends it, a character switch ends it, and Stop ends it.
  */
 
+import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
@@ -60,9 +61,10 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
+import { restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
-
+const GEOMETRY_KEY = 'transmute-queue-walk';
 const PANEL_ID = 'mwi-transmute-queue-walk';
 /** How long after Queue it the game has to answer with a new row before the press is called ignored */
 export const ACCEPT_TIMEOUT_MS = 4000;
@@ -859,6 +861,8 @@ class TransmuteQueueWalk {
         panel.id = PANEL_ID;
         Object.assign(panel.style, {
             position: 'fixed',
+            // In the floating-panel band: without a z-index the game's own text draws over the panel
+            zIndex: String(config.Z_FLOATING_PANEL),
             top: '80px',
             left: '8px',
             maxWidth: 'min(420px, calc(100vw - 16px))',
@@ -905,7 +909,13 @@ class TransmuteQueueWalk {
         const width = panel.getBoundingClientRect().width || 0;
         panel.style.left = `${Math.max(8, Math.round(((window.innerWidth || 0) - width) / 2))}px`;
         registerFloatingPanel(panel);
-        const detach = makeDraggable(panel, handle);
+        // Where the player left it last time wins over the centered start; a drag is saved so the next walk opens there
+        restoreGeometry(panel, GEOMETRY_KEY, { width: 200, height: 80 }).catch((error) =>
+            console.error('[TransmuteQueueWalk] Restoring the panel position failed:', error)
+        );
+        const detach = makeDraggable(panel, handle, (position) => {
+            saveGeometry(GEOMETRY_KEY, { left: parseFloat(position.left), top: parseFloat(position.top) });
+        });
         this.panelCleanup = () => {
             detach?.();
             unregisterFloatingPanel(panel);
