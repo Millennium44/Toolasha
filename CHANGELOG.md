@@ -14,6 +14,10 @@ The Queued Actions panel now shows how many catalysts each queued transmute, coi
 
 The Instead of buying and Instead of selling lines now sit under their own headings like the Profits section, one bullet per route with the hourly figure first. Everyone moves to hourly-first once; "Saving per unit" is still an option in the setting.
 
+### Pointers to the transmute calculator
+
+An ability book you can get by transmuting now says where to work out amounts: its tooltip points to the item dictionary's Get it by transmuting section, and the Best Items breakdown has a "how many?" link that opens it.
+
 ### Retransmute in item tooltips
 
 The alchemy Profits section of an item tooltip now has a Retransmute line under Transmute, the same per-hour and per-action figure the alchemy panel shows, when retransmuting the outputs beats selling them.
