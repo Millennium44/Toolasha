@@ -929,8 +929,14 @@ export function createTransmuteSection({
         const key = evaluationKey();
         // Best's catalyst is chosen for the order (whole inputs, spares, held copies), so the amount is part of it
         const wanted = Math.ceil(state.books) > 0 ? Math.ceil(state.books) : null;
-        if (evaluationCache.key !== key || evaluationCache.wanted !== wanted) {
-            evaluationCache = { key, wanted, evaluations: evaluateAll(key, wanted) };
+        // So are the copies held: they cost the order less, and can turn the pick (#1457). The per-catalyst runs
+        // under it never read them, so only the pick is redone.
+        const held =
+            wanted !== null && typeof heldOf === 'function'
+                ? sources.map((source) => Math.max(0, Number(heldOf(source.hrid)) || 0)).join(',')
+                : '';
+        if (evaluationCache.key !== key || evaluationCache.wanted !== wanted || evaluationCache.held !== held) {
+            evaluationCache = { key, wanted, held, evaluations: evaluateAll(key, wanted) };
         }
         return evaluationCache.evaluations;
     }

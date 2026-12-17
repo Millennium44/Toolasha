@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Transmute calculator's catalyst follows what you hold
+
+The catalyst Best picks for an order is now worked out again when the inputs you hold change, so holding enough inputs can switch it (for example from Prime to none) without changing the amount first.
+
 ### Transmute calculator shows a gain in green
 
 The calculator's last column is named for what you get, such as "Cost per Impale" ("Cost each" for items that are not books), and a negative cost, where transmuting leaves you ahead, is drawn in your profit color.

@@ -1150,6 +1150,30 @@ describe("Best's catalyst is chosen for the whole order (Codex review)", () => {
         expect(section.figures().get(STONE).catalystHrid).toBe('/items/prime_catalyst');
         section.dispose();
     });
+    test('the pick follows held copies: inputs bought want prime, inputs held want no catalyst (#1457)', () => {
+        // No coin fee and a 10-coin prime: buying every stone (100) prime makes a Frenzy for ~340 against ~397; holding
+        // them (worth 9.8 after tax) no catalyst makes one for ~39 against ~61
+        const terms = game.terms;
+        game.terms = (hrid, setup) => ({
+            ...terms(hrid, setup),
+            coinCost: 0,
+            ...(setup.catalystChoice === 'prime' ? { catalystCostPerAttempt: 10 } : {}),
+        });
+        game.sell[STONE] = 10;
+        let held = 0;
+        const section = createTransmuteSection({ targetHrid: FRENZY, heldOf: (hrid) => (hrid === STONE ? held : 0) });
+        document.body.appendChild(section.element);
+        section.update(25);
+        expect(section.figures().get(STONE).catalystHrid).toBe('/items/prime_catalyst');
+        // The bag changes and the Lookup redraws for the same amount: nothing else it keys on moved
+        held = 10_000;
+        section.update(25);
+        expect(section.figures().get(STONE).catalystHrid).toBeNull();
+        held = 0;
+        section.update(25);
+        expect(section.figures().get(STONE).catalystHrid).toBe('/items/prime_catalyst');
+        section.dispose();
+    });
 });
 
 describe('the threshold with copies held (Codex review)', () => {
