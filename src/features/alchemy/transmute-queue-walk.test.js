@@ -202,6 +202,9 @@ const priced = (none, type, prime) => ({
     missingTea: false,
 });
 
+/** What the game's catalyst slot holds in a drawn panel: by default the player has put the best held catalyst in */
+let slotHolds = 'prime_catalyst';
+
 function drawPanel(queueHeader = 'Queued Actions (1/3)', buttons = null) {
     document.body.innerHTML = `
         <div class="Header_queue__x"><div>${queueHeader}</div></div>
@@ -210,7 +213,11 @@ function drawPanel(queueHeader = 'Queued Actions (1/3)', buttons = null) {
                 <div class="Item_itemContainer__c"><svg><use href="/s.svg#nothing"></use></svg></div>
             </div>
             <div class="SkillActionDetail_maxActionCountInput__d"><input value="1" /></div>
-            <div class="SkillActionDetail_catalystItemInputContainer__e"><div class="ItemSelector_emptySlot__f"></div></div>
+            <div class="SkillActionDetail_catalystItemInputContainer__e">${
+                slotHolds
+                    ? `<div class="Item_itemContainer__c"><svg><use href="/s.svg#${slotHolds}"></use></svg></div>`
+                    : '<div class="ItemSelector_emptySlot__f"></div>'
+            }</div>
             <div class="SkillActionDetail_buttonsContainer__g">${
                 buttons ??
                 '<button class="Button_button__h Button_success__6d6kU">Start Now</button>' +
@@ -218,6 +225,13 @@ function drawPanel(queueHeader = 'Queued Actions (1/3)', buttons = null) {
             }</div>
         </div>`;
 }
+
+/** The player has the game's catalyst slot hold this item (or nothing) */
+const holdInSlot = (name) => {
+    document.querySelector('[class*="catalystItemInputContainer"]').innerHTML = name
+        ? `<div class="Item_itemContainer__c"><svg><use href="/s.svg#${name}"></use></svg></div>`
+        : '<div class="ItemSelector_emptySlot__f"></div>';
+};
 
 const walkPanel = () => document.getElementById('mwi-transmute-queue-walk');
 const text = () => walkPanel()?.textContent || '';
@@ -253,6 +267,7 @@ beforeEach(() => {
     state.characterData = null;
     state.tabs = [];
     state.geometry = {};
+    slotHolds = 'prime_catalyst';
     walk.collapsed = false;
     state.asks = {};
     state.buyPanel = { startBuyWalk: vi.fn(() => true) };
@@ -419,9 +434,6 @@ describe('the walk', () => {
         await startWalk();
         expect(text()).toContain('catalyst: Catalyst of Transmutation (best held)');
         expect(text()).toContain('Best catalyst is Prime Catalyst — you hold none; buy ~13');
-        expect(document.querySelector('[class*="catalystItemInputContainer"] use').getAttribute('href')).toContain(
-            'catalyst_of_transmutation'
-        );
         walkPanel().querySelector('[data-role="market"]').click();
         expect(navigateToMarketplace).toHaveBeenCalledWith(PRIME);
     });
@@ -712,6 +724,7 @@ describe('the walk', () => {
             missingTea: false,
         };
         state.inventory = [stack(CHARM, 6), stack('/items/catalyst_of_coinification', 2)];
+        holdInSlot('catalyst_of_coinification');
         await startWalk([CHARM]);
         expect(text()).toContain('Step 1 of 1: Basic Ranged Charm ×6');
         expect(text()).toContain('Coinify · ∞ · catalyst: Catalyst of Coinification (best)');
@@ -1116,55 +1129,73 @@ describe('the walk', () => {
         });
     });
 
-    describe('the catalyst goes in the slot before the press', () => {
-        const slot = () => document.querySelector('[class*="catalystItemInputContainer"]');
+    describe("the catalyst slot is filled only by the player's own press", () => {
+        const slotHref = () =>
+            document.querySelector('[class*="catalystItemInputContainer"] use')?.getAttribute('href') ?? null;
+        const mainButton = () => walkPanel().querySelector('[data-role="queue"]');
 
-        test('the chosen catalyst not in the slot: it is set, the game draws it, and only then Add Queue is pressed', async () => {
+        test('arrival, the ticks and a later re-rank leave the slot alone', async () => {
+            holdInSlot(null);
+            selectCatalyst.mockClear();
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
             await startWalk([CRYSTAL]);
-            // Past the window in which the ticks put the setup right, with the slot emptied
             await vi.advanceTimersByTimeAsync(9000);
-            slot().innerHTML = '<div class="ItemSelector_emptySlot__f"></div>';
+            state.inventory = [...state.inventory, stack(PRIME, 4)];
+            emitDm('items_updated', {});
+            await vi.advanceTimersByTimeAsync(600);
+            expect(selectCatalyst).not.toHaveBeenCalled();
+            expect(slotHref()).toBeNull();
+        });
+
+        test('Put catalyst in fills the slot and presses nothing; the next press queues', async () => {
+            holdInSlot(null);
             selectCatalyst.mockClear();
             clickThroughReact.mockClear();
+            await startWalk([CRYSTAL]);
+            expect(mainButton().textContent).toBe('Put catalyst in');
             press('queue');
             await vi.advanceTimersByTimeAsync(300);
             expect(selectCatalyst).toHaveBeenCalledWith(expect.anything(), PRIME);
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            expect(text()).toContain('Catalyst in — press Queue it');
+            expect(mainButton().textContent).toBe('Queue it');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
             expect(clickThroughReact).toHaveBeenCalledTimes(1);
-            expect(selectCatalyst.mock.invocationCallOrder[0]).toBeLessThan(
-                clickThroughReact.mock.invocationCallOrder[0]
-            );
+            expect(selectCatalyst).toHaveBeenCalledTimes(1);
         });
 
-        test('already in the slot: pressed directly', async () => {
-            await startWalk([CRYSTAL]);
-            await vi.advanceTimersByTimeAsync(600);
+        test('already in the slot: a single Queue it', async () => {
             selectCatalyst.mockClear();
+            await startWalk([CRYSTAL]);
+            expect(mainButton().textContent).toBe('Queue it');
             press('queue');
             await vi.advanceTimersByTimeAsync(0);
             expect(selectCatalyst).not.toHaveBeenCalled();
             expect(clickThroughReact).toHaveBeenCalledTimes(1);
         });
 
-        test('a slot that never takes it: a message and no press', async () => {
+        test('no catalyst chosen or none held: a single Queue it', async () => {
+            holdInSlot(null);
+            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5)];
+            selectCatalyst.mockClear();
             await startWalk([CRYSTAL]);
-            await vi.advanceTimersByTimeAsync(9000);
-            slot().innerHTML = '<div class="ItemSelector_emptySlot__f"></div>';
+            expect(mainButton().textContent).toBe('Queue it');
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(selectCatalyst).not.toHaveBeenCalled();
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+        });
+
+        test('a slot that never takes it: a message and still no Add Queue', async () => {
+            holdInSlot(null);
+            await startWalk([CRYSTAL]);
             selectCatalyst.mockImplementationOnce(() => true);
             clickThroughReact.mockClear();
             press('queue');
             await vi.advanceTimersByTimeAsync(2000);
             expect(text()).toContain('The catalyst slot did not take Prime Catalyst');
             expect(clickThroughReact).not.toHaveBeenCalled();
-        });
-
-        test('a catalyst that becomes held while the panel is open goes in the slot at once', async () => {
-            state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];
-            await startWalk([CRYSTAL]);
-            await vi.advanceTimersByTimeAsync(9000);
-            selectCatalyst.mockClear();
-            state.inventory = [...state.inventory, stack(PRIME, 4)];
-            emitDm('items_updated', {});
-            expect(selectCatalyst).toHaveBeenCalledWith(expect.anything(), PRIME);
         });
     });
 });

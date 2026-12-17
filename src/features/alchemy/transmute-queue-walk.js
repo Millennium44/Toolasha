@@ -594,19 +594,6 @@ class TransmuteQueueWalk {
         if (snapshot() === before) return;
         if ((step.catalyst?.pick ?? null) !== pickBefore || step.action !== actionBefore) {
             step.openedAt = Date.now();
-            // A catalyst that just became held goes into the open panel at once, not at the next tick
-            const setup = readTransmuteSetup();
-            const pick = step.catalyst?.pick ?? null;
-            if (
-                pick &&
-                step.action === actionBefore &&
-                setup.panel &&
-                setup.itemHrid === step.hrid &&
-                setup.catalyst !== undefined &&
-                setup.catalyst !== pick
-            ) {
-                selectCatalyst(setup.panel, pick);
-            }
             if (this.armed) {
                 this.armed = null;
                 this.message = '';
@@ -686,10 +673,9 @@ class TransmuteQueueWalk {
                 navigateToAlchemyItem(step.hrid, step.action);
             } else if (setup.tab !== null && setup.tab !== step.action) {
                 selectAlchemyTab(step.action, this.timers.scheduleTimeout, () => this.currentStep() === step);
-            } else {
-                if (!setup.infinite) setRepeatInfinite(setup.panel);
-                const pick = step.catalyst?.pick ?? null;
-                if (pick && setup.catalyst !== pick) selectCatalyst(setup.panel, pick);
+            } else if (!setup.infinite) {
+                // The catalyst slot is never filled here: only the player's own "Put catalyst in" press does that
+                setRepeatInfinite(setup.panel);
             }
         }
         if (this.armed && setup.itemHrid !== this.armed.hrid) this._disarm('');
@@ -718,7 +704,7 @@ class TransmuteQueueWalk {
         if (setup.catalyst !== pick) {
             const slotName = setup.catalyst ? catalystName({ hrid: setup.catalyst }) : 'nothing';
             return pick
-                ? `The catalyst slot holds ${slotName}; choose ${catalystName({ hrid: pick })}.`
+                ? `The catalyst slot holds ${slotName}; press Put catalyst in for ${catalystName({ hrid: pick })}.`
                 : `The catalyst slot holds ${slotName}; remove it for no catalyst.`;
         }
         return '';
@@ -751,11 +737,9 @@ class TransmuteQueueWalk {
             this.reopen();
             return false;
         }
-        // The chosen catalyst is not in the slot (it became held after the step opened and the setup window has passed):
-        // put it there, wait for the game to draw it, and only then press. One press of Queue it is still one Add Queue.
-        const pick = step.catalyst?.pick ?? null;
-        if (pick && setup.catalyst !== undefined && setup.catalyst !== pick) {
-            this._putCatalystThenQueue(step, setup.panel, pick);
+        // The chosen catalyst is held but not in the slot: this press fills the slot and nothing else
+        if (this._needsCatalystFill(step, setup)) {
+            this._putCatalyst(step, setup.panel, step.catalyst.pick);
             return false;
         }
         const problem = this._problem(step, setup);
@@ -806,16 +790,37 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * Select the step's catalyst in the game's slot, poll (bounded) until the game shows it, then run Queue it again.
+     * Whether the primary button is "Put catalyst in": the step's chosen catalyst is held, the panel shows the step,
+     * and the slot holds something else.
+     * @param {Object} step
+     * @param {Object} setup - From readTransmuteSetup
+     * @returns {boolean}
+     * @private
+     */
+    _needsCatalystFill(step, setup) {
+        const pick = step.catalyst?.pick ?? null;
+        return Boolean(
+            pick &&
+            setup.panel &&
+            setup.itemHrid === step.hrid &&
+            (setup.tab === null || setup.tab === step.action) &&
+            setup.catalyst !== undefined &&
+            setup.catalyst !== pick
+        );
+    }
+
+    /**
+     * The player's "Put catalyst in": select the step's catalyst in the game's slot and wait (bounded) for the game
+     * to show it. Presses nothing else; the next press of the button is Queue it.
      * @param {Object} step
      * @param {Element} panel
      * @param {string} pick - Catalyst hrid
      * @private
      */
-    _putCatalystThenQueue(step, panel, pick) {
+    _putCatalyst(step, panel, pick) {
         const name = catalystName({ hrid: pick });
         if (!selectCatalyst(panel, pick)) {
-            this._say(`Could not put ${name} in the catalyst slot — choose it yourself, then press Queue it.`);
+            this._say(`Could not put ${name} in the catalyst slot — choose it yourself.`);
             return;
         }
         this.waiting = true;
@@ -826,13 +831,12 @@ class TransmuteQueueWalk {
             if (this.currentStep() !== step || !this.waiting) return;
             if (readTransmuteSetup().catalyst === pick) {
                 this.waiting = false;
-                this.message = '';
-                this.queueIt();
+                this._say('Catalyst in — press Queue it');
                 return;
             }
             if (Date.now() - started >= CATALYST_WAIT_MS) {
                 this.waiting = false;
-                this._say(`The catalyst slot did not take ${name} — choose it yourself, then press Queue it.`);
+                this._say(`The catalyst slot did not take ${name} — choose it yourself.`);
                 return;
             }
             this.timers.scheduleTimeout(poll, CATALYST_POLL_MS);
@@ -1110,7 +1114,14 @@ class TransmuteQueueWalk {
         queueButton.hidden = !step && !buyStep;
         queueButton.disabled = (!step && !buyStep) || this.waiting;
         skipButton.hidden = (!step && !buyStep) || (buyStep && this.buy.phase === 'buying');
-        queueButton.textContent = buyStep ? (this.buy.phase === 'buying' ? 'Continue' : 'Buy') : 'Queue it';
+        const fill = Boolean(step) && this._needsCatalystFill(step, readTransmuteSetup());
+        queueButton.textContent = buyStep
+            ? this.buy.phase === 'buying'
+                ? 'Continue'
+                : 'Buy'
+            : fill
+              ? 'Put catalyst in'
+              : 'Queue it';
         // When every action loses, Skip is the highlighted choice and Queue it the quiet one
         const lose = Boolean(step?.loses);
         if (queueButton.dataset.variant !== (lose ? 'quiet' : 'primary')) {
