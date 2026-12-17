@@ -509,7 +509,10 @@ export function createTransmuteSection({
     const verdictBox = element.querySelector('.bt-verdict');
     const detailsBox = element.querySelector('.bt-details');
     detailsBox.addEventListener('toggle', () => {
+        if (state.detailsOpen === detailsBox.open) return;
         state.detailsOpen = detailsBox.open;
+        // The box simulates the range only while Details is open: draw it now
+        if (box && state.detailsOpen) draw();
     });
 
     /**
@@ -1129,7 +1132,21 @@ export function createTransmuteSection({
      * Draw, then tell the caller the figures may have moved.
      * @returns {void}
      */
+    /**
+     * A draw waiting for its own task (`update` with `defer`, `lead`): the caller asked for it and already has the
+     * figures, so no `onChange` (which would draw the caller's page again)
+     */
+    let renderTimer = null;
+    function renderSoon() {
+        if (renderTimer !== null) return;
+        renderTimer = setTimeout(() => {
+            renderTimer = null;
+            if (!state.disposed) draw();
+        }, 0);
+    }
     function render() {
+        clearTimeout(renderTimer);
+        renderTimer = null;
         draw();
         if (onChange && state.ready && !state.disposed) onChange();
     }
@@ -1316,6 +1333,8 @@ export function createTransmuteSection({
         // The simulation rolls each item on its own. Whether the game rolls once per action of ten essences is not
         // measured, and if it does the real spread is wider: no range is better than a falsely narrow one
         if (chosen.source.bulkMultiplier > 1 || !chosen.plan) return null;
+        // In the box the range is only in Details: no simulation while it is shut
+        if (box && !state.detailsOpen) return null;
         // Too rare a route to simulate in the time a draw has
         if (tooRareForRange(chosen.plan.attemptsPerBook)) return null;
         const key = JSON.stringify([
@@ -1598,7 +1617,7 @@ export function createTransmuteSection({
         lead(hrid) {
             if (state.leadHrid === (hrid ?? null)) return;
             state.leadHrid = hrid ?? null;
-            if (state.chosenHrid === null) draw();
+            if (state.chosenHrid === null) renderSoon();
         },
         choose(hrid) {
             if (!sources.some((s) => s.hrid === hrid)) return;
@@ -1610,9 +1629,15 @@ export function createTransmuteSection({
          * @param {number|null} books
          * @returns {void}
          */
-        update(books) {
+        /**
+         * @param {number|null} books
+         * @param {{defer?: boolean}} [options] - `defer`: draw in a task of its own (the caller reads `figures()`,
+         *   which needs no drawing, and draws its own page first)
+         */
+        update(books, { defer = false } = {}) {
             state.books = Number.isFinite(books) ? books : null;
-            render();
+            if (defer) renderSoon();
+            else render();
         },
         refreshDefaults,
         /**
@@ -1620,6 +1645,8 @@ export function createTransmuteSection({
          * @returns {void}
          */
         dispose() {
+            clearTimeout(renderTimer);
+            renderTimer = null;
             state.disposed = true;
             liveSections.delete(section);
             unwatchGoldRate?.();

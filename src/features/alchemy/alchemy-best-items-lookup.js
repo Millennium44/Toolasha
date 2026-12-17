@@ -536,7 +536,8 @@ export class AlchemyLookupPanel {
         if (transmute.want !== getIt.want) {
             this.pushing = true;
             try {
-                transmute.section.update(getIt.want > 0 ? getIt.want : null);
+                // Its figures need no drawing: the calculator draws in a task of its own, after this page
+                transmute.section.update(getIt.want > 0 ? getIt.want : null, { defer: true });
             } finally {
                 this.pushing = false;
             }
@@ -606,7 +607,8 @@ export class AlchemyLookupPanel {
                 }
             }
         }
-        if (items.length === 0) return;
+        // Every volume already measured: this draw already flagged them, so no second draw of the page
+        if (items.every((item) => cachedItemVolume(item.itemHrid, item.enhancementLevel) !== null)) return;
         const owner = {};
         this.volumeOwner = owner;
         this.hooks.startProgress?.(owner);

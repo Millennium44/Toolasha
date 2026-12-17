@@ -280,11 +280,14 @@ describe('the Lookup tab and the transmute calculator', () => {
         const at25 = count();
         panel.want = 40;
         await panel.run();
+        // The calculator draws in a task of its own, after the page
+        await new Promise((resolve) => setTimeout(resolve, 0));
         expect(count()).not.toBe(at25);
         // The Lookup's own gold rate: the calculator's lines now count the time too
         expect(panel.root.querySelector('.bt-box-verdict').textContent).not.toContain('Counting time');
         panel.goldOverride = 1_000_000;
         await panel.run();
+        await new Promise((resolve) => setTimeout(resolve, 0));
         expect(panel.root.querySelector('.bt-box-verdict').textContent).toContain('Counting time');
         panel.dispose();
         expect(panel.transmute).toBeNull();

@@ -291,7 +291,7 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
-const { createTransmuteSection, loadOpenPref } = await import('../abilities/book-transmute-section.js');
+const { createTransmuteSection, loadOpenPref, rangeSimulator } = await import('../abilities/book-transmute-section.js');
 const { formatKMB } = await import('../../utils/formatters.js');
 
 const ABYSSAL = '/items/abyssal_essence';
@@ -499,6 +499,75 @@ describe('transmute rows through the real lookup', () => {
             bestItems.lookupPanel.transmute.section.choose(TWILIGHT);
             await redrawn();
             expect(shownName()).toMatch(/^Chosen: transmute Twilight Essence/);
+        });
+    });
+
+    describe('work per amount change', () => {
+        const known = { unitsPerDay: 1000, days: 7, known: true };
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        test('with every volume already measured, the page draws once', async () => {
+            fakes.volumes = { [ABYSSAL]: known, [GOLEM]: known, [TWILIGHT]: known };
+            await openGolem();
+            const panel = bestItems.lookupPanel;
+            const render = vi.spyOn(panel, 'render');
+            await want(30);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(render).toHaveBeenCalledTimes(1);
+        });
+
+        test('the calculator draws in a task after the page, on the figures the page already shows', async () => {
+            await openGolem();
+            const panel = bestItems.lookupPanel;
+            const need = () => box().querySelector('.bt-need-summary').textContent;
+            const before = need();
+            panel.want = 60;
+            await panel.run();
+            // The page is drawn with the calculator's figures for 60; the calculator's own lines wait for their task
+            expect(need()).toBe(before);
+            expect(cellOf(transmuteRow())).toBe(signedKMB(lookupFigure().saving));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(need()).not.toBe(before);
+        });
+
+        test('the range is simulated only while Details is open', async () => {
+            // A one-at-a-time input, which the range covers (a ten-at-a-time essence has none)
+            const GEM = '/items/moonstone';
+            const STAR = '/items/star_fragment';
+            game.items = {
+                [GEM]: {
+                    name: 'Moonstone',
+                    alchemyDetail: {
+                        bulkMultiplier: 1,
+                        transmuteSuccessRate: 0.8,
+                        transmuteDropTable: [
+                            { itemHrid: STAR, dropRate: 0.1, minCount: 1, maxCount: 1 },
+                            { itemHrid: GEM, dropRate: 0.9, minCount: 1, maxCount: 1 },
+                        ],
+                    },
+                },
+                [STAR]: { name: 'Star Fragment' },
+            };
+            fakes.sources = { [STAR]: [{ sourceHrid: GEM, actionType: 'transmute' }] };
+            fakes.actions = { [STAR]: [] };
+            fakes.prices = { [GEM]: { ask: 100, bid: 90 }, [STAR]: { ask: 5000, bid: 4800 } };
+            const runs = vi.spyOn(rangeSimulator, 'run');
+            openLookup();
+            await pick('Star Fragment');
+            await want(20);
+            unfoldBox();
+            await want(21);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(runs).not.toHaveBeenCalled();
+            const details = box().querySelector('.bt-details');
+            details.open = true;
+            details.dispatchEvent(new Event('toggle'));
+            expect(runs).toHaveBeenCalledTimes(1);
+            expect(box().querySelector('.bt-plan').textContent).toContain('10th to 90th percentile');
+            details.open = false;
+            details.dispatchEvent(new Event('toggle'));
         });
     });
 
