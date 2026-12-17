@@ -421,11 +421,13 @@ export const PANEL_CSS = `
 }
 .toolasha-ct-transmute-btn:hover { color: #fff; border-color: #6b6fa8; }
 .toolasha-ct-section-actions {
-    display: none;
+    display: flex;
     gap: 2px;
     flex-shrink: 0;
+    /* Hidden, not removed: the icons keep their room so what sits left of them does not move on hover */
+    visibility: hidden;
 }
-.toolasha-ct-section-header:hover .toolasha-ct-section-actions { display: flex; }
+.toolasha-ct-section-header:hover .toolasha-ct-section-actions { visibility: visible; }
 /* ---------- Inventory icon strip with our tab in it ---------- */
 /* The game wraps this strip (!important) and sizes each tab at a fixed 36px, so our
    extra tab pushes it onto a second row on a narrow screen. Keep one row and let the
@@ -454,7 +456,7 @@ export const PANEL_CSS = `
 }
 /* No hover on a touchscreen — actions hidden behind it would not exist there */
 @media (pointer: coarse) {
-    .toolasha-ct-section-actions { display: flex; }
+    .toolasha-ct-section-actions { visibility: visible; }
 }
 .toolasha-ct-node-btn {
     background: none;
