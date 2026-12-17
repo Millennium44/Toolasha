@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Listing notifications say what finished
+
+The "market listing has finished" notification now names each one, such as "Bought 10 Egg for up to 70 — ready to collect, 150 coins back" or "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect", with up to three listed when several finish at once.
+
 ### Catalysts needed for your queue
 
 The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
