@@ -483,12 +483,21 @@ describe('the walk', () => {
 
     test('a row the player queues by hand while an earlier step is open skips that step when it is reached', async () => {
         await startWalk([CRYSTAL, GEM]);
-        state.characterData = { characterActions: [row(5, GEM)], characterInfo: { actionQueueCap: 5 } };
+        state.actions = [row(5, GEM)];
         press('skip');
         await vi.advanceTimersByTimeAsync(0);
         expect(text()).toContain('Skipped Star Gem: already queued');
         expect(walk.active).toBe(false);
         expect(text()).toContain('skipped 2');
+    });
+
+    test('a row present at login but gone from the current queue does not skip the item', async () => {
+        // characterData.characterActions is the login snapshot and never updates
+        state.characterData = { characterActions: [row(5, CRYSTAL)], characterInfo: { actionQueueCap: 5 } };
+        state.actions = [];
+        await startWalk([CRYSTAL]);
+        expect(text()).toContain('Step 1 of 1: Crystal Shard');
+        expect(walk.skipped).toHaveLength(0);
     });
 
     test('Skip moves on and Stop ends with what is left', async () => {
@@ -955,6 +964,18 @@ describe('the walk', () => {
             expect(text()).toContain('Total ~');
             expect(walk.steps.every((step) => step.status === 'pending')).toBe(true);
             expect(walk.skipped).toHaveLength(0);
+        });
+
+        test('holding one copy of the best catalyst still offers the rest, and a partial purchase still shows what is left', async () => {
+            state.inventory = [stack(CRYSTAL, 20), stack(PRIME, 1)];
+            state.asks[PRIME] = 1000;
+            await startWalk([CRYSTAL]);
+            // 13 are needed for the 20 crystal shards (see the buy-count test); 1 is held
+            expect(walkPanel().querySelector('[data-role="buy-item"]').textContent).toContain('×12');
+            state.inventory = [stack(CRYSTAL, 20), stack(PRIME, 8)];
+            emitDm('items_updated', {});
+            expect(walkPanel().querySelector('[data-role="buy-item"]').textContent).toContain('×5');
+            expect(text()).toContain('Before step 1');
         });
 
         test('nothing short goes straight to step 1, and so does a catalyst with no seller', async () => {

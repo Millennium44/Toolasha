@@ -352,7 +352,7 @@ class TransmuteQueueWalk {
         for (const step of this.steps) {
             this._chooseCatalyst(step);
             if (this._alreadyQueued(step)) continue;
-            if (step.catalyst?.buyHrid) wants.push({ hrid: step.catalyst.buyHrid, count: step.buyCount });
+            if (step.catalyst?.best) wants.push({ hrid: step.catalyst.best, count: step.buyCount });
         }
         const items = planCatalystBuys(wants, ownedCatalystCount, (hrid) => {
             const prices = getItemPrices(hrid);
@@ -459,18 +459,14 @@ class TransmuteQueueWalk {
 
     /**
      * Whether the queue already holds a row of this step's action on this item (queued by hand, or by an earlier
-     * walk). Read from the character data's queue and the data manager's, so a row the player added mid-walk counts.
+     * walk). Read from the data manager's live queue, so a row the player added mid-walk counts and one that has finished does not.
      * @param {Object} step
      * @returns {boolean}
      * @private
      */
     _alreadyQueued(step) {
-        const rows = [
-            ...(Array.isArray(dataManager.characterData?.characterActions)
-                ? dataManager.characterData.characterActions
-                : []),
-            ...(dataManager.getCurrentActions?.() || []),
-        ];
+        // The data manager's queue is the live one; characterData.characterActions is the login snapshot and never updates
+        const rows = dataManager.getCurrentActions?.() || [];
         const action = alchemyActionHrid(step.action);
         return rows.some(
             (row) => row?.actionHrid === action && parseItemHash(row.primaryItemHash).itemHrid === step.hrid
@@ -570,8 +566,10 @@ class TransmuteQueueWalk {
         const choice = chooseCatalyst(answer, ownedCatalystCount);
         step.catalyst = choice;
         step.buyCount = null;
-        if (choice.buyHrid) {
-            const key = answer?.options.find((option) => option.hrid === choice.buyHrid)?.key;
+        // The count of the best catalyst the whole stack uses, whether or not any is held: the buy plan subtracts what
+        // is in the bag, so holding one copy of 168 needed still leaves 167 to buy
+        if (choice.best) {
+            const key = answer?.options.find((option) => option.hrid === choice.best)?.key;
             step.buyCount = this._buyCount(step, key);
         }
     }
