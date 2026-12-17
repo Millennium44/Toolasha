@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Overbid panel can keep one listing quiet
+
+A listing can now be silenced on its own: it leaves the Overbid count and alerts, shows dimmed under Show hidden with a way to undo, and comes back once a better price beats it, you change its price, or it closes. Another script can silence a listing this way when you choose to hold it.
+
 ### Get it by transmuting for any item, in the dictionary and Lookup
 
 The transmute calculator now covers every item another item transmutes into (essences, charms, Philosopher's Stone), not only ability books. Best Items' Lookup tab shows it under a transmute route: best catalyst, how many inputs to buy, cost, time and whether buying is cheaper, using your keep list and drop choices. A small amount is charged for the whole inputs it takes, less what the spare outputs are worth by your Keep/Sell choice, and the dictionary and Lookup now give the same answer. The how many? links open Lookup on that item.
