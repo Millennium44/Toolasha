@@ -430,6 +430,33 @@ describe('the walk', () => {
         expect(text()).toContain('Step 2 of 2: Star Gem');
     });
 
+    test('the buttons keep their place between idle, locked and confirm: the status line is always there', async () => {
+        state.protectedCategory = '/item_categories/resource';
+        await startWalk();
+        const layout = () => {
+            const body = walkPanel().querySelector('[data-role="body"]');
+            const roles = [...body.children].map((el) => el.dataset.role);
+            const status = body.querySelector('[data-role="status"]');
+            const buttons = walkPanel().querySelector('[data-role="buttons"]');
+            return {
+                roles,
+                minHeight: status?.style.minHeight,
+                buttonsAfterBody: buttons.previousElementSibling === body,
+                buttons: [...buttons.children].map((b) => `${b.dataset.role}:${b.hidden}`),
+            };
+        };
+        const idle = layout();
+        expect(idle.roles).toContain('status');
+        expect(idle.minHeight).toBe('2.8em');
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(text()).toContain('Unlocks in 3s');
+        expect(layout()).toEqual(idle);
+        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
+        expect(text()).toContain('to confirm');
+        expect(layout()).toEqual(idle);
+    });
+
     test('an unprotected item queues on the first press', async () => {
         await startWalk();
         press('queue');
@@ -458,7 +485,8 @@ describe('the walk', () => {
         await startWalk();
         press('queue');
         await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS * 2 + 10);
-        expect(text()).not.toContain('press Queue it again');
+        expect(text()).not.toContain('to confirm');
+        expect(text()).toContain('Confirm window passed — press Queue it again');
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).not.toHaveBeenCalled();

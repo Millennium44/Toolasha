@@ -69,6 +69,8 @@ const WARN_COLOR = '#f5c542';
  */
 export const PROTECT_LOCK_MS = 3000;
 export const PROTECT_CONFIRM_MS = 3000;
+/** The status line's reserved height: two lines at the panel's line height */
+const STATUS_MIN_HEIGHT = '2.8em';
 
 /**
  * Mean copies per success of a drop table entry.
@@ -473,7 +475,7 @@ class TransmuteQueueWalk {
             token.confirmable = true;
             this._say('Protected category — press Queue it again to confirm.');
             this.timers.scheduleTimeout(() => {
-                if (this.armed === token) this._disarm('');
+                if (this.armed === token) this._disarm('Confirm window passed — press Queue it again');
             }, PROTECT_CONFIRM_MS);
         }, PROTECT_LOCK_MS);
         return false;
@@ -624,9 +626,14 @@ class TransmuteQueueWalk {
                 });
                 buy.appendChild(link);
             }
-            if (this.message || step.problem) {
-                line(this.message || step.problem, 'status', this.message ? WARN_COLOR : GAME_COLORS.textDim);
-            }
+            // Always drawn, with room for two lines, so a message appearing (the protection's lock text above all)
+            // never moves the buttons between the two presses of a confirmation
+            const status = line(
+                this.message || step.problem || '',
+                'status',
+                this.message ? WARN_COLOR : GAME_COLORS.textDim
+            );
+            status.style.minHeight = STATUS_MIN_HEIGHT;
             const slots = readQueueSlots();
             line(slots ? `queue slots: ${slots.used} of ${slots.total} used` : 'queue slots: unknown', 'slots');
         } else if (this.message) {
