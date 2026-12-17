@@ -298,8 +298,14 @@ vi.mock('../../core/storage.js', () => ({
     },
 }));
 
-const nav = vi.hoisted(() => ({ game: null, opened: [], tabSelected: [] }));
-vi.mock('../../utils/item-navigation.js', () => ({ getGameObject: () => nav.game }));
+const nav = vi.hoisted(() => ({ game: null, opened: [], tabSelected: [], dictionary: [] }));
+vi.mock('../../utils/item-navigation.js', () => ({
+    getGameObject: () => nav.game,
+    openItemDictionary: (hrid) => {
+        nav.dictionary.push(hrid);
+        return true;
+    },
+}));
 vi.mock('../../utils/alchemy-navigation.js', () => ({
     openAlchemyOnItem: (_game, ctx) => {
         nav.opened.push(ctx);
@@ -3435,6 +3441,62 @@ describe('the Retransmute/hr sort', () => {
             expect(text).toContain('@ 960 →');
             expect(text).not.toContain('@ 1,000');
             expect(text).toContain('@ 500 →');
+        });
+
+        test('a book the transmuting calculator covers gets a how-many link that opens its dictionary page', () => {
+            const base = bestItems.cachedRankings.transmute[0];
+            const drop = (itemHrid) => ({
+                itemHrid,
+                count: 1,
+                dropRate: 0.5,
+                effectiveDropRate: 0.5,
+                price: 1000,
+                isEssence: false,
+                isRare: false,
+                revenuePerHour: 100,
+                dropsPerHour: 10,
+            });
+            game.initClientData = {
+                itemDetailMap: {
+                    '/items/frenzy': { name: 'Frenzy', abilityBookDetail: { experienceGain: 10 } },
+                    '/items/puncture': { name: 'Puncture', abilityBookDetail: { experienceGain: 10 } },
+                    '/items/revive': { name: 'Revive' },
+                    '/items/vampirism': {
+                        name: 'Vampirism',
+                        alchemyDetail: {
+                            transmuteSuccessRate: 0.5,
+                            transmuteDropTable: [
+                                { itemHrid: '/items/frenzy', dropRate: 0.2, minCount: 1, maxCount: 1 },
+                            ],
+                        },
+                    },
+                },
+            };
+            bestItems.cachedRankings.transmute[0] = {
+                ...base,
+                profitData: {
+                    ...base.profitData,
+                    dropRevenues: [drop('/items/frenzy'), drop('/items/puncture'), drop('/items/revive')],
+                },
+            };
+            bestItems.renderTable();
+            bestItems.modal.querySelector('tbody tr').click();
+
+            // Only the book some other item transmutes into: not a book nothing makes, not a plain item
+            const links = bestItems.modal.querySelectorAll('[data-mwi-book-calc]');
+            expect([...links].map((l) => l.getAttribute('data-mwi-book-calc'))).toEqual(['/items/frenzy']);
+            expect(links[0].textContent).toBe('how many?');
+            nav.dictionary.length = 0;
+            links[0].click();
+            expect(nav.dictionary).toEqual(['/items/frenzy']);
+
+            // With the book calculator's own setting off the dictionary draws no section, so no link
+            bestItems.openModal?.();
+            settings.values.skillbook = false;
+            bestItems.renderTable();
+            bestItems.modal.querySelector('tbody tr').click();
+            expect(bestItems.modal.querySelector('[data-mwi-book-calc]')).toBeNull();
+            delete settings.values.skillbook;
         });
 
         test('a redraw keeps the open breakdown row open, and a second click still closes it', () => {

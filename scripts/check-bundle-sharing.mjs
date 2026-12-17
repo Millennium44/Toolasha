@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/book-transmute.js',
+        // The Item Dictionary calculator, the tooltip pointer and the best-items breakdown link
+        'Pure arithmetic over the game item map; no module state to share.',
+    ],
+    [
         'src/utils/rank-badge-data.js',
         // The leaderboard rank badges (guild) and the chat history extender and persistence (ui) skip the badge text
         'Frozen constants and pure parsing functions; no module state to share.',

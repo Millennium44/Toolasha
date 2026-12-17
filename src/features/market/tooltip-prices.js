@@ -71,6 +71,7 @@ import {
 } from '../../utils/self-use-alchemy.js';
 import { maximizeChainRatio } from '../../utils/decompose-chain-value.js';
 import { getScrollBuffSeconds } from '../../utils/scroll-buff.js';
+import { coveredByTransmuteCalculator } from '../../utils/book-transmute.js';
 import { retransmuteValue, describeRetransmutePolicy, RETRANSMUTE_SETTING } from '../../utils/retransmute-value.js';
 import selfUseWanted, {
     KEEP_SECTION_CLASS,
@@ -252,6 +253,22 @@ function formatInsteadUnitsPerHour(unitsPerHour) {
 /** The heading and list wrapper every tooltip section uses, matching the "Profits:" section */
 function sectionHeading(text) {
     return `<div style="font-weight: bold; margin-bottom: 4px;">${text}</div><div style="font-size: 0.9em; margin-left: 8px;">`;
+}
+
+/**
+ * The muted last line of the "Instead of buying" group for an ability book the Item Dictionary's transmuting
+ * calculator covers: where to find how many source items a number of books takes. Nothing for any other item,
+ * or while the book calculator's own setting is off (the dictionary then draws no calculator).
+ * @param {string} itemHrid
+ * @returns {string}
+ */
+function calculatorHintHTML(itemHrid) {
+    if (!itemHrid || !config.getSetting('skillbook')) return '';
+    if (!coveredByTransmuteCalculator(itemHrid, dataManager.getInitClientData()?.itemDetailMap)) return '';
+    return (
+        `<div style="opacity: 0.7; font-size: 0.9em; margin-top: 2px;">` +
+        'Amounts: item dictionary \u2192 Get it by transmuting</div>'
+    );
 }
 
 /**
@@ -1319,8 +1336,8 @@ class TooltipPrices {
                 INSTEAD_SECTION_CLASS
             );
             div.innerHTML = found.alternatives.length
-                ? this.buildInsteadOfBuyingHTML(found.targetAsk, found.alternatives)
-                : this.buildNoCheaperRouteHTML(found.noRouteUncertain);
+                ? this.buildInsteadOfBuyingHTML(found.targetAsk, found.alternatives, itemHrid)
+                : this.buildNoCheaperRouteHTML(found.noRouteUncertain, itemHrid);
             tooltipText.appendChild(div);
         } catch (error) {
             console.error('[TooltipPrices] Instead-of-buying lines failed:', error);
@@ -1349,8 +1366,8 @@ class TooltipPrices {
                 return;
             }
             section.innerHTML = alternatives.length
-                ? this.buildInsteadOfBuyingHTML(targetAsk, alternatives)
-                : this.buildNoCheaperRouteHTML(noRouteUncertain);
+                ? this.buildInsteadOfBuyingHTML(targetAsk, alternatives, itemHrid)
+                : this.buildNoCheaperRouteHTML(noRouteUncertain, itemHrid);
             section.style.display = '';
             dom.fixTooltipOverflow(tooltipElement, { forceTop: config.getSetting('itemTooltip_pinTop') });
         } catch (error) {
@@ -1362,14 +1379,16 @@ class TooltipPrices {
      * The dim line for an item that has alchemy sources, none of which beat its price on the
      * player's buy side (the ask, bid or bid +1, as the routes were compared).
      * @param {boolean} [uncertain] - A losing route had an unpriced output, so pricing it could change the answer
+     * @param {string} [itemHrid] - The hovered item, for the pointer to the dictionary calculator
      * @returns {string}
      */
-    buildNoCheaperRouteHTML(uncertain = false) {
+    buildNoCheaperRouteHTML(uncertain = false, itemHrid = '') {
         return (
             '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">' +
             sectionHeading('Instead of buying:') +
             `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${escapeAttribute(insteadTitle())}">` +
-            `• No alchemy route beats the ${buySideWord()}${uncertain ? ' (some outputs unpriced)' : ''}</div></div></div>`
+            `• No alchemy route beats the ${buySideWord()}${uncertain ? ' (some outputs unpriced)' : ''}</div>` +
+            `${calculatorHintHTML(itemHrid)}</div></div>`
         );
     }
 
@@ -1377,9 +1396,10 @@ class TooltipPrices {
      * The "Instead of buying" section's contents.
      * @param {number} targetAsk
      * @param {Array<Object>} alternatives - From `liveAlternatives`, cheapest first
+     * @param {string} [itemHrid] - The hovered item, for the pointer to the dictionary calculator
      * @returns {string}
      */
-    buildInsteadOfBuyingHTML(targetAsk, alternatives) {
+    buildInsteadOfBuyingHTML(targetAsk, alternatives, itemHrid = '') {
         if (!alternatives.length) return '';
         const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
         let html =
@@ -1466,7 +1486,7 @@ class TooltipPrices {
             html += `• ${label} ${nameOf(alt.sourceHrid)}: ${headline}${brackets}${caveat}`;
             html += '</div>';
         }
-        html += '</div></div>';
+        html += `${calculatorHintHTML(itemHrid)}</div></div>`;
         return html;
     }
 
