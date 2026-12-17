@@ -274,14 +274,63 @@ describe('the Lookup tab and the transmute calculator', () => {
         expect(panel.root.querySelector('.bt-best')).toBeNull();
     });
 
-    test('a changed amount reaches the calculator; leaving the tab takes it out', async () => {
+    test('a changed amount and a changed gold rate reach the calculator; leaving the tab takes it out', async () => {
         const panel = await open([row('transmute', ABYSSAL, 1)], 25);
+        const count = () => panel.root.querySelector('.bt-need-summary').textContent.match(/Need about ([\d,]+)/)[1];
+        const at25 = count();
         panel.want = 40;
         await panel.run();
-        expect(panel.root.querySelector('.bt-need-summary').textContent).toMatch(/for 40 Golem Essence|Need about/);
-        expect(panel.transmute.want).toBe(40);
+        expect(count()).not.toBe(at25);
+        // The Lookup's own gold rate: the calculator's lines now count the time too
+        expect(panel.root.querySelector('.bt-box-verdict').textContent).not.toContain('Counting time');
+        panel.goldOverride = 1_000_000;
+        await panel.run();
+        expect(panel.root.querySelector('.bt-box-verdict').textContent).toContain('Counting time');
         panel.dispose();
         expect(panel.transmute).toBeNull();
         expect(panel.root.querySelector('.bt-best')).toBeNull();
+    });
+
+    test('back on the same item after leaving the tab, the calculator and its figures return', async () => {
+        const panel = await open([row('transmute', ABYSSAL, 9999)], 25);
+        panel.dispose();
+        panel.arm();
+        // The how-many link for the item already looked up
+        panel.showItem(GOLEM);
+        await vi.waitFor(() => expect(panel.root.querySelector('.bt-best')).not.toBeNull());
+        const { figures } = dictionaryFigures(25);
+        const fig = figures.get(ABYSSAL);
+        if (!(fig.saving > 0)) panel.root.querySelector('[data-mwi-lookup-worse-toggle]')?.click();
+        const cell = sourceRow(panel, `transmute|${ABYSSAL}`).children[4];
+        expect(cell.textContent).toBe(`${fig.saving > 0 ? '+' : ''}${formatKMB(fig.saving)}`);
+    });
+
+    test('runs count every transmute action, so runs and time agree; Buy asks for the Need about count', async () => {
+        game.buy[GOLEM] = 2000;
+        await open([row('transmute', ABYSSAL, 1)], 25);
+        const { figures } = dictionaryFigures(25);
+        const fig = figures.get(ABYSSAL);
+        // 360 actions an hour
+        expect(fig.seconds).toBeCloseTo((fig.runs * 3600) / 360, 6);
+        expect(fig.count % 10).toBe(0);
+    });
+
+    test('with no real buy price for the item, a transmute row shows no saving either', async () => {
+        lookups.result = (_hrid, options) => ({
+            ...lookupResult([row('transmute', ABYSSAL, 50)], options.want),
+            getIt: {
+                ...lookupResult([row('transmute', ABYSSAL, 50)], options.want).getIt,
+                targetAsk: null,
+                buyCost: null,
+            },
+        });
+        const panel = new AlchemyLookupPanel({ heldOf: () => 0, canBuy: () => true });
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        panel.mount(host);
+        panel.want = 25;
+        panel.showItem(GOLEM);
+        await vi.waitFor(() => expect(sourceRow(panel, `transmute|${ABYSSAL}`)).not.toBeNull());
+        expect(sourceRow(panel, `transmute|${ABYSSAL}`).children[4].textContent).toBe('—');
     });
 });

@@ -1471,7 +1471,8 @@ export function createTransmuteSection({ targetHrid, mode = 'dictionary', goldRa
                     costPerUnit: ok ? verdict.costPerBook : null,
                     sideValue: ok ? verdict.sideValuePerBook * wanted : null,
                     count,
-                    runs: count / bulk,
+                    // Every transmute action the route takes (copies transmuted again included), as the time counts them
+                    runs: (e.plan.attemptsPerBook * wanted) / bulk,
                     seconds: secondsFor(e, wanted),
                     catalystHrid: e.terms.catalystHrid ?? null,
                     chosen: e === chosen,

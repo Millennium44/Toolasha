@@ -237,7 +237,6 @@ export class AlchemyLookupPanel {
      */
     showItem(hrid) {
         if (!this.root || !hrid) return;
-        if (this.itemHrid === hrid && this.result?.itemHrid === hrid) return;
         this.itemInput.value = itemName(hrid);
         this.setItem(hrid);
     }
@@ -420,6 +419,8 @@ export class AlchemyLookupPanel {
         }
         this.result = result;
         this.ensureTransmute(result?.itemHrid ?? null);
+        // Every run pushes the amount again: the gold rate or the prices may have moved even when the amount has not
+        if (this.transmute) this.transmute.want = undefined;
         this.render();
         this.checkResale(token);
     }
@@ -543,23 +544,27 @@ export class AlchemyLookupPanel {
             }
             const fig = figures.get(row.sourceHrid);
             if (!fig) continue;
+            // No real buy price for the item: no saving, as for every other route
+            const priced = getIt.targetAsk !== null && getIt.targetAsk !== undefined;
             rows.push({
                 ...row,
-                netSaved: fig.saving,
-                savingPerUnit: fig.savingPerUnit,
+                netSaved: priced ? fig.saving : null,
+                savingPerUnit: priced ? fig.savingPerUnit : null,
                 effectiveCost: fig.costPerUnit,
                 runs: fig.runs,
                 seconds: fig.seconds ?? row.seconds,
                 extrasValue: fig.sideValue ?? 0,
                 partlyUnpriced: false,
                 heldDiscount: 0,
+                // What Buy fills: the calculator's "Need about" count, not runs times the action's items
+                needCount: fig.count,
                 fromCalculator: true,
                 result: { ...row.result, winningCatalystHrid: fig.catalystHrid },
             });
         }
         const rank = (row) => (row.netSaved === null || row.netSaved === undefined ? -Infinity : row.netSaved);
         rows.sort((a, b) => rank(b) - rank(a));
-        return { ...getIt, rows };
+        return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
     }
 
     /**
@@ -654,6 +659,12 @@ export class AlchemyLookupPanel {
             return;
         }
         if (result.itemHrid !== this.itemHrid) return;
+        // The calculator is rebuilt here too, so a tab that was left (which takes it out) and shown again on the same
+        // item never draws the transmute rows without it
+        if (result.status === 'ok' && !this.transmute) {
+            this.ensureTransmute(result.itemHrid);
+            if (this.transmute) this.transmute.want = undefined;
+        }
         if (this.transmute?.hrid === result.itemHrid && result.getIt?.want > 0) this.transmuteHost.style.display = '';
         this.section(this.getItEl, 'GET IT', () => this.drawGetIt(result));
         this.section(this.useItEl, 'USE IT', () => this.drawUseIt(result));
@@ -701,7 +712,9 @@ export class AlchemyLookupPanel {
         const source = itemName(row.sourceHrid);
         // Whole runs are what Set up fills in, so whole runs are what the stock has to cover
         // the gross recipe requirement: Repeat cannot start without every copy in hand, returns come later
-        const wholeNeed = Math.ceil(runs * (row.inputBulk ?? row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
+        const wholeNeed = row.fromCalculator
+            ? row.needCount
+            : Math.ceil(runs * (row.inputBulk ?? row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
         const shortfall = Math.max(0, wholeNeed - Math.floor(row.held ?? 0));
         const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false;
         const buy = () =>
@@ -828,7 +841,8 @@ export class AlchemyLookupPanel {
             `You hold ${qtyText(held)}. ${this.hooks.canBuy?.() === false ? 'Market value' : 'Buying cost'} is the best listing × amount; deeper listings may cost more. ` +
             'Every output marked Keep, Sell, Retransmute or Ignore below counts that way here only, never in your ' +
             'saved list. An output starts on Keep only if you marked it to keep; otherwise on whichever of Sell ' +
-            'and Retransmute pays more (Sell where retransmuting is not offered).' +
+            'and Retransmute pays more (Sell where retransmuting is not offered). Transmute rows are costed by the ' +
+            'transmute calculator under this table instead: its own drop choices, and copies you hold not discounted.' +
             (result.retransmuteEnabled === false
                 ? ' Retransmute is turned off in settings (Alchemy panel: Retransmute figure for Transmute).'
                 : result.goldPerHour > 0
@@ -869,7 +883,9 @@ export class AlchemyLookupPanel {
         if (getIt.rows.length === 0) {
             const empty = el('div', `color: ${GAME_COLORS.textDim};`);
             if (result.sourceCount === 0) empty.textContent = 'No alchemy action yields this item.';
-            else if (getIt.unpricedSources > 0) {
+            else if (getIt.calculatorDropped) {
+                empty.textContent = 'No route here can be costed; the transmute calculator below says why.';
+            } else if (getIt.unpricedSources > 0) {
                 empty.textContent =
                     `${getIt.unpricedSources} source(s) have no real price (only an estimate, or no listing), ` +
                     'so none can be costed.';
@@ -914,7 +930,7 @@ export class AlchemyLookupPanel {
             if (label.startsWith('Saves vs')) {
                 th.title =
                     `For the amount wanted, against ${this.hooks.canBuy?.() === false ? 'its market value' : 'buying it'}; copies of the source you hold are charged at ` +
-                    'their sell price after tax. The list is ranked by this figure.';
+                    "their sell price after tax (transmute rows: the calculator's figure, no discount). The list is ranked by this figure.";
             }
             if (label === 'Side outputs') {
                 th.title =
