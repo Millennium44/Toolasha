@@ -2722,9 +2722,19 @@ describe('a shorthand number box (the alchemy gold rate)', () => {
         expect(mocks.settingsMap[ID].value).toBe(expected);
     });
 
-    test('shows the parsed value back', async () => {
+    test('shows the parsed value back with digit groups', async () => {
         const input = await typeRate('3m');
-        expect(input.value).toBe('3000000');
+        expect(input.value).toBe('3,000,000');
+    });
+
+    test('draws a stored amount with digit groups, and that text saves back unchanged', async () => {
+        mocks.settingsMap[ID] = { id: ID, type: 'number', value: 3300000 };
+        document.body.innerHTML = '';
+        drawPanel();
+        expect(document.getElementById(ID).value).toBe('3,300,000');
+        const input = await typeRate(document.getElementById(ID).value);
+        expect(mocks.settingsMap[ID].value).toBe(3300000);
+        expect(input.value).toBe('3,300,000');
     });
 
     test('text that is not an amount is refused and the previous value kept', async () => {

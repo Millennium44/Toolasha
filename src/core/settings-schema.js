@@ -2320,6 +2320,7 @@ export const settingsGroups = {
                 id: 'market_bulkSellMinListingValue',
                 label: 'Market: Bulk sell minimum stack value for a sell listing',
                 type: 'number',
+                shorthand: true,
                 default: 1500000,
                 min: 0,
                 help: 'Stacks worth less than this (count × ask price) are insta-sold to the best bid instead of using up a sell listing slot. 0 turns this rule off. Default: 1,500,000.',

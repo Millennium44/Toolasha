@@ -189,6 +189,17 @@ export function mutationsAddToSettingsPanel(mutations) {
     return false;
 }
 
+/**
+ * What an amount box (a shorthand number setting) shows: digit groups, so 3300000 reads 3,300,000.
+ * Commas always read back: the shorthand parser takes them in every game number format.
+ * @param {*} value - The stored value
+ * @returns {string}
+ */
+function shorthandDisplay(value) {
+    const n = Number(value);
+    return value !== '' && value !== null && Number.isFinite(n) ? n.toLocaleString('en-US') : String(value ?? '');
+}
+
 class SettingsUI {
     constructor() {
         this.config = config;
@@ -1207,7 +1218,7 @@ class SettingsUI {
                         id="${settingId}"
                         class="toolasha-number-input"
                         data-shorthand="true"
-                        value="${value}"
+                        value="${shorthandDisplay(value)}"
                         title="Digits or K/M/B, e.g. 3m">
                 `;
                 }
@@ -3053,7 +3064,7 @@ class SettingsUI {
             input.classList.remove('toolasha-input-invalid');
             input.style.borderColor = '';
             input.title = `Digits or K/M/B, e.g. 3m (saved as ${value.toLocaleString('en-US')})`;
-            input.value = String(value);
+            input.value = shorthandDisplay(value);
         } else if (type === 'number' || type === 'slider') {
             const typed = parseFloat(input.value);
             if (!Number.isFinite(typed)) {

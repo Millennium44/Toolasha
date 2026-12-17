@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Big amounts in settings show commas
+
+The gold rate box now shows 3,300,000 instead of 3300000, and the bulk sell minimum stack value works the same way, so it also accepts amounts like 1.5m.
+
 ### Transmute calculator's catalyst follows what you hold
 
 The catalyst Best picks for an order is now worked out again when the inputs you hold change, so holding enough inputs can switch it (for example from Prime to none) without changing the amount first.
