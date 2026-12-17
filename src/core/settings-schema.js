@@ -3154,8 +3154,8 @@ export const settingsGroups = {
             },
             skillbook: {
                 id: 'skillbook',
-                label: 'Skill books: Show books needed to reach target level (in the ability book item dictionary window)',
-                help: 'Also draws Get it by transmuting in the item dictionary for any item another item transmutes into: what to buy and transmute, how many, and whether it beats buying.',
+                label: 'Book and transmute calculators: books needed to reach a level, and Get it by transmuting (item dictionary)',
+                help: 'In the item dictionary: for ability books, how many books reach a target level; for any item another item transmutes into, what to buy and transmute, how many, and whether it beats buying.',
                 type: 'checkbox',
                 default: true,
             },
