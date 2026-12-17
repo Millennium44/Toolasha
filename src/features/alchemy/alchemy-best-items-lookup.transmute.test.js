@@ -275,6 +275,42 @@ describe('the Lookup tab and the transmute calculator', () => {
         expect(net.title).toContain('Catalyst/tea not counted');
     });
 
+    test('a source priced only by an estimate is marked, has no Buy and never ranks above a real quote (Codex review)', async () => {
+        game.buy[GOLEM] = 2000;
+        // No seller of either input: an official value stands in, so the calculator still costs one
+        game.estimated = new Set([ABYSSAL, TWILIGHT]);
+        lookups.result = (_hrid, options) => lookupResult([row('decompose', MAGNET, 314)], options.want);
+        const bought = [];
+        const panel = new AlchemyLookupPanel({
+            heldOf: () => 0,
+            canBuy: () => true,
+            buy: (items) => bought.push(items),
+            setUp: () => {},
+        });
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        panel.mount(host);
+        panel.want = 25;
+        panel.root.querySelector('[data-mwi-lookup-want]').value = '25';
+        panel.showItem(GOLEM);
+        await vi.waitFor(() => expect(sourceRow(panel, `transmute|${ABYSSAL}`)).not.toBeNull());
+        const fig = panel.transmute.section.figures().get(ABYSSAL);
+        // Its estimated figure would beat Magnet's
+        expect(fig.estimated).toBe(true);
+        expect(fig.saving).toBeGreaterThan(314);
+        const keys = [...panel.root.querySelectorAll('[data-mwi-lookup-source]')].map((tr) =>
+            tr.getAttribute('data-mwi-lookup-source')
+        );
+        expect(keys[0]).toBe(`decompose|${MAGNET}`);
+        expect(verdict(panel)).toMatch(/^Best: Decompose Magnet/);
+        const estimatedRow = sourceRow(panel, `transmute|${ABYSSAL}`);
+        expect(estimatedRow.children[4].textContent.startsWith('~')).toBe(true);
+        expect(estimatedRow.children[4].title).toContain('Estimated price, no seller');
+        expect(estimatedRow.querySelector('[data-mwi-lookup-buy]')).toBeNull();
+        // The calculator still shows the estimate, qualified
+        expect(panel.root.querySelector('[data-mwi-lookup-transmute]').textContent).toContain('(estimated)');
+    });
+
     test('a decompose route that beats the rest is still named best, with its own figure', async () => {
         game.buy[GOLEM] = 50;
         const panel = await open([row('decompose', MAGNET, 314), row('transmute', ABYSSAL, 9999)]);

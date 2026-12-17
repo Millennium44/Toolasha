@@ -585,6 +585,8 @@ export class AlchemyLookupPanel {
             retransmutes: fig.retransmutes ?? [],
             // Catalyst or tea spend with no figure: the cost is short, the saving at most what it shows
             spendIncomplete: fig.incomplete ?? [],
+            // The source's price is only an estimate: nobody sells it there, so no Buy and never Best over a quote
+            sourceEstimated: Boolean(fig.estimated),
             // The calculator's time; unknown when an item in its chain has no action speed
             seconds: fig.seconds,
             extrasValue: fig.sideValue ?? 0,
@@ -617,7 +619,9 @@ export class AlchemyLookupPanel {
         const rank = (row) => (row.netSaved === null || row.netSaved === undefined ? -Infinity : row.netSaved);
         // A route whose figure leaves a cost out never ranks above one costed in full
         const short = (row) => (row.spendIncomplete?.length ? 1 : 0);
-        rows.sort((a, b) => short(a) - short(b) || rank(b) - rank(a));
+        // ...and one costed on an estimated price (no seller) never ranks above one on a real quote
+        const guessed = (row) => (row.sourceEstimated ? 1 : 0);
+        rows.sort((a, b) => guessed(a) - guessed(b) || short(a) - short(b) || rank(b) - rank(a));
         // The calculator shows the top transmute route, so the two name the same input
         transmute.section.lead?.(rows.find((row) => row.actionType === 'transmute')?.sourceHrid ?? null);
         return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
@@ -780,7 +784,8 @@ export class AlchemyLookupPanel {
             ? row.needCount
             : Math.ceil(runs * (row.inputBulk ?? row.inputPerRun ?? row.inputUnits / row.runs) - 1e-9);
         const shortfall = Math.max(0, wholeNeed - Math.floor(row.held ?? 0));
-        const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false;
+        // An estimated price has no seller behind it: there is nothing to buy at it
+        const canBuy = Boolean(this.hooks.buy) && this.hooks.canBuy?.() !== false && !row.sourceEstimated;
         const buy = () =>
             this.hooks.buy(
                 [{ itemHrid: row.sourceHrid, name: source, count: shortfall }],
@@ -800,7 +805,8 @@ export class AlchemyLookupPanel {
             } else {
                 const button = make(
                     'Set up',
-                    `You hold none of ${source}; get some first`,
+                    `You hold none of ${source}; get some first` +
+                        (row.sourceEstimated ? ' (estimated price, no seller)' : ''),
                     'data-mwi-lookup-setup',
                     () => {}
                 );
@@ -864,9 +870,10 @@ export class AlchemyLookupPanel {
             }
             return valued ? `Best: no route beats its market value of ${price}` : `Best: buy it at ${price}`;
         }
-        const gain = `${best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)}`;
+        const gain = `${best.sourceEstimated ? '~' : best.partlyUnpriced ? '≥' : ''}${money(best.netSaved)}`;
         return (
-            `Best: ${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → ` +
+            `${best.sourceEstimated ? 'Estimated only (no seller of the input)' : 'Best'}: ` +
+            `${ACTION_LABELS[best.actionType] || best.actionType} ${itemName(best.sourceHrid)} → ` +
             (valued
                 ? `worth ${gain} more than its market value of ${price} `
                 : `saves ${gain} vs buying at ${price} `) +
@@ -886,7 +893,8 @@ export class AlchemyLookupPanel {
         {
             const name = itemName(target);
             const rows = getIt.rows || [];
-            const priced = rows.filter((row) => Number.isFinite(row.savingPerUnit));
+            // A saving on an estimated input price is no offer anyone makes: the header names real quotes only
+            const priced = rows.filter((row) => Number.isFinite(row.savingPerUnit) && !row.sourceEstimated);
             const best = priced.reduce((top, row) => (top && top.savingPerUnit >= row.savingPerUnit ? top : row), null);
             // A saving worked out with some input unpriced is a floor, as in the table
             if (getIt.targetAsk === null) this.summaryText = `${name} \u2014 no buy price`;
@@ -1032,6 +1040,8 @@ export class AlchemyLookupPanel {
             const short = row.spendIncomplete?.length > 0;
             const bound = row.partlyUnpriced && !short ? '≤' : short && !row.partlyUnpriced ? '≥' : '';
             const netBound = row.partlyUnpriced && !short ? '≥' : short && !row.partlyUnpriced ? '≤' : '';
+            // An estimated input price (no seller) marks both figures as approximate
+            const approx = row.sourceEstimated ? '~' : '';
             const resale = row.lines.map((line) => this.resaleNote(line)).filter((note) => note?.flagged);
             const sourceCell = el('td', CELL_LEFT, itemName(row.sourceHrid));
             if (row.held > 0) {
@@ -1051,8 +1061,8 @@ export class AlchemyLookupPanel {
                 ],
                 null,
                 [ACTION_LABELS[row.actionType] || row.actionType, CELL_LEFT],
-                [`${bound}${money(row.effectiveCost)}`, CELL],
-                [row.netSaved === null ? '—' : `${netBound}${signed(row.netSaved)}`, CELL],
+                [`${approx}${bound}${money(row.effectiveCost)}`, CELL],
+                [row.netSaved === null ? '—' : `${approx}${netBound}${signed(row.netSaved)}`, CELL],
                 [
                     `${qtyText(Math.ceil((row.sourceRuns ?? row.runs) - 1e-9))} runs${this.retransmuteNote(row) ? ' + retransmutes' : ''} · ${Number.isFinite(row.seconds) ? timeReadable(row.seconds) : 'time unknown'}`,
                     CELL,
@@ -1076,7 +1086,8 @@ export class AlchemyLookupPanel {
                       `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.` +
                       (short
                           ? ` Catalyst/tea not counted (spend of ${row.spendIncomplete.map(itemName).join(', ')} has no price): the saving is at most this.`
-                          : '');
+                          : '') +
+                      (row.sourceEstimated ? ` Estimated price, no seller of ${itemName(row.sourceHrid)}.` : '');
             if (resale.length) tr.children[6].title = 'Some extras would take over a day of market volume to sell';
             // The runs are the source's own; the time also counts the other outputs transmuted again after it
             if (row.retransmutes?.length) tr.children[5].title = this.retransmuteNote(row).trim();

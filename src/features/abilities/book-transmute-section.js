@@ -1798,7 +1798,7 @@ export function createTransmuteSection({
          * Every source's figures for the amount wanted, from the evaluation the section draws: what a caller that
          * ranks routes (the Lookup) shows, so the two never disagree. Null until the section is ready.
          * @returns {Map<string, Object>|null} By source: `{saving, savingPerUnit, costPerUnit, sideValue, count, runs,
-         *   seconds, catalystHrid, chosen}`; `saving` is null when a price is missing
+         *   seconds, catalystHrid, chosen, estimated}`; `saving` is null when a price is missing
          */
         figures() {
             if (!state.ready || state.disposed) return null;
@@ -1839,6 +1839,8 @@ export function createTransmuteSection({
                         .filter((entry, i) => i > 0 && entry.attempts > 0),
                     // Catalyst or tea spend with no figure: the cost is left short and the saving is a ceiling
                     incomplete: ok ? e.incomplete.slice() : [],
+                    // The source's price is an estimate (no seller lists it): the figures are not a real quote
+                    estimated: Boolean(e.sourceEstimated),
                     seconds: secondsFor(e, wanted),
                     catalystHrid: e.terms.catalystHrid ?? null,
                     chosen: e === chosen,

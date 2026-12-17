@@ -563,6 +563,13 @@ describe('transmute rows through the real lookup', () => {
 
         test('held copies that make the dearer source the cheaper one move both', async () => {
             await openGolem();
+            console.log(
+                'ROWS',
+                qa('[data-mwi-lookup-source]')
+                    .map((r) => r.getAttribute('data-mwi-lookup-source') + ' ' + r.textContent)
+                    .join(' | '),
+                shownName()
+            );
             check('Abyssal Essence');
             // Twilight held: charged at 57 (60 after tax) instead of 104, it now costs less than Abyssal for 25
             fakes.held = { [TWILIGHT]: 1000 };
@@ -572,14 +579,19 @@ describe('transmute rows through the real lookup', () => {
             check('Twilight Essence');
         });
 
-        test("a source the calculator prices by an estimate still shows when it is the Lookup's best", async () => {
-            // Twilight much cheaper, but its buy price in the calculator's reads is an estimate: the calculator alone
-            // would show Abyssal
+        test('a source priced only by an estimate never leads over one with a real quote (Codex review)', async () => {
+            // Twilight much cheaper, but its buy price is only an estimate (no seller): it is never named Best over
+            // Abyssal's real quote, its figures are marked approximate and it has no Buy
             fakes.prices[TWILIGHT] = { ask: 20, bid: 15 };
             fakes.estimated = new Set([TWILIGHT]);
             await openGolem();
-            check('Twilight Essence');
-            expect(shownName()).toMatch(/^Best:/);
+            expect(shownName()).toMatch(/^Best: transmute Abyssal Essence/);
+            const verdict = qa('[data-mwi-lookup-verdict]')[0].textContent;
+            expect(verdict).not.toContain('Twilight');
+            const twilight = qa(`[data-mwi-lookup-source="transmute|${TWILIGHT}"]`)[0];
+            expect(twilight.children[3].textContent.startsWith('~')).toBe(true);
+            expect(twilight.children[4].textContent.startsWith('~')).toBe(true);
+            expect(twilight.querySelector('[data-mwi-lookup-buy]')).toBeNull();
         });
 
         test('a source the player picks in the calculator stays shown, as Chosen', async () => {
