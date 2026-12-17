@@ -59,6 +59,7 @@ import {
     findTab,
     getAssignedItemSet,
     shownTabEntries,
+    tabClaimPlan,
     addLoadoutBinding,
     syncLoadoutBinding,
     cleanOrphanedBindings,
@@ -2558,13 +2559,14 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 }
             } else {
                 // Collapsed — claim own items if topTabPriority so lower tabs can't show them.
-                if (config.getSetting('inventoryTabs_topTabPriority')) {
+                const plan = tabClaimPlan(tab, config.getSetting('inventoryTabs_topTabPriority'));
+                if (plan.own) {
                     for (const hrid of tab.items) {
                         if (hrid !== LINEBREAK_HRID) this._claimTilesForHrid(hrid, tileMap);
                     }
                 }
                 // Remove children's items only.
-                this._removeTilesFromMapForChildren(tab.children, tileMap);
+                if (plan.descendants) this._removeTilesFromMapForChildren(tab.children, tileMap);
             }
         }
     }
@@ -3196,7 +3198,15 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     _transmuteButton(tab) {
         try {
             if (tab.transmuteButton !== true) return null;
-            if (!transmuteQueueWalk() || !hasTransmutableEntry(shownTabEntries(this._config, tab))) return null;
+            if (
+                !transmuteQueueWalk() ||
+                !hasTransmutableEntry(
+                    shownTabEntries(this._config, tab, {
+                        topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
+                    })
+                )
+            )
+                return null;
         } catch (error) {
             console.error('[CustomTabs] Transmute check failed:', error);
             return null;
@@ -3211,7 +3221,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // The header's own click opens and closes the tab
             event.stopPropagation();
             const walk = transmuteQueueWalk();
-            const result = walk?.start({ tabName: tab.name, entries: shownTabEntries(this._config, tab) });
+            const result = walk?.start({
+                tabName: tab.name,
+                entries: shownTabEntries(this._config, tab, {
+                    topTabPriority: config.getSetting('inventoryTabs_topTabPriority'),
+                }),
+            });
             if (result && !result.started && !result.shown && result.message) {
                 button.textContent = result.message;
                 setTimeout(() => {
@@ -3482,7 +3497,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             }
 
             // Consume own items so lower tabs cannot claim them (topmost-tab-wins priority)
-            if (config.getSetting('inventoryTabs_topTabPriority')) {
+            const plan = tabClaimPlan(tab, config.getSetting('inventoryTabs_topTabPriority'));
+            if (plan.own) {
                 for (const hrid of tab.items) {
                     if (hrid !== LINEBREAK_HRID) {
                         this._claimTilesForHrid(hrid, tileMap);
@@ -3491,7 +3507,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 }
             }
 
-            this._removeTilesFromMapForChildren(tab.children, tileMap);
+            if (plan.descendants) this._removeTilesFromMapForChildren(tab.children, tileMap);
         }
 
         return orderCounter;

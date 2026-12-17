@@ -2014,18 +2014,72 @@ export function collectItemsAboveTab(config, tabId) {
 }
 
 /**
- * The entries a tab draws, in its own order: the tab's `items` less everything a tab above it claims first (the
- * renderer gives an item to the first tab that names it; the Bulk Sell Assistant uses the same set as its keep-list).
- * Line breaks are dropped. With no config (or a tab the config no longer holds) it is the tab's own entries.
+ * What a tab takes from the inventory before the tabs below it get a turn: the one claim rule the renderer
+ * (`custom-tabs-ui.js`, both layout passes) and {@link shownTabEntries} share.
+ * An open tab draws its own items and its children draw theirs. A collapsed tab draws nothing: it still claims its
+ * own items when "Items visible in topmost tab only" is on (otherwise it releases them to the tabs below), and its
+ * children, hidden with it, always keep theirs.
+ * @param {{open?: boolean}} tab
+ * @param {boolean} topTabPriority - The `inventoryTabs_topTabPriority` setting
+ * @returns {{own: boolean, descendants: boolean}} Whether the tab claims its own items; whether it claims every
+ *   descendant's items (a collapsed tab) rather than leaving each child to claim its own
+ */
+export function tabClaimPlan(tab, topTabPriority) {
+    const open = Boolean(tab?.open);
+    return { own: open || Boolean(topTabPriority), descendants: !open };
+}
+
+/**
+ * Every item a tab's turn in the renderer finds already taken: what the tabs above it claim, by `tabClaimPlan`.
+ * Null when the tab is not drawn at all (a collapsed ancestor hides it) or does not exist.
+ * @param {Object} config
+ * @param {string} tabId
+ * @param {boolean} topTabPriority
+ * @returns {Set<string>|null}
+ */
+export function claimedBeforeTab(config, tabId, topTabPriority) {
+    const claimed = new Set();
+    const add = (tab) => {
+        for (const hrid of tab.items) if (hrid !== LINEBREAK_HRID) claimed.add(hrid);
+    };
+    const addAll = (tab) => {
+        add(tab);
+        tab.children.forEach(addAll);
+    };
+    let found = false;
+    const walk = (tabs) => {
+        for (const tab of tabs) {
+            if (found) return;
+            if (tab.id === tabId) {
+                found = true;
+                return;
+            }
+            const plan = tabClaimPlan(tab, topTabPriority);
+            if (plan.own) add(tab);
+            if (plan.descendants) tab.children.forEach(addAll);
+            else walk(tab.children);
+        }
+    };
+    walk(config?.tabs || []);
+    return found ? claimed : null;
+}
+
+/**
+ * The entries a tab draws, in its own order: the tab's `items` less what the tabs above it have claimed
+ * ({@link claimedBeforeTab}, so an earlier tab's open or collapsed state and the topmost-tab setting count).
+ * Line breaks are dropped. With no config (or a tab the config no longer holds) it is the tab's own entries; a tab a
+ * collapsed ancestor hides draws none.
  * @param {Object|null|undefined} config
  * @param {{id?: string, items: string[]}} tab
+ * @param {{topTabPriority?: boolean}} [options]
  * @returns {string[]}
  */
-export function shownTabEntries(config, tab) {
+export function shownTabEntries(config, tab, { topTabPriority = true } = {}) {
     const items = (tab?.items || []).filter((hrid) => hrid !== LINEBREAK_HRID);
     if (!config?.tabs || !tab?.id || !findTab(config, tab.id)) return items;
-    const above = collectItemsAboveTab(config, tab.id);
-    return items.filter((hrid) => !above.has(hrid));
+    const claimed = claimedBeforeTab(config, tab.id, topTabPriority);
+    if (!claimed) return [];
+    return items.filter((hrid) => !claimed.has(hrid));
 }
 
 // ---------------------------------------------------------------------------

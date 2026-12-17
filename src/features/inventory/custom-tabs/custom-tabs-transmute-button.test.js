@@ -131,7 +131,7 @@ describe('Queue alchemy header button', () => {
         const config = {
             version: 1,
             tabs: [
-                { id: 'a', name: 'A', items: ['/items/cheese', '/items/plum'], children: [] },
+                { id: 'a', name: 'A', open: true, items: ['/items/cheese', '/items/plum'], children: [] },
                 {
                     id: 'tx',
                     name: 'TX',
