@@ -256,6 +256,25 @@ describe('the Lookup tab and the transmute calculator', () => {
         expect(panel.root.querySelector('.bt-best').textContent).toMatch(/^Chosen: transmute Abyssal Essence/);
     });
 
+    test('a transmute route whose tea spend has no figure is marked a ceiling and never outranks a full one (Codex review)', async () => {
+        game.buy[GOLEM] = 2000;
+        // An unpriced drink: the calculator's spend is incomplete
+        game.terms = (hrid, setup) => ({ ...terms(hrid, setup), spendIncomplete: true });
+        const panel = await open([row('decompose', MAGNET, 314), row('transmute', ABYSSAL, -5)]);
+        const fig = panel.transmute.section.figures().get(ABYSSAL);
+        // Its figure leaves a cost out, yet would beat Magnet's
+        expect(fig.incomplete).toContain(ABYSSAL);
+        expect(fig.saving).toBeGreaterThan(314);
+        const keys = [...panel.root.querySelectorAll('[data-mwi-lookup-source]')].map((tr) =>
+            tr.getAttribute('data-mwi-lookup-source')
+        );
+        expect(keys).toEqual([`decompose|${MAGNET}`, `transmute|${ABYSSAL}`]);
+        expect(verdict(panel)).toMatch(/^Best: Decompose Magnet/);
+        const net = sourceRow(panel, `transmute|${ABYSSAL}`).children[4];
+        expect(net.textContent.startsWith('≤')).toBe(true);
+        expect(net.title).toContain('Catalyst/tea not counted');
+    });
+
     test('a decompose route that beats the rest is still named best, with its own figure', async () => {
         game.buy[GOLEM] = 50;
         const panel = await open([row('decompose', MAGNET, 314), row('transmute', ABYSSAL, 9999)]);

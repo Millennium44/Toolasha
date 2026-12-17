@@ -927,7 +927,11 @@ export function createTransmuteSection({
      */
     function evaluationsNow() {
         const key = evaluationKey();
-        if (evaluationCache.key !== key) evaluationCache = { key, evaluations: evaluateAll(key) };
+        // Best's catalyst is chosen for the order (whole inputs, spares, held copies), so the amount is part of it
+        const wanted = Math.ceil(state.books) > 0 ? Math.ceil(state.books) : null;
+        if (evaluationCache.key !== key || evaluationCache.wanted !== wanted) {
+            evaluationCache = { key, wanted, evaluations: evaluateAll(key, wanted) };
+        }
         return evaluationCache.evaluations;
     }
     /**
@@ -974,7 +978,7 @@ export function createTransmuteSection({
             }
             for (const choice of [...BEST_CANDIDATES, null]) {
                 const key = evaluationKey();
-                if (evaluationCache.key === key || state.disposed) return;
+                if (state.disposed) return;
                 if (catalystRuns.key === key && catalystRuns.runs.has(choice)) continue;
                 evaluateAtFor(choice, key);
                 await yieldFn();
@@ -1189,21 +1193,35 @@ export function createTransmuteSection({
 
     /**
      * Every source costed. Under Best each source takes the catalyst (none, type-specific, prime) with the lowest
-     * net cost per book, by the same figure the ranking and the verdict use (fees, catalyst and tea, resale of the
-     * other drops, time when a gold rate is set). A catalyst whose spend has no figure (unpriced) is unknown and
-     * never wins; a source with no catalyst that qualifies, or no priced net cost to compare, falls back to the
-     * alchemy panel's catalyst and says so.
+     * cost for the amount wanted: the whole order the verdict costs (whole inputs, spares, held copies), so a small
+     * order is never given the catalyst that only wins per book. With no amount, the net cost per book. A catalyst
+     * whose spend has no figure (unpriced) is unknown and never wins; a source with no catalyst that qualifies, or no
+     * priced net cost to compare, falls back to the alchemy panel's catalyst and says so.
+     * @param {string} key - From `evaluationKey`
+     * @param {number|null} wanted - The amount wanted
      * @returns {Object[]}
      */
-    function evaluateAll(key) {
+    function evaluateAll(key, wanted = null) {
         if (state.catalystChoice !== 'best') return evaluateAt(state.catalystChoice);
         const runs = new Map([...BEST_CANDIDATES, null].map((choice) => [choice, evaluateAtFor(choice, key)]));
         const qualifies = (e) => e.plan && e.net?.status === 'ok' && e.incomplete.length === 0;
+        const costOf = (e) => {
+            if (!(wanted > 0)) return e.net.costPerBook;
+            // Ranked on cost, which needs no price for the item itself
+            const order = verdictOf(e, wanted, { targetPrice: 0 });
+            return order.status === 'ok' ? order.costTotal : e.net.costPerBook * wanted;
+        };
         return sources.map((_, i) => {
             let best = null;
+            let bestCost = Infinity;
             for (const choice of BEST_CANDIDATES) {
                 const e = runs.get(choice)[i];
-                if (qualifies(e) && (!best || e.net.costPerBook < best.net.costPerBook - 1e-9)) best = e;
+                if (!qualifies(e)) continue;
+                const cost = costOf(e);
+                if (!best || cost < bestCost - 1e-9) {
+                    best = e;
+                    bestCost = cost;
+                }
             }
             return best ? { ...best, bestFallback: false } : { ...runs.get(null)[i], bestFallback: true };
         });
@@ -1721,6 +1739,15 @@ export function createTransmuteSection({
      * @param {number} wanted
      * @returns {Object}
      */
+    /**
+     * Attempts on the source itself per book (copies of other outputs transmuted again are not on it).
+     * @param {Object} plan
+     * @returns {number}
+     */
+    function sourceAttempts(plan) {
+        return plan.attemptsByMember?.[0] ?? plan.attemptsPerBook;
+    }
+
     function verdictOf(e, wanted, { targetPrice = e.targetPrice } = {}) {
         const verdict = transmuteOrderVerdict({
             plan: e.plan,
@@ -1786,6 +1813,17 @@ export function createTransmuteSection({
                     partial: ok ? verdict.partial : false,
                     // Every transmute action the order takes (copies transmuted again included), as the time counts them
                     runs: (e.plan.attemptsPerBook * wanted * orderScale(e.plan, wanted, bulk)) / bulk,
+                    // The actions on the source alone (what Repeat on it takes), and the attempts on each other output
+                    // transmuted again after it
+                    sourceRuns: (sourceAttempts(e.plan) * wanted * orderScale(e.plan, wanted, bulk)) / bulk,
+                    retransmutes: (e.plan.attemptsByMember ?? [])
+                        .map((attempts, i) => ({
+                            itemHrid: e.plan.transmuted[i],
+                            attempts: attempts * wanted * orderScale(e.plan, wanted, bulk),
+                        }))
+                        .filter((entry, i) => i > 0 && entry.attempts > 0),
+                    // Catalyst or tea spend with no figure: the cost is left short and the saving is a ceiling
+                    incomplete: ok ? e.incomplete.slice() : [],
                     seconds: secondsFor(e, wanted),
                     catalystHrid: e.terms.catalystHrid ?? null,
                     chosen: e === chosen,

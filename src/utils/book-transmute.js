@@ -294,7 +294,7 @@ function solveSystem(a, columns) {
  *   time figure, `hoursPerAttempt` (one item's share of an action)
  * @param {Iterable<string>} [input.retransmute] - Members, other than the source, whose copies are transmuted
  *   again. The source's own returned copies always are. A name that is not a member is ignored
- * @returns {{sourceItemsPerBook: number, attemptsPerBook: number, runningCostPerBook: number,
+ * @returns {{sourceItemsPerBook: number, attemptsPerBook: number, attemptsByMember: number[], runningCostPerBook: number,
  *   selfPerAttempt: number, perAttempt: number, transmuted: string[],
  *   sides: Array<{itemHrid: string, perBook: number}>}|null} Null when the source cannot make the book, or the
  *   chain never uses anything up. `sides` are the drops that are neither transmuted again nor the book
@@ -348,15 +348,21 @@ export function chainPlan({ sourceHrid, targetHrid, members, retransmute = [] })
         Array(n).fill(1),
         fee,
         hours,
+        // Attempts on each member alone: a unit column per member
+        ...ids.map((_, j) => ids.map((__, i) => (i === j ? 1 : 0))),
         ...sideHrids.map((hrid) => sideRates.get(hrid)),
     ]);
     if (!solved) return null;
-    const [f, attempts, costs, timeHours, ...sideSolved] = solved;
+    const [f, attempts, costs, timeHours, ...rest] = solved;
+    const byMember = rest.slice(0, n);
+    const sideSolved = rest.slice(n);
     if (!(f[0] > 1e-12)) return null;
 
     return {
         sourceItemsPerBook: 1 / f[0],
         attemptsPerBook: attempts[0] / f[0],
+        // Of those, the attempts on each member (the source first), in `transmuted` order
+        attemptsByMember: byMember.map((column) => column[0] / f[0]),
         runningCostPerBook: costs[0] / f[0],
         hoursPerBook: timeHours[0] / f[0],
         selfPerAttempt: q[0][0],

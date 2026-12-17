@@ -580,6 +580,11 @@ export class AlchemyLookupPanel {
             savingPerUnit: priced ? fig.savingPerUnit : null,
             effectiveCost: fig.costPerUnit,
             runs: fig.runs,
+            // Repeat on the source takes its own actions only; other outputs transmuted again follow after it
+            sourceRuns: fig.sourceRuns ?? fig.runs,
+            retransmutes: fig.retransmutes ?? [],
+            // Catalyst or tea spend with no figure: the cost is short, the saving at most what it shows
+            spendIncomplete: fig.incomplete ?? [],
             // The calculator's time; unknown when an item in its chain has no action speed
             seconds: fig.seconds,
             extrasValue: fig.sideValue ?? 0,
@@ -610,7 +615,9 @@ export class AlchemyLookupPanel {
             );
         }
         const rank = (row) => (row.netSaved === null || row.netSaved === undefined ? -Infinity : row.netSaved);
-        rows.sort((a, b) => rank(b) - rank(a));
+        // A route whose figure leaves a cost out never ranks above one costed in full
+        const short = (row) => (row.spendIncomplete?.length ? 1 : 0);
+        rows.sort((a, b) => short(a) - short(b) || rank(b) - rank(a));
         // The calculator shows the top transmute route, so the two name the same input
         transmute.section.lead?.(rows.find((row) => row.actionType === 'transmute')?.sourceHrid ?? null);
         return { ...getIt, rows, calculatorDropped: rows.length < (getIt.rows || []).length };
@@ -764,7 +771,8 @@ export class AlchemyLookupPanel {
             group.appendChild(button);
             return button;
         };
-        const runs = Math.ceil(row.runs - 1e-9);
+        // The source's own actions: copies of other outputs transmuted again are not run on it
+        const runs = Math.ceil((row.sourceRuns ?? row.runs) - 1e-9);
         const source = itemName(row.sourceHrid);
         // Whole runs are what Set up fills in, so whole runs are what the stock has to cover
         // the gross recipe requirement: Repeat cannot start without every copy in hand, returns come later
@@ -806,6 +814,7 @@ export class AlchemyLookupPanel {
                 'Set up',
                 `Opens Alchemy on ${source} (${ACTION_LABELS[row.actionType] || row.actionType} ` +
                     `tab) and fills Repeat with ${qtyText(runs)}. It does not press Start. ` +
+                    this.retransmuteNote(row) +
                     (catalyst
                         ? `This row assumes ${itemName(catalyst)}: put it in the catalyst slot yourself.`
                         : 'This row assumes no catalyst.'),
@@ -823,6 +832,18 @@ export class AlchemyLookupPanel {
             );
         }
         return group;
+    }
+
+    /**
+     * The other outputs a transmute route transmutes again after the source, for the Set up hover and the runs cell.
+     * @param {Object} row
+     * @returns {string} Empty when there are none
+     */
+    retransmuteNote(row) {
+        const list = (row.retransmutes ?? []).filter((entry) => entry.attempts >= 0.5);
+        if (!list.length) return '';
+        const parts = list.map((entry) => `~${qtyText(Math.round(entry.attempts))} of ${itemName(entry.itemHrid)}`);
+        return `Retransmutes follow, set up separately: ${parts.join(', ')}. `;
     }
 
     /**
@@ -1006,7 +1027,11 @@ export class AlchemyLookupPanel {
             tr.title = row.fromCalculator
                 ? 'Costed by the transmute calculator below: show this input there, with its drop choices and full table'
                 : 'Show every output, the spend, and the Keep / Sell / Retransmute / Ignore choices';
-            const bound = row.partlyUnpriced ? '≤' : '';
+            // An unpriced side output leaves the cost a ceiling and the saving a floor; a spend with no figure the other
+            // way round. Both at once is no bound either way
+            const short = row.spendIncomplete?.length > 0;
+            const bound = row.partlyUnpriced && !short ? '≤' : short && !row.partlyUnpriced ? '≥' : '';
+            const netBound = row.partlyUnpriced && !short ? '≥' : short && !row.partlyUnpriced ? '≤' : '';
             const resale = row.lines.map((line) => this.resaleNote(line)).filter((note) => note?.flagged);
             const sourceCell = el('td', CELL_LEFT, itemName(row.sourceHrid));
             if (row.held > 0) {
@@ -1027,9 +1052,9 @@ export class AlchemyLookupPanel {
                 null,
                 [ACTION_LABELS[row.actionType] || row.actionType, CELL_LEFT],
                 [`${bound}${money(row.effectiveCost)}`, CELL],
-                [row.netSaved === null ? '—' : `${row.partlyUnpriced ? '≥' : ''}${signed(row.netSaved)}`, CELL],
+                [row.netSaved === null ? '—' : `${netBound}${signed(row.netSaved)}`, CELL],
                 [
-                    `${qtyText(Math.ceil(row.runs))} runs · ${Number.isFinite(row.seconds) ? timeReadable(row.seconds) : 'time unknown'}`,
+                    `${qtyText(Math.ceil((row.sourceRuns ?? row.runs) - 1e-9))} runs${this.retransmuteNote(row) ? ' + retransmutes' : ''} · ${Number.isFinite(row.seconds) ? timeReadable(row.seconds) : 'time unknown'}`,
                     CELL,
                 ],
                 [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],
@@ -1048,8 +1073,13 @@ export class AlchemyLookupPanel {
                       (row.heldDiscount > 0
                           ? `Copies you hold are charged at their sell price: ${signed(row.heldDiscount)} more. `
                           : '') +
-                      `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.`;
+                      `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.` +
+                      (short
+                          ? ` Catalyst/tea not counted (spend of ${row.spendIncomplete.map(itemName).join(', ')} has no price): the saving is at most this.`
+                          : '');
             if (resale.length) tr.children[6].title = 'Some extras would take over a day of market volume to sell';
+            // The runs are the source's own; the time also counts the other outputs transmuted again after it
+            if (row.retransmutes?.length) tr.children[5].title = this.retransmuteNote(row).trim();
             tr.addEventListener('click', () => {
                 if (row.fromCalculator) {
                     this.transmute?.section.choose(row.sourceHrid);

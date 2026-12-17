@@ -261,6 +261,19 @@ describe('chainPlan: other drops transmuted again', () => {
         for (const side of result.sides) expect(side.perBook).toBeCloseTo(1, 8);
     });
 
+    test('the attempts split by member: on the source alone, and on each book transmuted again', () => {
+        const only = plan([]);
+        expect(only.attemptsByMember).toHaveLength(1);
+        expect(only.attemptsByMember[0]).toBeCloseTo(only.attemptsPerBook, 10);
+        const result = plan(['/items/provoke']);
+        expect(result.transmuted).toEqual(['/items/elusiveness', '/items/provoke']);
+        // 8 inputs per book plus their returned copies are attempts on Elusiveness; the Provoke drops are the rest
+        const [onSource, onProvoke] = result.attemptsByMember;
+        expect(onSource + onProvoke).toBeCloseTo(result.attemptsPerBook, 10);
+        expect(onProvoke).toBeGreaterThan(0);
+        expect(onSource).toBeLessThan(result.attemptsPerBook);
+    });
+
     test('fees accumulate over every attempt of the chain', () => {
         const paid = new Map([...members].map(([hrid]) => [hrid, member(0.5, 50)]));
         const result = chainPlan({

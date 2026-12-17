@@ -329,7 +329,9 @@ const box = () => q('[data-mwi-lookup-transmute]');
 /** The Lookup's own calculator's figure for the source */
 const lookupFigure = () => bestItems.lookupPanel.transmute.section.figures().get(ABYSSAL);
 const transmuteRow = () => qa('[data-mwi-lookup-source]').find((r) => r.textContent.includes('Abyssal Essence'));
-const cellOf = (row) => row.children[4].textContent;
+// The fixture's alchemy calculator has no attempt terms, so every transmute route's catalyst and tea spend is unknown
+// and its saving is marked a ceiling (≤): these tests are about the figure itself
+const cellOf = (row) => row.children[4].textContent.replace(/^≤/, '');
 const signedKMB = (value) => `${value > 0 ? '+' : ''}${formatKMB(value)}`;
 const pressedMode = (hrid) =>
     box().querySelector(`.bt-mode[data-hrid="${hrid}"][aria-pressed="true"]`)?.getAttribute('data-mode') ?? null;
@@ -505,6 +507,30 @@ describe('transmute rows through the real lookup', () => {
         expect(pressedMode(TWILIGHT)).toBe('sell');
     });
 
+    test('Set up fills Repeat with the actions on the source alone; the retransmutes of another output are named', async () => {
+        fakes.prices[TWILIGHT] = { ask: 120, bid: 1 };
+        books.settingGold = 1;
+        fakes.held = { [ABYSSAL]: 10_000 };
+        await openGolem();
+        const setUps = [];
+        bestItems.lookupPanel.hooks.setUp = (info) => setUps.push(info);
+        unfoldBox();
+        expect(pressedMode(TWILIGHT)).toBe('retransmute');
+        bestItems.lookupPanel.render();
+        openWorse();
+        const fig = lookupFigure();
+        // Twilight copies are transmuted again: the order's actions are more than the ones on Abyssal Essence
+        expect(fig.runs).toBeGreaterThan(fig.sourceRuns + 1);
+        expect(fig.retransmutes.map((entry) => entry.itemHrid)).toContain(TWILIGHT);
+        const button = transmuteRow().querySelector('[data-mwi-lookup-setup]');
+        expect(button.title).toContain('Retransmutes follow, set up separately');
+        expect(button.title).toContain('Twilight Essence');
+        button.click();
+        expect(setUps).toHaveLength(1);
+        expect(setUps[0]).toMatchObject({ itemHrid: ABYSSAL, runs: Math.ceil(fig.sourceRuns - 1e-9) });
+        expect(transmuteRow().children[5].textContent).toMatch(/runs \+ retransmutes/);
+    });
+
     describe('the route and the calculator name the same input', () => {
         // Twilight is the second source: a little dearer per Golem than Abyssal on its own
         beforeEach(() => {
@@ -634,35 +660,12 @@ describe('transmute rows through the real lookup', () => {
     });
 
     test("50 Star Fragment from one Philosopher's Stone: the whole stone, less the spare fragments by their choice", async () => {
-        // The game's own tables (live-icd), the test server's quotes for the stone and a fragment
-        const { readFileSync, existsSync } = await import('fs');
-        const icdPath = 'C:/dev/Toollennium/Toolasha/dist/live-icd.json';
+        // The game's own entries for the stone and every item its tables reach (a checked-in copy of initClientData:
+        // the unquoted Sunstone and Mirror are valued through their own tables), and the test server's quotes for the
+        // stone and a fragment. It once read a file only one machine has, and in CI the order had no figure
         const STONE = '/items/philosophers_stone';
         const STAR = '/items/star_fragment';
-        const table = existsSync(icdPath)
-            ? JSON.parse(readFileSync(icdPath, 'utf8')).itemDetailMap
-            : {
-                  [STONE]: {
-                      name: "Philosopher's Stone",
-                      alchemyDetail: {
-                          bulkMultiplier: 1,
-                          transmuteSuccessRate: 1,
-                          transmuteDropTable: [
-                              { itemHrid: STAR, dropRate: 0.333333, minCount: 50000, maxCount: 50000 },
-                              { itemHrid: '/items/sunstone', dropRate: 0.333333, minCount: 600, maxCount: 600 },
-                              {
-                                  itemHrid: '/items/mirror_of_protection',
-                                  dropRate: 0.333333,
-                                  minCount: 50,
-                                  maxCount: 50,
-                              },
-                          ],
-                      },
-                  },
-                  [STAR]: { name: 'Star Fragment' },
-                  '/items/sunstone': { name: 'Sunstone' },
-                  '/items/mirror_of_protection': { name: 'Mirror Of Protection' },
-              };
+        const { PHILOSOPHERS_STONE_ITEMS: table } = await import('../../__fixtures__/philosophers-stone-items.js');
         game.items = table;
         fakes.sources = { [STAR]: [{ sourceHrid: STONE, actionType: 'transmute' }] };
         fakes.actions = { [STAR]: [] };

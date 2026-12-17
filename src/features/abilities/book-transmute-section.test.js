@@ -1082,3 +1082,47 @@ describe('the box works its sources out a catalyst a task', () => {
         section.dispose();
     });
 });
+
+describe("Best's catalyst is chosen for the whole order (Codex review)", () => {
+    const STONE = '/items/stone';
+    const JUNK = '/items/junk';
+    beforeEach(() => {
+        game.data.itemDetailMap[STONE] = {
+            name: 'Stone',
+            alchemyDetail: {
+                transmuteSuccessRate: 0.7,
+                bulkMultiplier: 1,
+                transmuteDropTable: [
+                    { itemHrid: FRENZY, dropRate: 0.36, minCount: 1, maxCount: 1 },
+                    { itemHrid: JUNK, dropRate: 0.64, minCount: 1, maxCount: 1 },
+                ],
+            },
+        };
+        game.data.itemDetailMap[JUNK] = { name: 'Junk' };
+        game.buy[STONE] = 100;
+        game.sell[JUNK] = 0;
+        game.sell[FRENZY] = 0;
+        // No catalyst: 70%, 100 coins. Prime: 90%, 100 coins and 10 of catalyst. Type-specific never wins
+        game.terms = (hrid, setup) => {
+            const base = { actionsPerHour: 3600, coinCost: 100, teaCostPerAttempt: 0, bulkMultiplier: 1 };
+            if (setup.catalystChoice === 'prime') {
+                return { ...base, successRate: 0.9, catalystCostPerAttempt: 10, catalystHrid: '/items/prime_catalyst' };
+            }
+            if (setup.catalystChoice === 'typeSpecific') {
+                return { ...base, successRate: 0.7, catalystCostPerAttempt: 50, catalystHrid: '/items/type_catalyst' };
+            }
+            return { ...base, successRate: 0.7, catalystCostPerAttempt: 0, catalystHrid: null };
+        };
+    });
+
+    test('one wanted: both take 4 whole stones, so no catalyst (800) beats prime (840) though prime wins per book', () => {
+        const section = mount(1, { all: null });
+        const figures = section.figures();
+        expect(figures.get(STONE).count).toBe(4);
+        expect(figures.get(STONE).catalystHrid).toBeNull();
+        // Many wanted: the per-book rate decides, and prime wins
+        section.update(1000);
+        expect(section.figures().get(STONE).catalystHrid).toBe('/items/prime_catalyst');
+        section.dispose();
+    });
+});
