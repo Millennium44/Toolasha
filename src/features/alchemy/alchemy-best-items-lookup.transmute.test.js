@@ -307,8 +307,10 @@ describe('the Lookup tab and the transmute calculator', () => {
         expect(estimatedRow.children[4].textContent.startsWith('~')).toBe(true);
         expect(estimatedRow.children[4].title).toContain('Estimated price, no seller');
         expect(estimatedRow.querySelector('[data-mwi-lookup-buy]')).toBeNull();
-        // The calculator still shows the estimate, qualified
-        expect(panel.root.querySelector('[data-mwi-lookup-transmute]').textContent).toContain('(estimated)');
+        // The calculator still shows the estimate, qualified (it draws in a task of its own, after the page)
+        await vi.waitFor(() =>
+            expect(panel.root.querySelector('[data-mwi-lookup-transmute]').textContent).toContain('(estimated)')
+        );
     });
 
     test('a decompose route that beats the rest is still named best, with its own figure', async () => {
