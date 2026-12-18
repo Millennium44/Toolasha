@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim: update a saved party
+
+Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. It asks once before overwriting.
+
 ### Reroll advisor: Exchange Orb odds
 
 An Exchange Orb never leaves every line where it was (measured on the test server), so plans that use one now count fewer orbs. With two unlocked lines the swap is certain.

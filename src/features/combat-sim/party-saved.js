@@ -458,24 +458,11 @@ async function mutateSaved(key, change) {
 }
 
 /**
- * @param {string} key - {@link SAVED_PARTIES_KEY} or {@link SAVED_ROSTERS_KEY}
- * @param {string} name
+ * Members as a record keeps them, and those whose build is not one the engine can run.
  * @param {Array<Object>} members
- * @returns {Promise<Object>} See {@link saveParty}
+ * @returns {{kept: Array<Object>, skipped: Array<{name: string, reason: string}>}}
  */
-async function saveRecordEntry(key, name, members) {
-    const kind = kindFor(key);
-    const clean = cleanTeammateName(name);
-    const fail = async (reason, skipped = []) => ({
-        ok: false,
-        saved: await loadRecord(kind),
-        id: null,
-        name: null,
-        duplicate: false,
-        skipped,
-        reason,
-    });
-    if (!clean) return fail('give the party a name');
+function membersForSaving(members) {
     const kept = [];
     const skipped = [];
     for (const member of Array.isArray(members) ? members : []) {
@@ -494,6 +481,29 @@ async function saveRecordEntry(key, name, members) {
             gameMode: member.dto.gameMode || member.gameMode || null,
         });
     }
+    return { kept, skipped };
+}
+
+/**
+ * @param {string} key - {@link SAVED_PARTIES_KEY} or {@link SAVED_ROSTERS_KEY}
+ * @param {string} name
+ * @param {Array<Object>} members
+ * @returns {Promise<Object>} See {@link saveParty}
+ */
+async function saveRecordEntry(key, name, members) {
+    const kind = kindFor(key);
+    const clean = cleanTeammateName(name);
+    const fail = async (reason, skipped = []) => ({
+        ok: false,
+        saved: await loadRecord(kind),
+        id: null,
+        name: null,
+        duplicate: false,
+        skipped,
+        reason,
+    });
+    if (!clean) return fail('give the party a name');
+    const { kept, skipped } = membersForSaving(members);
     if (!kept.length) return fail(kind.noneToSave, skipped);
     if (kept.length > kind.maxMembers) return fail(kind.tooMany, skipped);
     const result = await mutateSaved(key, (saved, now) => {
@@ -538,6 +548,33 @@ export function saveParty(name, members) {
  */
 export function saveRoster(name, players) {
     return saveRecordEntry(SAVED_ROSTERS_KEY, name, players);
+}
+
+/**
+ * Replace a saved roster's players, keeping its name and place. Unlike a first save, a player whose build cannot be
+ * saved refuses the whole update: the copy it would drop them from may be the only one.
+ * @param {string} id
+ * @param {Array<{name: string, dto: Object, gameMode?: string}>} players - Up to {@link MAX_ROSTER_PLAYERS}
+ * @returns {Promise<{ok: boolean, saved: Object, found: boolean, name: string|null, reason?: string}>} `found` false:
+ *   it was deleted meanwhile, and nothing was written; `reason` says why the players were refused
+ */
+export async function updateRoster(id, players) {
+    const { kept, skipped } = membersForSaving(players);
+    let reason = '';
+    if (skipped.length) reason = `no build that can be saved for ${skipped.map((s) => s.name).join(', ')}`;
+    else if (!kept.length) reason = ROSTERS.noneToSave;
+    else if (kept.length > ROSTERS.maxMembers) reason = ROSTERS.tooMany;
+    if (reason) return { ok: false, saved: await loadRecord(ROSTERS), found: true, name: null, reason };
+    const result = await mutateSaved(SAVED_ROSTERS_KEY, (saved, now) => {
+        const roster = saved.parties.find((p) => p.id === id);
+        if (!roster) return { write: false, found: false };
+        roster.members = kept;
+        // Later than its last change even on a clock that is behind, so the update wins the fold
+        roster.updatedAt = Math.max(now, (roster.updatedAt || 0) + 1);
+        return { write: true, found: true, name: roster.name };
+    });
+    const found = Boolean(result.outcome?.found);
+    return { ok: result.ok && found, saved: result.saved, found, name: result.outcome?.name || null };
 }
 
 /**

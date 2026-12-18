@@ -90,6 +90,7 @@ import {
     loadSavedRosters,
     removeRoster,
     saveRoster,
+    updateRoster,
     unseenCapped,
     usableMembers,
 } from './party-saved.js';
@@ -346,6 +347,10 @@ export class SimEditor {
         this._savedNoteWarn = false;
         this._savedNoteScenario = 0;
         this._savedPendingDelete = null;
+        // The saved roster whose update waits on a second click, and the one last loaded or saved (listed first)
+        this._savedPendingUpdate = null;
+        this._savedPendingScenario = 0;
+        this._savedLastId = null;
         this._savedBusy = false;
         this._savedToken = 0;
     }
@@ -1606,6 +1611,7 @@ export class SimEditor {
         this._savedForm = null;
         this._savedLists = null;
         this._savedPendingDelete = null;
+        this._savedPendingUpdate = null;
         this._savedToken++;
     }
 
@@ -1668,6 +1674,7 @@ export class SimEditor {
                     `${result.duplicate ? ' — another saved party already has that name' : ''}.${skipped}`,
                 result.duplicate || result.skipped.length > 0
             );
+            this._savedLastId = result.id;
             this._savedDraft = '';
             this._closeSavedForm();
         } else if (result.reason) {
@@ -1677,6 +1684,55 @@ export class SimEditor {
         }
         this.renderEditor();
         return result;
+    }
+
+    /**
+     * Replace the players of a roster saved here with the loaded ones, keeping its name: the first call asks, the
+     * second (for the same one) writes. The roster is read before the write, as in {@link saveLoadedRoster}.
+     * @param {string} id
+     * @returns {Promise<boolean>} Whether it was updated
+     */
+    async updateSavedRoster(id) {
+        if (!this._offersSavedParties() || !this._editedDTOs || this._savedBusy) return false;
+        // Other players loaded since the question was asked: ask again
+        if (this._savedPendingUpdate !== id || this._savedPendingScenario !== this._scenarioToken) {
+            this._savedPendingUpdate = id;
+            this._savedPendingScenario = this._scenarioToken;
+            this._setSavedNote('');
+            this.renderEditor();
+            // The redraw puts a long list back at its top: keep the row being asked about in view
+            this._editorEl?.querySelector('[data-saved-update-pending]')?.scrollIntoView?.({ block: 'nearest' });
+            return false;
+        }
+        this._savedPendingUpdate = null;
+        const owner = dataManager.getCurrentCharacterId?.() ?? null;
+        const token = this._savedToken;
+        const players = this._rosterForSaving();
+        this._savedBusy = true;
+        let result;
+        try {
+            result = await updateRoster(id, players);
+        } finally {
+            this._savedBusy = false;
+        }
+        if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) return result.ok;
+        if (result.ok) {
+            const count = players.length;
+            this._savedLastId = id;
+            this._setSavedNote(`Updated "${result.name}" (${count} player${count === 1 ? '' : 's'}).`);
+            if (token === this._savedToken) this._closeSavedForm();
+        } else {
+            let why = 'the list could not be written';
+            if (result.reason) why = result.reason;
+            else if (!result.found && result.saved && !result.saved.parties.some((p) => p.id === id))
+                why = 'that party is no longer saved (deleted, or removed by a sync)';
+            this._setSavedNote(`Not updated: ${why}.`, true);
+            if (token === this._savedToken && this._savedLists) {
+                this._savedLists = { ...this._savedLists, rosters: result.saved.parties };
+            }
+        }
+        this.renderEditor();
+        return result.ok;
     }
 
     /**
@@ -1693,7 +1749,7 @@ export class SimEditor {
     }
 
     /**
-     * Read both saved lists into the open Load party form and redraw it; dropped if the form was closed or
+     * Read both saved lists into the open Save party or Load party form and redraw it; dropped if the form was closed or
      * reopened, or the character changed, while the read was out.
      * @returns {Promise<void>}
      * @private
@@ -1715,7 +1771,14 @@ export class SimEditor {
             { unseen: unseenCapped(parties, partySeen), max: MAX_SAVED_PARTIES, what: 'from the Party tab' },
         ].filter((list) => list.unseen.length);
         this._savedLists = { rosters: rosters.parties, parties: parties.parties, lost };
+        // A name being typed while the lists were read keeps its place
+        const typing = document.activeElement?.id === 'mwi-csim-save-party-name' ? document.activeElement : null;
+        const caret = typing?.selectionStart ?? null;
         this.renderEditor();
+        if (!typing) return;
+        const input = this._editorEl?.querySelector('#mwi-csim-save-party-name');
+        input?.focus();
+        if (caret !== null) input?.setSelectionRange?.(caret, caret);
     }
 
     /**
@@ -1811,6 +1874,7 @@ export class SimEditor {
                 [],
                 { note }
             );
+            this._savedLastId = id;
             const modeText = savedModeNote(players, dataManager.getCurrentCharacterGameMode?.());
             this._setSavedNote(`Loaded "${entry.name}".${skippedText}${modeText}`, skipped.length > 0 || !!modeText);
             this.renderEditor();
@@ -1902,7 +1966,7 @@ export class SimEditor {
         const base = 'padding:3px 8px; border-radius:5px; font-size:11px; cursor:pointer; font-family:inherit;';
         return (
             `<button id="mwi-csim-save-party-btn" style="${style(this._savedForm === 'save')} ${base}"
-                title="Save every loaded player, you included, with their build, to load again later">Save party</button>` +
+                title="Save every loaded player, you included, with their build, to load again later, or update a party already saved here">Save party</button>` +
             `<button id="mwi-csim-load-party-btn" style="${style(this._savedForm === 'load')} ${base}"
                 title="Replace the loaded players with a saved party (saved here or on the Party tab)">Load party</button>`
         );
@@ -1930,6 +1994,7 @@ export class SimEditor {
                 }>Save ${count} player${count === 1 ? '' : 's'}</button>
                 <button id="mwi-csim-saved-cancel" style="${plain}">Cancel</button>
             </div>`;
+            html += this._renderUpdateList(small, plain);
         } else if (this._savedForm === 'load') {
             html += `<div data-saved-form="load" style="margin-bottom:8px; padding:6px 8px; border:1px solid #333;
                 border-radius:5px; background:rgba(255,255,255,0.02); font-size:11px;">`;
@@ -1992,6 +2057,43 @@ export class SimEditor {
     }
 
     /**
+     * The rosters saved here, each with an Update button, under Save party's name box: the last one loaded or saved
+     * first, the rest in the order Load party shows them.
+     * @param {string} small - Button size CSS
+     * @param {string} plain - Plain button CSS
+     * @returns {string} HTML, or '' while the list is read or when nothing is saved
+     * @private
+     */
+    _renderUpdateList(small, plain) {
+        const rosters = this._savedLists?.rosters || [];
+        if (!rosters.length) return '';
+        const last = rosters.filter((entry) => entry.id === this._savedLastId);
+        const ordered = [...last, ...rosters.filter((entry) => entry.id !== this._savedLastId)];
+        const loaded = (this._editedPlayerInfo || []).map((p) => p.name).join(', ');
+        let html = `<div data-saved-update-list style="margin:-2px 0 8px; padding:6px 8px; border:1px solid #333;
+            border-radius:5px; background:rgba(255,255,255,0.02); font-size:11px; max-height:170px; overflow-y:auto;">
+            <div style="color:#aaa; margin-bottom:2px;">Or update a saved party with the loaded players</div>`;
+        for (const entry of ordered) {
+            const players = entry.members.map((m) => m.name).join(', ');
+            const pending = this._savedPendingUpdate === entry.id && this._savedPendingScenario === this._scenarioToken;
+            // Asked with both line-ups in view: what is there now, and what replaces it
+            const detail = pending ? `${players} → ${loaded}` : players;
+            html += `<div style="display:flex; gap:6px; align-items:center; margin:3px 0;">
+                <span style="color:#ddd; font-weight:600;">${escapeHtml(entry.name)}</span>
+                <span style="color:${pending ? '#c9a227' : '#888'}; flex:1; min-width:0; ${
+                    pending ? '' : 'overflow:hidden; text-overflow:ellipsis; white-space:nowrap;'
+                }" title="${escapeHtml(detail)}">${escapeHtml(detail)}</span>
+                <button data-saved-update="${escapeHtml(entry.id)}"${pending ? ' data-saved-update-pending' : ''} style="${
+                    pending ? `${plain} color:#c9a227; border-color:#c9a227;` : `${GAME_BTN_CSS} ${small}`
+                }" title="Replace this saved party's players and builds with the ones loaded now; its name stays"${
+                    this._savedBusy ? ' disabled' : ''
+                }>${pending ? 'Replace?' : 'Update'}</button>
+            </div>`;
+        }
+        return `${html}</div>`;
+    }
+
+    /**
      * Wire the Save party / Load party controls after a render.
      * @param {HTMLElement} editorArea
      * @private
@@ -2004,7 +2106,10 @@ export class SimEditor {
             this._setSavedNote('');
             if (!open) this._savedForm = 'save';
             this.renderEditor();
-            if (!open) editorArea.querySelector('#mwi-csim-save-party-name')?.focus();
+            if (open) return;
+            editorArea.querySelector('#mwi-csim-save-party-name')?.focus();
+            // The parties it can update instead
+            this._readSavedLists();
         });
         editorArea.querySelector('#mwi-csim-load-party-btn')?.addEventListener('click', () => {
             if (this._savedForm === 'load') {
@@ -2046,6 +2151,9 @@ export class SimEditor {
                 const at = value.indexOf(':');
                 this.loadSavedEntry(value.slice(0, at) === 'roster' ? 'roster' : 'party', value.slice(at + 1));
             });
+        });
+        editorArea.querySelectorAll('[data-saved-update]').forEach((button) => {
+            button.addEventListener('click', () => this.updateSavedRoster(button.getAttribute('data-saved-update')));
         });
         editorArea.querySelectorAll('[data-saved-delete]').forEach((button) => {
             button.addEventListener('click', () => this.deleteSavedRoster(button.getAttribute('data-saved-delete')));
