@@ -47,6 +47,7 @@ import {
     tooRareForRange,
 } from '../../utils/book-transmute.js';
 import { RETRANSMUTE_SETTING, canRetransmuteItem, retransmuteGoldRate } from '../../utils/retransmute-value.js';
+import { parseShorthandAmount } from '../../utils/number-parser.js';
 import { effectiveInventory } from '../../utils/inventory-reservations.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 
@@ -716,8 +717,13 @@ export function createTransmuteSection({
             input.setAttribute('aria-label', row.label);
             input.style.cssText = inputStyle;
             input.addEventListener('input', () => {
-                if (input.value === '') state.overrides.delete(priceKey(row));
-                else state.overrides.set(priceKey(row), Number(input.value));
+                if (input.value.trim() === '') state.overrides.delete(priceKey(row));
+                else {
+                    // As the other amount boxes read it ("1k", "1,000"); text that is no amount keeps the last good price
+                    const typed = parseShorthandAmount(input.value);
+                    if (typed === null) return;
+                    state.overrides.set(priceKey(row), typed);
+                }
                 renderAfterWork();
             });
             row.input = input;

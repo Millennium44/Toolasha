@@ -123,3 +123,25 @@ describe('a drop kept at its buy price is estimated by its buy price', () => {
         expect(note).not.toContain('Estimated:');
     });
 });
+
+describe('a typed price is read like the other amount boxes', () => {
+    const typeInto = (section, text) => {
+        const input = section.element.querySelector(`.bt-price[data-role="buy"][data-hrid="${ABYSSAL}"]`);
+        input.value = text;
+        input.dispatchEvent(new Event('input'));
+        return input;
+    };
+
+    test('"1k" is 1000, and text that is no amount keeps the last good price instead of storing NaN', async () => {
+        const section = createTransmuteSection({ targetHrid: GOLEM });
+        document.body.appendChild(section.element);
+        await vi.waitFor(() => expect(section.figures()).not.toBeNull());
+        const input = typeInto(section, '1k');
+        section.refreshDefaults();
+        expect(input.value).toBe('1000');
+        typeInto(section, 'abc');
+        section.refreshDefaults();
+        expect(input.value).toBe('1000');
+        section.dispose();
+    });
+});
