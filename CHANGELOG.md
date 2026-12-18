@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. Saved parties on the Party tab have the button too, and anyone who stays keeps their picks and auras. It asks once before overwriting.
 
+### Combat Sim: saved teammates with a renamed belt
+
+The Party tab no longer leaves out a saved teammate or party member as "unknown large_talisman_belt" on the test server, where the belts have new names. The same will hold on the live server once the rename ships there.
+
 ### Switch weapon: all zones ranked by Score
 
 - All zones now defaults to ranking by Score, worked out as in the All Zones table, with every kit's zones scored together. Profit, XP and DPS are still there.

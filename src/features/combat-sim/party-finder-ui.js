@@ -76,6 +76,7 @@ import {
 import { tuneTemplate, clearTunerCache } from './party-template-tuner.js';
 import { readHoursBox } from './sim-hours-input.js';
 import { BUTTON_LOOK, GAME_COLORS } from '../../utils/game-look.js';
+import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
 import { PARTY_TEMPLATES, TEMPLATE_ROLE_GROUPS, templatesForGroup, templateTeammateName } from './party-templates.js';
 import {
     planSweep,
@@ -359,6 +360,7 @@ export function displayNames(entries) {
 
 /**
  * Items, abilities and consumables a build names that this game data does not know, which the engine cannot run.
+ * A belt saved under its name from before the rename (or after it, where the rename has not shipped) is known.
  * @param {Object} dto
  * @param {Object} gameData
  * @returns {Array<string>} Unknown hrids
@@ -368,7 +370,7 @@ export function unknownBuildParts(dto, gameData) {
     const abilities = gameData?.abilityDetailMap || {};
     const unknown = [];
     for (const piece of Object.values(dto?.equipment || {})) {
-        if (piece?.hrid && !items[piece.hrid]) unknown.push(piece.hrid);
+        if (piece?.hrid && !getItemDetailResolved(items, piece.hrid)) unknown.push(piece.hrid);
     }
     for (const slot of [...(dto?.food || []), ...(dto?.drinks || [])]) {
         if (slot?.hrid && !items[slot.hrid]) unknown.push(slot.hrid);

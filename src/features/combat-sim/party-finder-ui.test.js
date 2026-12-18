@@ -183,7 +183,7 @@ vi.mock('./all-zones-runner.js', () => ({
 }));
 
 const { default: webSocketHook } = await import('../../core/websocket.js');
-const { PartyFinderTab, displayNames, unpricedMark, estimatedMark, estimatedDeltaMark } =
+const { PartyFinderTab, unknownBuildParts, displayNames, unpricedMark, estimatedMark, estimatedDeltaMark } =
     await import('./party-finder-ui.js');
 const { announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 const { PARTY_TEMPLATES, templateTeammateName } = await import('./party-templates.js');
@@ -626,6 +626,19 @@ describe('every way a search can end', () => {
         expect(state.calls[0].params.zones).toHaveLength(2);
         tab.stop();
         await flush();
+    });
+
+    test('a belt saved under its name from before or after the rename is known gear', () => {
+        const wearing = (hrid) => ({
+            equipment: { '/equipment_types/belt': { hrid, enhancementLevel: 5 } },
+        });
+        const renamed = { itemDetailMap: { '/items/orions_belt': {} } };
+        const before = { itemDetailMap: { '/items/large_talisman_belt': {} } };
+        expect(unknownBuildParts(wearing('/items/large_talisman_belt'), renamed)).toEqual([]);
+        expect(unknownBuildParts(wearing('/items/orions_belt'), before)).toEqual([]);
+        expect(unknownBuildParts(wearing('/items/small_talisman_belt'), renamed)).toEqual([
+            '/items/small_talisman_belt',
+        ]);
     });
 
     test('one frozen set of quotes values the quick pass and the re-run alike (#651 T01)', async () => {
