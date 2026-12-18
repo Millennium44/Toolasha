@@ -6713,8 +6713,14 @@ class ActionTimeDisplay {
             html += badgeHtml(calibrationBadgeFor(actionDetails.type, { actionHrid }));
 
             if (isFinite(remainingActions) && remainingActions > 0 && profitData.actionsPerHour > 0) {
+                // From the uncapped rate: the volume cap bounds how fast outputs sell per hour, not
+                // what one action earns, so a count of actions is worth its full per-action margin
+                // (the queue's row for the same run is uncapped too)
+                const perActionBasis = Number.isFinite(profitData.uncappedProfitPerHour)
+                    ? profitData.uncappedProfitPerHour
+                    : profitPerHour;
                 const profitPerAction =
-                    profitPerHour / (profitData.actionsPerHour * (profitData.efficiencyMultiplier || 1));
+                    perActionBasis / (profitData.actionsPerHour * (profitData.efficiencyMultiplier || 1));
                 const remainingProfit = profitPerAction * remainingActions;
                 const remColor =
                     remainingProfit >= 0

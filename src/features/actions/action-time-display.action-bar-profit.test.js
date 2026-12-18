@@ -341,15 +341,18 @@ describe('action bar profit line — the market-volume cap', () => {
         expect(html).toContain('Foraging Essence');
     });
 
-    test('"remaining" is priced at the pace the market pays, not the fantasy one', async () => {
+    test('"remaining" is the full per-action margin; only the hourly rate carries the cap', async () => {
         liquidity.throttle = 0.1;
 
-        // 190K/hr over 1000 actions/hr → 190/action × 1000 remaining = 190K
+        // The cap bounds how fast outputs sell per hour, not what one action earns: 1.9M/hr over
+        // 1000 actions/hr is 1,900 per action, × 1000 remaining = 1.9M, as the queue's row says
         await actionTimeDisplay.updateActionBarProfit(action, 1000);
 
         const html = actionTimeDisplay.profitElement.innerHTML;
-        expect(html).toContain('remaining');
-        expect(html).toContain('+190.00K');
+        expect(html).toMatch(/remaining.*\+1\.90M/s);
+        // The hourly figure and its marker are unchanged
+        expect(html).toContain('+190.00K/hr');
+        expect(html).toContain('vol-capped');
     });
 
     test('an uncapped rate shows no marker — the cap is never implied', async () => {
