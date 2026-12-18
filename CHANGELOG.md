@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 An Exchange Orb never leaves every line where it was (measured on the test server), so plans that use one now count fewer orbs. With two unlocked lines the swap is certain.
 
+### Custom tab headers: numbers back at the right edge
+
+A tab's item count and value sit against the right edge again, and the Queue alchemy button moved to the left, next to the arrow, so it stays put when the edit icons appear.
+
 ### Queued Actions: catalyst window and last action
 
 - An endless alchemy row's catalyst count now reads "in 24h" when the 24-hour window is what limits it, since the row's time and material count cover everything you hold.

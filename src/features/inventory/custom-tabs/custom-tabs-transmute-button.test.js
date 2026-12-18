@@ -165,19 +165,44 @@ describe('Queue alchemy header button', () => {
         });
     });
 
-    describe('the header does not shift on hover', () => {
+    describe('the header layout', () => {
         const rule = (selector) => {
             const match = PANEL_CSS.match(new RegExp(`${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`));
             return match ? match[1] : '';
         };
 
-        test('the edit icons keep their room: hidden by visibility, never by display', () => {
+        test('the edit icons take no room until hover, so the figures sit at the right edge', () => {
             const base = rule('.toolasha-ct-section-actions');
-            expect(base).toContain('visibility: hidden');
-            expect(base).not.toContain('display: none');
-            const hover = rule('.toolasha-ct-section-header:hover .toolasha-ct-section-actions');
-            expect(hover).toContain('visibility: visible');
-            expect(hover).not.toContain('display');
+            expect(base).toContain('display: none');
+            expect(base).not.toContain('visibility');
+            expect(rule('.toolasha-ct-section-header:hover .toolasha-ct-section-actions')).toContain('display: flex');
+        });
+
+        test('a touchscreen always shows the edit icons', () => {
+            const touch = PANEL_CSS.slice(PANEL_CSS.indexOf('@media (pointer: coarse)'));
+            expect(touch).toMatch(/\.toolasha-ct-section-actions \{ display: flex; \}/);
+        });
+
+        test('the button sits right after the arrow, outside the count and value group', () => {
+            const container = document.createElement('div');
+            const tab = {
+                id: 'tx',
+                name: 'TX',
+                open: false,
+                transmuteButton: true,
+                items: ['/items/crystal_shard'],
+                children: [],
+            };
+            const ui = Object.assign(Object.create(CustomTabsUI.prototype), {
+                _config: { version: 1, tabs: [tab] },
+                _injectedEls: [],
+            });
+            ui._injectSectionHeader(container, tab, 0, new Map(), 0);
+            const header = container.querySelector('.toolasha-ct-section-header');
+            const el = header.querySelector('.toolasha-ct-transmute-btn');
+            expect(el.previousElementSibling.className).toBe('toolasha-ct-chevron');
+            expect(el.nextElementSibling.className).toBe('toolasha-ct-section-name');
+            expect(header.querySelector('.toolasha-ct-section-right .toolasha-ct-transmute-btn')).toBeNull();
         });
     });
 });

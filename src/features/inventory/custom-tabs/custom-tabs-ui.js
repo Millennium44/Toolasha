@@ -418,16 +418,18 @@ export const PANEL_CSS = `
     line-height: 1.3;
     padding: 0 6px;
     white-space: nowrap;
+    flex-shrink: 0;
+    /* Above the tab name, which is laid over the whole header */
+    z-index: 1;
 }
 .toolasha-ct-transmute-btn:hover { color: #fff; border-color: #6b6fa8; }
 .toolasha-ct-section-actions {
-    display: flex;
+    /* Takes no room until hover, so the count and value sit at the right edge */
+    display: none;
     gap: 2px;
     flex-shrink: 0;
-    /* Hidden, not removed: the icons keep their room so what sits left of them does not move on hover */
-    visibility: hidden;
 }
-.toolasha-ct-section-header:hover .toolasha-ct-section-actions { visibility: visible; }
+.toolasha-ct-section-header:hover .toolasha-ct-section-actions { display: flex; }
 /* ---------- Inventory icon strip with our tab in it ---------- */
 /* The game wraps this strip (!important) and sizes each tab at a fixed 36px, so our
    extra tab pushes it onto a second row on a narrow screen. Keep one row and let the
@@ -456,7 +458,7 @@ export const PANEL_CSS = `
 }
 /* No hover on a touchscreen — actions hidden behind it would not exist there */
 @media (pointer: coarse) {
-    .toolasha-ct-section-actions { visibility: visible; }
+    .toolasha-ct-section-actions { display: flex; }
 }
 .toolasha-ct-node-btn {
     background: none;
@@ -3307,6 +3309,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         chevron.textContent = tab.open ? '▼' : '▶';
         header.appendChild(chevron);
 
+        // Left of the name, so the edit icons that appear on hover at the right never move it
+        const transmuteButton = this._transmuteButton(tab);
+        if (transmuteButton) header.appendChild(transmuteButton);
+
         const name = document.createElement('span');
         name.className = 'toolasha-ct-section-name';
         name.textContent = tab.name;
@@ -3314,9 +3320,6 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         const rightGroup = document.createElement('span');
         rightGroup.className = 'toolasha-ct-section-right';
-
-        const transmuteButton = this._transmuteButton(tab);
-        if (transmuteButton) rightGroup.appendChild(transmuteButton);
 
         const configuredItemCount = tab.items.filter((h) => h !== LINEBREAK_HRID).length;
         if (configuredItemCount > 0) {
