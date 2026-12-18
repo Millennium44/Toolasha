@@ -2725,6 +2725,36 @@ describe('saved parties', () => {
             expect(partyRows().map((r) => partyChoice(r.dataset.pfPartyMember).value)).toEqual(['always', 'never']);
         });
 
+        test('a sync that reorders the locked-in party or changes a pick leaves each player their own', async () => {
+            const sync = async (members, at) => {
+                state.savedDb = savedRecord([savedParty('sp-1', 'Raid', members, at)]);
+                announceSyncPullApplied({ settings: ['combatSimSavedParties'] });
+                await flush();
+            };
+            state.savedDb = savedRecord([
+                savedParty('sp-1', 'Raid', [savedMember('Bob', 10), savedMember('Cat', 11), savedMember('Dee', 12)]),
+            ]);
+            editorWith(['Bob', 'Cat', 'Dee']);
+            await mountTab();
+            await choose('saved:sp-1');
+            pick(partyRows()[1].dataset.pfPartyMember, 'never');
+            // Cat moves up, and another device sets Dee to Try
+            await sync([savedMember('Cat', 11), savedMember('Bob', 10), savedMember('Dee', 12, { choice: 'try' })], 9);
+            expect(partyRows().map((r) => partyChoice(r.dataset.pfPartyMember).value)).toEqual([
+                'never',
+                'always',
+                'try',
+            ]);
+            savedButton('sp-1', 'Update').click();
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            expect(state.savedDb.parties[0].members.map((m) => [m.name, m.choice])).toEqual([
+                ['Bob', 'always'],
+                ['Cat', 'never'],
+                ['Dee', 'try'],
+            ]);
+        });
+
         test('asked again when the editor or the saved copy changed after the question', async () => {
             state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Ann', 10)])]);
             editorWith(['Bo']);

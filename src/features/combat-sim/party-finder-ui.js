@@ -272,13 +272,24 @@ function esc(value) {
 }
 
 /**
- * The row id of a saved party's member while that party is locked in: what its picks are kept under.
- * @param {string} partyId
- * @param {number} index - Its place among the members that can be loaded
- * @returns {string}
+ * What each member of a saved party is known by while it is locked in. Its name (and which one of that name), never
+ * its place: a sync can reorder the members, and a pick must stay with its player.
+ * @param {Object} party - A saved party
+ * @param {Array<{name: string}>} members - Its members that can be loaded
+ * @returns {Array<string>} One character id per member
  */
-function savedRowId(partyId, index) {
-    return `${PARTY_ENTRY_PREFIX}saved-${partyId}-${index}`;
+function savedMemberIds(party, members) {
+    const seen = new Map();
+    return members.map(({ name }) => {
+        const key = encodeURIComponent(
+            String(name ?? '')
+                .trim()
+                .toLowerCase()
+        );
+        const nth = seen.get(key) || 0;
+        seen.set(key, nth + 1);
+        return `saved-${party.id}-${key}-${nth}`;
+    });
 }
 
 /** Two names compared without case or stray spaces */
@@ -415,6 +426,8 @@ export class PartyFinderTab {
         this._savingParty = false;
         /** Party member row id (`party:<characterID>`) → 'try' | 'always' | 'never' picked this session */
         this._partyChoices = new Map();
+        /** Saved-party row id → the pick and auras last taken from the record, to tell a change made here */
+        this._savedSeeds = new Map();
         /** Party row id → aura options to try them with, this session only (never the saved roster) */
         this._partyAuras = new Map();
         this._partyAuraOpen = null;
@@ -544,6 +557,7 @@ export class PartyFinderTab {
         this._cappedSeen = null;
         this._savedLoaded = false;
         this._partyChoices = new Map();
+        this._savedSeeds = new Map();
         /** Party row id → aura options to try them with, this session only (never the saved roster) */
         this._partyAuras = new Map();
         this._partyAuraOpen = null;
@@ -1049,15 +1063,16 @@ export class PartyFinderTab {
             const party = this._saved.parties.find((p) => p.id === id);
             if (party) {
                 const { members, skipped } = usableMembers(party);
+                const ids = savedMemberIds(party, members);
+                const picks = this._savedPicks(party, members);
                 const rows = members.map((member, index) => {
-                    const memberId = savedRowId(party.id, index);
                     // Saved picks stand until the player changes them this session
-                    if (!this._partyChoices.has(memberId)) this._partyChoices.set(memberId, member.choice);
-                    if (!this._partyAuras.has(memberId)) {
-                        this._partyAuras.set(memberId, { auras: member.auras, includeAsBuilt: member.includeAsBuilt });
-                    }
+                    const { rowId, choice, auras, ownAuras } = picks[index];
+                    this._partyChoices.set(rowId, choice);
+                    this._partyAuras.set(rowId, auras);
+                    this._savedSeeds.set(rowId, { choice: member.choice, auras: ownAuras ? null : auras });
                     return {
-                        characterID: `saved-${party.id}-${index}`,
+                        characterID: ids[index],
                         characterName: member.name,
                         dto: member.dto,
                         savedParty: party.name,
@@ -1884,6 +1899,32 @@ export class PartyFinderTab {
     }
 
     /**
+     * The pick and auras that stand for each of a saved party's members: the saved ones, unless the player changed
+     * them here this session while the party was locked in.
+     * @param {Object} party - A saved party
+     * @param {Array<Object>} members - Its members that can be loaded
+     * @returns {Array<{rowId: string, choice: string, auras: {auras: Array, includeAsBuilt: boolean},
+     *   ownAuras: boolean}>}
+     * @private
+     */
+    _savedPicks(party, members) {
+        return savedMemberIds(party, members).map((id, index) => {
+            const member = members[index];
+            const rowId = PARTY_ENTRY_PREFIX + id;
+            const seed = this._savedSeeds.get(rowId);
+            const choice = this._partyChoices.get(rowId);
+            const auras = this._partyAuras.get(rowId);
+            const ownAuras = auras !== undefined && auras !== seed?.auras;
+            return {
+                rowId,
+                choice: choice !== undefined && choice !== seed?.choice ? choice : member.choice,
+                auras: ownAuras ? auras : { auras: member.auras, includeAsBuilt: member.includeAsBuilt },
+                ownAuras,
+            };
+        });
+    }
+
+    /**
      * The editor's players besides you as a saved party's new members: anyone already in it (matched by name, in
      * order) keeps the pick and auras they have there, as changed this session if it was locked in.
      * @param {Object} party - A saved party
@@ -1892,20 +1933,19 @@ export class PartyFinderTab {
      * @private
      */
     _keepSavedPicks(party, members) {
-        const held = usableMembers(party).members.map((member, index) => {
-            const rowId = savedRowId(party.id, index);
-            const picks = this._partyAuras.get(rowId) || member;
-            return {
-                name: member.name,
-                choice: this._partyChoices.get(rowId) || member.choice,
-                auras: picks.auras || [],
-                includeAsBuilt: picks.includeAsBuilt !== false,
-            };
-        });
+        const own = usableMembers(party).members;
+        const picks = this._savedPicks(party, own);
+        const held = own.map(({ name }, index) => ({ name, ...picks[index] }));
         return members.map((member) => {
             const at = held.findIndex((h) => sameDisplayName(h.name, member.name));
-            const own = at < 0 ? { choice: 'always', auras: [], includeAsBuilt: true } : held.splice(at, 1)[0];
-            return { ...member, choice: own.choice, auras: own.auras, includeAsBuilt: own.includeAsBuilt };
+            if (at < 0) return { ...member, choice: 'always', auras: [], includeAsBuilt: true };
+            const [{ choice, auras }] = held.splice(at, 1);
+            return {
+                ...member,
+                choice,
+                auras: auras.auras || [],
+                includeAsBuilt: auras.includeAsBuilt !== false,
+            };
         });
     }
 
@@ -1931,7 +1971,8 @@ export class PartyFinderTab {
             this._pendingUpdate = { id: party.id, updatedAt: party.updatedAt, line };
             this._pendingUpdateTimer = setTimeout(() => {
                 this._clearPendingUpdate();
-                this._renderSavedParties();
+                // A name being typed is not redrawn away; a late click on "Replace?" just asks again
+                if (!this._el('saved-parties')?.querySelector('input')) this._renderSavedParties();
             }, 6000);
             this._savedPartyNote('');
             this._renderSavedParties();
@@ -1946,10 +1987,12 @@ export class PartyFinderTab {
             this._savingParty = false;
         }
         if (result.ok) {
-            // Picks are kept by place in the party, and the places changed: the saved ones, just written, stand
-            for (let index = 0; index < MAX_PARTY_MEMBERS; index++) {
-                this._partyChoices.delete(savedRowId(party.id, index));
-                this._partyAuras.delete(savedRowId(party.id, index));
+            // The session's picks are in the record now, so the saved ones stand
+            for (const id of savedMemberIds(party, usableMembers(party).members)) {
+                const rowId = PARTY_ENTRY_PREFIX + id;
+                this._partyChoices.delete(rowId);
+                this._partyAuras.delete(rowId);
+                if (this._partyAuraOpen === rowId) this._partyAuraOpen = null;
             }
         }
         this._adoptSaved(result);

@@ -14,6 +14,10 @@ Save party now also lists the parties saved on the Configure tab, each with an U
 
 The Party tab no longer leaves out a saved teammate or party member as "unknown large_talisman_belt" on the test server, where the belts have new names. The same will hold on the live server once the rename ships there.
 
+### Party tab: picks stay with their player after a sync
+
+When a sync reordered a locked-in saved party, one player's Try / Always / Never pick or auras could show on another. Picks now follow the player, and one changed on another device shows up.
+
 ### Switch weapon: all zones ranked by Score
 
 - All zones now defaults to ranking by Score, worked out as in the All Zones table, with every kit's zones scored together. Profit, XP and DPS are still there.
