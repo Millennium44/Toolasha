@@ -72,12 +72,27 @@ export function isLosingSwap(row) {
 }
 
 /**
- * Whether the Score leaves a row out of the ranking and gives it 0: a cheaper swap or a losing swap.
+ * Whether the Score leaves a row out of the ranking and gives it 0: a cheaper swap, a losing swap, or a free
+ * talisman swap within noise.
  * @param {Object} row - Result row
  * @returns {boolean}
  */
 export function isUnrankedSwap(row) {
-    return isCheaperSwap(row) || isLosingSwap(row);
+    return isCheaperSwap(row) || isLosingSwap(row) || isIdleFreeTalismanSwap(row);
+}
+
+/**
+ * A free talisman swap (a spare the player already owns) that does not clear its error bar as an improvement.
+ * Costing nothing, it would tie for first on every gold-per column on a within-noise sliver, so like the ability
+ * orders it is shown but never ranked, scored or marked best. A row without error bars (a remembered run from
+ * before they existed) is never judged.
+ * @param {Object} row - Result row
+ * @returns {boolean}
+ */
+export function isIdleFreeTalismanSwap(row) {
+    if (row?.candidate?.type !== 'talisman_swap' || row.cost !== 0) return false;
+    if (!row.significantBy || !row.deltas) return false;
+    return !clearsNoiseAsImprovement(row);
 }
 
 /**

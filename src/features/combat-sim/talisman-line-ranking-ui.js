@@ -22,7 +22,7 @@ import {
     solverOrbReference,
     talismanRankingAvailableFor,
 } from '../talismans/talisman-ranking-view.js';
-import { setOptionsFor, talismanLimits } from '../../utils/talisman-line-sets.js';
+import { planImprovements, setOptionsFor, talismanLimits } from '../../utils/talisman-line-sets.js';
 import {
     buildAllPlayerDTOs,
     buildGameDataPayload,
@@ -56,6 +56,7 @@ import {
     withLocalAppearance,
 } from './talisman-line-ranking.js';
 import { estimateBeltSims, runCombatBeltAdvisor } from './talisman-belt-run.js';
+import { prepareTalismanRerolls } from './talisman-upgrade-candidates.js';
 import { beltCandidates } from '../talismans/talisman-belt-advisor.js';
 
 /** The settings the Balanced weights are kept in */
@@ -338,6 +339,56 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             return JSON.stringify(getCommunityBuffs() ?? null);
         } catch {
             return null;
+        }
+    }
+
+    /**
+     * Why this section's ranking cannot drive reroll rows for a player, or null when it can.
+     * @param {Object|null} playerDTO
+     * @returns {'no_ranking'|'other_player'|'stale'|null}
+     */
+    rerollProblem(playerDTO) {
+        const result = this._result;
+        if (!result || result.status !== 'done') return 'no_ranking';
+        if (result.isSelf === false || !playerDTO?.hrid || result.playerHrid !== playerDTO.hrid) return 'other_player';
+        if (this._staleInputs(result).length) return 'stale';
+        return null;
+    }
+
+    /**
+     * The reroll targets the Upgrade tab's Talismans rows are built from: this section's finished ranking run through
+     * the same improvement planner as "Improve mine", one worn talisman at a time. A ranking that is missing, for
+     * another player, or out of date (its inputs no longer match the Configure tab) is not used and none is run:
+     * the caller gets the reason instead of reroll rows.
+     * @param {Object} playerDTO - The simulated build (the live character's)
+     * @param {Object} gameData - The run's payload
+     * @param {Function} abortSignal - True once Stop was pressed
+     * @returns {Promise<{rerolls: Array<Object>|null, rerollStatus: string, limited: boolean}>} Never throws
+     */
+    async prepareRerolls(playerDTO, gameData, abortSignal) {
+        const result = this._result;
+        const problem = this.rerollProblem(playerDTO);
+        const ranking = problem
+            ? null
+            : { rows: result.rows, capGrade: result.setMode === 'ideal' ? result.grade : result.setGrade };
+        let solver = null;
+        try {
+            solver = ranking ? makeOrbSolver(abortSignal) : null;
+            return await prepareTalismanRerolls({
+                playerDTO,
+                gameData,
+                owned: dataManager.getCharacterTalismans?.() || [],
+                ranking,
+                solver,
+                planImprovements,
+                linesPerTalisman: talismanLimits(dataManager.getInitClientData?.()?.talismanInfo).linesPerTalisman,
+                rankingProblem: problem || 'no_ranking',
+            });
+        } catch (error) {
+            console.error('[TalismanRanking] Working out reroll rows failed:', error);
+            return { rerolls: null, rerollStatus: 'no_orbs', limited: false };
+        } finally {
+            solver?.dispose?.();
         }
     }
 

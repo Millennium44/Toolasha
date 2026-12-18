@@ -1434,3 +1434,27 @@ describe('core context appearance', () => {
         expect(ctx.talismans.map((t) => t.id)).toEqual([undefined]);
     });
 });
+
+describe('reroll rows for the Upgrade tab (Talismans chip)', () => {
+    test('no ranking yet: no rows and the reason, nothing run', async () => {
+        const dto = mocks.roster[0];
+        expect(section.rerollProblem(dto)).toBe('no_ranking');
+        const out = await section.prepareRerolls(dto, {}, () => false);
+        expect(out).toMatchObject({ rerolls: null, rerollStatus: 'no_ranking' });
+    });
+
+    test('a finished ranking drives rows for the player it measured, and only while it is current', async () => {
+        await run();
+        const dto = mocks.roster[0];
+        expect(section._result.status).toBe('done');
+        // Another player, and another zone on the Configure tab, are told apart from "no ranking at all"
+        expect(section.rerollProblem({ ...dto, hrid: '/players/2' })).toBe('other_player');
+        const was = host._readUpgradeInputs;
+        host._readUpgradeInputs = () => ({ zoneHrid: '/actions/combat/other', difficultyTier: 1, hours: 10 });
+        const problem = section.rerollProblem(dto);
+        const stale = await section.prepareRerolls(dto, {}, () => false);
+        host._readUpgradeInputs = was;
+        expect(problem).toBe('stale');
+        expect(stale).toMatchObject({ rerolls: null, rerollStatus: 'stale' });
+    });
+});

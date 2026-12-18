@@ -222,6 +222,15 @@ import {
     estimateUpgradeSims,
 } from './upgrade-advisor.js';
 import {
+    REROLLS_PER_TALISMAN,
+    buildTalismanInputs,
+    generateTalismanSwaps,
+    isTalismanCandidate,
+    talismanCostSentence,
+    talismanRowNote,
+    talismanRunNote,
+} from './talisman-upgrade-candidates.js';
+import {
     VERIFY_DEFAULTS,
     VERIFY_METRICS,
     verifyCombatCandidates,
@@ -1704,6 +1713,11 @@ export function upgradeRowKey(result) {
  */
 export function upgradeCostCell(result) {
     const cost = result?.cost;
+    if (isTalismanCandidate(result?.candidate)) {
+        const title = talismanCostSentence(result.candidate, cost ?? null);
+        if (cost == null) return { text: '?', color: '#888', title };
+        return cost === 0 ? { text: 'free', color: '#4caf50', title } : { text: formatKMB(cost), color: null, title };
+    }
     if (cost == null) {
         return { text: '?', color: '#888', title: 'No price could be found for part of this upgrade.' };
     }
@@ -1969,6 +1983,13 @@ export function upgradeRowNotesHtml(result) {
         const label = candidate.saving ? 'saving' : candidate.sidegrade ? 'sidegrade' : 'on task';
         notes.push(
             `<span title="${candidate.caveat}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${label}</span>`
+        );
+    }
+
+    const talismanNote = talismanRowNote(candidate);
+    if (talismanNote) {
+        notes.push(
+            `<span title="${escapeAttribute(talismanNote.title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${talismanNote.text}</span>`
         );
     }
 
@@ -4155,6 +4176,7 @@ function unpricedReason(r) {
     if (r.costDetail?.testRules) {
         return `${r.costDetail.unpriced.join(', ')} ${r.costDetail.unpriced.length > 1 ? 'differ' : 'differs'} on the test server: no live price or recipe applies`;
     }
+    if (isTalismanCandidate(r.candidate)) return `${talismanCostSentence(r.candidate, null)}`.replace(/\.$/, '');
     if (r.costDetail?.unpriced?.length) return `no listing for ${r.costDetail.unpriced.join(', ')}`;
     if (r.candidate?.type === 'community_buff') return 'not a purchase — nobody buys a community buff level';
     if (r.candidate?.type === 'scroll') return 'token price not saved with this run: rerun to price the scroll';
@@ -4497,6 +4519,18 @@ const UPGRADE_MODES = [
             'With no shop price available they fall back to the "measured, but not priced" box.',
     },
     {
+        key: 'talisman',
+        label: 'Talismans',
+        defaultOn: false,
+        // Shown only on a server with talismans and for the player's own character; see `_syncTalismanChip`
+        hidden: true,
+        title:
+            'Your own spare combat talismans tried in each belt slot (free, since you own them), and the best next ' +
+            'rerolls of the ones you wear, taken from the Talisman lines ranking below (run it first). A reroll row ' +
+            'simulates the target lines only, so its gain is a floor. Adds many sims, so it starts off. ' +
+            'Not for party members, imported profiles or All players.',
+    },
+    {
         key: 'food',
         label: 'Food',
         defaultOn: false,
@@ -4523,7 +4557,7 @@ const TRIGGER_SECTION_TITLE =
  */
 function modeChipHtml(mode) {
     return `
-            <span data-mode-chip="${mode.key}" style="display:inline-flex; align-items:center; gap:6px;
+            <span data-mode-chip="${mode.key}" style="display:${mode.hidden ? 'none' : 'inline-flex'}; align-items:center; gap:6px;
                 padding:3px 8px; border:1px solid ${GAME_COLORS.border}; border-radius:6px;">
                 <label title="${mode.title}" style="display:flex; align-items:center; gap:4px; color:#888; font-size:12px; cursor:pointer;">
                     <input type="checkbox" data-upgrade-mode="${mode.key}" style="margin:0; cursor:pointer;"${
@@ -9026,12 +9060,48 @@ class CombatSimUI {
     }
 
     /**
+     * Show the Talismans chip only where talismans exist (the test server, or live game data carrying the talisman
+     * tables). Hidden, it is also unchecked, so a remembered tick cannot add rows on a server that has none.
+     * @private
+     */
+    _syncTalismanChip() {
+        const chip = this.panel?.querySelector('[data-mode-chip="talisman"]');
+        if (!chip) return;
+        const available = talismanRankingAvailable();
+        chip.style.display = available ? 'inline-flex' : 'none';
+        const box = chip.querySelector('[data-upgrade-mode="talisman"]');
+        if (!available && box?.checked) box.checked = false;
+    }
+
+    /**
+     * The `talismanInputs` of a run: the owned combat talismans and the reroll targets worked out from the Talisman
+     * lines ranking. Null for anyone but the live character (party members, imported profiles), so they get no rows.
+     * @param {Object} playerDTO - The analysed player
+     * @param {string|null} selfHrid - The live character's hrid in the roster
+     * @param {Object} gameData - The run's payload
+     * @returns {Promise<Object|null>}
+     * @private
+     */
+    async _talismanInputsFor(playerDTO, selfHrid, gameData) {
+        if (!selfHrid || playerDTO?.hrid !== selfHrid) return null;
+        const rerolls = this._talismanRanking
+            ? await this._talismanRanking.prepareRerolls(playerDTO, gameData, () => this._upgradeAborted)
+            : { rerolls: null, rerollStatus: 'no_ranking', limited: false };
+        return buildTalismanInputs({
+            ownedRecords: dataManager.getCharacterTalismans?.() || [],
+            modifierDetailMap: gameData?.talismanModifierDetailMap,
+            rerolls,
+        });
+    }
+
+    /**
      * Build or tear down the Upgrade tab's Talisman lines section to match `combatSim_talismanLineRanking`, the test
      * server and the game data's talisman tables. Off takes the section, its listeners and any run in flight with it.
      * @private
      */
     _syncTalismanRanking() {
         if (!this.panel) return;
+        this._syncTalismanChip();
         const box = this.panel.querySelector('#mwi-csim-talisman-rank-box');
         const wanted =
             Boolean(box) && config.getSetting('combatSim_talismanLineRanking') !== false && talismanRankingAvailable();
@@ -13503,9 +13573,12 @@ class CombatSimUI {
      * @private
      */
     _getUpgradeModes() {
-        return [...this.panel.querySelectorAll('[data-upgrade-mode]')]
-            .filter((box) => box.checked)
-            .map((box) => box.getAttribute('data-upgrade-mode'));
+        return (
+            [...this.panel.querySelectorAll('[data-upgrade-mode]')]
+                // A chip that is hidden (Talismans on a server without them) is never part of a run, whatever it remembers
+                .filter((box) => box.checked && box.closest('[data-mode-chip]')?.style.display !== 'none')
+                .map((box) => box.getAttribute('data-upgrade-mode'))
+        );
     }
 
     /**
@@ -14559,8 +14632,11 @@ class CombatSimUI {
         const el = this.panel?.querySelector('#mwi-csim-upgrade-all-note');
         if (!el) return;
         if (!this._upgradeAllChosen()) {
-            el.style.display = 'none';
-            el.textContent = '';
+            // One player: the note says what the Talismans chip will do for them, when it is ticked
+            if (this._isBusy()) return;
+            const talismanLines = this._talismanNoteLines();
+            el.style.display = talismanLines.length ? 'block' : 'none';
+            el.innerHTML = talismanLines.map((line) => `<div>${escapeAttribute(line)}</div>`).join('');
             return;
         }
         el.style.display = 'block';
@@ -14607,7 +14683,58 @@ class CombatSimUI {
                     'All players leaves them out and uses the Lv boxes for everyone.'
             );
         }
+        lines.push(...this._talismanNoteLines());
         el.innerHTML = lines.map((line) => `<div>${escapeAttribute(line)}</div>`).join('');
+    }
+
+    /**
+     * What the Talismans chip will do, in words, for the pre-run notes: why a player gets no talisman rows, or how many
+     * spare swaps will be tried and what the reroll rows still need. Empty when the chip is not ticked.
+     * @returns {string[]}
+     * @private
+     */
+    _talismanNoteLines() {
+        const modes = this._getUpgradeModes();
+        if (!modes.includes('talisman')) return [];
+        if (this._upgradeAllChosen()) {
+            return [
+                'Talismans: your own character only, so All players adds no talisman rows. Pick yourself in the Player box.',
+            ];
+        }
+        const roster = this._allPlayersRoster();
+        const dto = roster?.dtos?.[this._upgradePlayerIndex()];
+        if (!dto) {
+            // No roster yet (the Configure tab has not been opened): Analyze still loads the live character and tries
+            // every spare, so say that, without a count it cannot know
+            if (roster) return [];
+            const problem = this._talismanRanking ? this._talismanRanking.rerollProblem(null) : 'no_ranking';
+            const base = 'Talismans: your own spares are tried in each belt slot';
+            const why = problem === 'no_ranking' ? talismanRunNote({ rerollStatus: 'no_ranking' }, 1, 0) : '';
+            return [why ? `${base}. ${why}` : `${base}, plus rerolls from the Talisman lines ranking.`];
+        }
+        if (!roster.selfHrid || dto.hrid !== roster.selfHrid) {
+            return [
+                'Talismans: your own character only (their talismans are not yours to swap or reroll), so this player gets no talisman rows.',
+            ];
+        }
+        try {
+            const gameData = this._panelGameData();
+            const inputs = buildTalismanInputs({
+                ownedRecords: dataManager.getCharacterTalismans?.() || [],
+                modifierDetailMap: gameData?.talismanModifierDetailMap,
+            });
+            const problem = this._talismanRanking ? this._talismanRanking.rerollProblem(dto) : 'no_ranking';
+            const swaps = generateTalismanSwaps(dto, gameData, inputs).length;
+            const text = [`Talismans: ${formatWithSeparator(swaps)} spare swap${swaps === 1 ? '' : 's'} to try`];
+            if (problem) {
+                text.push(talismanRunNote({ ...inputs, rerollStatus: problem }, swaps, 0) || '');
+                return [`${text[0]}. ${text[1]}`.trim()];
+            }
+            return [`${text[0]}, plus up to ${REROLLS_PER_TALISMAN} rerolls per worn talisman.`];
+        } catch (error) {
+            console.error('[CombatSimUI] Reading the talisman note failed:', error);
+            return [];
+        }
     }
 
     /**
@@ -15226,6 +15353,20 @@ class CombatSimUI {
                     playerIndex: this._upgradePlayerIndex(),
                     selfHrid: roster.selfHrid,
                 };
+                // Swaps count exactly; the rerolls are worked out at Analyze, so the count expects up to three per worn one
+                if (modes.includes('talisman')) {
+                    const worn = (base.playerDTOs[base.playerIndex]?.talismans || []).filter(
+                        (t) => t?.slotIndex >= 1 && t.modifiers?.length
+                    ).length;
+                    base.talismanInputs = buildTalismanInputs({
+                        ownedRecords: dataManager.getCharacterTalismans?.() || [],
+                        modifierDetailMap: this._panelGameData()?.talismanModifierDetailMap,
+                        rerollEstimate:
+                            this._talismanRanking?.rerollProblem(base.playerDTOs[base.playerIndex]) === null
+                                ? worn * REROLLS_PER_TALISMAN
+                                : 0,
+                    });
+                }
                 let total = 0;
                 // The rules the next run would read (a refused overlay shows live data: nothing runs then)
                 const noteData = this._panelGameData();
@@ -15510,6 +15651,17 @@ class CombatSimUI {
 
         try {
             const params = this._allPlayersParams({ ...inputs, hours, upgradeModes }, options);
+            // The same talisman rows in every zone: the reroll targets come from the one Talisman lines ranking (the
+            // Configure tab's zone), so they are worked out once and sit in the params every zone's reuse key reads
+            if (upgradeModes.includes('talisman')) {
+                this._setStatus('Working out the talisman reroll targets…');
+                params.talismanInputs = await this._talismanInputsFor(playerDTOs[playerIndex], selfHrid, gameData);
+                // Stop here leaves the loop below to mark every zone not run
+                if (!current()) {
+                    superseded = true;
+                    return;
+                }
+            }
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
             this._zoneRunCache = this._zoneRunCache || new Map();
             for (const entry of entries) {
@@ -16266,6 +16418,28 @@ class CombatSimUI {
                 auraSwapsOnly,
                 resimCloseCalls,
             };
+            // Talisman rows: the owned spares and the reroll targets worked out from the Talisman lines ranking. Only
+            // the live character gets any (everyone else gets none and the note under the picker says so)
+            if (upgradeModes.includes('talisman')) {
+                const stop = this.panel.querySelector('#mwi-csim-upgrade-stop');
+                this._upgradeAborted = false;
+                if (stop) stop.style.display = 'inline-block';
+                this._setStatus('Working out the talisman reroll targets… (Stop cancels)');
+                try {
+                    params.talismanInputs = await this._talismanInputsFor(playerDTOs[playerIndex], selfHrid, gameData);
+                } finally {
+                    if (stop) stop.style.display = 'none';
+                }
+                if (!this._stillSameCharacter(ownerId) || latchGen !== this._analysisGen) {
+                    if (latchGen === this._analysisGen) this._upgradeRunning = false;
+                    return;
+                }
+                if (this._upgradeAborted) {
+                    this._upgradeRunning = false;
+                    this._setStatus('Analysis cancelled.');
+                    return;
+                }
+            }
         } catch (error) {
             if (latchGen === this._analysisGen) this._upgradeRunning = false;
             console.error('[CombatSimUI] Reading the upgrade options failed:', error);
@@ -17856,6 +18030,11 @@ class CombatSimUI {
             parts.push(`<span style="color:#888;">${ladderSentence(detail.ladder, detail.gross, detail)}</span>`);
         } else if (detail?.enhancementPath && detail.gross != null) {
             parts.push(`<span style="color:#888;">Enhances for ${formatKMB(detail.gross)}.</span>`);
+        } else if (detail?.talisman) {
+            // Owned or orbs: never the generic "Buys X, resale credit" line, which would read a reroll as a purchase
+            parts.push(
+                `<span style="color:#888;">${escapeAttribute(talismanCostSentence(r.candidate, r.cost ?? null))}</span>`
+            );
         } else if (detail && (detail.gross != null || detail.credit)) {
             const gross = detail.gross == null ? 'no price' : formatKMB(detail.gross);
             parts.push(
@@ -22281,6 +22460,12 @@ class CombatSimUI {
                 `background:rgba(232,168,124,0.08); border:1px solid rgba(232,168,124,0.3); border-radius:5px;">` +
                 `Analysis ${stoppedRunText(results.stopped)}: these rows are only the candidates measured before ` +
                 `Stop, not every upgrade the run set out to compare.</div>` +
+                html;
+        }
+        if (results.talismanNote) {
+            html =
+                `<div data-upgrade-talisman-note style="margin:0 0 8px; font-size:11px; color:${GAME_COLORS.textDim};">` +
+                `${escapeAttribute(results.talismanNote)}</div>` +
                 html;
         }
         const resimText = resimSummaryText(results.resim);

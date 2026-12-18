@@ -94,6 +94,17 @@ import { findMaxLabyrinthLevel, defaultThreshold } from './labyrinth-level-finde
 import { measureRoomLevelGains, ROOM_LEVEL_SHORTLIST_SIZE } from './labyrinth-upgrade-levels.js';
 import { roomXpPerHour } from '../combat/labyrinth-formulas.js';
 import { baselineDigest } from './upgrade-checkpoint.js';
+import {
+    applyTalismanCandidate,
+    beltRowTalismanKeys,
+    generateTalismanCandidates,
+    isTalismanCandidate,
+    pendingRerollEstimate,
+    talismanResultNote,
+    talismanAssignmentKey,
+    talismanConflictKeys,
+    talismanCostDetail,
+} from './talisman-upgrade-candidates.js';
 
 const JEWELRY_SLOTS = JEWELRY_EQUIPMENT_TYPES;
 
@@ -2041,6 +2052,7 @@ export function generateAbilityOrderCandidates(playerDTO, gameData, isSelf = tru
  */
 export function candidateAssignmentKey(candidate) {
     if (candidate.abilityOrder) return `ability_order:${candidate.order.join('>')}`;
+    if (isTalismanCandidate(candidate)) return talismanAssignmentKey(candidate);
     if (candidate.addedSlots) {
         const added = Object.entries(candidate.addedSlots)
             .map(([slot, item]) => `${slot}=${item.hrid}@${item.enhancementLevel || 0}`)
@@ -2687,7 +2699,7 @@ export function generateDrinkCandidates(playerDTO, gameData) {
  * @returns {boolean}
  */
 function labCanUse(candidate) {
-    return candidate?.type !== 'drink' && candidate?.type !== 'scroll';
+    return candidate?.type !== 'drink' && candidate?.type !== 'scroll' && !isTalismanCandidate(candidate);
 }
 
 /**
@@ -3563,6 +3575,10 @@ function refinedEnhancementMirrorRoute(candidate, gameData, isSelf) {
 function calculateUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
     // Re-ordering the bar buys nothing
     if (candidate.abilityOrder) return 0;
+
+    // A swap puts on a talisman already owned (free); a reroll carries the coin figure its orb count was priced at,
+    // or null (unpriced, never 0) when the orb scale has no market price
+    if (isTalismanCandidate(candidate)) return candidate.type === 'talisman_swap' ? 0 : (candidate.cost ?? null);
 
     // Combat skill levels cost XP and time, not gold
     if (candidate.type === 'combat_level') {
@@ -5657,6 +5673,22 @@ function explainUpgradeCostRoutes(candidate, gameData, isSelf) {
  * @returns {Object} The breakdown
  */
 function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
+    if (isTalismanCandidate(candidate)) {
+        const talisman = talismanCostDetail(candidate);
+        // Unpriced stays null, never 0: a reroll nothing prices is not a free one
+        const net = candidate.type === 'talisman_swap' ? 0 : (candidate.cost ?? null);
+        return {
+            buys: [],
+            credits: [],
+            gross: net,
+            credit: 0,
+            net,
+            unpriced: talisman.unpriced || [],
+            creditApplied: false,
+            source: 'talisman',
+            ...talisman,
+        };
+    }
     if (candidate.abilityOrder) {
         return { buys: [], credits: [], gross: 0, credit: 0, net: 0, unpriced: [], creditApplied: false, source: null };
     }
@@ -5926,6 +5958,7 @@ function buildAnalysisCandidates(params, playerDTO, gameData, isSelf) {
         communityBuffTargetLevel = 0,
         auraSwapsOnly = false,
         extraCandidates = [],
+        talismanInputs = null,
     } = params;
     const skipSkillingRooms = config.getSetting('combatSim_upgradeSkipSkillingRooms') === true;
     const candidateModes = resolveCandidateModes(upgradeModes, upgradeMode);
@@ -5952,6 +5985,11 @@ function buildAnalysisCandidates(params, playerDTO, gameData, isSelf) {
     // generated. This is how one specific thing — "what would the Critical Aura
     // do for me" — gets ranked against the upgrades you were already weighing,
     // rather than becoming a change applied to all of them.
+    // Talismans are the live character's own: a spare owned talisman in a belt slot, and the best next rerolls of
+    // the worn ones. Generated here, not in `generateCandidates`, so the run and the pre-run counts see the same list
+    if (candidateModes.includes('talisman')) {
+        candidates.push(...generateTalismanCandidates(playerDTO, gameData, talismanInputs, { isSelf }));
+    }
     const already = new Set(candidates.map(candidateAssignmentKey));
     for (const candidate of extraCandidates) {
         const key = candidateAssignmentKey(candidate);
@@ -5979,7 +6017,10 @@ export function estimateUpgradeSims(params, options = {}) {
     const { candidates } = buildAnalysisCandidates(params, playerDTO, gameData, isSelf);
     const combatLevelCount = candidates.filter((c) => c.type === 'combat_level').length;
     const foodSimCount = params.optimizeFood ? estimateFoodSimCount(gameData, playerDTO.food) : 0;
-    return candidates.length + combatLevelCount * 2 + foodSimCount + 1;
+    // Reroll targets are worked out by the Upgrade tab before a run; a count before that expects up to three per worn one
+    const wantsTalismans = resolveCandidateModes(params.upgradeModes, params.upgradeMode).includes('talisman');
+    const talismanPending = isSelf && wantsTalismans ? pendingRerollEstimate(params.talismanInputs) : 0;
+    return candidates.length + combatLevelCount * 2 + foodSimCount + talismanPending + 1;
 }
 
 /**
@@ -6005,6 +6046,8 @@ export function testRulesUnpricedNames(candidate, gameData) {
         String(hrid).split('/').pop().replace(/_/g, ' ');
     // Free by design or never a purchase: nothing is bought, so there is no figure to be wrong
     if (candidate.abilityOrder || candidate.type === 'combat_level' || candidate.type === 'scroll') return [];
+    // Orbs and owned talismans are not priced from the item recipes the test-server overlay changes
+    if (isTalismanCandidate(candidate)) return [];
     if (!(divergent instanceof Set)) return ['the test-server data'];
     const hrids = new Set();
     const add = (hrid) => {
@@ -6340,6 +6383,9 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         if (candidate.checkedAbility) {
             // A re-ordering: the same entries, levels and triggers intact, in the new order
             modifiedDTOs[playerIndex] = applyCheckedAbilityToDTO(modifiedDTOs[playerIndex], candidate);
+        } else if (isTalismanCandidate(candidate)) {
+            // A spare talisman in a belt slot, or a worn one rerolled to its target lines
+            applyTalismanCandidate(modifiedDTOs[playerIndex], candidate);
         } else if (candidate.slot.startsWith('ability_')) {
             // Ability upgrade/swap
             const slotIdx = parseInt(candidate.slot.split('_')[1]);
@@ -6477,8 +6523,15 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             significantBy.profit = false;
             goldPer.profit = Infinity;
         }
+        // A free talisman swap costs nothing, so any nonzero gain would tie for first on gold per 0.01%: only an axis
+        // that cleared its error bar is ranked (the same rule that keeps ability-order rows out of the ranking)
+        if (candidate.type === 'talisman_swap') {
+            for (const key of Object.keys(goldPer)) {
+                if (!significantBy[key]) goldPer[key] = Infinity;
+            }
+        }
 
-        return {
+        const row = {
             candidate,
             cost: candidate.cost,
             costSource: candidate.costSource ?? null,
@@ -6497,6 +6550,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             // error bar; the planner narrows this to the axis actually chosen
             significant: Boolean(significantBy.dps || significantBy.profit || significantBy.xp),
         };
+        if (candidate.type === 'talisman_swap') row.economics = freeSwapEconomics(row);
+        return row;
     };
 
     const evaluateCandidate = async (candidate, index) => {
@@ -6756,11 +6811,14 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                         measuredRow.metrics = alignResimMetrics(measuredRow.metrics, base.metrics, baselineMetrics);
                         // Time to afford divides by the table's profit rate, as every untouched row's does; the
                         // repayment and ROI keep the paired gain this run measured
-                        measuredRow.economics = {
-                            ...measuredRow.economics,
-                            paybackHours: computeEconomics(row.candidate.cost, baselineMetrics, baselineMetrics)
-                                .paybackHours,
-                        };
+                        measuredRow.economics = freeSwapEconomics({
+                            ...measuredRow,
+                            economics: {
+                                ...measuredRow.economics,
+                                paybackHours: computeEconomics(row.candidate.cost, baselineMetrics, baselineMetrics)
+                                    .paybackHours,
+                            },
+                        });
                         return measuredRow;
                     },
                     lanes
@@ -6828,6 +6886,10 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         // A saved build that carries more than the character can use (see `slotWarnings`): said, not trimmed
         slotWarnings: slotWarnings(playerDTO, gameData),
         food,
+        // What the Talismans set did, said above the table: why a kind of row is missing, what the rows are
+        talismanNote: candidateModes.includes('talisman')
+            ? talismanResultNote({ inputs: params.talismanInputs ?? null, isSelf, candidates: candidatesWithCost })
+            : null,
         // Explains an empty house result rather than leaving it as "no upgrades"
         houseScan: candidateModes.includes('house')
             ? describeHouseScan(playerDTO, gameData, { skipSkillingRooms })
@@ -7920,6 +7982,27 @@ export function withUnknownCost(economics, costUnpriced, costUnpricedBaseline = 
         costUnpriced,
         ...(costUnpricedBaseline.length ? { costUnpricedBaseline, paybackHours: Infinity } : {}),
     };
+}
+
+/**
+ * A free talisman swap's economics: free would read payback 0, repay 0 and an infinite return, which would put a swap
+ * that did not clear its error bar first in every column. Repay and return need a profit gain that cleared its bar;
+ * the payback needs some axis that did. A swap that cleared one keeps the free figures for the rest.
+ * Every place that rebuilds a row's economics (the close-call re-sim) goes through this.
+ * @param {Object} row - A measured row
+ * @returns {Object} The row's economics, corrected
+ */
+export function freeSwapEconomics(row) {
+    const economics = row.economics;
+    if (!economics || row.candidate?.type !== 'talisman_swap') return economics;
+    const by = row.significantBy || {};
+    const out = { ...economics };
+    if (!by.profit) {
+        out.repayHours = Infinity;
+        out.roiAnnualPct = null;
+    }
+    if (!Object.values(by).some(Boolean)) out.paybackHours = Infinity;
+    return out;
 }
 
 /**
@@ -9253,6 +9336,7 @@ export function conflictKeys(candidate) {
         return rooms.length ? rooms.map((room) => `house:house|${room.roomHrid}`) : [`house:${candidate.slot}`];
     }
     if (candidate.type === 'guild_shrine') return [`guild:${candidate.buffHrid}`];
+    if (isTalismanCandidate(candidate)) return talismanConflictKeys(candidate);
     if (candidate.type === 'community_buff') return [`community:${candidate.buffKey}`];
     // A scroll's on and off rows are two answers about one buff; they can never
     // both be taken
@@ -9319,6 +9403,9 @@ export function conflictKeys(candidate) {
     if (others.length > 0 || keys.length === 0) {
         keys.push(`slot:${[...new Set(others.length ? others : slots)].sort().join('+')}`);
     }
+    // A belt change moves the slot count and the Talisman Power every talisman line is scaled by: it cannot share a
+    // plan with a talisman row
+    if (slots.includes('/equipment_types/belt')) keys.push(...beltRowTalismanKeys());
     return keys;
 }
 
@@ -9354,6 +9441,7 @@ function isExclusive(candidate) {
         candidate.type === 'community_buff' ||
         candidate.type === 'scroll' ||
         candidate.type === 'drink' ||
+        isTalismanCandidate(candidate) ||
         Boolean(candidate.slot?.startsWith('ability_'))
     );
 }
@@ -12504,6 +12592,9 @@ export function applyCandidateToDTO(playerDTO, candidate) {
     const dto = JSON.parse(JSON.stringify(playerDTO));
 
     if (candidate.checkedAbility) return applyCheckedAbilityToDTO(dto, candidate);
+
+    // Without this branch a talisman row fell through to the equipment write below and was simulated unchanged
+    if (isTalismanCandidate(candidate)) return applyTalismanCandidate(dto, candidate);
 
     if (candidate.slot?.startsWith('ability_')) {
         // Levelling an ability follows the ability, not the slot number it

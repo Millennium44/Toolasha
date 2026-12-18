@@ -20,6 +20,7 @@
 
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
+import { talismanInputsSignature } from './talisman-upgrade-candidates.js';
 import { simBuild } from '../../utils/script-version.js';
 
 /** Unscoped storage key; scoped per character with `characterKey` */
@@ -149,6 +150,9 @@ export function checkpointFingerprint(
     for (const [key, value] of Object.entries(params || {})) {
         if (!OWN_PART_PARAMS.has(key)) upgrades[key] = value;
     }
+    // The talisman rows by their lines only: a reroll's coin price can move between a run and its resume without
+    // changing which rows exist, and the saved rows keep the price they were measured at
+    if ('talismanInputs' in upgrades) upgrades.talismanInputs = talismanInputsSignature(upgrades.talismanInputs);
     const settingValues =
         settings ?? Object.fromEntries(CHECKPOINT_RUN_SETTINGS.map((id) => [id, config.getSettingValue(id)]));
     return {

@@ -1,6 +1,7 @@
 /** Item and upgrade labels shared by the Lab and Combat simulators. Rendering only: stored names stay plain text. */
 import dataManager from '../../core/data-manager.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
+import { talismanBadgeHTML } from '../../utils/talisman-appearance.js';
 import { simEntityIconHtml, simSkillHrid, simScrollItemHrid } from './sim-entity-label.js';
 
 const ITEM_HRID = /^\/items\/[a-zA-Z0-9_]+$/;
@@ -76,6 +77,10 @@ export function simCandidateLabelHtml(candidate, itemDetailMap) {
     const description = String(candidate?.description || '');
     if (candidate?.type === 'combat_level') {
         return simEntityIconHtml(simSkillHrid(candidate.skillKey)) + escapeText(description);
+    }
+    // A talisman row: the worn or spare talisman's icon and marker (plain data on the row), then the plain text
+    if (candidate?.type === 'talisman_swap' || candidate?.type === 'talisman_reroll') {
+        return talismanBadgeHTML(candidate.talismanAppearance || {}) + escapeText(description);
     }
     if (candidate?.type === 'scroll') {
         return simEntityIconHtml(simScrollItemHrid(candidate.buffTypeHrid)) + escapeText(description);

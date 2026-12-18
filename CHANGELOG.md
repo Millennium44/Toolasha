@@ -32,6 +32,10 @@ The reroll advisor and talisman rankings now weigh each orb at its crafting cost
 
 The Listed date / Last recorded fill choice is saved, so the table opens on the one you picked last.
 
+### Talismans in the Combat Sim's Upgrade tab
+
+A new Talismans box beside Equipment tries your spare combat talismans in each belt slot, free since you own them, and the best rerolls of the ones you wear, costed in orbs. Reroll rows need a Talisman lines ranking first. It starts off and covers your own character only.
+
 <!-- shipped in 3.101.0 -->
 
 ### Retransmute in item tooltips

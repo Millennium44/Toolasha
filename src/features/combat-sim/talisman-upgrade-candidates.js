@@ -1,0 +1,610 @@
+/**
+ * Talisman candidates for the Combat Sim's Upgrade tab.
+ *
+ * Two kinds of row, both for the player's own character only:
+ *
+ * - **Swap** (`talisman_swap`): a spare combat talisman the player owns, tried in a belt slot of the simulated
+ *   build. Free (cost 0): the talisman is already owned.
+ * - **Reroll** (`talisman_reroll`): the best next improvement to a WORN talisman, taken from the Talisman lines
+ *   ranking's `planImprovements` targets. The row simulates the talisman as the target lines ONLY (every other
+ *   line counts as nothing), so its gain is a floor. Its cost is the expected orbs in coins when the orb scale is
+ *   market prices, otherwise null (unpriced, shown with orb counts).
+ *
+ * Pure: no game data manager, no import of the advisor (it would be a cycle). Everything a row needs travels in
+ * `params.talismanInputs`, a serializable bundle, so the Compare zones reuse key and the checkpoint fingerprint
+ * (which digest `params`) see every input that changes a row.
+ *
+ * The sim DTO carries `dto.talismans = [{slotIndex 1..3, modifiers:[{hrid, grade}]}]`, UNSCALED: the engine scales
+ * the lines by the belt's Talisman Power and applies the one-Special rule, so a row only rewrites lines.
+ *
+ * The one-Special rule and duplicate lines are the engine's (`computeTalismanBonuses`); this module never
+ * pre-judges them, it hands the engine the build and lets it count.
+ */
+
+import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
+
+/** Candidate types */
+export const TALISMAN_SWAP = 'talisman_swap';
+export const TALISMAN_REROLL = 'talisman_reroll';
+
+const COMBAT_TYPE = '/talisman_types/combat';
+const BELT_TYPE = '/equipment_types/belt';
+
+/** Most reroll targets one worn talisman gets */
+export const REROLLS_PER_TALISMAN = 3;
+
+/**
+ * Whether a candidate is one of the two talisman kinds.
+ * @param {Object|null|undefined} candidate
+ * @returns {boolean}
+ */
+export function isTalismanCandidate(candidate) {
+    return candidate?.type === TALISMAN_SWAP || candidate?.type === TALISMAN_REROLL;
+}
+
+/**
+ * A free swap: the rows that cost nothing and so would top every gold-per column unless they clear noise.
+ * @param {Object|null|undefined} candidate
+ * @returns {boolean}
+ */
+export function isFreeTalismanSwap(candidate) {
+    return candidate?.type === TALISMAN_SWAP && candidate.cost === 0;
+}
+
+/**
+ * A stable signature of a line list: order does not matter, grade does.
+ * @param {Array<{hrid: string, grade: number}>|null|undefined} modifiers
+ * @returns {string}
+ */
+export function lineSignature(modifiers) {
+    return (Array.isArray(modifiers) ? modifiers : [])
+        .filter((m) => m && typeof m.hrid === 'string')
+        .map((m) => `${m.hrid}@${Number(m.grade) || 0}`)
+        .sort()
+        .join('|');
+}
+
+/** @returns {Array<{hrid: string, grade: number}>} A plain copy of the lines */
+function copyLines(modifiers) {
+    return (Array.isArray(modifiers) ? modifiers : [])
+        .filter((m) => m && typeof m.hrid === 'string')
+        .map((m) => ({ hrid: m.hrid, grade: Number(m.grade) || 0 }));
+}
+
+/** @returns {boolean} Whether a line is a combat one in the game data */
+function isCombatLine(modifier, modifierDetailMap) {
+    return modifierDetailMap?.[modifier?.hrid]?.talismanTypeHrid === COMBAT_TYPE;
+}
+
+/** @returns {boolean} Whether the record holds at least one line and every line is a combat one */
+function isCombatTalisman(modifiers, modifierDetailMap) {
+    const lines = copyLines(modifiers);
+    return lines.length > 0 && lines.every((m) => isCombatLine(m, modifierDetailMap));
+}
+
+/**
+ * Lines as text: "Armor G2, Ability Damage G3".
+ * @param {Array<{hrid: string, grade: number}>} lines
+ * @param {Object|null} modifierDetailMap
+ * @returns {string}
+ */
+export function linesText(lines, modifierDetailMap) {
+    const parts = copyLines(lines).map((m) => {
+        const name =
+            modifierDetailMap?.[m.hrid]?.name ||
+            String(m.hrid.split('/').pop() || m.hrid)
+                .replace(/_/g, ' ')
+                .replace(/^./, (c) => c.toUpperCase());
+        return `${name} G${m.grade}`;
+    });
+    return parts.length ? parts.join(', ') : 'no lines';
+}
+
+/** The appearance fields a badge needs, as plain data (a saved row must not hold a live record) */
+function appearanceOf(record) {
+    return {
+        talismanTypeHrid: record?.talismanTypeHrid || COMBAT_TYPE,
+        iconHrid: record?.iconHrid ?? null,
+        marker: record?.marker ?? null,
+    };
+}
+
+/**
+ * The combat talismans a character owns, reduced to plain data for `params.talismanInputs.owned`. Pending rolls
+ * are ignored: only the lines a talisman holds now count. A talisman with no lines is dropped.
+ * @param {Array<Object>} records - `dataManager.getCharacterTalismans()`
+ * @param {Object|null} modifierDetailMap
+ * @returns {Array<{id: *, slotIndex: number, modifiers: Array<Object>, talismanTypeHrid: string, iconHrid: *, marker: *}>}
+ */
+export function ownedCombatTalismans(records, modifierDetailMap) {
+    return (Array.isArray(records) ? records : [])
+        .filter((r) => r?.talismanTypeHrid === COMBAT_TYPE && isCombatTalisman(r.modifiers, modifierDetailMap))
+        .map((r) => ({
+            id: r.id ?? null,
+            slotIndex: Number.isInteger(r.slotIndex) ? r.slotIndex : 0,
+            modifiers: copyLines(r.modifiers),
+            ...appearanceOf(r),
+        }));
+}
+
+/**
+ * What the simulated build wears: the belt's slot count and what each slot holds now.
+ * @param {Object} playerDTO
+ * @param {Object} gameData
+ * @returns {{slots: Array<{n: number, record: Object|null, fullSig: string, combat: boolean}>}|null} Null with no belt
+ */
+function buildSlots(playerDTO, gameData) {
+    const belt = playerDTO?.equipment?.[BELT_TYPE];
+    const beltHrid = belt?.hrid || belt?.itemHrid;
+    if (!beltHrid) return null;
+    const count = getBeltSlotCount({ itemHrid: beltHrid }, gameData?.itemDetailMap);
+    if (!(count >= 1)) return null;
+    const map = gameData?.talismanModifierDetailMap;
+    const slots = [];
+    for (let n = 1; n <= count; n++) {
+        const record = (playerDTO.talismans || []).find((t) => t?.slotIndex === n) || null;
+        slots.push({
+            n,
+            record,
+            fullSig: lineSignature(record?.modifiers),
+            combat: isCombatTalisman(record?.modifiers, map),
+        });
+    }
+    return { slots };
+}
+
+/**
+ * Candidate swaps: each spare combat talisman in each belt slot of the build.
+ *
+ * A spare is an owned combat talisman the build does not use: per distinct line set, the copies owned minus the
+ * copies the build wears, so a build that already holds two identical talismans has no spare of that kind unless a
+ * third is owned. Spares with identical lines are one candidate (slots are interchangeable). Slots holding the same
+ * lines are one candidate (the first), and an empty slot is offered once (the lowest). A swap that would put the
+ * lines a slot already holds back is skipped.
+ *
+ * @param {Object} playerDTO
+ * @param {Object} gameData
+ * @param {Object|null} inputs - `params.talismanInputs`
+ * @returns {Array<Object>}
+ */
+export function generateTalismanSwaps(playerDTO, gameData, inputs) {
+    const built = buildSlots(playerDTO, gameData);
+    if (!built || !Array.isArray(inputs?.owned)) return [];
+    const map = gameData?.talismanModifierDetailMap;
+    const used = new Map();
+    for (const slot of built.slots) {
+        if (slot.combat) used.set(slot.fullSig, (used.get(slot.fullSig) || 0) + 1);
+    }
+    const owned = new Map();
+    for (const record of inputs.owned) {
+        const sig = lineSignature(record.modifiers);
+        if (!sig || !isCombatTalisman(record.modifiers, map)) continue;
+        const entry = owned.get(sig) || { record, copies: 0 };
+        entry.copies += 1;
+        owned.set(sig, entry);
+    }
+    // One representative slot per distinct content: slots with identical lines are interchangeable
+    const seenSlots = new Set();
+    const targets = [];
+    for (const slot of built.slots) {
+        const key = slot.record && slot.fullSig ? slot.fullSig : 'empty';
+        if (seenSlots.has(key)) continue;
+        seenSlots.add(key);
+        targets.push(slot);
+    }
+    const out = [];
+    for (const [sig, { record, copies }] of owned) {
+        if (copies - (used.get(sig) || 0) <= 0) continue;
+        for (const slot of targets) {
+            if (slot.fullSig === sig) continue;
+            const empty = !slot.record || !slot.fullSig;
+            const lines = copyLines(record.modifiers);
+            out.push({
+                type: TALISMAN_SWAP,
+                slot: `talisman_slot_${slot.n}`,
+                upgradeHrid: `talisman:${sig}`,
+                upgradeLevel: 0,
+                description: `Slot ${slot.n}: ${empty ? 'fill with' : 'swap in'} ${linesText(lines, map)}`,
+                cost: 0,
+                noPurchase: true,
+                isSelf: true,
+                talismanSlot: slot.n,
+                talismanLines: lines,
+                talismanSpareSig: sig,
+                replacesSig: slot.fullSig,
+                replacesText: empty ? 'empty' : linesText(slot.record.modifiers, map),
+                talismanAppearance: appearanceOf(record),
+            });
+        }
+    }
+    return out;
+}
+
+/**
+ * Candidate rerolls, from the prepared targets in `inputs.rerolls`, each checked against what the build's slot
+ * holds now. A target prepared for lines the slot no longer holds (the build was edited between preparing and
+ * running) is dropped rather than applied to the wrong talisman.
+ *
+ * @param {Object} playerDTO
+ * @param {Object} gameData
+ * @param {Object|null} inputs - `params.talismanInputs`
+ * @returns {Array<Object>}
+ */
+export function generateTalismanRerolls(playerDTO, gameData, inputs) {
+    const built = buildSlots(playerDTO, gameData);
+    if (!built || !Array.isArray(inputs?.rerolls)) return [];
+    const map = gameData?.talismanModifierDetailMap;
+    const out = [];
+    const perSlot = new Map();
+    for (const entry of inputs.rerolls) {
+        const slot = built.slots.find((s) => s.n === entry?.slot);
+        if (!slot || !slot.combat || slot.fullSig !== entry.fromSig) continue;
+        if ((perSlot.get(slot.n) || 0) >= REROLLS_PER_TALISMAN) continue;
+        const to = copyLines(entry.to);
+        if (!to.length) continue;
+        const toSig = lineSignature(to);
+        if (toSig === slot.fullSig) continue;
+        perSlot.set(slot.n, (perSlot.get(slot.n) || 0) + 1);
+        const coins = Number.isFinite(entry.coins) && entry.coins >= 0 ? entry.coins : null;
+        out.push({
+            type: TALISMAN_REROLL,
+            slot: `talisman_slot_${slot.n}`,
+            upgradeHrid: `talisman_lines:${toSig}`,
+            upgradeLevel: 0,
+            description: `Slot ${slot.n}: ${linesText(slot.record.modifiers, map)} → ${linesText(to, map)}`,
+            cost: coins,
+            noPurchase: true,
+            isSelf: true,
+            talismanSlot: slot.n,
+            talismanLines: to,
+            replacesSig: slot.fullSig,
+            replacesText: linesText(slot.record.modifiers, map),
+            talismanOrbs: {
+                orbs: Number.isFinite(entry.orbs) ? entry.orbs : null,
+                upperBound: Boolean(entry.upperBound),
+                counts: entry.counts && typeof entry.counts === 'object' ? { ...entry.counts } : null,
+                referenceName: entry.referenceName || null,
+            },
+            talismanAppearance: appearanceOf(entry.appearance || slot.record),
+        });
+    }
+    return out;
+}
+
+/**
+ * Every talisman candidate for one player: swaps then rerolls. Empty for anyone but the live character.
+ * @param {Object} playerDTO
+ * @param {Object} gameData
+ * @param {Object|null} inputs - `params.talismanInputs`
+ * @param {{isSelf: boolean}} options
+ * @returns {Array<Object>}
+ */
+export function generateTalismanCandidates(playerDTO, gameData, inputs, { isSelf } = {}) {
+    if (!isSelf || !inputs || !gameData?.talismansEnabled) return [];
+    return [
+        ...generateTalismanSwaps(playerDTO, gameData, inputs),
+        ...generateTalismanRerolls(playerDTO, gameData, inputs),
+    ];
+}
+
+/**
+ * Extra sims a count should add for rerolls that are not prepared yet (the pre-run notes cannot run the orb
+ * solver): up to three per worn combat talisman. Zero once the targets are prepared (then they are candidates).
+ * @param {Object|null} inputs - `params.talismanInputs`
+ * @returns {number}
+ */
+export function pendingRerollEstimate(inputs) {
+    if (!inputs || Array.isArray(inputs.rerolls)) return 0;
+    return Math.max(0, Math.floor(Number(inputs.rerollEstimate) || 0));
+}
+
+/**
+ * Write a candidate's lines into the DTO's slot. Replaces the slot's record (any other slot is untouched) with
+ * `{slotIndex, modifiers}` in the shape the adapter builds. Throws when the slot no longer holds the lines the row
+ * was measured against, so a stale apply fails loudly instead of overwriting a different talisman.
+ *
+ * @param {Object} dto - A sim player DTO, changed in place
+ * @param {Object} candidate - A talisman candidate
+ * @returns {Object} The same DTO
+ */
+export function applyTalismanCandidate(dto, candidate) {
+    const slot = candidate?.talismanSlot;
+    if (!Number.isInteger(slot) || !Array.isArray(candidate.talismanLines) || !candidate.talismanLines.length) {
+        throw new Error('That talisman row has no slot or lines. Analyze again.');
+    }
+    const current = (dto.talismans || []).find((t) => t?.slotIndex === slot) || null;
+    if (lineSignature(current?.modifiers) !== (candidate.replacesSig || '')) {
+        throw new Error(`Talisman slot ${slot} changed since this row was measured. Analyze again.`);
+    }
+    const others = (dto.talismans || []).filter((t) => t?.slotIndex !== slot);
+    dto.talismans = [...others, { slotIndex: slot, modifiers: copyLines(candidate.talismanLines) }].sort(
+        (a, b) => a.slotIndex - b.slotIndex
+    );
+    return dto;
+}
+
+/**
+ * Budget conflict keys. The first is the worn slot (the group): two rows for one slot never go in one plan, which
+ * covers a swap against a reroll of the talisman in it and two rerolls of one talisman. A swap also claims its
+ * spare's line set: one spare cannot sit in two slots (two identical spares are one candidate, so the plan stays on
+ * the safe side of that).
+ * @param {Object} candidate
+ * @returns {string[]}
+ */
+export function talismanConflictKeys(candidate) {
+    const keys = [`talisman_slot:${candidate.talismanSlot}`];
+    if (candidate.type === TALISMAN_SWAP) keys.push(`talisman_spare:${candidate.talismanSpareSig}`);
+    return keys;
+}
+
+/**
+ * The conflict keys a belt equipment row adds: a belt row changes the slot count and the power every talisman line
+ * is scaled by, so it conflicts with every talisman row.
+ * @returns {string[]}
+ */
+export function beltRowTalismanKeys() {
+    return [1, 2, 3].map((n) => `talisman_slot:${n}`);
+}
+
+/**
+ * The checkpoint/assignment key part for a talisman row: slot, what it replaces and what it becomes.
+ * @param {Object} candidate
+ * @returns {string}
+ */
+export function talismanAssignmentKey(candidate) {
+    return `${candidate.type}:${candidate.talismanSlot}:${candidate.replacesSig || ''}>${lineSignature(candidate.talismanLines)}`;
+}
+
+/**
+ * The cost detail a talisman row carries: what the unpriced table and the cost basis read.
+ * @param {Object} candidate
+ * @returns {Object}
+ */
+export function talismanCostDetail(candidate) {
+    if (candidate.type === TALISMAN_SWAP) {
+        return { talisman: { kind: 'swap' }, note: 'A talisman you already own: nothing to buy.' };
+    }
+    const orbs = candidate.talismanOrbs || {};
+    const detail = {
+        talisman: {
+            kind: 'reroll',
+            orbs: orbs.orbs,
+            upperBound: Boolean(orbs.upperBound),
+            counts: orbs.counts || null,
+            referenceName: orbs.referenceName || null,
+        },
+    };
+    if (candidate.cost == null) detail.unpriced = ['Reforging Orbs (no market price)'];
+    return detail;
+}
+
+/**
+ * The cost sentence for a talisman row, from its own data: what a swap or a reroll costs and on what basis.
+ * @param {Object} candidate
+ * @param {number|null} cost - The row's cost
+ * @returns {string}
+ */
+export function talismanCostSentence(candidate, cost) {
+    if (candidate?.type === TALISMAN_SWAP) return 'A talisman you already own: nothing to buy.';
+    return talismanDetailSentence(candidate?.talismanOrbs, cost);
+}
+
+/**
+ * The reroll half of {@link talismanCostSentence}, from a row's orb figures alone (the cost detail carries them too).
+ * @param {{orbs?: number|null, upperBound?: boolean, referenceName?: string|null}|null|undefined} info
+ * @param {number|null} cost - The row's cost in coins, null when unpriced
+ * @returns {string}
+ */
+export function talismanDetailSentence(info, cost) {
+    const name = info?.referenceName || 'Reforging Orbs';
+    const orbs = Number.isFinite(info?.orbs)
+        ? `${info.upperBound ? 'At most about' : 'About'} ${Math.round(info.orbs).toLocaleString('en-US')} ${name} expected`
+        : 'Orb count not available';
+    return cost == null
+        ? `${orbs}. The orb scale has no market price, so there is no coin figure.`
+        : `${orbs}, each priced from the market. No resale: orbs are used up.`;
+}
+
+/**
+ * The short note a talisman row shows, and its hover. A reroll's gain is a floor: the row simulates the target
+ * lines only.
+ * @param {Object} candidate
+ * @returns {{text: string, title: string}|null}
+ */
+export function talismanRowNote(candidate) {
+    if (candidate?.type === TALISMAN_SWAP) {
+        return {
+            text: 'owned',
+            title: `A talisman you already own, put in slot ${candidate.talismanSlot}. It replaces ${candidate.replacesText || 'what is there'}. Free: nothing to buy.`,
+        };
+    }
+    if (candidate?.type === TALISMAN_REROLL) {
+        const orbs = candidate.talismanOrbs?.orbs;
+        const orbText = Number.isFinite(orbs)
+            ? `about ${Math.round(orbs).toLocaleString('en-US')} orbs expected`
+            : 'orbs not counted';
+        return {
+            text: 'floor',
+            title:
+                `Reroll the talisman in slot ${candidate.talismanSlot} to hold the target lines (${orbText}${candidate.talismanOrbs?.upperBound ? ', an upper bound' : ''}). ` +
+                'The row simulates the target lines only; any other line the rerolled talisman keeps counts as nothing here, so the real gain is at least this much.',
+        };
+    }
+    return null;
+}
+
+/**
+ * The sentence for a run that produced no talisman rows, or null when it did (or the chip was not on).
+ * @param {Object|null} inputs - `params.talismanInputs` as the run used it
+ * @param {number} swapCount
+ * @param {number} rerollCount
+ * @returns {string|null}
+ */
+export function talismanRunNote(inputs, swapCount, rerollCount) {
+    if (!inputs) return null;
+    const parts = [];
+    if (!swapCount) parts.push('No spare combat talismans to try in the belt.');
+    if (!rerollCount) {
+        const why = {
+            no_ranking: 'Run "Talisman lines" below first to get reroll rows.',
+            stale: 'The Talisman lines ranking is out of date: run it again to get reroll rows.',
+            other_player: 'The Talisman lines ranking is for another player: run it for this one to get reroll rows.',
+            no_orbs: 'Reroll rows need the orb tables, which are not loaded.',
+            stopped: 'Stopped before the reroll targets were worked out.',
+            nothing: 'No reroll would improve a worn talisman.',
+        }[inputs.rerollStatus];
+        if (why) parts.push(why);
+    }
+    return parts.length ? parts.join(' ') : null;
+}
+
+/**
+ * The sentence a finished (or stopped) run shows above its table about its talisman rows: why a kind is missing, and
+ * what to read the rows that are there by. Null when the Talismans set was not part of the run, or nothing needs saying.
+ * @param {Object} args
+ * @param {Object|null} args.inputs - The run's `params.talismanInputs`
+ * @param {boolean} args.isSelf - Whether the analysed player is the live character
+ * @param {Array<Object>} args.candidates - The run's candidates (every one that was set out to be measured)
+ * @returns {string|null}
+ */
+export function talismanResultNote({ inputs, isSelf, candidates }) {
+    if (!isSelf) return 'Talismans: your own character only, so this player has no talisman rows.';
+    if (!inputs) return 'Talismans: All players adds no talisman rows. Pick yourself in the Player box.';
+    const swaps = candidates.filter((c) => c.type === TALISMAN_SWAP).length;
+    const rerolls = candidates.filter((c) => c.type === TALISMAN_REROLL);
+    const parts = [];
+    const missing = talismanRunNote(inputs, swaps, rerolls.length);
+    if (missing) parts.push(missing);
+    if (rerolls.some((c) => c.cost == null)) {
+        parts.push(
+            'Reroll rows show orb counts, not coins: the orb scale has no market price, so they have no cost to rank by.'
+        );
+    }
+    if (rerolls.some((c) => c.talismanOrbs?.upperBound) || inputs.rerollLimited) {
+        parts.push('Some reroll costs are upper bounds (the orb solver reached its limit).');
+    }
+    if (rerolls.length) {
+        parts.push('A reroll row simulates the target lines only, so its gain is a floor.');
+    }
+    return parts.length ? `Talismans: ${parts.join(' ')}` : null;
+}
+
+/**
+ * Work out the reroll targets for the worn combat talismans of a build, from the Talisman lines ranking.
+ *
+ * One `planImprovements` call per worn talisman (top three), so every worn talisman gets its own best targets
+ * rather than sharing one global top list. The ranking must be fresh and for this player: the caller passes
+ * `ranking` only then.
+ *
+ * @param {Object} args
+ * @param {Object} args.playerDTO
+ * @param {Object} args.gameData
+ * @param {Array<Object>} args.owned - `dataManager.getCharacterTalismans()` (for appearance and ids)
+ * @param {{rows: Array<Object>, capGrade: number}|null} args.ranking - null when there is none to use
+ * @param {Object|null} args.solver - An orb solver (`makeOrbSolver`)
+ * @param {Function} args.planImprovements - `planImprovements` of talisman-line-sets
+ * @param {number} [args.linesPerTalisman]
+ * @param {string} [args.rankingProblem] - Why `ranking` is null: 'no_ranking', 'stale' or 'other_player'
+ * @returns {Promise<{rerolls: Array<Object>|null, rerollStatus: string, limited: boolean}>}
+ */
+export async function prepareTalismanRerolls({
+    playerDTO,
+    gameData,
+    owned,
+    ranking,
+    solver,
+    planImprovements,
+    linesPerTalisman,
+    rankingProblem = 'no_ranking',
+}) {
+    if (!ranking) return { rerolls: null, rerollStatus: rankingProblem, limited: false };
+    if (!solver) return { rerolls: null, rerollStatus: 'no_orbs', limited: false };
+    const built = buildSlots(playerDTO, gameData);
+    if (!built) return { rerolls: [], rerollStatus: 'nothing', limited: false };
+    const weight = solver.reference?.weight;
+    const priced = solver.scale?.scale === 'market' && Number.isFinite(weight) && weight > 0;
+    const rerolls = [];
+    for (const slot of built.slots) {
+        if (!slot.combat) continue;
+        // The owned record in this slot with these exact lines, for its id; else a plain stand-in
+        const own = (owned || []).find((r) => r?.slotIndex === slot.n && lineSignature(r.modifiers) === slot.fullSig);
+        const record = {
+            ...(own || {}),
+            id: own?.id ?? `slot${slot.n}`,
+            talismanTypeHrid: COMBAT_TYPE,
+            modifiers: copyLines(slot.record.modifiers),
+            pendingModifiers: null,
+            lockedModifierHrid: '',
+        };
+        const plan = await planImprovements(ranking.rows, {
+            owned: [record],
+            typeHrid: COMBAT_TYPE,
+            capGrade: ranking.capGrade,
+            orbs: solver,
+            linesPerTalisman,
+            top: REROLLS_PER_TALISMAN,
+        });
+        if (plan?.status === 'cancelled' || solver.cancelled) {
+            return { rerolls: null, rerollStatus: 'stopped', limited: Boolean(solver.limited) };
+        }
+        for (const option of plan?.options || []) {
+            const orbs = option.cost?.orbs;
+            const coins = priced && Number.isFinite(orbs) ? orbs * weight : null;
+            rerolls.push({
+                slot: slot.n,
+                fromSig: slot.fullSig,
+                to: (option.targets || []).map((t) => ({ hrid: t.hrid, grade: Number(t.minGrade) || 0 })),
+                orbs: Number.isFinite(orbs) ? orbs : null,
+                upperBound: Boolean(option.cost?.upperBound),
+                counts:
+                    option.cost?.counts && typeof option.cost.counts === 'object' ? { ...option.cost.counts } : null,
+                coins,
+                referenceName: solver.reference?.name || null,
+                gain: Number.isFinite(option.gain) ? option.gain : null,
+                appearance: appearanceOf(own || slot.record),
+            });
+        }
+    }
+    return {
+        rerolls,
+        rerollStatus: rerolls.length ? 'ready' : 'nothing',
+        limited: Boolean(solver.limited),
+    };
+}
+
+/**
+ * Build `params.talismanInputs`: the owned combat talismans, the prepared reroll targets (or null with the reason)
+ * and the pre-run estimate of how many rerolls to expect.
+ * @param {Object} args
+ * @param {Array<Object>} args.ownedRecords - `dataManager.getCharacterTalismans()`
+ * @param {Object|null} args.modifierDetailMap
+ * @param {{rerolls: Array<Object>|null, rerollStatus: string}|null} [args.rerolls] - From {@link prepareTalismanRerolls}
+ * @param {number} [args.rerollEstimate] - Up to this many rerolls, when the targets are not prepared
+ * @returns {Object}
+ */
+export function buildTalismanInputs({ ownedRecords, modifierDetailMap, rerolls = null, rerollEstimate = 0 }) {
+    return {
+        owned: ownedCombatTalismans(ownedRecords, modifierDetailMap),
+        rerolls: rerolls?.rerolls ?? null,
+        rerollStatus: rerolls?.rerollStatus || 'no_ranking',
+        rerollEstimate: rerolls?.rerolls ? 0 : rerollEstimate,
+        rerollLimited: Boolean(rerolls?.limited),
+    };
+}
+
+/**
+ * The checkpoint fingerprint's view of the inputs: the lines only, never a price. A reroll's coin cost can move
+ * between a run and its resume without changing which rows exist; the saved rows keep the price they were
+ * measured at.
+ * @param {Object|null|undefined} inputs
+ * @returns {Object|null}
+ */
+export function talismanInputsSignature(inputs) {
+    if (!inputs) return null;
+    return {
+        owned: (inputs.owned || []).map((r) => lineSignature(r.modifiers)).sort(),
+        rerolls: Array.isArray(inputs.rerolls)
+            ? inputs.rerolls.map((r) => `${r.slot}:${r.fromSig}>${lineSignature(r.to)}`).sort()
+            : null,
+    };
+}
