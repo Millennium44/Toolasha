@@ -320,6 +320,17 @@ describe('the Lookup tab and the transmute calculator', () => {
         expect(sourceRow(panel, `decompose|${MAGNET}`).children[4].textContent).toBe('+314');
     });
 
+    test('a fractional amount wanted is rounded up once, where it is typed', async () => {
+        const panel = await open([row('transmute', ABYSSAL, 50)]);
+        lookups.asked = [];
+        const box = panel.root.querySelector('[data-mwi-lookup-want]');
+        box.value = '2.5';
+        box.dispatchEvent(new Event('input'));
+        expect(panel.want).toBe(3);
+        await vi.waitFor(() => expect(lookups.asked.length).toBeGreaterThan(0), { timeout: 2000 });
+        expect(lookups.asked.at(-1)[1]).toBe(3);
+    });
+
     test('an item nothing transmutes into has no calculator', async () => {
         lookups.result = () => ({ ...lookupResult([row('decompose', MAGNET, 50)]), itemHrid: MAGNET });
         const panel = new AlchemyLookupPanel({ heldOf: () => 0, canBuy: () => true });

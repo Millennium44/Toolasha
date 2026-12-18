@@ -194,7 +194,9 @@ export class AlchemyLookupPanel {
         wantInput.value = '1';
         wantInput.setAttribute('data-mwi-lookup-want', 'true');
         wantInput.addEventListener('input', () => {
-            this.want = parseAmount(wantInput.value);
+            // Whole targets only: every route, the header and Buy count the same amount
+            const typed = parseAmount(wantInput.value);
+            this.want = typed === null ? null : Math.ceil(typed - 1e-9);
             this.schedule();
         });
         wantLabel.appendChild(wantInput);
