@@ -10,6 +10,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - All zones now defaults to ranking by Score, worked out as in the All Zones table, with every kit's zones scored together. Profit, XP and DPS are still there.
 - A kit keeps climbing tiers until both XP and profit fall. Before, a single death in 100 hours stopped it, so many kits were judged at T0.
+- A book or spare gear dropping while it runs no longer throws the finished table away; a line says the costs are older.
 
 ### Switch weapon ranks one-handed and two-handed weapons apart
 

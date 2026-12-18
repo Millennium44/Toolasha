@@ -66,6 +66,7 @@ import {
     budgetLine,
     buyCostText,
     costLineHtml,
+    heldState,
     inputSignature,
     kitSaleHtml,
     metricValueHtml,
@@ -936,6 +937,40 @@ describe('Zones: all zones, best for each kit', () => {
         expect(runs.sweeps).toHaveLength(1);
     });
 
+    test('a book dropping during the run keeps the table, with a line that the costs are older', async () => {
+        // The character's own bag, as the host gives it for the player's own sheet
+        let books = 87;
+        const gameData = {
+            ...context('player1').gameData,
+            itemDetailMap: { ...context('player1').gameData.itemDetailMap, '/items/arrows': { abilityBookDetail: {} } },
+        };
+        panel.detach();
+        panel = new WeaponSwitchPanel({
+            mount,
+            getContext: (hrid) => ({
+                ...context(hrid),
+                gameData,
+                items: [{ itemHrid: '/items/arrows', count: books }],
+            }),
+        });
+        runs.sweep = async (params) => {
+            books++;
+            for (const kit of params.kits) params.onKitDone(kit.key, [fig('z1', 0, 10, 10)]);
+            return { figures: new Map(), stopped: false, hours: 100, runs: 2 };
+        };
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        setSelect('[data-switch-zones]', 'all');
+        press('[data-switch-run="rank"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-rank]')).not.toBeNull();
+        expect(mount.querySelector('[data-switch-held-changed]').textContent).toContain('books');
+        books--;
+        panel.render();
+        expect(mount.querySelector('[data-switch-rank]')).not.toBeNull();
+        expect(mount.querySelector('[data-switch-held-changed]')).toBeNull();
+    });
+
     test('Rank stopped mid-sweep: a kit part way says best of how many zones; one never started waits', async () => {
         runs.sweep = (params) =>
             new Promise((resolve) => {
@@ -968,17 +1003,19 @@ describe('Zones: all zones, best for each kit', () => {
 });
 
 describe('inputSignature', () => {
-    test('a change to the held items or abilities changes the signature', () => {
+    test('a change to the held items or abilities changes what is held, not the key of the run', () => {
         const base = {
             playerDTOs: [{ name: 'A' }],
             zoneHrid: '/z',
             items: [{ itemHrid: '/items/a', count: 1 }],
             abilities: [],
         };
-        const same = inputSignature({ ...base, items: [{ itemHrid: '/items/a', count: 1 }] });
-        expect(inputSignature(base)).toBe(same);
-        expect(inputSignature({ ...base, items: [{ itemHrid: '/items/a', count: 2 }] })).not.toBe(same);
-        expect(inputSignature({ ...base, abilities: [{ abilityHrid: '/abilities/x', level: 3 }] })).not.toBe(same);
+        const loot = { ...base, items: [{ itemHrid: '/items/a', count: 2 }] };
+        expect(inputSignature(loot)).toBe(inputSignature(base));
+        const same = heldState({ ...base, items: [{ itemHrid: '/items/a', count: 1 }] });
+        expect(heldState(base)).toBe(same);
+        expect(heldState({ ...base, items: [{ itemHrid: '/items/a', count: 2 }] })).not.toBe(same);
+        expect(heldState({ ...base, abilities: [{ abilityHrid: '/abilities/x', level: 3 }] })).not.toBe(same);
     });
 
     test('drops, coins and ability experience while playing do not change it; gear and books do', () => {
@@ -1011,9 +1048,9 @@ describe('inputSignature', () => {
             ],
             abilities: [{ abilityHrid: '/abilities/x', level: 3, experience: 99 }],
         };
-        expect(inputSignature(playing)).toBe(inputSignature(base));
+        expect(heldState(playing)).toBe(heldState(base));
         const bought = { ...base, items: [...base.items, { itemHrid: '/items/bow', count: 1, enhancementLevel: 3 }] };
-        expect(inputSignature(bought)).not.toBe(inputSignature(base));
+        expect(heldState(bought)).not.toBe(heldState(base));
         const listed = {
             ...base,
             items: [
@@ -1026,6 +1063,6 @@ describe('inputSignature', () => {
                 },
             ],
         };
-        expect(inputSignature(listed)).toBe(inputSignature(base));
+        expect(heldState(listed)).toBe(heldState(base));
     });
 });

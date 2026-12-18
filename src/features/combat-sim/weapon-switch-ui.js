@@ -226,8 +226,8 @@ export function budgetLine(budget, gameData) {
 
 /**
  * The rows of the bag a run reads, in a stable order: equipment and ability books only (what `Holdings` keeps), not
- * the marketplace's. The whole bag changes with every drop and coin, so a signature over it would orphan a result
- * within seconds of a character playing.
+ * the marketplace's. Not part of a result's key: a book dropping while the character fights would throw away a run of
+ * minutes. A result remembers it instead, and says when it has changed since ({@link heldState}).
  * @param {Array<Object>|null} items
  * @param {Object} [details] - `itemDetailMap`
  * @returns {Array|null}
@@ -247,7 +247,7 @@ function heldSignature(items, details) {
 
 /**
  * A short signature of what a run was built from: the party's builds, zone, tier, hours, community buffs and the
- * pricing basis (mode and patient ticks), and the character's items and abilities (what Holdings and costs read).
+ * pricing basis (mode and patient ticks). What the character holds is {@link heldState}'s.
  * @param {Object|null} ctx
  * @returns {string}
  */
@@ -262,13 +262,22 @@ export function inputSignature(ctx) {
         ctx.priceBasis,
         ctx.sweepZones,
         ctx.sweepHours,
-        // What the pricing and Holdings read: gear held, ability levels and books
-        heldSignature(ctx.items, ctx.gameData?.itemDetailMap),
-        (ctx.abilities || []).map((entry) => [entry?.abilityHrid, entry?.level]),
     ]);
     let hash = 0;
     for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
     return `${text.length}:${hash >>> 0}`;
+}
+
+/**
+ * What the switch costs and the picks read of the character's own: gear held, books and ability levels.
+ * @param {Object|null} ctx
+ * @returns {string}
+ */
+export function heldState(ctx) {
+    return JSON.stringify([
+        heldSignature(ctx?.items, ctx?.gameData?.itemDetailMap),
+        (ctx?.abilities || []).map((entry) => [entry?.abilityHrid, entry?.level]),
+    ]);
 }
 
 /** The figures a row shows, from `computeMetrics` */
@@ -737,6 +746,9 @@ export class WeaponSwitchPanel {
             html += `<div style="margin-top:4px;"><button data-switch-results-toggle aria-expanded="${open}" style="${BUTTON}">${
                 open ? 'Hide result ▴' : 'Show result ▾'
             }</button></div>`;
+            if (open && result.held !== heldState(ctx)) {
+                html += `<div data-switch-held-changed style="margin-top:4px; font-size:11px; color:${GAME_COLORS.textDim};">Your spare gear, books or ability levels changed since this run: the switch costs are from before that.</div>`;
+            }
             if (open) html += `<div data-switch-result style="margin-top:6px;">${body}</div>`;
         }
         this._el.innerHTML = html;
@@ -986,6 +998,8 @@ export class WeaponSwitchPanel {
             return;
         }
         const key = this._key(ctx, 'compare');
+        // As it is now: a drop while the kits are built is already a change
+        const held = heldState(ctx);
         const dto = ctx.playerDTOs.find((p) => p?.hrid === run.hrid);
         const { pricing, makeHoldings } = this._pricingFor(ctx, dto);
         const built = await buildKitForMatch(dto, [run.picked], ctx.gameData, {
@@ -1011,6 +1025,7 @@ export class WeaponSwitchPanel {
         this._building = false;
         const result = {
             mode: 'compare',
+            held,
             gameData: ctx.gameData,
             currentDto: dto,
             kit: built.kit,
@@ -1043,6 +1058,8 @@ export class WeaponSwitchPanel {
             return;
         }
         const key = this._key(ctx, 'rank');
+        // As it is now: a drop while the kits are built is already a change
+        const held = heldState(ctx);
         const slice = buildSlicer();
         const dto = ctx.playerDTOs.find((p) => p?.hrid === run.hrid);
         const { pricing, makeHoldings } = this._pricingFor(ctx, dto);
@@ -1110,6 +1127,7 @@ export class WeaponSwitchPanel {
         const kits = rows.filter((r) => r.kit).map((r) => ({ key: r.key, dto: r.kit.dto }));
         const result = {
             mode: 'rank',
+            held,
             gameData: ctx.gameData,
             rows,
             match: run.match,
