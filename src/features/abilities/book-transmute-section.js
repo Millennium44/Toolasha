@@ -1160,7 +1160,10 @@ export function createTransmuteSection({
         if (estimatedOf(rowOf(source.hrid, 'buy'))) estimated.push(source.hrid);
         if (estimatedOf(rowOf(targetHrid, 'buy'))) estimated.push(targetHrid);
         for (const side of plan?.sides || []) {
-            if (sideModes[side.itemHrid] !== 'keep' && estimatedOf(rowOf(side.itemHrid, 'sell'))) {
+            // A drop kept at its buy price stands on the buy side's quote, not the sell side's
+            if (modes.get(side.itemHrid) === 'keep' && keptAtBuyPrice) {
+                if (readDefault(side.itemHrid, 'buy').estimated) estimated.push(side.itemHrid);
+            } else if (sideModes[side.itemHrid] !== 'keep' && estimatedOf(rowOf(side.itemHrid, 'sell'))) {
                 estimated.push(side.itemHrid);
             }
         }
