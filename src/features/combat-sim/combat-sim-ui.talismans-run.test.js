@@ -1023,6 +1023,81 @@ describe('Analyze with the Talismans chip', () => {
         expect(ui.panel.querySelector('#mwi-csim-status').textContent).toContain('cancelled');
     });
 
+    describe('resuming a stopped run', () => {
+        const CP_KEY = 'combatExport:combatSimUpgradeCheckpoint_char1';
+        const candidates = ['First', 'Second'].map((description) => ({ description }));
+
+        /** A run stopped after its first row, through the hooks a real run fires */
+        const stopAfterOneRow = async () => {
+            mocks.onRun = (_params, _progress, options) => {
+                const cp = options.checkpoint;
+                cp?.onStart?.({
+                    seed: 77,
+                    priceEntries: [],
+                    candidates,
+                    candidateKeys: candidates.map((c) => c.description),
+                    rows: [],
+                    firstPassMs: 0,
+                });
+                cp?.onBaseline?.('base-digest');
+                cp?.onRow?.(0, row('First'), 0);
+                ui._upgradeAborted = true;
+            };
+            await press();
+            mocks.onRun = null;
+        };
+        const resume = async () => {
+            seen.length = 0;
+            mocks.prepareCalls.length = 0;
+            await ui._onUpgradeAnalyze({ resume: true });
+            await settle();
+        };
+
+        afterEach(() => {
+            mocks.onRun = null;
+            mocks.store.clear();
+        });
+
+        test('after a reload the ranking is empty: the run goes on with the targets it started with', async () => {
+            await stopAfterOneRow();
+            const started = structuredClone(seen[0].talismanInputs);
+            expect(mocks.store.get(CP_KEY).rows).toHaveLength(1);
+            mocks.rerollsResult = { rerolls: null, rerollStatus: 'no_ranking', limited: false };
+            await resume();
+            expect(seen).toHaveLength(1);
+            expect(seen[0].talismanInputs).toEqual(started);
+            expect(mocks.prepareCalls).toEqual([]);
+        });
+
+        test('a ranking run since does not swap the targets under the saved rows', async () => {
+            await stopAfterOneRow();
+            mocks.rerollsResult = {
+                rerolls: [{ slot: 2, fromSig: 'y', to: [], orbs: 9, coins: 99 }],
+                rerollStatus: 'ready',
+                limited: false,
+            };
+            await resume();
+            expect(seen[0].talismanInputs.rerolls[0]).toMatchObject({ slot: 1, fromSig: 'x', coins: 10 });
+        });
+
+        test('a run started without a ranking resumes without reroll rows, ranked since or not', async () => {
+            const ranked = mocks.rerollsResult;
+            mocks.rerollsResult = { rerolls: null, rerollStatus: 'no_ranking', limited: false };
+            await stopAfterOneRow();
+            mocks.rerollsResult = ranked;
+            await resume();
+            expect(seen[0].talismanInputs).toMatchObject({ rerolls: null, rerollStatus: 'no_ranking' });
+        });
+
+        test('a spare talisman sold since still refuses the resume', async () => {
+            await stopAfterOneRow();
+            mocks.ownedTalismans = [];
+            await resume();
+            expect(seen).toEqual([]);
+            expect(ui.panel.querySelector('#mwi-csim-status').textContent).toContain('Not resumed');
+        });
+    });
+
     test('Compare zones: the same prepared inputs reach every zone, worked out once', async () => {
         const box = ui.panel.querySelector('#mwi-csim-upgrade-zones-on');
         box.checked = true;

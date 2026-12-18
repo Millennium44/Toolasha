@@ -226,6 +226,8 @@ import {
     buildTalismanInputs,
     generateTalismanSwaps,
     isTalismanCandidate,
+    rerollTargetsToSave,
+    savedRerollTargets,
     talismanCostSentence,
     talismanRowNote,
     talismanRunNote,
@@ -9079,14 +9081,18 @@ class CombatSimUI {
      * @param {Object} playerDTO - The analysed player
      * @param {string|null} selfHrid - The live character's hrid in the roster
      * @param {Object} gameData - The run's payload
+     * @param {Object|null} [savedTargets] - A resumed run's own prepared targets (`savedRerollTargets`). Used instead of
+     *   the ranking, which a reload empties and a later Rank replaces: the run must go on with the rows it started with
      * @returns {Promise<Object|null>}
      * @private
      */
-    async _talismanInputsFor(playerDTO, selfHrid, gameData) {
+    async _talismanInputsFor(playerDTO, selfHrid, gameData, savedTargets = null) {
         if (!selfHrid || playerDTO?.hrid !== selfHrid) return null;
-        const rerolls = this._talismanRanking
-            ? await this._talismanRanking.prepareRerolls(playerDTO, gameData, () => this._upgradeAborted)
-            : { rerolls: null, rerollStatus: 'no_ranking', limited: false };
+        const rerolls = savedTargets
+            ? savedTargets
+            : this._talismanRanking
+              ? await this._talismanRanking.prepareRerolls(playerDTO, gameData, () => this._upgradeAborted)
+              : { rerolls: null, rerollStatus: 'no_ranking', limited: false };
         return buildTalismanInputs({
             ownedRecords: dataManager.getCharacterTalismans?.() || [],
             modifierDetailMap: gameData?.talismanModifierDetailMap,
@@ -16426,7 +16432,13 @@ class CombatSimUI {
                 if (stop) stop.style.display = 'inline-block';
                 this._setStatus('Working out the talisman reroll targets… (Stop cancels)');
                 try {
-                    params.talismanInputs = await this._talismanInputsFor(playerDTOs[playerIndex], selfHrid, gameData);
+                    const saved = resume ? await loadCheckpoint(checkpointKey, { ownerId }) : null;
+                    params.talismanInputs = await this._talismanInputsFor(
+                        playerDTOs[playerIndex],
+                        selfHrid,
+                        gameData,
+                        savedRerollTargets(saved)
+                    );
                 } finally {
                     if (stop) stop.style.display = 'none';
                 }
@@ -16496,6 +16508,7 @@ class CombatSimUI {
                     hours,
                     upgradeModes,
                     characterName: ranForName,
+                    ...(params.talismanInputs ? { rerollTargets: rerollTargetsToSave(params.talismanInputs) } : {}),
                 },
                 resumeOf: resumeRecord,
             });

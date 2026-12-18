@@ -608,3 +608,27 @@ export function talismanInputsSignature(inputs) {
             : null,
     };
 }
+
+/**
+ * The prepared reroll targets as a checkpoint keeps them. The ranking they came from lives only in the panel, so a
+ * resume after a reload reads them back with {@link savedRerollTargets}.
+ * @param {Object} inputs - From {@link buildTalismanInputs}
+ * @returns {{rerolls: Array<Object>|null, rerollStatus: string, limited: boolean}}
+ */
+export function rerollTargetsToSave(inputs) {
+    return {
+        rerolls: inputs.rerolls ?? null,
+        rerollStatus: inputs.rerollStatus,
+        limited: Boolean(inputs.rerollLimited),
+    };
+}
+
+/**
+ * @param {Object|null|undefined} record - A loaded checkpoint
+ * @returns {Object|null} Its reroll targets, as {@link buildTalismanInputs} takes them; null when it holds none
+ */
+export function savedRerollTargets(record) {
+    const saved = record?.summary?.rerollTargets;
+    if (!saved || typeof saved !== 'object') return null;
+    return saved.rerolls === null || Array.isArray(saved.rerolls) ? saved : null;
+}
