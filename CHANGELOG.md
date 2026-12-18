@@ -14,6 +14,10 @@ The alchemy-beats-selling dots of items scrolled up under the inventory's tab ba
 
 The setting behind the task board's "Merged crafting walk" button now carries that name, so searching settings for it finds it.
 
+### Search finds settings by their button names
+
+Typing what a Toolasha button says in Ctrl+K now finds the setting that adds it, and the help of about a dozen settings now names the buttons they add, so the settings search finds them too.
+
 ### What's New no longer loses new settings on a quick reload
 
 A page reload or close between startup and the popup used to mark a build's new settings as seen without ever listing them. They are now listed on the next load, and a setting already kept off is not switched off again.
