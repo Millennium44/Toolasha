@@ -138,7 +138,8 @@ function paint(itemElem, win, hrid = '') {
         borderRadius: '50%',
         background: DOT_COLOR,
         boxSizing: 'border-box',
-        zIndex: '12',
+        // The price badges' layer: any higher and a row scrolled up under the sticky tab bar shows through it
+        zIndex: '1',
     });
     itemElem.appendChild(dot);
 }

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Inventory dots stay under the tab bar
+
+The alchemy-beats-selling dots of items scrolled up under the inventory's tab bar no longer show on top of the tab icons.
+
 ### Merged crafting walk setting found by its button name
 
 The setting behind the task board's "Merged crafting walk" button now carries that name, so searching settings for it finds it.
