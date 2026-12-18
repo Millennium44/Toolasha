@@ -248,6 +248,14 @@ describe('pro sell figures', () => {
         expect(proSellVerdict(15_000_000, 10_000_000).kind).toBe('good');
     });
 
+    test('a rate that rounds to zero never reads as earning 0 an hour', () => {
+        // Net 96 against a cost of 96.3 over an hour: -0.3 coins an hour, which Math.round turns into -0
+        const line = proBidLine({ bid: 100, cost: 96.3, seconds: 3600, partial: false });
+        expect(line.kind).toBe('unlikely');
+        expect(line.text).not.toMatch(/0\/hr/);
+        expect(line.text).toContain('Pros make nothing at this price');
+    });
+
     test('an unusable cost or time says so instead of a rate', () => {
         expect(proBidLine({ bid: 100, cost: 0, seconds: 10, partial: false }).kind).toBe('unknown');
         expect(proBidLine({ bid: 100, cost: null, seconds: null, partial: false }).kind).toBe('unknown');

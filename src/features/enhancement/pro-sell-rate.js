@@ -153,7 +153,9 @@ export function proBidLine({ bid, cost, seconds, partial }) {
     const breakEven = formatWithSeparator(breakEvenBid(cost));
     const rate = (value) => `${formatKMB3Digits(Math.abs(value))}/hr`;
     let lead;
-    if (perHour < 0) lead = `Pros lose ${rate(perHour)} at this price`;
+    // Rounds to 0 (or -0, which `< 0` misses): a figure under half a coin an hour is not "earn 0/hr"
+    if (perHour === 0) lead = 'Pros make nothing at this price';
+    else if (perHour < 0) lead = `Pros lose ${rate(perHour)} at this price`;
     else if (verdict.kind === 'low') lead = `Pros earn ${rate(perHour)}, under your ${rate(targetHourlyRate())}`;
     else lead = `Pros earn ${rate(perHour)} at this price`;
     return {
