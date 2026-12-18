@@ -5610,6 +5610,8 @@ class ActionTimeDisplay {
                         actionsToCalculate.push({
                             actionHrid: currentAction.actionHrid,
                             primaryItemHash: currentAction.primaryItemHash || null,
+                            // The catalyst slot: an alchemy row is priced with the catalyst it carries
+                            secondaryItemHash: currentAction.secondaryItemHash || null,
                             characterLoadoutID: currentAction.characterLoadoutID,
                             timeSeconds: actionTimeSeconds,
                             count: count,
@@ -5844,6 +5846,8 @@ class ActionTimeDisplay {
                     actionsToCalculate.push({
                         actionHrid: actionObj.actionHrid,
                         primaryItemHash: actionObj.primaryItemHash || null,
+                        // The catalyst slot: an alchemy row is priced with the catalyst it carries
+                        secondaryItemHash: actionObj.secondaryItemHash || null,
                         characterLoadoutID: actionObj.characterLoadoutID,
                         timeSeconds: actionTimeSeconds,
                         count: count,

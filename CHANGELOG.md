@@ -54,6 +54,10 @@ A listing can now be silenced on its own: it leaves the Overbid count and alerts
 
 The Transmute, Coinify and Decompose history tables show Profit/h for each session and per input item, so you can compare inputs by what they earn for your time. Older sessions without an end time are estimated from your current action time and marked ≈.
 
+### Queued alchemy rows count their catalyst
+
+The Queued Actions panel priced every alchemy row as if it had no catalyst, so a coinify or transmute that makes money showed a large loss. Rows now use the catalyst they were queued with, matching the item tooltip.
+
 ### Search finds settings by their button names
 
 Typing what a Toolasha button says in Ctrl+K now finds the setting that adds it, and the help of about a dozen settings now names the buttons they add, so the settings search finds them too. The "Merged crafting walk" setting's label now carries the button's name.

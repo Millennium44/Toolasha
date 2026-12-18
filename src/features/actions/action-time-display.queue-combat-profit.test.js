@@ -384,6 +384,30 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
     // A row that runs forever with no materials to bound it has no figure to give, and the
     // total used to print as though the whole queue were in it. The `+ [?]` the time total makes
     // through `hasUnknown`, and a counted fight with no rate already made here, now covers it.
+    test('the running row and a queued row reach the profit pass with their catalyst slot', async () => {
+        const CATALYST = '1::/item_locations/inventory::/items/catalyst_of_coinification::0';
+        const counted = (id) => ({
+            ...endlessAction(id, MILK),
+            hasMaxCount: true,
+            maxCount: 10,
+            secondaryItemHash: CATALYST,
+        });
+        game.actionDetails = { [GOBO]: gobo, [MILK]: cow };
+        game.currentActions = [counted(1), counted(2)];
+        game.marketLoaded = true;
+        const calculate = vi.spyOn(actionTimeDisplay, 'calculateProfitForAction').mockResolvedValue(1);
+        try {
+            actionTimeDisplay.injectQueueTimes(queueMenu(['Milk Cow', 'Milk Cow']));
+            await flush();
+            const rows = calculate.mock.calls.map(([row]) => row);
+            expect(rows).toHaveLength(2);
+            for (const row of rows) expect(row.secondaryItemHash).toBe(CATALYST);
+        } finally {
+            calculate.mockRestore();
+            game.marketLoaded = false;
+        }
+    });
+
     test('a gathering Repeat-∞ row leaves the total marked short', async () => {
         game.actionDetails = { [GOBO]: gobo, [MILK]: cow };
         game.currentActions = [combatAction(1), endlessAction(2, MILK)];
