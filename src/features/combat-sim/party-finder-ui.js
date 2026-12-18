@@ -69,6 +69,7 @@ import {
     unseenCapped,
     saveParty,
     renameParty,
+    updateParty,
     removeParty,
     usableMembers,
 } from './party-saved.js';
@@ -269,6 +270,16 @@ function esc(value) {
     );
 }
 
+/**
+ * The row id of a saved party's member while that party is locked in: what its picks are kept under.
+ * @param {string} partyId
+ * @param {number} index - Its place among the members that can be loaded
+ * @returns {string}
+ */
+function savedRowId(partyId, index) {
+    return `${PARTY_ENTRY_PREFIX}saved-${partyId}-${index}`;
+}
+
 /** Two names compared without case or stray spaces */
 function sameDisplayName(a, b) {
     return (
@@ -437,6 +448,9 @@ export class PartyFinderTab {
         /** Bumped on every match and on detach: a match answers only while its token is still the current one */
         this._matchToken = 0;
         this._pendingDeleteTimer = null;
+        /** The saved party whose Update waits on a second click, with the copy and the line-up shown */
+        this._pendingUpdate = null;
+        this._pendingUpdateTimer = null;
         /** The teammate whose aura options are open, if any */
         this._auraOpen = null;
         /** "Also try my auras": off by default, since every aura of yours multiplies the sims */
@@ -508,6 +522,7 @@ export class PartyFinderTab {
         clearInterval(this._elapsedTimer);
         this._renderTimer = null;
         this._pendingDeleteTimer = null;
+        this._clearPendingUpdate();
         this._elapsedTimer = null;
         this._unsubscribePull?.();
         this._unsubscribePull = null;
@@ -1033,7 +1048,7 @@ export class PartyFinderTab {
             if (party) {
                 const { members, skipped } = usableMembers(party);
                 const rows = members.map((member, index) => {
-                    const memberId = `${PARTY_ENTRY_PREFIX}saved-${party.id}-${index}`;
+                    const memberId = savedRowId(party.id, index);
                     // Saved picks stand until the player changes them this session
                     if (!this._partyChoices.has(memberId)) this._partyChoices.set(memberId, member.choice);
                     if (!this._partyAuras.has(memberId)) {
@@ -1792,13 +1807,17 @@ export class PartyFinderTab {
             const name = document.createElement('span');
             name.dataset.pfSavedPartyName = '';
             name.style.cssText = 'flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+            const updating = this._isUpdateAsked(party);
             const { members, skipped } = usableMembers(party);
             const who = [...members.map((m) => m.name), ...skipped.map((n) => `${n} (cannot be loaded)`)].join(', ');
             name.textContent = party.name;
             const memberLine = document.createElement('span');
             memberLine.dataset.pfSavedPartyMembers = '';
             memberLine.style.cssText = `color:${GAME_COLORS.textDim}; font-size:11px; flex-basis:100%; order:5;`;
-            memberLine.textContent = who || 'no members';
+            memberLine.textContent = updating
+                ? `${who || 'no members'} → ${this._pendingUpdate.line}`
+                : who || 'no members';
+            if (updating) memberLine.style.color = '#ff9800';
             const button = (label, title, onClick) => {
                 const b = document.createElement('button');
                 b.style.cssText = SMALL_BTN_STYLE;
@@ -1825,6 +1844,13 @@ export class PartyFinderTab {
                 button('Load in editor', 'Put you and these members in the editor (Configure tab)', () =>
                     this._loadSavedPartyInEditor(party)
                 ),
+                button(
+                    updating ? 'Replace?' : 'Update',
+                    updating
+                        ? 'Click again to replace the members'
+                        : 'Replace these members with the players in the editor besides you; the name, and the picks and auras of anyone who stays, are kept',
+                    () => this._onUpdateParty(party)
+                ),
                 button('Rename', 'Rename', () =>
                     this._onRename(party, row, name, renameParty, '_savedPartyNote', adopt)
                 ),
@@ -1833,9 +1859,123 @@ export class PartyFinderTab {
                 ),
                 memberLine
             );
-            if (deleting) row.children[4].style.color = RED;
+            if (deleting) row.children[5].style.color = RED;
             list.appendChild(row);
         }
+    }
+
+    /**
+     * Whether a saved party's Update waits on its second click, for the copy of it now shown.
+     * @param {Object} party - A saved party
+     * @returns {boolean}
+     * @private
+     */
+    _isUpdateAsked(party) {
+        return this._pendingUpdate?.id === party.id && this._pendingUpdate.updatedAt === party.updatedAt;
+    }
+
+    /** Forget an Update that was asked about. @private */
+    _clearPendingUpdate() {
+        clearTimeout(this._pendingUpdateTimer);
+        this._pendingUpdateTimer = null;
+        this._pendingUpdate = null;
+    }
+
+    /**
+     * The editor's players besides you as a saved party's new members: anyone already in it (matched by name, in
+     * order) keeps the pick and auras they have there, as changed this session if it was locked in.
+     * @param {Object} party - A saved party
+     * @param {Array<Object>} members - From {@link _partyDraft}
+     * @returns {Array<Object>}
+     * @private
+     */
+    _keepSavedPicks(party, members) {
+        const held = usableMembers(party).members.map((member, index) => {
+            const rowId = savedRowId(party.id, index);
+            const picks = this._partyAuras.get(rowId) || member;
+            return {
+                name: member.name,
+                choice: this._partyChoices.get(rowId) || member.choice,
+                auras: picks.auras || [],
+                includeAsBuilt: picks.includeAsBuilt !== false,
+            };
+        });
+        return members.map((member) => {
+            const at = held.findIndex((h) => sameDisplayName(h.name, member.name));
+            const own = at < 0 ? { choice: 'always', auras: [], includeAsBuilt: true } : held.splice(at, 1)[0];
+            return { ...member, choice: own.choice, auras: own.auras, includeAsBuilt: own.includeAsBuilt };
+        });
+    }
+
+    /**
+     * Replace a saved party's members with the editor's players besides you: the first click asks, showing both
+     * line-ups, the second writes. Asked again when either line-up changed in between.
+     * @param {Object} party - The saved party as shown
+     * @private
+     */
+    async _onUpdateParty(party) {
+        if (this._savingParty) return;
+        const draft = this._partyDraft();
+        const refusal = this._partyDraftRefusal(draft);
+        if (refusal) {
+            this._clearPendingUpdate();
+            this._renderSavedParties();
+            this._savedPartyNote(refusal, true);
+            return;
+        }
+        const line = draft.members.map((m) => m.name).join(', ');
+        if (!this._isUpdateAsked(party) || this._pendingUpdate.line !== line) {
+            this._clearPendingUpdate();
+            this._pendingUpdate = { id: party.id, updatedAt: party.updatedAt, line };
+            this._pendingUpdateTimer = setTimeout(() => {
+                this._clearPendingUpdate();
+                this._renderSavedParties();
+            }, 6000);
+            this._savedPartyNote('');
+            this._renderSavedParties();
+            return;
+        }
+        this._clearPendingUpdate();
+        this._savingParty = true;
+        let result;
+        try {
+            result = await updateParty(party.id, this._keepSavedPicks(party, draft.members), party.updatedAt);
+        } finally {
+            this._savingParty = false;
+        }
+        if (result.ok) {
+            // Picks are kept by place in the party, and the places changed: the saved ones, just written, stand
+            for (let index = 0; index < MAX_PARTY_MEMBERS; index++) {
+                this._partyChoices.delete(savedRowId(party.id, index));
+                this._partyAuras.delete(savedRowId(party.id, index));
+            }
+        }
+        this._adoptSaved(result);
+        if (result.ok) {
+            this._savedPartyNote(`Updated "${result.name}".`);
+            return;
+        }
+        let why = 'the list could not be written';
+        if (result.reason) why = result.reason;
+        else if (result.changed)
+            why = 'that party was changed in another tab or by a sync; it is shown as it is now, click Update again';
+        else if (!result.found && !result.saved.parties.some((p) => p.id === party.id))
+            why = 'that party is no longer saved (deleted, or removed by a sync)';
+        this._savedPartyNote(`Not updated: ${why}.`, true);
+    }
+
+    /**
+     * Why the editor's players cannot be a saved party.
+     * @param {{members: Array<Object>, count: number}} draft - From {@link _partyDraft}
+     * @returns {string} Empty when they can
+     * @private
+     */
+    _partyDraftRefusal({ members, count }) {
+        if (!count) return 'Nobody is loaded in the editor. Load a party on the Configure tab first.';
+        if (!members.length) return 'Only you are in the editor, so there is no party to save.';
+        if (members.length > MAX_PARTY_MEMBERS)
+            return `A party holds at most ${MAX_PARTY_MEMBERS} besides you, and the editor holds ${members.length} other players.`;
+        return '';
     }
 
     /**
@@ -1903,20 +2043,11 @@ export class PartyFinderTab {
 
     /** @private */
     async _saveParty() {
-        const { members, count } = this._partyDraft();
-        if (!count) {
-            this._savedPartyNote('Nobody is loaded in the editor. Load a party on the Configure tab first.', true);
-            return;
-        }
-        if (!members.length) {
-            this._savedPartyNote('Only you are in the editor, so there is no party to save.', true);
-            return;
-        }
-        if (members.length > MAX_PARTY_MEMBERS) {
-            this._savedPartyNote(
-                `A party holds at most ${MAX_PARTY_MEMBERS} besides you, and the editor holds ${members.length} other players.`,
-                true
-            );
+        const draft = this._partyDraft();
+        const { members } = draft;
+        const refusal = this._partyDraftRefusal(draft);
+        if (refusal) {
+            this._savedPartyNote(refusal, true);
             return;
         }
         const typed = this._el('party-name')?.value || '';

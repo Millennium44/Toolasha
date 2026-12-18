@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Combat Sim: update a saved party
 
-Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. It asks once before overwriting.
+Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. Saved parties on the Party tab have the button too, and anyone who stays keeps their picks and auras. It asks once before overwriting.
 
 ### Switch weapon: all zones ranked by Score
 

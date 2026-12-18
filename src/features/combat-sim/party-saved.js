@@ -551,31 +551,33 @@ export function saveRoster(name, players) {
 }
 
 /**
- * Replace a saved roster's players, keeping its name and place. Unlike a first save, a player whose build cannot be
+ * Replace a saved entry's members, keeping its name and place. Unlike a first save, a player whose build cannot be
  * saved refuses the whole update: the copy it would drop them from may be the only one.
+ * @param {string} key - {@link SAVED_PARTIES_KEY} or {@link SAVED_ROSTERS_KEY}
  * @param {string} id
- * @param {Array<{name: string, dto: Object, gameMode?: string}>} players - Up to {@link MAX_ROSTER_PLAYERS}
+ * @param {Array<Object>} members - As {@link saveParty} and {@link saveRoster} take them
  * @param {number} seenUpdatedAt - The `updatedAt` of the copy the player agreed to replace: a copy another tab or a
  *   pull has changed since is left alone (`changed`), as this write would win every later fold over it
  * @returns {Promise<{ok: boolean, saved: Object, found: boolean, changed: boolean, name: string|null,
  *   reason?: string}>} `found` false: it was deleted meanwhile, and nothing was written; `reason` says why the
  *   players were refused
  */
-export async function updateRoster(id, players, seenUpdatedAt) {
-    const { kept, skipped } = membersForSaving(players);
+async function updateRecordEntry(key, id, members, seenUpdatedAt) {
+    const kind = kindFor(key);
+    const { kept, skipped } = membersForSaving(members);
     let reason = '';
     if (skipped.length) reason = `no build that can be saved for ${skipped.map((s) => s.name).join(', ')}`;
-    else if (!kept.length) reason = ROSTERS.noneToSave;
-    else if (kept.length > ROSTERS.maxMembers) reason = ROSTERS.tooMany;
-    if (reason) return { ok: false, saved: await loadRecord(ROSTERS), found: true, changed: false, name: null, reason };
-    const result = await mutateSaved(SAVED_ROSTERS_KEY, (saved, now) => {
-        const roster = saved.parties.find((p) => p.id === id);
-        if (!roster) return { write: false, found: false };
-        if (roster.updatedAt !== seenUpdatedAt) return { write: false, found: true, changed: true };
-        roster.members = kept;
+    else if (!kept.length) reason = kind.noneToSave;
+    else if (kept.length > kind.maxMembers) reason = kind.tooMany;
+    if (reason) return { ok: false, saved: await loadRecord(kind), found: true, changed: false, name: null, reason };
+    const result = await mutateSaved(key, (saved, now) => {
+        const entry = saved.parties.find((p) => p.id === id);
+        if (!entry) return { write: false, found: false };
+        if (entry.updatedAt !== seenUpdatedAt) return { write: false, found: true, changed: true };
+        entry.members = kept;
         // Later than its last change even on a clock that is behind, so the update wins the fold
-        roster.updatedAt = Math.max(now, (roster.updatedAt || 0) + 1);
-        return { write: true, found: true, name: roster.name };
+        entry.updatedAt = Math.max(now, (entry.updatedAt || 0) + 1);
+        return { write: true, found: true, name: entry.name };
     });
     const found = Boolean(result.outcome?.found);
     const changed = Boolean(result.outcome?.changed);
@@ -586,6 +588,28 @@ export async function updateRoster(id, players, seenUpdatedAt) {
         changed,
         name: result.outcome?.name || null,
     };
+}
+
+/**
+ * Replace the players of a saved party (those besides you).
+ * @param {string} id
+ * @param {Array<Object>} members - As {@link saveParty} takes them, picks and auras included
+ * @param {number} seenUpdatedAt - The `updatedAt` of the copy shown
+ * @returns {ReturnType<typeof updateRecordEntry>}
+ */
+export function updateParty(id, members, seenUpdatedAt) {
+    return updateRecordEntry(SAVED_PARTIES_KEY, id, members, seenUpdatedAt);
+}
+
+/**
+ * Replace the players of a saved roster.
+ * @param {string} id
+ * @param {Array<{name: string, dto: Object, gameMode?: string}>} players - Up to {@link MAX_ROSTER_PLAYERS}
+ * @param {number} seenUpdatedAt - The `updatedAt` of the copy shown
+ * @returns {ReturnType<typeof updateRecordEntry>}
+ */
+export function updateRoster(id, players, seenUpdatedAt) {
+    return updateRecordEntry(SAVED_ROSTERS_KEY, id, players, seenUpdatedAt);
 }
 
 /**

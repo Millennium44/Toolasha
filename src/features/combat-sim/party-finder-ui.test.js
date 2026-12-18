@@ -2663,6 +2663,110 @@ describe('saved parties', () => {
         expect(savedRow('sp-1')).toBeNull();
     });
 
+    describe('update', () => {
+        const aura = (level) => [{ hrid: '/abilities/mystic_aura', level }];
+        const note = () => el('saved-party-note').textContent;
+        const shown = (id) => savedRow(id).querySelector('[data-pf-saved-party-members]').textContent;
+
+        test('asks showing both line-ups, then replaces; who stays keeps picks and auras, the name and place stay', async () => {
+            state.savedDb = savedRecord([
+                savedParty('sp-1', 'Raid', [
+                    savedMember('Ann', 10, { choice: 'try', auras: aura(1) }),
+                    savedMember('Ann', 11, { choice: 'never', auras: aura(2), includeAsBuilt: false }),
+                    savedMember('Gone', 12, { choice: 'try' }),
+                ]),
+                savedParty('sp-2', 'Other', [savedMember('Cy', 50)]),
+            ]);
+            editorWith(['Bo', 'Ann', 'Ann']);
+            await mountTab();
+            savedButton('sp-1', 'Update').click();
+            expect(shown('sp-1')).toBe('Ann, Ann, Gone → Bo, Ann, Ann');
+            expect(state.savedDb.parties[0].members).toHaveLength(3);
+            expect(state.savedDb.parties[0].members[0].dto.magicLevel).toBe(10);
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            expect(note()).toBe('Updated "Raid".');
+            const [raid, other] = state.savedDb.parties;
+            expect([raid.id, raid.name, other.members[0].name]).toEqual(['sp-1', 'Raid', 'Cy']);
+            expect(raid.members.map((m) => [m.name, m.dto.magicLevel, m.choice, m.auras, m.includeAsBuilt])).toEqual([
+                ['Bo', 100, 'always', [], true],
+                ['Ann', 101, 'try', aura(1), true],
+                ['Ann', 102, 'never', aura(2), false],
+            ]);
+            expect(shown('sp-1')).toBe('Bo, Ann, Ann');
+        });
+
+        test('locked in: picks changed this session are saved, and follow their player to a new place', async () => {
+            state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Ann', 10), savedMember('Bo', 11)])]);
+            editorWith(['Cy', 'Ann']);
+            await mountTab();
+            await choose('saved:sp-1');
+            pick(partyRows()[0].dataset.pfPartyMember, 'never');
+            savedButton('sp-1', 'Update').click();
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            expect(state.savedDb.parties[0].members.map((m) => [m.name, m.choice])).toEqual([
+                ['Cy', 'always'],
+                ['Ann', 'never'],
+            ]);
+            expect(partyRows().map((r) => partyChoice(r.dataset.pfPartyMember).value)).toEqual(['always', 'never']);
+        });
+
+        test('asked again when the editor or the saved copy changed after the question', async () => {
+            state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Ann', 10)])]);
+            editorWith(['Bo']);
+            await mountTab();
+            savedButton('sp-1', 'Update').click();
+            editorWith(['Cy']);
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            expect(shown('sp-1')).toBe('Ann → Cy');
+            // Another tab's copy, not read back here yet: kept, shown, and asked about again
+            state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Dee', 70)], 9)]);
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            expect(state.savedDb.parties[0].members[0].name).toBe('Dee');
+            expect(note()).toMatch(/Not updated: that party was changed in another tab or by a sync/);
+            expect(shown('sp-1')).toBe('Dee');
+            expect(savedButton('sp-1', 'Update')).toBeTruthy();
+        });
+
+        test('nobody loaded, only you, five others, an unsavable build, a failed write, a deleted party: said, kept', async () => {
+            state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Ann', 10)])]);
+            await mountTab();
+            const update = () => savedButton('sp-1', 'Update').click();
+            host._editor.players = [];
+            update();
+            expect(note()).toMatch(/Nobody is loaded/);
+            editorWith([]);
+            update();
+            expect(note()).toMatch(/Only you are in the editor/);
+            editorWith(['A', 'B', 'C', 'D', 'E']);
+            update();
+            expect(note()).toMatch(/at most 4 besides you/);
+            editorWith(['Bo', 'Odd']);
+            host._editor.players[2].dto = { equipment: {} };
+            update();
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            expect(note()).toBe('Not updated: no build that can be saved for Odd.');
+            editorWith(['Bo']);
+            state.failWrite = true;
+            update();
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            state.failWrite = false;
+            expect(note()).toBe('Not updated: the list could not be written.');
+            expect(state.savedDb.parties[0].members[0].name).toBe('Ann');
+            update();
+            state.savedDb = savedRecord([], { 'sp-1': Date.now() });
+            savedButton('sp-1', 'Replace?').click();
+            await flush();
+            expect(note()).toMatch(/no longer saved/);
+            expect(savedRow('sp-1')).toBeNull();
+        });
+    });
+
     test('lock in: the saved members replace the in-game party as labeled rows with their saved picks', async () => {
         setParty([['c1', 'Captain', build(100)]]);
         state.savedDb = savedRecord([
