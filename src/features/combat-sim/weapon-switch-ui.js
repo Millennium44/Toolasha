@@ -3,7 +3,7 @@
  *
  * Two modes, one Match dropdown for both: "Compare one weapon…" simulates the current kit and the kit built around a
  * picked weapon side by side; "Rank all weapon styles" builds the best kit for every style the player could switch to
- * and ranks them. Results are kept per player (by hrid), mode, Match and weapon, so another player's tab never shows
+ * (one-handed and two-handed apart where a style has both at the tier) and ranks them. Results are kept per player (by hrid), mode, Match and weapon, so another player's tab never shows
  * this one's numbers, and a changed Match is a new result.
  */
 
@@ -18,13 +18,12 @@ import {
     memoPrice,
     defaultBuyPrice,
     runSwitchSims,
-    styleLabel,
-    switchStyles,
+    rowLabel,
+    switchRows,
     TIER_MODES,
     ZONE_SORTS,
     bestZone,
     runZoneSweep,
-    runnableStyles,
     sweepRunCeiling,
     tierLabel,
     weaponItemLevels,
@@ -181,6 +180,16 @@ export function costLineHtml(cost) {
 /** @returns {string[]} Every buy and book a cost could not price (the sale is shown apart) */
 function unpricedOf(cost) {
     return buyUnpricedOf(cost);
+}
+
+/**
+ * @param {Object|null} cost
+ * @returns {string} HTML naming what a ranking row's cost could not price, empty when it priced everything
+ */
+function unpricedNote(cost) {
+    const unpriced = cost ? unpricedOf(cost) : [];
+    if (!unpriced.length) return '';
+    return `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc(unpriced.join(', '))}</div>`;
 }
 
 /**
@@ -463,7 +472,7 @@ function notesHtml(gameData, kit) {
 }
 
 /**
- * The ranking: one row per style, best DPS first, greyed rows for a style no weapon of which can be worn.
+ * The ranking: one row per style (or per hand of a style, {@link switchRows}), best DPS first, greyed rows for a style no weapon of which can be worn.
  * @param {Object} result
  * @returns {string} HTML
  */
@@ -486,16 +495,11 @@ export function rankResultHtml(result) {
     measured.forEach((r, index) => {
         const m = metrics.get(r.key);
         const name = `${esc(r.weaponName)} (${esc(r.styleLabel)})${r.current ? ' <i>current</i>' : ''}`;
-        const unpriced = r.cost && unpricedOf(r.cost).length;
         html += `<tr data-switch-rank-row="${esc(r.key)}"><td style="${td}">${index + 1}</td><td style="${td}">${name}${
             r.budget
                 ? `<div style="font-size:10px; color:${GAME_COLORS.textDim};">${esc(budgetLine(r.budget, gameData))}</div>`
                 : ''
-        }${
-            unpriced
-                ? `<div style="font-size:10px; color:#ff9800;">Unpriced: ${esc(unpricedOf(r.cost).join(', '))}</div>`
-                : ''
-        }${
+        }${unpricedNote(r.cost)}${
             result.best?.get(r.key)
                 ? `<div data-switch-best-zone style="font-size:10px;">${esc(bestZoneText(result.best.get(r.key), result))}</div>`
                 : ''
@@ -508,7 +512,7 @@ export function rankResultHtml(result) {
     for (const r of unrun) {
         html += `<tr data-switch-rank-row="${esc(r.key)}" style="opacity:0.6;"><td style="${td}">–</td><td style="${td}">${esc(
             r.weaponName
-        )} (${esc(r.styleLabel)})</td><td style="${td}" colspan="4">${stopped ? 'Not run (stopped)' : 'Waiting'}</td><td style="${td}">${
+        )} (${esc(r.styleLabel)})${unpricedNote(r.cost)}</td><td style="${td}" colspan="4">${stopped ? 'Not run (stopped)' : 'Waiting'}</td><td style="${td}">${
             r.current ? '—' : costCellHtml(r.cost)
         }</td></tr>`;
     }
@@ -775,10 +779,10 @@ export class WeaponSwitchPanel {
         return html;
     }
 
-    /** @returns {number} Kits a ranking runs: each style with a wearable weapon, and the current kit */
+    /** @returns {number} Kits a ranking runs: each row with a wearable weapon, and the current kit */
     _rankKitCount(ctx) {
         const dto = ctx.playerDTOs.find((p) => p?.hrid === this._hrid);
-        return runnableStyles(dto, ctx.gameData, this._tier).length + 1;
+        return switchRows(dto, ctx.gameData, this._tier).filter((row) => row.runnable).length + 1;
     }
 
     _compareControls(ctx, dto, running) {
@@ -815,20 +819,20 @@ export class WeaponSwitchPanel {
     }
 
     _rankControls(ctx, dto, running) {
-        const styles = switchStyles(dto, ctx.gameData);
-        if (!styles.length) {
+        const rows = switchRows(dto, ctx.gameData, this._tier);
+        if (!rows.length) {
             return `<div data-switch-empty style="color:#ff9800;">No other weapon style to switch to.</div>`;
         }
         // The count on the button is what runs under this Tier, and the current kit
-        const runnable = runnableStyles(dto, ctx.gameData, this._tier).length;
-        const greyed = styles.length - runnable;
+        const runnable = rows.filter((row) => row.runnable).length;
+        const greyed = rows.length - runnable;
         const note = greyed
             ? ` <span style="color:${GAME_COLORS.textDim};">(${greyed} style${greyed === 1 ? '' : 's'} not offered at this tier or not wearable, listed only)</span>`
             : '';
         return running
             ? `<button data-switch-stop style="${BUTTON}">Stop</button>`
             : `<button data-switch-run="rank" title="${esc(
-                  `One kit for each of the ${runnable} style${runnable === 1 ? '' : 's'} with a weapon at this Tier, plus your current kit`
+                  `One kit for each of the ${runnable} style${runnable === 1 ? '' : 's'} with a weapon at this Tier (one-handed and two-handed counted apart), plus your current kit`
               )}" style="${BUTTON}">Rank ${runnable + 1} kit${runnable === 0 ? '' : 's'}</button>${note}`;
     }
 
@@ -925,7 +929,7 @@ export class WeaponSwitchPanel {
         return this._guard('Compare', () => this._runCompare());
     }
 
-    /** Rank one kit per style the player could switch to */
+    /** Rank one kit per row of {@link switchRows} */
     runRank() {
         return this._guard('Rank', () => this._runRank());
     }
@@ -1024,26 +1028,30 @@ export class WeaponSwitchPanel {
         const dto = ctx.playerDTOs.find((p) => p?.hrid === run.hrid);
         const { pricing, makeHoldings } = this._pricingFor(ctx, dto);
         const current = currentWeapon(dto, ctx.gameData);
+        const choices = switchRows(dto, ctx.gameData, run.tier);
+        // The worn kit names its hand when its style's other hand is ranked beside it
+        const wornSplit = choices.some((choice) => choice.styleKey === current?.styleKey);
         const rows = [
             {
                 key: 'current',
                 current: true,
                 kit: { dto },
                 weaponName: current ? itemName(ctx.gameData, current.hrid, current.enhancementLevel) : 'No weapon',
-                styleLabel: current ? styleLabel(current.styleKey) : '—',
+                styleLabel: current ? rowLabel(current.styleKey, wornSplit ? current.slot : null) : '—',
             },
         ];
-        for (const style of switchStyles(dto, ctx.gameData)) {
-            // One style at a time, the page given a frame when a slice runs long
+        for (const { key: rowKey, styleKey, hand, label } of choices) {
+            // One row at a time, the page given a frame when a slice runs long
             await slice();
             if (this._stale(ctx, run)) return;
             if (this._buildStopped) {
                 this._status = 'Stopped.';
                 return;
             }
-            const pick = weaponsForStyle(dto, ctx.gameData, style, {
+            const pick = weaponsForStyle(dto, ctx.gameData, styleKey, {
                 match: run.match,
                 tier: run.tier,
+                hand,
                 makeHoldings,
                 buyPrice: pricing.buyPrice,
             });
@@ -1052,7 +1060,7 @@ export class WeaponSwitchPanel {
                 const reason = unwearable
                     ? `Cannot be worn: ${unwearable}`
                     : `Not offered: ${pick.reason || 'no weapon'}`;
-                rows.push({ key: style, styleLabel: styleLabel(style), kit: null, reason });
+                rows.push({ key: rowKey, styleLabel: label, kit: null, reason });
                 continue;
             }
             const built = await buildKitForMatch(dto, pick.weapons, ctx.gameData, {
@@ -1064,16 +1072,16 @@ export class WeaponSwitchPanel {
             if (this._stale(ctx, run)) return;
             if (!built.kit.ok) {
                 rows.push({
-                    key: style,
-                    styleLabel: styleLabel(style),
+                    key: rowKey,
+                    styleLabel: label,
                     kit: null,
                     reason: `Not offered: ${built.kit.reason}`,
                 });
                 continue;
             }
             rows.push({
-                key: style,
-                styleLabel: styleLabel(style),
+                key: rowKey,
+                styleLabel: label,
                 weaponName: itemName(ctx.gameData, built.kit.weapon.hrid, built.kit.weapon.level, true),
                 kit: built.kit,
                 cost: built.cost,

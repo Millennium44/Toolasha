@@ -41,7 +41,7 @@ import {
     listSwitchWeapons,
     priceSwitch,
     runSwitchSims,
-    switchStyles,
+    switchRows,
     bestZone,
     clearsZone,
     runZoneSweep,
@@ -85,7 +85,6 @@ describe('styles', () => {
         expect(key('/items/chaotic_flail')).toBe('smash');
         expect(key('/items/blazing_trident')).toBe('magic_fire');
         expect(key('/items/cursed_bow')).toBe('ranged');
-        expect(switchStyles(slasher(), data).sort()).toEqual(['bulwark', 'magic_fire', 'ranged', 'smash', 'stab']);
     });
 
     test('a weapon the character cannot wear is listed greyed with why', () => {
@@ -105,6 +104,77 @@ describe('styles', () => {
         expect(out.unwearable).toEqual([
             { hrid: '/items/blazing_trident', name: 'Blazing Trident', unmet: ['Magic 95 (has 50)'] },
         ]);
+    });
+});
+
+describe('a style with one-handed and two-handed weapons at one tier', () => {
+    const none = (dto) => () => new Holdings({ dto, isSelf: true, items: [], abilities: [] });
+    const keys = (dto, tier) => switchRows(dto, gameData(), tier).map((row) => row.key);
+    const pick = (dto, styleKey, hand, options = {}) =>
+        weaponsForStyle(dto, gameData(), styleKey, {
+            match: 'equivalent',
+            hand,
+            makeHoldings: none(dto),
+            ...options,
+        }).weapons;
+    const swordsman = () => {
+        const dto = slasher();
+        delete dto.equipment[TWO];
+        dto.equipment[MAIN] = { hrid: '/items/regal_sword', enhancementLevel: 10 };
+        return dto;
+    };
+
+    test('gets a row per hand; a style with one hand at the tier keeps one row', () => {
+        // Cursed Bow (two-handed) and Sundering Crossbow (one-handed) are both ranged 95
+        expect(keys(slasher()).sort()).toEqual([
+            'bulwark',
+            'magic_fire',
+            'ranged:main_hand',
+            'ranged:two_hand',
+            'slash:main_hand',
+            'smash',
+            'stab',
+        ]);
+        // At 85 ranged has only the two-handed Vampiric Bow, and slash has nothing
+        expect(keys(slasher(), 85).sort()).toEqual(['bulwark', 'magic_fire', 'ranged', 'smash', 'stab']);
+    });
+
+    test("the worn weapon's own hand is never a row, its style's other hand is", () => {
+        expect(keys(slasher()).filter((key) => key.startsWith('slash'))).toEqual(['slash:main_hand']);
+        // A 95 sword worn: the only two-handed slash weapon is a tier below, so Best lists none
+        expect(keys(swordsman()).filter((key) => key.startsWith('slash'))).toEqual([]);
+        expect(keys(swordsman(), 90).filter((key) => key.startsWith('slash'))).toEqual(['slash:two_hand']);
+        expect(pick(swordsman(), 'slash', TWO, { tier: 90 })).toEqual(['/items/taurus_slasher']);
+    });
+
+    test('each hand picks its own weapon, an unpriced one included', () => {
+        const dto = slasher();
+        prices.buy['/items/sundering_crossbow|10'] = 5e6;
+        // Unsplit, the priced crossbow always won and the unpriced bow never ran
+        expect(pick(dto, 'ranged', null)).toEqual(['/items/sundering_crossbow']);
+        expect(pick(dto, 'ranged', MAIN)).toEqual(['/items/sundering_crossbow']);
+        expect(pick(dto, 'ranged', TWO)).toEqual(['/items/cursed_bow']);
+        expect(pick(dto, 'ranged', TWO, { match: 'held' })).toEqual(['/items/cursed_bow']);
+        expect(pick(dto, 'ranged', TWO, { match: 'budget' }).sort()).toEqual(['/items/cursed_bow']);
+    });
+
+    test('a held copy fills its own hand only', () => {
+        const dto = slasher();
+        const held = { match: 'held', makeHoldings: self(dto) };
+        expect(pick(dto, 'ranged', TWO, held)).toEqual(['/items/cursed_bow_refined']);
+        expect(pick(dto, 'ranged', MAIN, held)).toEqual(['/items/sundering_crossbow']);
+    });
+
+    test('a style nothing of which can be worn is one row that does not run', () => {
+        const row = switchRows(slasher(), gameData()).find((r) => r.styleKey === 'magic_fire');
+        expect(row).toEqual({
+            key: 'magic_fire',
+            styleKey: 'magic_fire',
+            hand: null,
+            label: 'Magic (Fire)',
+            runnable: false,
+        });
+        expect(switchRows(slasher(), gameData(), 85).filter((r) => r.runnable)).toHaveLength(1);
     });
 });
 

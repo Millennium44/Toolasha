@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Switch weapon ranks one-handed and two-handed weapons apart
+
+When a style has both at the same tier, each gets its own row, so Taurus Slasher and Sundering Crossbow are ranked beside Regal Sword and Cursed Bow. Before, only the cheaper one ran. A row still waiting to run also names what its cost leaves out.
+
 ### Reroll advisor: Exchange Orb odds
 
 An Exchange Orb never leaves every line where it was (measured on the test server), so plans that use one now count fewer orbs. With two unlocked lines the swap is certain.

@@ -152,6 +152,16 @@ export function styleLabel(key) {
 
 /**
  * @param {string} key - From {@link weaponStyleKey}
+ * @param {string|null} [hand] - The weapon slot, for a row that stands for one hand of its style
+ * @returns {string} e.g. `Slash (melee), two-handed`
+ */
+export function rowLabel(key, hand = null) {
+    if (!hand) return styleLabel(key);
+    return `${styleLabel(key)}, ${hand === TWO_HAND ? 'two-handed' : 'one-handed'}`;
+}
+
+/**
+ * @param {string} key - From {@link weaponStyleKey}
  * @returns {'melee'|'ranged'|'magic'|null}
  */
 export function styleFamily(key) {
@@ -1117,6 +1127,25 @@ export function weaponItemLevels(gameData) {
 }
 
 /**
+ * The item level a Tier choice means for a set of weapons.
+ * @param {Array<{itemLevel: number}>} weapons - From {@link listSwitchWeapons}
+ * @param {string|number} tier
+ * @param {Object|null} current - From {@link currentWeapon}
+ * @returns {number} A fixed level as it is, whether or not a weapon has it; -Infinity for no weapons otherwise
+ */
+function tierItemLevel(weapons, tier, current) {
+    if (typeof tier === 'number' || /^\d+$/.test(String(tier))) return Number(tier);
+    let pool = weapons;
+    if (tier === 'worn' && current) {
+        const target = current.item?.itemLevel || 0;
+        const distance = (w) => Math.abs(w.itemLevel - target);
+        const nearest = Math.min(...weapons.map(distance));
+        pool = weapons.filter((w) => distance(w) === nearest);
+    }
+    return Math.max(...pool.map((w) => w.itemLevel));
+}
+
+/**
  * The weapons that could stand for one style in the ranking, best first, and the ones the character cannot wear.
  *
  * Tier picks the item level: the highest the character can wear ("Best you can wear"), the nearest to the worn
@@ -1135,41 +1164,34 @@ export function weaponItemLevels(gameData) {
  * @param {Object} options
  * @param {string} options.match
  * @param {string|number} [options.tier='best'] - One of {@link TIER_MODES}, or an item level
+ * @param {string|null} [options.hand] - Only weapons of this slot, for a style ranked one row per hand
  * @param {Function} options.makeHoldings - () → a fresh {@link Holdings}
  * @param {Function} [options.buyPrice]
  * @returns {{weapons: string[], unwearable: Array<{hrid: string, name: string, unmet: string[]}>,
  *   itemLevel?: number, reason?: string}} No weapons: `unwearable` (none can be worn) or `reason` (none at the tier)
  */
 export function weaponsForStyle(dto, gameData, styleKey, options) {
-    const { match, tier = 'best', makeHoldings, buyPrice = defaultBuyPrice } = options;
-    const all = listSwitchWeapons(dto, gameData).filter((w) => w.styleKey === styleKey && !w.isCurrent);
+    const { match, tier = 'best', hand = null, makeHoldings, buyPrice = defaultBuyPrice } = options;
+    const all = listSwitchWeapons(dto, gameData).filter(
+        (w) => w.styleKey === styleKey && !w.isCurrent && (!hand || w.slot === hand)
+    );
     const wearable = all.filter((w) => w.wearable);
     const unwearableOf = (list) => list.map((w) => ({ hrid: w.hrid, name: w.name, unmet: w.unmet }));
     if (!wearable.length) return { weapons: [], unwearable: unwearableOf(all) };
     const details = gameData?.itemDetailMap || {};
     const current = currentWeapon(dto, gameData);
 
-    let itemLevel;
-    if (typeof tier === 'number' || /^\d+$/.test(String(tier))) {
-        itemLevel = Number(tier);
-        if (!wearable.some((w) => w.itemLevel === itemLevel)) {
-            const atLevel = all.filter((w) => w.itemLevel === itemLevel);
-            return atLevel.length
-                ? { weapons: [], unwearable: unwearableOf(atLevel), itemLevel }
-                : {
-                      weapons: [],
-                      unwearable: [],
-                      itemLevel,
-                      reason: `no weapon of this style at item level ${itemLevel}`,
-                  };
-        }
-    } else if (tier === 'worn' && current) {
-        const target = current.item?.itemLevel || 0;
-        const distance = (w) => Math.abs(w.itemLevel - target);
-        const nearest = Math.min(...wearable.map(distance));
-        itemLevel = Math.max(...wearable.filter((w) => distance(w) === nearest).map((w) => w.itemLevel));
-    } else {
-        itemLevel = Math.max(...wearable.map((w) => w.itemLevel));
+    const itemLevel = tierItemLevel(wearable, tier, current);
+    if (!wearable.some((w) => w.itemLevel === itemLevel)) {
+        const atLevel = all.filter((w) => w.itemLevel === itemLevel);
+        return atLevel.length
+            ? { weapons: [], unwearable: unwearableOf(atLevel), itemLevel }
+            : {
+                  weapons: [],
+                  unwearable: [],
+                  itemLevel,
+                  reason: `no weapon of this style at item level ${itemLevel}`,
+              };
     }
     const atTier = wearable.filter((w) => w.itemLevel === itemLevel).map((w) => w.hrid);
     const refined = Boolean(current?.hrid?.endsWith('_refined'));
@@ -1203,24 +1225,6 @@ export function weaponsForStyle(dto, gameData, styleKey, options) {
         buyPrice,
     });
     return { weapons: pick ? [pick.hrid] : [], unwearable: [], itemLevel };
-}
-
-/**
- * The styles a ranking will run under a Tier: those with a weapon the character can wear at the tier (any item level
- * for Best you can wear and Same as worn, that item level for a fixed one).
- * @param {Object} dto
- * @param {Object} gameData
- * @param {string|number} [tier='best']
- * @returns {string[]} Style keys, a subset of {@link switchStyles}
- */
-export function runnableStyles(dto, gameData, tier = 'best') {
-    const fixed = typeof tier === 'number' || /^\d+$/.test(String(tier)) ? Number(tier) : null;
-    const runs = new Set(
-        listSwitchWeapons(dto, gameData)
-            .filter((w) => w.wearable && !w.isCurrent && (fixed == null || w.itemLevel === fixed))
-            .map((w) => w.styleKey)
-    );
-    return switchStyles(dto, gameData).filter((style) => runs.has(style));
 }
 
 /**
@@ -1380,17 +1384,43 @@ function raiseAbilitiesWithin(kit, gameData, remaining, buyPrice) {
 }
 
 /**
- * The styles a build could switch to, one row each, in display order (the worn weapon's style left out: the current
- * kit stands for it).
+ * The rows a ranking lists, in display order: one per weapon style, or one each for the one-handed and the two-handed
+ * weapon of a style that has both at the tier (a Regal Sword and a Taurus Slasher are both slash, and only one of
+ * them could ever be picked for the style). The worn weapon's own style and hand is left out, since the current kit
+ * stands for it; its style's other hand is a row of its own.
  * @param {Object} dto
  * @param {Object} gameData
- * @returns {string[]} Style keys
+ * @param {string|number} [tier='best'] - One of {@link TIER_MODES}, or an item level
+ * @returns {Array<{key: string, styleKey: string, hand: string|null, label: string, runnable: boolean}>} `hand` is the
+ *   weapon slot of a split style, for {@link weaponsForStyle}; `runnable` is false for a style with no weapon the
+ *   character can wear at the tier
  */
-export function switchStyles(dto, gameData) {
+export function switchRows(dto, gameData, tier = 'best') {
     const current = currentWeapon(dto, gameData);
-    const keys = new Set(listSwitchWeapons(dto, gameData).map((w) => w.styleKey));
-    if (current) keys.delete(current.styleKey);
-    return [...keys];
+    const all = listSwitchWeapons(dto, gameData);
+    const rows = [];
+    for (const styleKey of new Set(all.map((w) => w.styleKey))) {
+        // The worn weapon counts toward the tier of its own style: without it a lower tier's other hand would do
+        const wearable = all.filter((w) => w.styleKey === styleKey && (w.wearable || w.isCurrent));
+        const level = tierItemLevel(wearable, tier, current);
+        const atTier = wearable.filter((w) => w.itemLevel === level);
+        const hands = [MAIN_HAND, TWO_HAND].filter((slot) => atTier.some((w) => w.slot === slot));
+        const row = (hand) => ({
+            key: hand ? `${styleKey}:${hand.split('/').pop()}` : styleKey,
+            styleKey,
+            hand,
+            label: rowLabel(styleKey, hand),
+            runnable: hands.length > 0,
+        });
+        if (current?.styleKey === styleKey) {
+            rows.push(...hands.filter((slot) => slot !== current.slot).map(row));
+        } else if (hands.length > 1) {
+            rows.push(...hands.map(row));
+        } else {
+            rows.push(row(null));
+        }
+    }
+    return rows;
 }
 
 /**

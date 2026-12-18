@@ -330,55 +330,65 @@ describe('Switch weapon panel', () => {
     });
 
     // Stop while any one of the kits is still being built, whichever it is: the run must end, never start
-    test.each(['one', 'all'])('Stop pressed while a kit is being built ends the run (zones: %s)', async (zones) => {
-        const actual = await vi.importActual('./weapon-switch.js');
-        runs.sweep = async (params) => ({ figures: new Map(), stopped: params.signal.aborted, hours: 100, runs: 0 });
-        runs.impl = async (params) => ({ metrics: new Map(), stopped: params.signal.aborted, hours: 100 });
-        const setSelect = (selector, value) => {
-            const select = mount.querySelector(selector);
-            select.value = value;
-            select.dispatchEvent(new Event('change', { bubbles: true }));
-        };
-        // Every style wearable, so the last one in the loop is a build, not a greyed row
-        party[0].magicLevel = 100;
-        let total = 0;
-        for (let hold = 0; hold <= total; hold++) {
-            panel.detach();
-            mount.remove();
-            runs.calls = [];
-            runs.sweeps = [];
-            mount = document.createElement('div');
-            document.body.appendChild(mount);
-            panel = new WeaponSwitchPanel({ mount, getContext: context });
-            let release = null;
-            let count = 0;
-            runs.build = async (...args) => {
-                count++;
-                if (hold && count === hold) await new Promise((resolve) => (release = resolve));
-                return actual.buildKitForMatch(...args);
+    test.each(['one', 'all'])(
+        'Stop pressed while a kit is being built ends the run (zones: %s)',
+        async (zones) => {
+            const actual = await vi.importActual('./weapon-switch.js');
+            runs.sweep = async (params) => ({
+                figures: new Map(),
+                stopped: params.signal.aborted,
+                hours: 100,
+                runs: 0,
+            });
+            runs.impl = async (params) => ({ metrics: new Map(), stopped: params.signal.aborted, hours: 100 });
+            const setSelect = (selector, value) => {
+                const select = mount.querySelector(selector);
+                select.value = value;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
             };
-            panel.open('player1');
-            press('[data-switch-mode="rank"]');
-            if (zones === 'all') setSelect('[data-switch-zones]', 'all');
-            press('[data-switch-run="rank"]');
-            await flush();
-            if (!hold) {
-                total = count;
-                expect(total).toBeGreaterThan(1);
-                continue;
+            // Every style wearable, so the last one in the loop is a build, not a greyed row
+            party[0].magicLevel = 100;
+            let total = 0;
+            for (let hold = 0; hold <= total; hold++) {
+                panel.detach();
+                mount.remove();
+                runs.calls = [];
+                runs.sweeps = [];
+                mount = document.createElement('div');
+                document.body.appendChild(mount);
+                panel = new WeaponSwitchPanel({ mount, getContext: context });
+                let release = null;
+                let count = 0;
+                runs.build = async (...args) => {
+                    count++;
+                    if (hold && count === hold) await new Promise((resolve) => (release = resolve));
+                    return actual.buildKitForMatch(...args);
+                };
+                panel.open('player1');
+                press('[data-switch-mode="rank"]');
+                if (zones === 'all') setSelect('[data-switch-zones]', 'all');
+                press('[data-switch-run="rank"]');
+                await flush();
+                if (!hold) {
+                    total = count;
+                    expect(total).toBeGreaterThan(1);
+                    continue;
+                }
+                expect(release).toBeTypeOf('function');
+                press('[data-switch-stop]');
+                release();
+                await flush();
+                const started = zones === 'all' ? runs.sweeps : runs.calls;
+                // Either it never started, or it started already stopped
+                for (const call of started) expect(call.signal.aborted).toBe(true);
+                expect(mount.querySelector('[data-switch-stop]')).toBeNull();
+                expect(mount.querySelector('[data-switch-run="rank"]')).not.toBeNull();
+                expect(text()).not.toContain('Simulating');
             }
-            expect(release).toBeTypeOf('function');
-            press('[data-switch-stop]');
-            release();
-            await flush();
-            const started = zones === 'all' ? runs.sweeps : runs.calls;
-            // Either it never started, or it started already stopped
-            for (const call of started) expect(call.signal.aborted).toBe(true);
-            expect(mount.querySelector('[data-switch-stop]')).toBeNull();
-            expect(mount.querySelector('[data-switch-run="rank"]')).not.toBeNull();
-            expect(text()).not.toContain('Simulating');
-        }
-    });
+            // One pass per kit, so it takes longer than the default limit allows
+        },
+        30_000
+    );
 
     test('Rank fills each row as its kit finishes, and the button counts what runs', async () => {
         panel.open('player1');
@@ -398,7 +408,7 @@ describe('Switch weapon panel', () => {
         // The button counts what is ranked, the tooltip says what the kits are
         expect(label).toBe(`Rank ${kits} kits`);
         expect(button.title).toContain(
-            `each of the ${kits - 1} styles with a weapon at this Tier, plus your current kit`
+            `each of the ${kits - 1} styles with a weapon at this Tier (one-handed and two-handed counted apart), plus your current kit`
         );
         // One kit done, the run still going: its row is filled, the rest wait
         const current = mount.querySelector('[data-switch-rank-row="current"]');
@@ -406,6 +416,45 @@ describe('Switch weapon panel', () => {
         expect(text()).toContain('Waiting');
         finish();
         await flush();
+    });
+
+    test('one-handed and two-handed weapons of a style are ranked apart, each naming what is unpriced', async () => {
+        // The crossbow is priced and the bow is not: before the split only the crossbow was ever ranked
+        prices.buy['/items/sundering_crossbow|10'] = 5e6;
+        let finish;
+        runs.impl = (params) =>
+            new Promise((resolve) => {
+                finish = () =>
+                    resolve({
+                        metrics: new Map(params.kits.map((kit) => [kit.key, metric(100)])),
+                        stopped: false,
+                        hours: 100,
+                    });
+            });
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        const count = Number(mount.querySelector('[data-switch-run="rank"]').textContent.match(/\d+/)[0]);
+        press('[data-switch-run="rank"]');
+        await flush();
+        const row = (key) => mount.querySelector(`[data-switch-rank-row="${key}"]`);
+        const sent = runs.calls[0].kits;
+        expect(sent).toHaveLength(count);
+        expect(new Set(sent.map((kit) => kit.key)).size).toBe(count);
+        for (const waiting of [true, false]) {
+            expect(row('ranged:main_hand').textContent).toContain('Sundering Crossbow');
+            expect(row('ranged:main_hand').textContent).toContain('Ranged, one-handed');
+            expect(row('ranged:two_hand').textContent).toContain('Cursed Bow');
+            expect(row('ranged:two_hand').textContent).toMatch(/Unpriced: [^]*Cursed Bow/);
+            expect(row('slash:main_hand').textContent).toContain('Regal Sword');
+            // The worn two-hander names its hand, since the one-handed row of its style sits beside it
+            expect(row('current').textContent).toContain('two-handed');
+            if (waiting) {
+                expect(row('ranged:two_hand').textContent).toContain('Waiting');
+                finish();
+                await flush();
+                expect(row('ranged:two_hand').textContent).not.toContain('Waiting');
+            }
+        }
     });
 
     test('a finished ranking orders by DPS with the switch cost', async () => {
