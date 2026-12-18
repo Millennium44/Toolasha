@@ -57,10 +57,16 @@ describe('the module it writes', () => {
     test('the committed patch parses, is built on live data, and covers every map the sim reads', () => {
         const patch = JSON.parse(TEST_RULES_PATCH_JSON);
         expect(patch.format).toBe(1);
-        // live 2026-11-28 base; test-server 2026-12-13 target (the saved captures it was built from)
+        // live 2026-11-28 base; test-server 2026-12-18 target (the saved captures it was built from)
         expect(patch.base.versionTimestamp).toBe('2026-11-28T19:47:26.612140284Z');
-        expect(patch.target.versionTimestamp).toBe('2026-12-13T08:29:09.617125119Z');
+        expect(patch.target.versionTimestamp).toBe('2026-12-18T13:16:26.743288336Z');
         expect(patch.coveredMaps).toEqual(TEST_RULES_MAPS);
+        // The 2026-12-18 runes patch is in it: a rune, an orb recipe on the Reshaping Orb, and the rune's chest drop
+        expect(patch.maps.itemDetailMap.set['/items/purity_rune']?.isTradable).toBe(true);
+        expect(patch.maps.actionDetailMap.set['/actions/crafting/reforging_orb']?.upgradeItemHrid).toBe(
+            '/items/reshaping_orb'
+        );
+        expect(JSON.stringify(patch.maps.openableLootDropMap)).toContain('/items/purity_rune');
         expect(Object.keys(patch.base.mapHashes)).toEqual(TEST_RULES_MAPS);
         // The new zones, talismans and the changed abilities are in it
         expect(patch.maps.actionDetailMap.set['/actions/combat/constellation_temple']).toBeDefined();

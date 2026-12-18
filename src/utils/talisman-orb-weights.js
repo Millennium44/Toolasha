@@ -38,27 +38,34 @@ export function orbWeights(info, itemDetailMap, priceInfo = getItemPriceInfo, re
             prices[hrid] = quote.price;
         }
     }
-    // An orb with no market price may still be priced by its recipe (a market price always wins)
+    // An orb with no market price may still be priced by its recipe (a market price always wins). An input that is
+    // itself an orb uses its market price or, from the pass after it got one, its own crafting cost: every other
+    // orb is upgraded from a Reshaping Orb, which may have no listing. A pass that prices nothing ends it, so
+    // recipes that need each other stay unpriced rather than looping.
     const crafted = [];
     const orbHrids = new Set(hrids);
-    for (const hrid of hrids) {
-        if (prices[hrid] > 0) continue;
-        let cost = null;
-        try {
-            // An input that is itself an orb is priced at its market price only: no recursion into its recipe
-            const marketPrices = { ...prices };
-            cost = recipeCost(hrid, { orbHrids, priceOrb: (orb) => marketPrices[orb] || null });
-        } catch (error) {
-            console.error('[TalismanOrbWeights] Pricing an orb recipe failed:', error);
+    for (let priced = true; priced;) {
+        const known = { ...prices };
+        priced = false;
+        for (const hrid of orbHrids) {
+            if (known[hrid] > 0) continue;
+            let cost = null;
+            try {
+                cost = recipeCost(hrid, { orbHrids, priceOrb: (orb) => known[orb] || null });
+            } catch (error) {
+                console.error('[TalismanOrbWeights] Pricing an orb recipe failed:', error);
+            }
+            if (!Number.isFinite(cost) || !(cost > 0)) continue;
+            prices[hrid] = cost;
+            crafted.push(hrid);
+            priced = true;
         }
-        if (Number.isFinite(cost) && cost > 0) crafted.push([hrid, cost]);
     }
-    for (const [hrid, cost] of crafted) prices[hrid] = cost;
     if (hrids.length > 0 && hrids.every((hrid) => prices[hrid] > 0)) {
-        return { weights: { ...prices }, prices, scale: 'market', crafted: crafted.map(([hrid]) => hrid) };
+        return { weights: { ...prices }, prices, scale: 'market', crafted };
     }
     // Not every orb has a coin price: no coin figure at all, so no crafted price is kept
-    for (const [hrid] of crafted) delete prices[hrid];
+    for (const hrid of crafted) delete prices[hrid];
     const values = {};
     for (const hrid of hrids) values[hrid] = Number(itemDetailMap?.[hrid]?.sellPrice) || 0;
     if (hrids.every((hrid) => values[hrid] > 0)) return { weights: values, prices, scale: 'itemValue', crafted: [] };

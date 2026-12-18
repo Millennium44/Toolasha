@@ -60,6 +60,7 @@ import {
     roomXpPerHour,
     skillingRoomXp,
     labyrinthGridSize,
+    hasRunesPatch,
     labyrinthRoomRewards,
 } from './labyrinth-formulas.js';
 import {
@@ -8666,7 +8667,8 @@ class LabyrinthClearRate {
         if (floor < 1) return;
 
         const type = typeof result === 'string' ? result : result?.type;
-        const rewards = labyrinthRoomRewards(floor, type);
+        const singleRefinementChest = hasRunesPatch(dataManager.getInitClientData?.());
+        const rewards = labyrinthRoomRewards(floor, type, { singleRefinementChest });
         const needsClear = type !== 'treasure' && type !== 'exit';
 
         const clearChance = typeof result === 'object' && result ? Number(result.clearChance) : NaN;
@@ -8681,7 +8683,7 @@ class LabyrinthClearRate {
             type === 'treasure'
                 ? 'Treasure room: MIN(Floor, 10) tokens always, plus MIN(Floor × 5%, 50%) for one box of each type.'
                 : type === 'exit'
-                  ? 'Floor exit: 5 × Floor tokens always; from floor 4 both box types, from floor 6 a Refinement Chest.'
+                  ? `Floor exit: 5 × Floor tokens always; from floor 4 both box types, from floor 6 ${singleRefinementChest ? 'one' : 'a'} Refinement Chest.`
                   : "Challenge room: MIN(Floor × 5%, 50%) for a token, MIN(Floor × 1%, 10%) for a Purdora's Box.";
 
         addRow('Token Expected', (rewards.tokens * weight).toFixed(2), `${source}${note}`);

@@ -12,6 +12,7 @@ import {
     labyrinthFloorForLevel,
     labyrinthFloorLevelBand,
     labyrinthGridSize,
+    hasRunesPatch,
     labyrinthRoomRewards,
 } from './labyrinth-formulas.js';
 
@@ -74,6 +75,25 @@ describe('official labyrinth reward tables', () => {
         expect(labyrinthRoomRewards(5, 'exit').refinementChests).toBe(0);
         expect(labyrinthRoomRewards(6, 'exit').refinementChests).toBeCloseTo(1, 10);
         expect(labyrinthRoomRewards(9, 'exit').refinementChests).toBeCloseTo(2.5, 10);
+    });
+
+    test('since the runes patch the exit pays exactly one Refinement Chest from floor 6, and nothing else moves', () => {
+        const patched = { singleRefinementChest: true };
+        expect(labyrinthRoomRewards(5, 'exit', patched).refinementChests).toBe(0);
+        for (const floor of [6, 7, 9, 20]) {
+            expect(labyrinthRoomRewards(floor, 'exit', patched)).toEqual({
+                ...labyrinthRoomRewards(floor, 'exit'),
+                refinementChests: 1,
+            });
+        }
+        expect(labyrinthRoomRewards(9, 'treasure', patched)).toEqual(labyrinthRoomRewards(9, 'treasure'));
+    });
+
+    test('the patch is read off the game data, and missing data is the old rule', () => {
+        expect(hasRunesPatch({ itemDetailMap: { '/items/purity_rune': { hrid: '/items/purity_rune' } } })).toBe(true);
+        expect(hasRunesPatch({ itemDetailMap: { '/items/coin': {} } })).toBe(false);
+        expect(hasRunesPatch(null)).toBe(false);
+        expect(hasRunesPatch(undefined)).toBe(false);
     });
 
     test('nothing drops below floor 1', () => {

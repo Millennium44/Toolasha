@@ -11,6 +11,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - An endless alchemy row's catalyst count now reads "in 24h" when the 24-hour window is what limits it, since the row's time and material count cover everything you hold.
 - The running action keeps its profit in the queue total through its last unit instead of dropping out when the time left reaches zero.
 
+### Test server: runes patch
+
+- The Labyrinth exit's expected Refinement Chests now follow the new rule of exactly one from floor 6, wherever the game data has the patch.
+- The Combat Sim's Test-server rules use the December 18 test data: runes, their drops and the craftable talisman orbs.
+- Talisman orbs made from a Reshaping Orb still get a crafting cost when that orb has no market listing.
+
 <!-- shipped in 3.101.0 -->
 
 ### Retransmute in item tooltips

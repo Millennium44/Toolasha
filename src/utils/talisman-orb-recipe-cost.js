@@ -61,9 +61,9 @@ export function marketInputPrice(hrid, priceInfo = getItemPriceInfo) {
  * @param {string} orbHrid
  * @param {Object} [options]
  * @param {Set<string>} [options.orbHrids] - Every talisman orb; an input that is itself an orb is priced by its
- *   market price only (`priceOrb`), never by its own recipe (no recursion)
+ *   `priceOrb` only: this function never looks into its recipe (`orbWeights` feeds crafting costs back in)
  * @param {Function} [options.priceInput] - (hrid) => number|null, buy-side unit price
- * @param {Function} [options.priceOrb] - (hrid) => number|null, market price of an orb
+ * @param {Function} [options.priceOrb] - (hrid) => number|null, an orb's price (market, or its own crafting cost)
  * @param {Function} [options.artisanBonus] - (action) => 0..1
  * @returns {number|null}
  */

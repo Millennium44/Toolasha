@@ -1300,6 +1300,17 @@ describe('expected token and box rows', () => {
         expect(chest.value).toBe('2.00');
     });
 
+    test('with the runes patch in the game data the exit pays one refinement chest on any floor', () => {
+        dataManagerMock.getInitClientData.mockReturnValue({ itemDetailMap: { '/items/purity_rune': {} } });
+        onTestFinished(() => dataManagerMock.getInitClientData.mockReturnValue(null));
+        labyrinthClearRate.currentFloor = 8;
+        const [token, , , chest] = rows({ type: 'exit' });
+        expect(token.value).toBe('40.00');
+        expect(chest.label).toBe('Refinement Chest Expected');
+        expect(chest.value).toBe('1.00');
+        expect(chest.title).toContain('from floor 6 one Refinement Chest');
+    });
+
     test('floor 0 has no rewards to expect', () => {
         labyrinthClearRate.currentFloor = 0;
         expect(rows({ type: 'combat', clearChance: 1 })).toHaveLength(0);
