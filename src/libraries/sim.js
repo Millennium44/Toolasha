@@ -52,6 +52,7 @@ import * as upgradeFold from '../features/combat-sim/upgrade-fold.js';
 import * as triggerTuning from '../features/combat-sim/trigger-tuning.js';
 import * as upgradeCheckpoint from '../features/combat-sim/upgrade-checkpoint.js';
 import * as simTalismanEdit from '../features/combat-sim/sim-talisman-edit.js';
+import * as talismanUpgradeCandidates from '../features/combat-sim/talisman-upgrade-candidates.js';
 import * as abilityOrder from '../features/combat-sim/ability-order.js';
 import * as directEnhancementCost from '../features/combat-sim/direct-enhancement-cost.js';
 import * as labyrinthLevelFinder from '../features/combat-sim/labyrinth-level-finder.js';
@@ -106,6 +107,7 @@ toolashaRoot.Sim = {
     triggerTuning,
     upgradeCheckpoint,
     simTalismanEdit,
+    talismanUpgradeCandidates,
     abilityOrder,
     directEnhancementCost,
     labyrinthLevelFinder,
