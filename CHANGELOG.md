@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Combat Sim: a worse talisman you own no longer reads "free"
+
+In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.
+
+### Loadouts saved before the belts were renamed
+
+On the test server, the Combat Sim and Lab Skilling dropped the belt and every talisman from a loadout saved under the belt's old name. They now load, and will on the live server once the rename ships there.
+
+### Alchemy Lookup: the header agrees with its table
+
+- "Best saves" names the table's best route, never one whose catalyst or tea has no price while a full one exists, and never a loss.
+- A drop you keep is marked estimated only when its own buy price is.
+
+### Queue alchemy walk: stacks too small to use
+
+The walk skips a stack smaller than one action takes instead of offering a step and catalysts for it. An Iron Cow character is no longer told to buy a catalyst.
+
+### Small fixes from an audit
+
+- Typing 8.2m in an amount box now saves exactly 8,200,000.
+- Clearing a number box in What's New keeps the saved value instead of setting 0.
+- Switch weapon redraws when you change All Zones' Score scale.
+- The Pro Enhancer line says "make nothing" instead of "earn 0/hr".
+
 ### Combat Sim: update a saved party
 
 Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. Saved parties on the Party tab have the button too, and anyone who stays keeps their picks and auras. It asks once before overwriting.
