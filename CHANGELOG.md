@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Merged crafting walk setting found by its button name
+
+The setting behind the task board's "Merged crafting walk" button now carries that name, so searching settings for it finds it.
+
 ### What's New no longer loses new settings on a quick reload
 
 A page reload or close between startup and the popup used to mark a build's new settings as seen without ever listing them. They are now listed on the next load, and a setting already kept off is not switched off again.

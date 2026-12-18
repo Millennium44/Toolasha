@@ -4654,7 +4654,7 @@ export const settingsGroups = {
             },
             tasks_mergedCraftingWalk: {
                 id: 'tasks_mergedCraftingWalk',
-                label: 'Tasks: walk several tasks that share a crafting chain as one',
+                label: 'Tasks: Merged crafting walk (several tasks that share a crafting chain walked as one)',
                 type: 'checkbox',
                 default: false,
                 help:
