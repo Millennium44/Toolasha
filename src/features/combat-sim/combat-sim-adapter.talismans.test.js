@@ -77,7 +77,8 @@ const {
 } = await import('./combat-sim-adapter.js');
 const { default: Player } = await import('./engine/player.js');
 const { setGameData } = await import('./engine/game-data.js');
-const { BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } = await import('../../__fixtures__/talisman-bonuses.js');
+const { BELT_ITEMS, RENAMED_BELT_ITEMS, TALISMAN_ENHANCEMENT_TABLE } =
+    await import('../../__fixtures__/talisman-bonuses.js');
 const { COMBAT_MODIFIER_DETAILS } = await import('../../__fixtures__/talisman-combat-modifiers.js');
 
 const BELT = '/items/large_talisman_belt';
@@ -204,6 +205,37 @@ describe('the local player', () => {
         expect(dto.talismans).toEqual([{ slotIndex: 1, modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 3 }] }]);
     });
 
+    test('a loadout saved under the old belt hrid keeps its belt, and the talismans on it count', () => {
+        mocks.clientData = {
+            ...mocks.clientData,
+            itemDetailMap: {
+                '/items/test_body': mocks.clientData.itemDetailMap['/items/test_body'],
+                ...RENAMED_BELT_ITEMS,
+            },
+        };
+        mocks.owned = [{ id: 7, ...ARMOR(6, 0) }];
+        const loadout = (beltHrid) => {
+            const dto = buildPlayerDTO();
+            applyLoadoutSnapshotToDTO(
+                dto,
+                {
+                    name: 'x',
+                    equipment: [
+                        { itemLocationHrid: '/item_locations/belt', itemHrid: beltHrid, enhancementLevel: 5 },
+                        { itemLocationHrid: '/item_locations/body', itemHrid: '/items/test_body', enhancementLevel: 0 },
+                    ],
+                    talismanIdMap: { 1: 7, 2: 0, 3: 0 },
+                },
+                { itemDetailMap: mocks.clientData.itemDetailMap, abilityDetailMap: {} }
+            );
+            return dto;
+        };
+        const old = loadout('/items/large_talisman_belt');
+        expect(old.equipment['/equipment_types/belt']).toEqual({ hrid: '/items/orions_belt', enhancementLevel: 5 });
+        expect(armorOf(old)).toBe(armorOf(loadout('/items/orions_belt')));
+        expect(armorOf(old)).toBeGreaterThan(10);
+    });
+
     test('a loadout with an all-zero talismanIdMap drops the live talismans', () => {
         mocks.slotted = [ARMOR(6, 1)];
         const dto = { equipment: {}, talismans: [{ slotIndex: 1, modifiers: [] }] };
@@ -275,7 +307,6 @@ describe('another player', () => {
     });
 
     test('a profile or shared loadout stored before the belt rename keeps its belt, under the new hrid', async () => {
-        const { RENAMED_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
         // The game data after the rename lists only the new hrids; the stored capture names the old one
         mocks.clientData.itemDetailMap = {
             ...RENAMED_BELT_ITEMS,

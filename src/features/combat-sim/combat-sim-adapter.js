@@ -1900,11 +1900,12 @@ export function applyLoadoutSnapshotToDTO(dto, snapshotName, gameData) {
     // the stored level is only a reading from when it was last saved.
     const newEquipment = {};
     for (const equip of store.resolveEquipment(snapshot)) {
-        const itemDetail = itemDetailMap[equip.itemHrid];
-        const equipType = itemDetail?.equipmentDetail?.type;
+        // A loadout saved before the belt rename names its belt by the old hrid: it resolves to the one listed now
+        const hrid = resolveBeltHrid(equip.itemHrid, itemDetailMap);
+        const equipType = itemDetailMap[hrid]?.equipmentDetail?.type;
         if (equipType) {
             newEquipment[equipType] = {
-                hrid: equip.itemHrid,
+                hrid,
                 enhancementLevel: equip.enhancementLevel,
             };
         }
