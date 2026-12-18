@@ -1474,7 +1474,19 @@ class WhatsNew {
             control.style.width = '70px';
             control.addEventListener('change', () => {
                 if (!definition.shorthand) {
-                    config.setSetting(id, Number(control.value));
+                    // A cleared box or a lone "-" reads back as '' and Number('') is 0, which switched off any
+                    // rule whose 0 means off; typed values also bypass the input's min and max. Same rule as
+                    // the Settings panel: keep the stored value, clamp what is kept
+                    const typed = parseFloat(control.value);
+                    if (!Number.isFinite(typed)) {
+                        control.value = config.getSettingValue(id, definition.default ?? 0);
+                        return;
+                    }
+                    let clamped = typed;
+                    if (definition.min !== undefined) clamped = Math.max(definition.min, clamped);
+                    if (definition.max !== undefined) clamped = Math.min(definition.max, clamped);
+                    control.value = clamped;
+                    config.setSetting(id, clamped);
                     return;
                 }
                 const parsed = parseShorthandAmount(control.value);
