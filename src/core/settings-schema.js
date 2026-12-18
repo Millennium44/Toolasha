@@ -344,6 +344,7 @@ export const settingsGroups = {
                 label: 'Skill page: Pricing mode button',
                 type: 'checkbox',
                 default: true,
+                help: 'Adds the Buy and Sell pricing dropdowns to the skill page header. The Refresh Prices button beside them fetches fresh market prices and updates the profit/hr on every action there.',
             },
             actionPanel_showCraftToggle: {
                 id: 'actionPanel_showCraftToggle',
