@@ -58,6 +58,12 @@ The Transmute, Coinify and Decompose history tables show Profit/h for each sessi
 
 The Queued Actions panel priced every alchemy row as if it had no catalyst, so a coinify or transmute that makes money showed a large loss. Rows now use the catalyst they were queued with, matching the item tooltip.
 
+### Queue figures match the action bar
+
+- The running row's profit now uses the gear you are wearing, as its time and XP already did, instead of its saved loadout.
+- The action bar's "remaining" profit no longer shrinks by the market-volume cap, which limits sales per hour, not the margin per action.
+- Coinify and decompose rows of an item with no market price now show their XP and coins instead of "XP: ?".
+
 ### Search finds settings by their button names
 
 Typing what a Toolasha button says in Ctrl+K now finds the setting that adds it, and the help of about a dozen settings now names the buttons they add, so the settings search finds them too. The "Merged crafting walk" setting's label now carries the button's name.
