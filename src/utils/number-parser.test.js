@@ -410,6 +410,12 @@ describe('gameNumberPattern / gameDigitsSource', () => {
 });
 
 describe('parseShorthandAmount', () => {
+    test('reads a decimal with a suffix as the whole number typed, not floating-point noise', () => {
+        expect(parseShorthandAmount('8.2m')).toBe(8_200_000);
+        expect(parseShorthandAmount('1.001k')).toBe(1001);
+        expect(parseShorthandAmount('8.2b')).toBe(8_200_000_000);
+    });
+
     test('reads the magnitudes a person types', () => {
         expect(parseShorthandAmount('3m')).toBe(3_000_000);
         expect(parseShorthandAmount('500k')).toBe(500_000);

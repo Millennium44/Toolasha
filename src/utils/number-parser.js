@@ -417,7 +417,8 @@ export function parseShorthandAmount(text) {
         if (!match) continue;
         const whole = match[1].replace(/\D/g, '');
         const n = Number(`${whole}.${match[2] || '0'}`) * (match[3] ? MAGNITUDE_SUFFIXES[match[3]] : 1);
-        if (Number.isFinite(n) && n >= 0) return n;
+        // 8.2 * 1e6 is 8199999.999999999 in floating point: keep the 15 digits a person can have typed
+        if (Number.isFinite(n) && n >= 0) return Number(n.toPrecision(15));
     }
     return null;
 }
