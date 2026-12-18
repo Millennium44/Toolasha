@@ -5607,12 +5607,12 @@ class ActionTimeDisplay {
                     // Store action for profit calculation (done async after UI renders)
                     // Skip enhancing actions — no profit applies
                     if (actionTimeSeconds > 0 && !isEnhancing) {
+                        // A copy of the whole action, so nothing the profit pass reads can be left
+                        // behind: without `id` the running row was no longer recognised as running
+                        // and its Profit used the saved loadout while its time used the worn gear.
+                        // A copy, not the action itself: the sell-tax marks key on this object.
                         actionsToCalculate.push({
-                            actionHrid: currentAction.actionHrid,
-                            primaryItemHash: currentAction.primaryItemHash || null,
-                            // The catalyst slot: an alchemy row is priced with the catalyst it carries
-                            secondaryItemHash: currentAction.secondaryItemHash || null,
-                            characterLoadoutID: currentAction.characterLoadoutID,
+                            ...currentAction,
                             timeSeconds: actionTimeSeconds,
                             count: count,
                             baseActionsNeeded: baseActionsNeeded,
@@ -5843,12 +5843,10 @@ class ActionTimeDisplay {
                 // Store action for profit calculation (done async after UI renders)
                 // Skip enhancing actions — no profit applies
                 if (actionTimeSeconds > 0 && !isTrulyInfinite && !isEnhancing) {
+                    // A copy of the whole action (its id, loadout and catalyst included), as for the
+                    // running row above; the computed figures override the game's own fields
                     actionsToCalculate.push({
-                        actionHrid: actionObj.actionHrid,
-                        primaryItemHash: actionObj.primaryItemHash || null,
-                        // The catalyst slot: an alchemy row is priced with the catalyst it carries
-                        secondaryItemHash: actionObj.secondaryItemHash || null,
-                        characterLoadoutID: actionObj.characterLoadoutID,
+                        ...actionObj,
                         timeSeconds: actionTimeSeconds,
                         count: count,
                         baseActionsNeeded: baseActionsNeeded,
