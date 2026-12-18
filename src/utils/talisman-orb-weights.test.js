@@ -1,10 +1,10 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { ORB_ITEMS, TALISMAN_INFO } from '../__fixtures__/talisman-reroll.js';
 
-const game = vi.hoisted(() => ({ actions: {}, inputPrices: {}, artisan: 0 }));
+const game = vi.hoisted(() => ({ actions: {}, inputPrices: {}, artisan: 0, skills: [] }));
 
 vi.mock('../core/data-manager.js', () => ({
-    default: { getInitClientData: () => ({ actionDetailMap: game.actions }) },
+    default: { getInitClientData: () => ({ actionDetailMap: game.actions }), getSkills: () => game.skills },
 }));
 // Recipe inputs are read like the orbs: a market quote, where only a live listing ('book') or an override counts
 vi.mock('./market-data.js', () => ({
@@ -50,6 +50,7 @@ beforeEach(() => {
     game.actions = { [RESHAPING_ACTION.hrid]: structuredClone(RESHAPING_ACTION) };
     game.inputPrices = { '/items/ancient_lumber': 10, '/items/dragon_leather': 40 };
     game.artisan = 0;
+    game.skills = [{ skillHrid: '/skills/crafting', level: 100 }];
 });
 
 describe('orb recipe cost', () => {
@@ -131,13 +132,39 @@ describe('orb weights with recipe pricing', () => {
     });
 
     test('a custom price beats the recipe', () => {
+        game.inputPrices = { '/items/ancient_lumber': 1, '/items/dragon_leather': 1 };
         const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(ORBS, 'custom'));
+        expect(result.prices[RESHAPING]).toBe(1000);
         expect(result.crafted).toEqual([]);
     });
 
-    test('a market listing beats the recipe', () => {
+    test('a recipe cheaper than the listing wins, and a dearer or equal one does not', () => {
         game.inputPrices = { '/items/ancient_lumber': 1, '/items/dragon_leather': 1 };
-        const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(ORBS));
+        const cheap = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(ORBS));
+        expect(cheap.prices[RESHAPING]).toBe(40);
+        expect(cheap.crafted).toEqual([RESHAPING]);
+        for (const leather of [40, 50]) {
+            game.inputPrices = { '/items/ancient_lumber': 10, '/items/dragon_leather': leather };
+            const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(ORBS));
+            expect(result.prices[RESHAPING]).toBe(1000);
+            expect(result.crafted).toEqual([]);
+        }
+    });
+
+    test('crafting does not undercut a listing below the recipe level, or before the skills load', () => {
+        game.inputPrices = { '/items/ancient_lumber': 1, '/items/dragon_leather': 1 };
+        for (const skills of [[{ skillHrid: '/skills/crafting', level: 99 }], []]) {
+            game.skills = skills;
+            const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(ORBS));
+            expect(result.prices[RESHAPING]).toBe(1000);
+            expect(result.crafted).toEqual([]);
+        }
+    });
+
+    test('a cheaper recipe is dropped for the listing when the coin scale cannot be completed', () => {
+        game.inputPrices = { '/items/ancient_lumber': 1, '/items/dragon_leather': 1 };
+        const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(ORBS.filter((h) => h !== '/items/focus_orb')));
+        expect(result.scale).toBe('itemValue');
         expect(result.prices[RESHAPING]).toBe(1000);
         expect(result.crafted).toEqual([]);
     });
@@ -190,13 +217,18 @@ describe('orb weights with recipe pricing', () => {
         expect(result.prices['/items/binding_orb']).toBe(1000 + 50 * 7);
     });
 
-    test('a listed Reshaping Orb is the base at its market price, not its recipe cost', () => {
-        game.inputPrices = { '/items/ancient_lumber': 1, '/items/dragon_leather': 1, '/items/power_rune': 7 };
+    test('the base of an orb is the cheaper of a listed Reshaping Orb and its recipe', () => {
+        game.inputPrices = { '/items/ancient_lumber': 10, '/items/dragon_leather': 90, '/items/power_rune': 7 };
         game.actions['/actions/crafting/focus_orb'] = upgradeRecipe('focus_orb', '/items/power_rune', 10);
         const listed = ORBS.filter((hrid) => hrid !== '/items/focus_orb');
         const result = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(listed));
         expect(result.prices['/items/focus_orb']).toBe(1000 + 70);
         expect(result.crafted).toEqual(['/items/focus_orb']);
+        game.inputPrices['/items/dragon_leather'] = 1;
+        const crafted = orbWeights(TALISMAN_INFO, ORB_ITEMS, market(listed));
+        expect(crafted.prices[RESHAPING]).toBe(220);
+        expect(crafted.prices['/items/focus_orb']).toBe(220 + 70);
+        expect([...crafted.crafted].sort()).toEqual(['/items/focus_orb', RESHAPING].sort());
     });
 
     test('an unpriced Reshaping Orb recipe leaves the orbs made from it unpriced too', () => {

@@ -82,8 +82,9 @@ export const ADVISOR_HELP = [
         'line stays locked through an add (checked live), and Do ' +
         'next step never presses the add: do it in the game window. ' +
         'The Core advisor (Combat Sim Upgrade tab, Skilling Optimizer Talismans) values the next line of a worn talisman against its cores.',
-    'Orbs are weighed by market price when every orb has a live listing, otherwise by the game item value; a coin ' +
-        'cost is shown only when every orb (and core) the strategy uses has a market price. Cores are weighed only ' +
+    'Each orb is weighed at the cheaper of buying and crafting it (crafting beats a listing only when you have the ' +
+        'level; your own price always wins), or by the game item value when some orb has neither; a coin ' +
+        'cost is shown only when every orb (and core) the strategy uses has a price. Cores are weighed only ' +
         'on the market scale.',
     'Do next step does one game action per click (choosing the orb in the picker first when needed) and then waits ' +
         'for the talisman to change; it never continues on its own.',
@@ -243,7 +244,7 @@ export function describeAdvice(result, names) {
     if (entries.length > 0 && advice.status !== 'met') {
         detail.push(`Expected from here: ${entries.map(([hrid, n]) => `${formatCount(n)} ${item(hrid)}`).join(', ')}`);
         const coins = coinCost(counts, result.prices);
-        // Orbs with no listing but a recipe are priced at crafting cost; name the ones this plan uses
+        // Orbs cheaper to craft than to buy, or with no listing, are priced at crafting cost; name the ones used
         const craftedUsed = (result.crafted || []).filter((hrid) => counts[hrid] > 0);
         if (coins !== null && craftedUsed.length > 0) {
             detail.push(
@@ -254,7 +255,9 @@ export function describeAdvice(result, names) {
             detail.push('No coin cost: not every orb or core used has a market listing or a priced recipe.');
         } else detail.push('No coin cost: not every orb used has a market listing or a priced recipe.');
         if (result.scale === 'market' && (result.crafted || []).length > 0) {
-            detail.push(`Orbs without a listing weighed at crafting cost: ${result.crafted.map(item).join(', ')}.`);
+            detail.push(
+                `Craft these rather than buy (cheaper, or not listed): ${result.crafted.map(item).join(', ')}.`
+            );
         } else if (result.scale !== 'market') {
             detail.push(
                 result.scale === 'itemValue'

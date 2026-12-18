@@ -57,6 +57,18 @@ export function marketInputPrice(hrid, priceInfo = getItemPriceInfo) {
 }
 
 /**
+ * Whether the character's own level meets a recipe's requirement (teas not counted). Unknown skills count as no.
+ * @param {Object} action
+ * @returns {boolean}
+ */
+export function hasRecipeLevel(action) {
+    const need = action?.levelRequirement;
+    if (!need?.skillHrid) return true;
+    const skill = (dataManager.getSkills?.() || []).find((entry) => entry.skillHrid === need.skillHrid);
+    return (skill?.level || 0) >= (need.level || 0);
+}
+
+/**
  * Coins to craft one orb, or null when it has no recipe or any input is unpriced.
  * @param {string} orbHrid
  * @param {Object} [options]
@@ -65,6 +77,7 @@ export function marketInputPrice(hrid, priceInfo = getItemPriceInfo) {
  * @param {Function} [options.priceInput] - (hrid) => number|null, buy-side unit price
  * @param {Function} [options.priceOrb] - (hrid) => number|null, an orb's price (market, or its own crafting cost)
  * @param {Function} [options.artisanBonus] - (action) => 0..1
+ * @param {Function} [options.craftable] - (action) => boolean, a recipe it refuses is skipped
  * @returns {number|null}
  */
 export function orbRecipeCost(orbHrid, options = {}) {
@@ -73,11 +86,12 @@ export function orbRecipeCost(orbHrid, options = {}) {
         priceInput = marketInputPrice,
         priceOrb = () => null,
         artisanBonus = calculateArtisanBonus,
+        craftable = () => true,
     } = options;
     let best = null;
     for (const action of findActionsOutputting(orbHrid)) {
         const outputCount = (action.outputItems || []).find((o) => o.itemHrid === orbHrid)?.count || 0;
-        if (!(outputCount > 0)) continue;
+        if (!(outputCount > 0) || !craftable(action)) continue;
         const bonus = Number(artisanBonus(action)) || 0;
         let cost = 0;
         let complete = (action.inputItems || []).length > 0;

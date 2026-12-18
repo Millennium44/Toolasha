@@ -2,16 +2,16 @@
  * Talisman orb weights
  *
  * One scale for every talisman orb, shared by the reroll advisor (talisman window) and the Combat Sim's talisman
- * line ranking, so both weigh a strategy the same way: market prices when every orb has a live listing (or the
- * player's own override) or, failing that, the cost of crafting it from its recipe; otherwise the game's item value
+ * line ranking, so both weigh a strategy the same way: the cheaper of a live listing and the cost of crafting the orb
+ * from its recipe (the player's own price always wins), when every orb has one of them; otherwise the game's item value
  * (`sellPrice`), otherwise one each. The scale is all or nothing: coins only when every orb is priced one of those
- * two ways. A coin cost is shown only when every orb used has such a price; the tester shop's prices are never used.
+ * ways. A coin cost is shown only when every orb used has such a price; the tester shop's prices are never used.
  *
  * Stateless: the price reader is passed in or read live on each call.
  */
 
 import { getItemPriceInfo } from './market-data.js';
-import { orbRecipeCost } from './talisman-orb-recipe-cost.js';
+import { hasRecipeLevel, orbRecipeCost } from './talisman-orb-recipe-cost.js';
 
 /**
  * The cost weight of every orb, on one scale, and the market price of each orb that has one.
@@ -25,7 +25,8 @@ import { orbRecipeCost } from './talisman-orb-recipe-cost.js';
 export function orbWeights(info, itemDetailMap, priceInfo = getItemPriceInfo, recipeCost = orbRecipeCost) {
     const hrids = [...Object.keys(info?.rerollInputMap || {})];
     if (info?.lockInputItemHrid) hrids.push(info.lockInputItemHrid);
-    const prices = {};
+    const listed = {};
+    const own = new Set();
     for (const hrid of hrids) {
         let quote = null;
         try {
@@ -35,37 +36,48 @@ export function orbWeights(info, itemDetailMap, priceInfo = getItemPriceInfo, re
         }
         // Only a live listing (or the player's own override) is a market price; an estimate is not
         if (quote && (quote.source === 'book' || quote.source === 'custom') && quote.price > 0) {
-            prices[hrid] = quote.price;
+            listed[hrid] = quote.price;
+            if (quote.source === 'custom') own.add(hrid);
         }
     }
-    // An orb with no market price may still be priced by its recipe (a market price always wins). An input that is
-    // itself an orb uses its market price or, from the pass after it got one, its own crafting cost: every other
-    // orb is upgraded from a Reshaping Orb, which may have no listing. A pass that prices nothing ends it, so
-    // recipes that need each other stay unpriced rather than looping.
-    const crafted = [];
+    // Each orb at the cheaper of buying and crafting it. The player's own price is never second-guessed, and crafting
+    // only undercuts a listing when the character has the level for the recipe. An input that is itself an orb uses
+    // its cheapest price from the pass before (most orbs are upgraded from a Reshaping Orb). Prices only fall, so a
+    // pass that lowers none ends it; recipes that need each other stay unpriced, and the pass count is capped.
+    const prices = { ...listed };
     const orbHrids = new Set(hrids);
-    for (let priced = true; priced;) {
+    const craftedSet = new Set();
+    for (let pass = 0, changed = true; changed && pass <= hrids.length; pass++) {
         const known = { ...prices };
-        priced = false;
+        changed = false;
         for (const hrid of orbHrids) {
-            if (known[hrid] > 0) continue;
+            if (own.has(hrid)) continue;
             let cost = null;
             try {
-                cost = recipeCost(hrid, { orbHrids, priceOrb: (orb) => known[orb] || null });
+                cost = recipeCost(hrid, {
+                    orbHrids,
+                    priceOrb: (orb) => known[orb] || null,
+                    ...(listed[hrid] > 0 ? { craftable: hasRecipeLevel } : {}),
+                });
             } catch (error) {
                 console.error('[TalismanOrbWeights] Pricing an orb recipe failed:', error);
             }
             if (!Number.isFinite(cost) || !(cost > 0)) continue;
+            if (known[hrid] > 0 && cost >= known[hrid]) continue;
             prices[hrid] = cost;
-            crafted.push(hrid);
-            priced = true;
+            craftedSet.add(hrid);
+            changed = true;
         }
     }
+    const crafted = [...craftedSet];
     if (hrids.length > 0 && hrids.every((hrid) => prices[hrid] > 0)) {
         return { weights: { ...prices }, prices, scale: 'market', crafted };
     }
-    // Not every orb has a coin price: no coin figure at all, so no crafted price is kept
-    for (const hrid of crafted) delete prices[hrid];
+    // Not every orb has a coin price: no coin figure at all, so only the listings are kept
+    for (const hrid of crafted) {
+        if (listed[hrid] > 0) prices[hrid] = listed[hrid];
+        else delete prices[hrid];
+    }
     const values = {};
     for (const hrid of hrids) values[hrid] = Number(itemDetailMap?.[hrid]?.sellPrice) || 0;
     if (hrids.every((hrid) => values[hrid] > 0)) return { weights: values, prices, scale: 'itemValue', crafted: [] };

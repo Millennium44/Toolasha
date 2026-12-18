@@ -17,6 +17,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The Combat Sim's Test-server rules use the December 18 test data: runes, their drops and the craftable talisman orbs.
 - Talisman orbs made from a Reshaping Orb still get a crafting cost when that orb has no market listing.
 
+### Talisman orbs priced at the cheaper of buying and crafting
+
+The reroll advisor and talisman rankings now weigh each orb at its crafting cost when that beats the market price and you have the Crafting level, and name the orbs worth crafting. Your own custom price still always wins.
+
 <!-- shipped in 3.101.0 -->
 
 ### Retransmute in item tooltips
