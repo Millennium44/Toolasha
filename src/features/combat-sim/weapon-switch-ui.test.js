@@ -66,6 +66,7 @@ import {
     budgetLine,
     buyCostText,
     costLineHtml,
+    heldState,
     inputSignature,
     kitSaleHtml,
     metricValueHtml,
@@ -330,55 +331,65 @@ describe('Switch weapon panel', () => {
     });
 
     // Stop while any one of the kits is still being built, whichever it is: the run must end, never start
-    test.each(['one', 'all'])('Stop pressed while a kit is being built ends the run (zones: %s)', async (zones) => {
-        const actual = await vi.importActual('./weapon-switch.js');
-        runs.sweep = async (params) => ({ figures: new Map(), stopped: params.signal.aborted, hours: 100, runs: 0 });
-        runs.impl = async (params) => ({ metrics: new Map(), stopped: params.signal.aborted, hours: 100 });
-        const setSelect = (selector, value) => {
-            const select = mount.querySelector(selector);
-            select.value = value;
-            select.dispatchEvent(new Event('change', { bubbles: true }));
-        };
-        // Every style wearable, so the last one in the loop is a build, not a greyed row
-        party[0].magicLevel = 100;
-        let total = 0;
-        for (let hold = 0; hold <= total; hold++) {
-            panel.detach();
-            mount.remove();
-            runs.calls = [];
-            runs.sweeps = [];
-            mount = document.createElement('div');
-            document.body.appendChild(mount);
-            panel = new WeaponSwitchPanel({ mount, getContext: context });
-            let release = null;
-            let count = 0;
-            runs.build = async (...args) => {
-                count++;
-                if (hold && count === hold) await new Promise((resolve) => (release = resolve));
-                return actual.buildKitForMatch(...args);
+    test.each(['one', 'all'])(
+        'Stop pressed while a kit is being built ends the run (zones: %s)',
+        async (zones) => {
+            const actual = await vi.importActual('./weapon-switch.js');
+            runs.sweep = async (params) => ({
+                figures: new Map(),
+                stopped: params.signal.aborted,
+                hours: 100,
+                runs: 0,
+            });
+            runs.impl = async (params) => ({ metrics: new Map(), stopped: params.signal.aborted, hours: 100 });
+            const setSelect = (selector, value) => {
+                const select = mount.querySelector(selector);
+                select.value = value;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
             };
-            panel.open('player1');
-            press('[data-switch-mode="rank"]');
-            if (zones === 'all') setSelect('[data-switch-zones]', 'all');
-            press('[data-switch-run="rank"]');
-            await flush();
-            if (!hold) {
-                total = count;
-                expect(total).toBeGreaterThan(1);
-                continue;
+            // Every style wearable, so the last one in the loop is a build, not a greyed row
+            party[0].magicLevel = 100;
+            let total = 0;
+            for (let hold = 0; hold <= total; hold++) {
+                panel.detach();
+                mount.remove();
+                runs.calls = [];
+                runs.sweeps = [];
+                mount = document.createElement('div');
+                document.body.appendChild(mount);
+                panel = new WeaponSwitchPanel({ mount, getContext: context });
+                let release = null;
+                let count = 0;
+                runs.build = async (...args) => {
+                    count++;
+                    if (hold && count === hold) await new Promise((resolve) => (release = resolve));
+                    return actual.buildKitForMatch(...args);
+                };
+                panel.open('player1');
+                press('[data-switch-mode="rank"]');
+                if (zones === 'all') setSelect('[data-switch-zones]', 'all');
+                press('[data-switch-run="rank"]');
+                await flush();
+                if (!hold) {
+                    total = count;
+                    expect(total).toBeGreaterThan(1);
+                    continue;
+                }
+                expect(release).toBeTypeOf('function');
+                press('[data-switch-stop]');
+                release();
+                await flush();
+                const started = zones === 'all' ? runs.sweeps : runs.calls;
+                // Either it never started, or it started already stopped
+                for (const call of started) expect(call.signal.aborted).toBe(true);
+                expect(mount.querySelector('[data-switch-stop]')).toBeNull();
+                expect(mount.querySelector('[data-switch-run="rank"]')).not.toBeNull();
+                expect(text()).not.toContain('Simulating');
             }
-            expect(release).toBeTypeOf('function');
-            press('[data-switch-stop]');
-            release();
-            await flush();
-            const started = zones === 'all' ? runs.sweeps : runs.calls;
-            // Either it never started, or it started already stopped
-            for (const call of started) expect(call.signal.aborted).toBe(true);
-            expect(mount.querySelector('[data-switch-stop]')).toBeNull();
-            expect(mount.querySelector('[data-switch-run="rank"]')).not.toBeNull();
-            expect(text()).not.toContain('Simulating');
-        }
-    });
+            // One pass per kit, so it takes longer than the default limit allows
+        },
+        30_000
+    );
 
     test('Rank fills each row as its kit finishes, and the button counts what runs', async () => {
         panel.open('player1');
@@ -398,7 +409,7 @@ describe('Switch weapon panel', () => {
         // The button counts what is ranked, the tooltip says what the kits are
         expect(label).toBe(`Rank ${kits} kits`);
         expect(button.title).toContain(
-            `each of the ${kits - 1} styles with a weapon at this Tier, plus your current kit`
+            `each of the ${kits - 1} styles with a weapon at this Tier (one-handed and two-handed counted apart), plus your current kit`
         );
         // One kit done, the run still going: its row is filled, the rest wait
         const current = mount.querySelector('[data-switch-rank-row="current"]');
@@ -406,6 +417,45 @@ describe('Switch weapon panel', () => {
         expect(text()).toContain('Waiting');
         finish();
         await flush();
+    });
+
+    test('one-handed and two-handed weapons of a style are ranked apart, each naming what is unpriced', async () => {
+        // The crossbow is priced and the bow is not: before the split only the crossbow was ever ranked
+        prices.buy['/items/sundering_crossbow|10'] = 5e6;
+        let finish;
+        runs.impl = (params) =>
+            new Promise((resolve) => {
+                finish = () =>
+                    resolve({
+                        metrics: new Map(params.kits.map((kit) => [kit.key, metric(100)])),
+                        stopped: false,
+                        hours: 100,
+                    });
+            });
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        const count = Number(mount.querySelector('[data-switch-run="rank"]').textContent.match(/\d+/)[0]);
+        press('[data-switch-run="rank"]');
+        await flush();
+        const row = (key) => mount.querySelector(`[data-switch-rank-row="${key}"]`);
+        const sent = runs.calls[0].kits;
+        expect(sent).toHaveLength(count);
+        expect(new Set(sent.map((kit) => kit.key)).size).toBe(count);
+        for (const waiting of [true, false]) {
+            expect(row('ranged:main_hand').textContent).toContain('Sundering Crossbow');
+            expect(row('ranged:main_hand').textContent).toContain('Ranged, one-handed');
+            expect(row('ranged:two_hand').textContent).toContain('Cursed Bow');
+            expect(row('ranged:two_hand').textContent).toMatch(/Unpriced: [^]*Cursed Bow/);
+            expect(row('slash:main_hand').textContent).toContain('Regal Sword');
+            // The worn two-hander names its hand, since the one-handed row of its style sits beside it
+            expect(row('current').textContent).toContain('two-handed');
+            if (waiting) {
+                expect(row('ranged:two_hand').textContent).toContain('Waiting');
+                finish();
+                await flush();
+                expect(row('ranged:two_hand').textContent).not.toContain('Waiting');
+            }
+        }
     });
 
     test('a finished ranking orders by DPS with the switch cost', async () => {
@@ -768,10 +818,9 @@ describe('Zones: all zones, best for each kit', () => {
         select.value = value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    const fig = (zone, tier, profit, xp, cleared = true) => ({
+    const fig = (zone, tier, profit, xp) => ({
         zoneHrid: `/actions/combat/${zone}`,
         tier,
-        cleared,
         metrics: { ...metric(100), profitPerHour: profit, xpPerHour: xp },
     });
 
@@ -784,10 +833,12 @@ describe('Zones: all zones, best for each kit', () => {
         expect(mount.querySelector('[data-switch-sort]')).toBeNull();
         setSelect('[data-switch-zones]', 'all');
         expect([...mount.querySelectorAll('[data-switch-sort] option')].map((o) => o.textContent)).toEqual([
+            'Score',
             'Profit',
             'XP',
             'DPS',
         ]);
+        expect(mount.querySelector('[data-switch-sort]').value).toBe('score');
         // 3 + 2 tiers, two kits, the All Zones hours floored at 100: one line, the details in its tooltip
         const size = mount.querySelector('[data-switch-sweep-size]');
         expect(size.textContent).toBe('2 zones × 2 kits: up to 10 runs of 100 h ⓘ');
@@ -802,17 +853,14 @@ describe('Zones: all zones, best for each kit', () => {
             new Promise((resolve) => {
                 params.onKitDone('current', [fig('z1', 0, 50, 900), fig('z2', 1, 80, 100)]);
                 finish = () => {
-                    params.onKitDone('switched', [
-                        fig('z1', 2, 70, 2000),
-                        fig('z2', 0, 90, 10),
-                        fig('z2', 1, 999, 1, false),
-                    ]);
+                    params.onKitDone('switched', [fig('z1', 2, 70, 2000), fig('z2', 0, 90, 10)]);
                     resolve({ figures: new Map(), stopped: false, hours: 100, runs: 5 });
                 };
             });
         panel.open('player1');
         setSelect('[data-switch-zones]', 'all');
         pick('/items/cursed_bow');
+        setSelect('[data-switch-sort]', 'profit');
         press('[data-switch-run="compare"]');
         await flush();
         expect(runs.calls).toEqual([]);
@@ -822,7 +870,6 @@ describe('Zones: all zones, best for each kit', () => {
         expect(text()).toContain('Simulating zones');
         finish();
         await flush();
-        // The 999 profit tier killed the kit: never its best
         expect(text()).toContain('Best zone (Profit)');
         expect(text()).toContain('Best zone: Zone Two T0');
         expect(text()).toContain("the two kits' best zones can differ");
@@ -833,6 +880,95 @@ describe('Zones: all zones, best for each kit', () => {
         // The configured zone is another result
         setSelect('[data-switch-zones]', 'configured');
         expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+    });
+
+    test('by Score: one pool across kits picks the zone, orders the rows and fills a Score column', async () => {
+        const scales = [];
+        panel.detach();
+        panel = new WeaponSwitchPanel({
+            mount,
+            // The host scores on the scale picked in All Zones
+            getContext: (hrid) => ({
+                ...context(hrid),
+                scoreZones: (rows) => {
+                    scales.push(rows.length);
+                    for (const row of rows) row.score = row.totalXP;
+                    return rows;
+                },
+            }),
+        });
+        runs.sweep = async (params) => {
+            params.onKitDone('current', [fig('z1', 0, 900, 10), fig('z2', 0, 5, 40)]);
+            params.onKitDone(params.kits[1].key, [fig('z1', 0, 1, 70), fig('z2', 1, 800, 20)]);
+            return { figures: new Map(), stopped: false, hours: 100, runs: 4 };
+        };
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        setSelect('[data-switch-zones]', 'all');
+        press('[data-switch-run="rank"]');
+        await flush();
+        const table = () => mount.querySelector('[data-switch-rank]');
+        const heads = () => [...table().querySelectorAll('th')].map((th) => th.textContent);
+        const first = () => table().querySelector('[data-switch-rank-row]');
+        expect(heads()).toEqual([
+            '#',
+            'Weapon (style)',
+            'Score',
+            'DPS',
+            'XP/hr',
+            'Profit/day',
+            'Deaths',
+            'Switch cost',
+        ]);
+        expect(scales.at(-1)).toBe(4);
+        expect(first().dataset.switchRankRow).toBe(runs.sweeps[0].kits[1].key);
+        expect(first().textContent).toContain('Best zone: Zone One T0');
+        expect(first().cells[2].textContent).toBe('70');
+        // Every row fills the table's width, waiting and greyed ones too
+        for (const row of table().querySelectorAll('[data-switch-rank-row]')) {
+            expect([...row.cells].reduce((sum, cell) => sum + cell.colSpan, 0)).toBe(8);
+        }
+        setSelect('[data-switch-sort]', 'profit');
+        expect(heads()).not.toContain('Score');
+        expect(first().dataset.switchRankRow).toBe('current');
+        for (const row of table().querySelectorAll('[data-switch-rank-row]')) {
+            expect([...row.cells].reduce((sum, cell) => sum + cell.colSpan, 0)).toBe(7);
+        }
+        expect(runs.sweeps).toHaveLength(1);
+    });
+
+    test('a book dropping during the run keeps the table, with a line that the costs are older', async () => {
+        // The character's own bag, as the host gives it for the player's own sheet
+        let books = 87;
+        const gameData = {
+            ...context('player1').gameData,
+            itemDetailMap: { ...context('player1').gameData.itemDetailMap, '/items/arrows': { abilityBookDetail: {} } },
+        };
+        panel.detach();
+        panel = new WeaponSwitchPanel({
+            mount,
+            getContext: (hrid) => ({
+                ...context(hrid),
+                gameData,
+                items: [{ itemHrid: '/items/arrows', count: books }],
+            }),
+        });
+        runs.sweep = async (params) => {
+            books++;
+            for (const kit of params.kits) params.onKitDone(kit.key, [fig('z1', 0, 10, 10)]);
+            return { figures: new Map(), stopped: false, hours: 100, runs: 2 };
+        };
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        setSelect('[data-switch-zones]', 'all');
+        press('[data-switch-run="rank"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-rank]')).not.toBeNull();
+        expect(mount.querySelector('[data-switch-held-changed]').textContent).toContain('books');
+        books--;
+        panel.render();
+        expect(mount.querySelector('[data-switch-rank]')).not.toBeNull();
+        expect(mount.querySelector('[data-switch-held-changed]')).toBeNull();
     });
 
     test('Rank stopped mid-sweep: a kit part way says best of how many zones; one never started waits', async () => {
@@ -867,17 +1003,19 @@ describe('Zones: all zones, best for each kit', () => {
 });
 
 describe('inputSignature', () => {
-    test('a change to the held items or abilities changes the signature', () => {
+    test('a change to the held items or abilities changes what is held, not the key of the run', () => {
         const base = {
             playerDTOs: [{ name: 'A' }],
             zoneHrid: '/z',
             items: [{ itemHrid: '/items/a', count: 1 }],
             abilities: [],
         };
-        const same = inputSignature({ ...base, items: [{ itemHrid: '/items/a', count: 1 }] });
-        expect(inputSignature(base)).toBe(same);
-        expect(inputSignature({ ...base, items: [{ itemHrid: '/items/a', count: 2 }] })).not.toBe(same);
-        expect(inputSignature({ ...base, abilities: [{ abilityHrid: '/abilities/x', level: 3 }] })).not.toBe(same);
+        const loot = { ...base, items: [{ itemHrid: '/items/a', count: 2 }] };
+        expect(inputSignature(loot)).toBe(inputSignature(base));
+        const same = heldState({ ...base, items: [{ itemHrid: '/items/a', count: 1 }] });
+        expect(heldState(base)).toBe(same);
+        expect(heldState({ ...base, items: [{ itemHrid: '/items/a', count: 2 }] })).not.toBe(same);
+        expect(heldState({ ...base, abilities: [{ abilityHrid: '/abilities/x', level: 3 }] })).not.toBe(same);
     });
 
     test('drops, coins and ability experience while playing do not change it; gear and books do', () => {
@@ -910,9 +1048,9 @@ describe('inputSignature', () => {
             ],
             abilities: [{ abilityHrid: '/abilities/x', level: 3, experience: 99 }],
         };
-        expect(inputSignature(playing)).toBe(inputSignature(base));
+        expect(heldState(playing)).toBe(heldState(base));
         const bought = { ...base, items: [...base.items, { itemHrid: '/items/bow', count: 1, enhancementLevel: 3 }] };
-        expect(inputSignature(bought)).not.toBe(inputSignature(base));
+        expect(heldState(bought)).not.toBe(heldState(base));
         const listed = {
             ...base,
             items: [
@@ -925,6 +1063,6 @@ describe('inputSignature', () => {
                 },
             ],
         };
-        expect(inputSignature(listed)).toBe(inputSignature(base));
+        expect(heldState(listed)).toBe(heldState(base));
     });
 });

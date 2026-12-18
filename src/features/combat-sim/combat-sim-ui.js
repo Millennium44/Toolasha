@@ -10046,6 +10046,8 @@ class CombatSimUI {
             // hours box (the panel never runs fewer than 100 hours)
             sweepZones: sweep.zones,
             sweepZonesSource: sweep.source,
+            // Scored as the All Zones table scores its rows, on the scale picked there
+            scoreZones: (rows) => scoreAllZoneRows(rows, this._allZonesScoreScale),
             sweepHours: resolveHours(this.panel.querySelector('#mwi-csim-allzones-hours')?.value, {
                 fallback: config.getSettingValue('combatSim_allZonesDefaultHours', 10),
                 max: 10000,

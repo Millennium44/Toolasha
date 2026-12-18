@@ -10,6 +10,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. It asks once before overwriting.
 
+### Switch weapon: all zones ranked by Score
+
+- All zones now defaults to ranking by Score, worked out as in the All Zones table, with every kit's zones scored together. Profit, XP and DPS are still there.
+- A kit keeps climbing tiers until both XP and profit fall. Before, a single death in 100 hours stopped it, so many kits were judged at T0.
+- A book or spare gear dropping while it runs no longer throws the finished table away; a line says the costs are older.
+
+### Switch weapon ranks one-handed and two-handed weapons apart
+
+When a style has both at the same tier, each gets its own row, so Taurus Slasher and Sundering Crossbow are ranked beside Regal Sword and Cursed Bow. Before, only the cheaper one ran. A row still waiting to run also names what its cost leaves out.
+
 ### Reroll advisor: Exchange Orb odds
 
 An Exchange Orb never leaves every line where it was (measured on the test server), so plans that use one now count fewer orbs. With two unlocked lines the swap is certain.

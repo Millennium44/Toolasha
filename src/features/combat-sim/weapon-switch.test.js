@@ -41,9 +41,10 @@ import {
     listSwitchWeapons,
     priceSwitch,
     runSwitchSims,
-    switchStyles,
+    switchRows,
     bestZone,
-    clearsZone,
+    scoreFigures,
+    worthNextTier,
     runZoneSweep,
     sweepRunCeiling,
     sweepZonesFrom,
@@ -52,6 +53,7 @@ import {
     weaponsForStyle,
 } from './weapon-switch.js';
 
+import { ladderScoreRows } from '../../utils/zone-score.js';
 import {
     BODY,
     CHARM,
@@ -85,7 +87,6 @@ describe('styles', () => {
         expect(key('/items/chaotic_flail')).toBe('smash');
         expect(key('/items/blazing_trident')).toBe('magic_fire');
         expect(key('/items/cursed_bow')).toBe('ranged');
-        expect(switchStyles(slasher(), data).sort()).toEqual(['bulwark', 'magic_fire', 'ranged', 'smash', 'stab']);
     });
 
     test('a weapon the character cannot wear is listed greyed with why', () => {
@@ -105,6 +106,77 @@ describe('styles', () => {
         expect(out.unwearable).toEqual([
             { hrid: '/items/blazing_trident', name: 'Blazing Trident', unmet: ['Magic 95 (has 50)'] },
         ]);
+    });
+});
+
+describe('a style with one-handed and two-handed weapons at one tier', () => {
+    const none = (dto) => () => new Holdings({ dto, isSelf: true, items: [], abilities: [] });
+    const keys = (dto, tier) => switchRows(dto, gameData(), tier).map((row) => row.key);
+    const pick = (dto, styleKey, hand, options = {}) =>
+        weaponsForStyle(dto, gameData(), styleKey, {
+            match: 'equivalent',
+            hand,
+            makeHoldings: none(dto),
+            ...options,
+        }).weapons;
+    const swordsman = () => {
+        const dto = slasher();
+        delete dto.equipment[TWO];
+        dto.equipment[MAIN] = { hrid: '/items/regal_sword', enhancementLevel: 10 };
+        return dto;
+    };
+
+    test('gets a row per hand; a style with one hand at the tier keeps one row', () => {
+        // Cursed Bow (two-handed) and Sundering Crossbow (one-handed) are both ranged 95
+        expect(keys(slasher()).sort()).toEqual([
+            'bulwark',
+            'magic_fire',
+            'ranged:main_hand',
+            'ranged:two_hand',
+            'slash:main_hand',
+            'smash',
+            'stab',
+        ]);
+        // At 85 ranged has only the two-handed Vampiric Bow, and slash has nothing
+        expect(keys(slasher(), 85).sort()).toEqual(['bulwark', 'magic_fire', 'ranged', 'smash', 'stab']);
+    });
+
+    test("the worn weapon's own hand is never a row, its style's other hand is", () => {
+        expect(keys(slasher()).filter((key) => key.startsWith('slash'))).toEqual(['slash:main_hand']);
+        // A 95 sword worn: the only two-handed slash weapon is a tier below, so Best lists none
+        expect(keys(swordsman()).filter((key) => key.startsWith('slash'))).toEqual([]);
+        expect(keys(swordsman(), 90).filter((key) => key.startsWith('slash'))).toEqual(['slash:two_hand']);
+        expect(pick(swordsman(), 'slash', TWO, { tier: 90 })).toEqual(['/items/taurus_slasher']);
+    });
+
+    test('each hand picks its own weapon, an unpriced one included', () => {
+        const dto = slasher();
+        prices.buy['/items/sundering_crossbow|10'] = 5e6;
+        // Unsplit, the priced crossbow always won and the unpriced bow never ran
+        expect(pick(dto, 'ranged', null)).toEqual(['/items/sundering_crossbow']);
+        expect(pick(dto, 'ranged', MAIN)).toEqual(['/items/sundering_crossbow']);
+        expect(pick(dto, 'ranged', TWO)).toEqual(['/items/cursed_bow']);
+        expect(pick(dto, 'ranged', TWO, { match: 'held' })).toEqual(['/items/cursed_bow']);
+        expect(pick(dto, 'ranged', TWO, { match: 'budget' }).sort()).toEqual(['/items/cursed_bow']);
+    });
+
+    test('a held copy fills its own hand only', () => {
+        const dto = slasher();
+        const held = { match: 'held', makeHoldings: self(dto) };
+        expect(pick(dto, 'ranged', TWO, held)).toEqual(['/items/cursed_bow_refined']);
+        expect(pick(dto, 'ranged', MAIN, held)).toEqual(['/items/sundering_crossbow']);
+    });
+
+    test('a style nothing of which can be worn is one row that does not run', () => {
+        const row = switchRows(slasher(), gameData()).find((r) => r.styleKey === 'magic_fire');
+        expect(row).toEqual({
+            key: 'magic_fire',
+            styleKey: 'magic_fire',
+            hand: null,
+            label: 'Magic (Fire)',
+            runnable: false,
+        });
+        expect(switchRows(slasher(), gameData(), 85).filter((r) => r.runnable)).toHaveLength(1);
     });
 });
 
@@ -253,29 +325,62 @@ describe('the zones an all-zones sweep runs', () => {
         expect(sweepRunCeiling(sweepZonesFrom(zones, []).zones, 3)).toBe(3 * (6 + 3));
     });
 
-    test('cleared means no deaths and at least one encounter', () => {
-        expect(clearsZone({ deathsPerHour: 0, encountersPerHour: 4 })).toBe(true);
-        expect(clearsZone({ deathsPerHour: 0.01, encountersPerHour: 4 })).toBe(false);
-        expect(clearsZone({ deathsPerHour: 0, encountersPerHour: 0 })).toBe(false);
-        expect(clearsZone(null)).toBe(false);
+    test('the climb ends when both XP and profit fall, never for deaths alone', () => {
+        const m = (xpPerHour, profitPerHour, deathsPerHour = 0, encountersPerHour = 4) => ({
+            xpPerHour,
+            profitPerHour,
+            deathsPerHour,
+            encountersPerHour,
+        });
+        expect(worthNextTier(m(10, 10, 5), null)).toBe(true);
+        expect(worthNextTier(m(20, 5, 5), m(10, 10))).toBe(true);
+        expect(worthNextTier(m(5, 20), m(10, 10))).toBe(true);
+        expect(worthNextTier(m(10, 5), m(10, 10))).toBe(true);
+        expect(worthNextTier(m(5, 5), m(10, 10))).toBe(false);
+        // A loss that shrinks is a gain
+        expect(worthNextTier(m(5, -5), m(10, -10))).toBe(true);
+        expect(worthNextTier(m(0, 0, 0, 0), null)).toBe(false);
+        expect(worthNextTier(null, null)).toBe(false);
     });
 
-    test('the best zone by each sort', () => {
-        const f = (zone, tier, profitPerHour, xpPerHour, dps, cleared = true) => ({
-            zoneHrid: zone,
-            tier,
-            cleared,
-            metrics: { profitPerHour, xpPerHour, dps },
-        });
+    const f = (zone, tier, profitPerHour, xpPerHour, dps, deathsPerHour = 0) => ({
+        zoneHrid: zone,
+        tier,
+        metrics: { profitPerHour, xpPerHour, dps, deathsPerHour },
+    });
+
+    test('the best zone by each sort, a tier with deaths included', () => {
         const figures = [
             f('a', 0, 10, 300, 5),
             f('a', 1, 30, 100, 6),
             f('b', 0, 20, 200, 9),
-            f('b', 1, 99, 999, 99, false),
+            f('b', 1, 40, 90, 8, 0.5),
         ];
-        expect(bestZone(figures, 'profit')).toMatchObject({ zoneHrid: 'a', tier: 1 });
+        expect(bestZone(figures, 'profit')).toMatchObject({ zoneHrid: 'b', tier: 1 });
         expect(bestZone(figures, 'xp')).toMatchObject({ zoneHrid: 'a', tier: 0 });
         expect(bestZone(figures, 'dps')).toMatchObject({ zoneHrid: 'b', tier: 0 });
+        expect(bestZone([], 'profit')).toBeNull();
+    });
+
+    test("every kit's zone tiers are scored in one pool, as rows of one All Zones table", () => {
+        const pool = new Map([
+            ['current', [f('a', 0, 10, 10, 1), f('a', 1, 30, 30, 1)]],
+            ['other', [f('a', 0, 20, 20, 1), f('a', 1, 0, 40, 1)]],
+            ['none', []],
+        ]);
+        const scored = scoreFigures(pool, ladderScoreRows);
+        // XP ladder 40 30 20 10, profit ladder 30 20 10 0
+        expect(scored.get('current').map((x) => x.metrics.score)).toEqual([17, 83]);
+        expect(scored.get('other').map((x) => x.metrics.score)).toEqual([50, 50]);
+        expect(scored.get('none')).toEqual([]);
+        // Equal Scores: the more profitable tier
+        expect(bestZone(scored.get('other'), 'score')).toMatchObject({ tier: 0 });
+        // The sweep's own figures are left as they were
+        expect(pool.get('current')[0].metrics).not.toHaveProperty('score');
+        // The scale is the caller's: rows carry what `scoreAllZoneRows` reads
+        const rows = [];
+        scoreFigures(pool, (list) => rows.push(...list));
+        expect(rows[1]).toMatchObject({ totalXP: 30, profitDay: 30 * 24 });
     });
 });
 
@@ -884,17 +989,20 @@ describe('running the kits', () => {
     });
 });
 
-describe('all zones: each kit on every zone it clears', () => {
+describe('all zones: each kit up every zone while it pays', () => {
     const zones = [
         { zoneHrid: '/actions/combat/z1', maxTier: 2 },
         { zoneHrid: '/actions/combat/z2', maxTier: 1 },
     ];
-    // The current kit dies at z1 T1; the switched kit clears everything, best at z2 T1
+    // Each tier pays more, but the current kit earns less of both at z1 T1 and dies now and then at z2
     const figuresFor = (kit, zone, tier) => ({
-        deathsPerHour: kit === 'current' && zone.endsWith('z1') && tier === 1 ? 0.5 : 0,
+        deathsPerHour: kit === 'current' && zone.endsWith('z2') ? 0.5 : 0,
         encountersPerHour: 10,
-        profitPerHour: (zone.endsWith('z2') ? 100 : 10) * (tier + 1) * (kit === 'switched' ? 2 : 1),
-        xpPerHour: zone.endsWith('z1') ? 1000 * (tier + 1) : 1,
+        profitPerHour:
+            (zone.endsWith('z2') ? 100 : 10) *
+            (kit === 'current' && zone.endsWith('z1') ? 3 - tier : tier + 1) *
+            (kit === 'switched' ? 2 : 1),
+        xpPerHour: zone.endsWith('z1') ? 1000 * (kit === 'current' ? 3 - tier : tier + 1) : 1,
         dps: 1,
     });
     const base = (runSim, extra = {}) => ({
@@ -918,7 +1026,7 @@ describe('all zones: each kit on every zone it clears', () => {
             return { kit, zone: params.zoneHrid, tier: params.difficultyTier };
         });
 
-    test('climbs each zone while it clears, one seed per zone tier across kits, at least 100 hours', async () => {
+    test('climbs each zone until both figures fall, deaths or not, one seed per zone tier across kits, at least 100 hours', async () => {
         const calls = [];
         const done = [];
         const progress = [];
@@ -954,16 +1062,16 @@ describe('all zones: each kit on every zone it clears', () => {
         expect(out.stopped).toBe(false);
     });
 
-    test('the best zone is the best cleared tier by the chosen sort; none cleared is marked dies', async () => {
+    test('a tier that kills the kit now and then can be its best zone', async () => {
         const out = await runZoneSweep(base(sim([])));
         const current = out.figures.get('current');
-        // z1 T1 killed the current kit: never its best, though its XP is the highest
-        expect(bestZone(current, 'xp')).toMatchObject({ zoneHrid: '/actions/combat/z1', tier: 0, dies: false });
-        expect(bestZone(current, 'profit')).toMatchObject({ zoneHrid: '/actions/combat/z2', tier: 1 });
+        expect(bestZone(current, 'profit')).toMatchObject({
+            zoneHrid: '/actions/combat/z2',
+            tier: 1,
+            metrics: { deathsPerHour: 0.5 },
+        });
+        expect(bestZone(current, 'xp')).toMatchObject({ zoneHrid: '/actions/combat/z1', tier: 0 });
         expect(bestZone(out.figures.get('switched'), 'xp')).toMatchObject({ tier: 2 });
-        const dying = [{ zoneHrid: 'z', tier: 0, cleared: false, metrics: { profitPerHour: 5 } }];
-        expect(bestZone(dying, 'profit')).toMatchObject({ dies: true });
-        expect(bestZone([], 'profit')).toBeNull();
     });
 
     test('Stop mid-sweep keeps what finished and starts nothing new', async () => {
