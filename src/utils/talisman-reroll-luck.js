@@ -178,12 +178,19 @@ function makeRoller(problem, rng, junk) {
                 return fresh ? [...base, ...fresh] : null;
             }
             if (orb.mode === REROLL_MODES.permute) {
-                const grades = unlocked.map((l) => l.grade);
-                for (let i = grades.length - 1; i > 0; i--) {
-                    const j = Math.floor(rng() * (i + 1));
-                    [grades[i], grades[j]] = [grades[j], grades[i]];
-                }
-                return [...(locked ? [locked] : []), ...unlocked.map((l, i) => ({ hrid: l.hrid, grade: grades[i] }))];
+                // Never the starting order, as in the solver: drawn again until a line has moved
+                const order = unlocked.map((_, i) => i);
+                if (order.length < 2) return null;
+                do {
+                    for (let i = order.length - 1; i > 0; i--) {
+                        const j = Math.floor(rng() * (i + 1));
+                        [order[i], order[j]] = [order[j], order[i]];
+                    }
+                } while (order.every((from, i) => from === i));
+                return [
+                    ...(locked ? [locked] : []),
+                    ...unlocked.map((l, i) => ({ hrid: l.hrid, grade: unlocked[order[i]].grade })),
+                ];
             }
             if (orb.mode === REROLL_MODES.gradeShift) {
                 const same = Math.max(0, 1 - orb.down - orb.up);

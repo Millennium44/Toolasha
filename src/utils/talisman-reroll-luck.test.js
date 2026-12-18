@@ -219,3 +219,14 @@ describe('every way it can end without a range', () => {
         expect(play({ solution, talisman: null, targets: scenario.targets }).status).toBe('omitted');
     });
 });
+
+describe('Exchange Orb', () => {
+    test('two lines always trade grades, so every run takes exactly one orb', () => {
+        const targets = [want('armor', 3)];
+        const solution = solveFor({ targets, lineCount: 2, weights: { '/items/exchange_orb': 1 } });
+        const talisman = talismanRow(1, [line('armor', 1), line('melee_evasion', 3)]);
+        const luck = play({ solution, talisman, targets, seed: 7, runs: 200 });
+        expect(luck.status).toBe('ok');
+        expect(new Set(luck.weights)).toEqual(new Set([1]));
+    });
+});

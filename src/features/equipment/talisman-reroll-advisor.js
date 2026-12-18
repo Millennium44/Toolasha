@@ -91,7 +91,8 @@ export const ADVISOR_HELP = [
         'roll, and lock it again with another Binding Orb.',
     'Approximations: junk types are lumped by their average weight, and the order in which Focus draws the lines ' +
         'is unknown. A talisman never holds one type twice (the game keys its lines by type).',
-    'Assumed, not measured: Exchange shuffles the unlocked grades uniformly.',
+    'Exchange, measured: it shuffles the unlocked grades but never hands back the order they were in, so two ' +
+        'unlocked lines always trade grades. Lines of equal grade can trade too, which looks like no change.',
     'Measured: lines from creating a talisman and from cores roll G1-G3 only, whatever the core (396 lines: 57 / 28 / ' +
         '15%, the Reforging curve cut at G3), types by weight among the types the talisman does not hold. A talisman ' +
         'with fewer than four lines may be told to add a line with cores first: when the cores have a market price ' +

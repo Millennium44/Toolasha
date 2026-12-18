@@ -470,11 +470,10 @@ describe('review fixes', () => {
 
     test('the help states what was measured', () => {
         const measured = ADVISOR_HELP.find((entry) => entry.startsWith('Measured')) || '';
-        const assumed = ADVISOR_HELP.find((entry) => entry.startsWith('Assumed')) || '';
         expect(measured).toContain('Focus ×5');
         expect(measured).toContain('Attunement 65/20/15');
-        expect(assumed).not.toContain('Focus');
-        expect(assumed).toContain('Exchange');
+        expect(ADVISOR_HELP.join(' ')).toMatch(/Exchange, measured/);
+        expect(ADVISOR_HELP.some((entry) => entry.startsWith('Assumed'))).toBe(false);
         expect(ADVISOR_HELP.join(' ')).toMatch(/Binding Orb, measured/);
         expect(ADVISOR_HELP.join(' ')).toMatch(/average weight/);
     });

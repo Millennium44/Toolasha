@@ -115,6 +115,31 @@ describe('targets that cannot be solved', () => {
     });
 });
 
+describe('Exchange Orb: never the order it started from', () => {
+    const weights = { '/items/exchange_orb': 1 };
+    const targets = [{ hrid: M('armor'), minGrade: 3 }];
+    /** Expected Exchange Orbs to bring the one G3 onto Armor, from a talisman holding it on another line */
+    const orbs = (lines, locked) => {
+        const solution = solutionFor(targets, lines.length, { weights });
+        return advise(solution, talismanRow(1, lines, locked ? { lockedModifierHrid: M(locked) } : {}), targets).value;
+    };
+
+    test('two lines always trade places: one orb, not two', () => {
+        expect(orbs([line('armor', 1), line('melee_evasion', 3)])).toBeCloseTo(1, 6);
+    });
+
+    test('two lines left unlocked by a lock trade places too', () => {
+        expect(
+            orbs([line('armor', 1), line('melee_evasion', 3), line('melee_accuracy', 2)], 'melee_accuracy')
+        ).toBeCloseTo(1, 6);
+    });
+
+    test('equal grades may still come back looking the same', () => {
+        // Of the 5 other orders of G1, G3, G1, two put the G3 on Armor; a miss then starts over
+        expect(orbs([line('armor', 1), line('melee_evasion', 3), line('melee_accuracy', 1)])).toBeCloseTo(2.5, 6);
+    });
+});
+
 describe('hard rules', () => {
     const targets = [
         { hrid: M('ability_damage'), minGrade: 3 },
@@ -424,12 +449,14 @@ function simulate(solution, targets, start, runs, seed, weights = VALUE_WEIGHTS)
             const types = drawTypes(picked.length, kept, new Set());
             picked.forEach((i, k) => (next[i] = { hrid: types[k], grade: pickGrade(input.gradeCap) }));
         } else if (input.modeHrid === REROLL_MODES.permute) {
-            const grades = open.map((i) => mods[i].grade);
-            for (let i = grades.length - 1; i > 0; i--) {
-                const j = Math.floor(random() * (i + 1));
-                [grades[i], grades[j]] = [grades[j], grades[i]];
-            }
-            open.forEach((i, k) => (next[i] = { hrid: mods[i].hrid, grade: grades[k] }));
+            const order = open.slice();
+            do {
+                for (let i = order.length - 1; i > 0; i--) {
+                    const j = Math.floor(random() * (i + 1));
+                    [order[i], order[j]] = [order[j], order[i]];
+                }
+            } while (order.every((from, k) => from === open[k]));
+            open.forEach((i, k) => (next[i] = { hrid: mods[i].hrid, grade: mods[order[k]].grade }));
         } else {
             for (const i of open) {
                 const r = random();

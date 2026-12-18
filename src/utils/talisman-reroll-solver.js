@@ -39,7 +39,8 @@
  *    the modifier hrid). Junk types are lumped: each junk line already on the talisman removes the average junk
  *    weight from the pool rather than its own type's weight.
  *  - Focus draws types line by line in grade order; the server's draw order is unknown.
- *  - Exchange is assumed to be a uniform random permutation of the unlocked grades (not measured).
+ *  - Exchange is a uniform random permutation of the unlocked grades that is never the one it started from (see
+ *    `exchangeRolls` in MEASURED_ODDS). Lines of equal grade can still trade places, so a roll may look unchanged.
  *  - Adding lines with talisman cores is planned only on request (`addLine`): one layer per line count, the full
  *    count solved first, each lower count then offered an add into the layer above (a chance node over the new line,
  *    drawn as creation and cores draw it). An add is offered from every state, a locked one included: the game adds a
@@ -74,6 +75,14 @@ export const MEASURED_ODDS = Object.freeze({
     attunementRolls: 81,
     /** Focus ×5, 100 rolls focused on Armor: Armor in 33% of rolls (36.9% predicted at ×5), every grade kept */
     focusRolls: 100,
+    /**
+     * Exchange Orb, 335 rolls, 2026-12-18 (character 32030): the starting order never came back, where a plain shuffle
+     * of four lines returns it 1 time in 24 and of two lines every other time (15 rolls with one of three lines
+     * locked: 15 swaps). The 23 other orders of four lines are even (280 rolls, chi-square 25.2 on 22). On a
+     * G2/G2/G3/G2 talisman the grades looked unchanged in 12 of 40 (equal lines had traded places), so only the order
+     * is ruled out, not an equal-looking result.
+     */
+    exchangeRolls: 335,
     /**
      * Lines a talisman gets from creation and from cores (lines 2, 3 and 4), 2026-11-13 (character 32030): 99 combat
      * talismans, 396 lines. Never above G3 (about 44 would have been G4-G6 on the Reforging curve): G1 57.1 / G2 27.5
@@ -907,7 +916,8 @@ function* solveLayer(problem, options, upper) {
                 if (codes.length < Math.max(2, orb.minUnlocked)) continue;
                 const labels = codes.map(labelOf);
                 const grades = codes.map(gradeOf);
-                const perms = permutations(grades);
+                // The first permutation is the starting order, which the game never rolls
+                const perms = permutations(grades).slice(1);
                 const outcomes = new Map();
                 for (const perm of perms) {
                     const next = labels.map((label, i) => codeOf(label, perm[i])).sort((a, b) => a - b);
