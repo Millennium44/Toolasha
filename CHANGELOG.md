@@ -28,6 +28,10 @@ The reroll advisor and talisman rankings now weigh each orb at its crafting cost
 - Each expected orb shows how many you hold and how many you are short.
 - The panel wraps on a phone, and its title no longer says it is for the test server.
 
+### Market History remembers which date it shows
+
+The Listed date / Last recorded fill choice is saved, so the table opens on the one you picked last.
+
 <!-- shipped in 3.101.0 -->
 
 ### Retransmute in item tooltips

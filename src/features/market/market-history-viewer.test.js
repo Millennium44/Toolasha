@@ -1213,3 +1213,47 @@ describe('deleteListing right after a backup restore', () => {
         expect(marketHistoryViewer.listings.map((l) => l.id)).toEqual([7]);
     });
 });
+
+describe('the date choice is remembered', () => {
+    /** Draw the real controls and hand back the Listed date / Last recorded fill box */
+    const dateBox = () => {
+        const viewer = marketHistoryViewer;
+        viewer.modal = document.createElement('div');
+        viewer.modal.innerHTML = '<div class="mwi-market-history-controls"></div>';
+        Object.getPrototypeOf(viewer).renderControls.call(viewer);
+        return viewer.modal.querySelector('[aria-label="Market History date basis"]');
+    };
+
+    /** Off and on again, as a page load or a character switch does */
+    const restart = async () => {
+        marketHistoryViewer.disable();
+        marketHistoryViewer.isInitialized = false;
+        settingsMock.market_showHistoryViewer = true;
+        await marketHistoryViewer.initialize();
+    };
+
+    afterEach(() => {
+        marketHistoryViewer.disable();
+        marketHistoryViewer.modal = null;
+        delete settingsMock.market_showHistoryViewer;
+    });
+
+    test('picking Last recorded fill, then Listed date, each survives a restart', async () => {
+        for (const choice of ['fill', 'listed']) {
+            const box = dateBox();
+            box.value = choice;
+            box.dispatchEvent(new Event('change'));
+            await restart();
+            expect(marketHistoryViewer.dateBasis).toBe(choice);
+            expect(dateBox().value).toBe(choice);
+        }
+    });
+
+    test('nothing saved, or a value this build does not know, opens on the listed date', async () => {
+        await restart();
+        expect(marketHistoryViewer.dateBasis).toBe('listed');
+        storageMock.storeFor('settings').set('marketHistoryDateBasis', 'something_newer');
+        await restart();
+        expect(marketHistoryViewer.dateBasis).toBe('listed');
+    });
+});

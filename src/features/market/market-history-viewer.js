@@ -178,6 +178,10 @@ class MarketHistoryViewer {
         // Load K/M/B format preference
         this.useKMBFormat = await storage.get('marketHistoryKMBFormat', 'settings', false);
 
+        // Which date the table shows; anything but a saved "fill" is the listed date
+        this.dateBasis =
+            (await storage.get('marketHistoryDateBasis', 'settings', 'listed')) === 'fill' ? 'fill' : 'listed';
+
         // Load saved filters
         await this.loadFilters();
 
@@ -995,6 +999,7 @@ class MarketHistoryViewer {
         dateBasis.value = this.dateBasis;
         dateBasis.addEventListener('change', () => {
             this.dateBasis = dateBasis.value;
+            storage.set('marketHistoryDateBasis', this.dateBasis, 'settings');
             this.sortColumn = 'createdTimestamp';
             this.sortDirection = 'desc';
             this.applyFilters();

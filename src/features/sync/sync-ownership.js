@@ -243,6 +243,7 @@ export const OWNED_KEY_PREFIXES = [
     'Toolasha_customPriceOverrides',
     'marketHistoryFilters',
     'marketHistoryKMBFormat',
+    'marketHistoryDateBasis',
     'mooketWatchlist',
     'mooketPanelPrefs',
     'market_volumeStats_columns',
