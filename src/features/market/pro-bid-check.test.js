@@ -106,10 +106,8 @@ describe('Pro bid check line', () => {
     test('names the rate, cost, time, verdict and break-even for a bid above cost after tax', () => {
         const modal = openForm();
         // 88.5M nets floor(88.5M * 0.96) = 84.96M, 1.84M under the 86.8M cost: negative at 2,220 s
-        expect(line(modal).textContent).toBe(
-            'A pro enhancer selling to you at 88,500,000 makes -2.98M/hr (cost 86.8M, ~37 min): ' +
-                'unlikely a pro sells to you at this price. Break-even bid for a pro: 90,416,667'
-        );
+        expect(line(modal).textContent).toBe('Pros lose 2.98M/hr at this price. Break-even: 90,416,667');
+        expect(line(modal).title).toBe("A pro enhancer's path: cost 86.8M, ~37 min, sold to you after tax.");
         expect(line(modal).previousElementSibling.className).toContain('priceInputs');
         expect(mocks.pathCalls).toEqual([['/items/kraken_chaps', 7]]);
     });
@@ -117,17 +115,17 @@ describe('Pro bid check line', () => {
     test('updates when the price changes and reuses the path instead of recomputing it', async () => {
         const modal = openForm();
         await setPrice(modal, '95,000,000');
-        expect(line(modal).textContent).toContain('selling to you at 95,000,000 makes 7.14M/hr');
-        expect(line(modal).textContent).toContain('pros earn 7.14M/hr making this for you');
+        expect(line(modal).textContent).toContain('Pros earn 7.14M/hr at this price');
+        expect(line(modal).textContent).toContain('Break-even: 90,416,667');
         expect(mocks.pathCalls).toHaveLength(1);
     });
 
     test('a positive figure under the player\u2019s own rate is called low', async () => {
         mocks.values.itemTooltip_enhancingHourlyRate = '10m';
         const modal = openForm({ price: '95,000,000' });
-        expect(line(modal).textContent).toContain('pros earn 7.14M/hr here, under your 10.0M/hr rate');
+        expect(line(modal).textContent).toContain('Pros earn 7.14M/hr, under your 10.0M/hr');
         await setPrice(modal, '100,000,000');
-        expect(line(modal).textContent).toContain('pros earn 14.9M/hr making this for you');
+        expect(line(modal).textContent).toContain('Pros earn 14.9M/hr at this price');
     });
 
     test('a new level recomputes the path, level 0 and a form without a level input show nothing', () => {
@@ -169,10 +167,10 @@ describe('Pro bid check line', () => {
 
     test('a market update while the dialog is open recomputes the path and redraws the line', () => {
         const modal = openForm();
-        expect(line(modal).textContent).toContain('cost 86.8M');
+        expect(line(modal).title).toContain('cost 86.8M');
         mocks.path = { ...PATH, optimalStrategy: { totalCost: 80_000_000, totalTime: 2220 } };
         feedUpdate();
-        expect(line(modal).textContent).toContain('cost 80.0M');
+        expect(line(modal).title).toContain('cost 80.0M');
         expect(mocks.pathCalls).toHaveLength(2);
     });
 
@@ -182,7 +180,7 @@ describe('Pro bid check line', () => {
         expect(line(modal).textContent).toContain('some inputs have no price');
         mocks.path = PATH;
         feedUpdate();
-        expect(line(modal).textContent).toContain('cost 86.8M');
+        expect(line(modal).title).toContain('cost 86.8M');
     });
 
     test('the feed listener is removed on cleanup and a closed dialog is released by the next update', () => {

@@ -165,7 +165,7 @@ class ProBidCheck {
             existing?.remove();
             return;
         }
-        const { text, kind } = proBidLine({ bid, ...path });
+        const { text, kind, title } = proBidLine({ bid, ...path });
 
         const el = existing || document.createElement('div');
         if (!existing) {
@@ -180,6 +180,7 @@ class ProBidCheck {
         el.style.color =
             kind === 'good' ? config.COLOR_PROFIT : kind === 'unknown' ? config.COLOR_INFO : config.COLOR_WARNING;
         el.textContent = text;
+        el.title = title || '';
     }
 
     disable() {

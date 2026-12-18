@@ -149,13 +149,17 @@ export function proBidLine({ bid, cost, seconds, partial }) {
     const figures = proSellFigures({ cost, seconds, price: bid });
     if (!figures) return { kind: 'unknown', text: 'Pro enhancer check: no cost figure for this item' };
     const verdict = proSellVerdict(figures.perHour);
-    const rate = `${formatKMB3Digits(Math.round(figures.perHour))}/hr`;
-    const breakEven = breakEvenBid(cost);
-    const lead = `A pro enhancer selling to you at ${formatWithSeparator(bid)} makes ${rate}`;
+    const perHour = Math.round(figures.perHour);
+    const breakEven = formatWithSeparator(breakEvenBid(cost));
+    const rate = (value) => `${formatKMB3Digits(Math.abs(value))}/hr`;
+    let lead;
+    if (perHour < 0) lead = `Pros lose ${rate(perHour)} at this price`;
+    else if (verdict.kind === 'low') lead = `Pros earn ${rate(perHour)}, under your ${rate(targetHourlyRate())}`;
+    else lead = `Pros earn ${rate(perHour)} at this price`;
     return {
         kind: verdict.kind,
-        text:
-            `${lead} (cost ${formatKMB3Digits(cost)}, ${durationText(seconds)}): ${verdict.text}. ` +
-            `Break-even bid for a pro: ${formatWithSeparator(breakEven)}`,
+        text: `${lead}. Break-even: ${breakEven}`,
+        // The working stays a hover away
+        title: `A pro enhancer's path: cost ${formatKMB3Digits(cost)}, ${durationText(seconds)}, sold to you after tax.`,
     };
 }

@@ -44,7 +44,7 @@ The "market listing has finished" notification now names each one, such as "Boug
 
 ### Will a pro enhancer sell to your bid?
 
-The Buy Listing form for an enhanced item now shows what a pro enhancer would earn per hour making it and selling to you at the price you typed, and the lowest bid that pays them. The Pro enhancement path in the item tooltip shows the same rate at the current market price.
+The Buy Listing form for an enhanced item now shows what a pro enhancer would earn per hour making it and selling to you at the price you typed, and the lowest bid that pays them, in one short line (hover it for the cost and time). The Pro enhancement path in the item tooltip shows the same rate at the current market price.
 
 ### Overbid panel can keep one listing quiet
 
