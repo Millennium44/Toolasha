@@ -24,6 +24,10 @@ On the test server, the Combat Sim and Lab Skilling dropped the belt and every t
 
 The walk skips a stack smaller than one action takes instead of offering a step and catalysts for it. An Iron Cow character is no longer told to buy a catalyst.
 
+### Reroll advisor follows price changes
+
+An open advisor now updates its coin costs when market prices refresh, you change a custom price, or you gain a level. Before, it kept the old costs until your talismans or items changed.
+
 ### Small fixes from an audit
 
 - Typing 8.2m in an amount box now saves exactly 8,200,000.

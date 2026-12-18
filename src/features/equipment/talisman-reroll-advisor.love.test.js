@@ -18,6 +18,16 @@ const game = vi.hoisted(() => ({
     // When set, a stored read waits for it (the character switches in between)
     gate: null,
     actions: [],
+    priceListeners: [],
+}));
+
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        on: (callback) => game.priceListeners.push(callback),
+        off: (callback) => {
+            game.priceListeners = game.priceListeners.filter((cb) => cb !== callback);
+        },
+    },
 }));
 
 vi.mock('../../utils/game-server.js', async (importOriginal) => ({
@@ -395,6 +405,94 @@ describe('the luck range', () => {
         vi.runAllTimers();
         expect(feature.luck.size).toBe(0);
         expect(feature.luckRunning).toBeNull();
+    });
+});
+
+describe('prices that move while the window is open', () => {
+    const pricesMoved = () => {
+        for (const callback of [...game.priceListeners]) callback({ full: true });
+    };
+    const coins = () => detailText().match(/[\d.,]+[KMB]? coins/)?.[0];
+
+    test('a market refresh or a custom price redraws the coin cost and keeps the picks', () => {
+        priceAll();
+        openWindow(THREE_LINES());
+        aim(TARGET, null);
+        const before = coins();
+        expect(before).toBeTruthy();
+        // A row the player set, and the panel it sits in, must survive the redraw
+        const shownPanel = panel();
+        const picked = pickedTypes();
+
+        for (const hrid of Object.keys(game.prices)) game.prices[hrid] = book(game.prices[hrid].price * 10);
+        pricesMoved();
+        pricesMoved();
+        vi.runAllTimers();
+
+        expect(coins()).toBeTruthy();
+        expect(coins()).not.toBe(before);
+        expect(panel()).toBe(shownPanel);
+        expect(pickedTypes()).toEqual(picked);
+    });
+
+    test('a burst is one redraw, and the same prices start no new solve', () => {
+        priceAll();
+        openWindow(THREE_LINES());
+        aim(TARGET, null);
+        const render = vi.spyOn(feature, 'render');
+        const solve = vi.spyOn(feature, 'startSolve');
+        try {
+            for (let i = 0; i < 5; i++) pricesMoved();
+            vi.runAllTimers();
+            expect(render).toHaveBeenCalledTimes(1);
+            expect(solve).not.toHaveBeenCalled();
+        } finally {
+            render.mockRestore();
+            solve.mockRestore();
+        }
+    });
+
+    test('nothing is worked out while the window is closed', () => {
+        priceAll();
+        openWindow(THREE_LINES());
+        aim(TARGET, null);
+        const render = vi.spyOn(feature, 'render');
+        try {
+            document.body.innerHTML = '';
+            pricesMoved();
+            pricesMoved();
+            vi.runAllTimers();
+            expect(render).not.toHaveBeenCalled();
+        } finally {
+            render.mockRestore();
+        }
+    });
+
+    test('a skill level redraws too', () => {
+        priceAll();
+        openWindow(THREE_LINES());
+        const render = vi.spyOn(feature, 'render');
+        try {
+            game.handlers.get('skills_updated')();
+            vi.runAllTimers();
+            expect(render).toHaveBeenCalledTimes(1);
+        } finally {
+            render.mockRestore();
+        }
+    });
+
+    test('the listener goes with the feature and with a character switch', () => {
+        openWindow(THREE_LINES());
+        expect(game.priceListeners).toHaveLength(1);
+        // Kept through a switch, when no window is open for it to redraw
+        game.handlers.get('character_switching')();
+        expect(game.priceListeners).toHaveLength(1);
+        // The switch disables the feature, then starts it again for the next character: one listener, not two
+        feature.disable();
+        feature.initialize();
+        expect(game.priceListeners).toHaveLength(1);
+        feature.disable();
+        expect(game.priceListeners).toHaveLength(0);
     });
 });
 

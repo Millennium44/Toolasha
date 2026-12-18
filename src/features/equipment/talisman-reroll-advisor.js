@@ -24,6 +24,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
+import marketAPI from '../../api/marketplace.js';
 import {
     advisedElements,
     clearMarks,
@@ -473,6 +474,7 @@ class TalismanRerollAdvisor {
         this.panel = null;
         this.panelTalismanKey = null;
         this._handlers = {};
+        this._onPrices = null;
         // "Do next step": the context of the last drawn advice, the press in flight, and the status line
         this.stepContext = null;
         this.pressing = null;
@@ -488,14 +490,32 @@ class TalismanRerollAdvisor {
             talismans_updated: () => this.schedule(),
             // Bought or used orbs change what the step button can do
             items_updated: () => this.schedule(),
+            // A level can open an orb's recipe, which changes its price
+            skills_updated: () => this.onPriceInputs(),
             character_switching: () => this.clear(),
         };
         for (const [event, handler] of Object.entries(this._handlers)) dataManager.on(event, handler);
+        // Market refreshes and custom price edits both arrive here (custom-price-overrides.js notifies it)
+        this._onPrices = () => this.onPriceInputs();
+        marketAPI.on(this._onPrices);
         this.unregisterObserver = domObserver.onClass('TalismanRerollAdvisor', MODAL_CLASS, (node) => this.watch(node));
         this.initialized = true;
 
         const open = document.querySelector(`[class*="${MODAL_CLASS}"]`);
         if (open) this.watch(open);
+    }
+
+    /**
+     * Something the orb prices are read from moved. Only an open window is drawn again, and a new solve starts only
+     * when a rounded weight changed; the rows the player set are left alone.
+     */
+    onPriceInputs() {
+        if (this.watchedModal) this.schedule();
+    }
+
+    stopPriceWatch() {
+        if (this._onPrices) marketAPI.off(this._onPrices);
+        this._onPrices = null;
     }
 
     watch(modal) {
@@ -1361,6 +1381,7 @@ class TalismanRerollAdvisor {
         try {
             for (const [event, handler] of Object.entries(this._handlers)) dataManager.off(event, handler);
             this._handlers = {};
+            this.stopPriceWatch();
             if (this.unregisterObserver) {
                 this.unregisterObserver();
                 this.unregisterObserver = null;
