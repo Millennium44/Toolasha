@@ -1085,7 +1085,7 @@ export const settingsGroups = {
                 label: 'Loot Log: Persist and display historical entries',
                 type: 'checkbox',
                 default: true,
-                help: 'Saves loot log entries and displays older entries below current ones in the loot log panel',
+                help: 'Saves loot log entries and displays older entries below current ones in the loot log panel, with an Export CSV button',
             },
             lootLogPivot: {
                 id: 'lootLogPivot',
@@ -1978,7 +1978,7 @@ export const settingsGroups = {
                 label: 'Marketplace: Sort items by profitability',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a button to sort marketplace items by profit/hour. Items without profit data (drop-only) appear at the end.',
+                help: 'Adds a button to sort marketplace items by profit/hour, and a Reset Order button to undo it. Items without profit data (drop-only) appear at the end.',
                 requiresRefresh: true,
             },
             marketSort_mode: {
@@ -2372,7 +2372,7 @@ export const settingsGroups = {
                 label: 'Market: Record trade ledger (realized flip profit)',
                 type: 'checkbox',
                 default: true,
-                help: 'Records every fill on your own listings (partial fills included) and adds a Ledger tab to the marketplace with per-item realized profit (sells matched against your average buy cost, net of market tax), weekly totals and CSV export.',
+                help: 'Records every fill on your own listings (partial fills included) and adds a Ledger tab to the marketplace with per-item realized profit (sells matched against your average buy cost, net of market tax), weekly totals and an Export CSV button.',
             },
             market_staleCapital: {
                 id: 'market_staleCapital',
@@ -2435,7 +2435,7 @@ export const settingsGroups = {
                 label: 'Market: Price history panel',
                 type: 'checkbox',
                 default: false,
-                help: "Adds a History tab to the marketplace: a floating chart of an item's ask, bid, average traded price and volume over the last day to six months, plus pinned items. Uses the pooled dataset the mooket project (by Q7, MIT) maintains at q7.nainai.eu.org. Off until you turn it on: it tells that server which items you look up and sends back the order books you open.",
+                help: "Adds a History tab to the marketplace: a floating chart of an item's ask, bid, average traded price and volume over the last day to six months, plus pinned items, and a Mooket Refresh button on My Listings. Uses the pooled dataset the mooket project (by Q7, MIT) maintains at q7.nainai.eu.org. Off until you turn it on: it tells that server which items you look up and sends back the order books you open.",
             },
             market_volumeStats: {
                 id: 'market_volumeStats',
@@ -3046,7 +3046,7 @@ export const settingsGroups = {
                 label: 'Custom Inventory Tabs: Enable',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs.',
+                help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs. + Tab adds one; Queue alchemy walks a tab through alchemy.',
                 requiresRefresh: true,
             },
             inventoryTabs_showUnorganized: {
@@ -3124,8 +3124,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Adds scroll chips to gathering and production action panels. Pressing a chip shows speed, XP and ' +
-                    'profit as if that scroll were active (the scroll is never used). With none chosen every figure is ' +
-                    'real; scrolls chosen with the Defaults button or in the Loadouts panel apply once this is on.',
+                    'profit as if that scroll were active (never used). Scrolls chosen with the Defaults button or in ' +
+                    'Loadouts apply once this is on. Loadouts get a Scroll Simulation button.',
             },
             skillTiles_simulatedScrolls: {
                 id: 'skillTiles_simulatedScrolls',
@@ -3198,6 +3198,7 @@ export const settingsGroups = {
                 label: 'Skilling Simulator/Optimizer: Enable Optimizer tab in character panel',
                 type: 'checkbox',
                 default: true,
+                help: 'Adds the Optimizer tab to the character panel, and an Open in Optimizer button on each skill page that opens that skill there.',
             },
             skillingOptimizer_talismans: {
                 id: 'skillingOptimizer_talismans',
@@ -3381,7 +3382,7 @@ export const settingsGroups = {
                 label: 'Show Dungeon Tracker UI panel',
                 type: 'checkbox',
                 default: true,
-                help: 'Displays dungeon progress panel with wave counter, run history, and statistics',
+                help: 'Displays dungeon progress panel with wave counter, run history, and statistics. A Tracker button shows or hides it.',
                 requires: 'dungeonTracker',
             },
             dungeonTrackerChatAnnotations: {
@@ -3440,7 +3441,7 @@ export const settingsGroups = {
                 label: 'Labyrinth clear rate calculator',
                 type: 'checkbox',
                 default: true,
-                help: 'Shows expected clear time and success rate on labyrinth skilling room tiles',
+                help: 'Shows expected clear time and success rate on labyrinth room tiles, with Path, Beacons, Recommend, Recommend by Time, Stop estimates, Uncapped and Clear buttons in the toolbar.',
             },
             labyrinthMissingSuppliesButton: {
                 id: 'labyrinthMissingSuppliesButton',
@@ -3711,7 +3712,7 @@ export const settingsGroups = {
                 label: 'Labyrinth: Room action logs',
                 type: 'checkbox',
                 default: true,
-                help: 'Records per-action success/fail/double logs for labyrinth skilling rooms and per-attempt win/death/timeout logs for combat rooms, next to the clear chance the calculator predicted, with experience per hour. Logs button in the labyrinth panel.',
+                help: 'Records per-action success/fail/double logs for labyrinth skilling rooms and per-attempt win/death/timeout logs for combat rooms, next to the clear chance the calculator predicted, with experience per hour. Room Logs button in the labyrinth panel.',
                 requiresRefresh: true,
             },
             labyrinthRoomLogSize: {
@@ -4498,7 +4499,7 @@ export const settingsGroups = {
                 // The module watches for the tasks panel from its initialize and
                 // nothing else reads the key: a `liveStop` registry entry starts
                 // and stops it live in either direction.
-                help: 'Adds a button to dim inventory items not needed for your current non-combat tasks',
+                help: 'Adds a Highlight Task Items button to dim inventory items not needed for your current non-combat tasks',
             },
             taskStatistics: {
                 id: 'taskStatistics',
@@ -5352,7 +5353,7 @@ export const settingsGroups = {
                 label: 'Guild Shop: Show shrine upgrade planner',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a shrine upgrade planner to the guild credit exchange panel, showing total credit and token costs to upgrade from your current level to a target level. Needs "Guild Shop: Show gold cost per credit table".',
+                help: 'Adds a shrine upgrade planner (Shrine planner button) to the guild credit exchange panel, showing total credit and token costs to a target level. Needs "Guild Shop: Show gold cost per credit table".',
                 requires: 'guildCreditValue',
             },
             guildTrialLedger: {
@@ -5413,6 +5414,7 @@ export const settingsGroups = {
                 label: 'House: Show room upgrade costs with market prices and inventory comparison',
                 type: 'checkbox',
                 default: true,
+                help: 'Shows each room upgrade cost at market prices against what you hold, with a Missing Mats Marketplace button for the shortfall.',
             },
         },
     },
