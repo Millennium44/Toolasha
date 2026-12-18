@@ -243,6 +243,160 @@ describe('Save party', () => {
     });
 });
 
+describe('Save party: update one already saved', () => {
+    const five = () => [1, 2, 3, 4, 5].map((n) => ({ name: `P${n}`, dto: build(n) }));
+    const openSave = async (el) => {
+        el.querySelector('#mwi-csim-save-party-btn').click();
+        await flush();
+    };
+    const names = (el) =>
+        [...el.querySelectorAll('[data-saved-update]')].map((b) => b.parentElement.children[0].textContent);
+    const button = (el, id) => el.querySelector(`[data-saved-update="${id}"]`);
+
+    test('asks once showing both line-ups, then replaces the players and keeps the name', async () => {
+        const { id } = await saveRoster('Crew', five().slice(0, 2));
+        await saveRoster('Other', five());
+        const { el, editor } = loadedEditor();
+        editor._editedDTOs.player4.magicLevel = 120;
+        db.writes = [];
+        await openSave(el);
+        expect(names(el)).toEqual(['Crew', 'Other']);
+        const shown = vi.spyOn(Element.prototype, 'scrollIntoView');
+        button(el, id).click();
+        expect(db.writes).toEqual([]);
+        expect(button(el, id).textContent).toBe('Replace?');
+        // The redraw resets a long list's scroll: the row asked about is brought back into view
+        expect(shown.mock.contexts).toEqual([button(el, id)]);
+        shown.mockRestore();
+        expect(text(el)).toContain('P1, P2 → Ann, Mill, Ann, Bo, Cy');
+        button(el, id).click();
+        await flush();
+        expect(db.writes).toEqual([SAVED_ROSTERS_KEY]);
+        expect(text(el)).toContain('Updated "Crew" (5 players).');
+        expect(el.querySelector('[data-saved-update-list]')).toBeNull();
+        const saved = (await loadSavedRosters()).parties;
+        expect(saved.map((p) => [p.name, p.members.map((m) => [m.name, m.dto.magicLevel])])).toEqual([
+            [
+                'Crew',
+                [
+                    ['Ann', 101],
+                    ['Mill', 150],
+                    ['Ann', 102],
+                    ['Bo', 120],
+                    ['Cy', 104],
+                ],
+            ],
+            ['Other', [1, 2, 3, 4, 5].map((n) => [`P${n}`, n])],
+        ]);
+    });
+
+    test('the party last loaded is listed first; Party tab parties are not offered', async () => {
+        await saveRoster('First', five());
+        const { id } = await saveRoster('Second', five());
+        await saveParty('Tab party', [{ name: 'Ann', dto: build(101) }]);
+        const { el, editor } = loadedEditor();
+        await editor.openSavedList();
+        await editor.loadSavedEntry('roster', id);
+        await openSave(el);
+        expect(names(el)).toEqual(['Second', 'First']);
+    });
+
+    test('other players loaded after the question was asked: asked again, nothing written', async () => {
+        const { id } = await saveRoster('Crew', five());
+        const { el, editor } = loadedEditor();
+        await openSave(el);
+        button(el, id).click();
+        editor.replaceParty([build(7)], ['Zed'], [], { note: '' });
+        db.writes = [];
+        await editor.updateSavedRoster(id);
+        expect(db.writes).toEqual([]);
+        expect(text(el)).toContain('P1, P2, P3, P4, P5 → Zed');
+    });
+
+    test('a player whose build cannot be saved refuses the update; a deleted one and a failed write say so', async () => {
+        const { id } = await saveRoster('Crew', five());
+        const { el, editor } = loadedEditor();
+        const magic = editor._editedDTOs.player5.magicLevel;
+        delete editor._editedDTOs.player5.magicLevel;
+        const update = async () => {
+            await openSave(el);
+            button(el, id).click();
+            button(el, id).click();
+            await flush();
+            el.querySelector('#mwi-csim-save-party-btn').click();
+        };
+        const notes = [];
+        const set = editor._setSavedNote.bind(editor);
+        editor._setSavedNote = (note, warn) => {
+            if (note) notes.push(note);
+            set(note, warn);
+        };
+        await update();
+        editor._editedDTOs.player5.magicLevel = magic;
+        db.failNext = false;
+        await openSave(el);
+        button(el, id).click();
+        db.failNext = true;
+        button(el, id).click();
+        await flush();
+        expect((await loadSavedRosters()).parties[0].members.map((m) => m.name)).toEqual([
+            'P1',
+            'P2',
+            'P3',
+            'P4',
+            'P5',
+        ]);
+        button(el, id).click();
+        db.values.delete(SAVED_ROSTERS_KEY);
+        button(el, id).click();
+        await flush();
+        expect(notes).toEqual([
+            'Not updated: no build that can be saved for Cy.',
+            'Not updated: the list could not be written.',
+            'Not updated: that party is no longer saved (deleted, or removed by a sync).',
+        ]);
+        expect(names(el)).toEqual([]);
+    });
+
+    test('changed in another tab after the question: kept, shown as it is now, and asked again', async () => {
+        const { id } = await saveRoster('Crew', five());
+        const { el } = loadedEditor();
+        await openSave(el);
+        button(el, id).click();
+        const other = structuredClone(db.values.get(SAVED_ROSTERS_KEY));
+        other.parties[0].members = other.parties[0].members.slice(0, 2);
+        other.parties[0].updatedAt += 5;
+        db.values.set(SAVED_ROSTERS_KEY, other);
+        button(el, id).click();
+        await flush();
+        expect((await loadSavedRosters()).parties[0].members.map((m) => m.name)).toEqual(['P1', 'P2']);
+        expect(text(el)).toContain('Not updated: that party was changed in another tab or by a sync');
+        expect(button(el, id).textContent).toBe('Update');
+        button(el, id).click();
+        expect(text(el)).toContain('P1, P2 → Ann, Mill, Ann, Bo, Cy');
+        button(el, id).click();
+        await flush();
+        expect(text(el)).toContain('Updated "Crew" (5 players).');
+    });
+
+    test('a name being typed while the lists are read keeps the text and the focus', async () => {
+        await saveRoster('Crew', five());
+        const { el } = loadedEditor();
+        let release;
+        db.hold = new Promise((resolve) => (release = resolve));
+        el.querySelector('#mwi-csim-save-party-btn').click();
+        const input = el.querySelector('#mwi-csim-save-party-name');
+        input.value = 'Ra';
+        input.dispatchEvent(new Event('input'));
+        db.hold = null;
+        release();
+        await flush();
+        expect(names(el)).toEqual(['Crew']);
+        expect(document.activeElement.id).toBe('mwi-csim-save-party-name');
+        expect(document.activeElement.value).toBe('Ra');
+    });
+});
+
 describe('Load party', () => {
     async function openList(el) {
         el.querySelector('#mwi-csim-load-party-btn').click();

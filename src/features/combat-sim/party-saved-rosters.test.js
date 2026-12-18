@@ -34,6 +34,7 @@ const {
     saveParty,
     saveRoster,
     renameRoster,
+    updateRoster,
     removeRoster,
     loadSavedRosters,
     loadSavedParties,
@@ -234,6 +235,53 @@ describe('saving a roster', () => {
         const folded = mergeSavedRosters(db.values.get(SAVED_ROSTERS_KEY), stale);
         expect(folded.parties).toEqual([]);
         expect(folded.removed[id]).toBeGreaterThan(0);
+    });
+});
+
+describe('updating a roster', () => {
+    test('new players under the same id and name; the update beats an older copy on another device', async () => {
+        const { id } = await saveRoster('Crew', five());
+        const stale = structuredClone(db.values.get(SAVED_ROSTERS_KEY));
+        const { addedAt, updatedAt } = stale.parties[0];
+        expect(await updateRoster(id, five().slice(0, 2), updatedAt)).toMatchObject({
+            ok: true,
+            found: true,
+            name: 'Crew',
+        });
+        const [entry] = (await loadSavedRosters()).parties;
+        expect(entry).toMatchObject({ id, name: 'Crew', addedAt });
+        expect(entry.members).toHaveLength(2);
+        expect(entry.updatedAt).toBeGreaterThan(updatedAt);
+        const now = db.values.get(SAVED_ROSTERS_KEY);
+        for (const folded of [mergeSavedRosters(now, stale), mergeSavedRosters(stale, now)]) {
+            expect(folded.parties[0].members).toHaveLength(2);
+        }
+    });
+
+    test('one unsavable player, nobody, six players, or an unknown id: nothing is written', async () => {
+        const { id } = await saveRoster('Crew', five());
+        const before = structuredClone(db.values.get(SAVED_ROSTERS_KEY));
+        const at = before.parties[0].updatedAt;
+        const [first, ...rest] = five();
+        expect((await updateRoster(id, [{ ...first, dto: {} }, ...rest], at)).reason).toContain(first.name);
+        expect((await updateRoster(id, [], at)).ok).toBe(false);
+        expect((await updateRoster(id, [...five(), five()[0]], at)).reason).toContain('at most 5');
+        expect(await updateRoster('gone', five(), at)).toMatchObject({ ok: false, found: false });
+        expect(db.values.get(SAVED_ROSTERS_KEY)).toEqual(before);
+    });
+});
+
+describe('updating a roster changed since it was seen', () => {
+    test('the newer copy is left alone, and returned to be shown', async () => {
+        const { id } = await saveRoster('Crew', five());
+        const seen = db.values.get(SAVED_ROSTERS_KEY).parties[0].updatedAt;
+        await updateRoster(id, five().slice(0, 3), seen);
+        const before = structuredClone(db.values.get(SAVED_ROSTERS_KEY));
+        const result = await updateRoster(id, five().slice(0, 1), seen);
+        expect(result).toMatchObject({ ok: false, found: true, changed: true });
+        expect(result.saved.parties[0].members).toHaveLength(3);
+        expect(await updateRoster(id, five().slice(0, 1), undefined)).toMatchObject({ ok: false, changed: true });
+        expect(db.values.get(SAVED_ROSTERS_KEY)).toEqual(before);
     });
 });
 
