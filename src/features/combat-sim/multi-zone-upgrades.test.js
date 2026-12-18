@@ -89,6 +89,23 @@ describe('combineZoneUpgrades', () => {
         expect(r.zones.map((z) => z.gain)).toEqual([100, -200]);
     });
 
+    it('a free talisman swap repays only through a real weighted gain', () => {
+        const swap = (gain, significant = true) => {
+            const out = row('Slot 1: swap in Armor G6', { gain, cost: 0, noise: significant ? 0 : 50, significant });
+            return {
+                ...out,
+                deltas: { dps: 0, xp: 0, encounters: 0, deaths: 0, profit: Math.sign(gain) },
+                candidate: { ...out.candidate, type: 'talisman_swap', cost: 0, noPurchase: true, talismanSlot: 1 },
+            };
+        };
+        const repay = (a, b) =>
+            combineZoneUpgrades([zone('A', 50, [a]), zone('B', 50, [b])], 'profit').rows[0].weighted.repayHours;
+        expect(repay(swap(100), swap(100))).toBe(0);
+        expect(repay(swap(-100), swap(-100))).toBe(Infinity);
+        expect(repay(swap(100), swap(-300))).toBe(Infinity);
+        expect(repay(swap(1, false), swap(1, false))).toBe(Infinity);
+    });
+
     it('changing weights recomputes from the same analyses', () => {
         const scenarios = [
             zone('A', 75, [row('X', { gain: 100, noise: 0 })]),

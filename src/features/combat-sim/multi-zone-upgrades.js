@@ -265,8 +265,14 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
             const refuted = inWeight.some((z) => z.refuted);
             const unrankedSwap = inWeight.some((z) => z.unrankedSwap);
             const significant = !unpriced && Math.abs(gain) > SIGNIFICANCE_Z * sigma;
-            const repayHours =
-                obj !== 'profit' || unpriced || cost == null ? null : cost <= 0 ? 0 : gain > 0 ? cost / gain : Infinity;
+            // As the zone's own table (`freeSwapEconomics`): a free talisman swap repays only through a real gain
+            const idleFreeSwap = entry.candidate?.type === 'talisman_swap' && !(significant && gain > 0);
+            let repayHours = null;
+            if (obj === 'profit' && !unpriced && cost != null) {
+                if (idleFreeSwap) repayHours = Infinity;
+                else if (cost <= 0) repayHours = 0;
+                else repayHours = gain > 0 ? cost / gain : Infinity;
+            }
             out.weighted = {
                 gain,
                 sigma,
