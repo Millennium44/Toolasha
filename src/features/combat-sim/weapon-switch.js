@@ -1556,22 +1556,65 @@ export function sweepZonesFrom(combatZones, ticked) {
     };
 }
 
-/** Sort keys for a kit's best zone */
-export const ZONE_SORTS = { profit: 'profitPerHour', xp: 'xpPerHour', dps: 'dps' };
+/** Sort keys for a kit's best zone; `score` is the All Zones Score, added to each figure by {@link scoreFigures} */
+export const ZONE_SORTS = { score: 'score', profit: 'profitPerHour', xp: 'xpPerHour', dps: 'dps' };
 
 /**
- * Whether a kit clears a zone tier: it kills at least one encounter and never dies. A tier above is tried only after
- * one is cleared, and only cleared tiers can be a kit's best zone.
- * @param {Object} metrics - From `computeMetrics`
+ * Whether a zone's next tier is worth running: the All Zones run's own rule (all-zones-runner.js `decideSkip`), so not
+ * when both XP and profit fell from the tier below. Deaths do not stop the climb: the time they cost is already in
+ * both figures, and a kit that dies now and then can still earn more a tier up.
+ * @param {Object} metrics - From `computeMetrics`, the tier just run
+ * @param {Object|null} previous - The tier below it, or null at tier 0
  * @returns {boolean}
  */
-export function clearsZone(metrics) {
-    return Boolean(metrics) && metrics.deathsPerHour === 0 && metrics.encountersPerHour > 0;
+export function worthNextTier(metrics, previous) {
+    if (!(metrics?.encountersPerHour > 0)) return false;
+    return !(previous && metrics.xpPerHour < previous.xpPerHour && metrics.profitPerHour < previous.profitPerHour);
+}
+
+/**
+ * Give every figure of a sweep its Score: all kits' zone tiers in one pool, as rows of one All Zones table, so a
+ * kit's best zone and the order of the kits read the same number.
+ * @param {Map<string, Array<{metrics: Object}>>} figuresByKit
+ * @param {Function} scoreRows - ([{totalXP, profitDay}]) → the rows, each with a `score`
+ * @returns {Map<string, Array<Object>>} Copies, `metrics.score` added
+ */
+export function scoreFigures(figuresByKit, scoreRows) {
+    const rows = [];
+    for (const [key, figures] of figuresByKit) {
+        for (const figure of figures) {
+            const { xpPerHour, profitPerHour } = figure.metrics || {};
+            rows.push({ key, figure, totalXP: xpPerHour, profitDay: profitPerHour * 24 });
+        }
+    }
+    scoreRows(rows);
+    const out = new Map([...figuresByKit.keys()].map((key) => [key, []]));
+    for (const { key, figure, score } of rows) {
+        out.get(key).push({ ...figure, metrics: { ...figure.metrics, score } });
+    }
+    return out;
+}
+
+/**
+ * Order two figures by a sort, best first; equal ones (a Score is a whole number, so ties are common) by profit,
+ * then XP.
+ * @param {Object} a - Metrics
+ * @param {Object} b - Metrics
+ * @param {string} field - A metrics field, from {@link ZONE_SORTS}
+ * @returns {number}
+ */
+export function compareMetrics(a, b, field) {
+    for (const key of [field, 'profitPerHour', 'xpPerHour']) {
+        const left = Number.isFinite(a?.[key]) ? a[key] : -Number.MAX_VALUE;
+        const right = Number.isFinite(b?.[key]) ? b[key] : -Number.MAX_VALUE;
+        if (left !== right) return right - left;
+    }
+    return 0;
 }
 
 /**
  * How many zone runs an all-zones sweep can take at most: every tier of every zone for every kit (fewer in practice,
- * since a zone's higher tiers run only after a lower one is cleared).
+ * since a zone's climb ends once both XP and profit fall).
  * @param {Array<{maxTier: number}>} zones
  * @param {number} kitCount
  * @returns {number}
@@ -1581,26 +1624,24 @@ export function sweepRunCeiling(zones, kitCount) {
 }
 
 /**
- * A kit's best zone tier by a sort: the best cleared one, or, when it clears none, the best of all marked `dies`.
- * @param {Array<{zoneHrid: string, tier: number, metrics: Object, cleared: boolean}>} figures
+ * A kit's best zone tier by a sort.
+ * @param {Array<{zoneHrid: string, tier: number, metrics: Object}>} figures
  * @param {string} sort - A key of {@link ZONE_SORTS}
- * @returns {{zoneHrid: string, tier: number, metrics: Object, cleared: boolean, dies: boolean}|null}
+ * @returns {{zoneHrid: string, tier: number, metrics: Object}|null}
  */
-export function bestZone(figures, sort = 'profit') {
-    const field = ZONE_SORTS[sort] || ZONE_SORTS.profit;
-    const cleared = (figures || []).filter((f) => f.cleared);
-    const pool = cleared.length ? cleared : figures || [];
+export function bestZone(figures, sort = 'score') {
+    const field = ZONE_SORTS[sort] || ZONE_SORTS.score;
     let best = null;
-    for (const figure of pool) {
-        if (!best || (figure.metrics?.[field] ?? -Infinity) > (best.metrics?.[field] ?? -Infinity)) best = figure;
+    for (const figure of figures || []) {
+        if (!best || compareMetrics(figure.metrics, best.metrics, field) < 0) best = figure;
     }
-    return best ? { ...best, dies: !cleared.length } : null;
+    return best;
 }
 
 /**
- * Simulate several kits of one player on every zone each clears.
+ * Simulate several kits of one player on every zone.
  *
- * Each kit climbs each zone from tier 0, one tier at a time while it clears ({@link clearsZone}). Every run of one
+ * Each kit climbs each zone from tier 0, a tier at a time while that pays ({@link worthNextTier}). Every run of one
  * zone tier uses the same seed whichever kit it is (derived from one seed by the zone tier's place), and every run the
  * same worker count, so two kits' figures in one zone differ by the kit, not by luck. The runs go through the Combat
  * Sim's own seeded runner with this run's stop signal (the All Zones runner has no seed and one run at a time, so a
@@ -1668,7 +1709,7 @@ export async function runZoneSweep(params) {
     };
 
     const runTask = async (task) => {
-        const { kit, zone, zoneIndex, tier } = task;
+        const { kit, zone, zoneIndex, tier, below = null } = task;
         const party = playerDTOs.map((dto) => (dto?.hrid === playerHrid ? kit.dto : dto));
         const result = await runSim(
             {
@@ -1691,10 +1732,10 @@ export async function runZoneSweep(params) {
             priceCache: priceCacheFor(zone.zoneHrid),
             ...(Number.isFinite(saleTaxRate) ? { saleTaxRate } : {}),
         });
-        const cleared = clearsZone(metrics);
-        figures.get(kit.key).push({ zoneHrid: zone.zoneHrid, tier, metrics, cleared });
-        if (cleared && tier < (zone.maxTier || 0)) queue.unshift({ ...task, tier: tier + 1 });
-        else endChain(kit);
+        figures.get(kit.key).push({ zoneHrid: zone.zoneHrid, tier, metrics });
+        if (tier < (zone.maxTier || 0) && worthNextTier(metrics, below)) {
+            queue.unshift({ ...task, tier: tier + 1, below: metrics });
+        } else endChain(kit);
     };
 
     // Lanes take tasks as they come; a lane with nothing to take waits while another may still queue a tier above

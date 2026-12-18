@@ -817,10 +817,9 @@ describe('Zones: all zones, best for each kit', () => {
         select.value = value;
         select.dispatchEvent(new Event('change', { bubbles: true }));
     };
-    const fig = (zone, tier, profit, xp, cleared = true) => ({
+    const fig = (zone, tier, profit, xp) => ({
         zoneHrid: `/actions/combat/${zone}`,
         tier,
-        cleared,
         metrics: { ...metric(100), profitPerHour: profit, xpPerHour: xp },
     });
 
@@ -833,10 +832,12 @@ describe('Zones: all zones, best for each kit', () => {
         expect(mount.querySelector('[data-switch-sort]')).toBeNull();
         setSelect('[data-switch-zones]', 'all');
         expect([...mount.querySelectorAll('[data-switch-sort] option')].map((o) => o.textContent)).toEqual([
+            'Score',
             'Profit',
             'XP',
             'DPS',
         ]);
+        expect(mount.querySelector('[data-switch-sort]').value).toBe('score');
         // 3 + 2 tiers, two kits, the All Zones hours floored at 100: one line, the details in its tooltip
         const size = mount.querySelector('[data-switch-sweep-size]');
         expect(size.textContent).toBe('2 zones × 2 kits: up to 10 runs of 100 h ⓘ');
@@ -851,17 +852,14 @@ describe('Zones: all zones, best for each kit', () => {
             new Promise((resolve) => {
                 params.onKitDone('current', [fig('z1', 0, 50, 900), fig('z2', 1, 80, 100)]);
                 finish = () => {
-                    params.onKitDone('switched', [
-                        fig('z1', 2, 70, 2000),
-                        fig('z2', 0, 90, 10),
-                        fig('z2', 1, 999, 1, false),
-                    ]);
+                    params.onKitDone('switched', [fig('z1', 2, 70, 2000), fig('z2', 0, 90, 10)]);
                     resolve({ figures: new Map(), stopped: false, hours: 100, runs: 5 });
                 };
             });
         panel.open('player1');
         setSelect('[data-switch-zones]', 'all');
         pick('/items/cursed_bow');
+        setSelect('[data-switch-sort]', 'profit');
         press('[data-switch-run="compare"]');
         await flush();
         expect(runs.calls).toEqual([]);
@@ -871,7 +869,6 @@ describe('Zones: all zones, best for each kit', () => {
         expect(text()).toContain('Simulating zones');
         finish();
         await flush();
-        // The 999 profit tier killed the kit: never its best
         expect(text()).toContain('Best zone (Profit)');
         expect(text()).toContain('Best zone: Zone Two T0');
         expect(text()).toContain("the two kits' best zones can differ");
@@ -882,6 +879,61 @@ describe('Zones: all zones, best for each kit', () => {
         // The configured zone is another result
         setSelect('[data-switch-zones]', 'configured');
         expect(mount.querySelector('[data-switch-compare]')).toBeNull();
+    });
+
+    test('by Score: one pool across kits picks the zone, orders the rows and fills a Score column', async () => {
+        const scales = [];
+        panel.detach();
+        panel = new WeaponSwitchPanel({
+            mount,
+            // The host scores on the scale picked in All Zones
+            getContext: (hrid) => ({
+                ...context(hrid),
+                scoreZones: (rows) => {
+                    scales.push(rows.length);
+                    for (const row of rows) row.score = row.totalXP;
+                    return rows;
+                },
+            }),
+        });
+        runs.sweep = async (params) => {
+            params.onKitDone('current', [fig('z1', 0, 900, 10), fig('z2', 0, 5, 40)]);
+            params.onKitDone(params.kits[1].key, [fig('z1', 0, 1, 70), fig('z2', 1, 800, 20)]);
+            return { figures: new Map(), stopped: false, hours: 100, runs: 4 };
+        };
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        setSelect('[data-switch-zones]', 'all');
+        press('[data-switch-run="rank"]');
+        await flush();
+        const table = () => mount.querySelector('[data-switch-rank]');
+        const heads = () => [...table().querySelectorAll('th')].map((th) => th.textContent);
+        const first = () => table().querySelector('[data-switch-rank-row]');
+        expect(heads()).toEqual([
+            '#',
+            'Weapon (style)',
+            'Score',
+            'DPS',
+            'XP/hr',
+            'Profit/day',
+            'Deaths',
+            'Switch cost',
+        ]);
+        expect(scales.at(-1)).toBe(4);
+        expect(first().dataset.switchRankRow).toBe(runs.sweeps[0].kits[1].key);
+        expect(first().textContent).toContain('Best zone: Zone One T0');
+        expect(first().cells[2].textContent).toBe('70');
+        // Every row fills the table's width, waiting and greyed ones too
+        for (const row of table().querySelectorAll('[data-switch-rank-row]')) {
+            expect([...row.cells].reduce((sum, cell) => sum + cell.colSpan, 0)).toBe(8);
+        }
+        setSelect('[data-switch-sort]', 'profit');
+        expect(heads()).not.toContain('Score');
+        expect(first().dataset.switchRankRow).toBe('current');
+        for (const row of table().querySelectorAll('[data-switch-rank-row]')) {
+            expect([...row.cells].reduce((sum, cell) => sum + cell.colSpan, 0)).toBe(7);
+        }
+        expect(runs.sweeps).toHaveLength(1);
     });
 
     test('Rank stopped mid-sweep: a kit part way says best of how many zones; one never started waits', async () => {

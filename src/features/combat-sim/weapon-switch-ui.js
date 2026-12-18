@@ -23,6 +23,8 @@ import {
     TIER_MODES,
     ZONE_SORTS,
     bestZone,
+    compareMetrics,
+    scoreFigures,
     runZoneSweep,
     sweepRunCeiling,
     tierLabel,
@@ -38,6 +40,7 @@ import { saleTaxRateOf } from './upgrade-advisor.js';
 import { maxConcurrentSims } from './sim-performance-settings.js';
 import { outputTaxRate } from '../../utils/profit-helpers.js';
 import { formatKMB } from '../../utils/formatters.js';
+import { ladderScoreRows } from '../../utils/zone-score.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 
 const ACCENT = '#4fc3f7';
@@ -276,6 +279,17 @@ const METRICS = [
     { key: 'deaths', label: 'Deaths/hr', read: (m) => m.deathsPerHour, fmt: (v) => v.toFixed(2) },
 ];
 
+/** The All Zones Score of a kit's best zone, shown when the zones are ranked by it */
+const SCORE_METRIC = { key: 'score', label: 'Score', read: (m) => m.score, fmt: (v) => String(Math.round(v)) };
+
+/**
+ * @param {Object} result - A `sweepView`, or a configured-zone result
+ * @returns {Array<Object>} The figures it shows
+ */
+function metricsFor(result) {
+    return result.best && result.sort === 'score' ? [SCORE_METRIC, ...METRICS] : METRICS;
+}
+
 /**
  * One figure, marked when it rests on something unpriced: a drop counted as 0 makes the profit at least what is
  * shown (≥), a running cost counted as free at most (≤), both neither (?).
@@ -356,21 +370,23 @@ function kitCells(gameData, dto, kit) {
 }
 
 /** Labels of the all-zones sorts */
-const SORT_LABELS = { profit: 'Profit', xp: 'XP', dps: 'DPS' };
+const SORT_LABELS = { score: 'Score', profit: 'Profit', xp: 'XP', dps: 'DPS' };
 
 /**
  * An all-zones result read under one sort: each kit's best zone tier and its figures. A configured-zone result is
  * returned as it is. The sort is a view only: changing it re-reads the same runs.
  * @param {Object} result
  * @param {string} sort - A key of `ZONE_SORTS`
+ * @param {Function} [scoreRows] - The All Zones table's scorer, on the scale picked there
  * @returns {Object} The result with `metrics` and `best` by kit key
  */
-export function sweepView(result, sort) {
+export function sweepView(result, sort, scoreRows = ladderScoreRows) {
     if (!result?.sweep) return result;
     const metrics = new Map();
     const best = new Map();
+    const scored = scoreFigures(new Map([...result.sweep].map(([key, entry]) => [key, entry.figures])), scoreRows);
     for (const [key, entry] of result.sweep) {
-        const pick = bestZone(entry.figures, sort);
+        const pick = bestZone(scored.get(key), sort);
         if (!pick) continue;
         metrics.set(key, pick.metrics);
         best.set(key, {
@@ -389,8 +405,7 @@ export function sweepView(result, sort) {
  */
 export function bestZoneText(pick, result) {
     const name = result.zoneNames?.[pick.zoneHrid] || String(pick.zoneHrid).split('/').pop();
-    const where = `${name} T${pick.tier}`;
-    let text = pick.dies ? `Clears no zone without dying; best: ${where}` : `Best zone: ${where}`;
+    let text = `Best zone: ${name} T${pick.tier}`;
     if (!pick.complete) text += ` (stopped: best of ${pick.zonesRun} of ${result.zonesTotal} zones)`;
     return text;
 }
@@ -417,11 +432,11 @@ export function compareResultHtml(result) {
     html += row('Changed gear', '', next.gear);
     if (result.best) {
         const zoneCell = (key) => (result.best.get(key) ? esc(bestZoneText(result.best.get(key), result)) : '—');
-        html += row(`Best zone (${SORT_LABELS[result.sort] || 'Profit'})`, zoneCell('current'), zoneCell('switched'));
+        html += row(`Best zone (${SORT_LABELS[result.sort] || 'Score'})`, zoneCell('current'), zoneCell('switched'));
     }
     const base = metrics?.get('current');
     const switched = metrics?.get('switched');
-    for (const metric of METRICS) {
+    for (const metric of metricsFor(result)) {
         const a = base ? metric.read(base) : null;
         const b = switched ? metric.read(switched) : null;
         html += row(
@@ -482,14 +497,18 @@ export function rankResultHtml(result) {
     const unrun = rows.filter((r) => r.kit && !metrics.get(r.key));
     const greyed = rows.filter((r) => !r.kit);
     // All zones: by the sort picked for the best zone; one zone: by DPS
-    const field = result.best ? ZONE_SORTS[result.sort] || 'profitPerHour' : 'dps';
-    // A kit that clears no zone goes after every kit that clears one
-    const dies = (r) => Number(Boolean(result.best?.get(r.key)?.dies));
-    measured.sort((a, b) => dies(a) - dies(b) || (metrics.get(b.key)[field] || 0) - (metrics.get(a.key)[field] || 0));
+    const field = result.best ? ZONE_SORTS[result.sort] || ZONE_SORTS.score : 'dps';
+    measured.sort((a, b) => compareMetrics(metrics.get(a.key), metrics.get(b.key), field));
+    const columns = metricsFor(result);
     const td = 'padding:2px 6px; border-top:1px solid #2a2a2a; vertical-align:top;';
     let html = kitSaleHtml(rows.filter((r) => !r.current).map((r) => r.cost));
     html += `<table data-switch-rank style="width:100%; border-collapse:collapse; font-size:11px;">`;
-    html += `<tr>${['#', 'Weapon (style)', 'DPS', 'XP/hr', 'Profit/day', 'Deaths', 'Switch cost']
+    html += `<tr>${[
+        '#',
+        'Weapon (style)',
+        ...columns.map((c) => (c.key === 'deaths' ? 'Deaths' : c.label)),
+        'Switch cost',
+    ]
         .map((h) => `<th style="text-align:left; padding:2px 6px;">${h}</th>`)
         .join('')}</tr>`;
     measured.forEach((r, index) => {
@@ -505,21 +524,21 @@ export function rankResultHtml(result) {
                 : ''
         }<div style="font-size:10px; color:${GAME_COLORS.textDim};">Match: ${esc(MATCH_LABELS[match])}${
             r.current ? '' : ` · Tier: ${esc(tierLabel(result.tier ?? 'best'))}`
-        }</div></td>${METRICS.map((metric) => `<td style="${td}">${metricValueHtml(metric, m)}</td>`).join(
-            ''
-        )}<td style="${td}">${r.current ? '—' : costCellHtml(r.cost)}</td></tr>`;
+        }</div></td>${columns
+            .map((metric) => `<td style="${td}">${metricValueHtml(metric, m)}</td>`)
+            .join('')}<td style="${td}">${r.current ? '—' : costCellHtml(r.cost)}</td></tr>`;
     });
     for (const r of unrun) {
         html += `<tr data-switch-rank-row="${esc(r.key)}" style="opacity:0.6;"><td style="${td}">–</td><td style="${td}">${esc(
             r.weaponName
-        )} (${esc(r.styleLabel)})${unpricedNote(r.cost)}</td><td style="${td}" colspan="4">${stopped ? 'Not run (stopped)' : 'Waiting'}</td><td style="${td}">${
+        )} (${esc(r.styleLabel)})${unpricedNote(r.cost)}</td><td style="${td}" colspan="${columns.length}">${stopped ? 'Not run (stopped)' : 'Waiting'}</td><td style="${td}">${
             r.current ? '—' : costCellHtml(r.cost)
         }</td></tr>`;
     }
     for (const r of greyed) {
         html += `<tr data-switch-rank-row="${esc(r.key)}" data-unwearable style="opacity:0.45;"><td style="${td}">–</td><td style="${td}">${esc(
             r.styleLabel
-        )}</td><td style="${td}" colspan="5">${esc(r.reason)}</td></tr>`;
+        )}</td><td style="${td}" colspan="${columns.length + 1}">${esc(r.reason)}</td></tr>`;
     }
     html += '</table>';
     if (!measured.length && !unrun.length && greyed.length) {
@@ -559,7 +578,7 @@ export class WeaponSwitchPanel {
         /** `configured` (the Configure zone and tier) or `all` (every zone each kit clears) */
         this._zones = 'configured';
         /** How an all-zones result picks each kit's best zone; a view, not part of the key */
-        this._sort = 'profit';
+        this._sort = 'score';
         this._picked = '';
         /** @type {Map<string, Object>} Results by player hrid, mode, Match and weapon */
         this._results = new Map();
@@ -705,7 +724,7 @@ export class WeaponSwitchPanel {
             // A result that cannot be drawn says so; the controls above it still work
             let body;
             try {
-                const view = sweepView(result, this._sort);
+                const view = sweepView(result, this._sort, ctx.scoreZones);
                 body = view.mode === 'compare' ? compareResultHtml(view) : rankResultHtml(view);
             } catch (error) {
                 console.error('[WeaponSwitch] Result could not be drawn:', error);
@@ -771,7 +790,7 @@ export class WeaponSwitchPanel {
                 ctx.sweepZonesSource === 'all'
                     ? 'every zone (none ticked in All Zones)'
                     : 'the zones ticked in All Zones'
-            }. A zone's next tier runs only after a kit clears the one below (no deaths); single monsters and dungeons are left out.`;
+            }. A zone's next tier runs unless both XP and profit fell from the tier below. Deaths do not end the climb, since the time they cost is in both figures; single monsters and dungeons are left out.`;
             html += `<div data-switch-sweep-size title="${esc(detail)}" style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${zones.length} ${
                 ctx.sweepZonesSource === 'all' ? '' : 'ticked '
             }zones × ${kits} kits: up to ${tiers * kits} runs of ${hours} h ⓘ</div>`;
@@ -847,7 +866,7 @@ export class WeaponSwitchPanel {
             this._status = '';
             this.render();
         } else if (target.matches?.('[data-switch-sort]')) {
-            this._sort = ZONE_SORTS[target.value] ? target.value : 'profit';
+            this._sort = ZONE_SORTS[target.value] ? target.value : 'score';
             this.render();
         } else if (target.matches?.('[data-switch-tier]')) {
             this._tier = /^\d+$/.test(target.value) ? Number(target.value) : target.value;

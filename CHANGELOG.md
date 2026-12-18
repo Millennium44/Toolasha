@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Switch weapon: all zones ranked by Score
+
+- All zones now defaults to ranking by Score, worked out as in the All Zones table, with every kit's zones scored together. Profit, XP and DPS are still there.
+- A kit keeps climbing tiers until both XP and profit fall. Before, a single death in 100 hours stopped it, so many kits were judged at T0.
+
 ### Switch weapon ranks one-handed and two-handed weapons apart
 
 When a style has both at the same tier, each gets its own row, so Taurus Slasher and Sundering Crossbow are ranked beside Regal Sword and Cursed Bow. Before, only the cheaper one ran. A row still waiting to run also names what its cost leaves out.
