@@ -1708,10 +1708,12 @@ export class SimEditor {
         const owner = dataManager.getCurrentCharacterId?.() ?? null;
         const token = this._savedToken;
         const players = this._rosterForSaving();
+        // The copy on screen is the one agreed to: a later one in storage is not overwritten
+        const seen = this._savedLists?.rosters.find((p) => p.id === id)?.updatedAt;
         this._savedBusy = true;
         let result;
         try {
-            result = await updateRoster(id, players);
+            result = await updateRoster(id, players, seen);
         } finally {
             this._savedBusy = false;
         }
@@ -1724,6 +1726,9 @@ export class SimEditor {
         } else {
             let why = 'the list could not be written';
             if (result.reason) why = result.reason;
+            else if (result.changed)
+                why =
+                    'that party was changed in another tab or by a sync; it is shown as it is now, press Update again';
             else if (!result.found && result.saved && !result.saved.parties.some((p) => p.id === id))
                 why = 'that party is no longer saved (deleted, or removed by a sync)';
             this._setSavedNote(`Not updated: ${why}.`, true);

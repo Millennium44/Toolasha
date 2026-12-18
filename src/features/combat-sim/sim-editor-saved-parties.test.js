@@ -358,6 +358,27 @@ describe('Save party: update one already saved', () => {
         expect(names(el)).toEqual([]);
     });
 
+    test('changed in another tab after the question: kept, shown as it is now, and asked again', async () => {
+        const { id } = await saveRoster('Crew', five());
+        const { el } = loadedEditor();
+        await openSave(el);
+        button(el, id).click();
+        const other = structuredClone(db.values.get(SAVED_ROSTERS_KEY));
+        other.parties[0].members = other.parties[0].members.slice(0, 2);
+        other.parties[0].updatedAt += 5;
+        db.values.set(SAVED_ROSTERS_KEY, other);
+        button(el, id).click();
+        await flush();
+        expect((await loadSavedRosters()).parties[0].members.map((m) => m.name)).toEqual(['P1', 'P2']);
+        expect(text(el)).toContain('Not updated: that party was changed in another tab or by a sync');
+        expect(button(el, id).textContent).toBe('Update');
+        button(el, id).click();
+        expect(text(el)).toContain('P1, P2 → Ann, Mill, Ann, Bo, Cy');
+        button(el, id).click();
+        await flush();
+        expect(text(el)).toContain('Updated "Crew" (5 players).');
+    });
+
     test('a name being typed while the lists are read keeps the text and the focus', async () => {
         await saveRoster('Crew', five());
         const { el } = loadedEditor();

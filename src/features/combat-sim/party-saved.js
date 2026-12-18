@@ -555,26 +555,37 @@ export function saveRoster(name, players) {
  * saved refuses the whole update: the copy it would drop them from may be the only one.
  * @param {string} id
  * @param {Array<{name: string, dto: Object, gameMode?: string}>} players - Up to {@link MAX_ROSTER_PLAYERS}
- * @returns {Promise<{ok: boolean, saved: Object, found: boolean, name: string|null, reason?: string}>} `found` false:
- *   it was deleted meanwhile, and nothing was written; `reason` says why the players were refused
+ * @param {number} seenUpdatedAt - The `updatedAt` of the copy the player agreed to replace: a copy another tab or a
+ *   pull has changed since is left alone (`changed`), as this write would win every later fold over it
+ * @returns {Promise<{ok: boolean, saved: Object, found: boolean, changed: boolean, name: string|null,
+ *   reason?: string}>} `found` false: it was deleted meanwhile, and nothing was written; `reason` says why the
+ *   players were refused
  */
-export async function updateRoster(id, players) {
+export async function updateRoster(id, players, seenUpdatedAt) {
     const { kept, skipped } = membersForSaving(players);
     let reason = '';
     if (skipped.length) reason = `no build that can be saved for ${skipped.map((s) => s.name).join(', ')}`;
     else if (!kept.length) reason = ROSTERS.noneToSave;
     else if (kept.length > ROSTERS.maxMembers) reason = ROSTERS.tooMany;
-    if (reason) return { ok: false, saved: await loadRecord(ROSTERS), found: true, name: null, reason };
+    if (reason) return { ok: false, saved: await loadRecord(ROSTERS), found: true, changed: false, name: null, reason };
     const result = await mutateSaved(SAVED_ROSTERS_KEY, (saved, now) => {
         const roster = saved.parties.find((p) => p.id === id);
         if (!roster) return { write: false, found: false };
+        if (roster.updatedAt !== seenUpdatedAt) return { write: false, found: true, changed: true };
         roster.members = kept;
         // Later than its last change even on a clock that is behind, so the update wins the fold
         roster.updatedAt = Math.max(now, (roster.updatedAt || 0) + 1);
         return { write: true, found: true, name: roster.name };
     });
     const found = Boolean(result.outcome?.found);
-    return { ok: result.ok && found, saved: result.saved, found, name: result.outcome?.name || null };
+    const changed = Boolean(result.outcome?.changed);
+    return {
+        ok: result.ok && found && !changed,
+        saved: result.saved,
+        found,
+        changed,
+        name: result.outcome?.name || null,
+    };
 }
 
 /**
