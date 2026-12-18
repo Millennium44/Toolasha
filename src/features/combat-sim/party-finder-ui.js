@@ -1067,10 +1067,14 @@ export class PartyFinderTab {
                 const picks = this._savedPicks(party, members);
                 const rows = members.map((member, index) => {
                     // Saved picks stand until the player changes them this session
-                    const { rowId, choice, auras, ownAuras } = picks[index];
+                    const { rowId, choice, auras, ownChoice, ownAuras } = picks[index];
                     this._partyChoices.set(rowId, choice);
                     this._partyAuras.set(rowId, auras);
-                    this._savedSeeds.set(rowId, { choice: member.choice, auras: ownAuras ? null : auras });
+                    // None for one changed here, so a sync that matches it for a while does not take it over
+                    this._savedSeeds.set(rowId, {
+                        choice: ownChoice ? null : choice,
+                        auras: ownAuras ? null : auras,
+                    });
                     return {
                         characterID: ids[index],
                         characterName: member.name,
@@ -1904,7 +1908,7 @@ export class PartyFinderTab {
      * @param {Object} party - A saved party
      * @param {Array<Object>} members - Its members that can be loaded
      * @returns {Array<{rowId: string, choice: string, auras: {auras: Array, includeAsBuilt: boolean},
-     *   ownAuras: boolean}>}
+     *   ownChoice: boolean, ownAuras: boolean}>}
      * @private
      */
     _savedPicks(party, members) {
@@ -1914,11 +1918,13 @@ export class PartyFinderTab {
             const seed = this._savedSeeds.get(rowId);
             const choice = this._partyChoices.get(rowId);
             const auras = this._partyAuras.get(rowId);
+            const ownChoice = choice !== undefined && choice !== seed?.choice;
             const ownAuras = auras !== undefined && auras !== seed?.auras;
             return {
                 rowId,
-                choice: choice !== undefined && choice !== seed?.choice ? choice : member.choice,
+                choice: ownChoice ? choice : member.choice,
                 auras: ownAuras ? auras : { auras: member.auras, includeAsBuilt: member.includeAsBuilt },
+                ownChoice,
                 ownAuras,
             };
         });

@@ -2755,6 +2755,23 @@ describe('saved parties', () => {
             ]);
         });
 
+        test('a pick made here stays when a sync matches it and then moves on', async () => {
+            const sync = async (choice, at) => {
+                state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Bob', 10, { choice })], at)]);
+                announceSyncPullApplied({ settings: ['combatSimSavedParties'] });
+                await flush();
+            };
+            const shownPick = () => partyChoice(partyRows()[0].dataset.pfPartyMember).value;
+            state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Bob', 10)])]);
+            await mountTab();
+            await choose('saved:sp-1');
+            pick(partyRows()[0].dataset.pfPartyMember, 'never');
+            await sync('never', 9);
+            expect(shownPick()).toBe('never');
+            await sync('always', 10);
+            expect(shownPick()).toBe('never');
+        });
+
         test('asked again when the editor or the saved copy changed after the question', async () => {
             state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Ann', 10)])]);
             editorWith(['Bo']);
