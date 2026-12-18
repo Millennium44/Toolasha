@@ -3,6 +3,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const state = vi.hoisted(() => ({
     charId: 7,
+    gameMode: 'standard',
     inventory: [],
     actions: [],
     details: {},
@@ -61,6 +62,7 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         off: (event, fn) => state.dmHandlers.get(event)?.delete(fn),
         getCurrentCharacterId: () => state.charId,
+        getCurrentCharacterGameMode: () => state.gameMode,
         getInventory: () => state.inventory,
         get characterData() {
             return state.characterData;
@@ -257,6 +259,7 @@ async function startWalk(entries = [CRYSTAL, GEM]) {
 beforeEach(() => {
     vi.useFakeTimers();
     state.charId = 7;
+    state.gameMode = 'standard';
     state.actions = [];
     state.protectedCategory = null;
     state.successRate = 0.6;
@@ -997,6 +1000,17 @@ describe('the walk', () => {
             walk.reset();
             await startWalk([GEM]);
             expect(count()).toBe(without);
+        });
+
+        test('an Iron Cow character is offered no catalyst to buy and no market link', async () => {
+            state.gameMode = 'ironcow';
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            expect(text()).toContain('Step 1 of 2');
+            expect(text()).not.toContain('buy catalysts for this walk');
+            expect(walkPanel().querySelector('[data-role="market"]')).toBeNull();
+            expect(walk.currentStep().catalyst.buyHrid).toBeNull();
         });
 
         test('nothing short goes straight to step 1, and so does a catalyst with no seller', async () => {

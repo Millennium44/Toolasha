@@ -59,6 +59,7 @@ import {
 } from '../../utils/transmute-queue-items.js';
 import { consumablesPanel } from '../../utils/bundle-bridge.js';
 import { getItemPrices } from '../../utils/market-data.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { showToast } from '../../utils/toast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
@@ -568,7 +569,10 @@ class TransmuteQueueWalk {
         } catch (error) {
             console.error('[TransmuteQueueWalk] Catalyst figures failed:', error);
         }
-        const choice = chooseCatalyst(answer, ownedCatalystCount);
+        let choice = chooseCatalyst(answer, ownedCatalystCount);
+        // An Iron Cow character cannot buy a catalyst: the best one it holds none of is not advice it can take, so
+        // no buy line, no market link and no catalyst in the pre-walk buy list
+        if (isIronCowCharacter()) choice = { ...choice, best: null, buyHrid: null };
         step.catalyst = choice;
         step.buyCount = null;
         // The count of the best catalyst the whole stack uses, whether or not any is held: the buy plan subtracts what
