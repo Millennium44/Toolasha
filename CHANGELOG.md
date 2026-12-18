@@ -6,29 +6,65 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Inventory dots stay under the tab bar
+### Retransmute in item tooltips
 
-The alchemy-beats-selling dots of items scrolled up under the inventory's tab bar no longer show on top of the tab icons.
+The alchemy Profits section of an item tooltip now has a Retransmute line under Transmute, the same per-hour and per-action figure the alchemy panel shows, when retransmuting the outputs beats selling them.
 
-### Merged crafting walk setting found by its button name
+### Transmute calculator: best catalyst and a tidier layout
 
-The setting behind the task board's "Merged crafting walk" button now carries that name, so searching settings for it finds it.
+The book calculator now picks the catalyst that makes each book cheapest by default and says which it chose. Its verdict comes first, prices and Keep/Sell/Retransmute sit in one table, details fold away, and the whole section can be collapsed.
+
+### Catalysts needed for your queue
+
+The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
+
+### Inventory dot when alchemy beats selling
+
+An optional small dot marks +0 inventory items where transmuting, coinifying or decomposing pays more per hour than selling, after your gold rate. Its hover names the action and says what doing it to the copies in your bag earns over selling them. The Bulk Sell hint says the same. Off by default; Iron Cow characters get none.
+
+### Bulk sell says when to transmute instead
+
+When the Bulk Sell Assistant reaches an item that transmutes for more per hour than selling it, the strip says so and Skip keeps it; kept items are listed when the run ends.
+
+### Get it by transmuting for any item, in the dictionary and Lookup
+
+The transmute calculator now covers every item another item transmutes into (essences, charms, Philosopher's Stone), not only ability books. Best Items' Lookup tab shows it under a transmute route: best catalyst, how many inputs to buy, cost, time and whether buying is cheaper, using your keep list and drop choices. A small amount is charged for the whole inputs it takes, less what the spare outputs are worth by your Keep/Sell choice, and the dictionary and Lookup now give the same answer. The how many? links open Lookup on that item.
+
+### Ability books: get them by transmuting
+
+The Item Dictionary book calculator now shows how many books from the same transmute group it takes to reach your target level, at your own success rate, with coins, side books and a likely range. Enter your own prices and it says whether transmuting beats buying, and the price at which it stops paying.
+
+### Queue alchemy from a custom tab
+
+Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each with its most profitable action (Coinify, Decompose or Transmute) on repeat with the best catalyst you hold, one press per item.
+
+### Listing notifications say what finished
+
+The "market listing has finished" notification now names each one, such as "Bought 10 Egg for up to 70 — ready to collect, 150 coins back" or "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect", with up to three listed when several finish at once.
+
+### Will a pro enhancer sell to your bid?
+
+The Buy Listing form for an enhanced item now shows what a pro enhancer would earn per hour making it and selling to you at the price you typed, and the lowest bid that pays them. The Pro enhancement path in the item tooltip shows the same rate at the current market price.
+
+### Overbid panel can keep one listing quiet
+
+A listing can now be silenced on its own: it leaves the Overbid count and alerts, shows dimmed under Show hidden with a way to undo, and comes back once a better price beats it, you change its price, or it closes. Another script can silence a listing this way when you choose to hold it.
+
+### Profit per hour in alchemy history
+
+The Transmute, Coinify and Decompose history tables show Profit/h for each session and per input item, so you can compare inputs by what they earn for your time. Older sessions without an end time are estimated from your current action time and marked ≈.
 
 ### Search finds settings by their button names
 
-Typing what a Toolasha button says in Ctrl+K now finds the setting that adds it, and the help of about a dozen settings now names the buttons they add, so the settings search finds them too.
+Typing what a Toolasha button says in Ctrl+K now finds the setting that adds it, and the help of about a dozen settings now names the buttons they add, so the settings search finds them too. The "Merged crafting walk" setting's label now carries the button's name.
 
 ### What's New no longer loses new settings on a quick reload
 
 A page reload or close between startup and the popup used to mark a build's new settings as seen without ever listing them. They are now listed on the next load, and a setting already kept off is not switched off again.
 
-### Big amounts in settings show commas
+### Transmute totals for bulk inputs
 
-The gold rate box now shows 3,300,000 instead of 3300000, and the bulk sell minimum stack value works the same way, so it also accepts amounts like 1.5m.
-
-### Inventory dot covers coinify and decompose
-
-The dot on inventory items, and the Bulk Sell hint, now mark an item when coinifying or decomposing it beats selling, not only transmuting; the hover names the action that wins. The dot's hover also says what doing it to the +0 copies in your bag earns over selling them, since the hourly rate assumes a copy for every attempt. Iron Cow characters, which cannot sell on the market, get no dot.
+Inputs transmuted two or more at a time, such as Egg, were flagged as impossible counts on every session, which blanked their Net and totals in Transmute History. They now total normally.
 
 ### Transmute calculator's catalyst follows what you hold
 
@@ -42,77 +78,29 @@ An item tooltip's Retransmute line is now worked out with the same best catalyst
 
 The calculator's last column is named for what you get, such as "Cost per Impale" ("Cost each" for items that are not books), and a negative cost, where transmuting leaves you ahead, is drawn in your profit color.
 
-### Custom tab headers no longer shift on hover
-
-The edit buttons that appear when you hover a custom tab's header keep their space, so header buttons stay put.
-
-### Overbid panel can keep one listing quiet
-
-A listing can now be silenced on its own: it leaves the Overbid count and alerts, shows dimmed under Show hidden with a way to undo, and comes back once a better price beats it, you change its price, or it closes. Another script can silence a listing this way when you choose to hold it.
-
-### Get it by transmuting for any item, in the dictionary and Lookup
-
-The transmute calculator now covers every item another item transmutes into (essences, charms, Philosopher's Stone), not only ability books. Best Items' Lookup tab shows it under a transmute route: best catalyst, how many inputs to buy, cost, time and whether buying is cheaper, using your keep list and drop choices. A small amount is charged for the whole inputs it takes, less what the spare outputs are worth by your Keep/Sell choice, and the dictionary and Lookup now give the same answer. The how many? links open Lookup on that item.
-
-### Queue alchemy from a custom tab
-
-Turn on "Show a Queue alchemy button" in a custom tab's editor, and its header gets a button that walks the tab's items through Alchemy, queueing each with its most profitable action (Coinify, Decompose or Transmute) on repeat with the best catalyst you hold, one press per item.
-
-### Inventory dot when transmuting beats selling
-
-An optional small dot marks +0 inventory items where transmuting pays more per hour than selling, after your gold rate; hover it for the figure. Off by default.
-
-### Bulk sell says when to transmute instead
-
-When the Bulk Sell Assistant reaches an item that transmutes for more per hour than selling it, the strip says so and Skip keeps it; kept items are listed when the run ends.
-
 ### Queue catalyst estimate notes retransmuting
 
 The Queued Actions catalyst total now says "(expected, counting retransmuted outputs)" when it counts items that transmute back into themselves or outputs of an earlier queued transmute.
-
-### Listing notifications say what finished
-
-The "market listing has finished" notification now names each one, such as "Bought 10 Egg for up to 70 — ready to collect, 150 coins back" or "Sold 2 Wheat +7 at 5,000 — 9,600 coins to collect", with up to three listed when several finish at once.
-
-### Catalysts needed for your queue
-
-The Queued Actions panel now shows how many catalysts each queued transmute, coinify or decompose will use, and a footer total per catalyst against what you hold, in red when you are short. Endless repeats are counted over the panel's 24-hour window.
-
-### Tidier "Instead of" lines in item tooltips
-
-The Instead of buying and Instead of selling lines now sit under their own headings like the Profits section, one bullet per route with the hourly figure first. Everyone moves to hourly-first once; "Saving per unit" is still an option in the setting.
 
 ### Pointers to the transmute calculator
 
 An ability book you can get by transmuting now says where to work out amounts: its tooltip points to the item dictionary's Get it by transmuting section, and the Best Items breakdown has a "how many?" link that opens it.
 
-### Retransmute in item tooltips
+### Tidier "Instead of" lines in item tooltips
 
-The alchemy Profits section of an item tooltip now has a Retransmute line under Transmute, the same per-hour and per-action figure the alchemy panel shows, when retransmuting the outputs beats selling them.
-
-### Transmute calculator: best catalyst and a tidier layout
-
-The book calculator now picks the catalyst that makes each book cheapest by default and says which it chose. Its verdict comes first, prices and Keep/Sell/Retransmute sit in one table, details fold away, and the whole section can be collapsed.
-
-### Will a pro enhancer sell to your bid?
-
-The Buy Listing form for an enhanced item now shows what a pro enhancer would earn per hour making it and selling to you at the price you typed, and the lowest bid that pays them. The Pro enhancement path in the item tooltip shows the same rate at the current market price.
-
-### Ability books: get them by transmuting
-
-The Item Dictionary book calculator now shows how many books from the same transmute group it takes to reach your target level, at your own success rate, with coins, side books and a likely range. Enter your own prices and it says whether transmuting beats buying, and the price at which it stops paying.
-
-### Transmute totals for bulk inputs
-
-Inputs transmuted two or more at a time, such as Egg, were flagged as impossible counts on every session, which blanked their Net and totals in Transmute History. They now total normally.
-
-### Profit per hour in alchemy history
-
-The Transmute, Coinify and Decompose history tables show Profit/h for each session and per input item, so you can compare inputs by what they earn for your time. Older sessions without an end time are estimated from your current action time and marked ≈.
+The Instead of buying and Instead of selling lines now sit under their own headings like the Profits section, one bullet per route with the hourly figure first. Everyone moves to hourly-first once; "Saving per unit" is still an option in the setting.
 
 ### Upgrade analysis works under test-server rules
 
 With the Combat Simulator's Test-server rules box ticked, Upgrade runs every upgrade on the test server's game data. Steps that need a test-only item, or a recipe or bill the test server changed, are still measured but listed as unpriced instead of ranked.
+
+### Big amounts in settings show commas
+
+The gold rate box now shows 3,300,000 instead of 3300000, and the bulk sell minimum stack value works the same way, so it also accepts amounts like 1.5m.
+
+### Custom tab headers no longer shift on hover
+
+The edit buttons that appear when you hover a custom tab's header keep their space, so header buttons stay put.
 
 <!-- shipped in 3.100.0 -->
 
