@@ -789,12 +789,60 @@ class AlchemyProfitCalculator {
         catalystChoice = null,
         actionContext = null
     ) {
+        return this.calculateAlchemyMetrics(
+            'transmute',
+            itemHrid,
+            useLiveSetup,
+            teaBonusOverride,
+            catalystChoice,
+            actionContext
+        );
+    }
+
+    /**
+     * The price-independent figures of one alchemy action on one item: its success rate, its
+     * attempts per hour, and for coinify the coins it pays per attempt. An unpriced input (an
+     * enhanced item with no orders) makes the profit unknown, not the item's success rate,
+     * speed or coin payout, so the XP and Cash lines read these when the profit calculators
+     * return null. The same terms the profit calculators use with a forced catalyst: base rate,
+     * catalyst, the context's tea and the under-level penalty; speed from the same action stats.
+     * Never a profit figure.
+     * @param {'coinify'|'decompose'|'transmute'} actionType
+     * @param {string} itemHrid - Item HRID
+     * @param {boolean} [useLiveSetup=false] - Use the queued/live catalyst and drinks
+     * @param {number|null} [teaBonusOverride=null]
+     * @param {'none'|'typeSpecific'|'prime'|null} [catalystChoice=null]
+     * @param {Object|null} [actionContext=null]
+     * @returns {{successRate:number,actionsPerHour:number,incomePerAttempt?:number}|null} Null
+     *   when the item cannot take this action; `incomePerAttempt` only for coinify
+     */
+    calculateAlchemyMetrics(
+        actionType,
+        itemHrid,
+        useLiveSetup = false,
+        teaBonusOverride = null,
+        catalystChoice = null,
+        actionContext = null
+    ) {
         try {
             const gameData = dataManager.getInitClientData();
             const itemDetails = dataManager.getItemDetails(itemHrid);
-            const actionDetails = gameData?.actionDetailMap?.['/actions/alchemy/transmute'];
-            const baseSuccessRate = itemDetails?.alchemyDetail?.transmuteSuccessRate || 0;
+            const actionDetails = gameData?.actionDetailMap?.[`/actions/alchemy/${actionType}`];
+            const baseSuccessRate = this.baseSuccessRateFor(actionType, itemDetails);
             if (!gameData || !itemDetails || !actionDetails || baseSuccessRate <= 0) return null;
+            // The same eligibility the profit calculators check
+            if (actionType === 'coinify' && itemDetails.alchemyDetail?.isCoinifiable !== true) return null;
+            if (actionType === 'decompose' && !itemDetails.alchemyDetail?.decomposeItems) return null;
+            // Coins are never taxed or priced: sell price x bulk x 5 on each success
+            const bulkMultiplier = itemDetails.alchemyDetail?.bulkMultiplier || 1;
+            const coinsPerSuccess =
+                actionType === 'coinify'
+                    ? (itemDetails.sellPrice || 0) * bulkMultiplier * COINIFY_COINS_PER_SELL_PRICE
+                    : null;
+            const withIncome = (metrics) =>
+                coinsPerSuccess === null
+                    ? metrics
+                    : { ...metrics, incomePerAttempt: coinsPerSuccess * metrics.successRate };
 
             const itemLevel = itemDetails.itemLevel || 1;
             const resolvedContext = actionContext ?? resolveActionContext('/action_types/alchemy');
@@ -853,7 +901,7 @@ class AlchemyProfitCalculator {
                     resolvedTeaBonus,
                     levelPenalty
                 ).total;
-                return Number.isFinite(actionsPerHour) ? { successRate, actionsPerHour } : null;
+                return Number.isFinite(actionsPerHour) ? withIncome({ successRate, actionsPerHour }) : null;
             }
 
             // The XP picker has no trustworthy profit basis for choosing a
@@ -865,9 +913,9 @@ class AlchemyProfitCalculator {
                 resolvedTeaBonus,
                 levelPenalty
             ).total;
-            return Number.isFinite(actionsPerHour) ? { successRate, actionsPerHour } : null;
+            return Number.isFinite(actionsPerHour) ? withIncome({ successRate, actionsPerHour }) : null;
         } catch (error) {
-            console.error('[AlchemyProfitCalculator] Failed to calculate transmute metrics:', error);
+            console.error(`[AlchemyProfitCalculator] Failed to calculate ${actionType} metrics:`, error);
             return null;
         }
     }

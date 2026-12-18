@@ -1571,6 +1571,43 @@ class ActionTimeDisplay {
     }
 
     /**
+     * The success rate, attempts per hour and (coinify) coins per attempt of a queued alchemy
+     * row, for its XP and Cash lines: the row's profit result when it has one, else the
+     * calculator's price-independent metrics for the same item, catalyst and context. An
+     * unpriced input leaves the profit unknown, never the item's success rate or payout. Never
+     * read for a profit figure: the fallback carries none.
+     * @param {Object|null} actionObj - The queued alchemy action
+     * @returns {{successRate: number, actionsPerHour: number, incomePerAttempt?: number}|null}
+     */
+    alchemyRowMetrics(actionObj) {
+        if (!actionObj?.primaryItemHash) return null;
+        const profitData = this.calculateAlchemyProfitForAction(actionObj);
+        if (profitData) return profitData;
+        const alchemyType = getAlchemyTypeFromActionHrid(actionObj.actionHrid);
+        if (!['coinify', 'decompose', 'transmute'].includes(alchemyType)) return null;
+        const { itemHrid } = this.parseItemHash(actionObj.primaryItemHash);
+        if (!itemHrid) return null;
+        const catalystChoice = this.queuedCatalystChoice(actionObj);
+        const context = this.queuedActionContext(dataManager.getActionDetails(actionObj.actionHrid), actionObj);
+        if (alchemyType === 'transmute') {
+            return (
+                alchemyProfitCalculator.calculateTransmuteMetrics?.(itemHrid, true, null, catalystChoice, context) ??
+                null
+            );
+        }
+        return (
+            alchemyProfitCalculator.calculateAlchemyMetrics?.(
+                alchemyType,
+                itemHrid,
+                true,
+                null,
+                catalystChoice,
+                context
+            ) ?? null
+        );
+    }
+
+    /**
      * A queued alchemy row's experience, from the item it alchemizes.
      *
      * The alchemy panel's own figure: base XP from the item's level and the alchemy type, times
@@ -1587,17 +1624,7 @@ class ActionTimeDisplay {
         if (!actionObj?.primaryItemHash) return none;
         const { itemHrid } = this.parseItemHash(actionObj.primaryItemHash);
         const alchemyType = getAlchemyTypeFromActionHrid(actionObj.actionHrid);
-        const profitData = this.calculateAlchemyProfitForAction(actionObj);
-        const metrics =
-            !profitData && actionObj.actionHrid === '/actions/alchemy/transmute'
-                ? alchemyProfitCalculator.calculateTransmuteMetrics?.(
-                      itemHrid,
-                      true,
-                      null,
-                      this.queuedCatalystChoice(actionObj),
-                      this.queuedActionContext(dataManager.getActionDetails(actionObj.actionHrid), actionObj)
-                  )
-                : profitData;
+        const metrics = this.alchemyRowMetrics(actionObj);
         if (!itemHrid || !alchemyType || !metrics) return none;
         if (!Number.isFinite(metrics.successRate) || !Number.isFinite(metrics.actionsPerHour)) return none;
 
@@ -6133,8 +6160,18 @@ class ActionTimeDisplay {
                             profitDiv.innerHTML = html;
                         }
                     }
-                } else if (actionsToCalculate[index].isReachable !== false) {
-                    hasIncompleteProfitData = true;
+                } else {
+                    const action = actionsToCalculate[index];
+                    if (action.isReachable !== false) hasIncompleteProfitData = true;
+                    // No Profit line (unknown, never a zero), but a coinify row's Cash does not
+                    // depend on the price of what went in, so it still shows
+                    if (action.divIndex !== undefined) {
+                        const cashHtml = this.buildQueueCoinifyCashLine(action).replace(/^<br>/, '');
+                        const profitDiv = cashHtml
+                            ? document.querySelector(`.mwi-queue-action-profit[data-div-index="${action.divIndex}"]`)
+                            : null;
+                        if (profitDiv) profitDiv.innerHTML = cashHtml;
+                    }
                 }
             });
 
@@ -6425,8 +6462,9 @@ class ActionTimeDisplay {
 
     /**
      * The "Cash" line (plus its optional Cowbells line) for a queued coinify row, appended after
-     * the row's own Profit line. Empty for every other action type, or when the row's calculator
-     * call could not price an attempt (no market data for the item, no coinify recipe, etc).
+     * the row's own Profit line. Empty for every other action type, or when there is no
+     * per-attempt figure at all (the item cannot be coinified). An unpriced input still has one:
+     * the coins do not depend on what went in.
      * @param {Object} action - Queued action with {actionHrid, primaryItemHash, count}
      * @returns {string} HTML fragment (possibly empty)
      */
@@ -6435,8 +6473,8 @@ class ActionTimeDisplay {
         const actionsCount = action.count ?? 0;
         if (!actionsCount) return '';
 
-        const profitData = this.calculateAlchemyProfitForAction(action);
-        const cashTotal = this.coinifyCashFor(profitData, actionsCount);
+        // Price-independent: an unpriced input leaves Profit unknown, not the coins paid out
+        const cashTotal = this.coinifyCashFor(this.alchemyRowMetrics(action), actionsCount);
         if (cashTotal === null) return '';
 
         const cashColor = config.getSettingValue('color_profit', '#4ade80');
@@ -6447,6 +6485,27 @@ class ActionTimeDisplay {
             `<span style="color: ${cashColor};" title="${tooltip}">+${formatLargeNumber(Math.round(cashTotal))}</span>`;
         html += this.buildCoinifyCowbellsLine(cashTotal);
         return html;
+    }
+
+    /**
+     * The action bar's coinify "Cash: +N/hr" line (and its Cowbells line), from the row's profit
+     * result or, when the input is unpriced, the calculator's price-independent metrics.
+     * @param {Object} action - The running coinify action
+     * @param {Object|null} [profitData] - Its profit result, when there is one
+     * @returns {string} HTML starting with `<br>`, or empty when there is no per-attempt figure
+     */
+    barCoinifyCashHtml(action, profitData = null) {
+        const metrics = typeof profitData?.incomePerAttempt === 'number' ? profitData : this.alchemyRowMetrics(action);
+        const cashPerHour = this.coinifyCashFor(metrics, metrics?.actionsPerHour);
+        if (cashPerHour === null) return '';
+        const cashColor = config.getSettingValue('color_profit', '#4ade80');
+        const tooltip =
+            'Coins the coinify step pays out. Profit is lower because it subtracts the value of the items coinified.';
+        return (
+            `<br><span style="color:#888;" title="${tooltip}">Cash:</span> ` +
+            `<span style="color:${cashColor}; font-weight:600;" title="${tooltip}">+${formatLargeNumber(Math.round(cashPerHour))}/hr</span>` +
+            this.buildCoinifyCowbellsLine(cashPerHour, '/hr')
+        );
     }
 
     /**
@@ -6678,8 +6737,12 @@ class ActionTimeDisplay {
 
             if (this.activeBarProfitId !== calcId) return;
 
+            const unknownProfitHtml = '<span style="color:#888;">Profit:</span> <span style="color:#aaa;">-- ⚠</span>';
+
             if (!profitData || typeof profitData.profitPerHour !== 'number') {
-                this.profitElement.innerHTML = '';
+                // A coinify whose input has no price: Profit is unknown, the coins it pays are not
+                const cashHtml = actionHrid === COINIFY_ACTION_HRID ? this.barCoinifyCashHtml(action) : '';
+                this.profitElement.innerHTML = cashHtml ? unknownProfitHtml + cashHtml : '';
                 return;
             }
 
@@ -6688,8 +6751,8 @@ class ActionTimeDisplay {
                 (actionDetails.type === '/action_types/alchemy' && profitData.unpricedOutputs?.length > 0)
             );
             if (hasMissingPrices) {
-                this.profitElement.innerHTML =
-                    '<span style="color:#888;">Profit:</span> <span style="color:#aaa;">-- ⚠</span>';
+                const cashHtml = actionHrid === COINIFY_ACTION_HRID ? this.barCoinifyCashHtml(action, profitData) : '';
+                this.profitElement.innerHTML = unknownProfitHtml + cashHtml;
                 return;
             }
 
@@ -6733,16 +6796,7 @@ class ActionTimeDisplay {
             // Coinify's own cash rate, alongside Profit rather than in place of it — Profit
             // nets out what went in, Cash is what the coinify step alone pays out
             if (actionHrid === COINIFY_ACTION_HRID) {
-                const cashPerHour = this.coinifyCashFor(profitData, profitData.actionsPerHour);
-                if (cashPerHour !== null) {
-                    const cashColor = config.getSettingValue('color_profit', '#4ade80');
-                    const tooltip =
-                        'Coins the coinify step pays out. Profit is lower because it subtracts the value of the items coinified.';
-                    html +=
-                        `<br><span style="color:#888;" title="${tooltip}">Cash:</span> ` +
-                        `<span style="color:${cashColor}; font-weight:600;" title="${tooltip}">+${formatLargeNumber(Math.round(cashPerHour))}/hr</span>`;
-                    html += this.buildCoinifyCowbellsLine(cashPerHour, '/hr');
-                }
+                html += this.barCoinifyCashHtml(action, profitData);
             }
 
             if (this.activeBarProfitId !== calcId) return;

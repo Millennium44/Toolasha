@@ -84,6 +84,8 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         ) => game.coinifyByChoice[catalystChoice ?? 'none'] ?? null,
         calculateDecomposeProfit: () => null,
         calculateTransmuteProfit: () => null,
+        // No price-independent figure either: the item cannot be coinified at all
+        calculateAlchemyMetrics: () => null,
     },
 }));
 vi.mock('../../utils/liquidity-cap.js', () => ({
@@ -229,7 +231,7 @@ describe('queued Coinify row: Cash line', () => {
         expect(text).toMatch(/Cash:.*\+41\.72M/s);
     });
 
-    test('no market data for the coinified item omits the Cash line entirely, not a NaN one', async () => {
+    test('no per-attempt figure at all (not coinifiable) omits the Cash line entirely, not a NaN one', async () => {
         profitDivFor(0);
         game.coinifyByChoice.none = null;
         const action = coinifyAction({ count: 100 });

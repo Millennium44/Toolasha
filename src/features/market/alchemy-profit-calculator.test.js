@@ -908,6 +908,54 @@ describe('official alchemy rules', () => {
         expect(full.actionsPerHour).toBe(terms.actionsPerHour);
     });
 
+    test.each([
+        ['coinify', '/items/cheese', (calc, ...a) => calc.calculateCoinifyProfit('/items/cheese', 0, true, ...a)],
+        [
+            'decompose',
+            '/items/cheese_hat',
+            (calc, ...a) => calc.calculateDecomposeProfit('/items/cheese_hat', 0, true, ...a),
+        ],
+    ])('%s metrics match the priced result, and stay when the input has no price', (actionType, itemHrid, profitOf) => {
+        // Under-levelled with a tea and a catalyst, so every success term is exercised
+        mocks.skills = [{ skillHrid: '/skills/alchemy', level: 30 }];
+        mocks.actionStats = { actionTime: 20, totalEfficiency: 25, efficiencyBreakdown: {} };
+        mocks.itemPrices = { '/items/prime_catalyst': 1000, [itemHrid]: 400 };
+        const context = { equipment: new Map(), drinks: [] };
+        const metricsOf = () =>
+            alchemyProfitCalculator.calculateAlchemyMetrics(actionType, itemHrid, true, 0.1, 'prime', context);
+
+        const priced = profitOf(alchemyProfitCalculator, 0.1, context, 'prime');
+        const metrics = metricsOf();
+        expect(metrics.successRate).toBeCloseTo(priced.successRate, 12);
+        expect(metrics.actionsPerHour).toBeCloseTo(priced.actionsPerHour, 12);
+        if (actionType === 'coinify') {
+            // 100 sell price × bulk 3 × 5 coins on each success
+            expect(metrics.incomePerAttempt).toBeCloseTo(priced.incomePerAttempt, 9);
+            expect(metrics.incomePerAttempt).toBeCloseTo(1500 * metrics.successRate, 9);
+        } else {
+            expect(metrics).not.toHaveProperty('incomePerAttempt');
+        }
+        // Never a profit figure
+        expect(metrics).not.toHaveProperty('profitPerHour');
+
+        // No price for the input: the profit is unknown, the metrics are not
+        mocks.itemPrices[itemHrid] = null;
+        expect(profitOf(alchemyProfitCalculator, 0.1, context, 'prime')).toBeNull();
+        expect(metricsOf()).toEqual(metrics);
+    });
+
+    test('alchemy metrics refuse an item that cannot take the action', () => {
+        expect(
+            alchemyProfitCalculator.calculateAlchemyMetrics('coinify', '/items/cheese_hat', true, 0, 'none')
+        ).toBeNull();
+        expect(
+            alchemyProfitCalculator.calculateAlchemyMetrics('decompose', '/items/cheese', true, 0, 'none')
+        ).toBeNull();
+        expect(
+            alchemyProfitCalculator.calculateAlchemyMetrics('transmute', '/items/cheese', true, 0, 'none')
+        ).toBeNull();
+    });
+
     test('transmute attempt terms flag a live drink with no price as an incomplete spend', () => {
         mocks.itemPrices = { '/items/cheese': 500, '/items/milk': null, '/items/alchemy_tea': null };
         mocks.actionStats = { actionTime: 20, totalEfficiency: 25, efficiencyBreakdown: {} };
