@@ -4838,6 +4838,25 @@ describe('a Skill Loadouts row resolves its name among skilling loadouts only', 
             '/equipment_types/woodcutting_tool': { hrid: AXE, enhancementLevel: 5 },
         });
     });
+
+    test('a belt saved under its old hrid stays in the kit under the new one, so its talismans still count', () => {
+        const [, woodcutting] = bundledLoadoutSnapshotMock.getAllSnapshots();
+        woodcutting.equipment.push({
+            itemLocationHrid: '/item_locations/belt',
+            itemHrid: '/items/large_talisman_belt',
+            enhancementLevel: 3,
+        });
+        const renamed = {
+            itemDetailMap: {
+                ...gameData.itemDetailMap,
+                '/items/orions_belt': { equipmentDetail: { type: '/equipment_types/belt' } },
+            },
+        };
+        expect(ui._buildSkillEquipmentMap(renamed)['/skills/woodcutting']).toEqual({
+            '/equipment_types/woodcutting_tool': { hrid: AXE, enhancementLevel: 5 },
+            '/equipment_types/belt': { hrid: '/items/orions_belt', enhancementLevel: 3 },
+        });
+    });
 });
 
 describe('the Skilling tab’s per-character loadout assignments', () => {

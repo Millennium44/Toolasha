@@ -9,6 +9,7 @@ import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
+import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { upgradeRequirementHtml } from '../../utils/item-requirements.js';
 import { characterKey, readScoped, readScopedChecked, writeScoped } from '../../utils/character-key.js';
 import { createStartupReader, DIRECT_READS } from '../../utils/startup-batch.js';
@@ -11848,10 +11849,11 @@ class LabSimUI {
             // this moment — so every loadout except the active one reported the
             // enhancement it had when it was last saved, often +0
             for (const equip of (loadoutSnapshot() || bundledLoadoutSnapshot).resolveEquipment(snapshot)) {
-                const itemDetail = itemDetailMap[equip.itemHrid];
-                const equipType = itemDetail?.equipmentDetail?.type;
+                // A loadout saved before the belt rename names its belt by the old hrid
+                const hrid = resolveBeltHrid(equip.itemHrid, itemDetailMap);
+                const equipType = itemDetailMap[hrid]?.equipmentDetail?.type;
                 if (!equipType) continue;
-                equipment[equipType] = { hrid: equip.itemHrid, enhancementLevel: equip.enhancementLevel };
+                equipment[equipType] = { hrid, enhancementLevel: equip.enhancementLevel };
             }
             equipmentMap[skillHrid] = equipment;
         }
