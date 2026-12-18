@@ -265,6 +265,9 @@ export const OWNED_KEY_PREFIXES = [
     // Inventory: Scroll Planner's last plan (synced) and per-character run (device-local)
     'scrollPlanner_',
     'hiddenCharacters',
+    // The last talisman line ranking per character and type, kept for the reroll advisor's Suggest
+    // (utils/talisman-ranking-record.js): ours, and device-local, see LOCAL_ONLY_KEY_PREFIXES
+    'talismanLineRanking_',
 
     // Combat, its panels and its recorders
     // A measurement of this machine's own observations of the battle stream —

@@ -34,6 +34,7 @@ import { OrbCostSolver, freshCores, referenceOrb } from '../../utils/talisman-or
 import { createOrbCostWorker } from '../../utils/talisman-orb-worker.js';
 import { MAX_STATES, effectiveStates } from '../../utils/talisman-reroll-solver.js';
 import { parseShorthandAmount } from '../../utils/number-parser.js';
+import { buildRankingRecord, saveRankingRecord } from '../../utils/talisman-ranking-record.js';
 import {
     DEFAULT_CAP_GRADE,
     DEFAULT_SET_MODE,
@@ -911,7 +912,32 @@ export class TalismanRankingSectionBase {
             result.rankingId = ++this._rankSeq;
             this._result = result;
             this._render(result);
+            this._keepRanking(result);
         });
+    }
+
+    /** What a kept ranking says it was measured for (`{kind, ...}`); a subclass names it, null keeps nothing */
+    _rankingContext() {
+        return null;
+    }
+
+    /**
+     * Keep a finished ranking for the reroll advisor's Suggest: the character's latest of this talisman type, on this
+     * device only. The character is read now, before the write, so a switch cannot file it under another one's key.
+     * @param {Object} result
+     */
+    _keepRanking(result) {
+        try {
+            const record = buildRankingRecord(result, {
+                characterId: dataManager.getCurrentCharacterId(),
+                typeHrid: this.typeHrid,
+                metricLabel: rankingMetric(result.metricKey, this.metrics).label,
+                forWhat: this._rankingContext(result),
+            });
+            if (record) void saveRankingRecord(record);
+        } catch (error) {
+            console.error('[TalismanRanking] Keeping the ranking failed:', error);
+        }
     }
 
     /** The run; a subclass returns its result (or null when it drew a message itself) */

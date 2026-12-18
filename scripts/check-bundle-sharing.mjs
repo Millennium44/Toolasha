@@ -211,6 +211,11 @@ const ALLOWLIST = new Map([
         'Pure set building and skilling ranking over what each call is handed; no module state to share.',
     ],
     [
+        'src/utils/talisman-ranking-record.js',
+        // The Combat Sim ranking (combat) and the Skilling Optimizer's Talismans section (actions) write it; the reroll advisor (ui) reads it
+        'Stateless record building and one storage key per character and type, written through the shared storage module; no module state to share.',
+    ],
+    [
         'src/utils/talisman-orb-costs.js',
         'An orb-cost solver class whose cache lives on each instance the caller makes; no module state to share.',
     ],

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     handlers: {},
     /** The worn talisman records the gear resolves to */
     worn: [],
+    /** Rankings handed to the store for the reroll advisor */
+    kept: [],
 }));
 
 function gameData() {
@@ -80,6 +82,13 @@ vi.mock('../../utils/action-context.js', () => ({
         drinks: [],
     }),
 }));
+vi.mock('../../utils/talisman-ranking-record.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    saveRankingRecord: async (record) => {
+        mocks.kept.push(record);
+        return true;
+    },
+}));
 vi.mock('../../utils/experience-parser.js', () => ({
     calculateExperienceMultiplier: () => ({ totalMultiplier: 1 }),
 }));
@@ -104,6 +113,7 @@ beforeEach(() => {
     mocks.wornBelt = undefined;
     mocks.handlers = {};
     mocks.worn = [];
+    mocks.kept = [];
     mocks.test = true;
     mocks.skill = 'Milking';
     mocks.selected = null;
@@ -150,6 +160,27 @@ describe('the Optimizer Talismans section', () => {
         expect(shown).toContain('per orb (G3)');
         expect(shown).toContain('Exact for the whole set');
         expect(shown).not.toMatch(/undefined|NaN/);
+    });
+
+    test('a finished ranking is kept for the reroll advisor, under this character and what it was for', async () => {
+        await run();
+        expect(mocks.kept).toHaveLength(1);
+        const [record] = mocks.kept;
+        expect(record).toMatchObject({
+            characterId: 'c1',
+            typeHrid: '/talisman_types/skilling',
+            metricKey: 'profit',
+            forWhat: { kind: 'action', actionHrid: '/actions/milking/cow', actionName: 'Cow' },
+        });
+        expect(record.rows.length).toBeGreaterThan(0);
+        expect(record.rows.every((r) => r.hrid && Number.isFinite(r.value))).toBe(true);
+    });
+
+    test('a refused ranking keeps nothing', async () => {
+        mocks.skill = 'Alchemy';
+        section.refreshActions();
+        await run();
+        expect(mocks.kept).toEqual([]);
     });
 
     test('no action selected in the Optimizer: says so', async () => {

@@ -417,6 +417,10 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
         return result;
     }
 
+    _rankingContext(result) {
+        return { kind: 'action', actionHrid: result.actionHrid || null, actionName: result.actionName || '' };
+    }
+
     _headerParts(result, metric) {
         const gameData = dataManager.getInitClientData?.() || {};
         const beltName = result.belt

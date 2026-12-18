@@ -553,6 +553,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                     this._renderCores();
                 }
                 this._render(next);
+                this._keepRanking(next);
             },
             { refuse: (text) => this._notice(text) }
         );
@@ -915,6 +916,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         if (!current()) return null;
         if (result.status === 'done') this._etaRemember(result, hours);
         const gameData = buildGameDataPayload();
+        result.zoneHrid = zoneHrid || null;
         result.zoneName = gameData?.actionDetailMap?.[zoneHrid]?.name || zoneHrid;
         result.difficultyTier = difficultyTier;
         result.inputs = inputs;
@@ -928,6 +930,16 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             playerDTOs[playerIndex]?.hrid ||
             '';
         return result;
+    }
+
+    _rankingContext(result) {
+        return {
+            kind: 'combat',
+            zoneHrid: result.zoneHrid || null,
+            zoneName: result.zoneName || '',
+            tier: result.difficultyTier || 0,
+            hours: result.hours || 0,
+        };
     }
 
     _headerParts(result, metric) {

@@ -190,6 +190,9 @@ export const LOCAL_ONLY_KEY_PREFIXES = [
     // A Scroll Planner run in progress, per character. Another device's run is not one this device
     // is stepping through, and a pulled one would put the progress bar up and open an item menu here
     'scrollPlanner_run_',
+    // The last talisman line ranking per character and type: a measurement of this device's own gear and
+    // prices at one moment, so another device's copy would suggest lines for a build that is not this one
+    'talismanLineRanking_',
     // Which characters this device's Queue Monitor and Account panel hide: a choice about this screen
     'hiddenCharacters',
     'panelGeometry',

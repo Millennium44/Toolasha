@@ -5,6 +5,8 @@ import { FULL_MODIFIER_DETAILS } from '../../__fixtures__/talisman-full-modifier
 import { TALISMAN_INFO, ORB_ITEMS, talismanRow } from '../../__fixtures__/talisman-reroll.js';
 
 const mocks = vi.hoisted(() => ({
+    /** Rankings handed to the store for the reroll advisor */
+    kept: [],
     test: true,
     renamedBelts: false,
     characterId: 'c1',
@@ -62,6 +64,13 @@ function gameData() {
     };
 }
 
+vi.mock('../../utils/talisman-ranking-record.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    saveRankingRecord: async (record) => {
+        mocks.kept.push(record);
+        return true;
+    },
+}));
 vi.mock('../../utils/game-server.js', async (importOriginal) => ({
     ...(await importOriginal()),
     isTestServer: () => mocks.test,
@@ -276,6 +285,30 @@ describe('combat ranking', () => {
         expect(text()).toMatch(/~[\d.]+ orbs/);
         expect(text()).toContain('weighed by their game item value');
         expect(text()).toContain('Lines from creation and cores roll G1-G3 only (measured, 396 lines)');
+    });
+
+    test('a finished ranking is kept for the reroll advisor with the zone and tier it was for', async () => {
+        mocks.kept = [];
+        await run();
+        expect(mocks.kept).toHaveLength(1);
+        expect(mocks.kept[0]).toMatchObject({
+            characterId: 'c1',
+            typeHrid: '/talisman_types/combat',
+            forWhat: { kind: 'combat', zoneHrid: '/actions/combat/golem_cave', zoneName: 'Golem Cave' },
+        });
+        expect(mocks.kept[0].rows.length).toBeGreaterThan(0);
+    });
+
+    test('a ranking for another player is never kept', async () => {
+        mocks.kept = [];
+        mocks.roster = [
+            { hrid: '/players/1', equipment: { '/equipment_types/belt': LARGE_10 }, talismans: [] },
+            { hrid: '/players/2', name: 'Mate', equipment: { '/equipment_types/belt': LARGE_10 }, talismans: [] },
+        ];
+        host._upgradePlayerIndex = () => 1;
+        await run();
+        expect(text()).toContain('Mate');
+        expect(mocks.kept).toEqual([]);
     });
 
     test('no belt: says so and simulates nothing', async () => {

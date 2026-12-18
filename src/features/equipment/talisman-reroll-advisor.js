@@ -1,7 +1,8 @@
 /**
  * Talisman reroll advisor
  *
- * Test server only. In the game's talisman window the player picks a target — up to six wanted lines, each a
+ * Runs wherever the game data has talismans (`talismansActive()`: the test server, or live data that carries the
+ * talisman table). In the game's talisman window the player picks a target — up to six wanted lines, each a
  * modifier type and a minimum grade, and how many of them are needed (all, or any K) — and the advisor shows the
  * next move (which orb, whether to lock a line with a Binding Orb, or whether to keep or use a pending roll) and how many of each orb the best strategy spends on
  * average from here. The strategy itself comes from utils/talisman-reroll-solver.js, which states its method and
@@ -17,7 +18,7 @@
  * The advised game control is outlined, and "Do next step" presses it: one game action per click, through the
  * window's React handlers (talisman-step-controls.js), then nothing until the talisman changes or 5 s pass.
  *
- * Nothing here runs on a live server: `initialize` returns at once and nothing is registered.
+ * Without talisman game data nothing here runs: `initialize` returns at once and nothing is registered.
  */
 
 import config from '../../core/config.js';
@@ -37,17 +38,23 @@ import {
     scanControls,
 } from './talisman-step-controls.js';
 import { talismansActive } from '../../utils/patch-gate.js';
+import { runningAction } from '../../utils/combat-actions.js';
+import { planAnyKTarget } from '../../utils/talisman-line-sets.js';
+import { ageText, describeRecord, loadRankingRecord, OLD_AFTER_MS } from '../../utils/talisman-ranking-record.js';
 import { referenceOrb } from '../../utils/talisman-orb-costs.js';
 import { coinCost, corePrices, orbWeights, roundWeights } from '../../utils/talisman-orb-weights.js';
 import {
     advise,
     buildProblem,
+    effectiveStates,
+    MAX_STATES,
     MAX_WANTED_LINES,
     meetsTarget,
     normalizeTarget,
     solveSteps,
     REROLL_MODES,
 } from '../../utils/talisman-reroll-solver.js';
+import { luckSummary, seedFrom, simulateLuck } from '../../utils/talisman-reroll-luck.js';
 
 const MODAL_CLASS = 'TalismanModal_talismanModal';
 const FOOTER_SELECTOR = '[class*="TalismanModal_footer"]';
@@ -56,6 +63,8 @@ const RENDER_DEBOUNCE_MS = 80;
 const SLICE_MS = 12;
 const MAX_WANTED = MAX_WANTED_LINES;
 const CACHE_LIMIT = 3;
+/** Played-out strategies kept (one per talisman state: each press moves to a new one) */
+const LUCK_CACHE_LIMIT = 8;
 
 /** The assumptions a player should know about, shown in the panel's help */
 export const ADVISOR_HELP = [
@@ -68,6 +77,15 @@ export const ADVISOR_HELP = [
         'twice counts once. Tick "required" on a line the talisman must hold whatever else it holds: K counts the ' +
         'required lines too and cannot be lower than how many are ticked. A pool of five or six lines is solved ' +
         'exactly but takes several seconds the first time (Mutation is left out of the biggest ones).',
+    'Suggest fills the lines from your last finished talisman line ranking of this talisman type (Combat Sim Upgrade ' +
+        'tab, or the Skilling Optimizer Talismans section; kept on this device, your own build only): the lines it ' +
+        'found best at its recommended grade, as an "any K" pool with the sure ones marked required. The note says ' +
+        'what it was measured for and how long ago. Nothing changes until you press it.',
+    'Luck: the advice is played out many times from this talisman with the measured odds, each move chosen as the ' +
+        'panel would choose it. "Half of players" is the middle spend, "9 in 10" the 90th percentile. The line is ' +
+        'left out when the target is too large to track every grade, when Mutation was left out, when a core has ' +
+        "no price, or when too many runs never finish within the simulation's bounds.",
+    "Orbs you hold are the window's own inventory count; when it cannot be read, nothing is claimed.",
     'Binding Orb, measured: a lock costs one Binding Orb, moving the lock to another line costs one more, and ' +
         'unlocking is free. A locked line is not changed by any orb, Attunement included: to raise it, unlock it, ' +
         'roll, and lock it again with another Binding Orb.',
@@ -119,6 +137,27 @@ function formatCoins(value) {
     if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
     if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`;
     return String(Math.round(value));
+}
+
+/**
+ * What the player holds against what the plan expects to spend of one item, e.g. " (have 71)" or
+ * " (have 3, ~6 short)". Nothing when the inventory could not be read: an unknown count is never taken as zero.
+ * @param {number} expected - Expected count from here
+ * @param {number|null|undefined} held - Inventory count, or null/undefined when unknown
+ * @returns {string}
+ */
+export function heldNote(expected, held) {
+    if (held === null || held === undefined || !Number.isFinite(Number(held))) return '';
+    const have = Number(held);
+    const short = expected - have;
+    // Counts print to two places; a gap under a hundredth of an orb is no gap
+    if (!(short > 0.005)) return ` (have ${formatHeld(have)})`;
+    if (short < 0.5) return ` (have ${formatHeld(have)}, just short)`;
+    return ` (have ${formatHeld(have)}, ~${Math.round(short)} short)`;
+}
+
+function formatHeld(value) {
+    return String(Math.floor(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
 /**
@@ -242,7 +281,18 @@ export function describeAdvice(result, names) {
     const counts = advice.counts || {};
     const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
     if (entries.length > 0 && advice.status !== 'met') {
-        detail.push(`Expected from here: ${entries.map(([hrid, n]) => `${formatCount(n)} ${item(hrid)}`).join(', ')}`);
+        detail.push(
+            `Expected from here: ${entries.map(([hrid, n]) => `${formatCount(n)} ${item(hrid)}${heldNote(n, names.have?.(hrid))}`).join(', ')}`
+        );
+        if (result.luck) {
+            const { luck } = result;
+            detail.push(
+                luck.unit === 'coins'
+                    ? `Luck: half of players finish within ${formatCoins(luck.half)}, 9 in 10 within ${formatCoins(luck.nine)} coins.`
+                    : `Luck: half of players finish within ${formatCount(luck.half)}, 9 in 10 within ${formatCount(luck.nine)} ` +
+                          `${result.reference ? item(result.reference.hrid) : 'orb'} equivalents.`
+            );
+        }
         const coins = coinCost(counts, result.prices);
         // Orbs cheaper to craft than to buy, or with no listing, are priced at crafting cost; name the ones used
         const craftedUsed = (result.crafted || []).filter((hrid) => counts[hrid] > 0);
@@ -309,6 +359,99 @@ const REFUSED_TEXT = 'No response — the game may have refused this (rerolls ar
 /** Adding a line is never pressed by Do next step (the press has not been tested live) */
 export const ADD_MANUAL_TEXT = 'Add the line in the game window yourself: Do next step does not press this one.';
 
+/**
+ * Whether a ranking is for something the player is not doing: its zone (and tier) or action is nowhere in the queue
+ * while something else runs. An empty queue says nothing, and a queued copy counts as doing it.
+ * @returns {string} A sentence, or '' when the ranking fits (or cannot be compared)
+ */
+function staleNote(forWhat, queue, actionName) {
+    const target = forWhat.kind === 'combat' ? forWhat.zoneHrid : forWhat.actionHrid;
+    const live = (queue || []).filter((a) => a && !a.isDone && a.actionHrid);
+    if (!target || live.length === 0) return '';
+    const name = (hrid) => actionName?.(hrid) || hrid;
+    const tierOf = (tier) => (Number.isFinite(tier) ? ` T${tier}` : '');
+    const measured = `${forWhat.zoneName || forWhat.actionName || name(target)}${forWhat.kind === 'combat' ? tierOf(forWhat.tier) : ''}`;
+    const same = live.filter((a) => a.actionHrid === target);
+    if (same.length > 0) {
+        if (forWhat.kind !== 'combat' || !Number.isFinite(forWhat.tier)) return '';
+        // A tier is a number to compare, and tier 0 is a tier
+        if (same.some((a) => !Number.isFinite(a.difficultyTier) || a.difficultyTier === forWhat.tier)) return '';
+        return `It was measured for ${measured}; you are on ${name(target)}${tierOf(same[0].difficultyTier)} now.`;
+    }
+    const front = runningAction(live);
+    if (!front) return '';
+    return `It was measured for ${measured}; you are on ${name(front.actionHrid)}${
+        forWhat.kind === 'combat' ? tierOf(front.difficultyTier) : ''
+    } now.`;
+}
+
+const WHERE_TO_RANK = {
+    '/talisman_types/combat': "the Combat Sim's Upgrade tab (Talisman lines)",
+    '/talisman_types/skilling': "the Skilling Optimizer's Talismans section",
+};
+
+/**
+ * What "Suggest" does with the last saved ranking for a talisman. Pure: the press loads the record and hands it here.
+ * Every ending says something: no ranking yet, one that could not be read, nothing worth aiming for, or targets
+ * (with a note on what they were measured for and how long ago, and whether that looks stale).
+ * @param {{status: string, record?: Object}} load - From `loadRankingRecord`
+ * @param {Object} params
+ * @param {string} params.typeHrid - The talisman's type
+ * @param {Array<string>} params.optionHrids - The lines the dropdowns offer for this talisman type
+ * @param {number} params.lineCount - Lines on the talisman now (the target holds at most this many)
+ * @param {number} params.maxGrade
+ * @param {number} [params.now]
+ * @param {Array<{actionHrid?: string, difficultyTier?: number, isDone?: boolean, ordinal?: number}>} [params.queue] -
+ *   The character's action queue, to tell a ranking for what the player is not doing
+ * @param {function(string): string} [params.actionName] - Name of an action, for the stale note
+ * @returns {{status: 'none'|'unreadable'|'empty'|'nothing'|'ok', note: string, targets?: Array<Object>, need?: number}}
+ */
+export function suggestTargets(
+    load,
+    { typeHrid, optionHrids, lineCount, maxGrade, now = Date.now(), queue = [], actionName }
+) {
+    const where = WHERE_TO_RANK[typeHrid] || 'the Combat Sim or the Skilling Optimizer';
+    if (load?.status === 'none') {
+        return { status: 'none', note: `No ranking yet for this talisman type. Run one in ${where} first.` };
+    }
+    if (load?.status !== 'ok' || !load.record) {
+        return {
+            status: 'unreadable',
+            note: `The saved ranking could not be read. Run the ranking again in ${where}.`,
+        };
+    }
+    const { record } = load;
+    const when = ageText(now - record.at);
+    const what = `${describeRecord(record)}, ${when}`;
+    if (!(lineCount >= 1)) return { status: 'empty', note: 'This talisman has no lines yet: add one first.' };
+    const offered = new Set(optionHrids);
+    const rows = (record.rows || []).filter((row) => offered.has(row.hrid));
+    const grade = Math.min(maxGrade, Math.max(1, record.grade));
+    const plan = planAnyKTarget(rows, {
+        grade,
+        k: lineCount,
+        maxPool: MAX_WANTED,
+        // The solver's state ceiling: a pool it would refuse is cut down here instead
+        fits: (size) => effectiveStates(lineCount, size, grade, maxGrade).states <= MAX_STATES,
+    });
+    if (!plan || plan.targets.length === 0) {
+        return { status: 'nothing', note: `The last ranking (${what}) found no line worth aiming for.` };
+    }
+    const sure = plan.targets.filter((t) => t.required).length;
+    const parts = [
+        `Suggested from your ranking for ${what}: any ${plan.need} of ${plan.poolSize}` +
+            `${sure ? `, ${sure} required` : ''}.`,
+    ];
+    if (plan.leftOut) {
+        parts.push(`${plan.leftOut} weaker line${plan.leftOut === 1 ? '' : 's'} left out to fit the solver.`);
+    }
+    const w = record.forWhat || {};
+    if (now - record.at > OLD_AFTER_MS) parts.push('That ranking is old: run it again if your gear or prices changed.');
+    const stale = staleNote(w, queue, actionName);
+    if (stale) parts.push(stale);
+    return { status: 'ok', note: parts.join(' '), targets: plan.targets, need: plan.need };
+}
+
 class TalismanRerollAdvisor {
     constructor() {
         this.initialized = false;
@@ -322,6 +465,10 @@ class TalismanRerollAdvisor {
         this.solutions = new Map();
         this.latest = new Map();
         this.running = null;
+        // The luck range: strategies played out per talisman state, and the one being played now
+        this.luck = new Map();
+        this.luckRunning = null;
+        this.luckTimer = null;
         this.panel = null;
         this.panelTalismanKey = null;
         this._handlers = {};
@@ -395,6 +542,16 @@ class TalismanRerollAdvisor {
             this.sliceTimer = null;
         }
         this.running = null;
+        this.cancelLuck();
+    }
+
+    /** Stop the luck simulation in progress; finished ones stay cached */
+    cancelLuck() {
+        if (this.luckTimer) {
+            clearTimeout(this.luckTimer);
+            this.luckTimer = null;
+        }
+        this.luckRunning = null;
     }
 
     unwatch() {
@@ -435,7 +592,7 @@ class TalismanRerollAdvisor {
      * @param {number|string} talismanId
      * @param {Array<{hrid: string, minGrade: number}>} targets - The pool of wanted lines
      * @param {number|null} [need] - How many of the pool are needed (default: all of it)
-     * @returns {boolean} false when the advisor is not running (off, or not the test server), or the talisman is not
+     * @returns {boolean} false when the advisor is not running (off, or the game data has no talismans), or the talisman is not
      *   one of the current character's
      */
     aimAt(talismanId, targets, need) {
@@ -479,8 +636,9 @@ class TalismanRerollAdvisor {
     setTargets(talisman, targets, need) {
         this.targets.set(this.targetKey(talisman), targets.filter((t) => t.hrid).slice(0, MAX_WANTED));
         if (need !== undefined) this.setNeedValue(talisman, need);
-        // A new target: a press in flight belongs to the old one
+        // A new target: a press in flight, and a luck simulation, belong to the old one
         this.cancelPress();
+        this.cancelLuck();
         this.stepStatus = '';
         this.schedule();
     }
@@ -501,6 +659,7 @@ class TalismanRerollAdvisor {
         const asked = Math.max(requiredCount, Math.floor(Number(value)));
         this.setNeedValue(talisman, asked >= 1 && asked < pool.length ? asked : null);
         this.cancelPress();
+        this.cancelLuck();
         this.stepStatus = '';
         this.schedule();
     }
@@ -562,9 +721,10 @@ class TalismanRerollAdvisor {
         const panel = document.createElement('div');
         panel.className = PANEL_CLASS;
         panel.style.cssText =
-            'margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,0.2);border-radius:6px;font-size:13px';
+            'margin:8px 0;padding:8px;border:1px solid rgba(255,255,255,0.2);border-radius:6px;font-size:13px;' +
+            'box-sizing:border-box;max-width:100%;min-width:0;overflow-wrap:anywhere';
         const title = document.createElement('div');
-        title.textContent = 'Reroll advisor (Toollennium, test server)';
+        title.textContent = 'Reroll advisor (Toollennium)';
         title.style.fontWeight = 'bold';
         panel.appendChild(title);
 
@@ -588,10 +748,10 @@ class TalismanRerollAdvisor {
         };
         for (let i = 0; i < MAX_WANTED; i++) {
             const row = document.createElement('div');
-            row.style.cssText = 'display:flex;gap:6px;margin-top:4px';
+            row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;align-items:center';
             const typeSelect = document.createElement('select');
             typeSelect.className = `${PANEL_CLASS}-type`;
-            typeSelect.style.flex = '1';
+            typeSelect.style.cssText = 'flex:1 1 150px;min-width:0;max-width:100%';
             typeSelect.appendChild(option('(none)', ''));
             for (const detail of typeOptions) typeSelect.appendChild(option(detail.name || detail.hrid, detail.hrid));
             const gradeSelect = document.createElement('select');
@@ -604,7 +764,12 @@ class TalismanRerollAdvisor {
             requiredBox.type = 'checkbox';
             requiredBox.className = `${PANEL_CLASS}-required`;
             requiredLabel.append(requiredBox, 'required');
-            const onChange = () => this.setTargets(talisman, readRows());
+            const onChange = () => {
+                // A picked line is the player's own again: the note about the suggestion no longer describes it
+                const note = panel.querySelector(`.${PANEL_CLASS}-suggest-note`);
+                if (note) note.textContent = '';
+                this.setTargets(talisman, readRows());
+            };
             typeSelect.addEventListener('change', onChange);
             gradeSelect.addEventListener('change', onChange);
             requiredBox.addEventListener('change', onChange);
@@ -615,7 +780,7 @@ class TalismanRerollAdvisor {
 
         const needRow = document.createElement('div');
         needRow.className = `${PANEL_CLASS}-need-row`;
-        needRow.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:4px';
+        needRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px';
         const needLabel = document.createElement('span');
         needLabel.textContent = 'Need any';
         const needSelect = document.createElement('select');
@@ -627,7 +792,7 @@ class TalismanRerollAdvisor {
         panel.appendChild(needRow);
 
         const buttons = document.createElement('div');
-        buttons.style.cssText = 'display:flex;gap:6px;margin-top:6px';
+        buttons.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px';
         const useCurrent = document.createElement('button');
         useCurrent.type = 'button';
         useCurrent.className = `${PANEL_CLASS}-use-current`;
@@ -637,30 +802,43 @@ class TalismanRerollAdvisor {
             const targets = (latest.modifiers || [])
                 .slice(0, MAX_WANTED)
                 .map((mod) => ({ hrid: mod.hrid, minGrade: mod.grade }));
+            suggestNote.textContent = '';
             fillRows(targets);
             this.setTargets(talisman, targets, null);
         });
+        const suggestButton = document.createElement('button');
+        suggestButton.type = 'button';
+        suggestButton.className = `${PANEL_CLASS}-suggest`;
+        suggestButton.textContent = 'Suggest';
+        suggestButton.title = 'Fill the lines with the best ones from your last talisman line ranking.';
+        const suggestNote = document.createElement('div');
+        suggestNote.className = `${PANEL_CLASS}-suggest-note`;
+        suggestNote.style.cssText = 'margin-top:4px;font-size:12px;opacity:0.85';
+        suggestButton.addEventListener('click', () =>
+            this.suggest({ modal, talisman, panel, fillRows, button: suggestButton, noteEl: suggestNote })
+        );
         const clearButton = document.createElement('button');
         clearButton.type = 'button';
         clearButton.className = `${PANEL_CLASS}-clear`;
         clearButton.textContent = 'Clear';
         clearButton.addEventListener('click', () => {
+            suggestNote.textContent = '';
             fillRows([]);
             this.setTargets(talisman, [], null);
         });
-        buttons.append(useCurrent, clearButton);
-        panel.appendChild(buttons);
+        buttons.append(useCurrent, suggestButton, clearButton);
+        panel.append(buttons, suggestNote);
 
         const move = document.createElement('div');
         move.className = `${PANEL_CLASS}-move`;
         move.style.cssText = 'margin-top:6px;font-weight:bold';
         const detail = document.createElement('div');
         detail.className = `${PANEL_CLASS}-detail`;
-        detail.style.cssText = 'opacity:0.85;white-space:pre-line';
+        detail.style.cssText = 'opacity:0.85;white-space:pre-line;overflow-wrap:anywhere';
         panel.append(move, detail);
 
         const step = document.createElement('div');
-        step.style.cssText = 'display:flex;gap:6px;align-items:center;margin-top:6px';
+        step.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px';
         const doButton = document.createElement('button');
         doButton.type = 'button';
         doButton.className = `${PANEL_CLASS}-do`;
@@ -772,6 +950,7 @@ class TalismanRerollAdvisor {
             if (solution) {
                 result.advice = advise(solution, talisman, targets, need);
                 result.mutationUsed = solution.mutationUsed;
+                result.luck = this.luckFor({ key, solution, talisman, targets, need, result });
             }
         }
 
@@ -781,6 +960,8 @@ class TalismanRerollAdvisor {
             lineCount: (talisman.modifiers || []).length,
             maxLines: Number(info.maxModifierCount) || 4,
             isCore: (hrid) => coreHrids.has(hrid),
+            // The window's own count of what the player holds; null while it cannot say (never read as zero)
+            have: (hrid) => inventoryCount(window.instance, hrid),
         };
         const text = describeAdvice(result, names);
         const moveEl = this.panel?.querySelector(`.${PANEL_CLASS}-move`);
@@ -988,9 +1169,66 @@ class TalismanRerollAdvisor {
         this.latest.set(shape, solution);
     }
 
+    /**
+     * "Suggest": fill the lines from the last saved ranking of this talisman type. The dropdowns change only here, on
+     * the press, and only when there is something to aim for; every other ending says why in the note.
+     */
+    async suggest({ modal, talisman, panel, fillRows, button, noteEl }) {
+        if (!this.initialized || button.disabled) return;
+        const latest = this.currentTalisman(modal) || talisman;
+        const characterId = dataManager.getCurrentCharacterId?.();
+        const press = (this.suggestPress = (this.suggestPress || 0) + 1);
+        button.disabled = true;
+        noteEl.textContent = 'Looking for your last ranking…';
+        let load;
+        try {
+            load = await loadRankingRecord(characterId, latest.talismanTypeHrid);
+        } catch (error) {
+            console.error('[TalismanRerollAdvisor] Reading the saved ranking failed:', error);
+            load = { status: 'unreadable' };
+        }
+        // After the await: the window, the talisman and the character must be the ones the press was made on
+        if (
+            !this.initialized ||
+            this.panel !== panel ||
+            this.suggestPress !== press ||
+            dataManager.getCurrentCharacterId?.() !== characterId
+        ) {
+            button.disabled = false;
+            if (this.panel !== panel) noteEl.textContent = '';
+            return;
+        }
+        button.disabled = false;
+        try {
+            const initData = dataManager.getInitClientData?.() || {};
+            const now = this.currentTalisman(modal) || latest;
+            const optionHrids = Object.values(initData.talismanModifierDetailMap || {})
+                .filter((d) => d.talismanTypeHrid === now.talismanTypeHrid)
+                .map((d) => d.hrid);
+            const suggestion = suggestTargets(load, {
+                typeHrid: now.talismanTypeHrid,
+                optionHrids,
+                lineCount: (now.modifiers || []).length,
+                maxGrade: Number(initData.talismanInfo?.maxGrade) || 6,
+                queue: dataManager.getCurrentActions?.() || [],
+                actionName: (hrid) => initData.actionDetailMap?.[hrid]?.name,
+            });
+            if (suggestion.status === 'ok') {
+                fillRows(suggestion.targets);
+                this.setTargets(talisman, suggestion.targets, suggestion.need);
+            }
+            noteEl.textContent = suggestion.note;
+        } catch (error) {
+            console.error('[TalismanRerollAdvisor] Suggesting lines failed:', error);
+            noteEl.textContent = 'Could not work out a suggestion.';
+        }
+    }
+
     /** Solve in slices so the window stays responsive; a newer request replaces an older one */
     startSolve(key, shape, problem) {
         if (this.running?.key === key) return;
+        // A new solve is for a new target or new prices: a luck simulation under way played the old one
+        this.cancelLuck();
         if (this.sliceTimer) clearTimeout(this.sliceTimer);
         const runner = solveSteps(problem);
         const job = { key, runner };
@@ -1018,6 +1256,84 @@ class TalismanRerollAdvisor {
         this.sliceTimer = setTimeout(slice, 0);
     }
 
+    /**
+     * The luck range for the advice just worked out: the cached played-out strategy, or a simulation started now (its
+     * line appears when it finishes). Null while it runs and wherever the model cannot be followed: a grade range
+     * clamped lower, Mutation left out, a stale solution, a move that is not an orb, or nothing left to do.
+     */
+    luckFor({ key, solution, talisman, targets, need, result }) {
+        const advice = result.advice;
+        if (result.updating || result.gradeClamped || result.mutationUsed === false) return null;
+        if (!advice || !['move', 'accept', 'discard'].includes(advice.status)) return null;
+        if ((advice.status === 'accept' && advice.met) || !(advice.value > 0) || !Number.isFinite(advice.value)) {
+            return null;
+        }
+        // Everything that changes a run: the character and talisman, the solution (target, K, weights) and the lines
+        // the run starts from, a pending roll and the lock included
+        const luckKey = JSON.stringify([this.targetKey(talisman), key, snapshotOf(talisman)]);
+        const played = this.luck.get(luckKey);
+        if (!played) {
+            this.startLuck(luckKey, { solution, talisman, targets, need });
+            return null;
+        }
+        if (played.status !== 'ok') return null;
+        const coinsShown = coinCost(advice.counts || {}, result.prices) !== null;
+        return luckSummary(played, {
+            prices: coinsShown ? result.prices : null,
+            referenceWeight: result.reference?.weight > 0 ? result.reference.weight : 0,
+        });
+    }
+
+    /** Play the strategy out in slices so the window stays responsive; a newer request replaces an older one */
+    startLuck(luckKey, { solution, talisman, targets, need }) {
+        if (this.luckRunning?.key === luckKey) return;
+        // Not tried again after it ended without a range (one entry per state, so a press moves on to a new one)
+        this.cancelLuck();
+        const characterId = dataManager.getCurrentCharacterId?.();
+        const runner = simulateLuck({
+            solution,
+            talisman: {
+                modifiers: (talisman.modifiers || []).map((m) => ({ hrid: m.hrid, grade: m.grade })),
+                pendingModifiers: (talisman.pendingModifiers || []).map((m) => ({ hrid: m.hrid, grade: m.grade })),
+                lockedModifierHrid: talisman.lockedModifierHrid || '',
+            },
+            targets: targets.map((t) => ({ ...t })),
+            need,
+            seed: seedFrom(luckKey),
+        });
+        const job = { key: luckKey, runner };
+        this.luckRunning = job;
+        const slice = () => {
+            this.luckTimer = null;
+            if (this.luckRunning !== job || !this.initialized) return;
+            // A character switch while it ran: nothing of it is kept
+            if (dataManager.getCurrentCharacterId?.() !== characterId) {
+                this.luckRunning = null;
+                return;
+            }
+            const started = Date.now();
+            try {
+                let step = runner.next();
+                while (!step.done && Date.now() - started < SLICE_MS) step = runner.next();
+                if (step.done) {
+                    this.luckRunning = null;
+                    this.luck.delete(luckKey);
+                    if (this.luck.size >= LUCK_CACHE_LIMIT) this.luck.delete(this.luck.keys().next().value);
+                    this.luck.set(luckKey, step.value);
+                    this.schedule();
+                    return;
+                }
+            } catch (error) {
+                console.error('[TalismanRerollAdvisor] Luck range failed:', error);
+                this.luckRunning = null;
+                this.luck.set(luckKey, { status: 'omitted', reason: 'error' });
+                return;
+            }
+            this.luckTimer = setTimeout(slice, 0);
+        };
+        this.luckTimer = setTimeout(slice, 0);
+    }
+
     /** Take the panel out and forget work in progress (targets are kept for the session) */
     clear() {
         if (this.renderTimer) {
@@ -1029,6 +1345,7 @@ class TalismanRerollAdvisor {
             this.sliceTimer = null;
         }
         this.running = null;
+        this.cancelLuck();
         this.cancelPress();
         this.stepContext = null;
         this.lastSeen = null;
@@ -1054,6 +1371,7 @@ class TalismanRerollAdvisor {
         } finally {
             this.solutions = new Map();
             this.latest = new Map();
+            this.luck = new Map();
             // targets and needs stay: they are keyed by character and talisman, so a switch that runs disable()
             // and then initializes again for the next character must not lose the first character's choices
             this.initialized = false;

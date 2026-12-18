@@ -21,6 +21,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The reroll advisor and talisman rankings now weigh each orb at its crafting cost when that beats the market price and you have the Crafting level, and name the orbs worth crafting. Your own custom price still always wins.
 
+### Reroll advisor: suggested lines and a luck range
+
+- Suggest fills in the lines from your last talisman line ranking and says what it was measured for and how old it is.
+- A luck line shows what half of players, and 9 in 10, spend to reach your target. It is left out for targets too large to track.
+- Each expected orb shows how many you hold and how many you are short.
+- The panel wraps on a phone, and its title no longer says it is for the test server.
+
 <!-- shipped in 3.101.0 -->
 
 ### Retransmute in item tooltips
