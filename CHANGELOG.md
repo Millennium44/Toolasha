@@ -18,6 +18,7 @@ On the test server, the Combat Sim and Lab Skilling dropped the belt and every t
 
 - "Best saves" names the table's best route, never one whose catalyst or tea has no price while a full one exists, and never a loss.
 - A drop you keep is marked estimated only when its own buy price is.
+- The old item's buttons no longer act while a new item is worked out, a typed price takes 1k, and a fractional amount is rounded up everywhere.
 
 ### Queue alchemy walk: stacks too small to use
 

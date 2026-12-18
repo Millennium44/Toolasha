@@ -331,6 +331,33 @@ describe('the Lookup tab and the transmute calculator', () => {
         expect(lookups.asked.at(-1)[1]).toBe(3);
     });
 
+    test('tables drawn for the old item press nothing while the new item is worked out', async () => {
+        const found = (_hrid, options) => lookupResult([row('decompose', MAGNET, 50)], options.want);
+        lookups.result = found;
+        const panel = new AlchemyLookupPanel({ heldOf: () => 0, canBuy: () => true, buy: () => {}, setUp: () => {} });
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        panel.mount(host);
+        panel.want = 25;
+        panel.showItem(GOLEM);
+        await vi.waitFor(() => expect(sourceRow(panel, `decompose|${MAGNET}`)).not.toBeNull());
+        const before = panel.root.querySelectorAll('[data-mwi-lookup-getit] button').length;
+        expect(before).toBeGreaterThan(0);
+        // The next lookup never lands
+        lookups.result = () => new Promise(() => {});
+        panel.showItem(ABYSSAL);
+        await vi.waitFor(() => expect(panel.statusEl.textContent).toContain('Working it out'));
+        expect(panel.root.querySelectorAll('[data-mwi-lookup-getit] button')).toHaveLength(before);
+        expect([panel.getItEl.inert, panel.useItEl.inert]).toEqual([true, true]);
+        // Typed back: the same calculator is drawn again, with every button working
+        lookups.result = found;
+        panel.showItem(GOLEM);
+        await vi.waitFor(() => expect(panel.statusEl.textContent).not.toContain('Working it out'));
+        expect([panel.getItEl.inert, panel.useItEl.inert]).toEqual([false, false]);
+        const buttons = [...panel.root.querySelectorAll('[data-mwi-lookup-getit] button')];
+        expect(buttons.filter((button) => button.disabled)).toEqual([]);
+    });
+
     test('an item nothing transmutes into has no calculator', async () => {
         lookups.result = () => ({ ...lookupResult([row('decompose', MAGNET, 50)]), itemHrid: MAGNET });
         const panel = new AlchemyLookupPanel({ heldOf: () => 0, canBuy: () => true });

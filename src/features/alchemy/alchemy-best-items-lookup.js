@@ -401,6 +401,12 @@ export class AlchemyLookupPanel {
             return;
         }
         this.statusEl.textContent = 'Working it out…';
+        // Tables drawn for another item stay on screen (the height holds) but press nothing until the new one lands
+        if (this.result?.itemHrid !== this.itemHrid) {
+            // The hosts, not their buttons: the calculator's buttons are kept and drawn again for the same item
+            this.getItEl.inert = true;
+            this.useItEl.inert = true;
+        }
         let result = null;
         try {
             // The calculator's fold state, so it can cost the transmute routes the moment the lookup lands
@@ -701,6 +707,8 @@ export class AlchemyLookupPanel {
         this.getItDrawnFor = this.itemHrid;
         this.getItEl.replaceChildren();
         this.useItEl.replaceChildren();
+        this.getItEl.inert = false;
+        this.useItEl.inert = false;
         const result = this.result;
         const status = this.statusEl;
         status.textContent = '';
