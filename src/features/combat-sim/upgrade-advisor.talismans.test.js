@@ -468,6 +468,30 @@ describe('freeSwapEconomics', () => {
         expect([idle.paybackHours, idle.repayHours, idle.roiAnnualPct]).toEqual([Infinity, Infinity, null]);
     });
 
+    test('a loss past its error bar is not a gain: a losing swap gets none of the free figures', () => {
+        const losing = {
+            ...swapRow({ dps: true, profit: true }),
+            economics: { ...free, profitGainPerHour: -2_000_000, roiAnnualPct: 0 },
+            deltas: { dps: -3, xp: 0, encounters: 0, deaths: 0, profit: -4 },
+        };
+        const out = advisor.freeSwapEconomics(losing);
+        expect([out.paybackHours, out.repayHours, out.roiAnnualPct]).toEqual([Infinity, Infinity, null]);
+        // More DPS for less profit: free to make, but it never repays
+        const trade = advisor.freeSwapEconomics({ ...losing, deltas: { ...losing.deltas, dps: 3 } });
+        expect([trade.paybackHours, trade.repayHours, trade.roiAnnualPct]).toEqual([0, Infinity, null]);
+    });
+
+    test('a measured swap that loses DPS past its error bar is not free time-to-afford', async () => {
+        stubSim((armor) => 5000 - armor * 400);
+        const result = await advisor.runUpgradeAnalysis(runParams(player({ 1: A2 }), inputs([owned(A6, 11)])), null, {
+            now: () => 0,
+        });
+        const [row] = result.results;
+        expect(row.significantBy.dps).toBe(true);
+        expect(row.deltas.dps).toBeLessThan(0);
+        expect(row.economics.paybackHours).toBe(Infinity);
+    });
+
     test('another kind of row is left alone', () => {
         const row = { candidate: { type: 'equipment' }, economics: free, significantBy: {} };
         expect(advisor.freeSwapEconomics(row)).toBe(free);

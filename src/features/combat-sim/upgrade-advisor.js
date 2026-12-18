@@ -34,7 +34,7 @@ import {
 import { runSimulation, runLabyrinthSimulation, getMaxWorkers } from './combat-sim-runner.js';
 import { TASK_DAMAGE_OFF } from './engine/task-damage-mode.js';
 import { buildBuffDrinkPools, estimateFoodSimCount, runFoodOptimization } from './food-optimizer.js';
-import { isUnrankedSwap } from './upgrade-fold.js';
+import { clearsNoiseAsImprovement, isUnrankedSwap } from './upgrade-fold.js';
 import {
     generateLabArmorCandidates,
     getWeaponStyleFamily,
@@ -7987,7 +7987,7 @@ export function withUnknownCost(economics, costUnpriced, costUnpricedBaseline = 
 /**
  * A free talisman swap's economics: free would read payback 0, repay 0 and an infinite return, which would put a swap
  * that did not clear its error bar first in every column. Repay and return need a profit gain that cleared its bar;
- * the payback needs some axis that did. A swap that cleared one keeps the free figures for the rest.
+ * the payback needs some axis that did. `significantBy` is two-sided, so a loss past its bar counts as no gain.
  * Every place that rebuilds a row's economics (the close-call re-sim) goes through this.
  * @param {Object} row - A measured row
  * @returns {Object} The row's economics, corrected
@@ -7997,11 +7997,11 @@ export function freeSwapEconomics(row) {
     if (!economics || row.candidate?.type !== 'talisman_swap') return economics;
     const by = row.significantBy || {};
     const out = { ...economics };
-    if (!by.profit) {
+    if (!by.profit || !(economics.profitGainPerHour > 0)) {
         out.repayHours = Infinity;
         out.roiAnnualPct = null;
     }
-    if (!Object.values(by).some(Boolean)) out.paybackHours = Infinity;
+    if (!Object.values(by).some(Boolean) || !clearsNoiseAsImprovement(row)) out.paybackHours = Infinity;
     return out;
 }
 
