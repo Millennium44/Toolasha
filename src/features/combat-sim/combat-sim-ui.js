@@ -7461,6 +7461,8 @@ class CombatSimUI {
             this._persistZonesScorePref();
             // Scoring is pure ranking over figures already measured: redraw, no re-sim
             this._displayAllZonesResults(this._allZonesResults || zoneResults, hours, gameData, playerHrid);
+            // Switch weapon scores its all-zones result on this scale too, and only redraws when it is asked to
+            this._weaponSwitch?.render();
         });
 
         // Add sort listeners
@@ -14388,6 +14390,7 @@ class CombatSimUI {
                                 args.playerHrid
                             );
                         }
+                        this._weaponSwitch?.render();
                     })()
                 );
             }

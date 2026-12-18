@@ -5651,6 +5651,17 @@ describe('the all-zones table', () => {
                 expect(ui.panel.querySelector('#mwi-csim-results th[data-col="score"]').title).toContain('% of best');
             });
 
+            test('an open Switch weapon panel is redrawn on the new scale', async () => {
+                await drawThree();
+                const render = vi.fn();
+                ui._weaponSwitch = { render };
+                const select = ui.panel.querySelector('#mwi-csim-zones-score-scale');
+                select.value = SCORE_PERCENT;
+                select.dispatchEvent(new Event('change', { bubbles: true }));
+                await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+                ui._weaponSwitch = null;
+            });
+
             test('on % of best, a run where every zone scores 0 is not drawn as all-best', async () => {
                 ui._allZonesScoreScale = SCORE_PERCENT;
                 await ui._displayAllZonesResults(
