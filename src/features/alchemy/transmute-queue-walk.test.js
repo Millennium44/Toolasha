@@ -948,6 +948,31 @@ describe('the walk', () => {
         });
     });
 
+    describe('a stack smaller than one action takes', () => {
+        test('is skipped, with no step and no catalysts to buy for an action the game cannot run', async () => {
+            state.details[CRYSTAL].alchemyDetail.bulkMultiplier = 10;
+            state.inventory = [stack(CRYSTAL, 5), stack(GEM, 5), stack(TYPE, 3)];
+            state.asks[PRIME] = 1000;
+            const count = () =>
+                Number(/×(\d+)/.exec(walkPanel().querySelector('[data-role="buy-item"]').textContent)[1]);
+            await startWalk([CRYSTAL, GEM]);
+            const both = count();
+            walk.reset();
+            await startWalk([GEM]);
+            expect(both).toBe(count());
+            walk.reset();
+            state.asks = {};
+            await startWalk([CRYSTAL, GEM]);
+            expect(walk.skipped.some((item) => item.hrid === CRYSTAL)).toBe(true);
+            expect(walk.currentStep().hrid).toBe(GEM);
+        });
+
+        test('expectedCatalysts counts whole actions only', () => {
+            expect(expectedCatalysts({ held: 5, bulk: 10, successRate: 0.5 })).toBe(0);
+            expect(expectedCatalysts({ held: 25, bulk: 10, successRate: 1 })).toBe(2);
+        });
+    });
+
     describe('the catalyst buy step', () => {
         const heldTypeOnly = () => {
             state.inventory = [stack(CRYSTAL, 20), stack(GEM, 5), stack(TYPE, 3)];

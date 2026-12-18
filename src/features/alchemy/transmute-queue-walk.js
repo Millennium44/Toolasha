@@ -119,7 +119,9 @@ export function expectedCatalysts({ held, bulk, successRate, selfReturn = 0, con
     const perAction = (bulk || 1) - successRate * selfReturn;
     if (!(held > 0) || !(successRate > 0) || !(perAction > 0)) return null;
     const kept = Math.min(1, Math.max(0, Number(conservation) || 0));
-    return Math.ceil((held / perAction) * successRate * (1 - kept) - 1e-9);
+    // Whole actions only: a stack short of one action's bulk runs none and uses no catalyst
+    const attempts = Math.floor(held / perAction + 1e-9);
+    return Math.max(0, Math.ceil(attempts * successRate * (1 - kept) - 1e-9));
 }
 
 /**
@@ -356,6 +358,7 @@ class TransmuteQueueWalk {
             const held = heldCounts(step.hrid).plain;
             if (held <= 0) continue;
             step.held = held;
+            if (this._belowBulk(step)) continue;
             this._chooseCatalyst(step);
             if (this._alreadyQueued(step)) continue;
             if (step.catalyst?.best) wants.push({ hrid: step.catalyst.best, count: step.buyCount });
@@ -511,6 +514,10 @@ class TransmuteQueueWalk {
             return;
         }
         step.held = held;
+        if (this._belowBulk(step)) {
+            this._skip(step, 'fewer copies than one action takes');
+            return;
+        }
         const slots = this._slots();
         if (slots && slots.free <= 0) {
             this._end('full');
@@ -551,6 +558,17 @@ class TransmuteQueueWalk {
         this._openStep(step);
         step.problem = this._problem(step, readTransmuteSetup());
         this._render();
+    }
+
+    /**
+     * Whether the stack is short of one action's bulk, so the game cannot run the action on it at all.
+     * @param {Object} step
+     * @returns {boolean}
+     * @private
+     */
+    _belowBulk(step) {
+        const bulk = Number(dataManager.getItemDetails?.(step.hrid)?.alchemyDetail?.bulkMultiplier) || 1;
+        return step.held < bulk;
     }
 
     /** @private */
@@ -751,8 +769,13 @@ class TransmuteQueueWalk {
         }
         const problem = this._problem(step, setup);
         if (problem) return this._say(problem);
-        if (heldCounts(step.hrid).plain <= 0) {
+        step.held = heldCounts(step.hrid).plain;
+        if (step.held <= 0) {
             this._skip(step, 'no longer in the inventory');
+            return false;
+        }
+        if (this._belowBulk(step)) {
+            this._skip(step, 'fewer copies than one action takes');
             return false;
         }
         const slots = this._slots();
@@ -966,6 +989,10 @@ class TransmuteQueueWalk {
         const held = heldCounts(step.hrid).plain;
         if (held !== step.held) {
             step.held = held;
+            if (this._belowBulk(step)) {
+                this._skip(step, 'fewer copies than one action takes');
+                return;
+            }
             this._render();
         }
         // A catalyst bought (the market link) or used changes which one is held
