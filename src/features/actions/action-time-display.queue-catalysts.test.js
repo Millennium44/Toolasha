@@ -234,7 +234,7 @@ describe('catalysts on a queued alchemy row', () => {
 
         // 8,640 attempts in 24 hours × 0.575 = 4,968 — more than the 3,000 held, so the
         // shortfall shows even though the catalysts alone would have cut the row to 5,217 attempts
-        expect(catalystLines(menu)).toEqual(['catalysts: ~4.97K']);
+        expect(catalystLines(menu)).toEqual(['catalysts: ~4.97K in 24h']);
         const text = footer().textContent;
         expect(text).toContain('Catalysts: ~4.97K Catalyst Of Transmutation needed, you hold 3.00K');
         expect(text).toContain('(∞ actions counted over the sim window)');

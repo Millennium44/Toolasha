@@ -18,6 +18,8 @@ const game = vi.hoisted(() => ({
     contextCalls: [],
     /** The context each gathering profit call was priced with */
     profitContexts: [],
+    /** Seconds already spent in the running action's current unit */
+    elapsed: 0,
 }));
 
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
@@ -43,7 +45,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getInventory: () => [],
         getInitClientData: () => ({ itemDetailMap: {} }),
         getActionDrinkSlots: () => [],
-        getElapsedSecondsInCurrentUnit: () => 0,
+        getElapsedSecondsInCurrentUnit: () => game.elapsed,
         getSkills: () => [],
         getEquipment: () => new Map(),
         getCurrentCharacterId: () => 'char1',
@@ -143,6 +145,7 @@ describe('the running row is priced on the gear it is timed with', () => {
     beforeEach(() => {
         game.contextCalls = [];
         game.profitContexts = [];
+        game.elapsed = 0;
     });
 
     afterEach(() => {
@@ -158,5 +161,27 @@ describe('the running row is priced on the gear it is timed with', () => {
 
         // One profit call per row, in queue order: the running one first
         expect(game.profitContexts).toEqual(['worn now', 'loadout 30284']);
+    });
+
+    test('a running row on its last unit, with no time left to show, is still priced', async () => {
+        // 10 s per action and all 10 s already spent: the time floors to 0, the action still pays
+        game.elapsed = 10;
+        game.currentActions = [milkAction(1, 0, 1), milkAction(2, 1, 50)];
+        const menu = queueMenu(['Milk Cow']);
+
+        actionTimeDisplay.injectQueueTimes(menu);
+        await flush();
+
+        expect(game.profitContexts).toEqual(['worn now', 'loadout 30284']);
+    });
+
+    test('a running row with nothing left to do is not priced', async () => {
+        game.currentActions = [{ ...milkAction(1, 0, 5), currentCount: 5 }, milkAction(2, 1, 50)];
+        const menu = queueMenu(['Milk Cow']);
+
+        actionTimeDisplay.injectQueueTimes(menu);
+        await flush();
+
+        expect(game.profitContexts).toEqual(['loadout 30284']);
     });
 });

@@ -4585,7 +4585,7 @@ class ActionTimeDisplay {
      * @param {Object} actionDetails - Action detail object
      * @param {Object} actionObj - The queued (or running) action
      * @param {Object} inventoryLookup - The queue's running ledger; read, never mutated
-     * @returns {{catalystHrid: string, needed: number, windowed: boolean, attempts: number}|null} Null for a
+     * @returns {{catalystHrid: string, needed: number, windowed: boolean, windowBound: boolean, attempts: number}|null} Null for a
      *   row that is not an alchemy action with a catalyst set
      */
     queueCatalystNeed(actionDetails, actionObj, inventoryLookup) {
@@ -4614,8 +4614,13 @@ class ActionTimeDisplay {
                 actionObj,
                 { ignoreCatalyst: true }
             );
-            if (limit && Number.isFinite(limit.maxActions))
-                attempts = Math.min(attempts, Math.max(0, limit.maxActions));
+            // Whether the 24 hour window is what stops the count, rather than the input or coins running out
+            let windowBound = windowed;
+            if (limit && Number.isFinite(limit.maxActions)) {
+                const held = Math.max(0, limit.maxActions);
+                if (held <= attempts) windowBound = false;
+                attempts = Math.min(attempts, held);
+            }
             const alchItemDetails = dataManager.getItemDetails(alchItemHrid);
             const perAttempt = this.getQueuedCatalystPerAttempt(actionDetails, alchItemDetails, actionObj);
             if (!(perAttempt > 0) || !Number.isFinite(attempts)) return null;
@@ -4624,7 +4629,14 @@ class ActionTimeDisplay {
             const retransmuted =
                 this.getAlchemyNetInputPerAction(actionDetails, alchItemDetails, actionObj).isEstimated ||
                 inventoryLookup?.transmuteOutputHrids?.has(alchItemHrid) === true;
-            return { catalystHrid, needed: Math.ceil(attempts * perAttempt - 1e-9), windowed, attempts, retransmuted };
+            return {
+                catalystHrid,
+                needed: Math.ceil(attempts * perAttempt - 1e-9),
+                windowed,
+                windowBound,
+                attempts,
+                retransmuted,
+            };
         } catch (error) {
             console.error('[ActionTimeDisplay] Working out a queued row’s catalysts failed:', error);
             return null;
@@ -4648,7 +4660,8 @@ class ActionTimeDisplay {
     /**
      * Draw a row's catalyst estimate on its own line, as the XP line does.
      * @param {HTMLElement} actionDiv - The row
-     * @param {{catalystHrid: string, needed: number, windowed: boolean}|null} need - From {@link queueCatalystNeed}
+     * @param {{catalystHrid: string, needed: number, windowed: boolean, windowBound: boolean}|null} need - From
+     *   {@link queueCatalystNeed}
      */
     appendQueueRowCatalysts(actionDiv, need) {
         if (!need) return;
@@ -4659,7 +4672,8 @@ class ActionTimeDisplay {
             font-size: 0.85em;
             margin-top: 2px;
         `;
-        div.textContent = `catalysts: ~${formatLargeNumber(need.needed)}`;
+        // The row's time and "mat: N" cover everything it holds, so a figure the window cut short says so
+        div.textContent = `catalysts: ~${formatLargeNumber(need.needed)}${need.windowBound ? ' in 24h' : ''}`;
         div.title = need.windowed
             ? 'Catalysts this endless row uses over the 24 hour sim window, capped by the input and coins it holds.'
             : 'Catalysts this row uses for the actions still queued, capped by the input and coins it holds.';
@@ -5632,8 +5646,9 @@ class ActionTimeDisplay {
                     this.addQueueXp(xpTally, this.skillingRowXp(currentAction.actionHrid, count, currentAction));
 
                     // Store action for profit calculation (done async after UI renders)
-                    // Skip enhancing actions — no profit applies
-                    if (actionTimeSeconds > 0 && !isEnhancing) {
+                    // Skip enhancing actions — no profit applies. Gated on the actions left, not the time:
+                    // a last unit already past its estimated time floors to 0 seconds but still pays
+                    if (baseActionsNeeded > 0 && !isEnhancing) {
                         // A copy of the whole action, so nothing the profit pass reads can be left
                         // behind: without `id` the running row was no longer recognised as running
                         // and its Profit used the saved loadout while its time used the worn gear.
