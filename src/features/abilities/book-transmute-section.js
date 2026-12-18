@@ -697,6 +697,17 @@ export function createTransmuteSection({
     let showAllButton = null;
     let tableBuilt = false;
     /**
+     * Put the price in use in a row's box: the typed one, else the market's.
+     * @param {Object} row
+     * @returns {void}
+     */
+    function showPrice(row) {
+        const typed = state.overrides.get(priceKey(row));
+        const price = typed === undefined ? priceOf(row) : typed;
+        row.input.value = price === null ? '' : String(typed === undefined ? Math.round(price * 100) / 100 : price);
+    }
+
+    /**
      * Build the price fields, drop choices and table rows the first time the table is shown: a Philosopher's Stone
      * has over a hundred inputs, and a folded section shows none of them.
      * @returns {void}
@@ -725,6 +736,10 @@ export function createTransmuteSection({
                     state.overrides.set(priceKey(row), typed);
                 }
                 renderAfterWork();
+            });
+            // Left with text that is no amount: show the price in use
+            input.addEventListener('change', () => {
+                if (input.value.trim() !== '' && parseShorthandAmount(input.value) === null) showPrice(row);
             });
             row.input = input;
             if (row.role === 'sell') {
@@ -872,12 +887,7 @@ export function createTransmuteSection({
         if (state.open) ensureTable();
         for (const row of rows) {
             if (!row.input) continue;
-            if (state.overrides.has(priceKey(row))) {
-                row.input.value = String(state.overrides.get(priceKey(row)));
-                continue;
-            }
-            const price = priceOf(row);
-            row.input.value = price === null ? '' : String(Math.round(price * 100) / 100);
+            showPrice(row);
         }
         if (when === 'now') render();
     }

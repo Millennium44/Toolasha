@@ -361,7 +361,7 @@ describe('the Lookup tab', () => {
             const best = bestItems.lookupPanel.result.getIt.rows[0];
             expect(best.netSaved).toBeGreaterThan(0);
             expect(verdict()).toMatch(/^Best: Transmute Elusiveness → saves ≥?[\d.]+K? vs buying at 10\.0K \(/);
-            expect(verdict()).toContain('5.0 runs');
+            expect(verdict()).toContain('5 runs');
             // The verdict sits above the GET IT header
             const host = q('[data-mwi-lookup-verdict]').parentElement;
             expect(host.firstChild).toBe(q('[data-mwi-lookup-verdict]'));
@@ -383,7 +383,7 @@ describe('the Lookup tab', () => {
             ]);
             const row = qa('[data-mwi-lookup-source]')[0];
             expect(row.children).toHaveLength(8);
-            expect(row.children[5].textContent).toMatch(/^5\.0 runs · /);
+            expect(row.children[5].textContent).toMatch(/^5 runs · /);
             expect(row.children[4].textContent).toMatch(/^≥?\+/);
             // The per-unit figure and the held discount are in the hover
             expect(row.children[4].title).toContain('Per unit:');
@@ -641,7 +641,7 @@ describe('the Lookup tab', () => {
             for (const cb of fakes.inventoryListeners) cb();
             await new Promise((resolve) => setTimeout(resolve, 900));
             await settle();
-            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}.0`);
+            expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}`);
             bestItems.unsubscribePricingChanges();
         });
 
@@ -779,7 +779,7 @@ describe('the Lookup tab', () => {
             fakes.held[TARGET] = 2;
             await pick('Provoke');
             const button = q('[data-mwi-lookup-buy-target]');
-            expect(button.textContent).toBe('Buy 3.0');
+            expect(button.textContent).toBe('Buy 3');
             button.click();
             expect(fakes.shopping[0].items).toEqual([{ itemHrid: TARGET, name: 'Provoke', count: 3 }]);
             expect(fakes.shopping[0].options).toEqual({ heading: 'Alchemy: Provoke' });

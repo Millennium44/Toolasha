@@ -72,14 +72,14 @@ function itemName(hrid) {
 }
 
 /**
- * A quantity with as many decimals as it needs.
+ * A quantity with as many decimals as it needs: none for a whole one.
  * @param {number} qty
  * @returns {string}
  */
 function qtyText(qty) {
     if (!Number.isFinite(qty)) return '—';
     if (qty >= 1000) return formatKMB(qty);
-    if (qty >= 10) return qty.toFixed(0);
+    if (qty >= 10 || Number.isInteger(qty)) return qty.toFixed(0);
     return qty.toFixed(qty >= 1 ? 1 : 2);
 }
 

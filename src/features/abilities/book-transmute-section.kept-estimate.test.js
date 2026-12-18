@@ -142,6 +142,8 @@ describe('a typed price is read like the other amount boxes', () => {
         typeInto(section, 'abc');
         section.refreshDefaults();
         expect(input.value).toBe('1000');
+        typeInto(section, '1x').dispatchEvent(new Event('change'));
+        expect(input.value).toBe('1000');
         section.dispose();
     });
 });
