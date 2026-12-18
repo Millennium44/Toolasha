@@ -1129,4 +1129,25 @@ describe('the folded dialog header', () => {
         expect(draw([row(null, true)])).toBe('Provoke \u2014 buy it at 1.0K (some routes partly unpriced)');
         expect(draw([row(null, false)])).toBe('Provoke \u2014 buy it at 1.0K');
     });
+    test('the folded header never names a route with an unpriced spend or a losing one as the best saving', async () => {
+        openLookup();
+        await pick('provoke');
+        const panel = bestItems.lookupPanel;
+        const row = (savingPerUnit, extra = {}) => ({ savingPerUnit, partlyUnpriced: false, sources: [], ...extra });
+        const draw = (rows) => {
+            panel.getItEl.replaceChildren();
+            try {
+                panel.drawGetIt({ itemHrid: TARGET, getIt: { want: 5, targetAsk: 1000, buyCost: 5000, rows } });
+            } catch {
+                // The table below the summary is not what this checks
+            }
+            return panel.summaryText;
+        };
+        // The table ranks the full route first; the header names the same one, not the higher ceiling
+        expect(draw([row(900, { spendIncomplete: ['/items/x'] }), row(100)])).toBe('Provoke \u2014 best saves +100');
+        // Only a ceiling left: it is named, marked as one
+        expect(draw([row(900, { spendIncomplete: ['/items/x'] })])).toBe('Provoke \u2014 best saves \u2264+900');
+        // Every route loses: buying is the best, not a negative saving
+        expect(draw([row(-50), row(-200)])).toBe('Provoke \u2014 buy it at 1.0K');
+    });
 });

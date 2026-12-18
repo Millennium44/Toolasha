@@ -895,11 +895,18 @@ export class AlchemyLookupPanel {
             const rows = getIt.rows || [];
             // A saving on an estimated input price is no offer anyone makes: the header names real quotes only
             const priced = rows.filter((row) => Number.isFinite(row.savingPerUnit) && !row.sourceEstimated);
-            const best = priced.reduce((top, row) => (top && top.savingPerUnit >= row.savingPerUnit ? top : row), null);
+            // A route whose catalyst or tea spend has no figure is a ceiling that the table ranks below every full
+            // one: it names the best only when nothing else does
+            const complete = priced.filter((row) => !row.spendIncomplete?.length);
+            const pool = complete.length ? complete : priced;
+            const top = pool.reduce((top, row) => (top && top.savingPerUnit >= row.savingPerUnit ? top : row), null);
+            // No route that saves anything is no best saving: buying is
+            const best = top && top.savingPerUnit > 0 ? top : null;
             // A saving worked out with some input unpriced is a floor, as in the table
             if (getIt.targetAsk === null) this.summaryText = `${name} \u2014 no buy price`;
             else if (best) {
-                this.summaryText = `${name} \u2014 best saves ${best.partlyUnpriced ? '\u2265' : ''}${signed(best.savingPerUnit)}`;
+                const bound = best.partlyUnpriced ? '\u2265' : best.spendIncomplete?.length ? '\u2264' : '';
+                this.summaryText = `${name} \u2014 best saves ${bound}${signed(best.savingPerUnit)}`;
             } else {
                 const partly = rows.some((row) => row.partlyUnpriced);
                 this.summaryText = `${name} \u2014 buy it at ${money(getIt.targetAsk)}${partly ? ' (some routes partly unpriced)' : ''}`;
