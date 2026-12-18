@@ -139,6 +139,23 @@ export function fuzzyScore(query, text) {
 }
 
 /**
+ * The score a query earns from a command's help text: only the whole query, read as one piece, counts, and
+ * always below any match on the name. A button a setting adds is often named only in its help ("Merged
+ * crafting walk"), so typing what the button says finds its setting; letters scattered through a long help
+ * text would match nearly anything, so they never do.
+ *
+ * @param {string} query - What was typed
+ * @param {string} [detail] - The command's lower-cased help text
+ * @returns {number} 0.5 when the help holds the query, -1 otherwise
+ */
+function detailScore(query, detail) {
+    const needle = String(query || '')
+        .toLowerCase()
+        .trim();
+    return needle.length >= 3 && detail && detail.includes(needle) ? 0.5 : -1;
+}
+
+/**
  * The commands a query leaves, best first.
  *
  * An empty query keeps the original order, which is the order the sections were
@@ -149,7 +166,7 @@ export function fuzzyScore(query, text) {
  * Ties keep their original order, so repeating a query does not shuffle the
  * list under a selection that has already moved.
  *
- * @param {Array<Object>} commands - Every command, each with `search`
+ * @param {Array<Object>} commands - Every command, each with `search` and, for a setting, `detail` (its help)
  * @param {string} query - What was typed
  * @param {number} [limit] - Most to return
  * @returns {Array<Object>} Matching commands
@@ -159,7 +176,10 @@ export function filterCommands(commands, query, limit = MAX_RESULTS) {
     if (!String(query || '').trim()) return list.slice(0, limit);
 
     return list
-        .map((command, index) => ({ command, index, score: fuzzyScore(query, command.search || command.label) }))
+        .map((command, index) => {
+            const named = fuzzyScore(query, command.search || command.label);
+            return { command, index, score: named >= 0 ? named : detailScore(query, command.detail) };
+        })
         .filter((entry) => entry.score >= 0)
         .sort((a, b) => b.score - a.score || a.index - b.index)
         .slice(0, limit)
@@ -289,7 +309,7 @@ export const CHIP_SETTING_IDS = new Set(['ironCow_enabled']);
  * revealed nothing; only the mode chips are kept. The same goes for an `ironCowOnly` setting on any other
  * character. Read when the palette opens, so it follows the character on screen.
  *
- * @returns {Array<{id: string, label: string, group: string}>}
+ * @returns {Array<{id: string, label: string, group: string, help: string}>}
  */
 export function settingEntries() {
     const found = [];
@@ -299,7 +319,7 @@ export function settingEntries() {
             if (definition.hidden && !CHIP_SETTING_IDS.has(id)) continue;
             // The panel draws an Iron Cow row only for an Iron Cow character (settings-ui `ironCowOnly`)
             if (definition.ironCowOnly && !isIronCowCharacter()) continue;
-            found.push({ id, label: definition.label, group: group.title || 'Settings' });
+            found.push({ id, label: definition.label, group: group.title || 'Settings', help: definition.help || '' });
         }
     }
     return found;
@@ -806,6 +826,8 @@ class CommandPalette {
                     setting.group
                 )
             );
+            // What its help says, so the text on a button the setting adds finds it
+            commands[commands.length - 1].detail = setting.help.toLowerCase();
         }
 
         return commands;

@@ -26,6 +26,18 @@ vi.mock('../../core/settings-schema.js', () => ({
                 draggableModals: { id: 'draggableModals', label: 'Draggable modals', type: 'checkbox' },
             },
         },
+        tasks: {
+            title: 'Tasks',
+            settings: {
+                // A real setting whose button is named only in its help, for the button-text search test
+                tasks_mergedCraftingWalk: {
+                    id: 'tasks_mergedCraftingWalk',
+                    label: 'Tasks: walk several tasks that share a crafting chain as one',
+                    type: 'checkbox',
+                    help: 'Adds a "Merged crafting walk" button to the task panel header.',
+                },
+            },
+        },
         combat: {
             title: 'Combat',
             settings: {
@@ -284,6 +296,26 @@ describe('filterCommands', () => {
         expect(filterCommands(commands, 'qqqq')).toEqual([]);
     });
 
+    test("a button's text named only in a setting's help finds that setting, below any name match", () => {
+        const withHelp = [
+            ...commands,
+            {
+                ...command('Tasks: walk tasks that share a chain as one', 'Setting'),
+                detail: 'adds a "merged crafting walk" button to the task panel header.',
+            },
+            command('Merged crafting walk sound', 'Setting'),
+        ];
+        const labels = filterCommands(withHelp, 'Merged crafting walk').map((c) => c.label);
+        expect(labels).toEqual(['Merged crafting walk sound', 'Tasks: walk tasks that share a chain as one']);
+    });
+
+    test('help text matches only the whole query, never scattered letters or a fragment under three', () => {
+        const withHelp = [{ ...command('Quiet mode', 'Setting'), detail: 'mutes every alert sound for an hour.' }];
+        expect(filterCommands(withHelp, 'mtsvry')).toEqual([]);
+        expect(filterCommands(withHelp, 'zz')).toEqual([]);
+        expect(filterCommands(withHelp, 'alert sound').map((c) => c.label)).toEqual(['Quiet mode']);
+    });
+
     test('the limit is honoured', () => {
         expect(filterCommands(commands, '', 2)).toHaveLength(2);
     });
@@ -374,6 +406,13 @@ describe('the palette in the page', () => {
 
         press('Enter');
         expect(philo.instance.openModal).toHaveBeenCalled();
+    });
+
+    test("typing a button's text finds the setting whose help names it", () => {
+        palette.initialize();
+        palette.open();
+        type('merged crafting walk');
+        expect(drawnLabels()).toEqual(['Tasks: walk several tasks that share a crafting chain as one']);
     });
 
     test('a command is found by the plain words in its hint', () => {
