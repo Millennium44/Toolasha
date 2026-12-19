@@ -24,6 +24,7 @@ import {
     ZONE_SORTS,
     bestZone,
     compareMetrics,
+    neverWins,
     scoreFigures,
     runZoneSweep,
     sweepRunCeiling,
@@ -308,7 +309,8 @@ function metricsFor(result) {
  */
 export function metricValueHtml(metric, m) {
     const text = metric.fmt(metric.read(m));
-    if (metric.key !== 'profit') return text;
+    // The Score is placed from the profit, so a profit that is only a bound makes it one too
+    if (metric.key !== 'profit' && metric.key !== 'score') return text;
     // Same rule as the results table: a drop left out is a floor, a cost left out a ceiling, both neither
     const costs = m.unpricedCost || [];
     const drops = (m.unpriced || []).filter((hrid) => !costs.includes(hrid));
@@ -454,6 +456,13 @@ export function compareResultHtml(result) {
             b == null ? (stopped ? 'stopped' : '—') : `${metricValueHtml(metric, switched)}${deltaHtml(metric, a, b)}`
         );
     }
+    if (neverWins(base) || neverWins(switched)) {
+        const note = (m) =>
+            neverWins(m)
+                ? `<span data-switch-never-wins style="color:${GAME_COLORS.bad};">Never wins a fight</span>`
+                : '';
+        html += row('Fights', note(base), note(switched));
+    }
     html += '</table>';
     html += `<div data-switch-cost style="margin-top:6px; font-size:11px;">${costLineHtml(cost)}</div>`;
     if (budget)
@@ -496,6 +505,15 @@ function notesHtml(gameData, kit) {
 }
 
 /**
+ * @param {Object} m - A kit's metrics
+ * @returns {string} HTML: a plain line when the kit never wins a fight in the run, else ''
+ */
+function neverWinsNote(m) {
+    if (!neverWins(m)) return '';
+    return `<div data-switch-never-wins style="font-size:10px; color:${GAME_COLORS.bad};">Never wins a fight in this run (ranked last)</div>`;
+}
+
+/**
  * The ranking: one row per style (or per hand of a style, {@link switchRows}), best DPS first, greyed rows for a style no weapon of which can be worn.
  * @param {Object} result
  * @returns {string} HTML
@@ -507,7 +525,12 @@ export function rankResultHtml(result) {
     const greyed = rows.filter((r) => !r.kit);
     // All zones: by the sort picked for the best zone; one zone: by DPS
     const field = result.best ? ZONE_SORTS[result.sort] || ZONE_SORTS.score : 'dps';
-    measured.sort((a, b) => compareMetrics(metrics.get(a.key), metrics.get(b.key), field));
+    // A kit that never wins a fight has zero XP and profit, which would outrank a winning kit that runs at a loss
+    measured.sort(
+        (a, b) =>
+            Number(neverWins(metrics.get(a.key))) - Number(neverWins(metrics.get(b.key))) ||
+            compareMetrics(metrics.get(a.key), metrics.get(b.key), field)
+    );
     const columns = metricsFor(result);
     const td = 'padding:2px 6px; border-top:1px solid #2a2a2a; vertical-align:top;';
     let html = kitSaleHtml(rows.filter((r) => !r.current).map((r) => r.cost));
@@ -527,7 +550,7 @@ export function rankResultHtml(result) {
             r.budget
                 ? `<div style="font-size:10px; color:${GAME_COLORS.textDim};">${esc(budgetLine(r.budget, gameData))}</div>`
                 : ''
-        }${unpricedNote(r.cost)}${
+        }${unpricedNote(r.cost)}${neverWinsNote(m)}${
             result.best?.get(r.key)
                 ? `<div data-switch-best-zone style="font-size:10px;">${esc(bestZoneText(result.best.get(r.key), result))}</div>`
                 : ''
@@ -799,13 +822,15 @@ export class WeaponSwitchPanel {
             const kits = this._mode === 'compare' ? 2 : this._rankKitCount(ctx);
             const hours = Math.max(MIN_SWITCH_HOURS, ctx.sweepHours || 0);
             const detail = `${zones.length} zones (${tiers} zone tiers) × ${kits} kits: up to ${tiers * kits} runs of ${hours} h, ${
-                ctx.sweepZonesSource === 'all'
-                    ? 'every zone (none ticked in All Zones)'
-                    : 'the zones ticked in All Zones'
+                ctx.sweepZonesSource !== 'all'
+                    ? 'the zones ticked in All Zones'
+                    : ctx.sweepZonesIgnored > 0
+                      ? 'every zone (the boxes ticked in All Zones are dungeons or single monsters, which this leaves out)'
+                      : 'every zone (none ticked in All Zones)'
             }. A zone's next tier runs unless both XP and profit fell from the tier below. Deaths do not end the climb, since the time they cost is in both figures; single monsters and dungeons are left out.`;
             html += `<div data-switch-sweep-size title="${esc(detail)}" style="font-size:10px; color:${GAME_COLORS.textDim}; margin-bottom:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${zones.length} ${
                 ctx.sweepZonesSource === 'all' ? '' : 'ticked '
-            }zones × ${kits} kits: up to ${tiers * kits} runs of ${hours} h ⓘ</div>`;
+            }zones${ctx.sweepZonesSource === 'all' && ctx.sweepZonesIgnored > 0 ? ' (ticked ones left out)' : ''} × ${kits} kits: up to ${tiers * kits} runs of ${hours} h ⓘ</div>`;
         }
         return html;
     }

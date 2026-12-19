@@ -1547,6 +1547,8 @@ export function sweepZonesFrom(combatZones, ticked) {
     const real = (combatZones || []).filter((zone) => !zone.isDungeon && zone.maxSpawnCount > 1);
     const picked = real.filter((zone) => tickedSet.has(zone.hrid));
     return {
+        // Ticked boxes this run leaves out (dungeons, single monsters): when they are all there is, it runs every zone
+        ignored: tickedSet.size - picked.length,
         zones: (picked.length ? picked : real).map((zone) => ({
             zoneHrid: zone.hrid,
             name: zone.name,
@@ -1633,9 +1635,28 @@ export function bestZone(figures, sort = 'score') {
     const field = ZONE_SORTS[sort] || ZONE_SORTS.score;
     let best = null;
     for (const figure of figures || []) {
-        if (!best || compareMetrics(figure.metrics, best.metrics, field) < 0) best = figure;
+        if (!best) {
+            best = figure;
+            continue;
+        }
+        // A zone the kit never won a fight in earns nothing: it never beats one it did
+        const lost = neverWins(figure.metrics);
+        const bestLost = neverWins(best.metrics);
+        if (lost !== bestLost) {
+            if (bestLost) best = figure;
+        } else if (compareMetrics(figure.metrics, best.metrics, field) < 0) best = figure;
     }
     return best;
+}
+
+/**
+ * Whether a run never won a fight: no encounter finished. Its XP and profit are then zero, which would outrank a kit
+ * that wins but runs at a loss, so a ranking puts it last.
+ * @param {Object|null} metrics - From `computeMetrics`
+ * @returns {boolean} False when the figure carries no encounter count
+ */
+export function neverWins(metrics) {
+    return Number.isFinite(metrics?.encountersPerHour) && metrics.encountersPerHour <= 0;
 }
 
 /**

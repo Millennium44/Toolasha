@@ -316,12 +316,16 @@ describe('the zones an all-zones sweep runs', () => {
                 { zoneHrid: '/actions/combat/b', name: 'B', maxTier: 2 },
             ],
             source: 'all',
+            ignored: 0,
         });
         expect(sweepZonesFrom(zones, ['/actions/combat/b', '/actions/combat/den', '/actions/combat/rat'])).toEqual({
             zones: [{ zoneHrid: '/actions/combat/b', name: 'B', maxTier: 2 }],
             source: 'ticked',
+            ignored: 2,
         });
         expect(sweepZonesFrom(zones, ['/actions/combat/den']).source).toBe('all');
+        // Only a dungeon ticked: every zone runs, and the label can say the ticked box was left out
+        expect(sweepZonesFrom(zones, ['/actions/combat/den']).ignored).toBe(1);
         expect(sweepRunCeiling(sweepZonesFrom(zones, []).zones, 3)).toBe(3 * (6 + 3));
     });
 

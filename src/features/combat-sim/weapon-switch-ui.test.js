@@ -882,6 +882,56 @@ describe('Zones: all zones, best for each kit', () => {
         expect(mount.querySelector('[data-switch-compare]')).toBeNull();
     });
 
+    test('only dungeons ticked: the label says every zone runs and the ticked boxes are left out', () => {
+        panel.detach();
+        panel = new WeaponSwitchPanel({
+            mount,
+            getContext: (hrid) => ({ ...context(hrid), sweepZonesSource: 'all', sweepZonesIgnored: 1 }),
+        });
+        panel.open('player1');
+        setSelect('[data-switch-zones]', 'all');
+        const size = mount.querySelector('[data-switch-sweep-size]');
+        expect(size.title).not.toContain('none ticked');
+        expect(size.title).toContain('dungeons or single monsters, which this leaves out');
+        expect(size.textContent).toContain('2 zones (ticked ones left out)');
+    });
+
+    test('a kit that never wins a fight says so and ranks below kits that win, even at a loss', async () => {
+        runs.sweep = async (params) => {
+            const never = {
+                ...fig('z1', 0, 0, 0),
+                metrics: { ...metric(100), profitPerHour: 0, xpPerHour: 0, encountersPerHour: 0 },
+            };
+            const losing = {
+                ...fig('z1', 0, -50, 5),
+                metrics: { ...metric(100), profitPerHour: -50, xpPerHour: 5, encountersPerHour: 3 },
+            };
+            params.onKitDone('current', [never]);
+            params.onKitDone(params.kits[1].key, [losing]);
+            return { figures: new Map(), stopped: false, hours: 100, runs: 2 };
+        };
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        setSelect('[data-switch-zones]', 'all');
+        setSelect('[data-switch-sort]', 'profit');
+        press('[data-switch-run="rank"]');
+        await flush();
+        const rows = [...mount.querySelectorAll('[data-switch-rank-row]')];
+        expect(rows[0].dataset.switchRankRow).toBe(runs.sweeps[0].kits[1].key);
+        expect(rows[0].querySelector('[data-switch-never-wins]')).toBeNull();
+        expect(rows[1].dataset.switchRankRow).toBe('current');
+        expect(rows[1].querySelector('[data-switch-never-wins]').textContent).toContain('Never wins a fight');
+    });
+
+    test('the Score is marked at least when a drop in its zone has no price', () => {
+        const score = { key: 'score', read: (m) => m.score, fmt: (v) => String(Math.round(v)) };
+        expect(metricValueHtml(score, { score: 40, unpriced: ['/items/a'] })).toContain('≥');
+        expect(metricValueHtml(score, { score: 40, unpriced: ['/items/c'], unpricedCost: ['/items/c'] })).toContain(
+            '≤'
+        );
+        expect(metricValueHtml(score, { score: 40 })).toBe('40');
+    });
+
     test('by Score: one pool across kits picks the zone, orders the rows and fills a Score column', async () => {
         const scales = [];
         panel.detach();

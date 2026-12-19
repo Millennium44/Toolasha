@@ -34,6 +34,12 @@ Going from one recipe to another of the same skill, such as a refined piece to i
 
 The talisman reroll advice now redraws when you change the pricing mode or a patient-tick setting. It used to keep the old orb costs until the next market update.
 
+### Switch weapon labels say what the numbers are
+
+- A Score that is only a floor or a ceiling is marked like the profit beside it.
+- A weapon that never wins a fight is labeled and ranked last, not above one that wins at a loss.
+- Ticking only dungeons or single monsters in All Zones now says those were left out.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab
