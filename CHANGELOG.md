@@ -10,6 +10,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 An item drawn as its name alone, such as Taurus Slasher on the test server, showed no enhancement calculator and left the E button disabled, and one in the Protection slot was read as no protection. Both are now read by their name.
 
+### Combat Sim: free swaps that lose profit no longer repay "free"
+
+A coffee swap, or any other free change, that loses profit showed "free" under Repay in the Upgrade tab and Compare zones and sorted to the top. It now shows no Repay or ROI.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

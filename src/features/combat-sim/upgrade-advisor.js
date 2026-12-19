@@ -8028,13 +8028,15 @@ export function computeEconomics(cost, baseline, upgraded) {
     const safeCost = cost == null ? Infinity : cost;
     const profitGainPerHour = (upgraded?.profitPerHour ?? 0) - (baseline?.profitPerHour ?? 0);
 
-    // Free is free: nothing to save up for and nothing to earn back
+    // Free is free: nothing to save up for. It only repays if it earns something, though: a free coffee swap that
+    // loses profit read "free" under Repay and sorted first
     if (safeCost <= 0) {
+        const gains = profitGainPerHour > 0;
         return {
             profitGainPerHour,
             paybackHours: 0,
-            repayHours: 0,
-            roiAnnualPct: profitGainPerHour > 0 ? Infinity : 0,
+            repayHours: gains ? 0 : Infinity,
+            roiAnnualPct: gains ? Infinity : null,
         };
     }
 

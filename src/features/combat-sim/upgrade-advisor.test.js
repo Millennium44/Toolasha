@@ -6311,6 +6311,17 @@ describe('computeEconomics', () => {
         expect(e.repayHours).toBe(0);
     });
 
+    test('a free change that earns nothing more never repays, though it costs nothing to make', () => {
+        // Ultra Melee Coffee to Melee Coffee: cost 0, 2.3M/hr less profit, read as Repay "free" and ROI 0%.
+        // A swap that hands gold back (a negative cost) is judged the same way
+        for (const cost of [0, -5000]) {
+            for (const profitPerHour of [400, 1000]) {
+                const e = computeEconomics(cost, { profitPerHour: 1000 }, { profitPerHour });
+                expect([e.paybackHours, e.repayHours, e.roiAnnualPct]).toEqual([0, Infinity, null]);
+            }
+        }
+    });
+
     test('payback preserves the cost ordering, which is why it is not scored', () => {
         // Every row divides by the same baseline rate, so payback cannot reorder
         // candidates relative to Cost — the claim the column tooltip makes

@@ -106,6 +106,17 @@ describe('combineZoneUpgrades', () => {
         expect(repay(swap(1, false), swap(1, false))).toBe(Infinity);
     });
 
+    it('a free coffee swap that loses weighted profit never repays, and one that gains is free', () => {
+        const repay = (a, b) =>
+            combineZoneUpgrades(
+                [a, b].map((gain, i) => zone(`Z${i}`, 50, [row('Melee Coffee', { gain, cost: 0, noise: 0 })])),
+                'profit'
+            ).rows[0].weighted.repayHours;
+        expect(repay(-100, -100)).toBe(Infinity);
+        expect(repay(100, -300)).toBe(Infinity);
+        expect(repay(100, 100)).toBe(0);
+    });
+
     it('changing weights recomputes from the same analyses', () => {
         const scenarios = [
             zone('A', 75, [row('X', { gain: 100, noise: 0 })]),

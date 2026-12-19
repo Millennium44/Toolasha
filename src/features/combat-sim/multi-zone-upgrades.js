@@ -269,9 +269,9 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
             const idleFreeSwap = entry.candidate?.type === 'talisman_swap' && !(significant && gain > 0);
             let repayHours = null;
             if (obj === 'profit' && !unpriced && cost != null) {
-                if (idleFreeSwap) repayHours = Infinity;
-                else if (cost <= 0) repayHours = 0;
-                else repayHours = gain > 0 ? cost / gain : Infinity;
+                // A free row that loses profit never repays either (`computeEconomics`)
+                if (idleFreeSwap || !(gain > 0)) repayHours = Infinity;
+                else repayHours = cost <= 0 ? 0 : cost / gain;
             }
             out.weighted = {
                 gain,
