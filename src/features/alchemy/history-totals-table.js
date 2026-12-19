@@ -155,6 +155,22 @@ export function breakEvenBound(group) {
 }
 
 /**
+ * The item cell of a history or totals row, and the line its icon and name go in.
+ *
+ * The line is laid out inside the cell: a `td` that is itself `display: flex` is no longer a table cell, so it
+ * stayed at the top of a tall row while the other cells sat in the middle.
+ * @returns {{cell: HTMLTableCellElement, line: HTMLDivElement}}
+ */
+export function createItemCell() {
+    const cell = document.createElement('td');
+    cell.style.padding = '6px 10px';
+    const line = document.createElement('div');
+    line.style.cssText = 'display: flex; align-items: center; gap: 8px;';
+    cell.appendChild(line);
+    return { cell, line };
+}
+
+/**
  * Create a plain totals-table `<td>` with the shared styling.
  * @param {string} text
  * @param {{color?: string, bold?: boolean, title?: string}} [opts]

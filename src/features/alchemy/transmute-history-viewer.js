@@ -36,6 +36,7 @@ import {
     BREAK_EVEN_BOUND_LEGEND,
     HISTORY_TYPE_SCALE,
     breakEvenBound,
+    createItemCell,
     createTotalsCell,
     groupSessionsByInputItem,
     poolEquivalentGroups,
@@ -490,6 +491,7 @@ class TransmuteHistoryViewer {
                 }
             }
 
+            if (isCatalystCol) headerContent.style.justifyContent = 'center';
             headerContent.appendChild(labelSpan);
 
             if (col.filterable) {
@@ -546,12 +548,11 @@ class TransmuteHistoryViewer {
                 row.appendChild(dateCell);
 
                 // Input Item
-                const inputCell = document.createElement('td');
-                inputCell.style.cssText = 'padding: 6px 10px; display: flex; align-items: center; gap: 8px;';
-                this.appendItemIcon(inputCell, session.inputItemHrid, 20);
+                const { cell: inputCell, line: inputLine } = createItemCell();
+                this.appendItemIcon(inputLine, session.inputItemHrid, 20);
                 const inputName = document.createElement('span');
                 inputName.textContent = this.getItemName(session.inputItemHrid);
-                inputCell.appendChild(inputName);
+                inputLine.appendChild(inputName);
                 row.appendChild(inputCell);
 
                 // Attempts
@@ -1021,12 +1022,11 @@ class TransmuteHistoryViewer {
             'or success count is hidden here to avoid presenting corrupt data as fact.';
         row.style.cssText = totalsRowStyle(index, { pooled: group.pooled, flagged: group.impossible });
 
-        const itemCell = document.createElement('td');
-        itemCell.style.cssText = 'padding: 6px 10px; display: flex; align-items: center; gap: 8px;';
+        const { cell: itemCell, line: itemLine } = createItemCell();
         if (group.pooled) {
-            for (const hrid of group.memberHrids) this.appendItemIcon(itemCell, hrid, 18);
+            for (const hrid of group.memberHrids) this.appendItemIcon(itemLine, hrid, 18);
         } else {
-            this.appendItemIcon(itemCell, group.inputItemHrid, 18);
+            this.appendItemIcon(itemLine, group.inputItemHrid, 18);
         }
         const nameSpan = document.createElement('span');
         // A repaired group is sound arithmetic over a derived number, not an
@@ -1047,7 +1047,7 @@ class TransmuteHistoryViewer {
                 'bug. That success count is itself approximate on these sessions, for the same reason, so input ' +
                 'cost on them is likely understated.';
         }
-        itemCell.appendChild(nameSpan);
+        itemLine.appendChild(nameSpan);
         row.appendChild(itemCell);
 
         row.appendChild(this.createTotalsCell(String(group.sessionCount)));

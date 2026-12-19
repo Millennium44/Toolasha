@@ -63,7 +63,7 @@ export function renderCatalystCountCell(cell, catalystHrid, count, appendIcon, o
     }
 
     const wrapper = document.createElement('div');
-    wrapper.style.cssText = 'display: flex; align-items: center; gap: 4px;';
+    wrapper.style.cssText = 'display: flex; align-items: center; justify-content: center; gap: 4px;';
 
     appendIcon(wrapper, catalystHrid, 18);
 

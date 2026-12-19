@@ -81,3 +81,51 @@ describe.each([
         alchemyHistoryViewer.unregister(kind);
     });
 });
+
+describe.each([
+    ['transmute', transmuteHistoryViewer, { results: { '/items/dust': { count: 8, totalValue: 8, priceEach: 1 } } }],
+    ['decompose', decomposeHistoryViewer, { results: { '/items/dust': { count: 8, totalValue: 8, priceEach: 1 } } }],
+    ['coinify', coinifyHistoryViewer, { totalCoinsEarned: 8000 }],
+])('%s history rows', (kind, viewer, outcome) => {
+    const draw = () => {
+        viewer.createModal();
+        const session = {
+            id: 's1',
+            startTime: 1_700_000_000_000,
+            inputItemHrid: '/items/iron_sword',
+            enhancementLevel: 0,
+            bulkMultiplier: 1,
+            totalAttempts: 10,
+            totalSuccesses: 8,
+            ...outcome,
+        };
+        viewer.sessions = [session];
+        viewer.filteredSessions = [session];
+        viewer.profitCache = new Map([[session.id, viewer.computeSessionProfit(session)]]);
+        viewer.renderTable();
+        return viewer.modal;
+    };
+    const remove = () => {
+        viewer.modal.remove();
+        viewer.modal = null;
+        alchemyHistoryViewer.unregister(kind);
+    };
+
+    // A td laid out as a flex box leaves the table's layout and sits at the top of a tall row
+    test('no cell of the session or totals table is taken out of the table layout', () => {
+        const modal = draw();
+        const named = [...modal.querySelectorAll('tbody td')].filter((td) => td.textContent === 'iron_sword');
+        expect(named).toHaveLength(2);
+        expect([...modal.querySelectorAll('td')].filter((td) => td.style.display === 'flex')).toEqual([]);
+        for (const td of named) expect(td.firstElementChild.style.alignItems).toBe('center');
+        remove();
+    });
+
+    test('the catalyst headers are centered over their counts', () => {
+        const modal = draw();
+        const headers = [...modal.querySelectorAll('th[aria-label*="Catalyst"]')];
+        expect(headers).toHaveLength(2);
+        for (const th of headers) expect(th.firstElementChild.style.justifyContent).toBe('center');
+        remove();
+    });
+});

@@ -36,6 +36,7 @@ import {
     BREAK_EVEN_BOUND_LEGEND,
     HISTORY_TYPE_SCALE,
     breakEvenBound,
+    createItemCell,
     createTotalsCell,
     groupSessionsByInputItem,
     poolEquivalentGroups,
@@ -648,6 +649,7 @@ class DecomposeHistoryViewer {
                 labelSpan.style.cursor = 'default';
             }
 
+            if (isCatalystCol) headerContent.style.justifyContent = 'center';
             headerContent.appendChild(labelSpan);
 
             if (col.filterable) {
@@ -704,12 +706,11 @@ class DecomposeHistoryViewer {
                 row.appendChild(dateCell);
 
                 // Input Item
-                const inputCell = document.createElement('td');
-                inputCell.style.cssText = 'padding: 6px 10px; display: flex; align-items: center; gap: 8px;';
-                this.appendItemIcon(inputCell, session.inputItemHrid, 20);
+                const { cell: inputCell, line: inputLine } = createItemCell();
+                this.appendItemIcon(inputLine, session.inputItemHrid, 20);
                 const inputName = document.createElement('span');
                 inputName.textContent = this.getItemName(session.inputItemHrid);
-                inputCell.appendChild(inputName);
+                inputLine.appendChild(inputName);
                 row.appendChild(inputCell);
 
                 // Enhancement Level
@@ -1135,12 +1136,11 @@ class DecomposeHistoryViewer {
         const row = document.createElement('tr');
         row.style.cssText = totalsRowStyle(index, { pooled: group.pooled });
 
-        const itemCell = document.createElement('td');
-        itemCell.style.cssText = 'padding: 6px 10px; display: flex; align-items: center; gap: 8px;';
+        const { cell: itemCell, line: itemLine } = createItemCell();
         if (group.pooled) {
-            for (const hrid of group.memberHrids) this.appendItemIcon(itemCell, hrid, 18);
+            for (const hrid of group.memberHrids) this.appendItemIcon(itemLine, hrid, 18);
         } else {
-            this.appendItemIcon(itemCell, group.inputItemHrid, 18);
+            this.appendItemIcon(itemLine, group.inputItemHrid, 18);
         }
         const nameSpan = document.createElement('span');
         nameSpan.textContent = group.pooled
@@ -1150,7 +1150,7 @@ class DecomposeHistoryViewer {
             nameSpan.style.fontStyle = 'italic';
             itemCell.title = this.pooledMembershipTitle(group);
         }
-        itemCell.appendChild(nameSpan);
+        itemLine.appendChild(nameSpan);
         row.appendChild(itemCell);
 
         row.appendChild(createTotalsCell(String(group.sessionCount)));
