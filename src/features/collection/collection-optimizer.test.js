@@ -449,7 +449,15 @@ const {
     formatNet,
     undominatedRecipes,
     transmuteSetups,
+    saleParts,
 } = await import('./collection-optimizer.js');
+
+describe('saleParts', () => {
+    test('coins are worth their face, with no sale to look up', () => {
+        const parts = saleParts('/items/coin', { saleOf: () => null, containerDrops: () => null });
+        expect(parts).toEqual([{ itemHrid: '/items/coin', units: 1, unit: 1, acquired: false }]);
+    });
+});
 const { bestOptions, collectionCounts, evaluateOption, indexRoutes, planTarget } =
     await import('./collection-optimizer-plan.js');
 

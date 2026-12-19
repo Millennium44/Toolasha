@@ -38,6 +38,10 @@ After an item is queued, the Queue alchemy panel shows what comes next and opens
 
 With a gold rate set, each "Instead of selling" line now leads with the full gain per hour over selling, then how much of it is over your gold rate, so it reads against the other hourly figures without adding the two up.
 
+### Decomposing pouches counts the coins
+
+Decompose figures left out the coins a pouch gives back (50M for a Gluttonous or Guzzling Pouch) and called them an unpriced output, so a decompose that pays could show as a big loss. Tooltips, Best Items, the Alchemy panel, the collection planner and the decompose history now count them at face value.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

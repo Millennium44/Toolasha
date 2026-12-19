@@ -41,6 +41,7 @@ const {
     ownUseUnitCost,
     selfUseDecompose,
     selfUseDecomposeChain,
+    decomposeStepTerms,
     selfUseTransmuteHeld,
     untaxedContainerValue,
 } = await import('./self-use-alchemy.js');
@@ -163,6 +164,41 @@ describe('decompose once, self-use', () => {
         expect(step.netPerAction).toBeCloseTo(654_000 - 2_000_000, 6);
         expect(step.netPerHour).toBeCloseTo((654_000 - 2_000_000) * 100, 4);
         expect(step.partlyUnpriced).toBe(false);
+    });
+
+    test('coins a pouch gives back count at face value, kept or sold, once and down a chain', () => {
+        const pouch = {
+            equipmentDetail: {},
+            alchemyDetail: {
+                decomposeItems: [
+                    { itemHrid: '/items/umbral_leather', count: 300 },
+                    { itemHrid: '/items/coin', count: 5_000_000 },
+                ],
+            },
+        };
+        const run = result({ itemHrid: '/items/giant_pouch', actionsPerHour: 100, successRate: 0.6 });
+        // per attempt: 0.6 × (300 × 1000 + 5,000,000) = 3,180,000, or 0.6 × (300 × 900 + 5,000,000) sold
+        const keep = selfUseDecompose(run, pouch, { ownUseCost: 3_000_000, priceOf });
+        expect(keep.netPerAction).toBeCloseTo(180_000, 4);
+        expect(keep.partlyUnpriced).toBe(false);
+        const selling = { priceOf, isWanted: () => false, sellOf: (hrid) => (priceOf(hrid) ?? NaN) * 0.9 };
+        const sold = selfUseDecompose(run, pouch, { ownUseCost: 3_000_000, ...selling });
+        expect(sold.netPerAction).toBeCloseTo(162_000, 4);
+        expect(sold.unpriced).toEqual([]);
+
+        const chain = selfUseDecomposeChain('/items/giant_pouch', {
+            getDecompose: () => run,
+            getItemDetails: () => pouch,
+            isChainable: () => false,
+            ownUseCost: 3_000_000,
+            ...selling,
+        });
+        expect(chain.net).toBeCloseTo(162_000, 4);
+        const step = decomposeStepTerms(run, pouch.alchemyDetail.decomposeItems, {
+            isChainable: () => false,
+            ...selling,
+        });
+        expect(step.net).toBeCloseTo(3_162_000, 4);
     });
 
     test('carries the coin, catalyst and tea spend the calculator already worked out', () => {

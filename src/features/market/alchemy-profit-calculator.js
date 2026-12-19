@@ -1644,6 +1644,20 @@ class AlchemyProfitCalculator {
 
             // 1. Base decompose items (always received on success)
             for (const output of itemDetails.alchemyDetail.decomposeItems) {
+                if (output.itemHrid === '/items/coin') {
+                    // The pouches hand back coins: worth their face, never listed, never taxed
+                    const coins = output.count * bulkMultiplier;
+                    outputValue += coins;
+                    dropDetails.push({
+                        itemHrid: output.itemHrid,
+                        count: coins,
+                        price: 1,
+                        afterTax: 1,
+                        isEssence: false,
+                        expectedValue: coins,
+                    });
+                    continue;
+                }
                 const outputPrice = getItemPrice(output.itemHrid, { context: 'profit', side: 'sell' });
                 const shopValue = outputPrice === null ? getAlchemyOutputShopValue(output.itemHrid) : null;
                 const capeOutput = outputPrice === null && !shopValue ? assumedCape(output.itemHrid, 0, 'sell') : null;

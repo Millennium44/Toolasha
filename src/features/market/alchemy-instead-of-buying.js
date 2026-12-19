@@ -235,7 +235,8 @@ export function bonusRankCost(targetHrid, { sourceHrid, actionType }, { getItemD
         creditPerSuccess = (details.sellPrice || 0) * bulk * COINIFY_COINS_PER_SELL_PRICE;
     } else if (actionType === 'decompose') {
         for (const output of alchemy.decomposeItems || []) {
-            creditPerSuccess += (Number(output?.count) || 0) * bulk * (sellOf(output?.itemHrid) ?? 0);
+            const unit = output?.itemHrid === COIN_HRID ? 1 : (sellOf(output?.itemHrid) ?? 0);
+            creditPerSuccess += (Number(output?.count) || 0) * bulk * unit;
         }
     } else {
         for (const drop of alchemy.transmuteDropTable || []) {

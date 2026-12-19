@@ -469,6 +469,7 @@ export function gatherRoute(actionHrid, profit, { sell }) {
  *   it; null when any part has no price (or a crate opens into itself)
  */
 export function saleParts(hrid, { saleOf, containerDrops }, path = new Set()) {
+    if (hrid === COIN_HRID) return [{ itemHrid: COIN_HRID, units: 1, unit: 1, acquired: false }];
     const sale = saleOf(hrid);
     if (sale !== null && sale !== undefined) return [{ itemHrid: hrid, units: 1, unit: sale, acquired: false }];
     const table = containerDrops(hrid);

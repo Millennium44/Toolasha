@@ -188,6 +188,10 @@ export function outputPricing(
             ...offered,
         };
     }
+    // Coins have no market price: worth their face, kept or not (a pouch decomposes into them)
+    if (hrid === COIN_HRID) {
+        return { priceOf: () => 1, containerValue: undefined, kept: true, marked: false, ...offered };
+    }
     if (typeof isWanted !== 'function') return { priceOf, containerValue, kept: true, marked: false, ...offered };
     if (isWanted(hrid)) return { priceOf, containerValue, kept: true, marked: true, ...offered };
     return {

@@ -211,6 +211,24 @@ describe('bonus-source ranking with the real success rate', () => {
         expect(world.calls.some((hrid) => hrid.startsWith('/items/free_'))).toBe(true);
     });
 
+    test('coins a source decomposes into are credited at face value', () => {
+        const source = { sourceHrid: '/items/x', actionType: 'decompose' };
+        const withCoins = {
+            ...rateDeps(undefined),
+            sellOf: (hrid) => (hrid === SHARD ? 900 : null),
+            getItemDetails: () => ({
+                itemLevel: 10,
+                alchemyDetail: {
+                    decomposeItems: [
+                        { itemHrid: SHARD, count: 2 },
+                        { itemHrid: '/items/coin', count: 500 },
+                    ],
+                },
+            }),
+        };
+        expect(bonusRankCost(ESSENCE, source, withCoins)).toBeCloseTo((2100 - 0.6 * 2300) / (110 / 1800));
+    });
+
     test('a tea setup is ranked with its spend per action, not as a free rate boost', () => {
         const source = { sourceHrid: '/items/x', actionType: 'decompose' };
         const tea = { rate: 0.9, catalystPrice: 0, teaPerAction: 0 };

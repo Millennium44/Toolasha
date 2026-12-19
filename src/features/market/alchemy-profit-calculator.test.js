@@ -1459,6 +1459,25 @@ describe('official alchemy rules', () => {
             expect(result.dropRevenues.find((d) => d.itemHrid === '/items/cheese')).toBeUndefined();
         });
 
+        test('coins an item decomposes into count at their face, untaxed, never as unpriced', () => {
+            mocks.itemPrices = { ...BONUS_PRICES, '/items/cheese_hat': 100, '/items/cheese': 50 };
+            const before = alchemyProfitCalculator.calculateDecomposeProfit('/items/cheese_hat', 0);
+            const detail = mocks.initClientData.itemDetailMap['/items/cheese_hat'].alchemyDetail;
+            const own = detail.decomposeItems;
+            // The shape of a Giant Pouch: coins among the items
+            detail.decomposeItems = [...own, { itemHrid: '/items/coin', count: 5_000 }];
+            try {
+                const result = alchemyProfitCalculator.calculateDecomposeProfit('/items/cheese_hat', 0);
+                expect(result.unpricedOutputs).toEqual([]);
+                const coins = result.dropRevenues.find((drop) => drop.itemHrid === '/items/coin');
+                expect(coins.price).toBe(1);
+                expect(coins.revenuePerAttempt).toBeCloseTo(5_000 * result.successRate, 6);
+                expect(result.profitPerAction - before.profitPerAction).toBeCloseTo(5_000 * result.successRate, 4);
+            } finally {
+                detail.decomposeItems = own;
+            }
+        });
+
         test('decompose counts the enhancing essence it could not price', () => {
             mocks.itemPrices = { ...BONUS_PRICES, '/items/cheese_hat': 100, '/items/cheese': 50 };
             const result = alchemyProfitCalculator.calculateDecomposeProfit('/items/cheese_hat', 2);

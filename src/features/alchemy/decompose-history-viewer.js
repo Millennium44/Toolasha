@@ -74,6 +74,18 @@ const DECOMPOSE_ACTION_HRID = '/actions/alchemy/decompose';
 
 const CATALYST_OF_DECOMPOSITION_HRID = '/items/catalyst_of_decomposition';
 const PRIME_CATALYST_HRID = '/items/prime_catalyst';
+const COIN_ITEM_HRID = '/items/coin';
+
+/**
+ * A recorded result as it is shown. Coins are stored as unpriced, since no market quotes them: they are worth their face.
+ * @param {string} itemHrid
+ * @param {Object} result - One entry of `session.results`
+ * @returns {Object} The result itself for anything but coins
+ */
+function valuedResult(itemHrid, result) {
+    if (itemHrid !== COIN_ITEM_HRID) return result;
+    return { ...result, unpriced: false, priceEach: 1, totalValue: result.count || 0 };
+}
 
 /**
  * Columns of the decompose "Totals by Input Item" table.
@@ -478,6 +490,11 @@ class DecomposeHistoryViewer {
         // pays the same cut every other output here does.
         let revenueShopValued = false;
         for (const [resultItemHrid, result] of Object.entries(session.results || {})) {
+            // Coins a pouch hands back: their face value, and no marketplace takes a cut
+            if (resultItemHrid === COIN_ITEM_HRID) {
+                revenue += result.count || 0;
+                continue;
+            }
             // A session recorded before results carried the unpriced flag stores an untradeable
             // output as priced at 0; the market can never price it, so no real value means shop value.
             const shopValue =
@@ -883,7 +900,7 @@ class DecomposeHistoryViewer {
         // Sort by totalValue desc
         const sortedEntries = entries.sort(([, a], [, b]) => (b.totalValue || 0) - (a.totalValue || 0));
 
-        sortedEntries.forEach(([itemHrid, result]) => {
+        sortedEntries.forEach(([itemHrid, recorded]) => {
             const line = document.createElement('div');
             line.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-bottom: 2px;';
 
@@ -891,6 +908,7 @@ class DecomposeHistoryViewer {
 
             const text = document.createElement('span');
             const name = this.getItemName(itemHrid);
+            const result = valuedResult(itemHrid, recorded);
 
             // The market cannot price an untradeable output like Labyrinth Token —
             // the session recorded totalValue: 0 for it — but a game shop may still
@@ -2172,8 +2190,9 @@ class DecomposeHistoryViewer {
 
             const resultParts = Object.entries(session.results || {})
                 .sort(([, a], [, b]) => (b.totalValue || 0) - (a.totalValue || 0))
-                .map(([hrid, result]) => {
+                .map(([hrid, recorded]) => {
                     const name = this.getItemName(hrid);
+                    const result = valuedResult(hrid, recorded);
                     // The figure the Profit column used, not the recorded zero of an untradeable output
                     const shopValue =
                         result.unpriced || !(result.totalValue > 0) ? getAlchemyOutputShopValue(hrid) : null;

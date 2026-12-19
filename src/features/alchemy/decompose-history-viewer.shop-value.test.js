@@ -93,6 +93,19 @@ describe('decompose history: Labyrinth Token is valued through the shop, not pri
         expect(detail.revenueUnpriced).toBe(false);
     });
 
+    test('coins a pouch gave back count at face value, untaxed, though they were stored as unpriced', () => {
+        const pouch = sessionWithTokenResult();
+        pouch.results = { '/items/coin': { totalValue: 0, priceEach: 0, unpriced: true, count: 45_000_000 } };
+        const detail = decomposeHistoryViewer.computeSessionProfit(pouch);
+        expect(detail.revenue).toBe(45_000_000);
+        expect(detail.revenueUnpriced).toBe(false);
+
+        const cell = document.createElement('td');
+        decomposeHistoryViewer.renderResultsCell(cell, pouch);
+        expect(cell.textContent).toContain('45.0M (1');
+        expect(cell.textContent).not.toContain('¶');
+    });
+
     test('a session recorded before the unpriced flag (token stored as priced at 0) takes the shop value too', () => {
         state.shardPrice = 5500;
         const legacy = sessionWithTokenResult();
