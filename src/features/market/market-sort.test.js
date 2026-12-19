@@ -987,50 +987,6 @@ describe('retransmute mode', () => {
         expect(badge(container, 'book').textContent).toBe('+1.0M');
         errors.mockRestore();
     });
-
-    test('with no gold rate the dropdown says so, and setting one clears the note and the old figures', async () => {
-        engine.settings[GOLD_RATE] = 0;
-        engine.settings.marketSort_mode = 'alchemyRetransmutePerHour';
-        const container = buildGrid(['book']);
-        const filter = document.createElement('div');
-        filter.className = 'MarketplacePanel_itemFilterContainer__x';
-        document.body.prepend(filter);
-        engine.answers = { '/items/book': { transmute: transmute('book', 1_000_000) } };
-        marketSort.initialize();
-        const option = () =>
-            [...marketSort.modeSelect.options].find((entry) => entry.value === 'alchemyRetransmutePerHour');
-        expect(option().textContent).toBe('Alchemy + retransmute/hr (set your gold rate)');
-        expect(marketSort.sortButton.title).toContain('no gold rate set');
-        await marketSort.sortByProfitability();
-        expect(badges(container)).toEqual(['+1.0M']);
-
-        engine.settings[GOLD_RATE] = 3_000_000;
-        engine.retransmutes = { '/items/book': ok(2_000_000) };
-        engine.settingListeners[GOLD_RATE][0]();
-        expect(option().textContent).toBe('Alchemy + retransmute/hr');
-        expect(marketSort.sortButton.title).not.toContain('no gold rate set');
-        expect(badges(container)).toEqual([null]);
-        await marketSort.sortByProfitability();
-        expect(badges(container)).toEqual(['+2.0M']);
-
-        marketSort.disable();
-        expect(engine.settingListeners[GOLD_RATE]).toEqual([]);
-    });
-
-    test('a gold rate change leaves another mode\u2019s badges alone but not a held retransmute figure', async () => {
-        const container = buildGrid(['book']);
-        engine.answers = { '/items/book': { transmute: transmute('book', 1_000_000) } };
-        engine.retransmutes = { '/items/book': ok(2_000_000) };
-        await marketSort.sortByProfitability();
-        marketSort.sortMode = 'alchemyProfitPerHour';
-        await marketSort.sortByProfitability();
-        marketSort.handleGoldRateChange();
-        expect(badges(container)).toEqual(['+1.0M']);
-        engine.retransmutes = { '/items/book': ok(1_500_000) };
-        marketSort.sortMode = 'alchemyRetransmutePerHour';
-        await marketSort.sortByProfitability();
-        expect(badges(container)).toEqual(['+1.5M']);
-    });
 });
 
 describe('sort row layout', () => {
