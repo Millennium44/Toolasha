@@ -42,7 +42,7 @@ import { estimateUnlimitedAction, formatEnhancingUnlimitedText } from './unlimit
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { findEnhancingInput } from '../../utils/enhancing-inputs.js';
 import { cheapestWithMirror } from '../../utils/mirror-route.js';
-import { getIconHref } from '../../utils/game-lookups.js';
+import { getIconHref, getItemHridFromName } from '../../utils/game-lookups.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import {
     ensureEnhancementMobileStyles,
@@ -152,8 +152,9 @@ export function getProtectionItemFromUI(panel) {
         const href = getIconHref(protectionContainer, 'items_sprite');
 
         if (!href) {
-            // No protection item equipped
-            return null;
+            // An item the game has no artwork for yet is drawn as its name alone; an empty slot has neither
+            const name = protectionContainer.querySelector('[class*="Item_name"]')?.textContent.trim();
+            return name ? getItemHridFromName(name) : null;
         }
 
         // Extract item name after the # (fragment identifier)

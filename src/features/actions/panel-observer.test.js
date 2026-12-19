@@ -357,7 +357,7 @@ describe('late-rendered enhancement protection slot', () => {
             await enhancingCallback()(panel);
             expect(displayEnhancementStats).toHaveBeenCalledWith(panel, '/items/gator_vest');
 
-            panel.querySelector('img').remove();
+            panel.querySelector('.SkillActionDetail_enhancingOutput__VPHbY').replaceChildren();
             await enhancingCallback()(panel);
             displayEnhancementStats.mockClear();
             syncExpectedActionsButton.mockClear();
@@ -384,6 +384,86 @@ describe('late-rendered enhancement protection slot', () => {
             expect(displayEnhancementStats).not.toHaveBeenCalled();
             expect(syncExpectedActionsButton).not.toHaveBeenCalledWith(panel, '/items/gator_vest');
             expect(panel.dataset.mwiItemHrid).toBeUndefined();
+        });
+
+        describe('an item the game has no artwork for (Taurus Slasher on the test server, read live 2026-12-18)', () => {
+            const NAMES = { 'Gator Vest': '/items/gator_vest', 'Griffin Tunic': '/items/griffin_tunic' };
+            const textOnlyPanel = () => {
+                const panel = buildEnhancingPanel();
+                panel.querySelector('img').remove();
+                const level = document.createElement('div');
+                level.className = 'Item_enhancementLevel__19g-e';
+                level.textContent = '+10';
+                panel.querySelector('.SkillActionDetail_enhancingOutput__VPHbY').appendChild(level);
+                document.body.appendChild(panel);
+                return panel;
+            };
+            beforeEach(() => {
+                vi.useFakeTimers();
+                getItemHridFromName.mockImplementation((name) => NAMES[name] || null);
+                dataManager.getInitClientData.mockReturnValue({
+                    itemDetailMap: { '/items/gator_vest': {}, '/items/griffin_tunic': {} },
+                });
+            });
+
+            test('draws the calculator and the E button, and the next message keeps them', async () => {
+                const panel = textOnlyPanel();
+                await enhancingCallback()(panel);
+                expect(displayEnhancementStats).toHaveBeenCalledWith(panel, '/items/gator_vest');
+                expect(syncExpectedActionsButton).toHaveBeenLastCalledWith(panel, '/items/gator_vest');
+
+                displayEnhancementStats.mockClear();
+                fire('items_updated');
+                await vi.advanceTimersByTimeAsync(1000);
+                expect(displayEnhancementStats).toHaveBeenCalledWith(panel, '/items/gator_vest');
+            });
+
+            test('another such item, where only the text of the name changes, replaces it', async () => {
+                const panel = textOnlyPanel();
+                await enhancingCallback()(panel);
+                const { callback } = state.mutationWatchers.find(({ target }) => target === panel);
+                const options = createMutationWatcher.mock.calls.find(([target]) => target === panel)[2];
+                expect(options.characterData).toBe(true);
+
+                const text = panel.querySelector('.Item_name__2C42x').firstChild;
+                text.nodeValue = 'Griffin Tunic';
+                displayEnhancementStats.mockClear();
+                callback([{ type: 'characterData', target: text }]);
+                await vi.advanceTimersByTimeAsync(1000);
+                expect(panel.dataset.mwiItemHrid).toBe('/items/griffin_tunic');
+                expect(displayEnhancementStats.mock.calls.map(([, hrid]) => hrid)).not.toContain('/items/gator_vest');
+            });
+
+            test('the Protection slot redraws for another name, not for its count ticking down', async () => {
+                const panel = textOnlyPanel();
+                const slot = document.createElement('div');
+                slot.className = 'SkillActionDetail_protectionItemInputContainer__abc123';
+                slot.innerHTML =
+                    '<div class="Item_count__1HVvv">45</div><div class="Item_name__2C42x">Gator Vest</div>' +
+                    '<div class="Item_enhancementLevel__19g-e">+9</div>';
+                panel.appendChild(slot);
+                await enhancingCallback()(panel);
+                await vi.advanceTimersByTimeAsync(1000);
+                const { callback } = state.mutationWatchers.find(({ target }) => target === slot);
+                const redrawnAfter = async (selector) => {
+                    displayEnhancementStats.mockClear();
+                    callback([{ type: 'characterData', target: slot.querySelector(selector).firstChild }]);
+                    await vi.advanceTimersByTimeAsync(1000);
+                    return displayEnhancementStats.mock.calls.length > 0;
+                };
+                expect(await redrawnAfter('[class*="Item_count"]')).toBe(false);
+                expect(await redrawnAfter('[class*="Item_name"]')).toBe(true);
+                expect(await redrawnAfter('[class*="Item_enhancementLevel"]')).toBe(true);
+            });
+
+            test('a name nothing resolves takes the last item down instead of leaving its figures up', async () => {
+                const panel = textOnlyPanel();
+                await enhancingCallback()(panel);
+                panel.querySelector('.Item_name__2C42x').textContent = '金牛座';
+                await enhancingCallback()(panel);
+                expect(panel.dataset.mwiItemHrid).toBeUndefined();
+                expect(syncExpectedActionsButton).toHaveBeenLastCalledWith(panel, null);
+            });
         });
 
         test('a redraw already waiting draws the item chosen since, not the one it was asked for', async () => {

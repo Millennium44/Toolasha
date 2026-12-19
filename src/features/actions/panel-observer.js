@@ -111,7 +111,7 @@ function triggerEnhancementUpdate(panel, itemHrid) {
     // Set new timeout
     const timeoutId = timerRegistry.scheduleTimeout(async () => {
         updateTimeouts.delete(itemHrid);
-        if (!selectedItemIcon(panel)) forgetSelectedItem(panel);
+        if (!hasSelectedItem(panel)) forgetSelectedItem(panel);
         // The item in the panel now, not when this was scheduled: it may have been changed or taken out since
         const currentHrid = panel.dataset.mwiItemHrid || null;
         if (currentHrid) await displayEnhancementStats(panel, currentHrid);
@@ -309,6 +309,7 @@ function registerEnhancingPanelWatcher(panel) {
             subtree: true,
             attributes: true,
             attributeOldValue: true,
+            characterData: true,
         }
     );
 
@@ -337,6 +338,14 @@ function handleEnhancingPanelMutations(panel, mutations) {
             }
 
             if (mutation.attributeName === 'href' && mutation.target.tagName === 'use') {
+                handleEnhancingPanel(panel);
+            }
+        }
+
+        // Between two items without artwork only the text of the name changes
+        if (mutation.type === 'characterData') {
+            const name = mutation.target.parentElement;
+            if (name?.matches(SELECTORS.ITEM_NAME) && name.closest(SELECTORS.ENHANCING_OUTPUT)) {
                 handleEnhancingPanel(panel);
             }
         }
@@ -566,7 +575,18 @@ function setupProtectionSlotObserver(panel) {
     let cleaned = false;
     const unwatch = createMutationWatcher(
         protectionContainer,
-        () => {
+        (mutations) => {
+            // Text alone changes when the item's count ticks down as well, which is not another item: redrawing for
+            // it would also autofill over a Protect From the player typed. Only the name or the level counts
+            const isTextOnly = mutations?.length > 0 && mutations.every((m) => m.type === 'characterData');
+            if (
+                isTextOnly &&
+                !mutations.some((m) =>
+                    m.target.parentElement?.matches('[class*="Item_name"], [class*="Item_enhancementLevel"]')
+                )
+            ) {
+                return;
+            }
             clearTimeout(debounceTimer);
             debounceTimer = setTimeout(() => {
                 // Whatever the autofill setting says: an item put in or taken out of the slot (a
@@ -587,7 +607,7 @@ function setupProtectionSlotObserver(panel) {
                 }
             }, 300);
         },
-        { childList: true, subtree: true, attributes: true }
+        { childList: true, subtree: true, attributes: true, characterData: true }
     );
     const cleanup = () => {
         if (cleaned) return;
@@ -604,12 +624,16 @@ function setupProtectionSlotObserver(panel) {
 }
 
 /**
- * The icon of the item in an enhancing panel's slot.
+ * Whether an enhancing panel's slot holds an item. An item the game has no artwork for yet is drawn as its name
+ * alone, so a name counts as much as an icon.
  * @param {HTMLElement} panel - Enhancing panel
- * @returns {Element|null} The icon, or null when the slot is empty
+ * @returns {boolean} False when the slot is empty
  */
-function selectedItemIcon(panel) {
-    return panel.querySelector(SELECTORS.ENHANCING_OUTPUT)?.querySelector('svg[role="img"], img') || null;
+function hasSelectedItem(panel) {
+    const output = panel.querySelector(SELECTORS.ENHANCING_OUTPUT);
+    if (!output) return false;
+    if (output.querySelector('svg[role="img"], img')) return true;
+    return Boolean(output.querySelector(SELECTORS.ITEM_NAME)?.textContent.trim());
 }
 
 /**
@@ -647,9 +671,9 @@ async function handleEnhancingPanel(panel) {
         return;
     }
 
-    // With no item selected the game drops the outputs section, or leaves it without an icon
+    // With no item selected the game drops the outputs section, or leaves it without an item
     const outputsSection = panel.querySelector(SELECTORS.ENHANCING_OUTPUT);
-    if (!selectedItemIcon(panel)) {
+    if (!hasSelectedItem(panel)) {
         forgetSelectedItem(panel);
         // No item: the E button stays, disabled, and says so
         syncExpectedActionsButton(panel, null);
@@ -674,6 +698,9 @@ async function handleEnhancingPanel(panel) {
         getItemHridFromIconHref(getIconHref(outputsSection, 'items_sprite')) || getItemHridFromName(itemName);
 
     if (!itemHrid) {
+        // Another item is in the slot now, so the last one's calculator must not stay up for it
+        forgetSelectedItem(panel);
+        syncExpectedActionsButton(panel, null);
         return;
     }
 

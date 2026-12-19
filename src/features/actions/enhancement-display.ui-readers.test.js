@@ -17,7 +17,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getInitClientData: () => ({ itemDetailMap: {} }),
+        getInitClientData: () => ({ itemDetailMap: { '/items/taurus_slasher': { name: 'Taurus Slasher' } } }),
         getItemDetails: () => null,
         getActionDetails: () => null,
         getCurrentActions: () => [],
@@ -91,6 +91,21 @@ describe('getProtectionItemFromUI', () => {
         panel.innerHTML = '<div class="SkillActionDetail_protectionItemInputContainer__x"></div>';
         document.body.appendChild(panel);
         expect(getProtectionItemFromUI(panel)).toBeNull();
+    });
+
+    test('an item drawn as its name alone, with no artwork, is read by that name', () => {
+        // The tile as the game draws it (read live 2026-12-18); an empty slot shows only its label
+        const tile = (inner) => {
+            const panel = document.createElement('div');
+            panel.innerHTML = `<div class="SkillActionDetail_protectionItemInputContainer__x">${inner}</div>`;
+            document.body.appendChild(panel);
+            return panel;
+        };
+        const item =
+            '<div class="Item_itemContainer__x7kH1"><div class="Item_item__2De2O"><div class="Item_count__1HVvv">45</div>' +
+            '<div class="Item_name__2C42x">Taurus Slasher</div><div class="Item_enhancementLevel__19g-e">+9</div></div></div>';
+        expect(getProtectionItemFromUI(tile(item))).toBe('/items/taurus_slasher');
+        expect(getProtectionItemFromUI(tile('<div>Consumed Item</div>'))).toBeNull();
     });
 });
 

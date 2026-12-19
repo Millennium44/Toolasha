@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Enhancing: items the game has no artwork for yet
+
+An item drawn as its name alone, such as Taurus Slasher on the test server, showed no enhancement calculator and left the E button disabled, and one in the Protection slot was read as no protection. Both are now read by their name.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.
