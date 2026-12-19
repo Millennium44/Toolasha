@@ -56,6 +56,10 @@ The buy step no longer offers catalysts for items the queue has no room for, and
 
 Decompose and Coinify routes are now costed in whole runs, matching what Set up and Buy ask for. Spare copies the last run makes count at their sell price.
 
+### Alchemy Lookup no longer sticks on "Working it out…"
+
+When prices update mid-lookup, it now finishes and shows its result, then refreshes once, instead of starting over each time.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab

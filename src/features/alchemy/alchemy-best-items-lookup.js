@@ -148,6 +148,10 @@ export class AlchemyLookupPanel {
         this.worseOpen = false;
         this.result = null;
         this.token = 0;
+        /** The run under way: `{token, itemHrid}`, or null */
+        this.running = null;
+        /** Prices moved during that run, so it is worked out once more when it has shown its result */
+        this.dirty = false;
         this.timer = null;
         this.volumeOwner = null;
         this.unsubscribeSetting = null;
@@ -395,11 +399,47 @@ export class AlchemyLookupPanel {
         clearTimeout(this.timer);
         this.timer = null;
         const token = ++this.token;
+        // A computation of its own now: price updates that arrive while it runs wait for it (`refresh`)
+        this.dirty = false;
+        this.running = null;
         if (!this.root) return;
         if (!this.itemHrid) {
             this.render();
             return;
         }
+        const itemHrid = this.itemHrid;
+        const owner = dataManager.getCurrentCharacterId?.() ?? null;
+        this.running = { token, itemHrid };
+        /**
+         * Whether this run is no longer the one to show: a newer run, the tab closing, or another character.
+         * A character switch under a run asks for a fresh run for the new one and shows nothing of this one.
+         * @returns {boolean}
+         */
+        const stale = () => {
+            if (token !== this.token || !this.root) return true;
+            if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) {
+                this.running = null;
+                this.schedule();
+                return true;
+            }
+            return false;
+        };
+        try {
+            await this._runBody(token, stale);
+        } finally {
+            // However it ended (shown, dropped, threw), it no longer holds the "run under way" place
+            if (this.running?.token === token) this.running = null;
+        }
+    }
+
+    /**
+     * The awaiting part of {@link AlchemyLookupPanel#run}.
+     * @param {number} token - This run's
+     * @param {() => boolean} stale - Whether it is no longer the one to show
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _runBody(token, stale) {
         this.statusEl.textContent = 'Working it out…';
         // Tables drawn for another item stay on screen (the height holds) but press nothing until the new one lands
         if (this.result?.itemHrid !== this.itemHrid) {
@@ -411,7 +451,7 @@ export class AlchemyLookupPanel {
         try {
             // The calculator's fold state, so it can cost the transmute routes the moment the lookup lands
             await loadOpenPref('box');
-            if (token !== this.token || !this.root) return;
+            if (stale()) return;
             result = await alchemyLookup.lookup(this.itemHrid, {
                 want: this.want ?? 0,
                 goldPerHour: this.goldOverride,
@@ -424,7 +464,7 @@ export class AlchemyLookupPanel {
             console.error('[AlchemyLookup] Lookup failed:', error);
             result = { status: 'failed' };
         }
-        if (token !== this.token || !this.root) return;
+        if (stale()) return;
         if (!result) {
             // Cancelled from below (the shared caches were cleared mid-run): try again once things settle
             this.schedule();
@@ -435,26 +475,45 @@ export class AlchemyLookupPanel {
         // catalyst a task (`prepare`), and only then is the page drawn, on those figures: no one task does it all
         if (this.transmute?.hrid !== (result?.itemHrid ?? null)) {
             await new Promise((resolve) => setTimeout(resolve, 0));
-            if (token !== this.token || !this.root) return;
+            if (stale()) return;
             this.ensureTransmute(result?.itemHrid ?? null);
             // Building it is a task's work on its own
             await new Promise((resolve) => setTimeout(resolve, 0));
-            if (token !== this.token || !this.root) return;
+            if (stale()) return;
         }
         await this.transmute?.section.prepare?.();
-        if (token !== this.token || !this.root) return;
+        if (stale()) return;
         // Every run pushes the amount again: the gold rate or the prices may have moved even when the amount has not
         if (this.transmute) this.transmute.want = undefined;
+        this.running = null;
         this.render();
         this.checkResale(token);
+        // Prices moved while this ran: it has shown its result, now work it out once more on the new prices
+        if (this.dirty) {
+            this.dirty = false;
+            this.schedule();
+        }
     }
 
     /**
      * Prices, the pricing sides or the keep list changed: work the open lookup out again once the
      * burst settles (order-book patches arrive in runs).
+     * @param {{restart?: boolean}} [options] - `restart`: an input of the figures changed (not just a price), so a
+     *   run under way is for the wrong thing and is dropped
      */
-    refresh() {
-        if (this.root && this.itemHrid) this.schedule();
+    refresh(options = {}) {
+        if (!this.root || !this.itemHrid) return;
+        if (!options.restart) {
+            // A run for this item is under way: let it finish and show its result, then work it out once more.
+            // Restarting it on every update would keep "Working it out…" on screen while prices keep coming.
+            if (this.running && this.running.itemHrid === this.itemHrid) {
+                this.dirty = true;
+                return;
+            }
+            // One already queued reads the newest prices when it starts; a new queueing would only push it later
+            if (this.timer) return;
+        }
+        this.schedule();
     }
 
     /**
@@ -462,7 +521,7 @@ export class AlchemyLookupPanel {
      */
     arm() {
         if (this.unsubscribeSetting) return;
-        this.unsubscribeSetting = config.onSettingChange(RETRANSMUTE_SETTING, () => this.refresh());
+        this.unsubscribeSetting = config.onSettingChange(RETRANSMUTE_SETTING, () => this.refresh({ restart: true }));
     }
 
     /**
@@ -477,6 +536,8 @@ export class AlchemyLookupPanel {
         clearTimeout(this.timer);
         this.timer = null;
         this.token++;
+        this.running = null;
+        this.dirty = false;
         if (this.volumeOwner) this.hooks.endProgress?.(this.volumeOwner);
         this.volumeOwner = null;
     }

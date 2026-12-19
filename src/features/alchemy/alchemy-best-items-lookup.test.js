@@ -26,6 +26,8 @@ const fakes = vi.hoisted(() => ({
     toasts: [],
     shopping: [],
     mode: 'standard',
+    /** When set, a lookup waits on it before answering */
+    gate: null,
 }));
 const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
 
@@ -158,6 +160,7 @@ vi.mock('../market/alchemy-lookup.js', async (importOriginal) => {
                     .map(([hrid, d]) => ({ hrid, name: d.name })),
             lookup: async (hrid, opts) => {
                 fakes.lookups.push({ hrid, want: opts.want });
+                if (fakes.gate) await fakes.gate(hrid);
                 if (!game.loaded) return { status: 'notLoaded', itemHrid: hrid };
                 const sources = fakes.sources[hrid] ?? [];
                 const deps = {
@@ -281,6 +284,7 @@ beforeEach(() => {
     fakes.prices = JSON.parse(JSON.stringify(PRICES));
     fakes.volumes = {};
     fakes.lookups = [];
+    fakes.gate = null;
     fakes.nav = [];
     fakes.fill = true;
     fakes.toasts = [];
@@ -1176,5 +1180,106 @@ describe('the folded dialog header', () => {
         expect(draw([row(900, { spendIncomplete: ['/items/x'] })])).toBe('Provoke \u2014 best saves \u2264+900');
         // Every route loses: buying is the best, not a negative saving
         expect(draw([row(-50), row(-200)])).toBe('Provoke \u2014 buy it at 1.0K');
+    });
+});
+
+describe('a lookup under way while prices keep arriving', () => {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    /** A gate that holds each lookup until its release is called */
+    const holdLookups = () => {
+        const held = [];
+        fakes.gate = (hrid) => new Promise((resolve) => held.push({ hrid, release: resolve }));
+        return held;
+    };
+
+    test('price updates do not restart it: it finishes and shows, then one more run follows', async () => {
+        const held = holdLookups();
+        openLookup();
+        const input = q('[data-mwi-lookup-item]');
+        input.value = 'Provoke';
+        input.dispatchEvent(new Event('change'));
+        await settle();
+        expect(held).toHaveLength(1);
+        // A burst of market updates, each landing before the run is done and past the debounce
+        for (let i = 0; i < 3; i += 1) {
+            bestItems.refreshPanel();
+            await wait(150);
+        }
+        await wait(400);
+        // Still the one run: not cancelled and started again
+        expect(fakes.lookups).toHaveLength(1);
+        expect(panelText()).toContain('Working it out…');
+        held[0].release();
+        await settle();
+        expect(panelText()).not.toContain('Working it out…');
+        expect(bestItems.lookupPanel.result?.itemHrid).toBe(TARGET);
+        // The updates that came during it are worked out once
+        await wait(400);
+        expect(fakes.lookups).toHaveLength(2);
+        held[1].release();
+        await settle();
+        await wait(400);
+        expect(fakes.lookups).toHaveLength(2);
+    });
+
+    test('a changed Retransmute setting is an input change: it does restart the run', async () => {
+        const held = holdLookups();
+        openLookup();
+        const input = q('[data-mwi-lookup-item]');
+        input.value = 'Provoke';
+        input.dispatchEvent(new Event('change'));
+        await settle();
+        expect(settings.listeners.alchemy_retransmute).toHaveLength(1);
+        settings.listeners.alchemy_retransmute.forEach((cb) => cb());
+        await wait(400);
+        expect(fakes.lookups.length).toBeGreaterThan(1);
+        held.forEach((entry) => entry.release());
+        await settle();
+    });
+
+    test('a result for another item or after the tab closes is never shown', async () => {
+        const held = holdLookups();
+        openLookup();
+        const input = q('[data-mwi-lookup-item]');
+        input.value = 'Provoke';
+        input.dispatchEvent(new Event('change'));
+        await settle();
+        input.value = 'Elusiveness';
+        input.dispatchEvent(new Event('change'));
+        await settle();
+        expect(held.map((entry) => entry.hrid)).toEqual([TARGET, BOOK]);
+        // The first answers last: nothing of it is drawn
+        held[1].release();
+        await settle();
+        held[0].release();
+        await settle();
+        expect(bestItems.lookupPanel.result?.itemHrid).toBe(BOOK);
+
+        bestItems.lookupPanel.run();
+        await settle();
+        bestItems.lookupPanel.dispose();
+        const before = bestItems.lookupPanel.result;
+        held.slice(2).forEach((entry) => entry.release());
+        await settle();
+        expect(bestItems.lookupPanel.result).toBe(before);
+    });
+
+    test('a character switch under a run drops its result and works the new character out', async () => {
+        const held = holdLookups();
+        openLookup();
+        const input = q('[data-mwi-lookup-item]');
+        input.value = 'Provoke';
+        input.dispatchEvent(new Event('change'));
+        await settle();
+        game.owner = 'c2';
+        held[0].release();
+        await settle();
+        // Nothing of the first character's figures is on screen
+        expect(bestItems.lookupPanel.result).toBeNull();
+        await wait(400);
+        expect(fakes.lookups).toHaveLength(2);
+        held[1].release();
+        await settle();
+        expect(bestItems.lookupPanel.result?.itemHrid).toBe(TARGET);
     });
 });
