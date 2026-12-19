@@ -2205,8 +2205,12 @@ describe('instead of selling', () => {
         // 36 s at 1,000 an hour costs 10 a unit: 42 more than selling, 4,200 an hour
         settings.goldRate = 1000;
         const line = section(await hover());
+        // The total comes first: 5,200 an hour before the 1,000 is taken off
         expect(line.textContent).toBe(
-            'Instead of selling:• Decompose: +4.2K/hr over your gold rate (87/unit vs 45 after tax)'
+            'Instead of selling:• Decompose: 5.2K/hr, +4.2K/hr over your gold rate (87/unit vs 45 after tax)'
+        );
+        expect(line.querySelector('[title^="Instead of selling"]').title).toContain(
+            '5.2K/hr more than selling before time value'
         );
     });
 

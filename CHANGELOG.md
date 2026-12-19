@@ -34,6 +34,10 @@ Item names in the Transmute, Coinify and Decompose History sit in the middle of 
 
 After an item is queued, the Queue alchemy panel shows what comes next and opens it only when you press Next, instead of swapping the alchemy panel to it right away.
 
+### Instead of selling shows the total rate too
+
+With a gold rate set, each "Instead of selling" line now leads with the full gain per hour over selling, then how much of it is over your gold rate, so it reads against the other hourly figures without adding the two up.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

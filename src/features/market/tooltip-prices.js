@@ -1546,6 +1546,11 @@ class TooltipPrices {
             const gainPerHour = route.secondsPerUnit > 0 ? (route.margin * 3600) / route.secondsPerUnit : null;
             const overRate = route.timeCostPerUnit > 0 ? ' over your gold rate' : '';
             const hourly = gainPerHour > 0 ? `${atLeast}+${formatKMB(gainPerHour)}/hr${overRate}` : '';
+            // Before the time value comes off, to read against the other hourly figures and the gold rate itself
+            const totalPerHour = overRate
+                ? `${atLeast}${formatKMB(((route.margin + route.timeCostPerUnit) * 3600) / route.secondsPerUnit)}/hr`
+                : '';
+            if (hourly && totalPerHour) parts.push(`${totalPerHour} more than selling before time value`);
             if (hourly) parts.push(`${atLeast}${formatKMB(gainPerHour)}/hr of alchemy more than selling${overRate}`);
             const caveat = route.partlyUnpriced
                 ? '<span style="opacity: 0.7; font-size: 0.9em;"> (an output unpriced)</span>'
@@ -1560,7 +1565,7 @@ class TooltipPrices {
                 `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;
             // The hourly gain leads; without one the per-unit value leads
             html += hourly
-                ? `• ${label}: ${bold(hourly)} (${figure} ${versus})${caveat}</div>`
+                ? `• ${label}: ${bold(totalPerHour ? `${totalPerHour}, ${hourly}` : hourly)} (${figure} ${versus})${caveat}</div>`
                 : `• ${label}: ${bold(figure)} ${versus}${caveat}</div>`;
         }
         if (!routes.length && bestLoser) {
