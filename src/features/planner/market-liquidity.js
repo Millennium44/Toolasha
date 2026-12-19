@@ -352,6 +352,17 @@ export function boundPace(goldPerHour, shares) {
     return { throttle: Math.max(0, Math.min(1, earnedAt(pace) / gold)), binding: short[0], short, pace };
 }
 
+/**
+ * An output's name: the caller's, or the game's own capitalization of its hrid (an alchemy result carries no names).
+ * @param {{name?: string|null, itemHrid: string}} sold
+ * @returns {string}
+ */
+export function soldName(sold) {
+    if (sold.name) return sold.name;
+    const words = sold.itemHrid.split('/').pop().split('_');
+    return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+}
+
 /** Outputs named in full before the rest are counted */
 const NAMED_OUTPUTS = 4;
 
@@ -361,20 +372,19 @@ const NAMED_OUTPUTS = 4;
  * @returns {string}
  */
 export function describeBound({ binding, short, pace }) {
-    const nameOf = (entry) => entry.name || entry.itemHrid.split('/').pop();
     if (!Number.isFinite(binding?.revenuePerHour)) {
-        return `${nameOf(binding)} trades ${describeVelocity(binding.volume)}, and you are not the only seller.`;
+        return `${soldName(binding)} trades ${describeVelocity(binding.volume)}, and you are not the only seller.`;
     }
     const listed = short.slice(0, NAMED_OUTPUTS).map((entry) => {
         const percent = entry.share * 100;
         const part = percent > 0 && percent < 1 ? 'under 1%' : `${Math.round(percent)}%`;
-        return `${nameOf(entry)} trades ${describeVelocity(entry.volume)} (${part} of yours counted)`;
+        return `${soldName(entry)} trades ${describeVelocity(entry.volume)} (room for ${part} of yours)`;
     });
     const more = short.length - listed.length;
     const names = `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
     return pace < 1
-        ? `${names}. Working only as fast as the slow sellers allow pays more than piling them up.`
-        : `${names}. Everything else keeps its full rate.`;
+        ? `${names}. The unsold copies would cost more than the rest earns, so this is the profit at a slower pace.`
+        : `${names}. Only the copies that sell are counted; every other output keeps its full rate.`;
 }
 
 /**
@@ -684,6 +694,7 @@ export default {
     absorbablePerHour,
     describeVelocity,
     boundPace,
+    soldName,
     describeBound,
     sellThrottle,
     applySellLimit,

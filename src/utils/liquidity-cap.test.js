@@ -626,7 +626,7 @@ describe('sellsFromProfitData — the three calculator shapes', () => {
         const live = await capProfitRate(rate);
         expect(live.goldPerHour).toBeCloseTo(725, 6);
         expect(live.limit.itemName).toBe('Taunt');
-        expect(live.limit.detail).toContain('25% of yours counted');
+        expect(live.limit.detail).toContain('room for 25% of yours');
         expect(capProfitRateCached(rate)).toEqual(live);
     });
 

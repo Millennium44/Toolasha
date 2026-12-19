@@ -320,7 +320,7 @@ function boundedRate(raw, bound, market) {
             note: `limited by market volume (${velocity})`,
             detail: market.describeBound(bound),
             itemHrid: binding.itemHrid,
-            itemName: binding.name || binding.itemHrid.split('/').pop(),
+            itemName: market.soldName(binding),
             velocity,
             throttle,
         },

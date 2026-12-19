@@ -391,8 +391,8 @@ describe('bounding each output on its own where its earnings are known', () => {
         expect(bound.throttle).toBeCloseTo((800 - 90) / 800, 10);
         expect(bound.binding.name).toBe('slow');
         expect(bound.pace).toBe(1);
-        expect(describeBound(bound)).toContain('slow trades ~24/day (10% of yours counted)');
-        expect(describeBound(bound)).toContain('Everything else keeps its full rate');
+        expect(describeBound(bound)).toContain('slow trades ~24/day (room for 10% of yours)');
+        expect(describeBound(bound)).toContain('every other output keeps its full rate');
     });
 
     test('several slow sellers each lose their own, worst loss named first', () => {
@@ -406,7 +406,7 @@ describe('bounding each output on its own where its earnings are known', () => {
         const bound = boundPace(100, [output('main', 900, 0.5), output('side', 50, 1)]);
         expect(bound.throttle).toBeCloseTo(0.5, 10);
         expect(bound.pace).toBe(0.5);
-        expect(describeBound(bound)).toContain('Working only as fast');
+        expect(describeBound(bound)).toContain('at a slower pace');
     });
 
     test('is never below what the slowest output alone would leave', () => {
@@ -431,6 +431,12 @@ describe('bounding each output on its own where its earnings are known', () => {
 
     test('a slow output that earns nothing costs nothing', () => {
         expect(boundPace(800, [output('junk', 0, 0.01), output('fast', 900, 1)]).throttle).toBe(1);
+    });
+
+    test('an output with no name is named from its hrid', () => {
+        const nameless = output('umbral_leather', 100, 0.1);
+        delete nameless.sold.name;
+        expect(describeBound(boundPace(800, [nameless]))).toContain('Umbral Leather trades');
     });
 
     test('a long list of slow sellers is cut short', () => {
