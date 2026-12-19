@@ -22,6 +22,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     settingsMap: {},
+    items: {},
     written: [],
     store: new Map(),
     characterId: 'char-1',
@@ -228,6 +229,10 @@ const schema = {
                 label: 'Gloves slot',
                 type: 'enhanceGear',
                 default: { enabled: true, level: 12 },
+                tiers: [
+                    { value: '', label: 'Enchanted' },
+                    { value: 'explorers', label: "Explorer's", itemHrid: '/items/explorers_gloves' },
+                ],
                 disabledBy: 'enhanceSim_autoDetect',
             },
         },
@@ -381,6 +386,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterId: () => mocks.characterId,
         getCurrentCharacterName: () => mocks.characterName,
         getCurrentCharacterGameMode: () => mocks.gameMode,
+        getInitClientData: () => ({ itemDetailMap: mocks.items }),
         on: () => {},
         off: () => {},
     },
@@ -2230,6 +2236,30 @@ describe('editing a gear row', () => {
         const stored = mocks.written.findLast(([id]) => id === 'enhanceSim_gear_gloves')[1];
         expect(stored).toEqual({ enabled: true, level: 12 });
         expect('tier' in stored).toBe(false);
+    });
+
+    test('a type is offered where the game has its item, and going back to the first one drops the key', async () => {
+        drawPanel();
+        const options = () => [...document.getElementById('enhanceSim_gear_gloves_tier').options].map((o) => o.text);
+        expect(options()).toEqual(['Enchanted']);
+
+        document.body.innerHTML = '';
+        mocks.items = { '/items/explorers_gloves': {} };
+        try {
+            drawPanel();
+            expect(options()).toEqual(['Enchanted', "Explorer's"]);
+            const tier = document.getElementById('enhanceSim_gear_gloves_tier');
+            const pick = async (value) => {
+                tier.value = value;
+                tier.dispatchEvent(new Event('change', { bubbles: true }));
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                return mocks.written.findLast(([id]) => id === 'enhanceSim_gear_gloves')[1];
+            };
+            expect(await pick('explorers')).toEqual({ enabled: true, tier: 'explorers', level: 12 });
+            expect(JSON.stringify(await pick(''))).toBe('{"enabled":true,"level":12}');
+        } finally {
+            mocks.items = {};
+        }
     });
 
     test('a tiered row still stores its tier', async () => {

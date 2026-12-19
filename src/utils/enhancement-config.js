@@ -506,8 +506,12 @@ export function getDetectedGearSettings() {
         '/items/master_enhancing_charm': 'master',
         '/items/grandmaster_enhancing_charm': 'grandmaster',
     };
+    const GLOVES_HRIDS = {
+        '/items/enchanted_gloves': '',
+        '/items/explorers_gloves': 'explorers',
+        '/items/explorers_gloves_refined': 'explorers_refined',
+    };
     const FIXED_HRIDS = {
-        '/items/enchanted_gloves': 'gloves',
         '/items/enhancers_top': 'top',
         '/items/enhancers_bottoms': 'bottoms',
         '/items/guzzling_pouch': 'guzzling',
@@ -555,6 +559,10 @@ export function getDetectedGearSettings() {
                 result.enhanceSim_gear_ring = { enabled: true, tier: RING_HRIDS[hrid], level: enhLevel };
             } else if (EARRING_HRIDS[hrid]) {
                 result.enhanceSim_gear_earring = { enabled: true, tier: EARRING_HRIDS[hrid], level: enhLevel };
+            } else if (hrid in GLOVES_HRIDS) {
+                // Enchanted carries no tier key, the shape every saved value had before there was a choice
+                const tier = GLOVES_HRIDS[hrid];
+                result.enhanceSim_gear_gloves = { enabled: true, ...(tier && { tier }), level: enhLevel };
             } else if (FIXED_HRIDS[hrid]) {
                 const slot = FIXED_HRIDS[hrid];
                 result[`enhanceSim_gear_${slot}`] = { enabled: true, level: enhLevel };
@@ -663,8 +671,11 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         master: '/items/master_enhancing_charm',
         grandmaster: '/items/grandmaster_enhancing_charm',
     };
+    const GLOVES_TIERS = {
+        explorers: '/items/explorers_gloves',
+        explorers_refined: '/items/explorers_gloves_refined',
+    };
     const FIXED_GEAR = {
-        gloves: '/items/enchanted_gloves',
         top: '/items/enhancers_top',
         bottoms: '/items/enhancers_bottoms',
         guzzling: '/items/guzzling_pouch',
@@ -724,11 +735,14 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     // Gloves
     const gloves = getGear('enhanceSim_gear_gloves', { enabled: true, level: 12 }, 'Gloves');
     if (gloves.enabled) {
-        const bonus = getGearSlotBonus(FIXED_GEAR.gloves, gloves.level, itemDetailMap);
+        // No tier is Enchanted; so is a type this server does not have yet
+        const chosen = GLOVES_TIERS[gloves.tier];
+        const hrid = itemDetailMap[chosen] ? chosen : '/items/enchanted_gloves';
+        const bonus = getGearSlotBonus(hrid, gloves.level, itemDetailMap);
         equipmentSpeedBonus += bonus.speed;
         equipmentExperience += bonus.experience;
         equipmentSkillExperience += bonus.skillExperience;
-        const details = itemDetailMap[FIXED_GEAR.gloves];
+        const details = itemDetailMap[hrid];
         slotBreakdown.push({
             name: details?.name || 'Gloves',
             enhancementLevel: gloves.level,

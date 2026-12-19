@@ -200,6 +200,18 @@ function shorthandDisplay(value) {
     return value !== '' && value !== null && Number.isFinite(n) ? n.toLocaleString('en-US') : String(value ?? '');
 }
 
+/**
+ * Show a gear row's tier. A missing tier picks the row's '' choice when it has one (Enchanted gloves) and leaves
+ * any other row as it was.
+ * @param {HTMLSelectElement|null} tierEl
+ * @param {string|undefined} tier
+ */
+function setGearTier(tierEl, tier) {
+    if (!tierEl) return;
+    const wanted = tier || '';
+    if ([...tierEl.options].some((option) => option.value === wanted)) tierEl.value = wanted;
+}
+
 class SettingsUI {
     constructor() {
         this.config = config;
@@ -1290,7 +1302,10 @@ class SettingsUI {
 
                 let tierHTML = '';
                 if (hasTiers) {
+                    // A tier that names its item is offered only where the game has that item (or it is the saved one)
+                    const items = dataManager.getInitClientData?.()?.itemDetailMap;
                     const options = settingDef.tiers
+                        .filter((t) => !t.itemHrid || t.value === tier || items?.[t.itemHrid])
                         .map(
                             (t) =>
                                 `<option value="${t.value}" ${t.value === tier ? 'selected' : ''}>${t.label}</option>`
@@ -2002,7 +2017,7 @@ class SettingsUI {
                     const tierEl = document.getElementById(`${settingId}_tier`);
                     const levelEl = document.getElementById(`${settingId}_level`);
                     if (enabledEl) enabledEl.checked = value?.enabled ?? true;
-                    if (tierEl && value?.tier) tierEl.value = value.tier;
+                    setGearTier(tierEl, value?.tier);
                     if (levelEl) levelEl.value = String(value?.level ?? 0);
 
                     // The sub-inputs' enabled/disabled look follows the checkbox
@@ -3014,11 +3029,11 @@ class SettingsUI {
             const levelEl = document.getElementById(`${settingId}_level`);
 
             // Built in the schema's key order, and `tier` only when the row has
-            // a tier select: the "Changed only" filter compares this object to
+            // a tier select with a named choice (Enchanted gloves are ''): the "Changed only" filter compares this object to
             // the schema default by JSON text, and a `tier: ''` a tierless
             // row's default never had would flag the row as changed forever
             const value = { enabled: enabledEl?.checked ?? true };
-            if (tierEl) value.tier = tierEl.value || '';
+            if (tierEl?.value) value.tier = tierEl.value;
             value.level = parseInt(levelEl?.value, 10) || 0;
 
             // Update disabled state on sub-inputs
@@ -3179,7 +3194,7 @@ class SettingsUI {
 
                 // Apply detected values
                 if (enabledEl) enabledEl.checked = value.enabled;
-                if (tierEl && value.tier) tierEl.value = value.tier;
+                setGearTier(tierEl, value.tier);
                 if (levelEl) levelEl.value = value.level;
             } else {
                 // Simple setting (checkbox or value)

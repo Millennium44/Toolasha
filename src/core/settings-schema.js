@@ -1751,7 +1751,13 @@ export const settingsGroups = {
                 id: 'enhanceSim_gear_gloves',
                 label: 'Gloves',
                 type: 'enhanceGear',
+                // No tier in the default, and '' for Enchanted: a value stored before the choice existed has none
                 default: { enabled: true, level: 12 },
+                tiers: [
+                    { value: '', label: 'Enchanted' },
+                    { value: 'explorers', label: "Explorer's", itemHrid: '/items/explorers_gloves' },
+                    { value: 'explorers_refined', label: "Explorer's ★", itemHrid: '/items/explorers_gloves_refined' },
+                ],
                 disabledBy: 'enhanceSim_autoDetect',
             },
             enhanceSim_gear_top: {

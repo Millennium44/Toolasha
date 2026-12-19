@@ -18,6 +18,7 @@ const character = vi.hoisted(() => ({
     communityBuffLevel: 0,
     achievementSuccessRatio: 0,
     settings: {},
+    items: {},
     id: 'market123',
     characterData: {},
     personalWisdom: 0,
@@ -51,7 +52,7 @@ vi.mock('./game-server.js', () => ({ isTestServer: () => false, liveGameOrigin: 
 vi.mock('../core/data-manager.js', () => ({
     default: {
         getSkills: () => character.skills,
-        getInitClientData: () => ({ itemDetailMap: {} }),
+        getInitClientData: () => ({ itemDetailMap: character.items }),
         getHouseRoomLevel: () => character.observatoryLevel,
         getHouseRooms: () => new Map(),
         getCommunityBuffLevel: () => character.communityBuffLevel,
@@ -333,6 +334,60 @@ describe('getProRatesParams', () => {
 
         expect(pro.enhancingLevel).toBeGreaterThan(yours.enhancingLevel);
         expect(pro.paramsSource).not.toBe(yours.paramsSource);
+    });
+});
+
+describe('the gloves type on the manual bench', () => {
+    const gloves = (name, speed) => ({ name, equipmentDetail: { noncombatStats: { enhancingSpeed: speed } } });
+    const ITEMS = {
+        '/items/enchanted_gloves': gloves('Enchanted Gloves', 0.1),
+        '/items/explorers_gloves': gloves("Explorer's Gloves", 0.15),
+        '/items/explorers_gloves_refined': gloves("Explorer's Gloves ★", 0.162),
+    };
+    const DEFAULT = { enabled: true, level: 12 };
+    let realEquipment;
+
+    beforeEach(() => {
+        realEquipment = character.equipment;
+        character.items = ITEMS;
+        character.settings = { enhanceSim_autoDetect: false, enhanceSim_gear_gloves: DEFAULT };
+    });
+    afterEach(() => {
+        character.equipment = realEquipment;
+        character.items = {};
+    });
+    const wear = (itemHrid) => {
+        character.equipment = new Map([['/item_locations/hands', { itemHrid, enhancementLevel: 0 }]]);
+        resetDetectedSettingsCache();
+    };
+    const quoted = () => {
+        const params = getEnhancingParams();
+        return { gear: params.slotBreakdown?.map((slot) => slot.name), overrides: params.manualOverrides };
+    };
+
+    test('worn Explorer gloves are read on an untouched panel, not taken for no gloves', () => {
+        wear('/items/explorers_gloves');
+        expect(quoted()).toEqual({ gear: ["Explorer's Gloves"], overrides: [] });
+        wear('/items/explorers_gloves_refined');
+        expect(quoted()).toEqual({ gear: ["Explorer's Gloves ★"], overrides: [] });
+    });
+
+    test('a value saved before the choice existed still means Enchanted and still matches', () => {
+        wear('/items/enchanted_gloves');
+        character.settings.enhanceSim_gear_gloves = { enabled: true, level: 0 };
+        expect(quoted()).toEqual({ gear: ['Enchanted Gloves'], overrides: [] });
+    });
+
+    test('a type the server does not have yet falls back to Enchanted', () => {
+        wear('/items/enchanted_gloves');
+        character.items = { '/items/enchanted_gloves': ITEMS['/items/enchanted_gloves'] };
+        character.settings.enhanceSim_gear_gloves = { enabled: true, tier: 'explorers', level: 5 };
+        expect(quoted()).toEqual({ gear: ['Enchanted Gloves'], overrides: ['Gloves'] });
+    });
+
+    test('the pro bench keeps Enchanted', () => {
+        wear('/items/explorers_gloves');
+        expect(getProRatesParams().slotBreakdown.map((slot) => slot.name)).toContain('Enchanted Gloves');
     });
 });
 

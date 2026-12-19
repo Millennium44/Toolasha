@@ -22,6 +22,10 @@ Running a sim under the test server's rules now uses the newest game data, with 
 
 The "not equipped" warning treats each old piece, its Explorer upgrade and the refined one as one family. It names the best one you can wear, and no longer asks for the old piece while the upgrade is on.
 
+### Pick Explorer's Gloves in the enhancing calculator
+
+With auto-detect off, the calculator's gloves now have a type: Enchanted, Explorer's or Explorer's â˜…. Your saved gloves stay Enchanted, and the new choices show once the game has them.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab
