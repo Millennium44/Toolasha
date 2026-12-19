@@ -629,8 +629,9 @@ describe('the Lookup tab', () => {
             openLookup();
             await pick('Provoke');
             const row = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
-            expect(row.runs).toBeLessThan(1);
-            expect(row.inputUnits).toBeLessThan(row.inputPerRun);
+            // Half a run is one whole run: the runs and the copies they use are whole
+            expect(row.runs).toBe(1);
+            expect(row.inputUnits).toBe(row.inputPerRun);
             // Net consumption (9) is for valuation; what the player must hold is the gross 10
             expect(row.inputPerRun).toBeLessThan(row.inputBulk);
             const need = 10;
@@ -644,6 +645,31 @@ describe('the Lookup tab', () => {
             await settle();
             expect(rowFor('Elusiveness').querySelector('[data-mwi-lookup-buy]').textContent).toBe(`Buy ${need - 3}`);
             bestItems.unsubscribePricingChanges();
+        });
+
+        test('one wanted shows whole runs in the cell and says the cost is for all they make', async () => {
+            fakes.run = (itemHrid) => ({
+                itemHrid,
+                actionsPerHour: 100,
+                successRate: 1,
+                requirementCosts: [
+                    { itemHrid, count: 10 },
+                    { itemHrid: '/items/coin', count: 100, costPerAction: 100 },
+                ],
+                catalystCostPerHour: 0,
+                totalTeaCostPerHour: 0,
+                dropRevenues: [],
+            });
+            openLookup();
+            await pick('Provoke');
+            const data = bestItems.lookupPanel.result.getIt.rows.find((r) => r.sourceHrid === BOOK);
+            // Half a run is one whole run, and it makes more than the one wanted
+            expect(data.runs).toBe(1);
+            expect(data.made).toBeGreaterThan(1);
+            const row = rowFor('Elusiveness');
+            expect(row.children[5].textContent).toMatch(/^1 runs/);
+            expect(row.children[4].title).toContain('Whole runs make');
+            expect(row.children[4].title).toContain('the cost is for all of them');
         });
 
         test('with no stock and no buying (Iron Cow) Set up is disabled and says why', async () => {

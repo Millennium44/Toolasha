@@ -52,6 +52,10 @@ The walk now counts a queue row only after you press Queue it, and only when it 
 
 The buy step no longer offers catalysts for items the queue has no room for, and says how many it left out.
 
+### Alchemy Lookup costs whole runs
+
+Decompose and Coinify routes are now costed in whole runs, matching what Set up and Buy ask for. Spare copies the last run makes count at their sell price.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab

@@ -339,6 +339,28 @@ describe('computeGetIt', () => {
         expect(found.unpricedSources).toBe(2);
     });
 
+    test('runs are whole: the cost, copies, outputs and time are for whole runs, not a fraction of one', () => {
+        // 0.06 target per run: 7 wanted is 116.67 expected runs, so 117 whole ones
+        const deps = (want) => depsFor({ want, candidatesOf: (_type, hrid) => [run(hrid, { successRate: 0.6 })] });
+        const frac = computeGetIt(TARGET, deps(7)).rows.find((row) => row.sourceHrid === BOOK_B);
+        expect(Number.isInteger(frac.runs)).toBe(true);
+        // Copies used and the cost follow the whole runs
+        expect(frac.inputUnits).toBe(frac.runs * frac.inputPerRun);
+        expect(frac.totalCost).toBeCloseTo(frac.made * frac.effectiveCost, 6);
+        expect(frac.made).toBeGreaterThanOrEqual(7);
+        expect(frac.made).toBeCloseTo(frac.runs * 0.06, 9);
+        expect(frac.spend.input).toBe(frac.runs * 1 * 500);
+        // A want that is already a whole number of runs is costed exactly as before
+        const whole = computeGetIt(TARGET, deps(6)).rows.find((row) => row.sourceHrid === BOOK_B);
+        expect(whole.runs).toBe(100);
+        expect(whole.made).toBe(6);
+        expect(whole.totalCost).toBeCloseTo(6 * whole.effectiveCost, 6);
+        // One wanted still costs a whole run, never a sixth of one
+        const one = computeGetIt(TARGET, deps(1)).rows.find((row) => row.sourceHrid === BOOK_B);
+        expect(one.runs).toBe(17);
+        expect(one.totalCost).toBeGreaterThan(1 * one.effectiveCost);
+    });
+
     test('no sources at all, and a want of 0', () => {
         expect(computeGetIt(TARGET, depsFor({ sources: [] })).rows).toEqual([]);
         const zero = computeGetIt(TARGET, depsFor({ want: 0 }));

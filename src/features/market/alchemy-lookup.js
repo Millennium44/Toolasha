@@ -188,8 +188,8 @@ function modePricing(modeOf, goldPerHour = 0) {
  * Each setup is costed as the tooltip costs it (`costSource`: cost per target unit plus its time at
  * the gold rate), and each source runs on the setup with the lowest total for `want` units once its
  * held copies are counted. Per source, for `want` units:
- *   runs        = want / target per action
- *   cost        = want × (cost per unit + time cost per unit) − held discount
+ *   runs        = want / target per action, rounded up to whole runs
+ *   cost        = (target the whole runs make) × (cost per unit + time cost per unit) − held discount
  *   inputUnits  = copies of the source the runs use up, net of those a transmute returns
  *   inputBulk   = copies one run needs in hand (the recipe's requirement, before any return)
  *   inputPerRun = the net consumption for one whole run (a run is done whole: Repeat is a whole number)
@@ -233,7 +233,11 @@ export function computeGetIt(targetHrid, deps) {
     const rowFor = (source, costed) => {
         const { pick, evaluation, inputPrice, timeCostPerUnit, effectiveCost } = costed;
         const basis = alchemyRunBasis(pick.result);
-        const runs = want / evaluation.targetPerAction;
+        // A run is whole: the item's bulk is consumed per action and Repeat is a whole number, so the runs, their
+        // cost, their outputs and their time are all for whole runs, and the target made can exceed what is wanted
+        const fractionalRuns = want / evaluation.targetPerAction;
+        const runs = Number.isFinite(fractionalRuns) ? Math.max(0, Math.ceil(fractionalRuns - 1e-9)) : fractionalRuns;
+        const made = Math.abs(runs - fractionalRuns) < 1e-9 ? want : runs * evaluation.targetPerAction;
         // Copies the runs use up: a transmute that returns its source gives some back, and the cost
         // per unit already credits each return at the buy price, so held copies replace only the net
         const returnedPerAction = (evaluation.lines || [])
@@ -249,7 +253,7 @@ export function computeGetIt(targetHrid, deps) {
             heldUsed > 0 && heldValue !== null && heldValue !== undefined && heldValue < inputPrice
                 ? heldUsed * (inputPrice - heldValue)
                 : 0;
-        const totalCost = want * effectiveCost - heldDiscount;
+        const totalCost = made * effectiveCost - heldDiscount;
         return {
             sourceHrid: source.sourceHrid,
             actionType: source.actionType,
@@ -260,7 +264,9 @@ export function computeGetIt(targetHrid, deps) {
             effectiveCost,
             savingPerUnit: targetAsk === null || targetAsk === undefined ? null : targetAsk - effectiveCost,
             runs,
-            seconds: want * evaluation.secondsPerUnit,
+            seconds: made * evaluation.secondsPerUnit,
+            // The target the whole runs make (at least what is wanted); the cost above is for all of it
+            made,
             successRate: evaluation.successRate,
             extrasValue: runs * evaluation.creditPerAction,
             held,

@@ -1101,6 +1101,9 @@ export class AlchemyLookupPanel {
                           ? `Copies you hold are charged at their sell price: ${signed(row.heldDiscount)} more. `
                           : '') +
                       `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.` +
+                      (row.made > getIt.want + 1e-9
+                          ? ` Whole runs make ${qtyText(Math.ceil(row.made - 1e-9))}, and the cost is for all of them.`
+                          : '') +
                       (short
                           ? ` Catalyst/tea not counted (spend of ${row.spendIncomplete.map(itemName).join(', ')} has no price): the saving is at most this.`
                           : '') +
