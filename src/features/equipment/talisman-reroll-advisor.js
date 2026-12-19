@@ -38,6 +38,7 @@ import {
     rerollReady,
     scanControls,
 } from './talisman-step-controls.js';
+import { onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { talismansActive } from '../../utils/patch-gate.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { planAnyKTarget } from '../../utils/talisman-line-sets.js';
@@ -475,6 +476,7 @@ class TalismanRerollAdvisor {
         this.panelTalismanKey = null;
         this._handlers = {};
         this._onPrices = null;
+        this._offPriceInputs = null;
         // "Do next step": the context of the last drawn advice, the press in flight, and the status line
         this.stepContext = null;
         this.pressing = null;
@@ -498,6 +500,9 @@ class TalismanRerollAdvisor {
         // Market refreshes and custom price edits both arrive here (custom-price-overrides.js notifies it)
         this._onPrices = () => this.onPriceInputs();
         marketAPI.on(this._onPrices);
+        // The pricing mode and the patient-tick settings change what every orb costs (and fire no market refresh)
+        const offInputs = onProfitPriceInputsChange(this._onPrices);
+        this._offPriceInputs = typeof offInputs === 'function' ? offInputs : null;
         this.unregisterObserver = domObserver.onClass('TalismanRerollAdvisor', MODAL_CLASS, (node) => this.watch(node));
         this.initialized = true;
 
@@ -516,6 +521,8 @@ class TalismanRerollAdvisor {
     stopPriceWatch() {
         if (this._onPrices) marketAPI.off(this._onPrices);
         this._onPrices = null;
+        if (this._offPriceInputs) this._offPriceInputs();
+        this._offPriceInputs = null;
     }
 
     watch(modal) {

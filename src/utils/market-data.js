@@ -463,12 +463,20 @@ export function getItemPricesBatch(items, options = {}) {
  * patient-tick setting changed, or the market feed updated. For a display that shows such
  * a price and has no owner redrawing it (a marketplace material tab's cost).
  * @param {Function} callback - Called with no arguments; may fire in bursts
+ * @returns {Function} Unsubscribe; removes every listener this call added, safe to call more than once
  */
 export function onProfitPriceInputsChange(callback) {
+    const offs = [];
     for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
-        config.onSettingChange?.(key, callback);
+        const off = config.onSettingChange?.(key, callback);
+        if (typeof off === 'function') offs.push(off);
     }
-    marketAPI.on?.(() => callback());
+    const onMarket = () => callback();
+    marketAPI.on?.(onMarket);
+    return () => {
+        for (const off of offs.splice(0)) off();
+        marketAPI.off?.(onMarket);
+    };
 }
 
 export default {

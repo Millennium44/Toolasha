@@ -11,6 +11,7 @@ const game = vi.hoisted(() => ({
     prices: {},
     onClass: null,
     handlers: new Map(),
+    priceInputs: new Set(),
 }));
 
 vi.mock('../../utils/game-server.js', async (importOriginal) => ({
@@ -42,7 +43,10 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
+    onProfitPriceInputsChange: (cb) => {
+        game.priceInputs.add(cb);
+        return () => game.priceInputs.delete(cb);
+    },
     getItemPriceInfo: (hrid) => game.prices[hrid] || { price: null, source: null, estimated: false },
 }));
 // The window's React component carries the talisman as a prop, a few fibers above the window element
@@ -434,6 +438,31 @@ describe('review fixes', () => {
         vi.runAllTimers();
         expect(moveText()).toBe(move);
         expect(detailText()).not.toContain('Updating');
+    });
+
+    test('a pricing-mode or patient-tick change redraws the open advisor, and none after disable', () => {
+        priceAll(1000);
+        openWindow(talismanRow(1, [line('melee_evasion', 1), line('melee_accuracy', 1)]));
+        pick(0, M('ability_damage'), 3);
+        const move = moveText();
+        const type = panel().querySelector('.toolasha-reroll-advisor-type').value;
+        expect(game.priceInputs.size).toBeGreaterThan(0);
+
+        // Orb prices move with the setting; the panel shows them at once, and the player's pick stays
+        priceAll(5000);
+        for (const cb of [...game.priceInputs]) cb();
+        vi.advanceTimersByTime(81);
+        expect(detailText()).toContain('Updating for new prices');
+        vi.runAllTimers();
+        expect(moveText()).toBe(move);
+        expect(panel().querySelector('.toolasha-reroll-advisor-type').value).toBe(type);
+
+        feature.disable();
+        expect(game.priceInputs.size).toBe(0);
+        // A late notice after disable draws nothing and leaves nothing running
+        feature.schedule();
+        vi.runAllTimers();
+        expect(panel()).toBeNull();
     });
 
     test('closing the window cancels the solve and drops the watch', () => {

@@ -30,6 +30,10 @@ With auto-detect off, the calculator's gloves now have a type: Enchanted, Explor
 
 Going from one recipe to another of the same skill, such as a refined piece to its base, could leave the last item's level warning up or show none. It now updates with the recipe, Explorer gear included.
 
+### Reroll advisor follows your pricing mode
+
+The talisman reroll advice now redraws when you change the pricing mode or a patient-tick setting. It used to keep the old orb costs until the next market update.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab
