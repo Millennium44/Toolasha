@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Labyrinth exit hover follows the new floor rewards (test server)
 
-From floor 6, a floor exit's hover now adds the bonus tokens and shows 1 + (Floor âˆ’ 6) / 5 refinement chests on average. The live server keeps its own figures until the patch arrives there.
+From floor 6, a floor exit's hover now adds the bonus tokens and shows 1 + (Floor − 6) / 5 refinement chests on average. The live server keeps its own figures until the patch arrives there.
 
 ### Explorer gear counts in labyrinth skilling rooms (test server)
 
@@ -24,7 +24,7 @@ The "not equipped" warning treats each old piece, its Explorer upgrade and the r
 
 ### Pick Explorer's Gloves in the enhancing calculator
 
-With auto-detect off, the calculator's gloves now have a type: Enchanted, Explorer's or Explorer's â˜…. Your saved gloves stay Enchanted, and the new choices show once the game has them.
+With auto-detect off, the calculator's gloves now have a type: Enchanted, Explorer's or Explorer's ★. Your saved gloves stay Enchanted, and the new choices show once the game has them.
 
 ### "Cannot wear this yet" warning follows the open recipe
 
