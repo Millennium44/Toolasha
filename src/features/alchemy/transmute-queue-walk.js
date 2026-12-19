@@ -82,6 +82,10 @@ const REOPEN_EVERY_MS = 2000;
 /** How long Queue it waits for the game to show a catalyst the walk just put in the slot */
 const CATALYST_WAIT_MS = 1500;
 const CATALYST_POLL_MS = 100;
+/** What the panel says when a new queue row cannot be told from another tab's */
+const UNSURE_TEXT = (step) =>
+    `The queue has a new ${actionLabel(step.action)} row for ${step.name} that this walk cannot tell from another ` +
+    "tab's, so it is not counted as queued and Queue it will not press again. Check the queue, then Skip.";
 const DID_NOT_OPEN = 'Alchemy did not open — press Open Alchemy again.';
 const WARN_COLOR = '#f5c542';
 /**
@@ -763,6 +767,8 @@ class TransmuteQueueWalk {
         }
         // A late answer to an earlier press: the row is already there, so this press must not add a second
         if (this._takeNewRow(dataManager.getCurrentActions?.() || [])) return false;
+        // A row appeared that this walk cannot tell from another tab's: nothing more is sent for this step
+        if (step.unsure) return this._say(step.unsure);
         if (this.waiting) return false;
 
         const setup = readTransmuteSetup();
@@ -805,6 +811,31 @@ class TransmuteQueueWalk {
         if (category && !this._confirmedProtected(step, category)) return false;
         this.armed = null;
 
+        // A row of this action and item that nobody here asked for (another tab, or the player's own hand) is in the
+        // queue now: it is not this step's, and a press would add a second one. Count it as existing and say so; the
+        // next press goes through.
+        const unasked = this._newRows(step, dataManager.getCurrentActions?.() || []);
+        if (unasked.length) {
+            if (step.asked) {
+                // An earlier press of this step was sent and never matched: the row may be its own, so no second press
+                step.unsure = UNSURE_TEXT(step);
+                return this._say(step.unsure);
+            }
+            this.queuedBefore = this._alchemyIds();
+            return this._say(
+                `A ${actionLabel(step.action)} row for ${step.name} was added to the queue since this step opened, ` +
+                    'not by this walk. Press Queue it again to add another, or Skip.'
+            );
+        }
+        // What this press asks the game for, so the row that answers it can be told from anyone else's
+        step.asked = {
+            action: alchemyActionHrid(step.action),
+            hrid: step.hrid,
+            level: 0,
+            catalyst: step.catalyst?.pick ?? null,
+            infinite: true,
+        };
+
         this.waiting = true;
         this.message = 'Waiting for the game…';
         this._render();
@@ -823,6 +854,7 @@ class TransmuteQueueWalk {
         this.timers.scheduleTimeout(() => {
             if (this.currentStep() !== step || !this.waiting) return;
             if (this._takeNewRow(dataManager.getCurrentActions?.() || [])) return;
+            if (step.unsure) return;
             this.waiting = false;
             this._say("The game didn't queue it — try Queue it again.");
         }, ACCEPT_TIMEOUT_MS);
@@ -984,28 +1016,53 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * Take an alchemy row of the step's action and item that was not there when the step opened.
+     * The step's action and item rows in `rows` that were not in the queue when the step opened (or when a stray one
+     * was last acknowledged).
+     * @param {Object} step
      * @param {Array} rows
-     * @returns {boolean} Whether one was found (and the step finished)
+     * @returns {Array}
+     * @private
+     */
+    _newRows(step, rows) {
+        if (!Array.isArray(rows)) return [];
+        const action = alchemyActionHrid(step.action);
+        return rows.filter(
+            (row) =>
+                row?.actionHrid === action &&
+                !this.queuedBefore.has(row.id) &&
+                parseItemHash(row.primaryItemHash).itemHrid === step.hrid
+        );
+    }
+
+    /**
+     * Take the alchemy row this step's press asked for. Only after a press was sent, and only a row that is the one
+     * new row of the step's action and item and matches what the press asked (level, catalyst, ∞). Two new rows, or one
+     * that differs, may be another tab's: the step is left open, no further press is sent, and the panel says so.
+     * @param {Array} rows
+     * @returns {boolean} Whether the row was found (and the step finished)
      * @private
      */
     _takeNewRow(rows) {
         const step = this.currentStep();
-        if (!step || !Array.isArray(rows)) return false;
-        const added = rows.find(
-            (row) =>
-                row?.actionHrid === alchemyActionHrid(step.action) &&
-                !this.queuedBefore.has(row.id) &&
-                parseItemHash(row.primaryItemHash).itemHrid === step.hrid
-        );
-        if (!added) return false;
-        step.status = 'queued';
+        if (!step || !Array.isArray(rows) || !step.asked || step.unsure) return false;
+        if (dataManager.getCurrentCharacterId?.() !== this.characterId) return false;
+        const found = this._newRows(step, rows);
+        if (!found.length) return false;
+        const added = found[0];
+        const asked = step.asked;
+        const level = parseItemHash(added.primaryItemHash).level;
         const catalyst = added.secondaryItemHash ? parseItemHash(added.secondaryItemHash).itemHrid : null;
-        const note = added.hasMaxCount
-            ? ` (queued with a count of ${formatWithSeparator(Number(added.maxCount))})`
-            : '';
-        this.queued.push({ hrid: step.hrid, name: step.name, action: step.action, catalyst, note });
-        this._pauseAfter(`Queued ${step.name} (${actionLabel(step.action)})${note}`);
+        const exact = level === asked.level && catalyst === asked.catalyst && !added.hasMaxCount;
+        if (found.length > 1 || !exact) {
+            this.waiting = false;
+            this.timers.clearAll();
+            step.unsure = UNSURE_TEXT(step);
+            this._say(step.unsure);
+            return false;
+        }
+        step.status = 'queued';
+        this.queued.push({ hrid: step.hrid, name: step.name, action: step.action, catalyst, note: '' });
+        this._pauseAfter(`Queued ${step.name} (${actionLabel(step.action)})`);
         return true;
     }
 

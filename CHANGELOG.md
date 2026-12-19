@@ -44,6 +44,10 @@ The talisman reroll advice now redraws when you change the pricing mode or a pat
 
 The two coin amounts in the Bulk Sell rules accept shorthand, and the boxes follow a change made elsewhere, such as on the settings page.
 
+### Alchemy queue walk leaves another tab's rows alone
+
+The walk now counts a queue row only after you press Queue it, and only when it matches what it asked for. A row it cannot tell apart is pointed out instead of counted or queued twice.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab

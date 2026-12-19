@@ -242,7 +242,7 @@ const queueLabel = () => walkPanel().querySelector('[data-role="queue"]').textCo
 const skipHidden = () => walkPanel().querySelector('[data-role="skip"]').hidden;
 const emitWs = (event, data) => [...(state.wsHandlers.get(event) || [])].forEach((fn) => fn(data));
 const emitDm = (event, data) => [...(state.dmHandlers.get(event) || [])].forEach((fn) => fn(data));
-const row = (id, itemHrid, catalyst = null, actionHrid = TRANSMUTE) => ({
+const row = (id, itemHrid, catalyst = PRIME, actionHrid = TRANSMUTE) => ({
     id,
     actionHrid,
     primaryItemHash: `7::${INV}::${itemHrid}::0`,
@@ -449,6 +449,80 @@ describe('the walk', () => {
         expect(walk.active).toBe(false);
         expect(text()).toContain('Done — queued 2, skipped 1.');
         expect(text()).toContain('Skipped Cheese: has no alchemy action');
+    });
+
+    describe("another tab's rows", () => {
+        test('a matching row that arrives before the press is not this step; the press then adds nothing and says so', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            // Another tab queued the same item while this step was open and nobody here pressed anything
+            state.actions = [row(50, CRYSTAL, PRIME)];
+            emitWs('actions_updated', { endCharacterActions: state.actions });
+            expect(text()).toContain('Step 1 of 2: Crystal Shard');
+            expect(walk.queued).toHaveLength(0);
+
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).not.toHaveBeenCalled();
+            expect(text()).toContain('Crystal Shard was added to the queue since this step opened, not by this walk');
+            expect(walk.queued).toHaveLength(0);
+
+            // The next press is the player's own: one press, one row
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+            state.actions = [row(50, CRYSTAL, PRIME), row(51, CRYSTAL, PRIME)];
+            emitWs('actions_updated', { endCharacterActions: state.actions });
+            expect(walk.queued.map((item) => item.hrid)).toEqual([CRYSTAL]);
+        });
+
+        test('two new rows of the same item after the press cannot be told apart: nothing is counted, no second press', async () => {
+            await startWalk([CRYSTAL, GEM]);
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+            state.actions = [row(60, CRYSTAL, PRIME), row(61, CRYSTAL, PRIME)];
+            emitWs('actions_updated', { endCharacterActions: state.actions });
+            expect(walk.queued).toHaveLength(0);
+            expect(text()).toContain('cannot tell from another tab');
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(text()).not.toContain("The game didn't queue it");
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(clickThroughReact).toHaveBeenCalledTimes(1);
+            expect(walk.queued).toHaveLength(0);
+            expect(walk.skipped).toHaveLength(0);
+            // Skip is the way on
+            press('skip');
+            expect(text()).toContain('Step 2 of 2: Star Gem');
+        });
+
+        test('a new row with another level, catalyst or a count is not the row this press asked for', async () => {
+            for (const wrong of [
+                { ...row(70, CRYSTAL, PRIME), primaryItemHash: `7::${INV}::${CRYSTAL}::3` },
+                row(71, CRYSTAL, null),
+                { ...row(72, CRYSTAL, PRIME), hasMaxCount: true, maxCount: 40 },
+            ]) {
+                walk.reset();
+                clickThroughReact.mockClear();
+                state.actions = [];
+                await startWalk([CRYSTAL, GEM]);
+                press('queue');
+                await vi.advanceTimersByTimeAsync(0);
+                emitWs('actions_updated', { endCharacterActions: [wrong] });
+                expect(walk.queued).toHaveLength(0);
+                expect(text()).toContain('cannot tell from another tab');
+            }
+        });
+
+        test("another tab's row for a different item or action is ignored while this step waits", async () => {
+            await startWalk([CRYSTAL, GEM]);
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            emitWs('actions_updated', { endCharacterActions: [row(80, GEM, PRIME), row(81, CRYSTAL, null, COINIFY)] });
+            expect(walk.queued).toHaveLength(0);
+            emitWs('actions_updated', { endCharacterActions: [row(80, GEM, PRIME), row(82, CRYSTAL, PRIME)] });
+            expect(walk.queued.map((item) => item.hrid)).toEqual([CRYSTAL]);
+        });
     });
 
     test('a best catalyst not held is named with a count and a market link', async () => {
@@ -829,7 +903,9 @@ describe('the walk', () => {
         // A transmute row for the item is not this step's; the coinify row is
         emitWs('actions_updated', { endCharacterActions: [row(1, CHARM, null, TRANSMUTE)] });
         expect(walk.active).toBe(true);
-        emitWs('actions_updated', { endCharacterActions: [row(2, CHARM, null, COINIFY)] });
+        emitWs('actions_updated', {
+            endCharacterActions: [row(2, CHARM, '/items/catalyst_of_coinification', COINIFY)],
+        });
         expect(walk.active).toBe(false);
         expect(text()).toContain('Queued: Basic Ranged Charm (Coinify)');
     });
@@ -843,6 +919,8 @@ describe('the walk', () => {
         emitWs('actions_updated', { endCharacterActions: [row(1, CHARM)] });
         await vi.advanceTimersByTimeAsync(600);
         // Crystal Shard has no listed figures beyond the default winning transmute
+        press('queue');
+        await vi.advanceTimersByTimeAsync(600);
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         emitWs('actions_updated', { endCharacterActions: [row(1, CHARM), row(2, CRYSTAL)] });
