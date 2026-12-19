@@ -14,6 +14,10 @@ An item drawn as its name alone, such as Taurus Slasher on the test server, show
 
 A coffee swap, or any other free change, that loses profit showed "free" under Repay in the Upgrade tab and Compare zones and sorted to the top. It now shows no Repay or ROI.
 
+### Buy window's pro check follows your Buy setting
+
+"Pros earn/lose …/hr" in New Buy Listing priced materials at the ask whatever your Buy setting, so it could say pros lose on a price the Profit/h column showed as a big profit. It now uses that column's figures on its Pro bench, and the hover says whether materials are at the ask or the bid.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

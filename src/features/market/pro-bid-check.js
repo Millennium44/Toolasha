@@ -5,9 +5,11 @@
  * would make per hour building it and selling it to that bid, a short verdict, and the break-even bid. It tells
  * a player whether the price they are about to place is one a pro would work for.
  *
- * The cost and time are the Pro enhancement path's own figures for the form's item and level; the line only
- * reads and says, it never fills, clicks or blocks anything. It rides the Show enhancement path setting, since
- * it is that path's Pro figures.
+ * The figures are the order book's Profit/h column's own on its Pro bench: the same routes, with materials priced
+ * on the side the player's Buy setting names, and the same pick (`pickRoute`) at the form's price, so the two never
+ * disagree on one item, level and price. The break-even is the cheapest route's, the lowest bid any route covers.
+ * The line only reads and says, it never fills, clicks or blocks anything. It rides the Show enhancement path
+ * setting.
  *
  * The item is read from the dialog's icon sprite and the level from the one input that is neither the price nor
  * the quantity (so no displayed text decides either). The dialog is recognized by its title, so the line is
@@ -19,9 +21,12 @@ import domObserver from '../../core/dom-observer.js';
 import marketAPI from '../../api/marketplace.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { getProRatesParams } from '../../utils/enhancement-config.js';
+import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
+import { getPricingMode } from '../../utils/market-data.js';
 import { modalItemHrid } from '../../utils/marketplace-autofill.js';
-import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
+import { enhancementRouteCandidates } from '../enhancement/tooltip-enhancement.js';
 import { proBidLine } from '../enhancement/pro-sell-rate.js';
+import { pickRoute } from './enhance-profit-column.js';
 import { instantKind, modalPrice } from './instant-order-gap.js';
 
 const SETTING = 'itemTooltip_enhancementPath';
@@ -49,7 +54,7 @@ class ProBidCheck {
         this.isInitialized = false;
         this.cleanupRegistry = createCleanupRegistry();
         this.processedModals = new WeakSet();
-        // modal -> { release, key, path } where path is the cached Pro path for key (item and level)
+        // modal -> { release, key, routes } where routes are the cached Pro routes for key (item, level, pricing)
         this.openModals = new Map();
     }
 
@@ -57,7 +62,7 @@ class ProBidCheck {
         if (this.isInitialized) return;
         if (!config.getSetting(SETTING)) return;
         this.isInitialized = true;
-        // A market feed update moves the path's cost, so open dialogs redraw (and recompute: the cache key
+        // A market feed update moves the routes' cost, so open dialogs redraw (and recompute: the cache key
         // carries the book's version). Released with everything else on cleanup
         const onPrices = () => {
             this.releaseClosedModals();
@@ -98,7 +103,7 @@ class ProBidCheck {
         this.openModals.set(modal, {
             release: () => releases.forEach((release) => release()),
             key: null,
-            path: null,
+            routes: null,
         });
     }
 
@@ -114,32 +119,31 @@ class ProBidCheck {
     }
 
     /**
-     * The Pro path's cost, time and partial flag for the form's item and level, worked out once per item and
-     * level while the dialog is open.
+     * The Pro routes to the form's item and level, worked out once per item, level and pricing while the dialog
+     * is open. The player's Buy setting, patient-buy tick and custom prices move them without a feed update, so
+     * the key carries `pricingStamp` beside the book's version.
      * @param {Object} state - The dialog's state entry
      * @param {string} itemHrid
      * @param {number} level
-     * @returns {{cost: number|null, seconds: number|null, partial: boolean}|null} null when there is no path
+     * @returns {{candidates: Array<Object>, partial: boolean}|null} null when there is no path; `partial` when no
+     *   route could be fully priced
      */
-    pathFor(state, itemHrid, level) {
-        const key = `${itemHrid}|${level}|${marketAPI.priceVersion}`;
-        if (state.key === key) return state.path;
-        let path = null;
+    routesFor(state, itemHrid, level) {
+        const key = `${itemHrid}|${level}|${marketAPI.priceVersion}|${pricingStamp()}`;
+        if (state.key === key) return state.routes;
+        let routes = null;
         try {
-            const data = calculateEnhancementPath(itemHrid, level, getProRatesParams(), { priceContext: 'ask' });
-            if (data?.optimalStrategy) {
-                path = {
-                    cost: data.optimalStrategy.totalCost,
-                    seconds: data.optimalStrategy.totalTime,
-                    partial: data.pricesPartial === true || data.inputsPartial === true,
-                };
+            const found = enhancementRouteCandidates(itemHrid, level, getProRatesParams());
+            if (found) {
+                const candidates = found.candidates || [];
+                routes = { candidates, partial: found.pricesPartial === true || candidates.length === 0 };
             }
         } catch (error) {
-            console.error('[ProBidCheck] Could not work out the Pro path:', error);
+            console.error('[ProBidCheck] Could not work out the Pro routes:', error);
         }
         state.key = key;
-        state.path = path;
-        return path;
+        state.routes = routes;
+        return routes;
     }
 
     /**
@@ -160,12 +164,20 @@ class ProBidCheck {
         const itemHrid = modalItemHrid(modal);
         const level = formLevel(modal);
         const bid = modalPrice(modal);
-        const path = state && itemHrid && level >= 1 ? this.pathFor(state, itemHrid, level) : null;
-        if (!path || !(bid > 0)) {
+        const routes = state && itemHrid && level >= 1 ? this.routesFor(state, itemHrid, level) : null;
+        if (!routes || !(bid > 0)) {
             existing?.remove();
             return;
         }
-        const { text, kind, title } = proBidLine({ bid, ...path });
+        const route = routes.partial ? null : pickRoute(routes.candidates, bid)?.route;
+        const { text, kind, title } = proBidLine({
+            bid,
+            cost: route?.totalCost ?? null,
+            seconds: route?.totalTime ?? null,
+            cheapestCost: route ? Math.min(...routes.candidates.map((each) => each.totalCost)) : null,
+            side: getPricingMode('profit', 'buy') === 'bid' ? 'bid' : 'ask',
+            partial: routes.partial,
+        });
 
         const el = existing || document.createElement('div');
         if (!existing) {

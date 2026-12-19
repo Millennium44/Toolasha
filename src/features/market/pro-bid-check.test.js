@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({
     values: {},
     modalItem: '/items/kraken_chaps',
     ironCow: false,
-    path: null,
+    side: 'ask',
+    routes: null,
     pathCalls: [],
     onModal: null,
     priceVersion: 0,
@@ -19,6 +20,7 @@ vi.mock('../../core/config.js', () => ({
         COLOR_PROFIT: '#0f0',
         COLOR_WARNING: '#fa0',
         COLOR_INFO: '#09f',
+        onSettingChange: () => {},
         getSetting: (key) => mocks.settings[key],
         getSettingValue: (key, fallback) => mocks.values[key] ?? fallback,
     },
@@ -50,24 +52,25 @@ vi.mock('../../utils/marketplace-autofill.js', () => ({
     withPriceInput: () => {},
 }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => mocks.ironCow }));
-vi.mock('../../utils/market-data.js', () => ({ getItemPrices: () => null, getPricingMode: () => 'ask' }));
+vi.mock('../../utils/market-data.js', () => ({ getItemPrices: () => null, getPricingMode: () => mocks.side }));
+vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => mocks.side }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getProRatesParams: () => ({ paramsSource: 'pro' }) }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
-    calculateEnhancementPath: (itemHrid, level) => {
+    enhancementRouteCandidates: (itemHrid, level) => {
         mocks.pathCalls.push([itemHrid, level]);
-        return mocks.path;
+        return typeof mocks.routes === 'function' ? mocks.routes() : mocks.routes;
     },
 }));
 
 const { default: proBidCheck, formLevel } = await import('./pro-bid-check.js');
+const { pickRoute } = await import('./enhance-profit-column.js');
+const { formatKMB3Digits } = await import('../../utils/formatters.js');
 const { breakEvenBid, proSellFigures, proSellVerdict, proBidLine } = await import('../enhancement/pro-sell-rate.js');
 
 // Kraken Chaps +7 at the Pro path's figures: 86.8M for ~37 minutes (2,220 s)
-const PATH = {
-    optimalStrategy: { totalCost: 86_800_000, totalTime: 2220 },
-    pricesPartial: false,
-    inputsPartial: false,
-};
+const route = (totalCost, totalTime) => ({ kind: 'protection', totalCost, totalTime, hours: totalTime / 3600 });
+const PATH = { candidates: [route(86_800_000, 2220)], pricesPartial: false };
+const UNPRICED = { candidates: [], pricesPartial: true };
 
 const openForm = ({ price = '88,500,000', level = 7 } = {}) => {
     document.body.innerHTML = `<div class="modal"><div class="MarketplacePanel_header__x">New Buy Listing</div>
@@ -91,7 +94,8 @@ describe('Pro bid check line', () => {
         mocks.values = {};
         mocks.modalItem = '/items/kraken_chaps';
         mocks.ironCow = false;
-        mocks.path = PATH;
+        mocks.side = 'ask';
+        mocks.routes = PATH;
         mocks.pathCalls = [];
         mocks.priceVersion = 0;
         mocks.feed = new Set();
@@ -107,7 +111,9 @@ describe('Pro bid check line', () => {
         const modal = openForm();
         // 88.5M nets floor(88.5M * 0.96) = 84.96M, 1.84M under the 86.8M cost: negative at 2,220 s
         expect(line(modal).textContent).toBe('Pros lose 2.98M/hr at this price. Break-even: 90,416,667');
-        expect(line(modal).title).toBe("A pro enhancer's path: cost 86.8M, ~37 min, sold to you after tax.");
+        expect(line(modal).title).toBe(
+            "A pro enhancer's path: cost 86.8M, ~37 min, sold to you after tax. Materials priced at the ask, from your Buy setting."
+        );
         expect(line(modal).previousElementSibling.className).toContain('priceInputs');
         expect(mocks.pathCalls).toEqual([['/items/kraken_chaps', 7]]);
     });
@@ -145,9 +151,9 @@ describe('Pro bid check line', () => {
     });
 
     test('no path (not enhanceable) or no price shows nothing', async () => {
-        mocks.path = null;
+        mocks.routes = null;
         expect(line(openForm())).toBeNull();
-        mocks.path = PATH;
+        mocks.routes = PATH;
         const modal = openForm();
         expect(line(modal)).not.toBeNull();
         await setPrice(modal, '');
@@ -155,9 +161,47 @@ describe('Pro bid check line', () => {
     });
 
     test('unpriced inputs are named, never a zero cost', () => {
-        mocks.path = { ...PATH, pricesPartial: true };
+        mocks.routes = UNPRICED;
         const modal = openForm();
         expect(line(modal).textContent).toBe('Pro enhancer check: some inputs have no price, so no cost to compare');
+    });
+
+    test('materials follow the Buy setting: the cost, the break-even and the hover all move to the bid', () => {
+        // The reported +3 charm: 58.48M of materials at the ask, 53.31M at the bid, 48.7 s each
+        mocks.routes = () => ({
+            candidates: [route(mocks.side === 'bid' ? 53_311_442 : 58_483_683, 48.747)],
+            pricesPartial: false,
+        });
+        const modal = openForm({ price: '60,000,000', level: 3 });
+        expect(line(modal).textContent).toContain('Pros lose 65.');
+        expect(line(modal).title).toContain('Materials priced at the ask');
+        // Switched while the form is open, with no market update: the held routes must not be reused
+        mocks.side = 'bid';
+        proBidCheck.refresh(modal);
+        expect(line(modal).textContent).toBe('Pros earn 317M/hr at this price. Break-even: 55,532,753');
+        expect(line(modal).title).toContain('Materials priced at the bid');
+    });
+
+    test('shows the rate the Profit/h column shows at that price, and the cheapest route\u2019s break-even', async () => {
+        // A dearer route four times as fast: it wins at a high price, the cheap one at a low price
+        const candidates = [route(50_000_000, 3600), route(60_000_000, 900)];
+        mocks.routes = { candidates, pricesPartial: false };
+        const modal = openForm({ price: '100,000,000' });
+        for (const price of [100_000_000, 60_000_000, 50_000_000]) {
+            await setPrice(modal, price.toLocaleString('en-US'));
+            const perHour = pickRoute(candidates, price).result.profitPerHour;
+            const verb = perHour < 0 ? 'lose' : 'earn';
+            expect(line(modal).textContent).toBe(
+                `Pros ${verb} ${formatKMB3Digits(Math.abs(Math.round(perHour)))}/hr at this price. Break-even: 52,083,334`
+            );
+        }
+        expect(pickRoute(candidates, 100_000_000).route).toBe(candidates[1]);
+        expect(pickRoute(candidates, 60_000_000).route).toBe(candidates[0]);
+    });
+
+    test('a path whose every route has an unpriced input says so', () => {
+        mocks.routes = { candidates: [], pricesPartial: false };
+        expect(line(openForm()).textContent).toContain('some inputs have no price');
     });
 
     const feedUpdate = () => {
@@ -168,17 +212,17 @@ describe('Pro bid check line', () => {
     test('a market update while the dialog is open recomputes the path and redraws the line', () => {
         const modal = openForm();
         expect(line(modal).title).toContain('cost 86.8M');
-        mocks.path = { ...PATH, optimalStrategy: { totalCost: 80_000_000, totalTime: 2220 } };
+        mocks.routes = { ...PATH, candidates: [route(80_000_000, 2220)] };
         feedUpdate();
         expect(line(modal).title).toContain('cost 80.0M');
         expect(mocks.pathCalls).toHaveLength(2);
     });
 
     test('a path first unpriced fills in once prices arrive', () => {
-        mocks.path = { ...PATH, pricesPartial: true };
+        mocks.routes = UNPRICED;
         const modal = openForm();
         expect(line(modal).textContent).toContain('some inputs have no price');
-        mocks.path = PATH;
+        mocks.routes = PATH;
         feedUpdate();
         expect(line(modal).title).toContain('cost 86.8M');
     });

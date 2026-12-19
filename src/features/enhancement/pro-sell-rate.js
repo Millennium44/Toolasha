@@ -4,8 +4,8 @@
  * What a pro enhancer (the "Pro rates" kit) would make per hour building a piece and selling it at a given
  * price, so a player can tell whether the price they are quoting or bidding is one a pro would work for.
  *
- * The cost and the time are the Pro enhancement path's own figures (the section's Total and Time); nothing
- * here re-runs the path. The seller tax is applied to the one unit the way the game pays it (a whole-coin
+ * The cost and the time are the caller's: the Pro enhancement path's Total and Time for the tooltip line, the
+ * Profit/h column's route for the buy form. Nothing here re-runs either. The seller tax is applied to the one unit the way the game pays it (a whole-coin
  * floor per unit, `floorPriceAfterTax`), and an Iron Cow character, which has no market to pay it on, is
  * taxed 0 like the minimum-sell line.
  */
@@ -138,19 +138,22 @@ export function proSellLineText({ itemHrid, level, totalAsk, totalBid, seconds, 
  * The buy-form line: what a pro makes selling to the player's bid, with a verdict and the break-even bid.
  * @param {Object} input
  * @param {number} input.bid - The price typed in the form
- * @param {number|null} input.cost - The Pro path's total (ask side), null when the path has none
- * @param {number|null} input.seconds - The Pro path's time
+ * @param {number|null} input.cost - The Pro route's total, null when there is none
+ * @param {number|null} input.seconds - The Pro route's time
+ * @param {number|null} [input.cheapestCost] - The cheapest route's total, which sets the break-even; `cost` when
+ *   the route shown is the only one
+ * @param {'ask'|'bid'} [input.side] - The side the materials are priced on
  * @param {boolean} input.partial - Some inputs have no price
  * @returns {{text: string, kind: 'unlikely'|'low'|'good'|'unknown'}} The line and its tone
  */
-export function proBidLine({ bid, cost, seconds, partial }) {
+export function proBidLine({ bid, cost, seconds, cheapestCost = cost, side = 'ask', partial }) {
     if (partial)
         return { kind: 'unknown', text: 'Pro enhancer check: some inputs have no price, so no cost to compare' };
     const figures = proSellFigures({ cost, seconds, price: bid });
     if (!figures) return { kind: 'unknown', text: 'Pro enhancer check: no cost figure for this item' };
     const verdict = proSellVerdict(figures.perHour);
     const perHour = Math.round(figures.perHour);
-    const breakEven = formatWithSeparator(breakEvenBid(cost));
+    const breakEven = formatWithSeparator(breakEvenBid(cheapestCost));
     const rate = (value) => `${formatKMB3Digits(Math.abs(value))}/hr`;
     let lead;
     // Rounds to 0 (or -0, which `< 0` misses): a figure under half a coin an hour is not "earn 0/hr"
@@ -162,6 +165,8 @@ export function proBidLine({ bid, cost, seconds, partial }) {
         kind: verdict.kind,
         text: `${lead}. Break-even: ${breakEven}`,
         // The working stays a hover away
-        title: `A pro enhancer's path: cost ${formatKMB3Digits(cost)}, ${durationText(seconds)}, sold to you after tax.`,
+        title:
+            `A pro enhancer's path: cost ${formatKMB3Digits(cost)}, ${durationText(seconds)}, sold to you after tax. ` +
+            `Materials priced at the ${side}, from your Buy setting.`,
     };
 }
