@@ -22,6 +22,10 @@ A coffee swap, or any other free change, that loses profit showed "free" under R
 
 An order book or View All Enhancement Levels table already on screen kept its old Profit/h figures after you changed a Buy or Sell setting, until prices next moved. It now redraws right away.
 
+### Marketplace sort that counts retransmuting
+
+The sort dropdown has a new "Alchemy + retransmute/hr". It ranks like Alchemy profit/hr, but a transmute also counts retransmuting the outputs worth more that way than sold, matching the item tooltip's Retransmute line. It needs your gold rate set in Settings.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

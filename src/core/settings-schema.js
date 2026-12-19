@@ -1991,9 +1991,10 @@ export const settingsGroups = {
                     { value: 'profit', label: 'Production/gathering profit per hour' },
                     { value: 'alchemyProfit', label: 'Alchemy profit per item' },
                     { value: 'alchemyProfitPerHour', label: 'Alchemy profit per hour' },
+                    { value: 'alchemyRetransmutePerHour', label: 'Alchemy profit per hour, with retransmuting' },
                     { value: 'decomposeChainPerHour', label: 'Full decompose chain per hour' },
                 ],
-                help: 'Which figure the marketplace sort button ranks by (the dropdown next to the button changes it too). Alchemy modes buy on your Buy side, run the best alchemy action and sell the outputs on your Sell side; the chain mode decomposes the item and what it yields, selling after tax.',
+                help: 'Which figure the marketplace sort button ranks by (its dropdown changes it too). Alchemy modes buy on your Buy side, run the best action and sell on your Sell side. The retransmute mode needs your gold rate set; the chain mode decomposes the item and all it yields.',
                 requires: 'marketSort',
             },
             fillMarketOrderPrice: {

@@ -33,7 +33,7 @@ import { pricingSignature } from './decompose-chain-value.js';
 export const RETRANSMUTE_SETTING = 'alchemy_retransmute';
 
 /** Your gold per hour (repeated, not imported, from alchemy-instead-of-buying, which would pull its feature graph in) */
-const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
+export const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 
 /** Most books walked from one item; reaching it marks the result partial */
 export const MAX_NODES = 200;

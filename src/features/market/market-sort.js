@@ -17,6 +17,10 @@
  * modes quote the calculator under the profit pricing mode and patient ticks
  * (the Buy/Sell dropdowns), as the chain mode does, so the ranking is the one
  * the alchemy panel shows.
+ *
+ * The retransmute mode is the per-hour mode with one change: a transmute counts
+ * at `retransmute-value.js`'s figure, the one the item tooltip and Best Items
+ * show, which transmutes an output again where that beats selling it.
  */
 
 import config from '../../core/config.js';
@@ -34,6 +38,12 @@ import { decomposeChain, clearDecomposeChainCaches } from '../../utils/decompose
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { CAPE_BASE_VALUE_SETTING } from '../../utils/untradable-cape.js';
+import {
+    GOLD_RATE_SETTING,
+    describeRetransmutePolicy,
+    retransmuteGoldRate,
+    retransmuteValue,
+} from '../../utils/retransmute-value.js';
 import { getCustomPriceVersion } from '../settings/custom-price-overrides.js';
 import { isBetterGatheringSource } from '../../utils/gathering-source.js';
 
@@ -42,7 +52,8 @@ import { isBetterGatheringSource } from '../../utils/gathering-source.js';
  * `metric` is the field of an alchemy candidate a mode ranks by; production
  * profit has no candidates and leaves it null. `chain` marks the whole-chain
  * mode, whose figure comes from `selfUseDecomposeChain` rather than from a
- * single-action candidate.
+ * single-action candidate. `retransmute` marks the mode whose transmutes count
+ * their outputs transmuted again.
  */
 export const SORT_MODES = [
     { value: 'profit', label: 'Profit', buttonLabel: 'Sort by Profit', metric: null },
@@ -52,6 +63,13 @@ export const SORT_MODES = [
         label: 'Alchemy profit/hr',
         buttonLabel: 'Sort by Alchemy/hr',
         metric: 'profitPerHour',
+    },
+    {
+        value: 'alchemyRetransmutePerHour',
+        label: 'Alchemy + retransmute/hr',
+        buttonLabel: 'Sort by Retransmute/hr',
+        metric: 'profitPerHour',
+        retransmute: true,
     },
     {
         value: 'decomposeChainPerHour',
@@ -77,6 +95,15 @@ const ALCHEMY_ACTIONS = [
 const ALCHEMY_TOOLTIP =
     'Best alchemy action on this item, priced on your Buy and Sell sides (the Buy/Sell dropdowns) — includes ' +
     "catalyst cost if the engine's current catalyst setting uses one.";
+
+const RETRANSMUTE_TOOLTIP =
+    'Best alchemy action on this item per hour, where a transmute counts outputs transmuted again when that beats ' +
+    "selling them. Priced on your Buy and Sell sides, with each extra attempt's time charged at your gold rate. " +
+    'A leading ≥ marks a figure with some output left out for want of a real sell order. Not capped by market volume.';
+
+const NO_GOLD_RATE_NOTE =
+    'You have no gold rate set, so retransmuting is not counted and this ranks the same as Alchemy profit/hr. ' +
+    'Set "Your gold rate (gold/hr)" in Settings.';
 
 const CHAIN_TOOLTIP =
     'Buy the item, decompose it, decompose the gear that yields, and so on down to items that cannot be ' +
@@ -106,7 +133,11 @@ function tileItemHrid(tile) {
 }
 
 function modeTooltipText(value) {
-    return getSortMode(value).chain ? CHAIN_TOOLTIP : ALCHEMY_TOOLTIP;
+    const mode = getSortMode(value);
+    if (mode.retransmute) {
+        return retransmuteGoldRate() > 0 ? RETRANSMUTE_TOOLTIP : `${NO_GOLD_RATE_NOTE}\n${RETRANSMUTE_TOOLTIP}`;
+    }
+    return mode.chain ? CHAIN_TOOLTIP : ALCHEMY_TOOLTIP;
 }
 
 /**
@@ -263,6 +294,10 @@ class MarketSort {
             if (typeof unsubscribe === 'function') this.unregisterHandlers.push(unsubscribe);
         }
 
+        // The gold rate prices the time of every extra transmute, so it moves the retransmute mode alone
+        const unsubscribeGoldRate = config.onSettingChange?.(GOLD_RATE_SETTING, () => this.handleGoldRateChange());
+        if (typeof unsubscribeGoldRate === 'function') this.unregisterHandlers.push(unsubscribeGoldRate);
+
         // Register DOM observers for marketplace panel
         this.registerDOMObservers();
 
@@ -350,7 +385,7 @@ class MarketSort {
         for (const mode of SORT_MODES) {
             const option = document.createElement('option');
             option.value = mode.value;
-            option.textContent = mode.label;
+            option.textContent = this.modeOptionLabel(mode);
             modeSelect.appendChild(option);
         }
 
@@ -454,6 +489,32 @@ class MarketSort {
         this.hasSorted = false;
         this.sortDirection = 'desc';
         this.resetSortButtonLabel();
+    }
+
+    /**
+     * A mode's dropdown text. The retransmute mode says when it has no gold rate to work with, since without one it
+     * ranks exactly as Alchemy profit/hr does and a hover never shows on a phone.
+     * @param {Object} mode - A SORT_MODES entry
+     * @returns {string}
+     */
+    modeOptionLabel(mode) {
+        return mode.retransmute && !(retransmuteGoldRate() > 0) ? `${mode.label} (set your gold rate)` : mode.label;
+    }
+
+    /**
+     * The gold rate changed: the retransmute mode's option text and hover may change, and its figures are stale.
+     * @returns {void}
+     */
+    handleGoldRateChange() {
+        const mode = SORT_MODES.find((entry) => entry.retransmute);
+        const option = [...(this.modeSelect?.options ?? [])].find((entry) => entry.value === mode.value);
+        if (option) option.textContent = this.modeOptionLabel(mode);
+        for (const key of [...this.profitCache.keys()]) {
+            if (key.startsWith(`${mode.value}:`)) this.profitCache.delete(key);
+        }
+        if (this.sortMode !== mode.value) return;
+        this.handlePricingChange();
+        this.applyModeTooltip();
     }
 
     /**
@@ -603,7 +664,14 @@ class MarketSort {
             marketItemsContainer.appendChild(item.element);
 
             // Add profit indicator
-            this.addProfitIndicator(item.element, item.profit, item.detail, item.partial === true, item.partialItems);
+            this.addProfitIndicator(
+                item.element,
+                item.profit,
+                item.detail,
+                item.partial === true,
+                item.partialItems,
+                item.note
+            );
         }
     }
 
@@ -612,9 +680,10 @@ class MarketSort {
      * @param {string} itemHrid - Item HRID
      * @param {Object} gameData - Game data
      * @param {Object|null} [alchemyContext] - The alchemy gear and drinks, resolved once by the caller
-     * @returns {Promise<{profit: number|null, detail: string|null, partial?: boolean, partialItems?: string[]}>}
-     *   The figure, what it describes, whether it is a lower bound (a decompose chain with an output or crate
-     *   content that has no real order on the mode's sell side), and the hrids counted at zero
+     * @returns {Promise<{profit: number|null, detail: string|null, partial?: boolean, partialItems?: string[], note?: string}>}
+     *   The figure, what it describes, whether it is a lower bound (a decompose chain or a retransmute with an
+     *   output or crate content that has no real order on the mode's sell side), the hrids counted at zero, and
+     *   which outputs are retransmuted
      */
     async calculateItemProfit(itemHrid, gameData, alchemyContext = null) {
         const mode = getSortMode(this.sortMode);
@@ -631,9 +700,17 @@ class MarketSort {
         }
 
         if (mode.metric) {
-            const best = this.bestAlchemyCandidate(itemHrid, mode.metric, alchemyContext);
+            const best = mode.retransmute
+                ? this.bestRetransmuteCandidate(itemHrid, alchemyContext)
+                : this.bestAlchemyCandidate(itemHrid, mode.metric, alchemyContext);
             if (!best) return { profit: null, detail: null };
-            return { profit: best[mode.metric], detail: best.action };
+            return {
+                profit: best[mode.metric],
+                detail: best.label ?? best.action,
+                partial: best.partial === true,
+                partialItems: best.partialItems ?? [],
+                note: best.note,
+            };
         }
 
         // Try production profit first (craftable items)
@@ -723,6 +800,8 @@ class MarketSort {
                     profitPerAction,
                     profitPerHour,
                     catalyst: data.winningCatalystHrid || null,
+                    // Only a transmute is valued again by the retransmute mode
+                    plain: action === 'transmute' ? data : null,
                 });
             }
         } catch (error) {
@@ -762,6 +841,46 @@ class MarketSort {
     }
 
     /**
+     * The alchemy action that pays best per hour when a transmute's outputs are transmuted again wherever that beats
+     * selling them. A transmute with no retransmute figure (no gold rate, no output with a real order, values that
+     * never settle) keeps its plain one, so this is never below {@link bestAlchemyCandidate}'s answer.
+     * @param {string} itemHrid - Item HRID
+     * @param {Object|null} [actionContext] - Gear and drinks to cost with, when the caller resolved them once
+     * @returns {Object|null} The winning candidate, or null when nothing prices
+     */
+    bestRetransmuteCandidate(itemHrid, actionContext = null) {
+        let best = null;
+        for (const candidate of this.alchemyCandidates(itemHrid, actionContext)) {
+            const valued = candidate.plain ? this.withRetransmute(candidate) : candidate;
+            if (!best || valued.profitPerHour > best.profitPerHour) best = valued;
+        }
+        return best;
+    }
+
+    /**
+     * A transmute candidate at its retransmute figure.
+     * @param {Object} candidate - The transmute entry of {@link alchemyCandidates}
+     * @returns {Object} A copy with the figure, or the candidate itself when there is none
+     */
+    withRetransmute(candidate) {
+        try {
+            const result = retransmuteValue(candidate.plain);
+            if (result?.status !== 'ok' || !Number.isFinite(result.adjustedPerHour)) return candidate;
+            return {
+                ...candidate,
+                profitPerHour: result.adjustedPerHour,
+                label: result.differs ? 'transmute, then retransmute' : candidate.action,
+                partial: result.partial === true || result.nodeCapHit === true,
+                partialItems: result.partialItems ?? [],
+                note: result.differs ? describeRetransmutePolicy(result) : undefined,
+            };
+        } catch (error) {
+            console.error('[Market Sort] Retransmute figure failed:', error);
+            return candidate;
+        }
+    }
+
+    /**
      * Find gathering action that produces an item
      * @param {string} itemHrid - Item HRID
      * @param {Object} gameData - Game data
@@ -795,8 +914,9 @@ class MarketSort {
      * @param {string|null} [detail=null] - The winning alchemy action, for the badge's tooltip
      * @param {boolean} [partial=false] - The figure is a lower bound: shown with "≥" and explained in the title
      * @param {string[]} [partialItems=[]] - Hrids counted at zero, named in the title
+     * @param {string} [note=''] - Which outputs are retransmuted, added to the title
      */
-    addProfitIndicator(itemDiv, profit, detail = null, partial = false, partialItems = []) {
+    addProfitIndicator(itemDiv, profit, detail = null, partial = false, partialItems = [], note = '') {
         // Remove existing indicator
         const existing = itemDiv.querySelector('.toolasha-profit-indicator');
         if (existing) {
@@ -842,6 +962,7 @@ class MarketSort {
                     ? ` (lower bound: no real sell order on the side your pricing uses for ${names}, counted at zero)`
                     : ' (lower bound: some output or crate content has no real sell order on the side your pricing uses, counted at zero)';
             }
+            if (note) indicator.title += `\n${note}`;
         }
 
         indicator.textContent = displayText;

@@ -39,6 +39,9 @@ const engine = vi.hoisted(() => ({
     contextResolves: 0,
     yields: 0,
     onYield: null,
+    // itemHrid → retransmuteValue's result for that item's transmute
+    retransmutes: {},
+    retransmuteCalls: 0,
 }));
 
 // The code under test reads the live singleton through the bridge (split build); hand it the mocked module.
@@ -144,6 +147,15 @@ vi.mock('../../utils/yield-to-browser.js', () => ({
     },
 }));
 
+vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    retransmuteValue: (plain) => {
+        engine.retransmuteCalls += 1;
+        const result = engine.retransmutes[plain.itemHrid];
+        if (result instanceof Error) throw result;
+        return result ?? { status: 'noFigure' };
+    },
+}));
 vi.mock('../settings/custom-price-overrides.js', () => ({ getCustomPriceVersion: () => engine.customVersion }));
 vi.mock('../../utils/profit-helpers.js', () => ({ calculatePriceAfterTax: (price) => price * 0.96 }));
 
@@ -242,6 +254,8 @@ beforeEach(() => {
     engine.contextResolves = 0;
     engine.yields = 0;
     engine.onYield = null;
+    engine.retransmutes = {};
+    engine.retransmuteCalls = 0;
 
     marketSort.clearCaches();
     marketSort.originalOrder = [];
@@ -260,9 +274,10 @@ describe('sort modes', () => {
             'profit',
             'alchemyProfit',
             'alchemyProfitPerHour',
+            'alchemyRetransmutePerHour',
             'decomposeChainPerHour',
         ]);
-        expect(SORT_MODES.filter((mode) => mode.metric !== null)).toHaveLength(3);
+        expect(SORT_MODES.filter((mode) => mode.metric !== null)).toHaveLength(4);
         expect(isAlchemyMode('decomposeChainPerHour')).toBe(true);
     });
 
@@ -890,6 +905,131 @@ describe('decompose chain mode', () => {
         engine.settings.marketSort_mode = 'retiredMode';
         marketSort.initialize();
         expect(marketSort.sortMode).toBe('profit');
+    });
+});
+
+describe('retransmute mode', () => {
+    const GOLD_RATE = 'actionPanel_craftingPlanGoldPerHour';
+    const transmute = (name, perHour) => ({ ...priced(1, perHour), itemHrid: `/items/${name}` });
+    const ok = (adjustedPerHour, overrides = {}) => ({
+        status: 'ok',
+        adjustedPerHour,
+        differs: true,
+        partial: false,
+        partialItems: [],
+        policy: [{ itemHrid: '/items/other_book', action: 'retransmute' }],
+        goldRate: 3_000_000,
+        converged: true,
+        nodeCapHit: false,
+        ...overrides,
+    });
+    const badge = (container, name) =>
+        [...container.children].find((tile) => tile.innerHTML.includes(`#${name}"`)).querySelector('[title]');
+
+    beforeEach(() => {
+        engine.settings[GOLD_RATE] = 3_000_000;
+        marketSort.sortMode = 'alchemyRetransmutePerHour';
+    });
+
+    test('counts a transmute at its retransmute figure, which can beat the action that won without it', async () => {
+        const container = buildGrid(['coined', 'book', 'plain_book']);
+        engine.answers = {
+            '/items/coined': { coinify: priced(1, 5_000_000) },
+            // Decompose beats the plain transmute, and loses to the transmute with its outputs transmuted again
+            '/items/book': { transmute: transmute('book', 2_000_000), decompose: priced(1, 3_000_000) },
+            '/items/plain_book': { transmute: transmute('plain_book', 4_000_000) },
+        };
+        engine.retransmutes = { '/items/book': ok(9_000_000) };
+
+        marketSort.sortMode = 'alchemyProfitPerHour';
+        await marketSort.sortByProfitability();
+        expect(order(container)).toEqual(['coined', 'plain_book', 'book']);
+        expect(engine.retransmuteCalls).toBe(0);
+
+        marketSort.sortMode = 'alchemyRetransmutePerHour';
+        await marketSort.sortByProfitability();
+        expect(order(container)).toEqual(['book', 'coined', 'plain_book']);
+        expect(badge(container, 'book').textContent).toBe('+9.0M');
+        expect(badge(container, 'book').title).toContain('transmute, then retransmute');
+        expect(badge(container, 'book').title).toContain('Retransmuted: other_book');
+        // No figure for this one: it keeps its plain transmute and claims nothing more
+        expect(badge(container, 'plain_book').textContent).toBe('+4.0M');
+        expect(badge(container, 'plain_book').title).not.toContain('then retransmute');
+    });
+
+    test('an action that still beats the retransmute keeps the tile and names itself', async () => {
+        const container = buildGrid(['book']);
+        engine.answers = {
+            '/items/book': { transmute: transmute('book', 1_000_000), decompose: priced(1, 8_000_000) },
+        };
+        engine.retransmutes = { '/items/book': ok(7_000_000, { partial: true }) };
+        await marketSort.sortByProfitability();
+        expect(badge(container, 'book').textContent).toBe('+8.0M');
+        expect(badge(container, 'book').title).toMatch(/^decompose/);
+    });
+
+    test('a figure with an output left out is a lower bound that names it', async () => {
+        const container = buildGrid(['book']);
+        engine.itemDetails = { '/items/rare_book': { name: 'Rare Book' } };
+        engine.answers = { '/items/book': { transmute: transmute('book', 1_000_000) } };
+        engine.retransmutes = { '/items/book': ok(2_000_000, { partial: true, partialItems: ['/items/rare_book'] }) };
+        await marketSort.sortByProfitability();
+        expect(badge(container, 'book').textContent).toBe('≥2.0M');
+        expect(badge(container, 'book').title).toContain('Rare Book');
+    });
+
+    test('a figure that fails keeps the plain transmute instead of losing the tile', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const container = buildGrid(['book']);
+        engine.answers = { '/items/book': { transmute: transmute('book', 1_000_000) } };
+        engine.retransmutes = { '/items/book': new Error('boom') };
+        await marketSort.sortByProfitability();
+        expect(badge(container, 'book').textContent).toBe('+1.0M');
+        errors.mockRestore();
+    });
+
+    test('with no gold rate the dropdown says so, and setting one clears the note and the old figures', async () => {
+        engine.settings[GOLD_RATE] = 0;
+        engine.settings.marketSort_mode = 'alchemyRetransmutePerHour';
+        const container = buildGrid(['book']);
+        const filter = document.createElement('div');
+        filter.className = 'MarketplacePanel_itemFilterContainer__x';
+        document.body.prepend(filter);
+        engine.answers = { '/items/book': { transmute: transmute('book', 1_000_000) } };
+        marketSort.initialize();
+        const option = () =>
+            [...marketSort.modeSelect.options].find((entry) => entry.value === 'alchemyRetransmutePerHour');
+        expect(option().textContent).toBe('Alchemy + retransmute/hr (set your gold rate)');
+        expect(marketSort.sortButton.title).toContain('no gold rate set');
+        await marketSort.sortByProfitability();
+        expect(badges(container)).toEqual(['+1.0M']);
+
+        engine.settings[GOLD_RATE] = 3_000_000;
+        engine.retransmutes = { '/items/book': ok(2_000_000) };
+        engine.settingListeners[GOLD_RATE][0]();
+        expect(option().textContent).toBe('Alchemy + retransmute/hr');
+        expect(marketSort.sortButton.title).not.toContain('no gold rate set');
+        expect(badges(container)).toEqual([null]);
+        await marketSort.sortByProfitability();
+        expect(badges(container)).toEqual(['+2.0M']);
+
+        marketSort.disable();
+        expect(engine.settingListeners[GOLD_RATE]).toEqual([]);
+    });
+
+    test('a gold rate change leaves another mode\u2019s badges alone but not a held retransmute figure', async () => {
+        const container = buildGrid(['book']);
+        engine.answers = { '/items/book': { transmute: transmute('book', 1_000_000) } };
+        engine.retransmutes = { '/items/book': ok(2_000_000) };
+        await marketSort.sortByProfitability();
+        marketSort.sortMode = 'alchemyProfitPerHour';
+        await marketSort.sortByProfitability();
+        marketSort.handleGoldRateChange();
+        expect(badges(container)).toEqual(['+1.0M']);
+        engine.retransmutes = { '/items/book': ok(1_500_000) };
+        marketSort.sortMode = 'alchemyRetransmutePerHour';
+        await marketSort.sortByProfitability();
+        expect(badges(container)).toEqual(['+1.5M']);
     });
 });
 
