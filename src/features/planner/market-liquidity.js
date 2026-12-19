@@ -478,10 +478,14 @@ export async function applySellLimit(rate) {
     const rawCeiling = rate.sustainable?.gold;
     const ceiling = Number(rawCeiling);
     if (rate.sustainable && !rate.sustainable.unbounded && rawCeiling != null && Number.isFinite(ceiling)) {
-        const realizable = Math.min(ceiling, goldPerHour * LIQUIDITY_HORIZON_DAYS * 24);
-        const goldPerUnit = Number(rate.sustainable.goldPerUnit) || 0;
+        // At pace `p` the stock lasts 1/p as long, but each unit of it earns `throttle / p` of its claim: unsold
+        // copies are lost for good, so neither the stock nor one unit is worth what it was
+        const yieldShare = bound.pace > 0 ? Math.min(1, throttle / bound.pace) : 1;
+        const realizable = Math.min(ceiling * yieldShare, goldPerHour * LIQUIDITY_HORIZON_DAYS * 24);
+        const goldPerUnit = (Number(rate.sustainable.goldPerUnit) || 0) * yieldShare;
         limited.sustainable = {
             ...rate.sustainable,
+            ...(goldPerUnit > 0 ? { goldPerUnit } : {}),
             gold: realizable,
             ...(goldPerUnit > 0 ? { units: realizable / goldPerUnit } : {}),
         };

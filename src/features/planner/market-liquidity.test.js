@@ -462,6 +462,33 @@ describe('bounding each output on its own where its earnings are known', () => {
         });
         expect(rate.goldPerHour).toBeCloseTo(725, 6);
     });
+
+    test('stock in hand is worth less where copies go unsold, and the same where the pace slows', async () => {
+        history.rows['/items/slow'] = tradedAt(24);
+        history.rows['/items/fast'] = tradedAt(1_000_000);
+        const stock = { gold: 8_000, goldPerUnit: 800, units: 10, unitLabel: 'Book', verb: 'Transmute' };
+        const full = await applySellLimit({
+            goldPerHour: 800,
+            sells: [
+                { itemHrid: '/items/slow', unitsPerHour: 1, revenuePerHour: 100 },
+                { itemHrid: '/items/fast', unitsPerHour: 1, revenuePerHour: 800 },
+            ],
+            sustainable: stock,
+        });
+        // Every action loses 75 of the slow output: ten units make 7,250, not 8,000
+        expect(full.sustainable.gold).toBeCloseTo(7_250, 6);
+        expect(full.sustainable.goldPerUnit).toBeCloseTo(725, 6);
+        expect(full.sustainable.units).toBeCloseTo(10, 6);
+
+        const slowed = await applySellLimit({
+            goldPerHour: 800,
+            sells: [{ itemHrid: '/items/slow', unitsPerHour: 1, revenuePerHour: 4_000 }],
+            sustainable: stock,
+        });
+        expect(slowed.goldPerHour).toBeCloseTo(200, 6);
+        expect(slowed.sustainable.goldPerUnit).toBeCloseTo(800, 6);
+        expect(slowed.sustainable.gold).toBeCloseTo(8_000, 6);
+    });
 });
 
 describe('measuring several outputs without serializing the network', () => {
