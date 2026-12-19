@@ -42,6 +42,10 @@ With a gold rate set, each "Instead of selling" line now leads with the full gai
 
 Decompose figures left out the coins a pouch gives back (50M for a Gluttonous or Guzzling Pouch) and called them an unpriced output, so a decompose that pays could show as a big loss. Tooltips, Best Items, the Alchemy panel, the collection planner and the decompose history now count them at face value.
 
+### Best Items sorts by any column
+
+Click a column heading in the alchemy Best Items table to sort by it, and again to reverse it. The Retransmute/hr and Chain/hr columns stay on screen while you sort by another one; click # for the ranking's own order.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

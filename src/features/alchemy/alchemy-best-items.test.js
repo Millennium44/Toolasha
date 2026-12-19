@@ -1774,7 +1774,9 @@ describe('the Decompose chain/hr sort', () => {
         fixture();
         bestItems.sortMode = 'decomposeChainPerHour';
         open([row('item_d', 1)]);
-        const header = Array.from(bestItems.modal.querySelectorAll('th')).find((th) => th.textContent === 'Chain/hr');
+        const header = Array.from(bestItems.modal.querySelectorAll('th')).find((th) =>
+            th.textContent.startsWith('Chain/hr')
+        );
         expect(header.title).toContain('Follows the Buy/Sell price dropdowns');
         expect(header.title).not.toContain('whatever the');
     });
@@ -3210,6 +3212,101 @@ describe('the Retransmute/hr sort', () => {
         expect(cells()[0].title).toContain('Sold: insanity');
         expect(cells()[0].title).toContain('Retransmuted: revive');
         expect(settings.values.alchemy_bestItems_sortMode).toBe('retransmutePerHour');
+    });
+
+    describe('clicking a column heading', () => {
+        const heading = (name) =>
+            [...bestItems.modal.querySelectorAll('thead th')].find((th) => th.textContent.startsWith(name));
+        const arrows = () =>
+            [...bestItems.modal.querySelectorAll('[data-mwi-sort-arrow]')].map((arrow) => [
+                arrow.parentElement.firstChild.textContent,
+                arrow.getAttribute('data-mwi-sort-arrow'),
+            ]);
+        const CATALYST = '/items/catalyst_of_transmutation';
+        // dud, invincible, then two with no retransmute figure of their own: levels, catalysts and profits that tie
+        const many = () => {
+            fixture();
+            bestItems.cachedRankings.transmute = [
+                { ...row('/items/dud', 9000), itemLevel: 60, xpPerHour: 5 },
+                { ...row('/items/invincible', 5000), itemLevel: 40, xpPerHour: 9, catalyst: CATALYST },
+                { ...row('/items/apple', 5000), itemLevel: 40, xpPerHour: 7, profitData: null },
+                { ...row('/items/cheese', -20), itemLevel: 90, xpPerHour: 7, catalyst: CATALYST, profitData: null },
+            ];
+            sortButton().click();
+        };
+
+        test('sorts by that column and keeps the Retransmute/hr column; a second click reverses it', () => {
+            many();
+            expect(names()).toEqual(['invincible', 'dud', 'apple', 'cheese']);
+            expect(arrows()).toEqual([['Retransmute/hr', 'desc']]);
+
+            heading('Profit/hr').click();
+            // invincible and apple tie and stay in the ranking's order
+            expect(names()).toEqual(['dud', 'invincible', 'apple', 'cheese']);
+            expect(cells()).toHaveLength(4);
+            expect(arrows()).toEqual([['Profit/hr', 'desc']]);
+
+            heading('Profit/hr').click();
+            expect(names()).toEqual(['cheese', 'invincible', 'apple', 'dud']);
+            expect(arrows()).toEqual([['Profit/hr', 'asc']]);
+            // The saved sort is the button's, not the heading's
+            expect(settings.values.alchemy_bestItems_sortMode).toBe('retransmutePerHour');
+        });
+
+        test('a row with no figure stays last in both directions', () => {
+            many();
+            heading('Retransmute/hr').click();
+            expect(arrows()).toEqual([['Retransmute/hr', 'asc']]);
+            expect(names()).toEqual(['dud', 'invincible', 'apple', 'cheese']);
+            expect(
+                cells()
+                    .map((td) => td.textContent)
+                    .slice(2)
+            ).toEqual(['—', '—']);
+            heading('Retransmute/hr').click();
+            expect(names().slice(2)).toEqual(['apple', 'cheese']);
+        });
+
+        test('level, XP, item and catalyst sort too, and rows without a catalyst go last', () => {
+            many();
+            heading('Lvl').click();
+            expect(names()).toEqual(['cheese', 'dud', 'invincible', 'apple']);
+            heading('XP/hr').click();
+            expect(names()).toEqual(['invincible', 'apple', 'cheese', 'dud']);
+            heading('Item').click();
+            expect(names()).toEqual(['apple', 'cheese', 'dud', 'invincible']);
+            heading('Catalyst').click();
+            expect(names()).toEqual(['invincible', 'cheese', 'dud', 'apple']);
+        });
+
+        test('# and a sort button each go back to the ranking', () => {
+            many();
+            heading('Lvl').click();
+            heading('#').click();
+            expect(names()).toEqual(['invincible', 'dud', 'apple', 'cheese']);
+            expect(arrows()).toEqual([['Retransmute/hr', 'desc']]);
+
+            heading('Lvl').click();
+            bestItems.modal.querySelector('[data-mwi-sort-btn="profit"]').click();
+            expect(names()).toEqual(['dud', 'invincible', 'apple', 'cheese']);
+            expect(arrows()).toEqual([['Profit/hr', 'desc']]);
+        });
+
+        test('a redraw keeps the clicked order, and another tab starts from its own', () => {
+            many();
+            heading('Lvl').click();
+            bestItems.renderTable();
+            expect(names()[0]).toBe('cheese');
+            bestItems.modal.querySelector('[data-mwi-type-tab="coinify"]').click();
+            expect(bestItems.columnSort).toBeNull();
+        });
+
+        test('the folded header still names the ranking\u2019s best item', () => {
+            many();
+            heading('Lvl').click();
+            expect(names()[0]).toBe('cheese');
+            expect(bestItems.topRow.name).toBe('invincible');
+        });
     });
 
     test('an opened breakdown spans every column, the Retransmute/hr one included', () => {

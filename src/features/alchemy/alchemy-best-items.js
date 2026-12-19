@@ -257,6 +257,8 @@ class AlchemyBestItems {
         // The item hrids each type's last ranking read a price of: `{hrids: Set, wide: boolean}` or null
         this.rankingReads = {};
         this.sortMode = 'profit'; // a SORT_MODES id
+        /** A clicked column header's order, `{column, descending}`, over the sort mode's own; null for none. In memory only */
+        this.columnSort = null;
         // Whole-chain figures by item hrid for the current rankings (null = unpriced)
         this.chainValues = new Map();
         // The retransmute sort's results by item hrid (null-safe; see retransmuteFor)
@@ -1548,11 +1550,70 @@ class AlchemyBestItems {
     }
 
     /**
+     * What a column sorts a row on: the figure its cell shows. Null (a dash in the cell) always sorts last.
+     * @param {string} column - A column's heading
+     * @param {Object} item - A ranking row
+     * @returns {number|string|null}
+     */
+    columnValue(column, item) {
+        switch (column) {
+            case 'Item':
+                return item.name;
+            case 'Lvl':
+                return item.itemLevel;
+            case 'Catalyst': {
+                const { catalyst } = this.chainView(item);
+                return catalyst ? CATALYST_LABELS[catalyst] || catalyst : null;
+            }
+            case 'Chain/hr':
+                return this.chainPerHour(item.itemHrid);
+            case 'Retransmute/hr':
+                return this.retransmuteFigure(item);
+            case 'Profit/hr':
+                return this.rowProfitPerHour(item);
+            case 'XP/hr':
+                return item.xpPerHour;
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * The rows in the clicked column's order. Rows that tie keep the sort mode's order.
+     * @param {Array<Object>} rows - Rows in the sort mode's order
+     * @param {{column: string, descending: boolean}} columnSort
+     * @returns {Array<Object>}
+     */
+    orderByColumn(rows, { column, descending }) {
+        const keyed = rows.map((item) => ({ item, value: this.columnValue(column, item) }));
+        keyed.sort((a, b) => {
+            if (a.value === null || b.value === null) return (a.value === null) - (b.value === null);
+            const order = typeof a.value === 'string' ? a.value.localeCompare(b.value) : a.value - b.value;
+            return descending ? -order : order;
+        });
+        return keyed.map(({ item }) => item);
+    }
+
+    /**
+     * A column header was clicked: sort by it, or flip it when it is already the order. `#` goes back to the sort
+     * mode's own ranking.
+     * @param {string} column - The column's heading
+     * @param {{column: string, descending: boolean}|null} shown - The order the table is in now
+     */
+    chooseColumnSort(column, shown) {
+        if (column === '#') this.columnSort = null;
+        else if (shown?.column === column) this.columnSort = { column, descending: !shown.descending };
+        else this.columnSort = { column, descending: column !== 'Item' && column !== 'Catalyst' };
+        this.renderTable();
+    }
+
+    /**
      * Choose a sort mode and remember it.
      * @param {string} value - A SORT_MODES id
      */
     chooseSortMode(value) {
         this.sortMode = normalizeSortMode(value);
+        this.columnSort = null;
         config.setSettingValue(SORT_MODE_SETTING, this.sortMode);
         this.renderTable();
         this.refreshOwnStock();
@@ -1873,6 +1934,7 @@ class AlchemyBestItems {
             styleGameButton(tab, 'quiet', true);
             tab.addEventListener('click', () => {
                 this.leavePanel();
+                if (type !== this.currentType) this.columnSort = null;
                 this.currentType = type;
                 this.pendingScroll = null;
                 // A row opened under another type is not reopened when the player comes back to it
@@ -2376,24 +2438,46 @@ class AlchemyBestItems {
         const table = document.createElement('table');
         table.style.cssText = 'width: 100%; border-collapse: collapse; font-size: 0.8rem;';
 
+        const columns = ['#', 'Item', 'Lvl', 'Catalyst', 'Profit/hr', 'XP/hr'];
+        if (chainMode) columns.splice(4, 0, 'Chain/hr');
+        if (retransmuteMode) columns.splice(4, 0, 'Retransmute/hr');
+        // A clicked header reorders the rows; one whose column is no longer drawn has nothing to sort on
+        const columnSort = columns.includes(this.columnSort?.column) ? this.columnSort : null;
+        const ordered = columnSort ? this.orderByColumn(sorted, columnSort) : sorted;
+        const modeColumn = chainMode
+            ? 'Chain/hr'
+            : retransmuteMode
+              ? 'Retransmute/hr'
+              : sortMode === 'xp'
+                ? 'XP/hr'
+                : 'Profit/hr';
+        const shownOrder = columnSort ?? { column: modeColumn, descending: true };
+
         // Header row
         const thead = document.createElement('thead');
         const headerRow = document.createElement('tr');
         headerRow.style.cssText = 'border-bottom: 1px solid #555;';
 
-        const columns = ['#', 'Item', 'Lvl', 'Catalyst', 'Profit/hr', 'XP/hr'];
-        if (chainMode) columns.splice(4, 0, 'Chain/hr');
-        if (retransmuteMode) columns.splice(4, 0, 'Retransmute/hr');
         for (const col of columns) {
             const th = document.createElement('th');
             th.textContent = col;
+            if (shownOrder.column === col) {
+                const arrow = document.createElement('span');
+                arrow.setAttribute('data-mwi-sort-arrow', shownOrder.descending ? 'desc' : 'asc');
+                arrow.textContent = shownOrder.descending ? ' \u25bc' : ' \u25b2';
+                th.appendChild(arrow);
+                th.setAttribute('aria-sort', shownOrder.descending ? 'descending' : 'ascending');
+            }
+            th.addEventListener('click', () => this.chooseColumnSort(col, shownOrder));
+            if (col === '#') th.title = "Back to the chosen sort's own order";
             if (col === 'Chain/hr' || col === 'Retransmute/hr') {
                 th.title = SORT_MODES.find((m) => m.value === sortMode).title;
             }
             if (col === 'Item' && ownMode) {
                 th.title = 'The number beside a name is the copies you hold, less any claimed by a plan';
             }
-            th.style.cssText = 'padding: 6px 8px; text-align: left; color: #aaa; font-weight: 500;';
+            th.style.cssText =
+                'padding: 6px 8px; text-align: left; color: #aaa; font-weight: 500; cursor: pointer; user-select: none;';
             if (col === '#' || col === 'Lvl') th.style.textAlign = 'center';
             if (col === 'Profit/hr' || col === 'XP/hr' || col === 'Chain/hr' || col === 'Retransmute/hr') {
                 th.style.textAlign = 'right';
@@ -2419,7 +2503,7 @@ class AlchemyBestItems {
         // Shown hidden rows sit where they would rank (dimmed, unranked) so they are never pushed past the cap
         const drawn = [];
         let rankedCount = 0;
-        for (const item of sorted) {
+        for (const item of ordered) {
             if (this.isHidden(this.currentType, item.itemHrid)) {
                 if (showHidden) drawn.push({ item, isHidden: true, rank: 0 });
             } else if (rankedCount < maxRows) {
@@ -2668,7 +2752,7 @@ class AlchemyBestItems {
             if (visibleSorted.length > maxRows) {
                 const more = document.createElement('div');
                 more.style.cssText = 'color: #888; text-align: center; padding: 8px; font-size: 0.75rem;';
-                more.textContent = `Showing top ${maxRows} of ${visibleSorted.length} items`;
+                more.textContent = `Showing ${columnSort ? 'the first' : 'top'} ${maxRows} of ${visibleSorted.length} items`;
                 container.appendChild(more);
             }
         }
