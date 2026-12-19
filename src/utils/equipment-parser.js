@@ -15,6 +15,7 @@
 
 import { enhancementBonusAt } from './enhancement-multipliers.js';
 import { patchRulesActive } from './patch-gate.js';
+import { CHALLENGE_DOUBLE_PROGRESS_FIELD } from './skilling-success.js';
 import { talismanStat, talismanBuff, talismanBonusesOf } from './talisman-bonuses.js';
 
 /**
@@ -340,6 +341,23 @@ export function parseEquipmentChallengeSuccess(characterEquipment, actionTypeHri
     return parseEquipmentStat(characterEquipment, itemDetailMap, {
         skillSpecificField: getFieldForActionType(actionTypeHrid, 'ChallengeSuccess', VALID_CHALLENGE_SUCCESS_FIELDS),
         genericField: 'skillingChallengeSuccess',
+        returnAsPercentage: false,
+    });
+}
+
+/**
+ * Parse equipment Challenge Double Progress (the Explorer gear), as a raw ratio. One stat covers every skill.
+ * Zero on the live server, where it does not exist.
+ *
+ * @param {Map} characterEquipment - Equipment map
+ * @param {Object} itemDetailMap - Item details
+ * @returns {number} Fraction (0.0258 for a +10 piece)
+ */
+export function parseEquipmentChallengeDoubleProgress(characterEquipment, itemDetailMap) {
+    if (!patchRulesActive()) return 0;
+    return parseEquipmentStat(characterEquipment, itemDetailMap, {
+        skillSpecificField: null,
+        genericField: CHALLENGE_DOUBLE_PROGRESS_FIELD,
         returnAsPercentage: false,
     });
 }

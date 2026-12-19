@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth exit hover follows the new floor rewards (test server)
+
+From floor 6, a floor exit's hover now adds the bonus tokens and shows 1 + (Floor âˆ’ 6) / 5 refinement chests on average. The live server keeps its own figures until the patch arrives there.
+
+### Explorer gear counts in labyrinth skilling rooms (test server)
+
+Explorer's Watch, Hat, Gloves and Boots each carry a Challenge Double Progress bonus the patch notes do not mention. Room clear chances and the Labyrinth sim's gear suggestions now count it.
+
+### Combat and Lab sim test rules updated to the December 19 patch
+
+Running a sim under the test server's rules now uses the newest game data, with the Explorer gear, its recipes and the Ethereal materials.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab

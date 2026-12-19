@@ -289,6 +289,27 @@ describe('the equipment side, which the community buffs sit beside', () => {
                 )
             ).toBeUndefined();
         });
+
+        test("the Explorer gear's double progress reaches any skill's room on the test server only", () => {
+            const HAT = {
+                '/items/explorers_hat': {
+                    equipmentDetail: {
+                        type: '/equipment_types/head',
+                        noncombatStats: { cookingEfficiency: 0.15, skillingChallengeDoubleProgress: 0.02 },
+                    },
+                },
+            };
+            const hat = { '/equipment_types/head': { hrid: '/items/explorers_hat', enhancementLevel: 0 } };
+            const double = (skill) =>
+                buildEquipmentBuffsForSkill(hat, `/action_types/${skill}`, HAT).find(
+                    (b) => b.typeHrid === '/buff_types/labyrinth_double_progress'
+                )?.flatBoost;
+            server.test = true;
+            expect(double('cooking')).toBeCloseTo(0.02, 10);
+            expect(double('milking')).toBeCloseTo(0.02, 10);
+            server.test = false;
+            expect(double('cooking')).toBeUndefined();
+        });
     });
 
     test('a kit reaches the room as a speed and an efficiency, and nothing else', () => {

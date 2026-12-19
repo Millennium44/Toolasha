@@ -12,7 +12,7 @@ import {
     labyrinthFloorForLevel,
     labyrinthFloorLevelBand,
     labyrinthGridSize,
-    hasRunesPatch,
+    hasExplorerPatch,
     labyrinthRoomRewards,
 } from './labyrinth-formulas.js';
 
@@ -77,23 +77,31 @@ describe('official labyrinth reward tables', () => {
         expect(labyrinthRoomRewards(9, 'exit').refinementChests).toBeCloseTo(2.5, 10);
     });
 
-    test('since the runes patch the exit pays exactly one Refinement Chest from floor 6, and nothing else moves', () => {
-        const patched = { singleRefinementChest: true };
-        expect(labyrinthRoomRewards(5, 'exit', patched).refinementChests).toBe(0);
-        for (const floor of [6, 7, 9, 20]) {
-            expect(labyrinthRoomRewards(floor, 'exit', patched)).toEqual({
-                ...labyrinthRoomRewards(floor, 'exit'),
-                refinementChests: 1,
-            });
+    test('since the Explorer patch the exit adds bonus tokens and 1 + (Floor − 6) / 5 chests from floor 6', () => {
+        const patched = { explorerPatch: true };
+        // The patch notes' own figures: +5 on floor 6, +15 on 7, +30 on 8
+        for (const [floor, bonus, chests] of [
+            [6, 5, 1],
+            [7, 15, 1.2],
+            [8, 30, 1.4],
+            [11, 105, 2],
+            [21, 680, 4],
+        ]) {
+            const rewards = labyrinthRoomRewards(floor, 'exit', patched);
+            expect(rewards.tokens).toBeCloseTo(5 * floor + bonus, 10);
+            expect(rewards.refinementChests).toBeCloseTo(chests, 10);
+            expect(rewards.skillingBoxes).toBe(labyrinthRoomRewards(floor, 'exit').skillingBoxes);
         }
+        // Floor 5 and the other rooms do not move
+        expect(labyrinthRoomRewards(5, 'exit', patched)).toEqual(labyrinthRoomRewards(5, 'exit'));
         expect(labyrinthRoomRewards(9, 'treasure', patched)).toEqual(labyrinthRoomRewards(9, 'treasure'));
     });
 
     test('the patch is read off the game data, and missing data is the old rule', () => {
-        expect(hasRunesPatch({ itemDetailMap: { '/items/purity_rune': { hrid: '/items/purity_rune' } } })).toBe(true);
-        expect(hasRunesPatch({ itemDetailMap: { '/items/coin': {} } })).toBe(false);
-        expect(hasRunesPatch(null)).toBe(false);
-        expect(hasRunesPatch(undefined)).toBe(false);
+        expect(hasExplorerPatch({ itemDetailMap: { '/items/explorers_compass': {} } })).toBe(true);
+        expect(hasExplorerPatch({ itemDetailMap: { '/items/purity_rune': {} } })).toBe(false);
+        expect(hasExplorerPatch(null)).toBe(false);
+        expect(hasExplorerPatch(undefined)).toBe(false);
     });
 
     test('nothing drops below floor 1', () => {

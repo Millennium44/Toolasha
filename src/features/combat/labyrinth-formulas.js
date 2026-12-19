@@ -70,18 +70,19 @@ export function labyrinthGridSize(floor) {
     return Math.min(3 + f, 8);
 }
 
-/** An item only the 2026-12-18 patch added: the one the refinement chests can now hold */
-const RUNES_PATCH_ITEM = '/items/purity_rune';
+/** An item only the 2026-12-19 patch added */
+const EXPLORER_PATCH_ITEM = '/items/explorers_compass';
 
 /**
- * Whether the game data carries the 2026-12-18 runes patch. It reached the test server first and reaches live as
- * a data change, so the data is the test rather than the host.
+ * Whether the game data carries the 2026-12-19 Explorer patch, which set the floor exit's current rewards. It
+ * reached the test server first and reaches live as a data change, so the data is the test rather than the host.
+ * The 2026-12-18 patch's rule (exactly one chest) lasted a day on the test server and runs nowhere now.
  *
  * @param {Object|null|undefined} clientData - initClientData
  * @returns {boolean}
  */
-export function hasRunesPatch(clientData) {
-    return Boolean(clientData?.itemDetailMap?.[RUNES_PATCH_ITEM]);
+export function hasExplorerPatch(clientData) {
+    return Boolean(clientData?.itemDetailMap?.[EXPLORER_PATCH_ITEM]);
 }
 
 /**
@@ -97,8 +98,9 @@ export function hasRunesPatch(clientData) {
  *   of *each* type at MIN(Floor×5%, 50%).
  * - The **floor exit** always pays 5×Floor tokens; from floor 4 it always
  *   pays both box types, averaging (Floor−3)/2 each; from floor 6 it always
- *   pays a Refinement Chest: exactly 1 since the 2026-12-18 runes patch
- *   (`singleRefinementChest`), averaging (Floor−4)/2 before it.
+ *   pays Refinement Chests, averaging (Floor−4)/2. Since the 2026-12-19 patch
+ *   (`explorerPatch`) floor 6 and up also pay 5×(Floor−5)×(Floor−4)/2 bonus
+ *   tokens, and the chests average 1+(Floor−6)/5.
  *
  * Returned as expected quantities so a caller can add them up or weight them
  * without caring which of the above was a chance and which was a count.
@@ -106,10 +108,10 @@ export function hasRunesPatch(clientData) {
  * @param {number} floor - Labyrinth floor number
  * @param {string} kind - 'combat' | 'skilling' | 'enhancing' | 'treasure' | 'exit'
  * @param {Object} [options]
- * @param {boolean} [options.singleRefinementChest] - The runes patch's exit rule, from {@link hasRunesPatch}
+ * @param {boolean} [options.explorerPatch] - The 2026-12-19 exit rule, from {@link hasExplorerPatch}
  * @returns {{tokens: number, skillingBoxes: number, combatBoxes: number, refinementChests: number}}
  */
-export function labyrinthRoomRewards(floor, kind, { singleRefinementChest = false } = {}) {
+export function labyrinthRoomRewards(floor, kind, { explorerPatch = false } = {}) {
     const f = Math.max(0, Math.floor(Number(floor) || 0));
     const rewards = { tokens: 0, skillingBoxes: 0, combatBoxes: 0, refinementChests: 0 };
     if (f < 1) return rewards;
@@ -129,7 +131,10 @@ export function labyrinthRoomRewards(floor, kind, { singleRefinementChest = fals
             rewards.skillingBoxes = boxes;
             rewards.combatBoxes = boxes;
         }
-        if (f >= 6) rewards.refinementChests = singleRefinementChest ? 1 : (f - 4) / 2;
+        if (f >= 6) {
+            rewards.refinementChests = explorerPatch ? 1 + (f - 6) / 5 : (f - 4) / 2;
+            if (explorerPatch) rewards.tokens += (5 * (f - 5) * (f - 4)) / 2;
+        }
         return rewards;
     }
 

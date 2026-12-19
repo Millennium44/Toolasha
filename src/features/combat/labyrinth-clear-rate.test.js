@@ -1300,15 +1300,15 @@ describe('expected token and box rows', () => {
         expect(chest.value).toBe('2.00');
     });
 
-    test('with the runes patch in the game data the exit pays one refinement chest on any floor', () => {
-        dataManagerMock.getInitClientData.mockReturnValue({ itemDetailMap: { '/items/purity_rune': {} } });
+    test('with the Explorer patch in the game data the exit pays bonus tokens and the new chest count', () => {
+        dataManagerMock.getInitClientData.mockReturnValue({ itemDetailMap: { '/items/explorers_compass': {} } });
         onTestFinished(() => dataManagerMock.getInitClientData.mockReturnValue(null));
         labyrinthClearRate.currentFloor = 8;
         const [token, , , chest] = rows({ type: 'exit' });
-        expect(token.value).toBe('40.00');
+        expect(token.value).toBe('70.00');
         expect(chest.label).toBe('Refinement Chest Expected');
-        expect(chest.value).toBe('1.00');
-        expect(chest.title).toContain('from floor 6 one Refinement Chest');
+        expect(chest.value).toBe('1.40');
+        expect(chest.title).toContain('1 + (Floor − 6) / 5 Refinement Chests');
     });
 
     test('floor 0 has no rewards to expect', () => {
@@ -11472,6 +11472,66 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
         server.test = false;
         expect(success('cheesesmithing')).toBeUndefined();
         expect(success('milking')).toBeUndefined();
+    });
+
+    // Explorer's Watch as the game sends it. Measured 2026-12-19: a +10 one made an enhancing room 0.0258 and a
+    // foraging room 0.4188 beside 0.393 of gathering quantity, so it counts in every skill and adds
+    const EXPLORERS = {
+        itemDetailMap: {
+            '/items/explorers_watch': {
+                equipmentDetail: {
+                    noncombatStats: { craftingEfficiency: 0.15, skillingChallengeDoubleProgress: 0.02 },
+                    noncombatEnhancementBonuses: {
+                        craftingEfficiency: 0.003,
+                        skillingChallengeDoubleProgress: 0.0004,
+                    },
+                },
+            },
+        },
+        enhancementLevelTotalBonusMultiplierTable: { 10: 14.5 },
+    };
+
+    test("a loadout's Challenge Double Progress reaches every skill's room, on test only", () => {
+        gear.snapshots[3] = {
+            equipment: [
+                {
+                    itemHrid: '/items/explorers_watch',
+                    itemLocationHrid: '/item_locations/off_hand',
+                    enhancementLevel: 10,
+                },
+            ],
+        };
+        dataManagerMock.getInitClientData.mockReturnValue(EXPLORERS);
+        const double = (skill) =>
+            labyrinthClearRate
+                .getLoadoutEquipmentBuffs(3, skill)
+                .filter((b) => b.typeHrid === '/buff_types/labyrinth_double_progress')
+                .map((b) => b.flatBoost);
+        server.test = true;
+        for (const skill of ['crafting', 'foraging', 'enhancing']) {
+            expect(double(skill)).toHaveLength(1);
+            expect(double(skill)[0]).toBeCloseTo(0.0258, 10);
+        }
+        server.test = false;
+        expect(double('crafting')).toEqual([]);
+    });
+
+    test('worn Challenge Double Progress adds to the room chance once, on test only', () => {
+        dataManagerMock.characterData = { characterSetting: {} };
+        worn.map.set('/item_locations/off_hand', { itemHrid: '/items/explorers_watch', enhancementLevel: 10 });
+        dataManagerMock.getInitClientData.mockReturnValue(EXPLORERS);
+        const double = (skill) =>
+            labyrinthClearRate.getSkillingMetrics(skill, `/action_types/${skill}`).doubleProgressBonus;
+        try {
+            server.test = true;
+            expect(double('enhancing')).toBeCloseTo(0.0258, 10);
+            expect(double('foraging')).toBeCloseTo(0.0258, 10);
+            server.test = false;
+            expect(double('enhancing')).toBe(0);
+        } finally {
+            dataManagerMock.characterData = null;
+            worn.map.clear();
+        }
     });
 
     test('worn gear with no loadout adds Challenge Success to the room metrics on test only', () => {

@@ -34,8 +34,12 @@ import loadoutSnapshot from './loadout-snapshot.js';
 import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 import { multipliesActionExperience } from '../../utils/action-experience.js';
 import { talismansActive } from '../../utils/patch-gate.js';
-import { skillingChallengeBaseRate, challengeSuccessFromTotals } from '../../utils/skilling-success.js';
-import { parseEquipmentChallengeSuccess } from '../../utils/equipment-parser.js';
+import {
+    skillingChallengeBaseRate,
+    challengeSuccessFromTotals,
+    challengeDoubleProgressFromTotals,
+} from '../../utils/skilling-success.js';
+import { parseEquipmentChallengeSuccess, parseEquipmentChallengeDoubleProgress } from '../../utils/equipment-parser.js';
 import { LOADOUT_ONLY_ABILITIES } from './labyrinth-fingerprint.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { formatRelativeTime, formatKMB } from '../../utils/formatters.js';
@@ -60,7 +64,7 @@ import {
     roomXpPerHour,
     skillingRoomXp,
     labyrinthGridSize,
-    hasRunesPatch,
+    hasExplorerPatch,
     labyrinthRoomRewards,
 } from './labyrinth-formulas.js';
 import {
@@ -1471,6 +1475,7 @@ class LabyrinthClearRate {
         const efficiency = (totals[`${skillId}Efficiency`] || 0) + (totals.skillingEfficiency || 0);
         // Challenge Success (gear and slotted talismans): counts in these rooms; test server only
         const success = (totals[`${skillId}Success`] || 0) + challengeSuccessFromTotals(totals, skillId);
+        const doubleProgress = challengeDoubleProgressFromTotals(totals);
         const gathering = totals.gatheringQuantity || 0;
         // Wisdom and the skill's own experience stat combine by the rule in utils/action-experience.js: additive on
         // live, and on the test server `skillingExperience` stays in Wisdom while `<skill>Experience` becomes its
@@ -1484,6 +1489,9 @@ class LabyrinthClearRate {
         if (actionSpeed) buffs.push({ typeHrid: '/buff_types/action_speed', flatBoost: actionSpeed, ratioBoost: 0 });
         if (efficiency) buffs.push({ typeHrid: '/buff_types/efficiency', flatBoost: efficiency, ratioBoost: 0 });
         if (success) buffs.push({ typeHrid: `/buff_types/${skillId}_success`, flatBoost: 0, ratioBoost: success });
+        if (doubleProgress) {
+            buffs.push({ typeHrid: '/buff_types/labyrinth_double_progress', flatBoost: doubleProgress, ratioBoost: 0 });
+        }
         if (gathering) buffs.push({ typeHrid: '/buff_types/gathering', flatBoost: gathering, ratioBoost: 0 });
         if (experience) buffs.push({ typeHrid: '/buff_types/wisdom', flatBoost: experience, ratioBoost: 0 });
         if (multiplies && skillExperience) {
@@ -1565,12 +1573,16 @@ class LabyrinthClearRate {
             }
         }
 
-        // The worn gear's Challenge Success (and its slotted talismans'). A loadout's own gear is summed in
-        // getLoadoutEquipmentBuffs; 0 on live, where the stat does not exist.
+        // The worn gear's Challenge Success and Challenge Double Progress (and its slotted talismans'). A loadout's
+        // own gear is summed in getLoadoutEquipmentBuffs; 0 on live, where neither stat exists.
         if (!loadoutHasGear) {
             metrics.successBonus += parseEquipmentChallengeSuccess(
                 dataManager.getEquipment?.(),
                 actionTypeHrid,
+                dataManager.getInitClientData?.()?.itemDetailMap
+            );
+            metrics.doubleProgressBonus += parseEquipmentChallengeDoubleProgress(
+                dataManager.getEquipment?.(),
                 dataManager.getInitClientData?.()?.itemDetailMap
             );
         }
@@ -8667,8 +8679,8 @@ class LabyrinthClearRate {
         if (floor < 1) return;
 
         const type = typeof result === 'string' ? result : result?.type;
-        const singleRefinementChest = hasRunesPatch(dataManager.getInitClientData?.());
-        const rewards = labyrinthRoomRewards(floor, type, { singleRefinementChest });
+        const explorerPatch = hasExplorerPatch(dataManager.getInitClientData?.());
+        const rewards = labyrinthRoomRewards(floor, type, { explorerPatch });
         const needsClear = type !== 'treasure' && type !== 'exit';
 
         const clearChance = typeof result === 'object' && result ? Number(result.clearChance) : NaN;
@@ -8683,7 +8695,7 @@ class LabyrinthClearRate {
             type === 'treasure'
                 ? 'Treasure room: MIN(Floor, 10) tokens always, plus MIN(Floor × 5%, 50%) for one box of each type.'
                 : type === 'exit'
-                  ? `Floor exit: 5 × Floor tokens always; from floor 4 both box types, from floor 6 ${singleRefinementChest ? 'one' : 'a'} Refinement Chest.`
+                  ? `Floor exit: 5 × Floor tokens always; from floor 4 both box types; from floor 6 ${explorerPatch ? '5 × (Floor − 5) × (Floor − 4) / 2 bonus tokens and 1 + (Floor − 6) / 5 Refinement Chests on average' : 'a Refinement Chest'}.`
                   : "Challenge room: MIN(Floor × 5%, 50%) for a token, MIN(Floor × 1%, 10%) for a Purdora's Box.";
 
         addRow('Token Expected', (rewards.tokens * weight).toFixed(2), `${source}${note}`);

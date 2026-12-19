@@ -37,7 +37,11 @@
  */
 
 import { patchRulesActive } from '../../utils/patch-gate.js';
-import { GENERIC_CHALLENGE_SUCCESS_FIELD, challengeSuccessField } from '../../utils/skilling-success.js';
+import {
+    CHALLENGE_DOUBLE_PROGRESS_FIELD,
+    GENERIC_CHALLENGE_SUCCESS_FIELD,
+    challengeSuccessField,
+} from '../../utils/skilling-success.js';
 
 /**
  * The enhancement level a piece you do not own yet is offered at.
@@ -151,6 +155,8 @@ export function relevantStats(skill) {
     if (patchRulesActive()) {
         fields.add(GENERIC_CHALLENGE_SUCCESS_FIELD);
         fields.add(challengeSuccessField(key));
+        // 2026-12-19: the Explorer gear's double-progress chance counts in every skill's room
+        fields.add(CHALLENGE_DOUBLE_PROGRESS_FIELD);
     }
     return fields;
 }

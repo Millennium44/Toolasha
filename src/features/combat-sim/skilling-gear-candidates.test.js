@@ -370,6 +370,7 @@ describe('Challenge Success on the test server (2026-12-04 patch)', () => {
         vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
         expect(relevantStats('crafting').has('craftingChallengeSuccess')).toBe(true);
         expect(relevantStats('crafting').has('skillingChallengeSuccess')).toBe(true);
+        expect(relevantStats('milking').has('skillingChallengeDoubleProgress')).toBe(true);
         expect(affectsSkill(cape, 'crafting')).toBe(true);
         expect(scopeEquipmentToSkill(worn, 'crafting', MAP)).toEqual(worn);
         expect(scopeEquipmentToSkill(worn, 'milking', MAP)).toEqual({});
@@ -378,5 +379,6 @@ describe('Challenge Success on the test server (2026-12-04 patch)', () => {
     test('live has no such stat, so nothing changes there', () => {
         vi.stubGlobal('location', { hostname: 'www.milkywayidle.com' });
         expect(relevantStats('crafting').has('craftingChallengeSuccess')).toBe(false);
+        expect(relevantStats('crafting').has('skillingChallengeDoubleProgress')).toBe(false);
     });
 });

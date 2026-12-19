@@ -14,6 +14,13 @@ import { patchRulesActive } from './patch-gate.js';
 export const GENERIC_CHALLENGE_SUCCESS_FIELD = 'skillingChallengeSuccess';
 
 /**
+ * Challenge Double Progress, for every skill (the Explorer gear of 2026-12-19; there is no per-skill form). Adds to
+ * the double-progress chance of Labyrinth skilling rooms. Measured 2026-12-19 on the test server with a +10
+ * Explorer's Watch (2.58%): an enhancing room sent 0.0258, a foraging room 0.4188 beside 0.393 of gathering quantity.
+ */
+export const CHALLENGE_DOUBLE_PROGRESS_FIELD = 'skillingChallengeDoubleProgress';
+
+/**
  * The base factor of the skilling success formula on this server.
  * Read at the point of use so a test can drive both servers.
  * @returns {number} 0.7 on the test server, 0.8 on live
@@ -43,4 +50,14 @@ export function challengeSuccessFromTotals(totals, skillId) {
     return (
         (Number(totals[challengeSuccessField(skillId)]) || 0) + (Number(totals[GENERIC_CHALLENGE_SUCCESS_FIELD]) || 0)
     );
+}
+
+/**
+ * Challenge Double Progress out of a summed noncombat-stat object. Zero on live, as Challenge Success is.
+ * @param {Object|null|undefined} totals - `{statName: fraction}`
+ * @returns {number} Fraction (0.02 is 2%)
+ */
+export function challengeDoubleProgressFromTotals(totals) {
+    if (!patchRulesActive() || !totals) return 0;
+    return Number(totals[CHALLENGE_DOUBLE_PROGRESS_FIELD]) || 0;
 }

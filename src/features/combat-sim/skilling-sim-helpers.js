@@ -12,9 +12,10 @@ import {
     parseEquipmentEfficiencyBonuses,
     parseEquipmentSuccessBonuses,
     parseEquipmentChallengeSuccess,
+    parseEquipmentChallengeDoubleProgress,
     parseEquipmentGatheringBonuses,
 } from '../../utils/equipment-parser.js';
-import { challengeSuccessFromTotals } from '../../utils/skilling-success.js';
+import { challengeSuccessFromTotals, challengeDoubleProgressFromTotals } from '../../utils/skilling-success.js';
 
 const PRODUCTION_SKILLS = [
     '/action_types/alchemy',
@@ -247,6 +248,13 @@ export function buildEquipmentBuffsForSkill(editorEquipment, actionTypeHrid, ite
         challengeSuccessFromTotals(talisman, skillId);
     if (challengeBonus > 0) {
         buffs.push({ typeHrid: `/buff_types/${skillId}_success`, flatBoost: 0, ratioBoost: challengeBonus });
+    }
+
+    // Challenge Double Progress (test server, the Explorer gear): gear and kit talismans, for every skill
+    const doubleProgress =
+        parseEquipmentChallengeDoubleProgress(equipMap, itemDetailMap) + challengeDoubleProgressFromTotals(talisman);
+    if (doubleProgress > 0) {
+        buffs.push({ typeHrid: '/buff_types/labyrinth_double_progress', flatBoost: doubleProgress, ratioBoost: 0 });
     }
 
     const gatheringBonus = parseEquipmentGatheringBonuses(equipMap, itemDetailMap) + talismanGathering;
