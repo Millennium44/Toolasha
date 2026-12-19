@@ -600,11 +600,34 @@ describe('sellsFromProfitData — the three calculator shapes', () => {
         const sells = sellsFromProfitData({
             dropRevenues: [
                 { itemHrid: '/items/charm', itemName: 'Charm', dropsPerHour: 10, isSelfReturn: true },
-                { itemHrid: '/items/essence', itemName: 'Essence', dropsPerHour: 500 },
+                { itemHrid: '/items/essence', itemName: 'Essence', dropsPerHour: 500, revenuePerHour: 900 },
+                // The same item again as a bonus find: one book, so one entry
+                { itemHrid: '/items/essence', itemName: 'Essence', dropsPerHour: 100, revenuePerHour: 180 },
             ],
         });
 
-        expect(sells).toEqual([{ itemHrid: '/items/essence', name: 'Essence', unitsPerHour: 500 }]);
+        expect(sells).toEqual([
+            { itemHrid: '/items/essence', name: 'Essence', unitsPerHour: 600, revenuePerHour: 1080 },
+        ]);
+    });
+
+    test('an alchemy rate loses only the slow book, measured live or read from the cache', async () => {
+        history.rows['/items/taunt'] = tradedAt(24);
+        history.rows['/items/revive'] = tradedAt(1_000_000);
+        const rate = {
+            goldPerHour: 800,
+            sells: sellsFromProfitData({
+                dropRevenues: [
+                    { itemHrid: '/items/taunt', itemName: 'Taunt', dropsPerHour: 1, revenuePerHour: 100 },
+                    { itemHrid: '/items/revive', itemName: 'Revive', dropsPerHour: 1, revenuePerHour: 800 },
+                ],
+            }),
+        };
+        const live = await capProfitRate(rate);
+        expect(live.goldPerHour).toBeCloseTo(725, 6);
+        expect(live.limit.itemName).toBe('Taunt');
+        expect(live.limit.detail).toContain('25% of yours counted');
+        expect(capProfitRateCached(rate)).toEqual(live);
     });
 
     test('production: the one output, gourmet copies included', () => {

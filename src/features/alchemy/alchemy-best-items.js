@@ -46,6 +46,7 @@ import {
     sellsFromProfitData,
     liquidityMarkerHtml,
     prefetchLiquidity,
+    liquidityCapEnabled,
 } from '../../utils/liquidity-cap.js';
 import { appendCalibrationBadge } from '../../utils/calibration-badge.js';
 import {
@@ -94,6 +95,8 @@ const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 
 /** The setting for counting retransmuting in the Transmute tab's Profit/hr (default off) */
 export const INCLUDE_RETRANSMUTE_SETTING = 'alchemy_bestItems_retransmute';
+/** Bound this table's rows by market volume (on unless turned off); only while volume capping is on at all */
+export const VOLUME_CAP_SETTING = 'alchemy_bestItems_volumeCap';
 
 /** A sort older versions had in place of that setting; a saved one is read as the setting */
 const OLD_RETRANSMUTE_SORT = 'retransmutePerHour';
@@ -452,6 +455,7 @@ class AlchemyBestItems {
             config.onSettingChange(SHOP_PRICES_SETTING, () => this.handlePricingChange()),
             // The box re-ranks like a pricing change; the figure behind it charges time at the gold rate
             config.onSettingChange(INCLUDE_RETRANSMUTE_SETTING, () => this.handlePricingChange()),
+            config.onSettingChange(VOLUME_CAP_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(RETRANSMUTE_SETTING, () => this.handleRetransmuteSettingChange()),
             config.onSettingChange(GOLD_RATE_SETTING, () => this.handleRetransmuteSettingChange()),
             // Gear only hides rows before any chain is worked out: a redraw is all it takes
@@ -842,22 +846,37 @@ class AlchemyBestItems {
      * What a row sells per hour, for the volume cap. With retransmuting, what the whole plan ends up selling over the
      * hour of first attempts and the extra attempts' own time.
      * @param {Object} entry - A ranking row
-     * @returns {Array<{itemHrid: string, unitsPerHour: number}>}
+     * @returns {Array<{itemHrid: string, unitsPerHour: number, revenuePerHour: number}>}
      */
     rowSells(entry) {
         const plain = sellsFromProfitData(entry.profitData);
         if (!entry.retransmute) return plain;
         const { sells, extraHours } = entry.retransmute;
-        const units = new Map(sells.map((sold) => [sold.itemHrid, sold.unitsPerHour]));
-        // Essence and rare finds come from the first attempts alone, as the figure counts them
-        for (const sold of sellsFromProfitData({ dropRevenues: [], bonusRevenue: entry.profitData.bonusRevenue })) {
-            units.set(sold.itemHrid, (units.get(sold.itemHrid) || 0) + sold.unitsPerHour);
+        const sold = new Map(sells.map((sale) => [sale.itemHrid, { ...sale }]));
+        for (const drop of entry.profitData.dropRevenues || []) {
+            const sale = sold.get(drop.itemHrid);
+            if (drop.isEssence || drop.isRare) {
+                // Essence and rare finds come from the first attempts alone, as the figure counts them
+                if (!(drop.dropsPerHour > 0)) continue;
+                const unitsPerHour = (sale?.unitsPerHour || 0) + drop.dropsPerHour;
+                const earned = (sale?.unitsPerHour || 0) * (sale?.sellValue || 0) + drop.revenuePerHour;
+                sold.set(drop.itemHrid, {
+                    itemHrid: drop.itemHrid,
+                    unitsPerHour,
+                    sellValue: earned / unitsPerHour,
+                });
+            } else if (sale && sale.sellValue === null && drop.dropsPerHour > 0) {
+                // Sold at an estimate: what the plain figure, and so this one, counts a copy at
+                sale.sellValue = drop.revenuePerHour / drop.dropsPerHour;
+            }
         }
         const hours = 1 + extraHours;
-        return [...units].map(([itemHrid, unitsPerHour]) => ({
+        return [...sold.values()].map(({ itemHrid, unitsPerHour, sellValue }) => ({
             itemHrid,
             name: dataManager.getItemDetails(itemHrid)?.name || null,
             unitsPerHour: unitsPerHour / hours,
+            // Per hour of first attempts, the hour the row's Profit/hr is stated for
+            revenuePerHour: unitsPerHour * (sellValue || 0),
         }));
     }
 
@@ -890,6 +909,14 @@ class AlchemyBestItems {
      */
     shopPricesOn() {
         return config.getSettingValue(SHOP_PRICES_SETTING, true) !== false;
+    }
+
+    /**
+     * Whether this table's rows are bounded by market volume: its own box, under the display-wide setting.
+     * @returns {boolean}
+     */
+    volumeCapOn() {
+        return liquidityCapEnabled() && config.getSettingValue(VOLUME_CAP_SETTING, true) !== false;
     }
 
     /**
@@ -926,6 +953,7 @@ class AlchemyBestItems {
      */
     async withLiquidityCaps(rankings, onProgress) {
         const list = rankings || [];
+        if (!this.volumeCapOn()) return [...list];
         const bounded = new Array(list.length);
 
         const items = [];
@@ -1624,7 +1652,7 @@ class AlchemyBestItems {
         if (item.retransmute) {
             return (
                 `Counts retransmuting. Selling every output instead: ${formatKMB(Math.round(item.plainProfitPerHour))}/hr\n` +
-                describeRetransmutePolicy(item.retransmute, { volumeChecked: true })
+                describeRetransmutePolicy(item.retransmute, { volumeChecked: this.volumeCapOn() })
             );
         }
         return item.retransmuteDeclined
@@ -2102,12 +2130,29 @@ class AlchemyBestItems {
         shopLabel.appendChild(document.createTextNode('Include shop prices'));
         controls.appendChild(shopLabel);
 
+        // Volume cap: persisted like the shop box, for this table alone
+        const volumeLabel = document.createElement('label');
+        volumeLabel.setAttribute('data-mwi-volume-cap-label', 'true');
+        volumeLabel.title =
+            'Count only the copies of each output the market takes in a day, so Profit/hr is what you could really ' +
+            'sell. Off shows the full figure, however slowly the outputs trade.';
+        volumeLabel.style.cssText = shopLabel.style.cssText;
+        const volumeBox = document.createElement('input');
+        volumeBox.type = 'checkbox';
+        volumeBox.setAttribute('data-mwi-volume-cap', 'true');
+        volumeBox.addEventListener('change', () => {
+            // The setting listener re-ranks
+            config.setSettingValue(VOLUME_CAP_SETTING, volumeBox.checked);
+        });
+        volumeLabel.append(volumeBox, document.createTextNode('Volume cap'));
+        controls.appendChild(volumeLabel);
+
         // Include retransmuting: persisted like the shop box, on the Transmute tab alone
         const retransmuteLabel = document.createElement('label');
         retransmuteLabel.setAttribute('data-mwi-include-retransmute-label', 'true');
         retransmuteLabel.title =
             'Profit/hr counts transmuting the outputs again where that beats selling them, with the time of each extra ' +
-            'attempt charged at your gold rate (Settings). Capped by what the market takes, like every other figure here.';
+            'attempt charged at your gold rate (Settings). The Volume cap applies to it as to every other figure here.';
         retransmuteLabel.style.cssText = shopLabel.style.cssText;
         const retransmuteBox = document.createElement('input');
         retransmuteBox.type = 'checkbox';
@@ -2500,6 +2545,11 @@ class AlchemyBestItems {
 
         const shopBox = this.modal.querySelector('[data-mwi-shop-prices]');
         if (shopBox) shopBox.checked = this.shopPricesOn();
+        const volumeLabel = this.modal.querySelector('[data-mwi-volume-cap-label]');
+        if (volumeLabel) {
+            volumeLabel.style.display = liquidityCapEnabled() ? 'flex' : 'none';
+            volumeLabel.querySelector('input').checked = this.volumeCapOn();
+        }
         const retransmuteLabel = this.modal.querySelector('[data-mwi-include-retransmute-label]');
         if (retransmuteLabel) {
             const offered = this.currentType === 'transmute' && Boolean(config.getSetting(RETRANSMUTE_SETTING));

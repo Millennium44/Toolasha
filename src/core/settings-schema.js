@@ -680,6 +680,15 @@ export const settingsGroups = {
                 help: 'Buys the item at the NPC shop price when that is below the market price, or when the market has no price at all. Only shop offers paid in coins count, only on the buy side, and only in Best Items. The same box sits in the table.',
                 requires: 'alchemy_bestItems',
             },
+            alchemy_bestItems_volumeCap: {
+                id: 'alchemy_bestItems_volumeCap',
+                needsPrices: true,
+                label: 'Alchemy panel: Best Items volume cap',
+                type: 'checkbox',
+                default: true,
+                help: 'Counts only the copies of each output the market takes in a day, so Profit/hr is what you could really sell. Off shows the full figure in this table alone. Needs the display-wide volume cap on. The same box sits in the table.',
+                requires: 'alchemy_bestItems',
+            },
             alchemy_bestItems_retransmute: {
                 id: 'alchemy_bestItems_retransmute',
                 needsPrices: true,

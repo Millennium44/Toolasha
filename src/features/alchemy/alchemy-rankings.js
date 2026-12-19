@@ -526,6 +526,7 @@ export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } 
                     itemHrid: drop.itemHrid,
                     name: drop.itemName || null,
                     unitsPerHour: Number(drop.dropsPerHour) || 0,
+                    revenuePerHour: Number(drop.revenuePerHour),
                 }));
             // The item itself is already in the bag — that is what the cap below
             // counts — so starting costs only the catalyst and the drinks

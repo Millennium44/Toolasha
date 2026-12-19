@@ -342,6 +342,7 @@ vi.mock('../../utils/alchemy-navigation.js', () => ({
  * the marker is never dropped.
  */
 const liquidity = vi.hoisted(() => ({
+    enabled: true,
     throttleByItem: {},
     calls: [],
     // A call that must not settle until the test releases it, so a test can
@@ -378,6 +379,7 @@ function computeCapResult(goldPerHour, sells) {
 }
 
 vi.mock('../../utils/liquidity-cap.js', () => ({
+    liquidityCapEnabled: () => liquidity.enabled,
     hasMeasuredVolume: () => false,
     cachedItemVolume: () => null,
     itemDailyVolume: async (itemHrid) => ({ itemHrid, unitsPerDay: 0, days: 0, known: false }),
@@ -3283,6 +3285,51 @@ describe('the Include retransmuting box', () => {
         expect(call.sells.map((sold) => sold.itemHrid)).toEqual(['/items/insanity']);
         expect(call.sells[0].unitsPerHour).toBeCloseTo((62.5 + 777.7778 * 0.0625) / 1.7777778, 4);
         expect(profitCell('invincible').textContent).toBe(`${formatKMB(Math.round(ADJUSTED / 2))}vol-capped`);
+    });
+
+    test('each sale of the plan carries what it earns, and first-attempt finds are added once', () => {
+        fixture();
+        const counted = bestItems.withRetransmute(row('/items/invincible', 5000));
+        const plainSale = bestItems.rowSells(counted);
+        expect(plainSale).toHaveLength(1);
+        // 62.5 first copies and 777.78 x 0.0625 more, each worth 1,000 after tax, per hour of first attempts
+        expect(plainSale[0].revenuePerHour).toBeCloseTo((62.5 + 777.7778 * 0.0625) * 1000, 0);
+
+        counted.profitData.dropRevenues = [
+            { itemHrid: '/items/alchemy_essence', dropsPerHour: 16, revenuePerHour: 320, isEssence: true },
+            { itemHrid: '/items/crate', dropsPerHour: 0, revenuePerHour: 0, isRare: true },
+        ];
+        const withFinds = bestItems.rowSells(counted);
+        expect(withFinds.map((sale) => sale.itemHrid)).toEqual(['/items/insanity', '/items/alchemy_essence']);
+        expect(withFinds[1].unitsPerHour).toBeCloseTo(16 / 1.7777778, 5);
+        expect(withFinds[1].revenuePerHour).toBeCloseTo(320, 6);
+    });
+
+    test('the Volume cap box shows full figures while off, caps again when ticked, and hides with the main setting', async () => {
+        ranked();
+        liquidity.throttleByItem['/items/dust'] = 0.5;
+        bestItems.loadRankings('transmute');
+        await settle();
+        const volumeLabel = () => bestItems.modal.querySelector('[data-mwi-volume-cap-label]');
+        const volumeBox = () => bestItems.modal.querySelector('[data-mwi-volume-cap]');
+        expect(volumeBox().checked).toBe(true);
+        expect(profitCell('dud').textContent).toBe(`${formatKMB(4500)}vol-capped`);
+
+        volumeBox().checked = false;
+        volumeBox().dispatchEvent(new Event('change'));
+        await settle();
+        expect(settings.values.alchemy_bestItems_volumeCap).toBe(false);
+        expect(profitCell('dud').textContent).toBe(formatKMB(9000));
+
+        volumeBox().checked = true;
+        volumeBox().dispatchEvent(new Event('change'));
+        await settle();
+        expect(profitCell('dud').textContent).toBe(`${formatKMB(4500)}vol-capped`);
+
+        liquidity.enabled = false;
+        bestItems.renderTable();
+        expect(volumeLabel().style.display).toBe('none');
+        liquidity.enabled = true;
     });
 
     test('the rows paint plain at once, the figure follows in slices, and a ranking replaced meanwhile never lands', async () => {

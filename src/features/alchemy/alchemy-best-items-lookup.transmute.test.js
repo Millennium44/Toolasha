@@ -87,6 +87,7 @@ vi.mock('../market/alchemy-lookup.js', () => ({
     },
 }));
 vi.mock('../../utils/liquidity-cap.js', () => ({
+    liquidityCapEnabled: () => true,
     cachedItemVolume: () => null,
     prefetchLiquidity: async () => {},
 }));

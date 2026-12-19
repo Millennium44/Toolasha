@@ -575,7 +575,8 @@ const MAX_FLOW_PASSES = 1000;
  * @param {Array} rootTable
  * @param {boolean} rootLifted - Returned copies of the input are transmuted on as a book, not credited as input
  * @param {number} successesPerHour - Successful first attempts an hour, times the bulk multiplier
- * @returns {{sells: Array<{itemHrid: string, unitsPerHour: number}>, extraHours: number}}
+ * @returns {{sells: Array<{itemHrid: string, unitsPerHour: number, sellValue: number|null}>, extraHours: number}}
+ *   `sellValue` is one copy's after-tax price, null for a first-attempt output the figure counts at an estimate
  */
 function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
     const sold = new Map();
@@ -608,7 +609,12 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
         }
         moving = left > started * TOLERANCE ? next : new Map();
     }
-    return { sells: [...sold].map(([itemHrid, unitsPerHour]) => ({ itemHrid, unitsPerHour })), extraHours };
+    const sells = [...sold].map(([itemHrid, unitsPerHour]) => ({
+        itemHrid,
+        unitsPerHour,
+        sellValue: nodes.get(itemHrid)?.sell ?? null,
+    }));
+    return { sells, extraHours };
 }
 
 /**

@@ -105,7 +105,8 @@ export function liquidityCapEnabled() {
  *   processed item (`processingConversions`): the raw it consumes is never sold,
  *   so it comes off the raw item, and the processed item is sold in its place.
  * - **alchemy** (`alchemy-profit-calculator`): `dropRevenues`, minus the
- *   self-returned copies of the input, which are not sold.
+ *   self-returned copies of the input, which are not sold. Each carries its `revenuePerHour`, so
+ *   the cap bounds every output on its own rather than the whole rate by the slowest.
  * - **production** (`profit-calculator`): one output item at `itemsPerHour`,
  *   gourmet copies included since they are the same item. An enhanced upgrade output is
  *   split across its `outputVariants`, each sold at its own enhancement level.
@@ -114,7 +115,7 @@ export function liquidityCapEnabled() {
  * any shape that has them.
  *
  * @param {Object|null} profitData - A calculator result
- * @returns {Array<{itemHrid: string, name: string|null, unitsPerHour: number}>}
+ * @returns {Array<{itemHrid: string, name: string|null, unitsPerHour: number, revenuePerHour?: number}>}
  */
 export function sellsFromProfitData(profitData) {
     if (!profitData) return [];
@@ -122,13 +123,16 @@ export function sellsFromProfitData(profitData) {
     const sells = new Map();
     // A variant is its own book: +0 and +3 of one item are keyed apart, and only an enhanced
     // variant carries an `enhancementLevel` (the +0 shape is unchanged).
-    const add = (itemHrid, name, unitsPerHour, enhancementLevel = 0) => {
+    const add = (itemHrid, name, unitsPerHour, enhancementLevel = 0, revenuePerHour = undefined) => {
         const units = Number(unitsPerHour) || 0;
         if (!itemHrid || units <= 0) return;
         const key = enhancementLevel > 0 ? `${itemHrid}:${enhancementLevel}` : itemHrid;
         const entry = sells.get(key) || { itemHrid, name: name || null, unitsPerHour: 0 };
         if (enhancementLevel > 0) entry.enhancementLevel = enhancementLevel;
         entry.unitsPerHour += units;
+        if (revenuePerHour !== undefined) {
+            entry.revenuePerHour = (entry.revenuePerHour ?? 0) + Number(revenuePerHour);
+        }
         entry.name = entry.name || name || null;
         sells.set(key, entry);
     };
@@ -155,7 +159,7 @@ export function sellsFromProfitData(profitData) {
     } else if (Array.isArray(profitData.dropRevenues)) {
         for (const drop of profitData.dropRevenues) {
             if (drop?.isSelfReturn) continue;
-            add(drop?.itemHrid, drop?.itemName, drop?.dropsPerHour);
+            add(drop?.itemHrid, drop?.itemName, drop?.dropsPerHour, 0, drop?.revenuePerHour);
         }
     } else if (profitData.itemHrid) {
         const units = (Number(profitData.itemsPerHour) || 0) + (Number(profitData.gourmetBonusItems) || 0);
@@ -299,6 +303,31 @@ export async function prefetchLiquidity(items, onProgress) {
 }
 
 /**
+ * The answer both cap functions give for a rate the market cuts.
+ * @param {number} raw - The unbounded rate
+ * @param {{throttle: number, binding: Object, short: Array<Object>, pace: number}} bound
+ * @param {Object} market - The liquidity module that measured it
+ * @returns {{goldPerHour: number, capped: boolean, limit: Object}}
+ */
+function boundedRate(raw, bound, market) {
+    const { throttle, binding } = bound;
+    const velocity = market.describeVelocity(binding.volume);
+    return {
+        goldPerHour: raw * throttle,
+        capped: true,
+        limit: {
+            kind: 'volume',
+            note: `limited by market volume (${velocity})`,
+            detail: market.describeBound(bound),
+            itemHrid: binding.itemHrid,
+            itemName: binding.name || binding.itemHrid.split('/').pop(),
+            velocity,
+            throttle,
+        },
+    };
+}
+
+/**
  * Bound one displayed rate by how fast its outputs actually sell.
  *
  * The uncapped answer comes back for: a rate that earns nothing (there is
@@ -306,7 +335,7 @@ export async function prefetchLiquidity(items, onProgress) {
  * be a different bug), a liquid market, an unmeasurable one, or the setting
  * being off.
  *
- * @param {Object} rate - `{goldPerHour, sells: [{itemHrid, unitsPerHour}]}`
+ * @param {Object} rate - `{goldPerHour, sells: [{itemHrid, unitsPerHour, revenuePerHour?}]}`
  * @returns {Promise<{goldPerHour: number, capped: boolean, limit: Object|null}>}
  *   The pace the market will pay, whether it was cut, and — when it was — a
  *   marker payload in the planner's wording: `note` for the visible text,
@@ -322,25 +351,10 @@ export async function capProfitRate({ goldPerHour, sells } = {}) {
     if (!list.length) return uncapped;
 
     try {
-        const { sellThrottle, describeVelocity } = liquidity();
-        const { throttle, binding } = await sellThrottle(list);
-        if (!(throttle < 1) || !binding) return uncapped;
-
-        const velocity = describeVelocity(binding.volume);
-        const itemName = binding.name || binding.itemHrid.split('/').pop();
-        return {
-            goldPerHour: raw * throttle,
-            capped: true,
-            limit: {
-                kind: 'volume',
-                note: `limited by market volume (${velocity})`,
-                detail: `${itemName} trades ${velocity}, and you are not the only seller.`,
-                itemHrid: binding.itemHrid,
-                itemName,
-                velocity,
-                throttle,
-            },
-        };
+        const market = liquidity();
+        const bound = await market.sellThrottle(list, raw);
+        if (!(bound.throttle < 1) || !bound.binding) return uncapped;
+        return boundedRate(raw, bound, market);
     } catch (error) {
         console.error('[LiquidityCap] Bounding a displayed rate failed:', error);
         return uncapped;
@@ -366,7 +380,7 @@ export async function capProfitRate({ goldPerHour, sells } = {}) {
  * Deliberately synchronous — there is no `await` anywhere in this function,
  * which is the point: nothing here can start a network request.
  *
- * @param {Object} rate - `{goldPerHour, sells: [{itemHrid, unitsPerHour}]}`
+ * @param {Object} rate - `{goldPerHour, sells: [{itemHrid, unitsPerHour, revenuePerHour?}]}`
  * @returns {{goldPerHour: number, capped: boolean, limit: Object|null}} Same
  *   shape as {@link capProfitRate}'s resolved value
  */
@@ -382,42 +396,16 @@ export function capProfitRateCached({ goldPerHour, sells } = {}) {
     if (!list.length) return uncapped;
 
     try {
-        const { cachedDailyVolume, absorbablePerHour, describeVelocity } = liquidity();
-
-        let throttle = 1;
-        let binding = null;
-        for (const sold of list) {
-            const volume = cachedDailyVolume(sold.itemHrid, sold.enhancementLevel || 0);
-            if (!volume) continue; // Nothing cached yet — contributes no limit, not a zero.
-
-            const allowed = absorbablePerHour(volume);
-            if (!Number.isFinite(allowed)) continue;
-
-            const wantedRate = Number(sold.unitsPerHour) || 0;
-            const share = Math.min(1, allowed / wantedRate);
-            if (share < throttle) {
-                throttle = share;
-                binding = { ...sold, volume };
-            }
-        }
-
-        if (!(throttle < 1) || !binding) return uncapped;
-
-        const velocity = describeVelocity(binding.volume);
-        const itemName = binding.name || binding.itemHrid.split('/').pop();
-        return {
-            goldPerHour: raw * throttle,
-            capped: true,
-            limit: {
-                kind: 'volume',
-                note: `limited by market volume (${velocity})`,
-                detail: `${itemName} trades ${velocity}, and you are not the only seller.`,
-                itemHrid: binding.itemHrid,
-                itemName,
-                velocity,
-                throttle,
-            },
-        };
+        const market = liquidity();
+        const shares = list.map((sold) => {
+            const volume = market.cachedDailyVolume(sold.itemHrid, sold.enhancementLevel || 0);
+            // Nothing cached yet contributes no limit, not a zero
+            const allowed = volume ? market.absorbablePerHour(volume) : Infinity;
+            return { sold, volume, share: Number.isFinite(allowed) ? Math.min(1, allowed / sold.unitsPerHour) : 1 };
+        });
+        const bound = market.boundPace(raw, shares);
+        if (!(bound.throttle < 1) || !bound.binding) return uncapped;
+        return boundedRate(raw, bound, market);
     } catch (error) {
         console.error('[LiquidityCap] Bounding a displayed rate from cache failed:', error);
         return uncapped;

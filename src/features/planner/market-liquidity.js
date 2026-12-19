@@ -309,11 +309,77 @@ export function describeVelocity(volume) {
 const VOLUME_CONCURRENCY = 4;
 
 /**
- * What the market lets a method actually run at.
+ * How much of a rate survives, given what share of each output the market takes.
  *
- * The binding output is the slowest-selling one: running the action faster than
- * its worst product can be sold does not make coins, it makes a pile. So the
- * throttle is the minimum over everything the method has to sell.
+ * Where every output says what it earns (`revenuePerHour`), each is bounded on its own: the copies the
+ * market does not take earn nothing and the other outputs keep their full rate. Earnings at pace `f`
+ * are then `gold × f − Σ revenue × max(0, f − share)`, which is concave and bends only at the shares,
+ * so the best pace is 1 or one of them. Slowing down wins where the unsold pile costs more than
+ * the rest earns, and the answer is never below the slowest-output one.
+ *
+ * Where an output's earnings are not known, the slowest output sets the pace for the whole method.
+ *
+ * @param {number} goldPerHour - The unbounded rate
+ * @param {Array<{sold: Object, volume: Object, share: number}>} shares - Every output with the share of it
+ *   the market takes, in [0, 1]
+ * @returns {{throttle: number, binding: Object|null, short: Array<Object>, pace: number}} `throttle` is what is
+ *   left of the rate, `binding` the output that costs the most of it, `short` every output that costs any
+ *   (worst first) and `pace` the pace that figure is earned at
+ */
+export function boundPace(goldPerHour, shares) {
+    const entries = shares.map(({ sold, volume, share }) => ({ ...sold, volume, share }));
+    const gold = Number(goldPerHour);
+    const perOutput = gold > 0 && entries.every((entry) => Number.isFinite(entry.revenuePerHour));
+    if (!perOutput) {
+        let throttle = 1;
+        let binding = null;
+        for (const entry of entries) {
+            if (entry.share < throttle) {
+                throttle = entry.share;
+                binding = entry;
+            }
+        }
+        return { throttle, binding, short: binding ? [binding] : [], pace: throttle };
+    }
+
+    const unsold = (entry) => entry.revenuePerHour * (1 - entry.share);
+    const short = entries.filter((entry) => unsold(entry) > 0).sort((a, b) => unsold(b) - unsold(a));
+    if (!short.length) return { throttle: 1, binding: null, short: [], pace: 1 };
+    const earnedAt = (pace) =>
+        gold * pace - short.reduce((sum, entry) => sum + entry.revenuePerHour * Math.max(0, pace - entry.share), 0);
+    let pace = 1;
+    for (const { share } of short) if (earnedAt(share) > earnedAt(pace)) pace = share;
+    return { throttle: Math.max(0, Math.min(1, earnedAt(pace) / gold)), binding: short[0], short, pace };
+}
+
+/** Outputs named in full before the rest are counted */
+const NAMED_OUTPUTS = 4;
+
+/**
+ * The sentence naming what the market does not take.
+ * @param {{binding: Object, short: Array<Object>, pace: number}} bound - From {@link boundPace}
+ * @returns {string}
+ */
+export function describeBound({ binding, short, pace }) {
+    const nameOf = (entry) => entry.name || entry.itemHrid.split('/').pop();
+    if (!Number.isFinite(binding?.revenuePerHour)) {
+        return `${nameOf(binding)} trades ${describeVelocity(binding.volume)}, and you are not the only seller.`;
+    }
+    const listed = short.slice(0, NAMED_OUTPUTS).map((entry) => {
+        const percent = entry.share * 100;
+        const part = percent > 0 && percent < 1 ? 'under 1%' : `${Math.round(percent)}%`;
+        return `${nameOf(entry)} trades ${describeVelocity(entry.volume)} (${part} of yours counted)`;
+    });
+    const more = short.length - listed.length;
+    const names = `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+    return pace < 1
+        ? `${names}. Working only as fast as the slow sellers allow pays more than piling them up.`
+        : `${names}. Everything else keeps its full rate.`;
+}
+
+/**
+ * What the market lets a method actually earn, as a share of its claim: {@link boundPace} over
+ * the traded volume of everything it has to sell.
  *
  * The volumes are fetched concurrently (bounded by {@link VOLUME_CONCURRENCY})
  * rather than one at a time — a method with several outputs used to pay a
@@ -321,11 +387,12 @@ const VOLUME_CONCURRENCY = 4;
  * outputs in their original order, so a tie between two equally-slow outputs
  * still resolves to whichever came first, exactly as it did serially.
  *
- * @param {Array<{itemHrid: string, unitsPerHour: number}>} sells - What one hour produces
- * @returns {Promise<{throttle: number, binding: Object|null}>} A multiplier in [0, 1],
- *   and the output that set it
+ * @param {Array<{itemHrid: string, unitsPerHour: number, revenuePerHour?: number}>} sells - What one hour produces
+ * @param {number} [goldPerHour] - The rate being bounded; without it the slowest output sets the pace
+ * @returns {Promise<{throttle: number, binding: Object|null, short: Array<Object>, pace: number}>} A multiplier in
+ *   [0, 1], and the output that set it
  */
-export async function sellThrottle(sells) {
+export async function sellThrottle(sells, goldPerHour) {
     const wanted = (sells || [])
         .map((sold, index) => ({ sold, index }))
         .filter(({ sold }) => sold?.itemHrid && sold.itemHrid !== COIN_HRID && (Number(sold?.unitsPerHour) || 0) > 0);
@@ -342,23 +409,15 @@ export async function sellThrottle(sells) {
         }
     });
 
-    let throttle = 1;
-    let binding = null;
-
+    const shares = [];
     for (const { sold, index } of wanted) {
         const volume = volumes[index];
         const wantedRate = Number(sold.unitsPerHour) || 0;
         const allowed = absorbablePerHour(volume);
-        if (!Number.isFinite(allowed)) continue;
-
-        const share = Math.min(1, allowed / wantedRate);
-        if (share < throttle) {
-            throttle = share;
-            binding = { ...sold, volume };
-        }
+        shares.push({ sold, volume, share: Number.isFinite(allowed) ? Math.min(1, allowed / wantedRate) : 1 });
     }
 
-    return { throttle, binding };
+    return boundPace(goldPerHour, shares);
 }
 
 /**
@@ -383,7 +442,8 @@ export async function applySellLimit(rate) {
     const sells = Array.isArray(rate?.sells) ? rate.sells : [];
     if (!sells.length) return rate;
 
-    const { throttle, binding } = await sellThrottle(sells);
+    const bound = await sellThrottle(sells, rate.goldPerHour);
+    const { throttle, binding } = bound;
     if (!(throttle < 1) || !binding) return rate;
 
     const goldPerHour = Math.max(0, Number(rate.goldPerHour) || 0) * throttle;
@@ -395,9 +455,7 @@ export async function applySellLimit(rate) {
             {
                 kind: 'volume',
                 note: `limited by market volume (${describeVelocity(binding.volume)})`,
-                detail:
-                    `${binding.name || binding.itemHrid.split('/').pop()} trades ` +
-                    `${describeVelocity(binding.volume)}, and you are not the only seller.`,
+                detail: describeBound(bound),
                 throttle,
                 itemHrid: binding.itemHrid,
             },
@@ -625,6 +683,8 @@ export default {
     cachedDailyVolume,
     absorbablePerHour,
     describeVelocity,
+    boundPace,
+    describeBound,
     sellThrottle,
     applySellLimit,
     applyInputNote,

@@ -50,6 +50,10 @@ Click a column heading in the alchemy Best Items table to sort by it, and again 
 
 The Transmute tab has an Include retransmuting box in place of the Retransmute/hr sort. With it on, Profit/hr counts transmuting the outputs again where that beats selling them, and that figure is now capped by market volume.
 
+### Alchemy volume cap counts each output on its own
+
+Transmute, Decompose and Coinify profit leaves out only the copies of each output the market does not take; one slow seller no longer cuts what the other books earn. A Volume cap box in Best Items turns the cap off for that table.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

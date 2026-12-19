@@ -123,6 +123,7 @@ vi.mock('../../utils/shopping-list.js', () => ({
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { getSpriteUrl: async () => 'sprite.svg' } }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 vi.mock('../../utils/liquidity-cap.js', () => ({
+    liquidityCapEnabled: () => true,
     hasMeasuredVolume: () => false,
     itemDailyVolume: async (itemHrid) => ({ itemHrid, unitsPerDay: 0, days: 0, known: false }),
     sellsFromProfitData: () => [],

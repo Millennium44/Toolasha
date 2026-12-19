@@ -75,6 +75,8 @@ const {
     dailyVolume,
     absorbablePerHour,
     describeVelocity,
+    boundPace,
+    describeBound,
     sellThrottle,
     applySellLimit,
     applyInputNote,
@@ -372,6 +374,87 @@ describe('bounding a rate by its slowest-selling output', () => {
     test('a rate that names nothing it sells is left alone rather than guessed at', async () => {
         const rate = { label: 'Fly Zone T2', goldPerHour: 2_100_000 };
         expect(await applySellLimit(rate)).toBe(rate);
+    });
+});
+
+describe('bounding each output on its own where its earnings are known', () => {
+    /** @returns {{sold: Object, volume: Object, share: number}} */
+    const output = (name, revenuePerHour, share) => ({
+        sold: { itemHrid: `/items/${name}`, name, unitsPerHour: 10, revenuePerHour },
+        volume: { unitsPerDay: 24, known: true },
+        share,
+    });
+
+    test('a slow seller loses only its own unsold copies; the rest keep their full rate', () => {
+        // 900 in revenue less 100 of costs; nine tenths of the slow book's 100 goes unsold
+        const bound = boundPace(800, [output('slow', 100, 0.1), output('fast', 800, 1)]);
+        expect(bound.throttle).toBeCloseTo((800 - 90) / 800, 10);
+        expect(bound.binding.name).toBe('slow');
+        expect(bound.pace).toBe(1);
+        expect(describeBound(bound)).toContain('slow trades ~24/day (10% of yours counted)');
+        expect(describeBound(bound)).toContain('Everything else keeps its full rate');
+    });
+
+    test('several slow sellers each lose their own, worst loss named first', () => {
+        const bound = boundPace(800, [output('a', 200, 0.5), output('b', 400, 0.25), output('c', 300, 1)]);
+        expect(bound.throttle).toBeCloseTo((800 - 100 - 300) / 800, 10);
+        expect(bound.short.map((entry) => entry.name)).toEqual(['b', 'a']);
+    });
+
+    test('where the pile costs more than the rest earns, the pace slows to the slow seller instead', () => {
+        // Full pace: 100 - 900 x 0.5 < 0. At half pace: 50
+        const bound = boundPace(100, [output('main', 900, 0.5), output('side', 50, 1)]);
+        expect(bound.throttle).toBeCloseTo(0.5, 10);
+        expect(bound.pace).toBe(0.5);
+        expect(describeBound(bound)).toContain('Working only as fast');
+    });
+
+    test('is never below what the slowest output alone would leave', () => {
+        for (const gold of [10, 300, 900]) {
+            for (const shares of [
+                [0.1, 0.6, 1],
+                [0.4, 0.4, 0.4],
+                [0, 1, 1],
+                [0.01, 0.9, 0.2],
+            ]) {
+                const outputs = [output('a', 300, shares[0]), output('b', 300, shares[1]), output('c', 300, shares[2])];
+                expect(boundPace(gold, outputs).throttle).toBeGreaterThanOrEqual(Math.min(...shares) - 1e-9);
+            }
+        }
+    });
+
+    test('an output with no known earnings puts the whole method back on its slowest seller', () => {
+        const bound = boundPace(800, [output('slow', undefined, 0.1), output('fast', 800, 1)]);
+        expect(bound.throttle).toBe(0.1);
+        expect(describeBound(bound)).toBe('slow trades ~24/day, and you are not the only seller.');
+    });
+
+    test('a slow output that earns nothing costs nothing', () => {
+        expect(boundPace(800, [output('junk', 0, 0.01), output('fast', 900, 1)]).throttle).toBe(1);
+    });
+
+    test('a long list of slow sellers is cut short', () => {
+        const bound = boundPace(
+            6000,
+            [1, 2, 3, 4, 5, 6].map((n) => output(`book${n}`, n * 100, 0.5))
+        );
+        expect(describeBound(bound)).toContain('book3 trades');
+        expect(describeBound(bound)).toContain('and 2 more');
+        expect(describeBound(bound)).not.toContain('book2 ');
+    });
+
+    test('a planner rate that carries earnings per output is bounded the same way', async () => {
+        history.rows['/items/slow'] = tradedAt(24);
+        history.rows['/items/fast'] = tradedAt(1_000_000);
+        const rate = await applySellLimit({
+            goldPerHour: 800,
+            sells: [
+                // 0.25 x 24 a day is 0.25 an hour, a quarter of the one wanted
+                { itemHrid: '/items/slow', unitsPerHour: 1, revenuePerHour: 100 },
+                { itemHrid: '/items/fast', unitsPerHour: 1, revenuePerHour: 800 },
+            ],
+        });
+        expect(rate.goldPerHour).toBeCloseTo(725, 6);
     });
 });
 

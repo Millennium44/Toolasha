@@ -371,6 +371,7 @@ const MARKET_EXTRAS = [
     'teaRecommendation_xpFloor',
     'alchemy_catalystWhatIf',
     'alchemy_bestItems_shopPrices',
+    'alchemy_bestItems_volumeCap',
     'actions_arbitrageBoard',
     'actions_craftEnhance',
     'itemTooltip_ownUseCompare',
