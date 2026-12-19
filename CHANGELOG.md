@@ -30,6 +30,10 @@ The sort dropdown has a new "Alchemy + retransmute/hr". It ranks like Alchemy pr
 
 Item names in the Transmute, Coinify and Decompose History sit in the middle of their row like the other columns, instead of at the top of tall rows. Catalyst icons and counts are centered in their columns too.
 
+### Queue alchemy waits for you between items
+
+After an item is queued, the Queue alchemy panel shows what comes next and opens it only when you press Next, instead of swapping the alchemy panel to it right away.
+
 ### Combat Sim: a worse talisman you own no longer reads "free"
 
 In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.

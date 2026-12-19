@@ -13,7 +13,7 @@
  * (`clickThroughReact(button, { reactFirst: true })`) on the live host button, found again at press time, on the
  * next task after the player's own click. The walk moves on only when the server answers with a new transmute row
  * for the step's item and action (`actions_updated`), so a press the game ignores is reported, never assumed. A press of the
- * game's own Add Queue counts the same.
+ * game's own Add Queue counts the same. The next item opens only when the player presses Next.
  *
  * The best catalyst is the alchemy panel's own rule (`computeCatalystAnswer` and `rankCatalystOptions`, as the
  * catalyst picker's mark draws it); a best catalyst the player does not hold is named with a rough count to buy,
@@ -275,6 +275,9 @@ class TransmuteQueueWalk {
         this.queuedBefore = new Set();
         this.armed = null;
         this.waiting = false;
+        /** Between steps: what just happened to the last item, until the player presses Next; null on a step */
+        this.pause = null;
+        this.pauseHeight = 0;
         this.message = '';
         this.ending = null;
         /** The optional first step, 'buy catalysts': {items, phase: 'offer'|'buying'}, null once left */
@@ -291,7 +294,7 @@ class TransmuteQueueWalk {
 
     /** The step on screen, or null */
     currentStep() {
-        return this.active && !this.buy ? this.steps[this.index] || null : null;
+        return this.active && !this.buy && !this.pause ? this.steps[this.index] || null : null;
     }
 
     /**
@@ -499,6 +502,7 @@ class TransmuteQueueWalk {
      */
     _beginStep(index) {
         this.timers.clearAll();
+        this.pause = null;
         this.index = index;
         this.waiting = false;
         this.message = '';
@@ -736,13 +740,19 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * The player's Queue it: one press of the game's Add Queue for the current step.
+     * The player's Queue it: one press of the game's Add Queue for the current step. Between steps the same button is
+     * Next, which opens the next item and sends nothing.
      * @returns {boolean} Whether a press was sent
      */
     queueIt() {
         if (this.active && this.buy) {
             if (this.buy.phase === 'buying') this._leaveBuy();
             else this._pressBuy();
+            return false;
+        }
+        if (this.active && this.pause) {
+            if (dataManager.getCurrentCharacterId?.() !== this.characterId) this._end('switched');
+            else this._beginStep(this.index + 1);
             return false;
         }
         const step = this.currentStep();
@@ -943,6 +953,37 @@ class TransmuteQueueWalk {
     }
 
     /**
+     * A step finished without the player asking for the next one: leave the alchemy panel alone and wait for Next.
+     * After the last step, or with the queue full,
+     * there is nothing to wait for.
+     * @param {string} text - What happened to the step's item
+     * @private
+     */
+    _pauseAfter(text) {
+        const slots = this._slots();
+        if (this.index + 1 >= this.steps.length || (slots && slots.free <= 0)) {
+            this._beginStep(this.index + 1);
+            return;
+        }
+        this.timers.clearAll();
+        this.waiting = false;
+        this.armed = null;
+        this.message = '';
+        this.pause = text;
+        // Keep the step's height, so Next sits where Queue it was pressed
+        const body = document.querySelector(`#${PANEL_ID} [data-role="body"]`);
+        this.pauseHeight = this.collapsed ? 0 : body?.offsetHeight || 0;
+        this._render();
+    }
+
+    /** The current step's item left the bag, or fell short, by itself. @private */
+    _dropStep(step, reason) {
+        step.status = 'skipped';
+        this.skipped.push({ hrid: step.hrid, name: step.name, reason });
+        this._pauseAfter(`${step.name}: ${reason}`);
+    }
+
+    /**
      * Take an alchemy row of the step's action and item that was not there when the step opened.
      * @param {Array} rows
      * @returns {boolean} Whether one was found (and the step finished)
@@ -964,7 +1005,7 @@ class TransmuteQueueWalk {
             ? ` (queued with a count of ${formatWithSeparator(Number(added.maxCount))})`
             : '';
         this.queued.push({ hrid: step.hrid, name: step.name, action: step.action, catalyst, note });
-        this._beginStep(this.index + 1);
+        this._pauseAfter(`Queued ${step.name} (${actionLabel(step.action)})${note}`);
         return true;
     }
 
@@ -983,14 +1024,14 @@ class TransmuteQueueWalk {
         const step = this.currentStep();
         if (!step || this.waiting) return;
         if (heldCounts(step.hrid).plain <= 0) {
-            this._skip(step, 'left the inventory');
+            this._dropStep(step, 'left the inventory');
             return;
         }
         const held = heldCounts(step.hrid).plain;
         if (held !== step.held) {
             step.held = held;
             if (this._belowBulk(step)) {
-                this._skip(step, 'fewer copies than one action takes');
+                this._dropStep(step, 'fewer copies than one action takes');
                 return;
             }
             this._render();
@@ -1011,6 +1052,7 @@ class TransmuteQueueWalk {
         this.active = false;
         this.waiting = false;
         this.armed = null;
+        this.pause = null;
         this.ending = how;
         const left = this.steps.slice(this.index).filter((step) => step.status === 'pending');
         const names = (list) => list.map((item) => item.name).join(', ');
@@ -1064,6 +1106,16 @@ class TransmuteQueueWalk {
                 'status',
                 GAME_COLORS.textDim
             );
+        } else if (this.active && this.pause) {
+            const next = this.steps[this.index + 1];
+            line(
+                this.pause,
+                'last',
+                this.steps[this.index].status === 'queued' ? GAME_COLORS.good : GAME_COLORS.textDim
+            );
+            line(`Next, step ${this.index + 2} of ${this.steps.length}: ${next.name}`, 'step');
+            const slots = this._slots();
+            line(slots ? `queue slots: ${slots.used} of ${slots.total} used` : 'queue slots: unknown', 'slots');
         } else if (step) {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
@@ -1120,7 +1172,7 @@ class TransmuteQueueWalk {
         } else if (this.message) {
             line(this.message, 'status');
         }
-        if (this.queued.length && !step) {
+        if (this.queued.length && !this.active) {
             line(
                 `Queued: ${this.queued.map((item) => `${item.name} (${actionLabel(item.action)})${item.note}`).join(', ')}`,
                 'queued',
@@ -1133,6 +1185,7 @@ class TransmuteQueueWalk {
         // Folded: the title line (above) and the one-line summary of the step, or of how the walk ended
         const shown = this.collapsed ? lines.filter((el) => el.dataset.role === 'step') : lines;
         body.replaceChildren(...(this.collapsed && !shown.length ? lines.slice(0, 1) : shown));
+        body.style.minHeight = this.active && this.pause && !this.collapsed ? `${this.pauseHeight}px` : '';
         const toggle = panel.querySelector('[data-role="collapse"]');
         if (toggle) {
             toggle.textContent = this.collapsed ? '▸' : '▾';
@@ -1146,24 +1199,27 @@ class TransmuteQueueWalk {
         const queueButton = buttons.querySelector('[data-role="queue"]');
         const skipButton = buttons.querySelector('[data-role="skip"]');
         const buyStep = this.active && this.buy;
-        queueButton.hidden = !step && !buyStep;
-        queueButton.disabled = (!step && !buyStep) || this.waiting;
+        const paused = this.active && Boolean(this.pause);
+        queueButton.hidden = !step && !buyStep && !paused;
+        queueButton.disabled = (!step && !buyStep && !paused) || this.waiting;
         skipButton.hidden = (!step && !buyStep) || (buyStep && this.buy.phase === 'buying');
         const fill = Boolean(step) && this._needsCatalystFill(step, readTransmuteSetup());
         queueButton.textContent = buyStep
             ? this.buy.phase === 'buying'
                 ? 'Continue'
                 : 'Buy'
-            : fill
-              ? 'Put catalyst in'
-              : 'Queue it';
+            : paused
+              ? 'Next'
+              : fill
+                ? 'Put catalyst in'
+                : 'Queue it';
         // When every action loses, Skip is the highlighted choice and Queue it the quiet one
         const lose = Boolean(step?.loses);
         if (queueButton.dataset.variant !== (lose ? 'quiet' : 'primary')) {
             restyle(queueButton, lose ? 'quiet' : 'primary');
             restyle(skipButton, lose ? 'primary' : 'quiet');
         }
-        buttons.querySelector('[data-role="stop"]').textContent = step || buyStep ? 'Stop' : 'Close';
+        buttons.querySelector('[data-role="stop"]').textContent = this.active ? 'Stop' : 'Close';
         for (const button of buttons.querySelectorAll('button')) {
             if (this.collapsed && button.dataset.role !== 'stop') button.hidden = true;
         }

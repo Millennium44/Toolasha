@@ -238,6 +238,8 @@ const holdInSlot = (name) => {
 const walkPanel = () => document.getElementById('mwi-transmute-queue-walk');
 const text = () => walkPanel()?.textContent || '';
 const press = (role) => walkPanel().querySelector(`[data-role="${role}"]`).click();
+const queueLabel = () => walkPanel().querySelector('[data-role="queue"]').textContent;
+const skipHidden = () => walkPanel().querySelector('[data-role="skip"]').hidden;
 const emitWs = (event, data) => [...(state.wsHandlers.get(event) || [])].forEach((fn) => fn(data));
 const emitDm = (event, data) => [...(state.dmHandlers.get(event) || [])].forEach((fn) => fn(data));
 const row = (id, itemHrid, catalyst = null, actionHrid = TRANSMUTE) => ({
@@ -405,7 +407,23 @@ describe('the walk', () => {
 
         state.actions = [row(101, CRYSTAL, PRIME)];
         emitWs('actions_updated', { endCharacterActions: state.actions });
+        // The next item waits for a press: the alchemy panel still shows the queued one, and nothing more is sent
+        expect(text()).toContain('Queued Crystal Shard (Transmute)');
+        expect(text()).toContain('Next, step 2 of 2: Star Gem');
+        expect(queueLabel()).toBe('Next');
+        expect(skipHidden()).toBe(true);
+        const { navigateToAlchemyItem } = await import('../../utils/item-navigation.js');
+        navigateToAlchemyItem.mockClear();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(navigateToAlchemyItem).not.toHaveBeenCalled();
+
+        press('queue');
+        expect(navigateToAlchemyItem).toHaveBeenCalledWith(GEM, 'transmute');
         expect(text()).toContain('Step 2 of 2: Star Gem ×5');
+        expect(queueLabel()).not.toBe('Next');
+        expect(skipHidden()).toBe(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
     });
 
     test('a second Queue it while the first waits does not press again', async () => {
@@ -422,6 +440,7 @@ describe('the walk', () => {
         await vi.advanceTimersByTimeAsync(0);
         state.actions = [row(1, CRYSTAL)];
         emitWs('actions_updated', { endCharacterActions: state.actions });
+        press('queue');
         await vi.advanceTimersByTimeAsync(600);
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
@@ -462,7 +481,7 @@ describe('the walk', () => {
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).toHaveBeenCalledTimes(1);
-        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Next, step 2 of 2: Star Gem');
     });
 
     test('a row for another item is not this step', async () => {
@@ -519,8 +538,61 @@ describe('the walk', () => {
         await startWalk();
         state.inventory = [stack(GEM, 5), stack(PRIME, 4)];
         emitDm('items_updated');
-        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Crystal Shard: left the inventory');
+        expect(text()).toContain('Next, step 2 of 2: Star Gem');
+        press('queue');
+        expect(text()).toContain('Step 2 of 2: Star Gem ×5');
         expect(text()).toContain('Skipped Crystal Shard: left the inventory');
+    });
+
+    test('Stop and a character switch both end the walk while it waits for Next', async () => {
+        const queueFirst = async () => {
+            state.actions = [];
+            await startWalk();
+            press('queue');
+            await vi.advanceTimersByTimeAsync(0);
+            state.actions = [row(1, CRYSTAL)];
+            emitWs('actions_updated', { endCharacterActions: state.actions });
+            expect(queueLabel()).toBe('Next');
+        };
+        await queueFirst();
+        press('stop');
+        expect(text()).toContain('Stopped — queued 1; not queued: Star Gem');
+        expect(text()).toContain('Queued: Crystal Shard (Transmute)');
+
+        walk.reset();
+        await queueFirst();
+        emitDm('character_switching');
+        expect(walk.active).toBe(false);
+        expect(text()).toContain('Character switched — the walk ended.');
+    });
+
+    test('Next keeps the height the step had, so it sits where Queue it was', async () => {
+        await startWalk();
+        const body = walkPanel().querySelector('[data-role="body"]');
+        Object.defineProperty(body, 'offsetHeight', { configurable: true, value: 96 });
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(body.style.minHeight).toBe('');
+        state.actions = [row(1, CRYSTAL)];
+        emitWs('actions_updated', { endCharacterActions: state.actions });
+        expect(body.style.minHeight).toBe('96px');
+        press('queue');
+        expect(body.style.minHeight).toBe('');
+    });
+
+    test('the next item is checked when Next is pressed: one gone meanwhile is skipped', async () => {
+        await startWalk();
+        press('queue');
+        await vi.advanceTimersByTimeAsync(0);
+        state.actions = [row(1, CRYSTAL)];
+        emitWs('actions_updated', { endCharacterActions: state.actions });
+        state.inventory = [stack(PRIME, 4)];
+        emitDm('items_updated');
+        expect(queueLabel()).toBe('Next');
+        press('queue');
+        expect(walk.active).toBe(false);
+        expect(text()).toContain('Done — queued 1, skipped 1.');
     });
 
     test('a character switch ends the walk and drops its listeners', async () => {
@@ -565,7 +637,7 @@ describe('the walk', () => {
         expect(text()).not.toContain('Skipped Crystal Shard');
         state.actions = [row(3, CRYSTAL)];
         emitWs('actions_updated', { endCharacterActions: state.actions });
-        expect(text()).toContain('Step 2 of 2: Star Gem');
+        expect(text()).toContain('Next, step 2 of 2: Star Gem');
     });
 
     test('the buttons keep their place between idle, locked and confirm: the status line is always there', async () => {
