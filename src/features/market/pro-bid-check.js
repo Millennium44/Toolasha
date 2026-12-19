@@ -26,7 +26,7 @@ import { getPricingMode } from '../../utils/market-data.js';
 import { modalItemHrid } from '../../utils/marketplace-autofill.js';
 import { enhancementRouteCandidates } from '../enhancement/tooltip-enhancement.js';
 import { proBidLine } from '../enhancement/pro-sell-rate.js';
-import { pickRoute } from './enhance-profit-column.js';
+import { onPricingSettingChange, pickRoute } from './enhance-profit-column.js';
 import { instantKind, modalPrice } from './instant-order-gap.js';
 
 const SETTING = 'itemTooltip_enhancementPath';
@@ -70,6 +70,7 @@ class ProBidCheck {
         };
         marketAPI.on(onPrices);
         this.cleanupRegistry.registerCleanup(() => marketAPI.off(onPrices));
+        this.cleanupRegistry.registerCleanup(onPricingSettingChange(onPrices));
         const unregister = domObserver.onClass('pro-bid-check', 'Modal_modalContainer', (modal) => {
             this.handleModal(modal);
         });

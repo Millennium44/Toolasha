@@ -30,6 +30,7 @@ import column, {
     cellFigure,
     buildBenchChip,
     BENCH_CHIP_CLASS,
+    onPricingSettingChange,
 } from './enhance-profit-column.js';
 import { getArtisanBonus } from '../../utils/artisan-bonus.js';
 import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
@@ -255,6 +256,7 @@ class EnhanceProfitAllLevels {
             this.scheduleRepaint();
         };
         marketAPI.on(priceHandler);
+        const unsubscribePricing = onPricingSettingChange(() => this.scheduleRepaint());
 
         // The enhancing parameters move with gear, skill levels and drinks
         const paramsHandler = () => this.scheduleRepaint();
@@ -274,6 +276,7 @@ class EnhanceProfitAllLevels {
         this.cleanupRegistry.registerCleanup(() => {
             dataManager.off('market_item_order_books_updated', bookHandler);
             marketAPI.off(priceHandler);
+            unsubscribePricing();
             paramEvents.forEach((event) => dataManager.off(event, paramsHandler));
             unregisterObserver();
             unsubscribeBench();

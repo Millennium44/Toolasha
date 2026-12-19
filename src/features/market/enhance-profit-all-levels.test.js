@@ -13,6 +13,7 @@ const world = vi.hoisted(() => ({
     stored: undefined,
     /** What the data manager kept of the latest order-book push; null before any */
     lastBooks: null,
+    stamp: 'stamp',
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -55,7 +56,7 @@ vi.mock('../../utils/enhancement-config.js', () => ({
     }),
     getEnhancingParams: () => ({ enhancingLevel: 100, houseLevel: 4, toolBonus: 10, speedBonus: 20, teas: {} }),
 }));
-vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => 'stamp' }));
+vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => world.stamp }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => world.ironCowCharacter }));
 vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => world.artisan }));
 vi.mock('../../utils/production-index.js', () => ({
@@ -74,6 +75,7 @@ const { default: allLevels, parseDisplayedPrice, priceMatchesDisplay } = await i
 const { default: column } = await import('./enhance-profit-column.js');
 const { enhancementRouteCandidates } = await import('../enhancement/tooltip-enhancement.js');
 const { default: dataManager } = await import('../../core/data-manager.js');
+const { default: config } = await import('../../core/config.js');
 const { MARKET_TAX } = await import('../../utils/profit-constants.js');
 const { formatKMB } = await import('../../utils/formatters.js');
 
@@ -163,6 +165,7 @@ beforeEach(() => {
     world.artisan = 0;
     world.stored = undefined;
     world.lastBooks = null;
+    world.stamp = 'stamp';
     column.bench = 'yours';
     dataManager.on.mockClear();
     column.quoteCache.clear();
@@ -388,6 +391,19 @@ describe('the +0 row', () => {
 });
 
 describe('redraw and teardown', () => {
+    test('a Buy or Sell setting change redraws the line without a new order-book message', () => {
+        const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
+        feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });
+        vi.advanceTimersByTime(100);
+        const before = lines(table, 0, 'Ask')[0].textContent;
+        world.routes = { pricesPartial: false, candidates: [route({ totalCost: 24_500_000 })] };
+        world.stamp = 'other';
+        const listeners = config.onSettingChange.mock.calls.filter(([key]) => key === 'profitCalc_pricingMode');
+        listeners.at(-1)?.[1]();
+        vi.advanceTimersByTime(100);
+        expect(lines(table, 0, 'Ask')[0].textContent).not.toBe(before);
+    });
+
     test('a price change redraws the line', () => {
         const table = buildSummary([{ level: 5, ask: '25M', bid: null }]);
         feedBooks('/items/iron_sword', { 5: { ask: 25_000_000 } });

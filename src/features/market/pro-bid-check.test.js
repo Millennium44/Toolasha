@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     onModal: null,
     priceVersion: 0,
     feed: new Set(),
+    settingListeners: {},
     unregistered: 0,
 }));
 
@@ -20,7 +21,10 @@ vi.mock('../../core/config.js', () => ({
         COLOR_PROFIT: '#0f0',
         COLOR_WARNING: '#fa0',
         COLOR_INFO: '#09f',
-        onSettingChange: () => {},
+        onSettingChange: (key, cb) => {
+            mocks.settingListeners[key] = cb;
+            return () => delete mocks.settingListeners[key];
+        },
         getSetting: (key) => mocks.settings[key],
         getSettingValue: (key, fallback) => mocks.values[key] ?? fallback,
     },
@@ -177,7 +181,7 @@ describe('Pro bid check line', () => {
         expect(line(modal).title).toContain('Materials priced at the ask');
         // Switched while the form is open, with no market update: the held routes must not be reused
         mocks.side = 'bid';
-        proBidCheck.refresh(modal);
+        mocks.settingListeners.profitCalc_pricingMode();
         expect(line(modal).textContent).toBe('Pros earn 317M/hr at this price. Break-even: 55,532,753');
         expect(line(modal).title).toContain('Materials priced at the bid');
     });
@@ -235,6 +239,7 @@ describe('Pro bid check line', () => {
         expect(proBidCheck.openModals.has(modal)).toBe(false);
         proBidCheck.cleanup();
         expect(mocks.feed.size).toBe(0);
+        expect(mocks.settingListeners.profitCalc_pricingMode).toBeUndefined();
     });
 
     test('cleanup removes the line, drops the observer registration and releases a closed dialog', () => {

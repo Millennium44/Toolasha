@@ -12,6 +12,8 @@ const world = vi.hoisted(() => ({
     stored: undefined,
     /** What the data manager kept of the latest order-book push; null before any */
     lastBooks: null,
+    /** Setting keys whose listeners were removed */
+    unsubscribed: [],
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -19,7 +21,7 @@ vi.mock('../../core/config.js', () => ({
         getSetting: (key) => world.settings[key],
         onSettingChange: (key, callback) => {
             world.settingCallbacks[key] = callback;
-            return () => {};
+            return () => world.unsubscribed.push(key);
         },
         COLOR_PROFIT: '#047857',
         COLOR_LOSS: '#f87171',
@@ -200,6 +202,7 @@ beforeEach(() => {
     getProRatesParams.mockClear();
     dataManager.on.mockClear();
     enhancementRouteCandidates.mockClear();
+    world.unsubscribed = [];
     vi.useFakeTimers();
     column.initialize();
 });
@@ -461,6 +464,42 @@ describe('the order-book column', () => {
         const headers = [...sellTable.querySelectorAll('thead th')].map((th) => th.childNodes[0]?.textContent ?? '');
         expect(headers.indexOf('Profit/h')).toBeLessThan(headers.indexOf('~Age'));
         expect(headers.at(-1)).toBe('~Age');
+    });
+});
+
+describe('a pricing setting change with an order book on screen', () => {
+    const redrawOn = (key) => {
+        const { sellTable } = buildMarket({ askRows: 1 });
+        feedBook('/items/iron_sword', 5, [25_000_000]);
+        vi.advanceTimersByTime(100);
+        const cell = () => sellTable.querySelector('.mwi-enh-profit-cell').textContent;
+        const before = cell();
+        // The other side's prices: a dearer route, under a new pricing stamp
+        world.routes = routesFixture([candidateAt(24_500_000)]);
+        world.stamp = 'other';
+        world.settingCallbacks[key]?.();
+        vi.advanceTimersByTime(100);
+        return { before, after: cell() };
+    };
+    const candidateAt = (totalCost) => ({ ...routesFixture().candidates[0], totalCost });
+
+    test.each([
+        'profitCalc_pricingMode',
+        'profitCalc_patientTickBuy',
+        'profitCalc_patientTickSell',
+        'enhanceSim_baseItemCraftingCost',
+        'untradableCapeBaseValue',
+        'profitCalc_ironCowValuation',
+    ])('%s redraws the column without a new order-book message', (key) => {
+        const { before, after } = redrawOn(key);
+        expect(after).not.toBe(before);
+        expect(after).toBe(figure(25_000_000, candidateAt(24_500_000)));
+    });
+
+    test('a removed column no longer listens', () => {
+        expect(world.unsubscribed).toEqual([]);
+        column.disable();
+        expect(world.unsubscribed).toContain('profitCalc_pricingMode');
     });
 });
 

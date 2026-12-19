@@ -32,10 +32,12 @@ import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { pricesMoved } from '../../utils/price-change.js';
+import { TESTER_SHOP_SETTING } from '../../utils/tester-shop.js';
 import { enhancementRouteCandidates } from '../enhancement/tooltip-enhancement.js';
 import { describeEnhancementSource, benchNote } from '../enhancement/enhancement-params-source.js';
 import { getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
+import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
@@ -62,6 +64,30 @@ const REPAINT_DEBOUNCE_MS = 50;
 const QUOTE_TTL_MS = 5 * 60 * 1000;
 
 const DASH = '—';
+
+/**
+ * The settings that move a route's input prices with no market message (the settings `pricingStamp` covers and the
+ * profit context reads). The first is the Buy and Sell dropdowns.
+ */
+export const PRICING_SETTING_KEYS = Object.freeze([
+    'profitCalc_pricingMode',
+    ...PATIENT_TICK_SETTING_KEYS,
+    'enhanceSim_baseItemCraftingCost',
+    'untradableCapeBaseValue',
+    'profitCalc_ironCowValuation',
+    TESTER_SHOP_SETTING,
+]);
+
+/**
+ * Run a callback when a setting that moves the input prices changes. Held quotes need no clearing: their key
+ * carries `pricingStamp`, so a redraw is enough.
+ * @param {Function} callback
+ * @returns {Function} Unsubscribe
+ */
+export function onPricingSettingChange(callback) {
+    const unsubscribers = PRICING_SETTING_KEYS.map((key) => config.onSettingChange(key, () => callback()));
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe?.());
+}
 
 /**
  * Profit per hour of enhancing an item to a level and selling it at a given price.
@@ -370,6 +396,7 @@ class EnhanceProfitColumn {
             this.scheduleRepaint();
         };
         marketAPI.on(priceHandler);
+        const unsubscribePricing = onPricingSettingChange(() => this.scheduleRepaint());
 
         const unregisterObserver = domObserver.onClass(
             'EnhanceProfitColumn',
@@ -380,6 +407,7 @@ class EnhanceProfitColumn {
         this.cleanupRegistry.registerCleanup(() => {
             dataManager.off('market_item_order_books_updated', bookHandler);
             marketAPI.off(priceHandler);
+            unsubscribePricing();
             unregisterObserver();
             clearTimeout(this._repaintTimer);
             this._repaintTimer = null;
