@@ -44,7 +44,11 @@ Decompose figures left out the coins a pouch gives back (50M for a Gluttonous or
 
 ### Best Items sorts by any column
 
-Click a column heading in the alchemy Best Items table to sort by it, and again to reverse it. The Retransmute/hr and Chain/hr columns stay on screen while you sort by another one; click # for the ranking's own order.
+Click a column heading in the alchemy Best Items table to sort by it, and again to reverse it. Click # for the chosen sort's own order.
+
+### Best Items counts retransmuting in Profit/hr
+
+The Transmute tab has an Include retransmuting box in place of the Retransmute/hr sort. With it on, Profit/hr counts transmuting the outputs again where that beats selling them, and that figure is now capped by market volume.
 
 ### Combat Sim: a worse talisman you own no longer reads "free"
 

@@ -92,14 +92,16 @@ export const GEAR_ONLY_SETTING = 'alchemy_bestItems_gearOnly';
 /** Your gold per hour (the id the crafting plan and the retransmute figure share) */
 const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 
-/** The sort that ranks Transmute by the retransmute figure */
-const RETRANSMUTE_MODE = 'retransmutePerHour';
+/** The setting for counting retransmuting in the Transmute tab's Profit/hr (default off) */
+export const INCLUDE_RETRANSMUTE_SETTING = 'alchemy_bestItems_retransmute';
+
+/** A sort older versions had in place of that setting; a saved one is read as the setting */
+const OLD_RETRANSMUTE_SORT = 'retransmutePerHour';
 
 /**
  * The table's sort modes, in button order. `decomposeOnly` modes rank the Decompose tab
  * alone: the whole chain only exists for a decompose, so on the other tabs the stored
- * choice is kept but the table falls back to profit. `transmuteOnly` does the same for
- * Transmute, and a mode with a `setting` also falls back to profit while that setting is off.
+ * choice is kept but the table falls back to profit.
  */
 export const SORT_MODES = [
     { value: 'profit', label: 'Profit/hr' },
@@ -130,17 +132,6 @@ export const SORT_MODES = [
             'decomposed on the best setup, and the outputs at your own-use pricing. The figure matches the ' +
             "tooltip's Full decompose chain line. The count beside the name is the copies you hold, less any " +
             'claimed by a goal or plan.',
-    },
-    {
-        value: RETRANSMUTE_MODE,
-        label: 'Retransmute/hr',
-        transmuteOnly: true,
-        setting: RETRANSMUTE_SETTING,
-        title:
-            'Ranks Transmute by what it earns when you retransmute the outputs worth more transmuted again than ' +
-            "sold and sell the rest, on the pricing sides your Buy/Sell dropdowns use. Each extra attempt's time is " +
-            'charged at your gold rate (Settings), so it needs one. A leading ≥ marks a figure with some output ' +
-            'left out for want of a real sell order. Not capped by market volume. Items with no figure sort last.',
     },
 ];
 
@@ -261,8 +252,6 @@ class AlchemyBestItems {
         this.columnSort = null;
         // Whole-chain figures by item hrid for the current rankings (null = unpriced)
         this.chainValues = new Map();
-        // The retransmute sort's results by item hrid (null-safe; see retransmuteFor)
-        this.retransmuteResults = new Map();
         this.chainTops = new Map();
         // Why a chain is partial or unpriced, by item hrid: {partial: string[], unpriced: string[]}
         this.chainNotes = new Map();
@@ -332,6 +321,7 @@ class AlchemyBestItems {
         if (!config.getSetting('alchemy_bestItems')) return;
 
         this.isInitialized = true;
+        this.adoptOldRetransmuteSort();
         this.sortMode = normalizeSortMode(config.getSettingValue(SORT_MODE_SETTING, 'profit'));
         this.addAlchemyTab();
         this.subscribePricingChanges();
@@ -389,7 +379,7 @@ class AlchemyBestItems {
      */
     marketChangeReachesRankings(change) {
         if (!change || change.full !== false || !(change.keys instanceof Set)) return true;
-        if (this.isChainMode() || this.isRetransmuteMode()) return true;
+        if (this.isChainMode() || this.retransmuteIncluded()) return true;
         const rows = this.cachedRankings[this.currentType];
         if (!rows) return true;
         const priced = new Set();
@@ -460,7 +450,8 @@ class AlchemyBestItems {
             config.onSettingChange(SORT_MODE_SETTING, () => this.handleSortSettingChange()),
             // Shop prices change what every row costs, so it re-ranks like a pricing change
             config.onSettingChange(SHOP_PRICES_SETTING, () => this.handlePricingChange()),
-            // The retransmute figure charges time at the gold rate, and its sort follows its setting
+            // The box re-ranks like a pricing change; the figure behind it charges time at the gold rate
+            config.onSettingChange(INCLUDE_RETRANSMUTE_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(RETRANSMUTE_SETTING, () => this.handleRetransmuteSettingChange()),
             config.onSettingChange(GOLD_RATE_SETTING, () => this.handleRetransmuteSettingChange()),
             // Gear only hides rows before any chain is worked out: a redraw is all it takes
@@ -471,21 +462,46 @@ class AlchemyBestItems {
     }
 
     /**
-     * The gold rate or the retransmute setting changed: forget the figures and redraw. With the setting off while the
-     * table is sorted by the figure, the redraw falls back to Profit/hr (the stored choice is kept).
+     * The gold rate or the retransmute setting changed: forget the figures, re-rank a table that counts them, and
+     * redraw the box either way (the setting hides it, the gold rate changes its note).
      */
     handleRetransmuteSettingChange() {
         try {
             // The Lookup tab charges time at the gold rate too
             if (this.modal && this.modal.style.display !== 'none' && this.panel) this.refreshPanel();
             clearRetransmuteCaches();
-            this.retransmuteResults.clear();
-            if (this.modal && this.modal.style.display !== 'none' && this.sortMode === RETRANSMUTE_MODE) {
-                this.renderTable();
-            }
+            const open = this.modal && this.modal.style.display !== 'none';
+            // The rows carry the figure, so a held ranking of the type is out of date even while another tab is up
+            if (config.getSetting(INCLUDE_RETRANSMUTE_SETTING)) delete this.cachedRankings.transmute;
+            if (!open || this.panel || this.currentType !== 'transmute') return;
+            if (config.getSetting(INCLUDE_RETRANSMUTE_SETTING)) this.loadRankings('transmute');
+            else this.renderTable();
         } catch (error) {
             console.error('[AlchemyBestItems] Redrawing after a retransmute setting change failed:', error);
         }
+    }
+
+    /**
+     * The Retransmute/hr sort became the "Include retransmuting" box: a saved one turns the box on and sorts by Profit/hr,
+     * the same order as before.
+     */
+    adoptOldRetransmuteSort() {
+        if (config.getSettingValue(SORT_MODE_SETTING, 'profit') !== OLD_RETRANSMUTE_SORT) return;
+        config.setSettingValue(INCLUDE_RETRANSMUTE_SETTING, true);
+        config.setSettingValue(SORT_MODE_SETTING, 'profit');
+    }
+
+    /**
+     * Whether Profit/hr counts retransmuting: the Transmute tab, with the box and the retransmute figure both on.
+     * @param {string} [alchemyType]
+     * @returns {boolean}
+     */
+    retransmuteIncluded(alchemyType = this.currentType) {
+        return (
+            alchemyType === 'transmute' &&
+            Boolean(config.getSetting(RETRANSMUTE_SETTING)) &&
+            Boolean(config.getSetting(INCLUDE_RETRANSMUTE_SETTING))
+        );
     }
 
     /**
@@ -493,6 +509,7 @@ class AlchemyBestItems {
      * choice has already set `sortMode`, so it is a no-op there.
      */
     handleSortSettingChange() {
+        this.adoptOldRetransmuteSort();
         const next = normalizeSortMode(config.getSettingValue(SORT_MODE_SETTING, 'profit'));
         if (next === this.sortMode) return;
         this.sortMode = next;
@@ -776,7 +793,75 @@ class AlchemyBestItems {
         const unpriced = new Set();
         const rows = rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn(), unpricedInto: unpriced });
         this.unpricedEligible[alchemyType] = unpriced;
-        return rows;
+        return this.retransmuteIncluded(alchemyType) ? rows.map((row) => this.withRetransmute(row)) : rows;
+    }
+
+    /**
+     * A Transmute row with its profit counted with retransmuting, where that adds anything. `profitData` stays the
+     * calculator's plain result. A row with no such figure (no gold rate, nothing worth transmuting again) is kept as is.
+     * @param {Object} row - A ranking row
+     * @returns {Object}
+     */
+    withRetransmute(row) {
+        let outcome = null;
+        try {
+            outcome = row.profitData ? retransmuteValue(row.profitData) : null;
+        } catch (error) {
+            console.error('[AlchemyBestItems] The retransmute figure failed:', error);
+        }
+        if (outcome?.status !== 'ok' || !outcome.differs || !Number.isFinite(outcome.adjustedPerHour)) return row;
+        return {
+            ...row,
+            profitPerHour: outcome.adjustedPerHour,
+            plainProfitPerHour: row.profitPerHour,
+            retransmute: outcome,
+        };
+    }
+
+    /**
+     * What a row sells per hour, for the volume cap. With retransmuting, what the whole plan ends up selling over the
+     * hour of first attempts and the extra attempts' own time.
+     * @param {Object} entry - A ranking row
+     * @returns {Array<{itemHrid: string, unitsPerHour: number}>}
+     */
+    rowSells(entry) {
+        const plain = sellsFromProfitData(entry.profitData);
+        if (!entry.retransmute) return plain;
+        const { sells, extraHours } = entry.retransmute;
+        const units = new Map(sells.map((sold) => [sold.itemHrid, sold.unitsPerHour]));
+        // Essence and rare finds come from the first attempts alone, as the figure counts them
+        for (const sold of sellsFromProfitData({ dropRevenues: [], bonusRevenue: entry.profitData.bonusRevenue })) {
+            units.set(sold.itemHrid, (units.get(sold.itemHrid) || 0) + sold.unitsPerHour);
+        }
+        const hours = 1 + extraHours;
+        return [...units].map(([itemHrid, unitsPerHour]) => ({
+            itemHrid,
+            name: dataManager.getItemDetails(itemHrid)?.name || null,
+            unitsPerHour: unitsPerHour / hours,
+        }));
+    }
+
+    /**
+     * One row bounded by market volume. Retransmuting is the player's choice, so where the volume left it worth less than
+     * selling every output, the row goes back to that.
+     * @param {Object} entry - A ranking row
+     * @returns {Promise<Object>}
+     */
+    async capRow(entry) {
+        const capped = await capProfitRate({ goldPerHour: entry.profitPerHour, sells: this.rowSells(entry) });
+        const bounded = capped.capped
+            ? {
+                  ...entry,
+                  profitPerHour: capped.goldPerHour,
+                  uncappedProfitPerHour: entry.profitPerHour,
+                  liquidityLimit: capped.limit,
+              }
+            : entry;
+        if (!entry.retransmute) return bounded;
+        const { retransmute: _retransmute, plainProfitPerHour, ...row } = entry;
+        const plain = await this.capRow({ ...row, profitPerHour: plainProfitPerHour });
+        if (plain.profitPerHour >= bounded.profitPerHour) return { ...plain, retransmuteDeclined: true };
+        return { ...bounded, plainProfitPerHour: plain.profitPerHour };
     }
 
     /**
@@ -825,7 +910,11 @@ class AlchemyBestItems {
 
         const items = [];
         for (const entry of list) {
-            for (const sold of sellsFromProfitData(entry.profitData)) {
+            const sells = [
+                ...this.rowSells(entry),
+                ...(entry.retransmute ? sellsFromProfitData(entry.profitData) : []),
+            ];
+            for (const sold of sells) {
                 items.push({ itemHrid: sold.itemHrid, enhancementLevel: sold.enhancementLevel || 0 });
             }
         }
@@ -834,18 +923,7 @@ class AlchemyBestItems {
         await Promise.all(
             list.map(async (entry, index) => {
                 try {
-                    const capped = await capProfitRate({
-                        goldPerHour: entry.profitPerHour,
-                        sells: sellsFromProfitData(entry.profitData),
-                    });
-                    bounded[index] = capped.capped
-                        ? {
-                              ...entry,
-                              profitPerHour: capped.goldPerHour,
-                              uncappedProfitPerHour: entry.profitPerHour,
-                              liquidityLimit: capped.limit,
-                          }
-                        : entry;
+                    bounded[index] = await this.capRow(entry);
                 } catch (error) {
                     console.error('[AlchemyBestItems] Bounding a row by market volume failed:', error);
                     bounded[index] = entry;
@@ -1454,7 +1532,6 @@ class AlchemyBestItems {
      */
     clearChainCaches() {
         this.chainValues.clear();
-        this.retransmuteResults.clear();
         clearRetransmuteCaches();
         this.chainTops.clear();
         this.chainNotes.clear();
@@ -1504,49 +1581,29 @@ class AlchemyBestItems {
     }
 
     /**
-     * Whether a sort mode cannot be used right now: it belongs to another tab, or the setting that gates it is off.
+     * Whether a sort mode cannot be used right now: it belongs to another tab.
      * @param {Object|undefined} mode - A SORT_MODES entry
      * @returns {boolean}
      */
     sortModeUnavailable(mode) {
-        if (!mode) return false;
-        if (mode.decomposeOnly && this.currentType !== 'decompose') return true;
-        if (mode.transmuteOnly && this.currentType !== 'transmute') return true;
-        return Boolean(mode.setting) && !config.getSetting(mode.setting);
+        return Boolean(mode?.decomposeOnly) && this.currentType !== 'decompose';
     }
 
     /**
-     * Whether the table is ranking by the retransmute figure.
-     * @returns {boolean}
-     */
-    isRetransmuteMode() {
-        return this.effectiveSortMode() === RETRANSMUTE_MODE;
-    }
-
-    /**
-     * The retransmute figure of a Transmute row: the row's plain result plus what retransmuting the outputs worth it
-     * adds, memoised for the current rankings.
+     * The hover of a Profit/hr cell that counts retransmuting, or that could have.
      * @param {Object} item - A ranking row
-     * @returns {Object|null} The result of `retransmuteValue`, or null without a plain result
+     * @returns {string} Empty for a row retransmuting has nothing to do with
      */
-    retransmuteFor(item) {
-        if (!item.profitData) return null;
-        // The gold rate is part of the key: it changes from the settings page while the table is open
-        const key = `${item.itemHrid}|${retransmuteGoldRate()}`;
-        if (this.retransmuteResults.has(key)) return this.retransmuteResults.get(key);
-        const result = retransmuteValue(item.profitData);
-        this.retransmuteResults.set(key, result);
-        return result;
-    }
-
-    /**
-     * The retransmute figure of a row as a number, or null when it has none (no gold rate, an unpriced group).
-     * @param {Object} item - A ranking row
-     * @returns {number|null}
-     */
-    retransmuteFigure(item) {
-        const result = this.retransmuteFor(item);
-        return result?.status === 'ok' && Number.isFinite(result.adjustedPerHour) ? result.adjustedPerHour : null;
+    retransmuteHover(item) {
+        if (item.retransmute) {
+            return (
+                `Counts retransmuting. Selling every output instead: ${formatKMB(Math.round(item.plainProfitPerHour))}/hr\n` +
+                describeRetransmutePolicy(item.retransmute, { volumeChecked: true })
+            );
+        }
+        return item.retransmuteDeclined
+            ? 'Sells every output: retransmuting would make more of some books than the market takes.'
+            : '';
     }
 
     /**
@@ -1567,8 +1624,6 @@ class AlchemyBestItems {
             }
             case 'Chain/hr':
                 return this.chainPerHour(item.itemHrid);
-            case 'Retransmute/hr':
-                return this.retransmuteFigure(item);
             case 'Profit/hr':
                 return this.rowProfitPerHour(item);
             case 'XP/hr':
@@ -2021,6 +2076,23 @@ class AlchemyBestItems {
         shopLabel.appendChild(document.createTextNode('Include shop prices'));
         controls.appendChild(shopLabel);
 
+        // Include retransmuting: persisted like the shop box, on the Transmute tab alone
+        const retransmuteLabel = document.createElement('label');
+        retransmuteLabel.setAttribute('data-mwi-include-retransmute-label', 'true');
+        retransmuteLabel.title =
+            'Profit/hr counts transmuting the outputs again where that beats selling them, with the time of each extra ' +
+            'attempt charged at your gold rate (Settings). Capped by what the market takes, like every other figure here.';
+        retransmuteLabel.style.cssText = shopLabel.style.cssText;
+        const retransmuteBox = document.createElement('input');
+        retransmuteBox.type = 'checkbox';
+        retransmuteBox.setAttribute('data-mwi-include-retransmute', 'true');
+        retransmuteBox.addEventListener('change', () => {
+            // The setting listener re-ranks
+            config.setSettingValue(INCLUDE_RETRANSMUTE_SETTING, retransmuteBox.checked);
+        });
+        retransmuteLabel.append(retransmuteBox, document.createElement('span'));
+        controls.appendChild(retransmuteLabel);
+
         // Gear only: persisted like the shop box. Lumber, cheese, hides, teas, fibers and cores only yield
         // essences and bury the gear chains, so the Decompose tab can leave them out
         const gearLabel = document.createElement('label');
@@ -2276,17 +2348,9 @@ class AlchemyBestItems {
         const chainMode = CHAIN_MODES.has(sortMode);
         const ownMode = sortMode === 'chainOwnStock';
         // The range filters the figure the chain sort ranks on, so name it
-        const retransmuteMode = sortMode === RETRANSMUTE_MODE;
-        if (this.profitFilterLabel) {
-            this.profitFilterLabel.textContent = chainMode
-                ? 'Chain/hr:'
-                : retransmuteMode
-                  ? 'Retransmute/hr:'
-                  : 'Profit/hr:';
-        }
+        if (this.profitFilterLabel) this.profitFilterLabel.textContent = chainMode ? 'Chain/hr:' : 'Profit/hr:';
         // The figure the profit filters work on
-        const profitOf = (r) =>
-            chainMode ? this.chainPerHour(r.itemHrid) : retransmuteMode ? this.retransmuteFigure(r) : r.profitPerHour;
+        const profitOf = (r) => (chainMode ? this.chainPerHour(r.itemHrid) : r.profitPerHour);
         const passes = (value, test) => value !== null && test(value);
 
         // Filter
@@ -2339,17 +2403,6 @@ class AlchemyBestItems {
                 const primary = chainB - chainA;
                 return primary !== 0 ? primary : this.rowProfitPerHour(b) - this.rowProfitPerHour(a);
             }
-            if (retransmuteMode) {
-                // A row with no figure (no gold rate, nothing priced) sorts last
-                const figureA = this.retransmuteFigure(a);
-                const figureB = this.retransmuteFigure(b);
-                if (figureA === null || figureB === null) {
-                    if (figureA === figureB) return b.profitPerHour - a.profitPerHour;
-                    return figureA === null ? 1 : -1;
-                }
-                const primary = figureB - figureA;
-                return primary !== 0 ? primary : b.profitPerHour - a.profitPerHour;
-            }
             if (sortMode === 'xp') {
                 const primary = b.xpPerHour - a.xpPerHour;
                 return primary !== 0 ? primary : b.profitPerHour - a.profitPerHour;
@@ -2371,7 +2424,9 @@ class AlchemyBestItems {
                   // The figure the table shows: a chain sort's own first step when it differs from the winner
                   profitPerHour: this.rowProfitPerHour(topItem),
                   // The table marks a row whose outputs went unpriced: its profit is a floor
-                  unpriced: Boolean(unpricedOutputNote(this.chainView(topItem)?.profitData)),
+                  unpriced:
+                      Boolean(topItem.retransmute?.partial) ||
+                      Boolean(unpricedOutputNote(this.chainView(topItem)?.profitData)),
               }
             : null;
         if (folded) {
@@ -2419,6 +2474,14 @@ class AlchemyBestItems {
 
         const shopBox = this.modal.querySelector('[data-mwi-shop-prices]');
         if (shopBox) shopBox.checked = this.shopPricesOn();
+        const retransmuteLabel = this.modal.querySelector('[data-mwi-include-retransmute-label]');
+        if (retransmuteLabel) {
+            const offered = this.currentType === 'transmute' && Boolean(config.getSetting(RETRANSMUTE_SETTING));
+            retransmuteLabel.style.display = offered ? 'flex' : 'none';
+            retransmuteLabel.querySelector('input').checked = Boolean(config.getSetting(INCLUDE_RETRANSMUTE_SETTING));
+            retransmuteLabel.querySelector('span').textContent =
+                retransmuteGoldRate() > 0 ? 'Include retransmuting' : 'Include retransmuting (set your gold rate)';
+        }
         const gearBox = this.modal.querySelector('[data-mwi-gear-only]');
         if (gearBox) gearBox.checked = this.gearOnlyOn();
         // Only the Decompose tab has non-gear rows worth hiding
@@ -2440,17 +2503,10 @@ class AlchemyBestItems {
 
         const columns = ['#', 'Item', 'Lvl', 'Catalyst', 'Profit/hr', 'XP/hr'];
         if (chainMode) columns.splice(4, 0, 'Chain/hr');
-        if (retransmuteMode) columns.splice(4, 0, 'Retransmute/hr');
         // A clicked header reorders the rows; one whose column is no longer drawn has nothing to sort on
         const columnSort = columns.includes(this.columnSort?.column) ? this.columnSort : null;
         const ordered = columnSort ? this.orderByColumn(sorted, columnSort) : sorted;
-        const modeColumn = chainMode
-            ? 'Chain/hr'
-            : retransmuteMode
-              ? 'Retransmute/hr'
-              : sortMode === 'xp'
-                ? 'XP/hr'
-                : 'Profit/hr';
+        const modeColumn = chainMode ? 'Chain/hr' : sortMode === 'xp' ? 'XP/hr' : 'Profit/hr';
         const shownOrder = columnSort ?? { column: modeColumn, descending: true };
 
         // Header row
@@ -2470,7 +2526,7 @@ class AlchemyBestItems {
             }
             th.addEventListener('click', () => this.chooseColumnSort(col, shownOrder));
             if (col === '#') th.title = "Back to the chosen sort's own order";
-            if (col === 'Chain/hr' || col === 'Retransmute/hr') {
+            if (col === 'Chain/hr') {
                 th.title = SORT_MODES.find((m) => m.value === sortMode).title;
             }
             if (col === 'Item' && ownMode) {
@@ -2479,7 +2535,7 @@ class AlchemyBestItems {
             th.style.cssText =
                 'padding: 6px 8px; text-align: left; color: #aaa; font-weight: 500; cursor: pointer; user-select: none;';
             if (col === '#' || col === 'Lvl') th.style.textAlign = 'center';
-            if (col === 'Profit/hr' || col === 'XP/hr' || col === 'Chain/hr' || col === 'Retransmute/hr') {
+            if (col === 'Profit/hr' || col === 'XP/hr' || col === 'Chain/hr') {
                 th.style.textAlign = 'right';
             }
             // The ranking's track record against finished runs, once measured
@@ -2661,29 +2717,6 @@ class AlchemyBestItems {
                 row.appendChild(chainTd);
             }
 
-            // Retransmute/hr — the plain figure plus the first attempt's gain from retransmuting, only while that is the sort
-            if (retransmuteMode) {
-                const retransmuteTd = document.createElement('td');
-                retransmuteTd.setAttribute('data-mwi-retransmute', 'true');
-                const outcome = this.retransmuteFor(item);
-                const figure = this.retransmuteFigure(item);
-                if (figure === null) {
-                    retransmuteTd.textContent = '—';
-                    retransmuteTd.title =
-                        outcome?.status === 'noGoldRate'
-                            ? 'Set your gold rate in Settings: the time of each extra attempt is charged at it'
-                            : outcome?.reason === 'every output is unpriced'
-                              ? 'No figure: none of its outputs has a real sell order on the side your pricing uses'
-                              : 'No figure: this transmute has nothing to retransmute';
-                    retransmuteTd.style.cssText = 'padding: 4px 8px; text-align: right; color: #555;';
-                } else {
-                    retransmuteTd.textContent = `${outcome.partial ? '≥' : ''}${formatKMB(Math.round(figure))}`;
-                    retransmuteTd.title = describeRetransmutePolicy(outcome);
-                    retransmuteTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${figure >= 0 ? '#4ade80' : '#f87171'};`;
-                }
-                row.appendChild(retransmuteTd);
-            }
-
             // Profit/hr — the raw figure, always; a volume-bounded one always
             // says so, and one still awaiting its liquidity check says that too,
             // rather than silently showing a number that might still drop
@@ -2693,7 +2726,8 @@ class AlchemyBestItems {
             const chainStep = this.differentChainStep(item);
             const chainStepShown = chainStep !== null;
             const profitVal = Math.round(chainStepShown ? chainStep.figure : item.profitPerHour);
-            profitTd.textContent = formatKMB(profitVal);
+            profitTd.textContent = `${item.retransmute?.partial ? '≥' : ''}${formatKMB(profitVal)}`;
+            profitTd.title = this.retransmuteHover(item);
             profitTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${profitVal >= 0 ? '#4ade80' : '#f87171'};`;
             if (chainStepShown) {
                 profitTd.title =
@@ -2793,9 +2827,17 @@ class AlchemyBestItems {
         const expansionRow = document.createElement('tr');
         expansionRow.classList.add('mwi-best-items-breakdown');
         const td = document.createElement('td');
-        // Both extra-column sorts (Chain/hr, Retransmute/hr) draw seven columns
-        td.setAttribute('colspan', this.isChainMode() || this.isRetransmuteMode() ? '7' : '6');
+        // The chain sorts draw a seventh column, Chain/hr
+        td.setAttribute('colspan', this.isChainMode() ? '7' : '6');
         td.style.cssText = 'padding: 8px 16px; background: #1e1e1e; font-size: 0.75rem;';
+        if (item.retransmute) {
+            const note = document.createElement('div');
+            note.setAttribute('data-mwi-retransmute-note', 'true');
+            note.style.cssText = 'color: #888; margin-bottom: 4px;';
+            note.textContent =
+                'Profit/hr counts retransmuting (hover it for which books). Below is the transmute itself, every output sold.';
+            td.appendChild(note);
+        }
         td.appendChild(this.renderBreakdownContent(this.chainView(item)));
         expansionRow.appendChild(td);
         row.after(expansionRow);

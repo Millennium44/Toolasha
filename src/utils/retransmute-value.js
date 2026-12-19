@@ -124,9 +124,10 @@ export function hasRetransmutableOutput(itemHrid) {
 /**
  * What a retransmute figure says on hover: which books are retransmuted, which are sold, which are left out.
  * @param {Object} result - An ok result of {@link retransmuteValue}
+ * @param {{volumeChecked?: boolean}} [options] - `volumeChecked` when the caller bounds the figure by market volume
  * @returns {string} Lines joined by newlines
  */
-export function describeRetransmutePolicy(result) {
+export function describeRetransmutePolicy(result, { volumeChecked = false } = {}) {
     const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
     const names = (action) =>
         result.policy
@@ -144,7 +145,10 @@ export function describeRetransmutePolicy(result) {
         `A book is retransmuted when that beats selling it, with each extra attempt's time charged at your gold rate ` +
             `(${Math.round(result.goldRate).toLocaleString('en-US')}/hr). The first attempt's time is in the rate.`
     );
-    lines.push('Extra attempts pay for tea but their bonus drops are not counted. Not capped by market volume.');
+    lines.push(
+        'Extra attempts pay for tea but their bonus drops are not counted.' +
+            (volumeChecked ? '' : ' Not capped by market volume.')
+    );
     if (result.estimated) {
         const estimated = (result.estimatedItems ?? []).map(nameOf).join(', ');
         lines.push(`Includes an estimated price for ${estimated}, counted as the Net Profit figure counts it.`);
@@ -236,7 +240,9 @@ function termsOf(hrid, setup, setupKey) {
  * @returns {Object} `{status}` is `'ok'`, `'noGoldRate'` or `'noFigure'` (with `reason`). An ok result carries
  *   `adjustedPerHour`, `plainPerHour`, `differs` (some output is worth retransmuting and the figure rose),
  *   `partial` and `partialItems`, `converged`, `nodeCapHit`, `goldRate` and `policy`, one
- *   `{itemHrid, action: 'sell'|'retransmute'|'unpriced', sellValue, retransmuteValue}` per book reached
+ *   `{itemHrid, action: 'sell'|'retransmute'|'unpriced', sellValue, retransmuteValue}` per book reached, plus
+ *   `sells` (units sold per hour of first attempts, bonus drops left out) and `extraHours` (the time the extra
+ *   attempts take in that hour)
  */
 export function retransmuteValue(plain, setup = {}, options = {}) {
     const goldRate = retransmuteGoldRate();
@@ -557,6 +563,54 @@ function solveBooks({ seeds, rootOutputHrids, estimatedByPlain, calcSetup, setup
     return { nodes, partialItems, estimatedItems, nodeCapHit, converged };
 }
 
+/** Most passes of the sales flow; each pass moves every retransmuted copy one attempt on */
+const MAX_FLOW_PASSES = 1000;
+
+/**
+ * What the retransmuting plan ends up selling, and the time its extra attempts take, per hour of first attempts. The
+ * copies of a retransmuted book go through its own table again (a returned copy included) until they reach a book that
+ * is sold. Bonus drops are the caller's to add.
+ * @param {Map<string, Object>} nodes - The solved books
+ * @param {string} rootHrid
+ * @param {Array} rootTable
+ * @param {boolean} rootLifted - Returned copies of the input are transmuted on as a book, not credited as input
+ * @param {number} successesPerHour - Successful first attempts an hour, times the bulk multiplier
+ * @returns {{sells: Array<{itemHrid: string, unitsPerHour: number}>, extraHours: number}}
+ */
+function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
+    const sold = new Map();
+    const add = (map, hrid, units) => map.set(hrid, (map.get(hrid) || 0) + units);
+    let moving = new Map();
+    for (const drop of rootTable) {
+        if (drop.itemHrid === rootHrid && !rootLifted) continue;
+        add(moving, drop.itemHrid, drop.dropRate * ((drop.minCount + drop.maxCount) / 2) * successesPerHour);
+    }
+    let started = 0;
+    for (const units of moving.values()) started += units;
+    let extraHours = 0;
+    for (let pass = 0; pass < MAX_FLOW_PASSES && moving.size > 0; pass += 1) {
+        const next = new Map();
+        let left = 0;
+        for (const [hrid, units] of moving) {
+            const node = nodes.get(hrid);
+            if (!node?.retransmute) {
+                // A book met only further down with no price earned nothing in the figure, so it bounds nothing
+                if (pass === 0 || (node && node.sell !== null)) add(sold, hrid, units);
+                continue;
+            }
+            const { successRate, actionsPerHour, bulkMultiplier } = node.terms;
+            if (actionsPerHour > 0) extraHours += units / (bulkMultiplier || 1) / actionsPerHour;
+            for (const drop of node.table) {
+                const made = units * successRate * drop.dropRate * ((drop.minCount + drop.maxCount) / 2);
+                add(next, drop.itemHrid, made);
+                left += made;
+            }
+        }
+        moving = left > started * TOLERANCE ? next : new Map();
+    }
+    return { sells: [...sold].map(([itemHrid, unitsPerHour]) => ({ itemHrid, unitsPerHour })), extraHours };
+}
+
 /**
  * The walk and the iteration of {@link retransmuteValue}, uncached.
  * @param {Object} plain
@@ -589,6 +643,7 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
     const { successRate: rootSuccess } = plain;
     let gain = 0;
     let improves = false;
+    let rootLifted = false;
     for (const drop of rootTable) {
         const node = nodes.get(drop.itemHrid);
         if (!node || node.sell === null) continue;
@@ -598,6 +653,7 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
         if (lift > 0 && node.retransmute) {
             gain += drop.dropRate * count * lift;
             improves = true;
+            if (drop.itemHrid === rootHrid) rootLifted = true;
         }
     }
     gain *= rootSuccess * bulk;
@@ -614,6 +670,7 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
         adjustedPerHour,
         plainPerHour: plain.profitPerHour,
         differs: improves,
+        ...salesFlow(nodes, rootHrid, rootTable, rootLifted, rootSuccess * bulk * plain.actionsPerHour),
         partial: partialItems.size > 0,
         partialItems: [...partialItems],
         // Root outputs with only an estimated price: the plain figure counts them, so this figure does too

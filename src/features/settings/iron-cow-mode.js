@@ -181,6 +181,7 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
     'alchemy_catalystWhatIf',
     'alchemy_retransmute',
     'alchemy_bestItems_shopPrices',
+    'alchemy_bestItems_retransmute',
     'market_itemFinder',
     'actions_arbitrageBoard',
     'actions_craftEnhance',

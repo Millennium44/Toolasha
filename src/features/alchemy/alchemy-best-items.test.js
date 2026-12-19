@@ -449,6 +449,7 @@ beforeEach(() => {
     settings.values.alchemy_bestItems_sortMode = 'profit';
     // The mock answers true for unknown keys; this one defaults off in the schema
     settings.values.alchemyBestItems_prefillLevelFilter = false;
+    settings.values.alchemy_bestItems_retransmute = false;
     experience.totalMultiplier = 1;
     liquidity.throttleByItem = {};
     liquidity.calls = [];
@@ -1676,7 +1677,7 @@ describe('the Decompose chain/hr sort', () => {
     test('the mode is offered as a button', () => {
         bestItems.createModal();
         const labels = Array.from(bestItems.modal.querySelectorAll('[data-mwi-sort-btn]')).map((b) => b.textContent);
-        expect(labels).toEqual(['Profit/hr', 'XP/hr', 'Decompose chain/hr', 'Chain/hr (own stock)', 'Retransmute/hr']);
+        expect(labels).toEqual(['Profit/hr', 'XP/hr', 'Decompose chain/hr', 'Chain/hr (own stock)']);
     });
 
     test('ranks by the same chain value the marketplace sort computes, whatever the profit column says', () => {
@@ -3114,7 +3115,7 @@ describe('remembering the place and hiding rows', () => {
     });
 });
 
-describe('the Retransmute/hr sort', () => {
+describe('the Include retransmuting box', () => {
     // The real ability-book family: every book drops all eight at 0.125, success 0.5. After the mock's 4% tax a
     // sell value is 0.96 x the bid, so the bids below are the after-tax figures of the hand calculation
     // (revive 10, insanity 1000, the rest 20) divided by 0.96. With 10,000 gold/hr over 1000 attempts/hr an extra
@@ -3150,8 +3151,16 @@ describe('the Retransmute/hr sort', () => {
     });
     const names = () =>
         Array.from(bestItems.modal.querySelectorAll('tbody tr')).map((tr) => tr.children[1]?.textContent);
-    const cells = () => Array.from(bestItems.modal.querySelectorAll('[data-mwi-retransmute]'));
-    const sortButton = () => bestItems.modal.querySelector('[data-mwi-sort-btn="retransmutePerHour"]');
+    const box = () => bestItems.modal.querySelector('[data-mwi-include-retransmute]');
+    const boxLabel = () => bestItems.modal.querySelector('[data-mwi-include-retransmute-label]');
+    const tick = (checked) => {
+        box().checked = checked;
+        box().dispatchEvent(new Event('change'));
+    };
+    /** The Profit/hr cell of a row, by item */
+    const profitCell = (name) =>
+        [...bestItems.modal.querySelectorAll('tbody tr')].find((tr) => tr.children[1]?.textContent === name)
+            .children[4];
 
     function fixture() {
         bestItems.invalidateCache();
@@ -3199,19 +3208,154 @@ describe('the Retransmute/hr sort', () => {
         bestItems.renderTable();
     }
 
-    test('pressing the button ranks by the retransmute figure and shows its column', () => {
+    /** The real ranking path over the same items: game data, the calculator, the cap and the box's own listener */
+    function ranked() {
         fixture();
+        for (const [hrid, item] of Object.entries(game.items)) {
+            game.items[hrid] = { ...item, name: hrid.split('/').pop(), itemLevel: 10 };
+        }
+        game.initClientData = { itemDetailMap: game.items, actionDetailMap: {} };
+        calculator.transmute.mockImplementation((hrid) =>
+            hrid === '/items/dud' || hrid === '/items/invincible'
+                ? {
+                      ...plain(hrid, hrid === '/items/dud' ? 9000 : 5000),
+                      dropRevenues: (hrid === '/items/dud' ? ['/items/dust'] : BOOKS).map((drop) => ({
+                          itemHrid: drop,
+                          dropsPerHour: 62.5,
+                          revenuePerHour: 1,
+                          dropRate: 0.125,
+                          isSelfReturn: drop === hrid,
+                      })),
+                  }
+                : null
+        );
+        bestItems.subscribePricingChanges();
+    }
+    const settle = () => vi.waitFor(() => expect(bestItems.modal.textContent).not.toContain('checking'));
+    afterEach(() => bestItems.unsubscribePricingChanges());
+
+    test('ticking it makes Profit/hr count retransmuting, in the order and the hover too; unticking goes back', async () => {
+        ranked();
+        bestItems.loadRankings('transmute');
+        await settle();
         expect(names()).toEqual(['dud', 'invincible']);
-        expect(cells()).toHaveLength(0);
+        expect(profitCell('invincible').textContent).toBe(formatKMB(5000));
+        expect(profitCell('invincible').title).toBe('');
 
-        sortButton().click();
-
+        tick(true);
+        await settle();
+        expect(settings.values.alchemy_bestItems_retransmute).toBe(true);
         expect(names()).toEqual(['invincible', 'dud']);
-        expect(cells().map((td) => td.textContent)).toEqual([formatKMB(Math.round(ADJUSTED)), formatKMB(9000)]);
-        // The hover says which books are retransmuted and which sold
-        expect(cells()[0].title).toContain('Sold: insanity');
-        expect(cells()[0].title).toContain('Retransmuted: revive');
-        expect(settings.values.alchemy_bestItems_sortMode).toBe('retransmutePerHour');
+        expect(profitCell('invincible').textContent).toBe(formatKMB(Math.round(ADJUSTED)));
+        expect(profitCell('invincible').title).toContain(`Selling every output instead: ${formatKMB(5000)}/hr`);
+        expect(profitCell('invincible').title).toContain('Sold: insanity');
+        expect(profitCell('invincible').title).toContain('Retransmuted: revive');
+        expect(profitCell('invincible').title).not.toContain('Not capped');
+        // Nothing to retransmute: the plain figure, with nothing said about it
+        expect(profitCell('dud').textContent).toBe(formatKMB(9000));
+        expect(profitCell('dud').title).toBe('');
+        // No column of its own
+        expect([...bestItems.modal.querySelectorAll('thead th')].map((th) => th.firstChild.textContent)).toEqual([
+            '#',
+            'Item',
+            'Lvl',
+            'Catalyst',
+            'Profit/hr',
+            'XP/hr',
+        ]);
+        bestItems.modal.querySelector('tbody tr').click();
+        expect(bestItems.modal.querySelector('[data-mwi-retransmute-note]')).not.toBeNull();
+
+        tick(false);
+        await settle();
+        expect(names().filter((name) => name === 'dud' || name === 'invincible')).toEqual(['dud', 'invincible']);
+        expect(profitCell('invincible').textContent).toBe(formatKMB(5000));
+    });
+
+    test('the volume cap is worked out on what the retransmuting plan sells, over the time it takes', async () => {
+        ranked();
+        liquidity.throttleByItem['/items/insanity'] = 0.5;
+        settings.values.alchemy_bestItems_retransmute = true;
+        bestItems.loadRankings('transmute');
+        await settle();
+        const call = liquidity.calls.find(({ goldPerHour }) => Math.round(goldPerHour) === Math.round(ADJUSTED));
+        // Only insanity is sold: 62.5 an hour from the first attempts, and 0.0625 from each of 777.78 extra ones
+        expect(call.sells.map((sold) => sold.itemHrid)).toEqual(['/items/insanity']);
+        expect(call.sells[0].unitsPerHour).toBeCloseTo((62.5 + 777.7778 * 0.0625) / 1.7777778, 4);
+        expect(profitCell('invincible').textContent).toBe(`${formatKMB(Math.round(ADJUSTED / 2))}vol-capped`);
+    });
+
+    test('where the cap leaves retransmuting worth less than selling, the row sells and says so', async () => {
+        ranked();
+        // The mock's plain list starts with revive, so insanity binds the retransmuting plan alone
+        liquidity.throttleByItem['/items/insanity'] = 0.01;
+        const cap = bestItems.rowSells.bind(bestItems);
+        const sells = vi
+            .spyOn(bestItems, 'rowSells')
+            .mockImplementation((entry) => (entry.retransmute ? cap(entry) : cap(entry).slice(0, 1)));
+        settings.values.alchemy_bestItems_retransmute = true;
+        bestItems.loadRankings('transmute');
+        await settle();
+        sells.mockRestore();
+        expect(profitCell('invincible').textContent).toBe(formatKMB(5000));
+        expect(profitCell('invincible').title).toContain('Sells every output');
+    });
+
+    test('with no gold rate the box says to set one and the rows stay plain; setting one re-ranks', async () => {
+        ranked();
+        settings.values[GOLD_RATE] = 0;
+        settings.values.alchemy_bestItems_retransmute = true;
+        bestItems.loadRankings('transmute');
+        await settle();
+        expect(boxLabel().textContent).toBe('Include retransmuting (set your gold rate)');
+        expect(names()).toEqual(['dud', 'invincible']);
+
+        const { default: config } = await import('../../core/config.js');
+        config.setSettingValue(GOLD_RATE, 10_000);
+        await settle();
+        expect(boxLabel().textContent).toBe('Include retransmuting');
+        expect(names()).toEqual(['invincible', 'dud']);
+    });
+
+    test('an unpriced book makes the figure a lower bound with a leading ≥', async () => {
+        ranked();
+        delete market.bids['/items/mystic_aura'];
+        settings.values.alchemy_bestItems_retransmute = true;
+        bestItems.loadRankings('transmute');
+        await settle();
+        expect(profitCell('invincible').textContent.startsWith('≥')).toBe(true);
+        expect(profitCell('invincible').title).toContain('Left out, no real sell order: mystic_aura');
+        expect(bestItems.topRow.unpriced).toBe(true);
+    });
+
+    test('the box shows on the Transmute tab alone, and goes with the retransmute setting', async () => {
+        ranked();
+        settings.values.alchemy_bestItems_retransmute = true;
+        bestItems.loadRankings('transmute');
+        await settle();
+        expect(boxLabel().style.display).toBe('flex');
+        expect(box().checked).toBe(true);
+
+        const { default: config } = await import('../../core/config.js');
+        config.setSettingValue('alchemy_retransmute', false);
+        await settle();
+        expect(boxLabel().style.display).toBe('none');
+        expect(names()).toEqual(['dud', 'invincible']);
+
+        settings.values.alchemy_retransmute = true;
+        bestItems.currentType = 'decompose';
+        bestItems.cachedRankings.decompose = [];
+        bestItems.renderTable();
+        expect(boxLabel().style.display).toBe('none');
+        expect(bestItems.retransmuteIncluded()).toBe(false);
+    });
+
+    test('a saved Retransmute/hr sort from an older version becomes the box and the profit sort', () => {
+        settings.values.alchemy_bestItems_sortMode = 'retransmutePerHour';
+        bestItems.handleSortSettingChange();
+        expect(settings.values.alchemy_bestItems_sortMode).toBe('profit');
+        expect(settings.values.alchemy_bestItems_retransmute).toBe(true);
+        expect(bestItems.sortMode).toBe('profit');
     });
 
     describe('clicking a column heading', () => {
@@ -3223,154 +3367,62 @@ describe('the Retransmute/hr sort', () => {
                 arrow.getAttribute('data-mwi-sort-arrow'),
             ]);
         const CATALYST = '/items/catalyst_of_transmutation';
-        // dud, invincible, then two with no retransmute figure of their own: levels, catalysts and profits that tie
+        // Levels, catalysts, XP and profits that tie
         const many = () => {
             fixture();
             bestItems.cachedRankings.transmute = [
                 { ...row('/items/dud', 9000), itemLevel: 60, xpPerHour: 5 },
                 { ...row('/items/invincible', 5000), itemLevel: 40, xpPerHour: 9, catalyst: CATALYST },
-                { ...row('/items/apple', 5000), itemLevel: 40, xpPerHour: 7, profitData: null },
-                { ...row('/items/cheese', -20), itemLevel: 90, xpPerHour: 7, catalyst: CATALYST, profitData: null },
+                { ...row('/items/apple', 5000), itemLevel: 40, xpPerHour: 7 },
+                { ...row('/items/cheese', -20), itemLevel: 90, xpPerHour: 7, catalyst: CATALYST },
             ];
-            sortButton().click();
+            bestItems.renderTable();
         };
 
-        test('sorts by that column and keeps the Retransmute/hr column; a second click reverses it', () => {
+        test('sorts by that column, and a second click reverses it; the saved sort is the button’s', () => {
             many();
-            expect(names()).toEqual(['invincible', 'dud', 'apple', 'cheese']);
-            expect(arrows()).toEqual([['Retransmute/hr', 'desc']]);
-
-            heading('Profit/hr').click();
-            // invincible and apple tie and stay in the ranking's order
-            expect(names()).toEqual(['dud', 'invincible', 'apple', 'cheese']);
-            expect(cells()).toHaveLength(4);
             expect(arrows()).toEqual([['Profit/hr', 'desc']]);
-
             heading('Profit/hr').click();
-            expect(names()).toEqual(['cheese', 'invincible', 'apple', 'dud']);
             expect(arrows()).toEqual([['Profit/hr', 'asc']]);
-            // The saved sort is the button's, not the heading's
-            expect(settings.values.alchemy_bestItems_sortMode).toBe('retransmutePerHour');
+            // invincible and apple tie and stay in the ranking's order
+            expect(names()).toEqual(['cheese', 'invincible', 'apple', 'dud']);
+            heading('XP/hr').click();
+            expect(names()).toEqual(['invincible', 'apple', 'cheese', 'dud']);
+            expect(settings.values.alchemy_bestItems_sortMode).toBe('profit');
         });
 
-        test('a row with no figure stays last in both directions', () => {
-            many();
-            heading('Retransmute/hr').click();
-            expect(arrows()).toEqual([['Retransmute/hr', 'asc']]);
-            expect(names()).toEqual(['dud', 'invincible', 'apple', 'cheese']);
-            expect(
-                cells()
-                    .map((td) => td.textContent)
-                    .slice(2)
-            ).toEqual(['—', '—']);
-            heading('Retransmute/hr').click();
-            expect(names().slice(2)).toEqual(['apple', 'cheese']);
-        });
-
-        test('level, XP, item and catalyst sort too, and rows without a catalyst go last', () => {
+        test('level, item and catalyst sort too, and rows without a catalyst go last both ways', () => {
             many();
             heading('Lvl').click();
             expect(names()).toEqual(['cheese', 'dud', 'invincible', 'apple']);
-            heading('XP/hr').click();
-            expect(names()).toEqual(['invincible', 'apple', 'cheese', 'dud']);
             heading('Item').click();
             expect(names()).toEqual(['apple', 'cheese', 'dud', 'invincible']);
             heading('Catalyst').click();
-            expect(names()).toEqual(['invincible', 'cheese', 'dud', 'apple']);
+            expect(names().slice(2)).toEqual(['dud', 'apple']);
+            heading('Catalyst').click();
+            expect(names().slice(2)).toEqual(['dud', 'apple']);
         });
 
         test('# and a sort button each go back to the ranking', () => {
             many();
             heading('Lvl').click();
             heading('#').click();
-            expect(names()).toEqual(['invincible', 'dud', 'apple', 'cheese']);
-            expect(arrows()).toEqual([['Retransmute/hr', 'desc']]);
-
-            heading('Lvl').click();
-            bestItems.modal.querySelector('[data-mwi-sort-btn="profit"]').click();
             expect(names()).toEqual(['dud', 'invincible', 'apple', 'cheese']);
-            expect(arrows()).toEqual([['Profit/hr', 'desc']]);
+            heading('Lvl').click();
+            bestItems.modal.querySelector('[data-mwi-sort-btn="xp"]').click();
+            expect(names()[0]).toBe('invincible');
+            expect(arrows()).toEqual([['XP/hr', 'desc']]);
         });
 
-        test('a redraw keeps the clicked order, and another tab starts from its own', () => {
+        test('a redraw keeps the clicked order, another tab starts from its own, and the folded header names the best', () => {
             many();
             heading('Lvl').click();
             bestItems.renderTable();
             expect(names()[0]).toBe('cheese');
+            expect(bestItems.topRow.name).toBe('dud');
             bestItems.modal.querySelector('[data-mwi-type-tab="coinify"]').click();
             expect(bestItems.columnSort).toBeNull();
         });
-
-        test('the folded header still names the ranking\u2019s best item', () => {
-            many();
-            heading('Lvl').click();
-            expect(names()[0]).toBe('cheese');
-            expect(bestItems.topRow.name).toBe('invincible');
-        });
-    });
-
-    test('an opened breakdown spans every column, the Retransmute/hr one included', () => {
-        fixture();
-        sortButton().click();
-        bestItems.modal.querySelector('tbody tr').click();
-        const columns = bestItems.modal.querySelectorAll('thead th').length;
-        const breakdown = bestItems.modal.querySelector('.mwi-best-items-breakdown td');
-        expect(Number(breakdown.getAttribute('colspan'))).toBe(columns);
-    });
-
-    test('with no gold rate there is no figure, a dash and the plain order', () => {
-        fixture();
-        settings.values[GOLD_RATE] = 0;
-        bestItems.clearChainCaches();
-        sortButton().click();
-
-        expect(cells().map((td) => td.textContent)).toEqual(['—', '—']);
-        expect(cells()[0].title).toContain('gold rate');
-        expect(names()).toEqual(['dud', 'invincible']);
-    });
-
-    test('an unpriced book makes the figure a lower bound with a leading ≥', () => {
-        fixture();
-        delete market.bids['/items/mystic_aura'];
-        bestItems.clearChainCaches();
-        sortButton().click();
-
-        expect(cells()[0].textContent.startsWith('≥')).toBe(true);
-        expect(cells()[0].title).toContain('Left out, no real sell order: mystic_aura');
-    });
-
-    test('an estimate-only output the plain figure counts is marked estimated, never a lower bound', () => {
-        fixture();
-        market.estimated.add('/items/mystic_aura');
-        bestItems.cachedRankings.transmute.find((r) => r.itemHrid === '/items/invincible').profitData.estimatedOutputs =
-            ['/items/mystic_aura'];
-        bestItems.clearChainCaches();
-        sortButton().click();
-
-        expect(cells()[0].textContent.startsWith('≥')).toBe(false);
-        expect(cells()[0].title).toContain('estimated price for mystic_aura');
-        expect(cells()[0].title).not.toContain('lower bound');
-    });
-
-    test('the button and the sort are gone with the setting off, and on the other tabs', () => {
-        fixture();
-        bestItems.sortMode = 'retransmutePerHour';
-        bestItems.renderTable();
-        expect(sortButton().style.display).toBe('');
-        expect(bestItems.effectiveSortMode()).toBe('retransmutePerHour');
-
-        settings.values.alchemy_retransmute = false;
-        bestItems.renderTable();
-        expect(sortButton().style.display).toBe('none');
-        expect(bestItems.effectiveSortMode()).toBe('profit');
-        expect(cells()).toHaveLength(0);
-
-        settings.values.alchemy_retransmute = true;
-        bestItems.currentType = 'decompose';
-        bestItems.cachedRankings.decompose = [];
-        bestItems.renderTable();
-        expect(sortButton().style.display).toBe('none');
-        expect(bestItems.effectiveSortMode()).toBe('profit');
     });
 
     describe('a market update', () => {
@@ -3387,8 +3439,8 @@ describe('the Retransmute/hr sort', () => {
         const wide = () => bestItems._onMarketUpdate();
         const moved = (...keys) => bestItems._onMarketUpdate({ full: false, keys: new Set(keys) });
 
-        test('re-ranks the open table in the Retransmute sort once the burst settles', () => {
-            sortButton().click();
+        test('re-ranks an open table that counts retransmuting once the burst settles', () => {
+            settings.values.alchemy_bestItems_retransmute = true;
             wide();
             expect(reload).not.toHaveBeenCalled();
             vi.advanceTimersByTime(1000);
@@ -3687,30 +3739,6 @@ describe('the Retransmute/hr sort', () => {
             other.click();
             expect(bestItems.openBreakdownKey).toBeNull();
         });
-    });
-
-    test('changing the gold rate or the setting redraws the open table through the setting listeners', () => {
-        fixture();
-        bestItems.subscribePricingChanges();
-        try {
-            sortButton().click();
-            const before = cells().map((td) => td.textContent);
-
-            // A change made in Settings: time costs more, so the retransmuted books are worth less
-            settings.values[GOLD_RATE] = 40_000;
-            for (const cb of settings.changeListeners[GOLD_RATE] || []) cb(40_000);
-            const after = cells().map((td) => td.textContent);
-            expect(after[0]).not.toBe(before[0]);
-
-            // Turned off while sorted by it: back to Profit/hr, the column gone
-            settings.values.alchemy_retransmute = false;
-            for (const cb of settings.changeListeners.alchemy_retransmute || []) cb(false);
-            expect(cells()).toHaveLength(0);
-            expect(names()).toEqual(['dud', 'invincible']);
-            expect(bestItems.effectiveSortMode()).toBe('profit');
-        } finally {
-            bestItems.unsubscribePricingChanges();
-        }
     });
 });
 

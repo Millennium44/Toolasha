@@ -246,6 +246,48 @@ describe('the closed 8-book group', () => {
     });
 });
 
+describe('what the plan sells', () => {
+    const sold = (result) => Object.fromEntries(result.sells.map((entry) => [entry.itemHrid, entry.unitsPerHour]));
+
+    test('retransmuted books go round until they come out as a sold one, and the extra time is counted', () => {
+        eightBooks();
+        priceBooks();
+        const result = retransmuteValue(plainFor('invincible'));
+        // 500 successes an hour, 62.5 of each book. The seven retransmuted ones (437.5) are run again, 0.4375 of a
+        // retransmuted copy coming back from each attempt: 437.5 / 0.5625 = 777.78 attempts, 0.0625 insanity from each
+        expect(Object.keys(sold(result))).toEqual([hridOf('insanity')]);
+        expect(sold(result)[hridOf('insanity')]).toBeCloseTo(62.5 + 777.777778 * 0.0625, 4);
+        expect(result.extraHours).toBeCloseTo(0.777778, 5);
+    });
+
+    test('a returned input that is credited as input is not sold, and an unretransmuted output is', () => {
+        eightBooks();
+        priceBooks();
+        engine.terms = Object.fromEntries(BOOKS.map((name) => [hridOf(name), terms({ coinCost: 1e6 })]));
+        const result = retransmuteValue(plainFor('revive'));
+        expect(result.differs).toBe(false);
+        expect(sold(result)[hridOf('revive')]).toBeUndefined();
+        expect(sold(result)[hridOf('speed_aura')]).toBeCloseTo(62.5, 6);
+        expect(result.extraHours).toBe(0);
+    });
+
+    test('bulk copies share an attempt, and counts above one multiply what comes out', () => {
+        engine.itemDetails[hridOf('root')] = {
+            alchemyDetail: { transmuteSuccessRate: 1, transmuteDropTable: [row('mid', 1, 10)] },
+        };
+        engine.itemDetails[hridOf('mid')] = {
+            alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [row('end', 0.5, 4)] },
+        };
+        engine.itemDetails[hridOf('end')] = { alchemyDetail: null };
+        engine.sells = { [hridOf('mid')]: 1, [hridOf('end')]: 1000 };
+        engine.terms[hridOf('mid')] = terms({ bulkMultiplier: 5, actionsPerHour: 200 });
+        const result = retransmuteValue(plainFor('root', { successRate: 1, actionsPerHour: 100 }));
+        // 1000 mid an hour: 200 attempts of 5 (one hour), each copy giving 0.5 x 0.5 x 4 = 1 end
+        expect(sold(result)).toEqual({ [hridOf('end')]: 1000 });
+        expect(result.extraHours).toBeCloseTo(1, 9);
+    });
+});
+
 describe('books and tables that are not in the closed group', () => {
     test('an unpriced book is dropped from the sums and the result is partial, never zero', () => {
         eightBooks();

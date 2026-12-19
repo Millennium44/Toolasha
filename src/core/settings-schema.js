@@ -644,7 +644,7 @@ export const settingsGroups = {
                 help:
                     'Under Net Profit, shows what a Transmute earns if you retransmute outputs worth more ' +
                     'transmuted again than sold; shown only when it differs. Time is charged at your gold rate ' +
-                    '(0 = no figure). Adds a Retransmute/hr sort and a Lookup Retransmute choice to Best Items.',
+                    '(0 = no figure). Adds an Include retransmuting box and a Lookup Retransmute choice to Best Items.',
             },
             alchemy_bestItems: {
                 id: 'alchemy_bestItems',
@@ -664,12 +664,11 @@ export const settingsGroups = {
                     { value: 'xp', label: 'XP per hour' },
                     { value: 'decomposeChainPerHour', label: 'Full decompose chain per hour (Decompose tab)' },
                     { value: 'chainOwnStock', label: 'Full decompose chain per hour, items you hold (Decompose tab)' },
-                    { value: 'retransmutePerHour', label: 'Retransmute per hour (Transmute tab)' },
                 ],
                 help:
                     'Which figure the best items table ranks by. The chain modes decompose the item and all it yields, ' +
                     'then sell the rest after tax. The full chain buys the item; the items-you-hold chain uses ' +
-                    'copies you have. Retransmute ranks Transmute at your gold rate. The table buttons change this too.',
+                    'copies you have. The table buttons change this too.',
                 requires: 'alchemy_bestItems',
             },
             alchemy_bestItems_shopPrices: {
@@ -679,6 +678,15 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 help: 'Buys the item at the NPC shop price when that is below the market price, or when the market has no price at all. Only shop offers paid in coins count, only on the buy side, and only in Best Items. The same box sits in the table.',
+                requires: 'alchemy_bestItems',
+            },
+            alchemy_bestItems_retransmute: {
+                id: 'alchemy_bestItems_retransmute',
+                needsPrices: true,
+                label: 'Alchemy panel: Best Items include retransmuting (Transmute)',
+                type: 'checkbox',
+                default: false,
+                help: 'Profit/hr on the Transmute tab counts transmuting the outputs again where that beats selling them, at your gold rate, capped by market volume. Needs the Retransmute figure setting and a gold rate. The same box sits in the table.',
                 requires: 'alchemy_bestItems',
             },
             alchemy_bestItems_gearOnly: {
