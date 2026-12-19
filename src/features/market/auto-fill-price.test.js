@@ -539,6 +539,30 @@ describe('adjustPrice presses the step button matching the strategy, not an inde
         expect(clicks).toEqual([]);
     });
 
+    test.each([
+        ['buy', 'optimistic', { profitCalc_patientTickBuy: true }, ['+']],
+        ['buy', 'optimistic', { profitCalc_patientTickBuy: false }, []],
+        // An instant side has no tick to take, even with its tick left on
+        ['buy', 'hybrid', { profitCalc_patientTickBuy: true }, []],
+        ['sell', 'optimistic', { profitCalc_patientTickSell: true }, ['-']],
+        ['sell', 'optimistic', { profitCalc_patientTickSell: false }, []],
+        ['sell', 'conservative', { profitCalc_patientTickSell: true }, []],
+    ])('follow: %s on %s with %o presses %o', (side, mode, ticks, expected) => {
+        const values = {
+            market_autoFillBuyStrategy: 'follow',
+            market_autoFillSellStrategy: 'follow',
+            profitCalc_pricingMode: mode,
+            ...ticks,
+        };
+        config.getSettingValue.mockImplementation((key, fallback) => values[key] ?? fallback);
+        const { modal, clicks } = orderModalWithPriceRow({
+            header: side === 'buy' ? 'Buy Listing' : 'Sell Listing',
+            price: '1,000',
+        });
+        autoFillPrice.adjustPrice(modal, side === 'buy', side === 'sell');
+        expect(clicks).toEqual(expected);
+    });
+
     test('buy outbid presses + with the ÷2/×2 multiplier wrappers present', () => {
         config.getSettingValue.mockImplementation((key) => (key === 'market_autoFillBuyStrategy' ? 'outbid' : 'match'));
         const { modal, clicks } = orderModalWithPriceRow({

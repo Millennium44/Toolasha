@@ -297,6 +297,17 @@ describe('the dropdown element', () => {
         expect(buy.title).toMatch(/doesn't outbid/);
     });
 
+    test('a strategy that follows the dropdown never disagrees with it', () => {
+        live.values.profitCalc_pricingMode = 'optimistic';
+        live.values.market_autoFillBuyStrategy = 'follow';
+        const buy = createPricingSideSelect('buy');
+        expect(buy.title).not.toMatch(/auto-fill/);
+        live.values.profitCalc_patientTickBuy = true;
+        syncPricingSideSelect(buy);
+        expect(buy.title).not.toMatch(/auto-fill/);
+        expect(live.writes).toEqual([]);
+    });
+
     test('no note while listing auto-fill is switched off, and syncing writes no setting', () => {
         live.values.profitCalc_pricingMode = 'optimistic';
         live.values.market_autoFillSellStrategy = 'undercut';

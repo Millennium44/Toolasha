@@ -7,6 +7,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { parseItemCount } from '../../utils/number-parser.js';
+import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
 import { tradableRangeFrom, clampToRange } from '../../utils/tradable-range.js';
 
 /**
@@ -275,7 +276,7 @@ class AutoFillPrice {
         }
 
         if (isBuyOrder) {
-            const buyStrategy = config.getSettingValue('market_autoFillBuyStrategy', 'match');
+            const buyStrategy = listingAutoFillStrategy('buy');
 
             if (buyStrategy === 'outbid') {
                 controls.inc?.click();
@@ -284,7 +285,7 @@ class AutoFillPrice {
             }
             // If 'match', do nothing (use best buy price as-is)
         } else if (isSellOrder) {
-            const sellStrategy = config.getSettingValue('market_autoFillSellStrategy', 'match');
+            const sellStrategy = listingAutoFillStrategy('sell');
 
             if (sellStrategy === 'undercut') {
                 controls.dec?.click();

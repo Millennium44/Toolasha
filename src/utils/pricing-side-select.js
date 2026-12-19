@@ -74,7 +74,8 @@ export const PRICING_SELECT_BACKGROUND = '#1e1e1e';
 /**
  * The marketplace listing auto-fill strategy per side. These price real orders
  * and are never written from here: a dropdown only mentions a mismatch in its
- * tooltip, because changing a profit view must not change how orders are placed.
+ * tooltip, because changing a profit view must not change how orders are placed
+ * unless the player picked 'follow' for that side ({@link listingAutoFillStrategy}).
  */
 export const AUTO_FILL_STRATEGY_SETTINGS = Object.freeze({
     buy: 'market_autoFillBuyStrategy',
@@ -184,6 +185,19 @@ export function currentPricingSideChoice(side) {
     const mode = config.getSettingValue(PRICING_MODE_SETTING, 'hybrid');
     if (sidesOfPricingMode(mode)[side] === INSTANT_BASIS[side]) return 'instant';
     return isPatientTickOn(side) ? 'patientTick' : 'patient';
+}
+
+/**
+ * How the listing form prices a side, with 'follow' resolved to what the side's pricing dropdown shows: Patient +1
+ * outbids, Patient −1 undercuts, and anything else (an instant side has no listing of its own) matches the best price.
+ * @param {'buy'|'sell'} side - Transaction side
+ * @returns {string} 'outbid' | 'match' | 'undercut'
+ */
+export function listingAutoFillStrategy(side) {
+    const strategy = config.getSettingValue(AUTO_FILL_STRATEGY_SETTINGS[side], 'match');
+    if (strategy !== 'follow') return strategy;
+    if (currentPricingSideChoice(side) !== 'patientTick') return 'match';
+    return side === 'buy' ? 'outbid' : 'undercut';
 }
 
 /**

@@ -60,6 +60,10 @@ Decompose and Coinify routes are now costed in whole runs, matching what Set up 
 
 When prices update mid-lookup, it now finishes and shows its result, then refreshes once, instead of starting over each time.
 
+### New listings can follow your pricing dropdowns
+
+The auto-fill buy and sell price settings have a new Follow choice. With it, a new listing outbids or undercuts by 1 while that side's Marketplace dropdown is on Patient +1 or Patient −1, and matches the best price otherwise.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab

@@ -2047,8 +2047,9 @@ export const settingsGroups = {
                 options: [
                     { value: 'match', label: 'Match best sell price' },
                     { value: 'undercut', label: 'Undercut by 1 (best sell - 1)' },
+                    { value: 'follow', label: 'Follow the Sell pricing dropdown' },
                 ],
-                help: 'When creating sell listings, choose whether to match or undercut the current best sell price. Only the listing form uses this: profit estimates follow the Sell pricing dropdown and its −1 tick, set separately.',
+                help: 'When creating sell listings, choose whether to match or undercut the current best sell price. Follow undercuts by 1 while the Sell pricing dropdown is on Patient −1 and matches otherwise. Only the listing form uses this; it never changes profit estimates.',
             },
             market_autoFillBuyStrategy: {
                 id: 'market_autoFillBuyStrategy',
@@ -2064,8 +2065,9 @@ export const settingsGroups = {
                     { value: 'outbid', label: 'Outbid by 1 (best buy + 1)' },
                     { value: 'match', label: 'Match best buy price' },
                     { value: 'undercut', label: 'Undercut by 1 (best buy - 1)' },
+                    { value: 'follow', label: 'Follow the Buy pricing dropdown' },
                 ],
-                help: 'When creating buy listings, choose whether to outbid, match, or undercut the current best buy price. Only the listing form uses this: profit estimates follow the Buy pricing dropdown and its +1 tick, set separately.',
+                help: 'When creating buy listings, choose whether to outbid, match, or undercut the current best buy price. Follow outbids by 1 while the Buy pricing dropdown is on Patient +1 and matches otherwise. Only the listing form uses this; it never changes profit estimates.',
             },
             market_autoClickMax: {
                 id: 'market_autoClickMax',
