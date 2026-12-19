@@ -6,45 +6,9 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Enhancing: items the game has no artwork for yet
+### Talismans in the Combat Sim's Upgrade tab
 
-An item drawn as its name alone, such as Taurus Slasher on the test server, showed no enhancement calculator and left the E button disabled, and one in the Protection slot was read as no protection. Both are now read by their name.
-
-### Combat Sim: free swaps that lose profit no longer repay "free"
-
-A coffee swap, or any other free change, that loses profit showed "free" under Repay in the Upgrade tab and Compare zones and sorted to the top. It now shows no Repay or ROI.
-
-### Buy window's pro check follows your Buy setting
-
-"Pros earn/lose …/hr" in New Buy Listing priced materials at the ask whatever your Buy setting, so it could say pros lose on a price the Profit/h column showed as a big profit. It now uses that column's figures on its Pro bench, and the hover says whether materials are at the ask or the bid.
-
-### Profit/h follows a Buy or Sell change at once
-
-An order book or View All Enhancement Levels table already on screen kept its old Profit/h figures after you changed a Buy or Sell setting, until prices next moved. It now redraws right away.
-
-### Marketplace sort that counts retransmuting
-
-The sort dropdown has a new "Alchemy + retransmute/hr". It ranks like Alchemy profit/hr, but a transmute also counts retransmuting the outputs worth more that way than sold, matching the item tooltip's Retransmute line. It needs your gold rate set in Settings.
-
-### Alchemy history lines up its rows
-
-Item names in the Transmute, Coinify and Decompose History sit in the middle of their row like the other columns, instead of at the top of tall rows. Catalyst icons and counts are centered in their columns too.
-
-### Queue alchemy waits for you between items
-
-After an item is queued, the Queue alchemy panel shows what comes next and opens it only when you press Next, instead of swapping the alchemy panel to it right away.
-
-### Instead of selling shows the total rate too
-
-With a gold rate set, each "Instead of selling" line now leads with the full gain per hour over selling, then how much of it is over your gold rate, so it reads against the other hourly figures without adding the two up.
-
-### Decomposing pouches counts the coins
-
-Decompose figures left out the coins a pouch gives back (50M for a Gluttonous or Guzzling Pouch) and called them an unpriced output, so a decompose that pays could show as a big loss. Tooltips, Best Items, the Alchemy panel, the collection planner and the decompose history now count them at face value.
-
-### Best Items sorts by any column
-
-Click a column heading in the alchemy Best Items table to sort by it, and again to reverse it. Click # for the chosen sort's own order.
+A new Talismans box beside Equipment tries your spare combat talismans in each belt slot, free since you own them, and the best rerolls of the ones you wear, costed in orbs. Reroll rows need a Talisman lines ranking first. It starts off and covers your own character only.
 
 ### Best Items counts retransmuting in Profit/hr
 
@@ -54,46 +18,44 @@ The Transmute tab has an Include retransmuting box in place of the Retransmute/h
 
 Transmute, Decompose and Coinify profit leaves out only the copies of each output the market does not take; one slow seller no longer cuts what the other books earn. A Volume cap box in Best Items turns the cap off for that table.
 
-### Combat Sim: a worse talisman you own no longer reads "free"
+### Decomposing pouches counts the coins
 
-In the Upgrade tab and Compare zones, swapping in an owned talisman that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.
+Decompose figures left out the coins a pouch gives back (50M for a Gluttonous or Guzzling Pouch) and called them an unpriced output, so a decompose that pays could show as a big loss. Tooltips, Best Items, the Alchemy panel, the collection planner and the decompose history now count them at face value.
 
-### Loadouts saved before the belts were renamed
+### Instead of selling shows the total rate too
 
-On the test server, the Combat Sim and Lab Skilling dropped the belt and every talisman from a loadout saved under the belt's old name. They now load, and will on the live server once the rename ships there.
+With a gold rate set, each "Instead of selling" line now leads with the full gain per hour over selling, then how much of it is over your gold rate, so it reads against the other hourly figures without adding the two up.
 
-### Alchemy Lookup: the header agrees with its table
+### Best Items sorts by any column
 
-- "Best saves" names the table's best route, never one whose catalyst or tea has no price while a full one exists, and never a loss.
-- A drop you keep is marked estimated only when its own buy price is.
-- The old item's buttons no longer act while a new item is worked out, a typed price takes 1k, and a fractional amount is rounded up everywhere.
+Click a column heading in the alchemy Best Items table to sort by it, and again to reverse it. Click # for the chosen sort's own order.
 
-### Queue alchemy walk: stacks too small to use
+### Marketplace sort that counts retransmuting
 
-The walk skips a stack smaller than one action takes instead of offering a step and catalysts for it. An Iron Cow character is no longer told to buy a catalyst.
+The sort dropdown has a new "Alchemy + retransmute/hr". It ranks like Alchemy profit/hr, but a transmute also counts retransmuting the outputs worth more that way than sold, matching the item tooltip's Retransmute line. It needs your gold rate set in Settings.
 
-### Reroll advisor follows price changes
+### Queue alchemy waits for you between items
 
-An open advisor now updates its coin costs when market prices refresh, you change a custom price, or you gain a level. Before, it kept the old costs until your talismans or items changed.
+After an item is queued, the Queue alchemy panel shows what comes next and opens it only when you press Next, instead of swapping the alchemy panel to it right away.
 
-### Small fixes from an audit
+### Buy window's pro check follows your Buy setting
 
-- Typing 8.2m in an amount box now saves exactly 8,200,000.
-- Clearing a number box in What's New keeps the saved value instead of setting 0.
-- Switch weapon redraws when you change All Zones' Score scale.
-- The Pro Enhancer line says "make nothing" instead of "earn 0/hr".
+"Pros earn/lose …/hr" in New Buy Listing priced materials at the ask whatever your Buy setting, so it could say pros lose on a price the Profit/h column showed as a big profit. It now uses that column's figures on its Pro bench, and the hover says whether materials are at the ask or the bid.
 
-### Combat Sim: update a saved party
+### Profit/h follows a Buy or Sell change at once
 
-Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. Saved parties on the Party tab have the button too, and anyone who stays keeps their picks and auras. It asks once before overwriting.
+An order book or View All Enhancement Levels table already on screen kept its old Profit/h figures after you changed a Buy or Sell setting, until prices next moved. It now redraws right away.
 
-### Combat Sim: saved teammates with a renamed belt
+### Reroll advisor: suggested lines and a luck range
 
-The Party tab no longer leaves out a saved teammate or party member as "unknown large_talisman_belt" on the test server, where the belts have new names. The same will hold on the live server once the rename ships there.
+- Suggest fills in the lines from your last talisman line ranking and says what it was measured for and how old it is.
+- A luck line shows what half of players, and 9 in 10, spend to reach your target. It is left out for targets too large to track.
+- Each expected orb shows how many you hold and how many you are short.
+- The panel wraps on a phone, and its title no longer says it is for the test server.
 
-### Party tab: picks stay with their player after a sync
+### Talisman orbs priced at the cheaper of buying and crafting
 
-When a sync reordered a locked-in saved party, one player's Try / Always / Never pick or auras could show on another. Picks now follow the player, and one changed on another device shows up.
+The reroll advisor and talisman rankings now weigh each orb at its crafting cost when that beats the market price and you have the Crafting level, and name the orbs worth crafting. Your own custom price still always wins.
 
 ### Switch weapon: all zones ranked by Score
 
@@ -105,6 +67,33 @@ When a sync reordered a locked-in saved party, one player's Try / Always / Never
 
 When a style has both at the same tier, each gets its own row, so Taurus Slasher and Sundering Crossbow are ranked beside Regal Sword and Cursed Bow. Before, only the cheaper one ran. A row still waiting to run also names what its cost leaves out.
 
+### Combat Sim: update a saved party
+
+Save party now also lists the parties saved on the Configure tab, each with an Update button that replaces its players and builds with the ones loaded now and keeps its name. Saved parties on the Party tab have the button too, and anyone who stays keeps their picks and auras. It asks once before overwriting.
+
+### Combat Sim: free swaps that lose no longer repay "free"
+
+In the Upgrade tab and Compare zones, a coffee swap, an owned talisman or any other free change that lost profit or DPS showed "free" under Time and Repay and sorted to the top. It now needs a real gain to repay.
+
+### Party tab: picks stay with their player after a sync
+
+When a sync reordered a locked-in saved party, one player's Try / Always / Never pick or auras could show on another. Picks now follow the player, and one changed on another device shows up.
+
+### Alchemy Lookup: the header agrees with its table
+
+- "Best saves" names the table's best route, never one whose catalyst or tea has no price while a full one exists, and never a loss.
+- A drop you keep is marked estimated only when its own buy price is.
+- The old item's buttons no longer act while a new item is worked out, a typed price takes 1k, and a fractional amount is rounded up everywhere.
+
+### Queued Actions: catalyst window and last action
+
+- An endless alchemy row's catalyst count now reads "in 24h" when the 24-hour window is what limits it, since the row's time and material count cover everything you hold.
+- The running action keeps its profit in the queue total through its last unit instead of dropping out when the time left reaches zero.
+
+### Reroll advisor follows price changes
+
+An open advisor now updates its coin costs when market prices refresh, you change a custom price, or you gain a level. Before, it kept the old costs until your talismans or items changed.
+
 ### Reroll advisor: Exchange Orb odds
 
 An Exchange Orb never leaves every line where it was (measured on the test server), so plans that use one now count fewer orbs. With two unlocked lines the swap is certain.
@@ -113,10 +102,25 @@ An Exchange Orb never leaves every line where it was (measured on the test serve
 
 A tab's item count and value sit against the right edge again, and the Queue alchemy button moved to the left, next to the arrow, so it stays put when the edit icons appear.
 
-### Queued Actions: catalyst window and last action
+### Alchemy history lines up its rows
 
-- An endless alchemy row's catalyst count now reads "in 24h" when the 24-hour window is what limits it, since the row's time and material count cover everything you hold.
-- The running action keeps its profit in the queue total through its last unit instead of dropping out when the time left reaches zero.
+Item names in the Transmute, Coinify and Decompose History sit in the middle of their row like the other columns, instead of at the top of tall rows. Catalyst icons and counts are centered in their columns too.
+
+### Market History remembers which date it shows
+
+The Listed date / Last recorded fill choice is saved, so the table opens on the one you picked last.
+
+### Queue alchemy walk: stacks too small to use
+
+The walk skips a stack smaller than one action takes instead of offering a step and catalysts for it. An Iron Cow character is no longer told to buy a catalyst.
+
+### Loadouts and teammates with a renamed belt
+
+On the test server, where the belts have new names, the Combat Sim and Lab Skilling dropped the belt and every talisman from a loadout saved earlier, and the Party tab left out saved teammates as "unknown large_talisman_belt". Both now load, and will on the live server once the rename ships there.
+
+### Enhancing: items the game has no artwork for yet
+
+An item drawn as its name alone, such as Taurus Slasher on the test server, showed no enhancement calculator and left the E button disabled, and one in the Protection slot was read as no protection. Both are now read by their name.
 
 ### Test server: runes patch
 
@@ -124,24 +128,12 @@ A tab's item count and value sit against the right edge again, and the Queue alc
 - The Combat Sim's Test-server rules use the December 18 test data: runes, their drops and the craftable talisman orbs.
 - Talisman orbs made from a Reshaping Orb still get a crafting cost when that orb has no market listing.
 
-### Talisman orbs priced at the cheaper of buying and crafting
+### Small fixes from an audit
 
-The reroll advisor and talisman rankings now weigh each orb at its crafting cost when that beats the market price and you have the Crafting level, and name the orbs worth crafting. Your own custom price still always wins.
-
-### Reroll advisor: suggested lines and a luck range
-
-- Suggest fills in the lines from your last talisman line ranking and says what it was measured for and how old it is.
-- A luck line shows what half of players, and 9 in 10, spend to reach your target. It is left out for targets too large to track.
-- Each expected orb shows how many you hold and how many you are short.
-- The panel wraps on a phone, and its title no longer says it is for the test server.
-
-### Market History remembers which date it shows
-
-The Listed date / Last recorded fill choice is saved, so the table opens on the one you picked last.
-
-### Talismans in the Combat Sim's Upgrade tab
-
-A new Talismans box beside Equipment tries your spare combat talismans in each belt slot, free since you own them, and the best rerolls of the ones you wear, costed in orbs. Reroll rows need a Talisman lines ranking first. It starts off and covers your own character only.
+- Typing 8.2m in an amount box now saves exactly 8,200,000.
+- Clearing a number box in What's New keeps the saved value instead of setting 0.
+- Switch weapon redraws when you change All Zones' Score scale.
+- The Pro Enhancer line says "make nothing" instead of "earn 0/hr".
 
 <!-- shipped in 3.101.0 -->
 
