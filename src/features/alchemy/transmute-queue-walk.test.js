@@ -1144,6 +1144,58 @@ describe('the walk', () => {
             expect(walk.skipped).toHaveLength(0);
         });
 
+        describe('the queue rows free now', () => {
+            const crystalOnly = () =>
+                Number(/×(\d+)/.exec(walkPanel().querySelector('[data-role="buy-item"]').textContent)[1]);
+
+            test('steps past the free rows are left out of the offer, and the panel says so', async () => {
+                heldTypeOnly();
+                state.asks[PRIME] = 1000;
+                drawPanel('');
+                state.characterData = { characterInfo: { actionQueueCap: 3 } };
+                // Two rows used by other items: one row free, so only the first step can be queued
+                state.actions = [row(1, SWORD), row(2, CHEESE)];
+                await startWalk([CRYSTAL, GEM]);
+                expect(crystalOnly()).toBe(13);
+                expect(text()).toContain('Left out: catalysts for the last 1 step. Only 1 queue row is free');
+            });
+
+            test('with room for every step nothing is left out, and an unknown queue size is not bounded', async () => {
+                heldTypeOnly();
+                state.asks[PRIME] = 1000;
+                drawPanel('');
+                state.characterData = { characterInfo: { actionQueueCap: 5 } };
+                state.actions = [];
+                await startWalk([CRYSTAL, GEM]);
+                expect(crystalOnly()).toBeGreaterThan(13);
+                expect(text()).not.toContain('Left out');
+                walk.reset();
+
+                // Character data not loaded and no header on the page: unknown, never read as zero free rows
+                state.characterData = null;
+                await startWalk([CRYSTAL, GEM]);
+                expect(crystalOnly()).toBeGreaterThan(13);
+                expect(text()).not.toContain('Left out');
+            });
+
+            test('a step already queued takes no row; rows queued elsewhere shrink the offer while it is open', async () => {
+                heldTypeOnly();
+                state.asks[PRIME] = 1000;
+                drawPanel('');
+                state.characterData = { characterInfo: { actionQueueCap: 4 } };
+                state.actions = [row(1, GEM, null, COINIFY)];
+                await startWalk([CRYSTAL, GEM]);
+                const both = crystalOnly();
+                expect(text()).not.toContain('Left out');
+                // Another tab fills the queue down to one free row
+                state.actions = [row(1, GEM, null, COINIFY), row(2, SWORD), row(3, CHEESE)];
+                emitWs('actions_updated', { endCharacterActions: state.actions });
+                expect(crystalOnly()).toBe(13);
+                expect(crystalOnly()).toBeLessThan(both);
+                expect(text()).toContain('Left out: catalysts for the last 1 step');
+            });
+        });
+
         test('holding one copy of the best catalyst still offers the rest, and a partial purchase still shows what is left', async () => {
             state.inventory = [stack(CRYSTAL, 20), stack(PRIME, 1)];
             state.asks[PRIME] = 1000;

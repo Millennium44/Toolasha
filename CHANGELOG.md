@@ -48,6 +48,10 @@ The two coin amounts in the Bulk Sell rules accept shorthand, and the boxes foll
 
 The walk now counts a queue row only after you press Queue it, and only when it matches what it asked for. A row it cannot tell apart is pointed out instead of counted or queued twice.
 
+### Queue walk's catalyst purchase stops at your free queue rows
+
+The buy step no longer offers catalysts for items the queue has no room for, and says how many it left out.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab

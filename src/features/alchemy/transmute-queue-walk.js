@@ -354,11 +354,18 @@ class TransmuteQueueWalk {
 
     /**
      * The catalysts every step will want, worked out ahead of the first step. Null when none is short and buyable.
-     * @returns {{items: Array, phase: 'offer'}|null}
+     * Bounded by the queue rows free now: each step that will be queued takes one, so the steps past that cannot be
+     * queued before the walk ends with the queue full, and their catalysts are not offered (`leftOut` counts them). A
+     * queue whose size is unknown (character data not loaded, no header) or unlimited is not bounded.
+     * @returns {{items: Array, phase: 'offer', leftOut: number, free: number|null}|null}
      * @private
      */
     _planBuy() {
         const wants = [];
+        const slots = this._slots();
+        const free = slots ? slots.free : null;
+        let taken = 0;
+        let leftOut = 0;
         for (const step of this.steps) {
             // The stack as it is now: one that was consumed or sold needs fewer catalysts, an empty one none (the walk
             // skips it when it reaches it, as _beginStep does for a step no longer held)
@@ -368,6 +375,12 @@ class TransmuteQueueWalk {
             if (this._belowBulk(step)) continue;
             this._chooseCatalyst(step);
             if (this._alreadyQueued(step)) continue;
+            // This step needs a row of its own; with none left it is never reached
+            if (free !== null && taken >= free) {
+                leftOut++;
+                continue;
+            }
+            taken++;
             if (step.catalyst?.best) wants.push({ hrid: step.catalyst.best, count: step.buyCount });
         }
         const items = planCatalystBuys(wants, ownedCatalystCount, (hrid) => {
@@ -376,7 +389,7 @@ class TransmuteQueueWalk {
         });
         // Only a catalyst somebody sells makes the step worth showing
         if (!items.some((item) => item.ask !== null)) return null;
-        return { items, phase: 'offer' };
+        return { items, phase: 'offer', leftOut, free };
     }
 
     /** What stands short now (a catalyst bought, prices arrived): the step moves on when nothing buyable is left. @private */
@@ -1069,6 +1082,8 @@ class TransmuteQueueWalk {
     /** @private */
     _onActionsUpdated(data) {
         if (!this.active) return;
+        // Rows queued elsewhere change how many steps the queue can still hold
+        if (this.buy) this._replanBuy();
         this._takeNewRow(data?.endCharacterActions);
     }
 
@@ -1156,6 +1171,15 @@ class TransmuteQueueWalk {
             }
             const sum = this.buy.items.reduce((acc, item) => acc + (item.cost || 0), 0);
             if (sum > 0) line(`Total ~${formatKMB(sum)} coins`, 'buy-total');
+            if (this.buy.leftOut > 0) {
+                const steps = this.buy.leftOut === 1 ? '1 step' : `${this.buy.leftOut} steps`;
+                const rows = this.buy.free === 1 ? '1 queue row is' : `${this.buy.free} queue rows are`;
+                line(
+                    `Left out: catalysts for the last ${steps}. Only ${rows} free, so the walk ends before it.`,
+                    'buy-left-out',
+                    GAME_COLORS.textDim
+                );
+            }
             line(
                 buying
                     ? 'Buying: use the buy walk, then press Continue (the later steps pick the catalysts you hold).'
