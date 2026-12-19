@@ -187,7 +187,7 @@ function modePricing(modeOf, goldPerHour = 0) {
  *
  * Each setup is costed as the tooltip costs it (`costSource`: cost per target unit plus its time at
  * the gold rate), and each source runs on the setup with the lowest total for `want` units once its
- * held copies are counted. Per source, for `want` units:
+ * held copies and surplus are counted. Per source, for `want` units:
  *   runs        = want / target per action, rounded up to whole runs
  *   cost        = (target the whole runs make) × (cost per unit + time cost per unit) − held discount
  *   inputUnits  = copies of the source the runs use up, net of those a transmute returns
@@ -196,7 +196,8 @@ function modePricing(modeOf, goldPerHour = 0) {
  *   held        = copies of the source you hold, used first and charged at their bid after tax, for the
  *                 copies the runs use up net of those a transmute returns
  *                 (what selling them would pay) instead of the buy price; never free
- *   net saved   = want × target buy price − cost  (null without a real buy price for the target)
+ *   surplus     = what the whole runs make past `want`, at the target's sell price after tax (a floor when it has none)
+ *   net saved   = want × target buy price + surplus − cost  (null without a real buy price for the target)
  * The other outputs are credited inside the cost per unit; `extrasValue` repeats that credit for show.
  *
  * @param {string} targetHrid
@@ -254,6 +255,10 @@ export function computeGetIt(targetHrid, deps) {
                 ? heldUsed * (inputPrice - heldValue)
                 : 0;
         const totalCost = made * effectiveCost - heldDiscount;
+        // One run can make far more than is wanted: the rest is still worth what it sells for
+        const extra = made - want;
+        const surplusPrice = extra > 1e-9 ? (sellOf(targetHrid) ?? null) : 0;
+        const surplusValue = extra > 1e-9 ? extra * (surplusPrice ?? 0) : 0;
         return {
             sourceHrid: source.sourceHrid,
             actionType: source.actionType,
@@ -276,14 +281,16 @@ export function computeGetIt(targetHrid, deps) {
             heldUsed,
             heldDiscount,
             totalCost,
-            netSaved: buyCost === null ? null : buyCost - totalCost,
+            surplusValue,
+            netSaved: buyCost === null ? null : buyCost + surplusValue - totalCost,
             lines: mergeLines(evaluation.lines, runs),
             spend: spendBreakdown(pick.result, runs, inputPrice),
-            partlyUnpriced: evaluation.partlyUnpriced,
-            unpriced: evaluation.unpriced ?? [],
+            partlyUnpriced: evaluation.partlyUnpriced || surplusPrice === null,
+            unpriced: [...(evaluation.unpriced ?? []), ...(surplusPrice === null ? [targetHrid] : [])],
             ignored: evaluation.ignored ?? [],
         };
     };
+    const netCost = (row) => row.totalCost - row.surplusValue;
     const costDeps = { ...deps, priceOf: askOf, ...modePricing(modeOf, goldPerHour), goldPerHour };
     for (const source of sources) {
         // Each setup is costed the tooltip's way (costSource), then the lookup picks by the total for the
@@ -298,8 +305,8 @@ export function computeGetIt(targetHrid, deps) {
             if (!Number.isFinite(row.totalCost)) continue;
             if (
                 !best ||
-                row.totalCost < best.totalCost ||
-                (row.totalCost === best.totalCost && row.effectiveCost < best.effectiveCost)
+                netCost(row) < netCost(best) ||
+                (netCost(row) === netCost(best) && row.effectiveCost < best.effectiveCost)
             ) {
                 best = row;
             }
@@ -310,7 +317,7 @@ export function computeGetIt(targetHrid, deps) {
         }
         rows.push(best);
     }
-    rows.sort((a, b) => a.totalCost - b.totalCost || a.sourceHrid.localeCompare(b.sourceHrid));
+    rows.sort((a, b) => netCost(a) - netCost(b) || a.sourceHrid.localeCompare(b.sourceHrid));
     return { targetAsk: targetAsk ?? null, want, buyCost, rows, unpricedSources, truncated: Boolean(deps.truncated) };
 }
 

@@ -649,6 +649,8 @@ export class AlchemyLookupPanel {
             savingPerUnit: priced ? fig.savingPerUnit : null,
             effectiveCost: fig.costPerUnit,
             runs: fig.runs,
+            // The calculator's saving is for the amount wanted, so no spare ones are counted in it
+            made: undefined,
             // Repeat on the source takes its own actions only; other outputs transmuted again follow after it
             sourceRuns: fig.sourceRuns ?? fig.runs,
             retransmutes: fig.retransmutes ?? [],
@@ -1163,7 +1165,7 @@ export class AlchemyLookupPanel {
                           : '') +
                       `For ${qtyText(getIt.want)}: ${signed(row.netSaved)}.` +
                       (row.made > getIt.want + 1e-9
-                          ? ` Whole runs make ${qtyText(Math.ceil(row.made - 1e-9))}, and the cost is for all of them.`
+                          ? ` Whole runs make ${qtyText(Math.ceil(row.made - 1e-9))}, and the spare ones count at their sell price.`
                           : '') +
                       (short
                           ? ` Catalyst/tea not counted (spend of ${row.spendIncomplete.map(itemName).join(', ')} has no price): the saving is at most this.`

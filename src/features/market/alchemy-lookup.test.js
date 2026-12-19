@@ -361,6 +361,36 @@ describe('computeGetIt', () => {
         expect(one.totalCost).toBeGreaterThan(1 * one.effectiveCost);
     });
 
+    test('a run that makes far more than is wanted is credited for the spare ones at their sell price', () => {
+        // 10 target per run and one wanted: the run's cost is for ten, and nine are left to sell
+        const ten = { dropTable: [{ itemHrid: TARGET, dropRate: 1, minCount: 10, maxCount: 10 }] };
+        const base = depsFor({ want: 1 });
+        const details = (hrid) => {
+            const item = base.getItemDetails(hrid);
+            return hrid === BOOK_B
+                ? { ...item, alchemyDetail: { ...item.alchemyDetail, transmuteDropTable: ten.dropTable } }
+                : item;
+        };
+        const deps = {
+            ...base,
+            getItemDetails: details,
+            candidatesOf: (_type, hrid) => [run(hrid, { successRate: 1 })],
+        };
+        const row = computeGetIt(TARGET, deps).rows.find((r) => r.sourceHrid === BOOK_B);
+        expect(row.made).toBe(10);
+        expect(row.surplusValue).toBeCloseTo(9 * base.sellOf(TARGET), 6);
+        expect(row.netSaved).toBeCloseTo(base.askOf(TARGET) + row.surplusValue - row.totalCost, 6);
+        expect(row.netSaved).toBeGreaterThan(0);
+        // No sell price for the target: the saving is a floor, and says so
+        const unsold = computeGetIt(TARGET, {
+            ...deps,
+            sellOf: (hrid) => (hrid === TARGET ? null : base.sellOf(hrid)),
+        }).rows.find((r) => r.sourceHrid === BOOK_B);
+        expect(unsold.surplusValue).toBe(0);
+        expect(unsold.partlyUnpriced).toBe(true);
+        expect(unsold.unpriced).toContain(TARGET);
+    });
+
     test('no sources at all, and a want of 0', () => {
         expect(computeGetIt(TARGET, depsFor({ sources: [] })).rows).toEqual([]);
         const zero = computeGetIt(TARGET, depsFor({ want: 0 }));

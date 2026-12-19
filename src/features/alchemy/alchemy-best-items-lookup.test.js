@@ -673,7 +673,7 @@ describe('the Lookup tab', () => {
             const row = rowFor('Elusiveness');
             expect(row.children[5].textContent).toMatch(/^1 runs/);
             expect(row.children[4].title).toContain('Whole runs make');
-            expect(row.children[4].title).toContain('the cost is for all of them');
+            expect(row.children[4].title).toContain('the spare ones count at their sell price');
         });
 
         test('with no stock and no buying (Iron Cow) Set up is disabled and says why', async () => {
