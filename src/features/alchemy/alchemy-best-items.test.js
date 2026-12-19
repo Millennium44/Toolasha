@@ -3285,6 +3285,26 @@ describe('the Include retransmuting box', () => {
         expect(profitCell('invincible').textContent).toBe(`${formatKMB(Math.round(ADJUSTED / 2))}vol-capped`);
     });
 
+    test('the rows paint plain at once, the figure follows in slices, and a ranking replaced meanwhile never lands', async () => {
+        ranked();
+        settings.values.alchemy_bestItems_retransmute = true;
+        // Every row ends its slice
+        let now = 1_000_000;
+        const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+        try {
+            const first = bestItems.loadRankings('transmute');
+            expect(profitCell('invincible').textContent).toBe(`${formatKMB(5000)}checking…`);
+            const second = bestItems.loadRankings('transmute');
+            const calls = liquidity.calls.length;
+            await first;
+            expect(liquidity.calls.length - calls).toBeLessThanOrEqual(5);
+            await second;
+        } finally {
+            clock.mockRestore();
+        }
+        expect(profitCell('invincible').textContent).toBe(formatKMB(Math.round(ADJUSTED)));
+    });
+
     test('where the cap leaves retransmuting worth less than selling, the row sells and says so', async () => {
         ranked();
         // The mock's plain list starts with revive, so insanity binds the retransmuting plan alone

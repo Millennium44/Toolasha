@@ -151,8 +151,8 @@ export const PANEL_TABS = [
 const INVENTORY_REDRAW_MS = 400;
 /** Longest gap between writes of the market-volume sweep's count (also the delay before it first shows) */
 const CHECK_PROGRESS_INTERVAL_MS = 250;
-/** How long the own-stock sweep works before handing the browser a frame */
-const OWN_STOCK_SLICE_MS = 10;
+/** How long the own-stock sweep and the retransmute figures work before handing the browser a frame */
+const WORK_SLICE_MS = 10;
 
 /** The sort modes that rank by a whole decompose chain */
 /** How long market updates are held before the open table re-ranks, so a burst is one re-rank */
@@ -793,7 +793,7 @@ class AlchemyBestItems {
         const unpriced = new Set();
         const rows = rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn(), unpricedInto: unpriced });
         this.unpricedEligible[alchemyType] = unpriced;
-        return this.retransmuteIncluded(alchemyType) ? rows.map((row) => this.withRetransmute(row)) : rows;
+        return rows;
     }
 
     /**
@@ -816,6 +816,26 @@ class AlchemyBestItems {
             plainProfitPerHour: row.profitPerHour,
             retransmute: outcome,
         };
+    }
+
+    /**
+     * {@link withRetransmute} over a whole ranking, a slice at a time: every row reads a dozen books' terms, so in one go
+     * a full Transmute ranking freezes the page.
+     * @param {Array<Object>} rows
+     * @param {() => boolean} isCurrent - False once another ranking has replaced this one
+     * @returns {Promise<Array<Object>>}
+     */
+    async withRetransmutes(rows, isCurrent) {
+        const counted = [];
+        let sliceStart = Date.now();
+        for (const row of rows) {
+            counted.push(this.withRetransmute(row));
+            if (Date.now() - sliceStart < WORK_SLICE_MS) continue;
+            await yieldToBrowser();
+            if (!isCurrent()) return rows;
+            sliceStart = Date.now();
+        }
+        return counted;
     }
 
     /**
@@ -988,7 +1008,7 @@ class AlchemyBestItems {
      * `calculateRankings` is synchronous — nothing about it touches the
      * network — so there was never a reason the table had to sit blank until
      * every row's liquidity check had also answered. Rows paint now, each
-     * carrying its true uncapped figure (never a zero standing in for "not
+     * carrying its true uncapped figure, retransmuting not yet counted (never a zero standing in for "not
      * known yet") and `capPending: true`; {@link withLiquidityCaps} then runs
      * in the background, and the table is redrawn once with the bounded
      * figures when it settles.
@@ -1029,7 +1049,13 @@ class AlchemyBestItems {
         // this sweep's identity, so an older sweep can never write over a newer one's count.
         this.startCheckProgress(pending);
 
-        return this.withLiquidityCaps(raw, (done, total) => this.reportCheckProgress(pending, done, total))
+        const isCurrent = () => this.cachedRankings[alchemyType] === pending;
+        const cap = (rows) =>
+            this.withLiquidityCaps(rows, (done, total) => this.reportCheckProgress(pending, done, total));
+        const sweep = this.retransmuteIncluded(alchemyType)
+            ? this.withRetransmutes(raw, isCurrent).then((rows) => (isCurrent() ? cap(rows) : rows))
+            : cap(raw);
+        return sweep
             .then((bounded) => {
                 // A tab switch, or a reopen, since this sweep started would have
                 // replaced the cached array already — a sweep landing late has
@@ -1721,7 +1747,7 @@ class AlchemyBestItems {
                     held: count,
                 });
                 // The awaits above resolve as microtasks, so without a real yield the sweep is one long task
-                if (performance.now() - sliceStart > OWN_STOCK_SLICE_MS) {
+                if (performance.now() - sliceStart > WORK_SLICE_MS) {
                     await yieldToBrowser();
                     if (sweep !== this.ownStockSweep) return;
                     sliceStart = performance.now();
