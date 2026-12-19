@@ -40,6 +40,19 @@ export function renderActionItemRequirements({ panel, actionDetails }) {
 }
 
 let detach = null;
+let titleObserver = null;
+
+/**
+ * Draw an opened panel's warning and follow its title. Going from one action to another of the same skill (a refined
+ * piece to its base) reuses the mounted panel, so no new panel appears and the old item's warning would stay.
+ * @param {Object} context - Resolved action panel and details
+ */
+function watchPanel(context) {
+    renderActionItemRequirements(context);
+    // Observing the same title again is a no-op; a closed panel's title is dropped with its node
+    if (context.nameElement)
+        titleObserver?.observe(context.nameElement, { childList: true, characterData: true, subtree: true });
+}
 
 /** Refresh current action outputs and all already-rendered Watch/advisor warning slots. */
 function refresh() {
@@ -51,15 +64,19 @@ function refresh() {
 /** Start once with the existing action-panel observer; no polling or game actions. */
 export function initializeItemRequirementWarnings() {
     if (detach) return;
-    detach = onDetailPanel(renderActionItemRequirements);
+    titleObserver = new MutationObserver(refresh);
+    detach = onDetailPanel(watchPanel);
     for (const event of EVENTS) dataManager.on(event, refresh);
-    refresh();
+    for (const panel of document.querySelectorAll(PANEL_SELECTOR)) watchPanel(resolveDetailPanel(panel));
+    refreshItemRequirementWarnings();
 }
 
 /** Remove listeners and our action-panel nodes when the observer is disabled. */
 export function cleanupItemRequirementWarnings() {
     detach?.();
     detach = null;
+    titleObserver?.disconnect();
+    titleObserver = null;
     for (const event of EVENTS) dataManager.off(event, refresh);
     document.querySelectorAll(`.${CLASS}`).forEach((node) => node.remove());
 }

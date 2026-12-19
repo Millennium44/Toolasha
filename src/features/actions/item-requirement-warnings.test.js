@@ -14,7 +14,11 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../utils/action-panel-helper.js', () => ({
     PANEL_SELECTOR: '[data-action]',
-    resolveDetailPanel: (panel) => ({ panel, actionDetails: game.actions[panel.dataset.action] }),
+    resolveDetailPanel: (panel) => ({
+        panel,
+        nameElement: panel.querySelector('.SkillActionDetail_name__x'),
+        actionDetails: game.actions[panel.dataset.action],
+    }),
     onDetailPanel: (callback) => {
         game.subscribers.add(callback);
         return () => game.subscribers.delete(callback);
@@ -70,6 +74,53 @@ describe('equipment output warnings', () => {
         expect(node.querySelector('.SkillActionDetail_outputItems__x').nextElementSibling.className).toBe(
             'mwi-action-item-requirements'
         );
+    });
+    test('warns for a refined Explorer piece, which is crafted five levels before it can be worn', () => {
+        const hat = '/items/explorers_hat_refined';
+        game.details[hat] = {
+            name: "Explorer's Hat (R)",
+            equipmentDetail: {
+                levelRequirements: [
+                    { skillHrid: '/skills/cooking', level: 115 },
+                    { skillHrid: '/skills/brewing', level: 115 },
+                ],
+            },
+        };
+        game.skills = [
+            { skillHrid: '/skills/tailoring', level: 110 },
+            { skillHrid: '/skills/cooking', level: 112 },
+            { skillHrid: '/skills/brewing', level: 115 },
+        ];
+        game.actions.refine = {
+            levelRequirement: { skillHrid: '/skills/tailoring', level: 110 },
+            upgradeItemHrid: '/items/explorers_hat',
+            outputItems: [{ itemHrid: hat, count: 1 }],
+        };
+        const node = panel();
+        render(node);
+        expect(node.textContent).toContain('Needs Cooking 115 (you: 112)');
+        expect(node.textContent).not.toContain('Brewing');
+    });
+    test('an open panel the game reuses for another action redraws when its title changes', async () => {
+        const node = panel();
+        const title = document.createElement('div');
+        title.className = 'SkillActionDetail_name__x';
+        title.textContent = 'Refined Boots';
+        node.prepend(title);
+        initializeItemRequirementWarnings();
+        expect(node.textContent).toContain('Needs Defense 95');
+        node.dataset.action = 'food';
+        title.firstChild.data = 'Tea';
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(node.querySelector('.mwi-action-item-requirements')).toBeNull();
+        node.dataset.action = 'refine';
+        title.firstChild.data = 'Refined Boots';
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(node.textContent).toContain('Needs Defense 95');
+        cleanupItemRequirementWarnings();
+        title.firstChild.data = 'Tea';
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(node.querySelector('.mwi-action-item-requirements')).toBeNull();
     });
     test('refreshing identical DOM is mutation-free and repeated dispatch never duplicates warnings', async () => {
         const node = panel();

@@ -26,6 +26,10 @@ The "not equipped" warning treats each old piece, its Explorer upgrade and the r
 
 With auto-detect off, the calculator's gloves now have a type: Enchanted, Explorer's or Explorer's â˜…. Your saved gloves stay Enchanted, and the new choices show once the game has them.
 
+### "Cannot wear this yet" warning follows the open recipe
+
+Going from one recipe to another of the same skill, such as a refined piece to its base, could leave the last item's level warning up or show none. It now updates with the recipe, Explorer gear included.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab
