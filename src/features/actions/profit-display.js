@@ -14,7 +14,7 @@ import { parseItemHash } from '../../utils/item-hash.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { formatWithSeparator, formatPercentage, formatLargeNumber } from '../../utils/formatters.js';
 import { createCollapsibleSection } from '../../utils/ui-components.js';
-import { findActionInput, attachInputListeners } from '../../utils/action-panel-helper.js';
+import { findActionInput, attachInputListeners, resolveDetailPanel } from '../../utils/action-panel-helper.js';
 import {
     calculateProfitPerAction,
     calculateProductionActionTotalsFromBase,
@@ -252,9 +252,21 @@ export async function displayGatheringProfit(panel, actionHrid, dropTableSelecto
     }
 }
 
+/**
+ * Whether the game switched this panel to another action while its figures were being worked out.
+ * @param {HTMLElement} panel
+ * @param {string} actionHrid - The action the figures are for
+ * @returns {boolean}
+ */
+function showsAnotherAction(panel, actionHrid) {
+    const shown = resolveDetailPanel(panel).actionHrid;
+    return Boolean(shown) && shown !== actionHrid;
+}
+
 async function renderGatheringProfit(panel, actionHrid, dropTableSelector, gatheringActionType) {
     // Calculate profit
     const profitData = await calculateGatheringProfit(actionHrid);
+    if (showsAnotherAction(panel, actionHrid)) return;
     if (!profitData) {
         console.error('❌ Gathering profit calculation failed for:', actionHrid);
         return;
@@ -914,6 +926,7 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
     const profitData = await calculateProductionProfit(actionHrid, {
         upgradeItemLevel: queuedUpgradeLevel(actionHrid),
     });
+    if (showsAnotherAction(panel, actionHrid)) return;
     if (!profitData) {
         console.error('❌ Production profit calculation failed for:', actionHrid);
         return;

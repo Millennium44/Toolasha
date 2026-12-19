@@ -1216,6 +1216,7 @@ class CraftingPlanDisplay {
         // under would keep showing a previous item's plan — and holding that
         // item's claim — under a title that no longer names it.
         let currentActionHrid = actionHrid;
+        let ui = null;
 
         const rebuild = () => {
             const resolved = resolveDetailPanel(panel).actionHrid || currentActionHrid;
@@ -1227,6 +1228,8 @@ class CraftingPlanDisplay {
             if (existing) existing.remove();
 
             const newUI = buildPlanUI(currentActionHrid, rebuild, wasOpen, panel);
+            // What `position` puts back if the section is taken out: never an earlier action's
+            ui = newUI;
             if (newUI) {
                 const profitSection = panel.querySelector('[data-mwi-profit-display]');
                 if (profitSection) {
@@ -1244,8 +1247,13 @@ class CraftingPlanDisplay {
         };
         this.rebuildFns.set(panel, rebuild);
 
-        const ui = buildPlanUI(currentActionHrid, rebuild, false, panel);
-        if (!ui) return;
+        ui = buildPlanUI(currentActionHrid, rebuild, false, panel);
+        if (!ui) {
+            // Nothing to follow for this action. The game may switch this panel to one that has a plan,
+            // which then attaches in full
+            this.processedPanels.delete(panel);
+            return;
+        }
 
         this.activePanels.add(panel);
 
@@ -1283,14 +1291,14 @@ class CraftingPlanDisplay {
                     if (existing.nextElementSibling !== profitSection) {
                         profitSection.parentNode.insertBefore(existing, profitSection);
                     }
-                } else {
+                } else if (ui) {
                     profitSection.parentNode.insertBefore(ui, profitSection);
                 }
                 return;
             }
 
             // Fallback: append to panel
-            if (!existing) panel.appendChild(ui);
+            if (!existing && ui) panel.appendChild(ui);
         };
 
         position();

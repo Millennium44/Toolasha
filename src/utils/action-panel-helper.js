@@ -136,24 +136,31 @@ let actionsUpdatedHandler = null;
 function runSharedRefresh() {
     refreshTimer = null;
     if (refreshCallbacks.size === 0) return;
-    const panels = document.querySelectorAll(PANEL_SELECTOR);
-    panels.forEach((panel) => {
-        const inputField = findActionInput(panel);
-        if (!inputField) return;
-        const value = inputField.value;
-        for (const callback of refreshCallbacks) {
-            try {
-                callback(panel, value);
-            } catch (error) {
-                console.error('[ActionPanelHelper] Refresh callback failed:', error);
-            }
+    document.querySelectorAll(PANEL_SELECTOR).forEach((panel) => refreshPanel(panel));
+}
+
+/**
+ * Run every registered refresh callback for one mounted panel.
+ * @param {HTMLElement} panel
+ * @private
+ */
+function refreshPanel(panel) {
+    const inputField = findActionInput(panel);
+    if (!inputField) return;
+    const value = inputField.value;
+    for (const callback of refreshCallbacks) {
+        try {
+            callback(panel, value);
+        } catch (error) {
+            console.error('[ActionPanelHelper] Refresh callback failed:', error);
         }
-    });
+    }
 }
 
 /**
  * Re-run `callback` for every mounted action panel whenever the action queue
- * changes — through one debounced `actions_updated` subscription and one
+ * changes, and for one panel when the game switches it to another action (see
+ * `ActionPanelDispatcher`) — through one debounced `actions_updated` subscription and one
  * document scan shared by every feature that asks, rather than a subscription
  * and a scan apiece. The queue changes arrive in bursts (an action finishing
  * sends several), and each subscriber used to rescan the document for each.
@@ -192,6 +199,8 @@ export function onActionPanelsRefresh(callback) {
  *   a span injected into the title by a feature does not poison the lookup)
  * @property {string|null} actionHrid - The action the title names, or null
  * @property {Object|null} actionDetails - dataManager's details for that action, or null
+ * @property {boolean} [reused] - True when the panel was already open and the game switched it to
+ *   this action, rather than mounting a new one
  */
 
 /**
@@ -210,6 +219,12 @@ export function onActionPanelsRefresh(callback) {
  * one another and rely on it. The class handler is registered on the first
  * subscription and removed with the last, so an unsubscribe-resubscribe
  * cycle lands where a fresh registration would have.
+ *
+ * A dispatcher given `onReuse` also follows the titles of the panels it has
+ * resolved: going from one action to another of the same skill keeps the mounted
+ * panel and only rewrites its content, so no class handler fires. Each subscriber
+ * then runs again with `reused: true`, and `onReuse` after them. A subscriber that
+ * attaches listeners guards against a panel it already has.
  * @private
  */
 class ActionPanelDispatcher {
@@ -222,8 +237,10 @@ class ActionPanelDispatcher {
      * @param {Object} [options]
      * @param {boolean} [options.identifyFirst=true] - Whether `identify` runs before the name match;
      *   false when it is costly (a React tree walk), so an English title answers for nothing
+     * @param {function(HTMLElement): void} [options.onReuse] - Follow the titles, and run this with a
+     *   panel whose action changed, after the subscribers
      */
-    constructor(name, className, nameSelector, identify, { identifyFirst = true } = {}) {
+    constructor(name, className, nameSelector, identify, { identifyFirst = true, onReuse = null } = {}) {
         this.name = name;
         this.identifyFirst = identifyFirst;
         this.className = className;
@@ -233,6 +250,41 @@ class ActionPanelDispatcher {
         this.unregister = null;
         /** @type {WeakMap<HTMLElement, {actionName: string, actionHrid: string}>} */
         this.cache = new WeakMap();
+        this.onReuse = onReuse;
+        /** @type {MutationObserver|null} */
+        this.titleObserver = null;
+        /** The action name last handed to the subscribers, per title element. @type {WeakMap<HTMLElement, string>} */
+        this.titles = new WeakMap();
+    }
+
+    /**
+     * Follow a panel's title, once. Only while someone subscribes.
+     * @param {HTMLElement|null} nameElement
+     * @param {string} actionName
+     */
+    followTitle(nameElement, actionName) {
+        if (!this.titleObserver || !actionName || this.titles.has(nameElement)) return;
+        this.titles.set(nameElement, actionName);
+        this.titleObserver.observe(nameElement, { childList: true, characterData: true, subtree: true });
+    }
+
+    /**
+     * Hand a panel to the subscribers again when its title names another action. A feature
+     * adding its own node to the title does not change the title's own text.
+     * @param {MutationRecord[]} records
+     */
+    handleTitleChanges(records) {
+        for (const { target } of records) {
+            const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
+            const nameElement = element?.closest(this.nameSelector);
+            const panel = nameElement?.closest(`[class*="${this.className}"]`);
+            if (!panel) continue;
+            const actionName = directText(nameElement);
+            if (!actionName || this.titles.get(nameElement) === actionName) continue;
+            this.titles.set(nameElement, actionName);
+            this.dispatch(panel, true);
+            this.onReuse(panel);
+        }
     }
 
     /**
@@ -244,6 +296,7 @@ class ActionPanelDispatcher {
     resolve(panel) {
         const nameElement = panel.querySelector(this.nameSelector);
         const actionName = nameElement ? directText(nameElement) : '';
+        this.followTitle(nameElement, actionName);
         let actionHrid = null;
         if (actionName) {
             const cached = this.cache.get(panel);
@@ -268,9 +321,11 @@ class ActionPanelDispatcher {
      * Hand one appeared panel to every subscriber, in order. A subscriber that
      * throws is reported and skipped, as it would be were it its own handler.
      * @param {HTMLElement} panel
+     * @param {boolean} [reused=false] - Whether the panel was already open on another action
      */
-    dispatch(panel) {
+    dispatch(panel, reused = false) {
         const context = this.resolve(panel);
+        if (reused) context.reused = true;
         // A snapshot, so a subscriber unsubscribing mid-dispatch does not
         // shift the ones after it
         for (const callback of [...this.subscribers]) {
@@ -289,6 +344,10 @@ class ActionPanelDispatcher {
     subscribe(callback) {
         this.subscribers.push(callback);
         if (!this.unregister) {
+            if (this.onReuse && typeof MutationObserver !== 'undefined') {
+                this.titleObserver = new MutationObserver((records) => this.handleTitleChanges(records));
+                this.titles = new WeakMap();
+            }
             this.unregister = domObserver.onClass(this.name, this.className, (panel) => this.dispatch(panel));
         }
         let active = true;
@@ -300,6 +359,8 @@ class ActionPanelDispatcher {
             if (this.subscribers.length === 0 && this.unregister) {
                 this.unregister();
                 this.unregister = null;
+                this.titleObserver?.disconnect();
+                this.titleObserver = null;
             }
         };
     }
@@ -325,7 +386,7 @@ const detailPanels = new ActionPanelDispatcher(
     // The modal draws no hrid-keyed icon of its own, but its component props name the action. That
     // is a whole-tree walk, so an English title, which costs nothing, is tried first
     (panel) => getActionHridFromFiber(panel),
-    { identifyFirst: false }
+    { identifyFirst: false, onReuse: (panel) => refreshPanel(panel) }
 );
 const actionTiles = new ActionPanelDispatcher(
     'ActionPanelHelper-ActionTile',

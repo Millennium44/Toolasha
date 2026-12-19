@@ -1609,6 +1609,37 @@ describe('the lifetime of a plan’s claim', () => {
         expect([...ledger.owners]).toEqual([]);
     });
 
+    test('the last item’s plan never comes back when another feature clears the section', async () => {
+        craftingPlanDisplay.initialize();
+        const panel = mountPanel();
+        panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
+        panels.resolvedActionHrid = '/actions/crafting/oak_bow';
+        panels.refreshSubscriber(panel);
+
+        // The quick inputs remove every section before drawing their own
+        panel.querySelector('[data-mwi-plan-owner]').remove();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(
+            [...panel.querySelectorAll('[data-mwi-plan-owner]')].map((el) => el.getAttribute('data-mwi-plan-owner'))
+        ).toEqual(['craftingPlan:/items/oak_bow']);
+    });
+
+    test('a panel opened on an action with no plan attaches in full when switched to one that has', () => {
+        craftingPlanDisplay.initialize();
+        const panel = mountPanel();
+        panels.subscriber({ panel, actionHrid: '/actions/milking/cow' });
+        expect(panel.querySelector('[data-mwi-plan-owner]')).toBeNull();
+        const listeners = panels.attachCalls.length;
+
+        panels.resolvedActionHrid = '/actions/crafting/oak_bow';
+        panels.subscriber({ panel, actionHrid: '/actions/crafting/oak_bow', reused: true });
+        panels.refreshSubscriber(panel);
+
+        expect(panel.querySelectorAll('[data-mwi-plan-owner]')).toHaveLength(1);
+        expect(panels.attachCalls).toHaveLength(listeners + 1);
+    });
+
     test('a panel reused for the same action’s node changes nothing and sweeps no claim', () => {
         craftingPlanDisplay.initialize();
         const panel = mountPanel();

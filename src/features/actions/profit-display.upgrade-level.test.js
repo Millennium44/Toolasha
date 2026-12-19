@@ -75,6 +75,12 @@ vi.mock('../../utils/calibration-badge.js', () => ({
     appendCalibrationBadge: () => {},
 }));
 
+vi.mock('../../utils/game-lookups.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getActionHridFromName: (name) =>
+        ({ Plank: '/actions/crafting/plank', 'Upgrade Sword': '/actions/crafting/upgrade_sword' })[name] ?? null,
+}));
+
 const { displayProductionProfit } = await import('./profit-display.js');
 
 const UPGRADE = '/actions/crafting/upgrade_sword';
@@ -123,6 +129,27 @@ async function levelPassed(actionHrid) {
     await displayProductionProfit(panel, actionHrid, '.drop-table');
     return calculateProductionProfitMock.mock.calls[0][1]?.upgradeItemLevel;
 }
+
+describe('a panel switched to another action while its profit is worked out', () => {
+    test('the late figures are dropped', async () => {
+        const panel = document.createElement('div');
+        panel.innerHTML = '<div class="SkillActionDetail_name__3erHV">Plank</div>';
+        document.body.appendChild(panel);
+        let finish;
+        calculateProductionProfitMock.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+        const drawing = displayProductionProfit(panel, PLAIN, '.drop-table');
+        panel.firstChild.firstChild.data = 'Upgrade Sword';
+        finish(profitData());
+        await drawing;
+        expect(panel.querySelector('#mwi-production-profit')).toBeNull();
+
+        calculateProductionProfitMock.mockResolvedValue(profitData());
+        await displayProductionProfit(panel, UPGRADE, '.drop-table');
+        expect(panel.querySelector('#mwi-production-profit')).not.toBeNull();
+        calculateProductionProfitMock.mockReset();
+        document.body.innerHTML = '';
+    });
+});
 
 describe('the production panel prices the queued upgrade stack', () => {
     afterEach(() => {

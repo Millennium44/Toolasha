@@ -10,7 +10,10 @@ import domObserver from '../../core/dom-observer.js';
 import config from '../../core/config.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { getActionHridFromName, getActionHridFromFiber } from '../../utils/game-lookups.js';
-import { onActionTile, resolveActionTile } from '../../utils/action-panel-helper.js';
+import { onActionTile, onDetailPanel, resolveActionTile } from '../../utils/action-panel-helper.js';
+
+/** The action detail panel of a gathering or production action */
+const REGULAR_PANEL_SELECTOR = '[class*="SkillActionDetail_regularComponent"]';
 
 const GATHERING_TYPES = ['/action_types/foraging', '/action_types/woodcutting', '/action_types/milking'];
 const PRODUCTION_TYPES = [
@@ -219,6 +222,15 @@ class InventoryCountDisplay {
             (panel) => this._injectDetail(panel)
         );
         this.unregisterObservers.push(unregister);
+
+        // The game switches an open panel to another action of the same skill without mounting a new one
+        this.unregisterObservers.push(
+            onDetailPanel(({ panel, reused }) => {
+                if (!reused) return;
+                const regular = panel.closest(REGULAR_PANEL_SELECTOR) ?? panel.querySelector(REGULAR_PANEL_SELECTOR);
+                if (regular) this._injectDetail(regular);
+            })
+        );
 
         document.querySelectorAll('[class*="SkillActionDetail_regularComponent"]').forEach((panel) => {
             this._injectDetail(panel);

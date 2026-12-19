@@ -126,10 +126,11 @@ describe('late-rendered enhancement protection slot', () => {
 
     test('initializes and cleans up equipment output warnings with the action observer', async () => {
         const { onDetailPanel } = await import('../../utils/action-panel-helper.js');
-        expect(onDetailPanel).toHaveBeenCalledOnce();
-        const detach = onDetailPanel.mock.results[0].value;
+        // The warnings, and the profit redraw of a panel switched to another action
+        expect(onDetailPanel).toHaveBeenCalledTimes(2);
+        const detached = onDetailPanel.mock.results.map((result) => result.value);
         disablePanelObserver();
-        expect(detach).toHaveBeenCalledOnce();
+        for (const detach of detached) expect(detach).toHaveBeenCalledOnce();
     });
 
     test('a translated item name resolves through the output icon, not the name', async () => {

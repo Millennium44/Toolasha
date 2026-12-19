@@ -81,8 +81,9 @@ class OutputTotals {
             return;
         }
 
-        // Avoid duplicate observers
+        // Avoid duplicate observers; a panel the game switched to another action still needs its totals redrawn
         if (this.observedInputs.has(inputBox)) {
+            this.updateOutputTotals(detailPanel, inputBox);
             return;
         }
 

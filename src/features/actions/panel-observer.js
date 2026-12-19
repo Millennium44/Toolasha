@@ -34,7 +34,7 @@ import {
     getItemHridFromIconHref,
     getIconHref,
 } from '../../utils/game-lookups.js';
-import { onActionTile } from '../../utils/action-panel-helper.js';
+import { onActionTile, onDetailPanel } from '../../utils/action-panel-helper.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { findEnhancingInput } from '../../utils/enhancing-inputs.js';
 import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
@@ -198,7 +198,23 @@ function setupMutationObserver() {
         handleSkillActionTile(context);
     });
 
-    unregisterHandlers = [unregisterModalObserver, unregisterEnhancingObserver, unregisterSkillActionObserver];
+    // Going from one action to another of the same skill keeps the open modal, so the modal observer
+    // above never fires; the shared dispatcher reports the panel again instead
+    const unregisterReusedPanel = onDetailPanel(({ panel, reused }) => {
+        if (!reused) return;
+        const regular = panel.closest(SELECTORS.REGULAR_PANEL) ?? panel.querySelector(SELECTORS.REGULAR_PANEL);
+        if (!regular) return;
+        // The last action's figures go at once: the new one may have none to put in their place
+        panel.querySelectorAll('[data-mwi-profit-display]').forEach((section) => section.remove());
+        handleActionPanel(regular);
+    });
+
+    unregisterHandlers = [
+        unregisterModalObserver,
+        unregisterEnhancingObserver,
+        unregisterSkillActionObserver,
+        unregisterReusedPanel,
+    ];
 }
 
 /**

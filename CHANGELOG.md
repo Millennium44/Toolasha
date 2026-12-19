@@ -64,6 +64,10 @@ When prices update mid-lookup, it now finishes and shows its result, then refres
 
 The auto-fill buy and sell price settings have a new Follow choice. With it, a new listing outbids or undercuts by 1 while that side's Marketplace dropdown is on Patient +1 or Patient −1, and matches the best price otherwise.
 
+### Action panel figures follow the open recipe
+
+Going from one recipe to another of the same skill with the panel open kept the last item's profit, crafting plan and bag count. Every figure on the panel now redraws for the recipe shown.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab

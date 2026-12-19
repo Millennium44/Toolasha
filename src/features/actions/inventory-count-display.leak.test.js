@@ -44,6 +44,7 @@ vi.mock('../../core/config.js', () => ({
 
 vi.mock('../../utils/action-panel-helper.js', () => ({
     onActionTile: () => () => {},
+    onDetailPanel: () => () => {},
     resolveActionTile: () => null,
 }));
 
