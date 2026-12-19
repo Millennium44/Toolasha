@@ -1145,7 +1145,7 @@ describe('the folded dialog header', () => {
         openLookup();
         await pick('provoke');
         const panel = bestItems.lookupPanel;
-        const row = (savingPerUnit, partlyUnpriced) => ({ savingPerUnit, partlyUnpriced, sources: [] });
+        const row = (netSaved, partlyUnpriced) => ({ netSaved, partlyUnpriced, sources: [] });
         const draw = (rows) => {
             panel.getItEl.replaceChildren();
             try {
@@ -1155,16 +1155,37 @@ describe('the folded dialog header', () => {
             }
             return panel.summaryText;
         };
-        expect(draw([row(100, false), row(900, true)])).toBe('Provoke \u2014 best saves \u2265+900');
-        expect(draw([row(900, false), row(100, true)])).toBe('Provoke \u2014 best saves +900');
+        expect(draw([row(100, false), row(900, true)])).toBe('Provoke \u2014 best saves \u2265+900 for 5');
+        expect(draw([row(900, false), row(100, true)])).toBe('Provoke \u2014 best saves +900 for 5');
         expect(draw([row(null, true)])).toBe('Provoke \u2014 buy it at 1.0K (some routes partly unpriced)');
         expect(draw([row(null, false)])).toBe('Provoke \u2014 buy it at 1.0K');
+    });
+    test('a route that saves per unit but loses on whole runs is not the best saving', async () => {
+        openLookup();
+        await pick('provoke');
+        const panel = bestItems.lookupPanel;
+        const draw = (want, rows) => {
+            panel.getItEl.replaceChildren();
+            try {
+                panel.drawGetIt({ itemHrid: TARGET, getIt: { want, targetAsk: 100, buyCost: 100 * want, rows } });
+            } catch {
+                // The table below the summary is not what this checks
+            }
+            return panel.summaryText;
+        };
+        // A 500-coin run making ten, with one wanted
+        const losing = { savingPerUnit: 50, netSaved: -310, sources: [] };
+        expect(draw(1, [losing])).toBe('Provoke \u2014 buy it at 100');
+        expect(draw(1, [losing, { savingPerUnit: 20, netSaved: 20, sources: [] }])).toBe(
+            'Provoke \u2014 best saves +20 for 1'
+        );
+        expect(draw(0, [losing])).toBe('Provoke \u2014 enter how many you want');
     });
     test('the folded header never names a route with an unpriced spend or a losing one as the best saving', async () => {
         openLookup();
         await pick('provoke');
         const panel = bestItems.lookupPanel;
-        const row = (savingPerUnit, extra = {}) => ({ savingPerUnit, partlyUnpriced: false, sources: [], ...extra });
+        const row = (netSaved, extra = {}) => ({ netSaved, partlyUnpriced: false, sources: [], ...extra });
         const draw = (rows) => {
             panel.getItEl.replaceChildren();
             try {
@@ -1175,9 +1196,11 @@ describe('the folded dialog header', () => {
             return panel.summaryText;
         };
         // The table ranks the full route first; the header names the same one, not the higher ceiling
-        expect(draw([row(900, { spendIncomplete: ['/items/x'] }), row(100)])).toBe('Provoke \u2014 best saves +100');
+        expect(draw([row(900, { spendIncomplete: ['/items/x'] }), row(100)])).toBe(
+            'Provoke \u2014 best saves +100 for 5'
+        );
         // Only a ceiling left: it is named, marked as one
-        expect(draw([row(900, { spendIncomplete: ['/items/x'] })])).toBe('Provoke \u2014 best saves \u2264+900');
+        expect(draw([row(900, { spendIncomplete: ['/items/x'] })])).toBe('Provoke \u2014 best saves \u2264+900 for 5');
         // Every route loses: buying is the best, not a negative saving
         expect(draw([row(-50), row(-200)])).toBe('Provoke \u2014 buy it at 1.0K');
     });
