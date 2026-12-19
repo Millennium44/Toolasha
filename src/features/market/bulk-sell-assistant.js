@@ -60,6 +60,7 @@ import {
     gameDigitsSource,
     gameNumberSeparators,
     parseGameNumber,
+    parseShorthandAmount,
 } from '../../utils/number-parser.js';
 import { holdKey, collectHeldKeys } from './bulk-sell-holds.js';
 import { calculateQueuedMaterialsForAction } from '../../utils/material-calculator.js';
@@ -188,6 +189,7 @@ const TUNABLES = [
         fallback: 1500000,
         label: 'Insta-sell stacks under',
         suffix: 'coins',
+        coins: true,
         title: 'Stacks worth less than this (count × ask) are insta-sold rather than using up a listing slot. 0 turns the rule off.',
     },
     {
@@ -216,6 +218,7 @@ const TUNABLES = [
         fallback: 0,
         label: 'Insta-sell when a listing earns under',
         suffix: 'coins',
+        coins: true,
         title: 'The same idea in coins: what the whole stack would earn by waiting in the queue instead of selling instantly — (ask − bid) × count, after market tax. Under this amount, insta-sell. 0 turns the rule off.',
     },
 ];
@@ -498,6 +501,7 @@ class BulkSellAssistant {
         this.toggleBtn = null;
         this.panelVisible = false;
         this.rulesOpen = false;
+        this._ruleWatchOffs = [];
         /**
          * Whether the whole status line is folded out under the row. The strip
          * sits over the game, so one line stays the default; this remembers a
@@ -839,6 +843,11 @@ class BulkSellAssistant {
         this.toggleBtn.style.opacity = this.panelVisible ? '1' : '0.6';
     }
 
+    /** Stop watching the settings the rule boxes show */
+    _stopRuleWatch() {
+        for (const off of this._ruleWatchOffs.splice(0)) off();
+    }
+
     _removeButton() {
         if (this.toggleBtn) {
             this.toggleBtn.remove();
@@ -849,6 +858,7 @@ class BulkSellAssistant {
     _removePanel() {
         this._stopFitStatus?.();
         this._stopFitStatus = null;
+        this._stopRuleWatch();
         if (this.chip) {
             this.chip.remove();
             this.chip = null;
@@ -1069,6 +1079,8 @@ class BulkSellAssistant {
         rules.style.display = this.rulesOpen ? 'flex' : 'none';
         if (!this.rulesOpen) return;
 
+        // The boxes are built again below: watch the settings for the new ones only
+        this._stopRuleWatch();
         rules.textContent = '';
         const border = document.createElement('div');
         border.style.cssText = 'border-top:1px solid rgba(74,158,255,0.25); margin-bottom:2px;';
@@ -1090,8 +1102,15 @@ class BulkSellAssistant {
             text.style.cssText = 'flex:1;';
 
             const input = document.createElement('input');
-            input.type = 'number';
-            input.min = '0';
+            input.dataset.rule = tunable.key;
+            if (tunable.coins) {
+                // A coin amount takes shorthand (1m, 500k, 1.5b), which a number box refuses to hold
+                input.type = 'text';
+                input.inputMode = 'decimal';
+            } else {
+                input.type = 'number';
+                input.min = '0';
+            }
             input.value = String(config.getSettingValue(tunable.key, tunable.fallback));
             input.style.cssText =
                 'width:90px; border:1px solid rgba(74,158,255,0.35); border-radius:4px; ' +
@@ -1100,12 +1119,20 @@ class BulkSellAssistant {
             // a rule, and one that would be applied the moment it was typed
             input.addEventListener('change', () => {
                 // A cleared box reads as '' and Number('') is 0, which switched the rule off
-                const value = input.value.trim() === '' ? NaN : Number(input.value);
+                const typed = input.value.trim();
+                let value = NaN;
+                if (typed !== '') value = tunable.coins ? (parseShorthandAmount(typed) ?? NaN) : Number(typed);
                 if (!Number.isFinite(value) || value < 0) {
+                    // Nonsense is refused: the saved rule stays and the box shows it again
                     input.value = String(config.getSettingValue(tunable.key, tunable.fallback));
                     return;
                 }
                 config.setSetting(tunable.key, value);
+                input.value = String(value);
+            });
+            // Whatever a setting change skipped while the box was being typed in shows once the player leaves it
+            input.addEventListener('blur', () => {
+                input.value = String(config.getSettingValue(tunable.key, tunable.fallback));
             });
             // The chip is dragged by its background; a field you cannot click
             // into is not a field
@@ -1117,6 +1144,12 @@ class BulkSellAssistant {
 
             line.append(text, input, suffix);
             rules.appendChild(line);
+            // A change made elsewhere (the settings page, a sync) shows in the box, but never over what is being typed
+            const off = config.onSettingChange?.(tunable.key, () => {
+                if (!input.isConnected || input.ownerDocument.activeElement === input) return;
+                input.value = String(config.getSettingValue(tunable.key, tunable.fallback));
+            });
+            if (typeof off === 'function') this._ruleWatchOffs.push(off);
         }
 
         const vendor = document.createElement('label');
@@ -3398,6 +3431,7 @@ class BulkSellAssistant {
         }
         this._removeButton();
         this._removePanel();
+        this._stopRuleWatch();
         this.panelVisible = false;
 
         // The remembered tab is this character's, and cleanup() is what a

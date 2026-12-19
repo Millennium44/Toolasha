@@ -40,6 +40,10 @@ The talisman reroll advice now redraws when you change the pricing mode or a pat
 - A weapon that never wins a fight is labeled and ranked last, not above one that wins at a loss.
 - Ticking only dungeons or single monsters in All Zones now says those were left out.
 
+### Bulk Sell coin rules take 1m, 500k and 1.5b
+
+The two coin amounts in the Bulk Sell rules accept shorthand, and the boxes follow a change made elsewhere, such as on the settings page.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab
