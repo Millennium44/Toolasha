@@ -9618,6 +9618,92 @@ The marketplace layout change gave the price row its own "Max" button and put it
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
 
+## [3.102.0](https://github.com/Millennium44/Toolasha/compare/v3.101.0...v3.102.0) (2026-12-19)
+
+
+### Features
+
+* alchemy best items sorts by any column heading ([fd070c0](https://github.com/Millennium44/Toolasha/commit/fd070c0cfb8f67202fa3c72b0bb1225001232fd8))
+* alchemy volume cap counts each output on its own, with a box to turn it off ([d76767b](https://github.com/Millennium44/Toolasha/commit/d76767b35a0075c19535f79d9e99bad80d75d00a))
+* best items can count retransmuting in profit/hr ([e631b70](https://github.com/Millennium44/Toolasha/commit/e631b701b5927058405e72b18eeac9bd6fa7b608))
+* combat sim updates a saved party ([a2ba9e0](https://github.com/Millennium44/Toolasha/commit/a2ba9e0e9d9bd7177d51e45503d9b1beca947bc3))
+* combat sim upgrade tab tries spare talismans and worn talisman rerolls ([5997fbb](https://github.com/Millennium44/Toolasha/commit/5997fbbe51516aeadd94466430c19dc5140bc28c))
+* instead of selling lines show the total rate beside the gold rate figure ([c2b09fc](https://github.com/Millennium44/Toolasha/commit/c2b09fcfceea7fcce067a3a426598347a914873a))
+* marketplace sort that counts retransmuting ([b3029b8](https://github.com/Millennium44/Toolasha/commit/b3029b84a1ce6bb1d9f754d2aed91641eebf459f))
+* party tab updates a saved party from the editor ([2e2350c](https://github.com/Millennium44/Toolasha/commit/2e2350c928b2fda8237ffcce8344fc1e137bf3e7))
+* queue alchemy walk waits for next after each item ([19adf7f](https://github.com/Millennium44/Toolasha/commit/19adf7fbdd1a11624da9859953d3d049127ab84d))
+* reroll advisor suggests lines, shows a luck range and what you hold ([8c15126](https://github.com/Millennium44/Toolasha/commit/8c15126bf9bf93a11c92a4a63528a9379bcd6e25))
+* talisman orbs are priced at the cheaper of buying and crafting ([b8fecef](https://github.com/Millennium44/Toolasha/commit/b8fecef0e8d5d74cd7f15a2ce3eb8c013d4ff167))
+
+
+### Bug Fixes
+
+* a kept transmute drop is marked estimated by its buy price, not its sell price ([b71ebaa](https://github.com/Millennium44/Toolasha/commit/b71ebaae701c5c7142efb342d0b91d8b71a34489))
+* a pick made on the party tab stays when a sync matches it and moves on ([1373150](https://github.com/Millennium44/Toolasha/commit/13731502d73401649ccbaae65cb3c6216ef3505d))
+* a stopped analysis with talisman reroll rows resumes after a reload ([c392bd5](https://github.com/Millennium44/Toolasha/commit/c392bd55a6971951b92c5847d8d6fea73ae773f5))
+* a switch weapon result survives a book or gear drop ([68ff2ee](https://github.com/Millennium44/Toolasha/commit/68ff2eeb9600b3c86102b7e7fdda75e45441858c))
+* a typed transmute price reads 1k and 1,000 and keeps the last good price on junk ([01a6ef0](https://github.com/Millennium44/Toolasha/commit/01a6ef01cfb967b996fc12033aeeaf33235cc142))
+* alchemy history item names sit in the middle of their rows ([2b2f977](https://github.com/Millennium44/Toolasha/commit/2b2f9776c3474e9a6d64915798e45248d7a7d3b3))
+* buy window's pro check prices materials on the player's Buy setting ([f6be0ac](https://github.com/Millennium44/Toolasha/commit/f6be0ac4bea0ec034c18ea7f84da491c2796db28))
+* combat sim keeps the belt of a loadout saved before the belt rename ([e06fb3c](https://github.com/Millennium44/Toolasha/commit/e06fb3cfff5dce98e5ec17781a4d98306cfc25db))
+* combat sim no longer lists a losing free talisman swap as free to repay ([b14591e](https://github.com/Millennium44/Toolasha/commit/b14591ec07deab71dfdbea524e98eecbe4631f10))
+* combat sim no longer shows a free swap that loses profit as free to repay ([30531f3](https://github.com/Millennium44/Toolasha/commit/30531f3a5c70dbb97602a7b4abc88d3f165bb287))
+* compare zones no longer shows a losing free talisman swap as free to repay ([2f94cb2](https://github.com/Millennium44/Toolasha/commit/2f94cb2ded7c76aeb3fff73f8ad3f17518a26514))
+* custom tab header figures sit at the right edge, queue alchemy button moves left ([12485fa](https://github.com/Millennium44/Toolasha/commit/12485fa0e5aa2fa8d6af0d2463179ac1717d20b7))
+* decomposing a pouch counts the coins it gives back ([06bcdcf](https://github.com/Millennium44/Toolasha/commit/06bcdcfcec3aea9cd5bec47d1d1d2e22634ee91e))
+* enhancing calculator draws for an item the game has no artwork for ([b4f4f23](https://github.com/Millennium44/Toolasha/commit/b4f4f2356dbe73c5f9de00491a5f6cf6759df1bc))
+* enhancing profit per hour redraws when a Buy or Sell setting changes ([7052bdb](https://github.com/Millennium44/Toolasha/commit/7052bdbcef53c7f7c6cca6e421718e651476c660))
+* follow the test server's december 18 runes patch ([9ccfce4](https://github.com/Millennium44/Toolasha/commit/9ccfce4bee033e07c4f00d63bf3037b58af7b318))
+* lab skilling keeps the belt of a loadout saved before the belt rename ([3bfdf58](https://github.com/Millennium44/Toolasha/commit/3bfdf58243925be80769f8a2cd7abbf13f12ce1a))
+* lookup header names the best route that is not a ceiling and never a losing one ([3500eef](https://github.com/Millennium44/Toolasha/commit/3500eefef9c84f9b9802764a0c2faef5679e4b43))
+* lookup rounds a fractional amount wanted up to a whole number once ([1cb150d](https://github.com/Millennium44/Toolasha/commit/1cb150dbbae72a2ab60690d5b64b242dccb0dfde))
+* lookup shows whole counts without a decimal and a price box never keeps unreadable text ([0d3ea65](https://github.com/Millennium44/Toolasha/commit/0d3ea654d6ade751367b27162950a4c05de560ae))
+* lookup tables of the old item press nothing while a new item is worked out ([881ce82](https://github.com/Millennium44/Toolasha/commit/881ce82090592c644013b5a3135e255a8ffb1dec))
+* market history remembers the listed or last fill date choice ([c818ed3](https://github.com/Millennium44/Toolasha/commit/c818ed3126a1fd247ba223f9e3192b677a03fcc0))
+* open reroll advisor follows price changes ([4fccdf4](https://github.com/Millennium44/Toolasha/commit/4fccdf46d4fcf329a3ea2cdad8ffb2b6a524a641))
+* party tab keeps a locked-in saved party's picks with their player ([00120d5](https://github.com/Millennium44/Toolasha/commit/00120d53522768ed33bce776689ee1bbfa9cd31a))
+* party tab runs saved teammates wearing a renamed belt ([8b1a717](https://github.com/Millennium44/Toolasha/commit/8b1a7179f9ef2fdccabe61065d01d6d6f24bc400))
+* pro bid check says pros make nothing when the rate rounds to zero ([1196b08](https://github.com/Millennium44/Toolasha/commit/1196b088b1123f9b313cb882eb4b73bbe4bbe0bd))
+* queue alchemy walk offers an iron cow no catalyst to buy ([3df296b](https://github.com/Millennium44/Toolasha/commit/3df296b70e422de8b162e09d70b40f5df72a8b04))
+* queue alchemy walk skips a stack smaller than one action takes ([b5818a6](https://github.com/Millennium44/Toolasha/commit/b5818a6de10ea8f7d1f8c9725f961c88ac3bf74e))
+* queued actions catalyst count names its 24h window, last action keeps its profit ([096708b](https://github.com/Millennium44/Toolasha/commit/096708b93806681f2422346b53fa9a9fc12df1e6))
+* reroll advisor knows an exchange orb always moves a line ([95100ba](https://github.com/Millennium44/Toolasha/commit/95100baa6976290cdb603e63f7e162a133ea53dd))
+* shorthand amounts with a decimal and a suffix no longer carry floating-point noise ([856f593](https://github.com/Millennium44/Toolasha/commit/856f5935a00a714f511d519e5561628a462e1127))
+* stock in the goal planner is worth less where part of an output goes unsold ([a646bb6](https://github.com/Millennium44/Toolasha/commit/a646bb611576934e030be7cf64ee4d1b937d8b4c))
+* switch weapon ranks all zones by score and climbs past a death ([a422c7c](https://github.com/Millennium44/Toolasha/commit/a422c7ccf6155ec6553794328a2c1b04874bd6ef))
+* switch weapon ranks one-handed and two-handed weapons of a style apart ([f4bb5c1](https://github.com/Millennium44/Toolasha/commit/f4bb5c131e0d759358596797801c9477ee43a8eb))
+* switch weapon result is redrawn when the all zones score scale changes ([0c7dd4d](https://github.com/Millennium44/Toolasha/commit/0c7dd4d496a107aef2ec8e09f3a253889cda9ed1))
+* the volume cap hover names outputs properly and says when the pace is what drops ([cedd033](https://github.com/Millennium44/Toolasha/commit/cedd033112ea42e16611e836507a66d1bd7e1dc0))
+* updating a saved party never overwrites a newer copy ([e30a434](https://github.com/Millennium44/Toolasha/commit/e30a434fe8a53702b18a7d6561d1b29ff81f7105))
+* what's new number boxes keep the stored value when cleared and enforce min and max ([908a0da](https://github.com/Millennium44/Toolasha/commit/908a0da1b9fd4b0bbb72d231794cf30c73ebc5d0))
+
+
+### Performance Improvements
+
+* best items works retransmuting out in slices ([36666fc](https://github.com/Millennium44/Toolasha/commit/36666fc15acd3bc9de0ed70ddc456b5f036a6001))
+
+
+### Documentation
+
+* changelog for audit round 105 ([c6727c0](https://github.com/Millennium44/Toolasha/commit/c6727c05b2107556ea35a1dd98ba365c7e24df0e))
+* order what's new by impact ([ead8685](https://github.com/Millennium44/Toolasha/commit/ead868511051ec92f3b7a356594263fe10c8177b))
+
+
+### Tests
+
+* gold rate changes reach the market sort through the real setter ([fc120f3](https://github.com/Millennium44/Toolasha/commit/fc120f33f82305b4d892763dfa775a99da32f91b))
+* pricing redraw tests go through the real settings setter ([ebf384d](https://github.com/Millennium44/Toolasha/commit/ebf384d7bb3b0434912d0fd124c9ea032460a800))
+
+
+### Build System
+
+* share the talisman candidate module between the sim and simui libraries ([0b6e89a](https://github.com/Millennium44/Toolasha/commit/0b6e89acb34859962126332e66af3c00c32a8ca5))
+
+
+### Miscellaneous Chores
+
+* pr-thread-reply answers threads on another repo's PR ([7a5f91c](https://github.com/Millennium44/Toolasha/commit/7a5f91c2b6eeb2b0fb481e52e60db615a7156927))
+
 ## [3.101.0](https://github.com/Millennium44/Toolasha/compare/v3.100.0...v3.101.0) (2026-12-18)
 
 ### Features
