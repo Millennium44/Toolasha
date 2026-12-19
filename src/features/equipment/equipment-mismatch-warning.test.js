@@ -14,6 +14,7 @@ const game = vi.hoisted(() => ({
     equipment: new Map(),
     inventory: [],
     items: {},
+    skills: null,
     labyrinth: null,
     characterId: 'char-1',
     switching: false,
@@ -47,6 +48,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getItemDetails: (hrid) => game.items[hrid] || null,
         getCurrentCharacterId: () => game.characterId,
         getIsCharacterSwitching: () => game.switching,
+        getSkills: () => game.skills,
         on: (event, handler) => {
             game.dmHandlers[event] = handler;
         },
@@ -207,6 +209,72 @@ describe('the expensive direction: the piece is in the bag', () => {
         warning.render();
 
         expect(document.querySelector(PILL)).toBeNull();
+    });
+});
+
+describe('a family of pieces for one slot', () => {
+    const hat = (name, efficiency, level) => ({
+        name,
+        equipmentDetail: {
+            noncombatStats: { cookingEfficiency: efficiency, brewingEfficiency: efficiency },
+            levelRequirements: [{ skillHrid: '/skills/cooking', level }],
+        },
+    });
+    const copy = (itemHrid, enhancementLevel, itemLocationHrid) => ({
+        itemHrid,
+        enhancementLevel,
+        itemLocationHrid,
+        count: 1,
+    });
+    const inBag = (itemHrid, level = 0) => game.inventory.push(copy(itemHrid, level, '/item_locations/inventory'));
+    const wear = (itemHrid, level = 0) =>
+        game.equipment.set('/item_locations/head', copy(itemHrid, level, '/item_locations/head'));
+    const verdict = () => warning.evaluate()?.text ?? null;
+
+    beforeEach(() => {
+        game.items = {
+            ...ITEM_DATA,
+            '/items/explorers_hat': hat("Explorer's Hat", 0.15, 100),
+            '/items/explorers_hat_refined': hat("Explorer's Hat ★", 0.162, 115),
+        };
+        game.skills = [{ skillHrid: '/skills/cooking', level: 100 }];
+        game.actions = [{ id: 1, ordinal: 0, actionHrid: '/actions/cooking/donut' }];
+    });
+    afterEach(() => {
+        game.skills = null;
+    });
+
+    test("an old hat in the bag is no warning while Explorer's Hat is worn", () => {
+        wear('/items/explorers_hat');
+        inBag('/items/red_culinary_hat', 10);
+        expect(verdict()).toBeNull();
+    });
+
+    test("Explorer's Hat in the bag beats the old one worn", () => {
+        wear('/items/red_culinary_hat', 10);
+        inBag('/items/explorers_hat');
+        expect(verdict()).toBe("Explorer's Hat not equipped");
+    });
+
+    test('a higher enhancement can beat the better type', () => {
+        // Level 15 and up: 10% x 1.5+ is more than a plain 15%
+        wear('/items/red_culinary_hat', 20);
+        inBag('/items/explorers_hat');
+        expect(verdict()).toBeNull();
+    });
+
+    test('a piece above the character is never asked for; the best wearable one is', () => {
+        inBag('/items/explorers_hat_refined');
+        expect(verdict()).toBeNull();
+        inBag('/items/red_culinary_hat');
+        inBag('/items/explorers_hat');
+        expect(verdict()).toBe("Explorer's Hat not equipped");
+    });
+
+    test("Explorer's Hat worn into a fight is named", () => {
+        wear('/items/explorers_hat');
+        game.actions = [{ id: 1, ordinal: 0, actionHrid: '/actions/combat/fly' }];
+        expect(verdict()).toBe("Skilling gear in combat: Explorer's Hat");
     });
 });
 

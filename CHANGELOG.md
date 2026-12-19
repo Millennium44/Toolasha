@@ -18,6 +18,10 @@ Explorer's Watch, Hat, Gloves and Boots each carry a Challenge Double Progress b
 
 Running a sim under the test server's rules now uses the newest game data, with the Explorer gear, its recipes and the Ethereal materials.
 
+### Gear-in-bag warning knows the Explorer pieces
+
+The "not equipped" warning treats each old piece, its Explorer upgrade and the refined one as one family. It names the best one you can wear, and no longer asks for the old piece while the upgrade is on.
+
 <!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab
