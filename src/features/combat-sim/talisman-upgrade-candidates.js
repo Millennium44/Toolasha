@@ -21,7 +21,7 @@
  * pre-judges them, it hands the engine the build and lets it count.
  */
 
-import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
+import { REMOVED_LINE_LABEL, getBeltSlotCount, isRemovedTalismanLine } from '../../utils/talisman-bonuses.js';
 
 /** Candidate types */
 export const TALISMAN_SWAP = 'talisman_swap';
@@ -90,6 +90,7 @@ function isCombatTalisman(modifiers, modifierDetailMap) {
  */
 export function linesText(lines, modifierDetailMap) {
     const parts = copyLines(lines).map((m) => {
+        if (isRemovedTalismanLine(m.hrid, modifierDetailMap)) return REMOVED_LINE_LABEL;
         const name =
             modifierDetailMap?.[m.hrid]?.name ||
             String(m.hrid.split('/').pop() || m.hrid)

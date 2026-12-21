@@ -25,6 +25,7 @@
  */
 
 import { talismansActive } from '../../utils/patch-gate.js';
+import { talismanLineName } from '../../utils/talisman-bonuses.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { MEASURED_ODDS, gradeOdds } from '../../utils/talisman-reroll-solver.js';
 import { lineMarginals, talismanLimits, talismanLines, valueAtGrade } from '../../utils/talisman-line-sets.js';
@@ -237,7 +238,7 @@ export function adviseCores({ talismans, ranking, power, typeHrid, gameData, pri
     );
     const pool = talismanLines(detailMap, typeHrid);
     const slots = Number(ranking.slots) || mine.length;
-    const nameOf = (hrid) => detailMap[hrid]?.name || hrid;
+    const nameOf = (hrid) => talismanLineName(hrid, detailMap);
 
     const rows = open.map((talisman) => {
         const lineNumber = (talisman.modifiers || []).length + 1;

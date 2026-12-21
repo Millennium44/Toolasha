@@ -302,6 +302,44 @@ export function getBeltSlotCount(belt, itemDetailMap) {
     return Number.isFinite(slots) && slots > 0 ? Math.floor(slots) : 0;
 }
 
+/** What a talisman line the game has deleted is called (the game shows it blank, with no effect, until rerolled) */
+export const REMOVED_LINE_LABEL = 'Removed line (no effect)';
+
+/**
+ * Whether a held line is one a patch deleted: the game's table is loaded and no longer lists it. An empty or missing
+ * table (an older server) says nothing, so no line reads as removed there.
+ * @param {string} hrid
+ * @param {Object|null|undefined} modifierDetailMap - `talismanModifierDetailMap`
+ * @returns {boolean}
+ */
+export function isRemovedTalismanLine(hrid, modifierDetailMap) {
+    if (!hrid || !modifierDetailMap || typeof modifierDetailMap !== 'object') return false;
+    return Object.keys(modifierDetailMap).length > 0 && !modifierDetailMap[hrid];
+}
+
+/**
+ * The name a held line shows: the game's own name, the removed-line label for a deleted one, else the hrid.
+ * @param {string} hrid
+ * @param {Object|null|undefined} modifierDetailMap - `talismanModifierDetailMap`
+ * @returns {string}
+ */
+export function talismanLineName(hrid, modifierDetailMap) {
+    const name = modifierDetailMap?.[hrid]?.name;
+    if (name) return name;
+    return isRemovedTalismanLine(hrid, modifierDetailMap) ? REMOVED_LINE_LABEL : String(hrid ?? '');
+}
+
+/**
+ * "Name G3" for a held line; a deleted line has no grade worth showing.
+ * @param {{hrid: string, grade: number}} modifier
+ * @param {Object|null|undefined} modifierDetailMap
+ * @returns {string}
+ */
+export function talismanLineText(modifier, modifierDetailMap) {
+    if (isRemovedTalismanLine(modifier?.hrid, modifierDetailMap)) return REMOVED_LINE_LABEL;
+    return `${talismanLineName(modifier?.hrid, modifierDetailMap)} G${modifier?.grade}`;
+}
+
 /**
  * One modifier line's scaled value, or null for a line the game tables do not describe.
  * @param {{hrid: string, grade: number}} modifier - A line of a talisman record

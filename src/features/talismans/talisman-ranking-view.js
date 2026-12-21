@@ -24,7 +24,12 @@ import { beltLabel } from '../../utils/talisman-belt-aliases.js';
 import { talismanBadgeHTML } from '../../utils/talisman-appearance.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
-import { INVIGORATION_ACTION_TYPES, drinkOutcomes, mixOutcomes } from '../../utils/talisman-bonuses.js';
+import {
+    INVIGORATION_ACTION_TYPES,
+    drinkOutcomes,
+    mixOutcomes,
+    talismanLineName,
+} from '../../utils/talisman-bonuses.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
 import { getProductionChainActions } from '../../utils/enhancement-pricing.js';
 import { gatheringProfit, productionProfit } from '../../utils/bundle-bridge.js';
@@ -1266,7 +1271,7 @@ export class TalismanRankingSectionBase {
             return `<div style="color:${GAME_COLORS.textDim}; font-size:12px; margin-top:6px;">${escapeHtml(why)}</div>${improveButton}`;
         }
         const gameData = dataManager.getInitClientData?.() || {};
-        const nameOf = (hrid) => gameData.talismanModifierDetailMap?.[hrid]?.name || hrid;
+        const nameOf = (hrid) => talismanLineName(hrid, gameData.talismanModifierDetailMap);
         const memberOf = (hrid) => set.members.find((m) => m.hrid === hrid);
         const talismans = set.talismans
             .map((t) => {
@@ -1378,7 +1383,7 @@ export class TalismanRankingSectionBase {
             );
         }
         const metric = rankingMetric(this._result?.metricKey, this.metrics);
-        const nameOf = (hrid) => dataManager.getInitClientData?.()?.talismanModifierDetailMap?.[hrid]?.name || hrid;
+        const nameOf = (hrid) => talismanLineName(hrid, dataManager.getInitClientData?.()?.talismanModifierDetailMap);
         (improve.options || []).forEach((option, index) => {
             const lines = option.talisman.modifiers.map((m) => `${nameOf(m.hrid)} G${m.grade}`).join(', ');
             const targets = option.targets.map((t) => `${nameOf(t.hrid)} G${t.minGrade}+`).join(', ');

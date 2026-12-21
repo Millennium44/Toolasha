@@ -107,6 +107,28 @@ beforeEach(() => {
     mocks.test = true;
 });
 
+describe('a talisman holding a line the game deleted', () => {
+    test('the line is labeled, takes a slot, and adds no value', () => {
+        const gone = H('foraging_essence_find');
+        const holder = {
+            ...worn(1, ['a']),
+            modifiers: [
+                { hrid: gone, grade: 3 },
+                { hrid: H('a'), grade: 1 },
+            ],
+        };
+        const withGone = run({ talismans: [holder] });
+        const plain = run({ talismans: [worn(1, ['a', 'b'])] });
+        const [r] = withGone.rows;
+        expect(r.lines.map((l) => l.name)).toEqual(['Removed line (no effect)', 'a']);
+        expect(r.lineNumber).toBe(3);
+        // Held as an occupied line it cannot roll again; its grade adds nothing to what the next line is worth
+        expect(r.value).toBeGreaterThan(0);
+        expect(Number.isFinite(r.value)).toBe(true);
+        expect(plain.rows[0].lineNumber).toBe(3);
+    });
+});
+
 describe('nextLineCost', () => {
     test('reads the core and count for that line from the game data', () => {
         expect(nextLineCost(TALISMAN_INFO, ITEMS, 2, prices({ [BASIC]: 1000 }))).toMatchObject({

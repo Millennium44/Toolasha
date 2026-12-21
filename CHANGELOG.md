@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Removed talisman lines show as removed
+
+A talisman that still carries one of the per-skill Rare Find, Essence Find or Challenge Success lines the test server took out shows it as "Removed line (no effect)". It counts toward no bonus or reroll target, and "Use current lines" leaves it out.
+
 ### Talisman group badges show again (test server)
 
 The test server renamed the talisman marker to a group number, so Toolasha's talisman badges went blank there. They read the new name now, and live keeps working.

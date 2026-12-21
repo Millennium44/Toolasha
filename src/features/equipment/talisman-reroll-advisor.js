@@ -23,6 +23,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import { isRemovedTalismanLine, talismanLineName } from '../../utils/talisman-bonuses.js';
 import domObserver from '../../core/dom-observer.js';
 import marketAPI from '../../api/marketplace.js';
 import {
@@ -827,7 +828,10 @@ class TalismanRerollAdvisor {
         useCurrent.textContent = 'Use current lines';
         useCurrent.addEventListener('click', () => {
             const latest = this.currentTalisman(modal) || talisman;
+            // A line the game deleted has no effect, so it is never a target
+            const gameLines = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
             const targets = (latest.modifiers || [])
+                .filter((mod) => !isRemovedTalismanLine(mod.hrid, gameLines))
                 .slice(0, MAX_WANTED)
                 .map((mod) => ({ hrid: mod.hrid, minGrade: mod.grade }));
             suggestNote.textContent = '';
@@ -984,7 +988,7 @@ class TalismanRerollAdvisor {
 
         const names = {
             item: (hrid) => initData.itemDetailMap?.[hrid]?.name || hrid,
-            modifier: (hrid) => initData.talismanModifierDetailMap?.[hrid]?.name || hrid,
+            modifier: (hrid) => talismanLineName(hrid, initData.talismanModifierDetailMap),
             lineCount: (talisman.modifiers || []).length,
             maxLines: Number(info.maxModifierCount) || 4,
             isCore: (hrid) => coreHrids.has(hrid),

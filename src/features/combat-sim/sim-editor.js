@@ -59,6 +59,7 @@ import {
     getTalismanPower,
     deadSpecialLines,
     scaleTalismanModifier,
+    talismanLineName,
     toSimTalismans,
 } from '../../utils/talisman-bonuses.js';
 import { getItemDetailResolved, resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
@@ -3573,7 +3574,7 @@ export class SimEditor {
                 const key = `${slot}:${lineIndex}`;
                 const detail = modifierDetailMap[modifier?.hrid];
                 const scaled = scaleTalismanModifier(modifier, modifierDetailMap, power);
-                const lineName = detail?.name || String(modifier?.hrid || '?');
+                const lineName = detail?.name || talismanLineName(modifier?.hrid, modifierDetailMap) || '?';
                 const isDead = deadLines.has(key);
                 html += `<div class="mwi-tal-line">`;
                 html += `<select data-talisman-type="${key}" title="${locked ? lockNote : escapeHtml(lineName)}"${locked ? ' disabled' : ''} style="${field}">`;
