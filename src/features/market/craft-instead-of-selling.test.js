@@ -18,6 +18,8 @@ const game = vi.hoisted(() => ({
     stamp: 1,
     /** `${hrid}:${level}` -> bid before tax, or null */
     bids: {},
+    /** hrid -> the provenance a price reports ('value', 'custom'); absent is a real book price */
+    sources: {},
     /** actionHrid -> the calculator's answer */
     profits: {},
     profitCalls: [],
@@ -70,7 +72,7 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPriceInfo: (hrid, { enhancementLevel = 0 } = {}) => {
         const bid = game.bids[`${hrid}:${enhancementLevel}`];
         return bid > 0
-            ? { price: bid, source: 'book', estimated: false }
+            ? { price: bid, source: game.sources[hrid] ?? 'book', estimated: game.sources[hrid] === 'value' }
             : { price: null, source: null, estimated: false };
     },
 }));
@@ -96,6 +98,7 @@ const CORE = '/items/colossus_core';
 const LEGS = '/items/colossus_plate_legs';
 const BAR = '/items/bar';
 const GEM = '/items/gem';
+const PROTECT = '/items/protect';
 
 /** A calculator line */
 function line(itemHrid, amount, askPrice, extra = {}) {
@@ -448,7 +451,15 @@ function setupGame() {
             action: { inputItems: [{ itemHrid: CORE, count: 1 }], levelRequirement: { level: 10 } },
         },
     ];
-    game.bids = { [`${CORE}:0`]: 102, [`${LEGS}:0`]: 1000, [`${LEGS}:5`]: 2040, [`${GEM}:0`]: 100 };
+    game.sources = {};
+    game.bids = {
+        [`${CORE}:0`]: 102,
+        [`${LEGS}:0`]: 1000,
+        [`${LEGS}:5`]: 2040,
+        [`${GEM}:0`]: 100,
+        [`${BAR}:0`]: 50,
+        [`${PROTECT}:0`]: 30,
+    };
     game.profits = {
         [LEGS_ACTION]: profitOf([line(CORE, 2, 120), line(BAR, 1, 50)]),
         [GEM_ACTION]: { ...profitOf([line(CORE, 1, 120)]), actionHrid: GEM_ACTION },
@@ -513,6 +524,35 @@ describe('the live routes', () => {
             { itemHrid: CORE, count: 5, enhancementLevel: 3, itemLocationHrid: '/item_locations/inventory' },
         ];
         expect(await settleCraftRoutes(CORE)).toEqual([]);
+    });
+
+    test('a +5 route needs a real book price on every enhancement material', async () => {
+        expect((await settleCraftRoutes(CORE)).map((r) => r.level)).toEqual([5, 0]);
+        game.sources[BAR] = 'value';
+        clearCraftSellCache();
+        expect((await settleCraftRoutes(CORE)).map((r) => r.level)).toEqual([0]);
+        game.sources[BAR] = 'custom';
+        clearCraftSellCache();
+        expect((await settleCraftRoutes(CORE)).map((r) => r.level)).toEqual([0]);
+    });
+
+    test('a +5 route needs a real book price on the protection item the plan spends', async () => {
+        game.enhance[`${LEGS}:5`] = {
+            cost: 200,
+            seconds: 60,
+            xp: 1,
+            xpKnown: true,
+            protectFrom: 3,
+            protectionItemHrid: PROTECT,
+        };
+        clearCraftSellCache();
+        expect((await settleCraftRoutes(CORE)).map((r) => r.level)).toEqual([5, 0]);
+        game.sources[PROTECT] = 'custom';
+        clearCraftSellCache();
+        expect((await settleCraftRoutes(CORE)).map((r) => r.level)).toEqual([0]);
+        delete game.bids[`${PROTECT}:0`];
+        clearCraftSellCache();
+        expect((await settleCraftRoutes(CORE)).map((r) => r.level)).toEqual([0]);
     });
 
     test('a recipe the character cannot start yet is left out', async () => {

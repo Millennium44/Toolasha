@@ -155,6 +155,39 @@ function bookPriced(material) {
 }
 
 /**
+ * Whether an item has a real order-book buy price: not a value-map estimate, not a player's custom price, not
+ * missing. The enhancement run's inputs are bought at it, so a run resting on anything else is no route.
+ * @param {string} itemHrid - The item
+ * @returns {boolean}
+ */
+function bookBuyable(itemHrid) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
+    return info.price > 0 && info.source === 'book';
+}
+
+/**
+ * Keeps an enhancement quote only when everything it buys has a real book price: every material but coins, the
+ * protection item the plan spends and the enhancing drinks the run takes. The quote itself accepts estimated and
+ * custom prices without saying so.
+ * @param {Object|null} quote - From enhanceWithDrinks
+ * @param {string} productHrid - The item being enhanced
+ * @param {Object} gameData - The game's `initClientData`
+ * @param {{drinks: string[]}} drinks - From enhancingDrinkCost
+ * @returns {Object|null}
+ */
+function realBookQuote(quote, productHrid, gameData, drinks) {
+    if (!quote) return null;
+    for (const cost of gameData.itemDetailMap?.[productHrid]?.enhancementCosts || []) {
+        if (cost.itemHrid !== COIN_HRID && !bookBuyable(cost.itemHrid)) return null;
+    }
+    if (quote.protectFrom > 0 && quote.protectionItemHrid && !bookBuyable(quote.protectionItemHrid)) return null;
+    if (quote.seconds > 0) {
+        for (const drink of drinks.drinks || []) if (!bookBuyable(drink)) return null;
+    }
+    return quote;
+}
+
+/**
  * The cost of one craft's inputs, the held units at their sale value.
  *
  * Held units are drawn down across the lines the item sits on (an upgrade item and an input of the same item
@@ -439,7 +472,12 @@ async function computeRoutes(itemHrid, { gameData, heldCount, key, startEpoch, c
         if (!enhanceByItem.has(mapKey)) {
             enhanceByItem.set(
                 mapKey,
-                enhanceWithDrinks(quoteDirectEnhancement(productHrid, 0, level, gameData, { params }), drinkCost)
+                realBookQuote(
+                    enhanceWithDrinks(quoteDirectEnhancement(productHrid, 0, level, gameData, { params }), drinkCost),
+                    productHrid,
+                    gameData,
+                    drinkCost
+                )
             );
         }
         return enhanceByItem.get(mapKey);
