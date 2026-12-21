@@ -112,10 +112,11 @@ describe.each(Object.entries(PATHS))('held notices, flushed by the %s', (_name, 
         }
     );
 
+    // drinkTimer and guildTrialsInfo are on by default and are left alone; pooled history is not
     test.each([
         ['notifications_marketListingFilled', null],
-        ['notifications_consumableLow', 'drinkTimer'],
-        ['notifications_trialResults', 'guildTrialsInfo'],
+        ['notifications_consumableLow', null],
+        ['notifications_trialResults', null],
         ['notifications_priceTargetReached', 'market_pooledHistory'],
     ])('%s with every switch on is sent', (own, parent) => {
         if (parent) config.setSetting(parent, true);
