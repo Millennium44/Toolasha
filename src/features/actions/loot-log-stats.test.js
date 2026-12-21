@@ -56,7 +56,7 @@ vi.mock('../../utils/efficiency.js', () => ({
 }));
 
 vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
+    onProfitPriceInputsChange: () => () => {},
     getItemPrices: vi.fn(),
     getItemPriceInfo: vi.fn(() => ({ price: null, source: null, estimated: false })),
 }));
@@ -1626,9 +1626,57 @@ describe('LootLogStats marks a figure built over a missing price', () => {
         expect(stats.resolveItemPricing(chestHrid)).toMatchObject({ askPerItem: 0, minimum: true });
     });
 
-    test('an ordinary unpriced item stays a plain zero, as before', () => {
+    test('an unpriced untradable item stays a plain zero', () => {
         getItemPrices.mockReturnValue(null);
         expect(stats.calculateTotalValue({ '/items/milk': 3 })).toMatchObject({ askTotal: 0, minimum: false });
+        expect(stats.resolveItemPricing('/items/milk')).toMatchObject({ minimum: false });
+    });
+
+    test('an unpriced tradable item counts as zero and marks every figure holding it', () => {
+        dataManager.getItemDetails.mockReturnValue({ name: 'Item', isTradable: true });
+        getItemPrices.mockImplementation((hrid) => (hrid === '/items/rock' ? null : { ask: 10, bid: 8 }));
+        const drops = { '/items/rock': 3, '/items/log': 2 };
+
+        expect(stats.calculateTotalValue(drops)).toMatchObject({ askTotal: 20, bidTotal: 16, minimum: true });
+        expect(stats.resolveItemPricing('/items/rock')).toMatchObject({ askPerItem: 0, minimum: true });
+        expect(stats.calculateProfit({ actionHrid: '/actions/x', actionCount: 1, drops })).toMatchObject({
+            minimum: true,
+        });
+        expect(stats.calculateTotalValue({ '/items/log': 2 }).minimum).toBe(false);
+    });
+
+    test('a book with one side quoted is a price, so it is not marked', () => {
+        dataManager.getItemDetails.mockReturnValue({ name: 'Item', isTradable: true });
+        getItemPrices.mockReturnValue({ ask: 10, bid: null });
+        expect(stats.calculateTotalValue({ '/items/rock': 2 })).toMatchObject({
+            askTotal: 20,
+            bidTotal: 0,
+            minimum: false,
+        });
+    });
+
+    test('coins are never marked', () => {
+        dataManager.getItemDetails.mockReturnValue({ name: 'Coin', isTradable: true });
+        getItemPrices.mockReturnValue(null);
+        expect(stats.calculateTotalValue({ '/items/coin': 5 }).minimum).toBe(false);
+    });
+
+    test('an expected run value over an unpriced tradable drop is a minimum, and not over an untradable one', () => {
+        dataManager.getActionDetails.mockReturnValue({
+            type: '/action_types/foraging',
+            dropTable: [
+                { itemHrid: '/items/log', dropRate: 1, minCount: 1, maxCount: 1 },
+                { itemHrid: '/items/rock', dropRate: 1, minCount: 1, maxCount: 1 },
+            ],
+        });
+        getItemPrices.mockImplementation((hrid) => (hrid === '/items/log' ? { ask: 10, bid: 8 } : null));
+        dataManager.getItemDetails.mockReturnValue({ isTradable: true });
+        expect(stats.calculateExpectedRunValue('/actions/foraging/x', 2)).toMatchObject({
+            askExpected: 20,
+            minimum: true,
+        });
+        dataManager.getItemDetails.mockReturnValue({});
+        expect(stats.calculateExpectedRunValue('/actions/foraging/x', 2).minimum).toBe(false);
     });
 
     test('an input with no ask flags the ask side only, and no bid flags the bid side only', () => {

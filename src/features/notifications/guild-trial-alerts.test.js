@@ -535,3 +535,23 @@ describe('who the start alerts are for', () => {
         expect(game.sent.some((entry) => entry.options.title === 'Guild trial finished')).toBe(true);
     });
 });
+
+describe('with the Guild Trials feature these alerts depend on switched off', () => {
+    test('nothing is said at once, for a start or a result', () => {
+        game.settings.guildTrialsInfo = false;
+        guildTrialAlerts.noteTrialStatus({ phase: 'scheduled', startsInMs: 5 * 60_000, at: now });
+        guildTrialAlerts.noteTrialStatus({ phase: 'live' });
+        guildTrialAlerts.notePayout({ guildPoints: 500 });
+        guildTrialAlerts.noteTrialStatus({ phase: 'completed' });
+        expect(game.sent).toEqual([]);
+    });
+
+    test('switched on by name, both are said', () => {
+        game.settings.guildTrialsInfo = true;
+        guildTrialAlerts.noteTrialStatus({ phase: 'scheduled', startsInMs: 5 * 60_000, at: now });
+        guildTrialAlerts.noteTrialStatus({ phase: 'live' });
+        guildTrialAlerts.notePayout({ guildPoints: 500 });
+        guildTrialAlerts.noteTrialStatus({ phase: 'completed' });
+        expect(game.sent.length).toBeGreaterThanOrEqual(2);
+    });
+});

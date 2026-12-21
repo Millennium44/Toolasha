@@ -6,6 +6,34 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Loot totals say when they are a minimum
+
+A tradable drop with no market price still counts as 0, and the total now shows "≥" so you know it is worth at least that much.
+
+### Loot analytics: gold/hr marks match its own drops
+
+The "≥" and "~" marks beside gold/hr no longer come from untimed entries, which the rate leaves out.
+
+### Cost Summary compares against the buy price
+
+The finished item line now shows what it would cost you to buy, so you can see at a glance whether making it is cheaper.
+
+### Alerts respect their switches
+
+An alert waiting for the digest is dropped if you turn it off, or turn off the feature it depends on, before the summary goes out. Guild trial alerts also stay quiet while Guild Trials is off.
+
+### Sell depth break-even without tax on Iron Cow
+
+The break-even price under an order book no longer includes market tax on Iron Cow characters, who do not pay it.
+
+### Party search picks the right tier
+
+A zone picked in the Configure tab with no tier no longer takes the tier of the fight you are in.
+
+### Two tabs keep each other's overlay changes
+
+With two tabs open on one character, rows, options and moves made in either tab are all kept, and a layout applied in one is no longer undone by the other. The other tab's changes show after a reload.
+
 ### Removed talisman lines show as removed
 
 A talisman that still carries one of the per-skill Rare Find, Essence Find or Challenge Success lines the test server took out shows it as "Removed line (no effect)". It counts toward no bonus or reroll target, and "Use current lines" leaves it out.

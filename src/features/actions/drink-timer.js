@@ -249,7 +249,8 @@ class DrinkTimer {
         const skill = actionTypeHrid.split('/').pop().replace(/_/g, ' ');
         notificationService.notify(
             `consumable-low:${actionTypeHrid}`,
-            `${soonest.name} runs out in ${this._formatTime(soonest.totalSeconds)} (${skill})`
+            `${soonest.name} runs out in ${this._formatTime(soonest.totalSeconds)} (${skill})`,
+            { setting: 'notifications_consumableLow' }
         );
     }
 

@@ -52,6 +52,18 @@ export const AUDIENCE_SETTING = 'notifications_trialAudience';
 /** How many minutes before the start to speak up */
 export const LEAD_MINUTES_SETTING = 'notifications_trialStartLeadMinutes';
 
+/** The feature both alerts hang off in the settings; with it off neither is said, held or at once */
+const PARENT_SETTING = 'guildTrialsInfo';
+
+/**
+ * Whether one of these alerts is switched on, its parent feature included.
+ * @param {string} setting - The alert's own settings id
+ * @returns {boolean}
+ */
+function alertOn(setting) {
+    return Boolean(config.getSetting(setting, false) && config.getSetting(PARENT_SETTING, true));
+}
+
 /** Bounds the lead time to the range the settings control offers */
 export const MIN_LEAD_MINUTES = 1;
 export const MAX_LEAD_MINUTES = 120;
@@ -339,7 +351,7 @@ class GuildTrialAlerts {
      * @returns {Object|null} The service's result, when it announced now
      */
     _maybeAnnounceStart(startsInMs, at) {
-        if (!config.getSetting(START_SETTING, false)) return null;
+        if (!alertOn(START_SETTING)) return null;
         if (!Number.isFinite(startsInMs) || startsInMs <= 0) return null;
 
         const startAt = at + startsInMs;
@@ -393,7 +405,7 @@ class GuildTrialAlerts {
      * @returns {Object|null} The service's result
      */
     _announceStartSoon(startAt, now) {
-        if (!config.getSetting(START_SETTING, false)) return null;
+        if (!alertOn(START_SETTING)) return null;
         if (!startAlertWanted()) return null;
 
         const remainingMs = startAt - now;
@@ -432,7 +444,7 @@ class GuildTrialAlerts {
      * @returns {Object|null} The service's result
      */
     _announceStarted(source = 'panel') {
-        if (!config.getSetting(START_SETTING, false)) return null;
+        if (!alertOn(START_SETTING)) return null;
         if (!startAlertWanted()) return null;
 
         const named = this.trials.length ? ` — ${this.trials.join(', ')}` : '';
@@ -450,7 +462,7 @@ class GuildTrialAlerts {
      * @returns {Object|null} The service's result
      */
     _announceResults() {
-        if (!config.getSetting(RESULTS_SETTING, false)) return null;
+        if (!alertOn(RESULTS_SETTING)) return null;
 
         const result = notificationService.notify(
             `${RESULTS_KEY}:${this.lastPayout?.guildPoints ?? 0}`,

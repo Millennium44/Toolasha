@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
     calls: [],
     downloads: [],
     zones: [],
+    currentZone: null,
     selfDTO: null,
     gameData: null,
     imported: null,
@@ -130,7 +131,7 @@ vi.mock('./combat-sim-adapter.js', () => ({
     buildPlayerDTO: () => (state.selfDTO ? structuredClone(state.selfDTO) : null),
     getCombatZones: () => state.zones,
     getCommunityBuffs: () => ({}),
-    getCurrentCombatZone: () => null,
+    getCurrentCombatZone: () => state.currentZone,
     parseShykaiImport: () => state.imported,
     guildBuffsFromExportLevels: (levels) => ({
         guildShrineLevels: { resolved: levels },
@@ -330,6 +331,7 @@ beforeEach(() => {
     state.prefs = {};
     state.failWrite = false;
     state.calls = [];
+    state.currentZone = null;
     state.downloads = [];
     state.zones = [
         { ...ZONE, maxDifficulty: 5 },
@@ -370,6 +372,21 @@ describe('setting up', () => {
         await mountTab();
         expect([...el('zone-chips').querySelectorAll('[data-pf-zone]')].map((c) => c.dataset.pfZone)).toEqual([
             `${ZONE.hrid}#1`,
+        ]);
+    });
+
+    test.each([
+        ['a Configure zone with its tier', ZONE.hrid, '2', `${ZONE.hrid}#2`],
+        ['a Configure zone with no tier, not the current fight’s', ZONE.hrid, '', `${ZONE.hrid}#0`],
+        ['no Configure zone: the current fight, not the Configure tier', '', '2', `${DUNGEON.hrid}#1`],
+        ['neither picked: the current fight', '', '', `${DUNGEON.hrid}#1`],
+    ])('zone and tier come from one source: %s', async (_case, zone, tier, expected) => {
+        state.currentZone = { zoneHrid: DUNGEON.hrid, difficultyTier: 1 };
+        host.panel.querySelector('#mwi-csim-zone').value = zone;
+        host.panel.querySelector('#mwi-csim-tier').value = tier;
+        await mountTab();
+        expect([...el('zone-chips').querySelectorAll('[data-pf-zone]')].map((c) => c.dataset.pfZone)).toEqual([
+            expected,
         ]);
     });
 

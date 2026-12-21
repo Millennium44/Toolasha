@@ -61,6 +61,7 @@
  */
 
 import config from '../../core/config.js';
+import { settingsGroups } from '../../core/settings-schema.js';
 import dataManager from '../../core/data-manager.js';
 import connectionState from '../../core/connection-state.js';
 import { showToast } from '../../utils/toast.js';
@@ -190,6 +191,39 @@ export function isPageHidden() {
     return document.hidden === true || document.visibilityState === 'hidden';
 }
 
+/**
+ * The setting a schema entry `requires`, or '' for none (or an id the schema does not have).
+ * @param {string} settingId - Settings id
+ * @returns {string} Parent settings id
+ */
+function requiredParentOf(settingId) {
+    for (const group of Object.values(settingsGroups)) {
+        if (group.settings[settingId]) return group.settings[settingId].requires || '';
+    }
+    return '';
+}
+
+/**
+ * Whether a held notice's feature has been switched off: its own setting, or any setting up its
+ * `requires` chain. Only a definite "off" counts. While this character's settings are not in hand
+ * (the switch window, a failed read) every notification switch reads as its default, off, so nothing
+ * is judged then.
+ *
+ * @param {string} settingId - The notice's own settings id
+ * @returns {boolean} True when it must not be said
+ */
+function isSwitchedOff(settingId) {
+    if (config.isSettingsReloading?.()) return false;
+    const seen = new Set();
+    let id = settingId;
+    while (id && !seen.has(id)) {
+        if (!config.getSetting(id, true)) return true;
+        seen.add(id);
+        id = requiredParentOf(id);
+    }
+    return false;
+}
+
 class NotificationService {
     constructor() {
         /** Overridable so tests do not have to wait ten minutes */
@@ -219,7 +253,8 @@ class NotificationService {
      *   (Cheese, Milk, Flax)". Optional: falls back to the title
      * @param {{label: string, onClick: Function}} [options.action] - Follow-up carried by the in-page toast only
      * @param {string} [options.setting] - Settings id that switches this notice's feature on. A held notice is
-     *   checked against it again when the digest flushes, and dropped if it has been turned off meanwhile
+     *   checked against it, and everything it `requires`, when the digest flushes, and dropped if any has been
+     *   turned off meanwhile
      * @param {string} [options.category] - Override the category derived from the
      *   event key. Almost never wanted; the derivation is the point
      * @returns {{fired: boolean, channels: string[], reason?: string, category: string, urgency: string}}
@@ -445,7 +480,7 @@ class NotificationService {
         }
 
         // A notice held while its feature was on is not said once the player has switched that feature off
-        const held = state.digest.filter((entry) => !entry.setting || config.getSetting(entry.setting, true));
+        const held = state.digest.filter((entry) => !entry.setting || !isSwitchedOff(entry.setting));
         state.digest = [];
         if (!held.length) return { fired: false, channels: [], message: '' };
 
