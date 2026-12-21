@@ -57,9 +57,9 @@ describe('the module it writes', () => {
     test('the committed patch parses, is built on live data, and covers every map the sim reads', () => {
         const patch = JSON.parse(TEST_RULES_PATCH_JSON);
         expect(patch.format).toBe(1);
-        // live 2026-11-28 base; test-server 2026-12-19 target (the saved captures it was built from)
+        // live 2026-11-28 base; test-server 2026-12-21 target (the saved captures it was built from)
         expect(patch.base.versionTimestamp).toBe('2026-11-28T19:47:26.612140284Z');
-        expect(patch.target.versionTimestamp).toBe('2026-12-19T13:36:12.770881209Z');
+        expect(patch.target.versionTimestamp).toBe('2026-12-21T12:50:38.806875183Z');
         expect(patch.coveredMaps).toEqual(TEST_RULES_MAPS);
         // The 2026-12-19 patch is in it: an Explorer piece with its double-progress stat, its recipe and its drop
         expect(
@@ -70,12 +70,14 @@ describe('the module it writes', () => {
             '/items/eye_watch'
         );
         expect(JSON.stringify(patch.maps.openableLootDropMap)).toContain('/items/explorers_compass');
-        // The 2026-12-18 runes patch is in it: a rune, an orb recipe on the Reshaping Orb, and the rune's chest drop
+        // The 2026-12-18 runes patch is in it: a rune and an orb recipe on the Reshaping Orb
         expect(patch.maps.itemDetailMap.set['/items/purity_rune']?.isTradable).toBe(true);
         expect(patch.maps.actionDetailMap.set['/actions/crafting/reforging_orb']?.upgradeItemHrid).toBe(
             '/items/reshaping_orb'
         );
-        expect(JSON.stringify(patch.maps.openableLootDropMap)).toContain('/items/purity_rune');
+        // The 2026-12-21 patch took the rune off the refinement chests and put it on each dungeon's reward table
+        expect(JSON.stringify(patch.maps.openableLootDropMap)).not.toContain('/items/purity_rune');
+        expect(JSON.stringify(patch.maps.actionDetailMap.merge)).toContain('/items/purity_rune');
         expect(Object.keys(patch.base.mapHashes)).toEqual(TEST_RULES_MAPS);
         // The new zones, talismans and the changed abilities are in it
         expect(patch.maps.actionDetailMap.set['/actions/combat/constellation_temple']).toBeDefined();
