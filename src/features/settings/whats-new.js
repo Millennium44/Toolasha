@@ -24,6 +24,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
+import settingsStorage from '../../core/settings-storage.js';
 import { getAllSettingIds, getSettingDefinition } from '../../core/settings-schema.js';
 import {
     SETTING_PRESETS,
@@ -599,7 +600,10 @@ class WhatsNew {
                     // their choice, whatever this reconcile thinks is new. A stamp record that cannot be
                     // read holds nothing back, since leaving a new default on is the milder mistake.
                     const playerSet = await config.tryPlayerChangedSettingIds();
-                    if (playerSet.readable) turnedOff = candidates.filter((id) => !playerSet.ids.has(id));
+                    if (playerSet.readable) {
+                        const inUse = await this._sharedIdsInUse(candidates);
+                        turnedOff = candidates.filter((id) => !playerSet.ids.has(id) && !inUse.has(id));
+                    }
                 }
                 for (const id of turnedOff) config.setSetting(id, false);
             }
@@ -654,6 +658,36 @@ class WhatsNew {
     }
 
     /**
+     * The device-wide settings among `ids` that another character has already run with. This record is per
+     * character, so an alt that has not been opened for a while finds them new; switching one off for it
+     * would switch it off for every character. A record that cannot be read counts as in use: leaving a new
+     * default on is the milder mistake.
+     * @param {Array<string>} ids - Settings about to be switched off
+     * @returns {Promise<Set<string>>} The ones to leave alone
+     * @private
+     */
+    async _sharedIdsInUse(ids) {
+        const sharedIds = new Set(settingsStorage.sharedSettingIds());
+        const shared = ids.filter((id) => sharedIds.has(id));
+        if (shared.length === 0) return new Set();
+
+        // The last two are not characters: the cached popup, and the record of a run with nobody logged in
+        const notOthers = [this._stateKey(), this._snapshotKey(), `${STATE_KEY_PREFIX}_default`];
+        const keys = await storage.tryGetAllKeys('settings');
+        if (!Array.isArray(keys)) return new Set(shared);
+
+        const known = new Set();
+        for (const key of keys) {
+            if (!String(key).startsWith(`${STATE_KEY_PREFIX}_`) || notOthers.includes(key)) continue;
+            const probed = await storage.tryGet(key, 'settings');
+            if (probed === null) return new Set(shared);
+            const record = probed.found ? storage.parseJSON(probed.value, key, null) : null;
+            for (const id of Array.isArray(record?.knownIds) ? record.knownIds : []) known.add(id);
+        }
+        return new Set(shared.filter((id) => known.has(id)));
+    }
+
+    /**
      * The one-time choice for someone arriving with another build's settings.
      *
      * A returning user already has opinions saved, so the safe answer is to
@@ -678,7 +712,9 @@ class WhatsNew {
      * @private
      */
     async _offerFirstRunChoice(inherited, current, canCopy = false) {
-        const conservative = conservativeOverrides(inherited, getSettingDefinition);
+        const candidates = conservativeOverrides(inherited, getSettingDefinition);
+        const inUse = await this._sharedIdsInUse(candidates);
+        const conservative = candidates.filter((id) => !inUse.has(id));
         const parts = presetQuestionParts();
         const checked = new Set();
         const answer = await askChoice({

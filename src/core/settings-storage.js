@@ -560,6 +560,9 @@ const SHARED_SETTING_GROUPS = ['sync', 'colors'];
  * Text size, font and the game-text pair are how this player reads, like the
  * number format. They joined without a flag bump: they were new settings when
  * they joined, so no per-character value existed for a carry-over to find.
+ *
+ * The character-select status is shown on a screen no character is logged in on, for all of them at once, so
+ * it has one answer. It was per character first, and v4 of the flag carries an existing "off" over.
  */
 const SHARED_SETTING_IDS = [
     'formatting_useKMBFormat',
@@ -578,6 +581,7 @@ const SHARED_SETTING_IDS = [
     'ui_fontFamily',
     'ui_gameText',
     'ui_gameTextScale',
+    'characterSelect_activityStatus',
 ];
 
 /**
@@ -589,7 +593,7 @@ const SHARED_SETTING_IDS = [
  * reconsiders an id the shared map already answers, so re-running it after a
  * bump only looks at the ids that just joined.
  */
-const SHARED_SCOPE_FLAG_KEY = 'settings_shared_scope_v3';
+const SHARED_SCOPE_FLAG_KEY = 'settings_shared_scope_v4';
 
 /**
  * Where a carry-over that could not decide records what it found. Nothing shows it any more: the notice

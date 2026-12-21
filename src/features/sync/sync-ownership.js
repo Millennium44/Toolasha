@@ -187,6 +187,7 @@ export const OWNED_KEY_PREFIXES = [
     // Settings themselves, and the bookkeeping that makes them load correctly
     'script_settingsMap',
     'settings_shared_scope_v3',
+    'settings_shared_scope_v4',
     'settings_shared_scope_conflicts',
     // Covers every rewrite batch's flag: v2, v3, and whatever comes next
     'settings_default_rewrites_',

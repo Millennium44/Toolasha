@@ -1581,6 +1581,8 @@ describe('registry coverage', () => {
         // another device still does, and keeping it owned lets a rollback sync it.
         // guildToken: the Guild Shop exchange reading (`guildTokenExchange`) is no longer written, with the
         // dialog reader gone; copies stay on accounts that hold one and an older build still writes it.
-        expect(unused).toEqual(['combatZoneTiers', 'guildToken']);
+        // settings_shared_scope_v3: the carry-over flag is v4 now; an older build on another device still
+        // writes v3, and a rollback finds it.
+        expect(unused).toEqual(['settings_shared_scope_v3', 'combatZoneTiers', 'guildToken']);
     });
 });

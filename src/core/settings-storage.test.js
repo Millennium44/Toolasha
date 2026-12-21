@@ -1489,7 +1489,7 @@ describe('flipped checkbox defaults reach new players only', () => {
 
         test('an existing player missing it gets off there, stamped as a pin, so a switch window reads off', async () => {
             // A device that carried its device-wide settings out long ago: that one-time pass does not run again
-            stored.set('settings_shared_scope_v3', true);
+            stored.set('settings_shared_scope_v4', true);
             stored.set(SHARED, { color_profit: { id: 'color_profit', value: '#123456' } });
             stored.set(`json:${KEY}`, { someOther: box('someOther', true) });
             await settingsStorage.loadSettings();
@@ -1506,7 +1506,7 @@ describe('flipped checkbox defaults reach new players only', () => {
         });
 
         test('a device-wide save landing between the load’s read and the pin is kept, and a chosen value wins', async () => {
-            stored.set('settings_shared_scope_v3', true);
+            stored.set('settings_shared_scope_v4', true);
             stored.set(SHARED, { color_profit: { id: 'color_profit', value: '#123456' } });
             stored.set(`json:${KEY}`, { someOther: box('someOther', true) });
             // Another tab saves a token and chooses the layout after this load read the device-wide map
@@ -1831,7 +1831,7 @@ describe('a settings store that cannot be read', () => {
         stored.set(`json:${KEY}`, saved());
         // The once-per-profile account-wide carry-over reads every character's map, this one included; it is
         // not the load's own read, and it is done
-        stored.set('settings_shared_scope_v3', true);
+        stored.set('settings_shared_scope_v4', true);
         storage.getJSON.mockClear();
         storage.tryGet.mockClear();
 
@@ -3416,7 +3416,7 @@ describe('a settings map that cannot be read', () => {
         stored.set(`json:${MAP}`, structuredClone(real));
         stored.set(`json:${STAMPS}`, structuredClone(stamps));
         // The account-wide carry-over already done, so the only writes left are the ones under test
-        stored.set('settings_shared_scope_v3', true);
+        stored.set('settings_shared_scope_v4', true);
     });
 
     afterEach(() => {
@@ -3577,20 +3577,20 @@ describe('a settings map that cannot be read', () => {
     });
 
     test('the account-wide carry-over decides nothing while another character map cannot be read', async () => {
-        stored.delete('settings_shared_scope_v3');
+        stored.delete('settings_shared_scope_v4');
         stored.set(`json:${MAP}`, { sync_token: { id: 'sync_token', type: 'text', value: 'abc' } });
         stored.set('json:script_settingsMap_bob', { sync_token: { id: 'sync_token', type: 'text', value: 'xyz' } });
         damage('script_settingsMap_bob');
         await settingsStorage.migrateSharedSettings(MAP);
         expect(stored.has(`json:${SHARED}`)).toBe(false);
-        expect(stored.get('settings_shared_scope_v3')).toBeFalsy();
+        expect(stored.get('settings_shared_scope_v4')).toBeFalsy();
 
         // Readable again: the carry-over runs and sees both characters
         unreadable.clear();
         damaged.list = [];
         await settingsStorage.migrateSharedSettings(MAP);
         expect(stored.get(`json:${SHARED}`).sync_token.value).toBe('abc');
-        expect(stored.get('settings_shared_scope_v3')).toBe(true);
+        expect(stored.get('settings_shared_scope_v4')).toBe(true);
     });
 });
 

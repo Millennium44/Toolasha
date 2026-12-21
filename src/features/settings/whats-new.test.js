@@ -57,6 +57,9 @@ const mocks = vi.hoisted(() => ({
     settingValues: {},
     // Ids the player has changed (stamped), and whether that record could be read
     playerChanged: { readable: true, ids: new Set() },
+    /** Device-wide setting ids, and the other characters' stored records by key (null: the list cannot be read) */
+    sharedIds: [],
+    otherStates: {},
 }));
 
 vi.mock('../../utils/choice-dialog.js', () => ({
@@ -96,7 +99,12 @@ vi.mock('../../core/storage.js', () => ({
         setJSON: async (...args) => {
             mocks.saved.push(args);
         },
-        tryGet: async () => mocks.stateRead,
+        tryGet: async (key) => {
+            if (!mocks.otherStates || !Object.hasOwn(mocks.otherStates, key)) return mocks.stateRead;
+            return mocks.otherStates[key] && { found: true, value: mocks.otherStates[key] };
+        },
+        tryGetAllKeys: async () =>
+            mocks.otherStates && ['whatsNew_state_char-1', 'networth', ...Object.keys(mocks.otherStates)],
         // One read-merge-write over the stored record, as the real update runs it
         update: async (key, mutate) => {
             const next = mutate(
@@ -109,6 +117,10 @@ vi.mock('../../core/storage.js', () => ({
         },
         parseJSON: (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw),
     },
+}));
+
+vi.mock('../../core/settings-storage.js', () => ({
+    default: { sharedSettingIds: () => mocks.sharedIds },
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -212,6 +224,8 @@ beforeEach(() => {
     mocks.settingsLoaded = true;
     mocks.settingValues = {};
     mocks.playerChanged = { readable: true, ids: new Set() };
+    mocks.sharedIds = [];
+    mocks.otherStates = {};
     whatsNew._pending = null;
     virtualChangelog.text = '';
     delete whatsNew._pickSourceCharacter; // restore the real method if a test replaced it
@@ -1179,6 +1193,56 @@ describe('new defaults off, and an older build that runs in between', () => {
         await whatsNew.applyPolicy();
 
         expect(mocks.written).toEqual([]);
+    });
+
+    describe('a device-wide setting, which one character would switch off for all of them', () => {
+        const reconcile = async (otherStates) => {
+            defineSchema(['shared', 'own']);
+            mocks.sharedIds = ['shared'];
+            mocks.stateRead = { found: true, value: { ...OLD, knownIds: [] } };
+            mocks.otherStates = otherStates;
+            await whatsNew.applyPolicy();
+            return mocks.written;
+        };
+
+        test('stays as it is when another character already runs with it', async () => {
+            const others = {
+                'whatsNew_state_char-2': { ...NEW, knownIds: [] },
+                'whatsNew_state_char-3': { ...NEW, knownIds: ['shared', 'own'] },
+            };
+            expect(await reconcile(others)).toEqual([['own', false]]);
+            expect(whatsNew._pending.newIds).toEqual(['shared', 'own']);
+            expect([...whatsNew._pending.turnedOff]).toEqual(['own']);
+        });
+
+        test('is held off when it is new to every character', async () => {
+            const others = {
+                'whatsNew_state_char-2': { ...NEW, knownIds: ['own'] },
+                // Not characters: the cached popup, and a run with nobody logged in
+                whatsNew_state_lastShown: { knownIds: ['shared'] },
+                whatsNew_state_default: { knownIds: ['shared'] },
+            };
+            expect(await reconcile(others)).toEqual([
+                ['shared', false],
+                ['own', false],
+            ]);
+        });
+
+        test('stays as it is when the other records cannot be listed or read', async () => {
+            expect(await reconcile(null)).toEqual([['own', false]]);
+            mocks.written = [];
+            expect(await reconcile({ 'whatsNew_state_char-2': null })).toEqual([['own', false]]);
+        });
+
+        test('Keep my current settings on an old alt leaves it too', async () => {
+            defineSchema(['shared', 'own']);
+            mocks.sharedIds = ['shared'];
+            mocks.otherStates = { 'whatsNew_state_char-2': { ...NEW, knownIds: ['shared'] } };
+            mocks.answer = 'keepCurrent';
+            await whatsNew._offerFirstRunChoice(['shared', 'own'], CURRENT);
+            expect(Object.fromEntries(mocks.written)).toEqual({ whatsNew_newDefaultsOff: true, own: false });
+            expect([...whatsNew._pending.turnedOff]).toEqual(['own']);
+        });
     });
 
     test('a downgrade then an upgrade announces no old setting and flips nothing', async () => {
