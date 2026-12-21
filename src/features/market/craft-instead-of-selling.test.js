@@ -92,6 +92,7 @@ import {
     rateCraftRecipe,
     recipesConsuming,
     settleCraftRoutes,
+    settleCraftDotRoutes,
 } from './craft-instead-of-selling.js';
 
 const CORE = '/items/colossus_core';
@@ -594,10 +595,11 @@ describe('the live routes', () => {
         game.inventory[0].count = 400;
         await settleCraftRoutes(CORE);
         expect(game.profitCalls.length).toBe(calls);
-        // But a stack short of a craft is a different answer
+        // But a stack short of a craft is a different answer (the recipe's costing is reused, the bill is not)
         game.inventory[0].count = 1;
-        await settleCraftRoutes(CORE);
-        expect(game.profitCalls.length).toBeGreaterThan(calls);
+        const short = await settleCraftRoutes(CORE);
+        expect(short.find((route) => route.productHrid === LEGS && route.level === 0).boughtHeldPerProduct).toBe(1);
+        expect(game.profitCalls.length).toBe(calls);
     });
 
     test('a run superseded by a character swap says nothing and caches nothing', async () => {
@@ -654,5 +656,41 @@ describe('the live routes', () => {
         const margins = routes.map((r) => r.margin);
         expect([...margins].sort((a, b) => b - a)).toEqual(margins);
         expect(routes.map((r) => r.productHrid)).toContain(GEM);
+    });
+});
+
+describe('the dot read leaves the tooltip lines as they were', () => {
+    beforeEach(setupGame);
+
+    test('the dot gets every route and the held enhancement; the tooltip still gets three crafts', async () => {
+        const extra = ['/actions/crafting/a', '/actions/crafting/b'];
+        for (const [i, actionHrid] of extra.entries()) {
+            const itemHrid = `/items/extra_${i}`;
+            game.gameData.itemDetailMap[itemHrid] = { name: itemHrid, isTradable: true };
+            game.bids[`${itemHrid}:0`] = 1000;
+            game.recipes.push({ ...game.recipes[1], actionHrid, itemHrid });
+            game.profits[actionHrid] = { ...profitOf([line(CORE, 1, 120)]), actionHrid };
+        }
+        game.gameData.itemDetailMap[CORE].enhancementCosts = [{ itemHrid: BAR, count: 1 }];
+        game.bids[`${CORE}:5`] = 5000;
+        game.enhance[`${CORE}:5`] = { cost: 200, seconds: 60, xp: 1, xpKnown: true };
+
+        const dot = await settleCraftDotRoutes(CORE);
+        expect(dot.filter((route) => route.kind === 'craft').length).toBeGreaterThan(3);
+        expect(dot.filter((route) => route.kind === 'enhance')).toHaveLength(1);
+
+        const tooltip = await settleCraftRoutes(CORE);
+        expect(tooltip).toHaveLength(3);
+        expect(tooltip.every((route) => route.kind === 'craft')).toBe(true);
+        expect(liveCraftRoutes(CORE).routes).toEqual(tooltip);
+
+        game.settings[CRAFT_SELLING_SETTING] = false;
+        expect(await settleCraftRoutes(CORE)).toEqual([]);
+        expect((await settleCraftDotRoutes(CORE)).length).toBeGreaterThan(3);
+    });
+
+    test('a superseded run answers null, not an empty list', async () => {
+        game.onProfit = () => clearCraftSellCache();
+        expect(await settleCraftDotRoutes(CORE)).toBeNull();
     });
 });
