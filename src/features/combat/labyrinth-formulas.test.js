@@ -13,6 +13,7 @@ import {
     labyrinthFloorLevelBand,
     labyrinthGridSize,
     hasExplorerPatch,
+    hasExitPurityRunes,
     labyrinthRoomRewards,
 } from './labyrinth-formulas.js';
 
@@ -97,6 +98,35 @@ describe('official labyrinth reward tables', () => {
         expect(labyrinthRoomRewards(9, 'treasure', patched)).toEqual(labyrinthRoomRewards(9, 'treasure'));
     });
 
+    test('since the rune patch the exit pays 2% x (Floor - 7) Purity Runes from floor 8', () => {
+        const runes = { purityRunes: true };
+        expect(labyrinthRoomRewards(7, 'exit', runes).purityRunes).toBe(0);
+        expect(labyrinthRoomRewards(8, 'exit', runes).purityRunes).toBeCloseTo(0.02, 10);
+        expect(labyrinthRoomRewards(10, 'exit', runes).purityRunes).toBeCloseTo(0.06, 10);
+        expect(labyrinthRoomRewards(12, 'exit', runes).purityRunes).toBeCloseTo(0.1, 10);
+        // Pre-patch data, and every other room, pay none
+        expect(labyrinthRoomRewards(12, 'exit').purityRunes).toBe(0);
+        expect(labyrinthRoomRewards(12, 'treasure', runes).purityRunes).toBe(0);
+        expect(labyrinthRoomRewards(12, 'combat', runes).purityRunes).toBe(0);
+    });
+
+    test('the rune patch is read off the game data: the rune exists and the chest no longer drops it', () => {
+        const rune = { '/items/purity_rune': {} };
+        const chest = (drops) => ({ '/items/labyrinth_refinement_chest': drops });
+        const shard = { itemHrid: '/items/labyrinth_refinement_shard' };
+        expect(hasExitPurityRunes({ itemDetailMap: rune, openableLootDropMap: chest([shard]) })).toBe(true);
+        expect(
+            hasExitPurityRunes({
+                itemDetailMap: rune,
+                openableLootDropMap: chest([shard, { itemHrid: '/items/purity_rune' }]),
+            })
+        ).toBe(false);
+        // Live data from before the runes existed lacks the item entirely
+        expect(hasExitPurityRunes({ itemDetailMap: {}, openableLootDropMap: chest([shard]) })).toBe(false);
+        expect(hasExitPurityRunes({ itemDetailMap: rune })).toBe(false);
+        expect(hasExitPurityRunes(null)).toBe(false);
+    });
+
     test('the patch is read off the game data, and missing data is the old rule', () => {
         expect(hasExplorerPatch({ itemDetailMap: { '/items/explorers_compass': {} } })).toBe(true);
         expect(hasExplorerPatch({ itemDetailMap: { '/items/purity_rune': {} } })).toBe(false);
@@ -111,6 +141,7 @@ describe('official labyrinth reward tables', () => {
                 skillingBoxes: 0,
                 combatBoxes: 0,
                 refinementChests: 0,
+                purityRunes: 0,
             });
         }
     });

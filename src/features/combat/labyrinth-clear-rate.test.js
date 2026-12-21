@@ -1311,6 +1311,27 @@ describe('expected token and box rows', () => {
         expect(chest.title).toContain('1 + (Floor − 6) / 5 Refinement Chests');
     });
 
+    test('with the rune patch in the game data the floor 8 exit shows a Purity Rune row', () => {
+        dataManagerMock.getInitClientData.mockReturnValue({
+            itemDetailMap: { '/items/purity_rune': {} },
+            openableLootDropMap: { '/items/labyrinth_refinement_chest': [] },
+        });
+        onTestFinished(() => dataManagerMock.getInitClientData.mockReturnValue(null));
+        labyrinthClearRate.currentFloor = 8;
+        const exit = rows({ type: 'exit' }).find((row) => row.label === 'Purity Rune Expected');
+        expect(exit.value).toBe('0.02');
+        expect(exit.title).toContain('Purity Runes');
+        labyrinthClearRate.currentFloor = 7;
+        expect(rows({ type: 'exit' }).some((row) => row.label === 'Purity Rune Expected')).toBe(false);
+        labyrinthClearRate.currentFloor = 12;
+        expect(rows({ type: 'treasure' }).some((row) => row.label === 'Purity Rune Expected')).toBe(false);
+    });
+
+    test('without the rune patch the exit shows no Purity Rune row', () => {
+        labyrinthClearRate.currentFloor = 12;
+        expect(rows({ type: 'exit' }).some((row) => row.label === 'Purity Rune Expected')).toBe(false);
+    });
+
     test('floor 0 has no rewards to expect', () => {
         labyrinthClearRate.currentFloor = 0;
         expect(rows({ type: 'combat', clearChance: 1 })).toHaveLength(0);

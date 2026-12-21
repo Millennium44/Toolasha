@@ -86,6 +86,21 @@ export function hasExplorerPatch(clientData) {
 }
 
 /**
+ * Whether the game data carries the 2026-12-21 rune patch: Purity Runes exist and no longer come from the
+ * Labyrinth Refinement Chest (the floor exit pays them from floor 8 instead). Data that lacks the rune item
+ * altogether predates the runes, so it is not this patch.
+ *
+ * @param {Object|null|undefined} clientData - initClientData
+ * @returns {boolean}
+ */
+export function hasExitPurityRunes(clientData) {
+    if (!clientData?.itemDetailMap?.['/items/purity_rune']) return false;
+    const chest = clientData.openableLootDropMap?.['/items/labyrinth_refinement_chest'];
+    if (!Array.isArray(chest)) return false;
+    return !chest.some((drop) => drop?.itemHrid === '/items/purity_rune');
+}
+
+/**
  * What a labyrinth room pays out, per the game's own drop tables.
  *
  * Three kinds of room pay, and they pay on entirely different schedules:
@@ -109,11 +124,13 @@ export function hasExplorerPatch(clientData) {
  * @param {string} kind - 'combat' | 'skilling' | 'enhancing' | 'treasure' | 'exit'
  * @param {Object} [options]
  * @param {boolean} [options.explorerPatch] - The 2026-12-19 exit rule, from {@link hasExplorerPatch}
- * @returns {{tokens: number, skillingBoxes: number, combatBoxes: number, refinementChests: number}}
+ * @param {boolean} [options.purityRunes] - The 2026-12-21 rule, from {@link hasExitPurityRunes}: the floor exit
+ *   pays 2% × (Floor − 7) Purity Runes from floor 8
+ * @returns {{tokens: number, skillingBoxes: number, combatBoxes: number, refinementChests: number, purityRunes: number}}
  */
-export function labyrinthRoomRewards(floor, kind, { explorerPatch = false } = {}) {
+export function labyrinthRoomRewards(floor, kind, { explorerPatch = false, purityRunes = false } = {}) {
     const f = Math.max(0, Math.floor(Number(floor) || 0));
-    const rewards = { tokens: 0, skillingBoxes: 0, combatBoxes: 0, refinementChests: 0 };
+    const rewards = { tokens: 0, skillingBoxes: 0, combatBoxes: 0, refinementChests: 0, purityRunes: 0 };
     if (f < 1) return rewards;
 
     if (kind === 'treasure') {
@@ -135,6 +152,7 @@ export function labyrinthRoomRewards(floor, kind, { explorerPatch = false } = {}
             rewards.refinementChests = explorerPatch ? 1 + (f - 6) / 5 : (f - 4) / 2;
             if (explorerPatch) rewards.tokens += (5 * (f - 5) * (f - 4)) / 2;
         }
+        if (purityRunes && f >= 8) rewards.purityRunes = 0.02 * (f - 7);
         return rewards;
     }
 

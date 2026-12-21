@@ -65,6 +65,7 @@ import {
     skillingRoomXp,
     labyrinthGridSize,
     hasExplorerPatch,
+    hasExitPurityRunes,
     labyrinthRoomRewards,
 } from './labyrinth-formulas.js';
 import {
@@ -8680,7 +8681,8 @@ class LabyrinthClearRate {
 
         const type = typeof result === 'string' ? result : result?.type;
         const explorerPatch = hasExplorerPatch(dataManager.getInitClientData?.());
-        const rewards = labyrinthRoomRewards(floor, type, { explorerPatch });
+        const purityRunes = hasExitPurityRunes(dataManager.getInitClientData?.());
+        const rewards = labyrinthRoomRewards(floor, type, { explorerPatch, purityRunes });
         const needsClear = type !== 'treasure' && type !== 'exit';
 
         const clearChance = typeof result === 'object' && result ? Number(result.clearChance) : NaN;
@@ -8695,7 +8697,7 @@ class LabyrinthClearRate {
             type === 'treasure'
                 ? 'Treasure room: MIN(Floor, 10) tokens always, plus MIN(Floor × 5%, 50%) for one box of each type.'
                 : type === 'exit'
-                  ? `Floor exit: 5 × Floor tokens always; from floor 4 both box types; from floor 6 ${explorerPatch ? '5 × (Floor − 5) × (Floor − 4) / 2 bonus tokens and 1 + (Floor − 6) / 5 Refinement Chests on average' : 'a Refinement Chest'}.`
+                  ? `Floor exit: 5 × Floor tokens always; from floor 4 both box types; from floor 6 ${explorerPatch ? '5 × (Floor − 5) × (Floor − 4) / 2 bonus tokens and 1 + (Floor − 6) / 5 Refinement Chests on average' : 'a Refinement Chest'}${rewards.purityRunes > 0 ? '; from floor 8, 2% × (Floor − 7) Purity Runes' : ''}.`
                   : "Challenge room: MIN(Floor × 5%, 50%) for a token, MIN(Floor × 1%, 10%) for a Purdora's Box.";
 
         addRow('Token Expected', (rewards.tokens * weight).toFixed(2), `${source}${note}`);
@@ -8707,6 +8709,9 @@ class LabyrinthClearRate {
         }
         if (rewards.refinementChests > 0) {
             addRow('Refinement Chest Expected', (rewards.refinementChests * weight).toFixed(2), `${source}${note}`);
+        }
+        if (rewards.purityRunes > 0) {
+            addRow('Purity Rune Expected', (rewards.purityRunes * weight).toFixed(2), `${source}${note}`);
         }
     }
 
