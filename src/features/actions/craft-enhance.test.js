@@ -10,6 +10,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
+    priceVersion: 0,
     gameData: null,
     recipes: [],
     profits: {},
@@ -136,7 +137,7 @@ vi.mock('../../utils/refined-item-cost.js', () => ({
 vi.mock('../../utils/background-work.js', () => ({ yieldToEventLoop: async () => {} }));
 vi.mock('./production-arbitrage.js', () => ({
     productionRecipes: () => game.recipes,
-    stateFingerprint: (stamp) => `fp${stamp}${game.fpExtra}`,
+    stateFingerprint: (stamp, priceVersion) => `fp${stamp}${game.fpExtra}:${priceVersion ?? game.priceVersion}`,
 }));
 
 const {
@@ -146,6 +147,7 @@ const {
     saleAfterTaxAt,
     craftEnhancePriceStamp,
     craftEnhanceStateKey,
+    craftEnhanceFingerprint,
 } = await import('./craft-enhance.js');
 
 const skill = { skillHrid: '/skills/cheesesmithing', label: 'Cheesesmithing' };
@@ -611,6 +613,16 @@ describe('buy mode, estimates, teas and the price stamp', () => {
 });
 
 describe('the state key the window compares on every draw', () => {
+    test('a caller can leave the price stamp and version out, and then a price move changes nothing', () => {
+        const bare = () =>
+            craftEnhanceFingerprint({ targetLevel: 0, params: game.detected, priceStamp: '', priceVersion: '' });
+        game.priceVersion = 1;
+        const before = bare();
+        game.priceVersion = 2;
+        expect(bare()).toBe(before);
+        game.priceVersion = 0;
+    });
+
     test('it moves with anything the fingerprint covers (levels, gear, pricing mode), the drinks and the bench', () => {
         const key = craftEnhanceStateKey();
         expect(craftEnhanceStateKey()).toBe(key);

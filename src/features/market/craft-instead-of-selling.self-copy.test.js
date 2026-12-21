@@ -151,4 +151,17 @@ describe('an item protected by its own copy', () => {
         expect(on.held).toBeCloseTo(off.held, 6);
         expect(on.crafted).toBeCloseTo(off.crafted, 6);
     });
+
+    test('its own copy with no book price is no protection, with the setting on as with it off', async () => {
+        // Held on the book at no level but +7: nothing to buy a copy at
+        delete game.prices[`${SWORD}:0`];
+        const crafted = async (craftBase) => {
+            game.craftBase = craftBase;
+            clearCraftSellCache();
+            return (await settleCraftRoutes(ORE)).find((r) => r.level === 7)?.enhanceCostPerProduct;
+        };
+        const off = await crafted(false);
+        expect(off).toBeGreaterThan(0);
+        expect(await crafted(true)).toBeCloseTo(off, 6);
+    });
 });
