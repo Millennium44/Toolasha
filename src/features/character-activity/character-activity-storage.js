@@ -147,9 +147,13 @@ async function loadMirroredPreferences() {
  * Whether the status shows is the device-wide setting itself. The mirror answers for it only when no value is
  * stored (nobody ever turned it off, or no character has loaded since the setting became device-wide) or the
  * settings cannot be read. The date and time formats are per character, so they are always the mirror's.
+ *
+ * Character select can be the first screen of a page, drawn before the database has opened. A read made then
+ * answers with the defaults, which showed the status for a minute to a player who had turned it off.
  * @returns {Promise<{enabled: boolean, dateFormat: string, timeFormat: string}>}
  */
 export async function loadAccountPreferences() {
+    if (!storage.db) await storage.ready;
     const mirrored = await loadMirroredPreferences();
     try {
         const { entry } = await settingsStorage.readSharedSetting(ENABLED_SETTING_ID);

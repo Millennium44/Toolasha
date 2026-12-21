@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Character select remembers that you turned activity status off
 
-"Character select: Show activity status" is now one setting for all your characters. Opening a character that still had it on used to bring it back; if any character has it off, it stays off.
+"Character select: Show activity status" is now one setting for all your characters. Opening a character that still had it on used to bring it back; if any character has it off, it stays off. It also no longer shows for the first minute when a page opens on character select.
 
 ### Pins, exclusions and other marks retry a failed save
 

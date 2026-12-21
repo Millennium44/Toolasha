@@ -301,3 +301,23 @@ describe('an older build beside this one', () => {
         expect(await switchOn('2')).toBe(false);
     });
 });
+
+describe('character select is the first screen of the page', () => {
+    test('the choice waits for the database to open instead of answering with the default', async () => {
+        const dev = device({ [SHARED_KEY]: { [STATUS]: checkbox(STATUS, false) } });
+        const ready = storage.ready;
+        let opened;
+        storage.ready = new Promise((resolve) => (opened = resolve));
+        storage.db = null;
+        try {
+            const answer = loadAccountPreferences();
+            await vi.advanceTimersByTimeAsync(500);
+            use(dev);
+            opened(true);
+
+            expect((await run(answer)).enabled).toBe(false);
+        } finally {
+            storage.ready = ready;
+        }
+    });
+});
