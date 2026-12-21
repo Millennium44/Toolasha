@@ -16,6 +16,9 @@ const world = vi.hoisted(() => ({
     ironCow: false,
     stamp: 1,
     bids: {},
+    asks: {},
+    mode: 'hybrid',
+    gear: 'a',
     sources: {},
     profits: {},
     profitCalls: [],
@@ -71,7 +74,7 @@ vi.mock('../market/estimated-listing-age.js', () => ({
 }));
 vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     GOLD_RATE_SETTING: 'actionPanel_craftingPlanGoldPerHour',
-    pricingSignature: () => 'pricing',
+    pricingSignature: () => world.mode,
     itemAlchemyActions: (hrid) => (world.alchemy[hrid] ? ['transmute'] : []),
     alchemySetupSignature: () => 'setup',
 }));
@@ -99,18 +102,26 @@ vi.mock('../combat-sim/direct-enhancement-cost.js', () => ({
 }));
 vi.mock('../actions/production-arbitrage.js', () => ({ productionRecipes: () => world.recipes }));
 vi.mock('../actions/craft-enhance.js', () => ({
-    craftEnhanceFingerprint: () => `fp:${world.stamp}:${world.characterId}`,
+    craftEnhanceFingerprint: ({ priceStamp, priceVersion }) =>
+        `fp:${priceStamp}:${priceVersion ?? world.stamp}:${world.gear}:${world.characterId}`,
     craftEnhancePriceStamp: () => `${world.stamp}:0`,
     enhanceWithDrinks: (quote) => quote,
     enhancingDrinkCost: () => ({ costPerHour: 0, unpriced: [], drinks: [] }),
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getAutoDetectedParams: () => ({}) }));
-vi.mock('../../utils/market-data.js', () => ({
-    getItemPriceInfo: (hrid, { enhancementLevel = 0 } = {}) => {
-        const bid = world.bids[`${hrid}:${enhancementLevel}`];
-        return bid > 0 ? { price: bid, source: world.sources[hrid] ?? 'book' } : { price: null, source: null };
-    },
-}));
+vi.mock('../../utils/market-data.js', () => {
+    // The real modes: which book side each pricing mode takes for a buy and for a sale
+    const getPricingMode = (context, side) =>
+        ({ conservative: { buy: 'ask', sell: 'bid' }, hybrid: { buy: 'ask', sell: 'ask' } })[world.mode][side];
+    return {
+        getPricingMode,
+        getItemPriceInfo: (hrid, { enhancementLevel = 0, side = 'sell' } = {}) => {
+            const book = getPricingMode('profit', side) === 'ask' ? world.asks : world.bids;
+            const price = book[`${hrid}:${enhancementLevel}`];
+            return price > 0 ? { price, source: world.sources[hrid] ?? 'book' } : { price: null, source: null };
+        },
+    };
+});
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => Math.floor(price * 0.98),
     outputTaxRate: () => 0.02,
@@ -197,6 +208,9 @@ function setupGame() {
     };
     world.profits = { [BLADE_ACTION]: profitOf(BLADE_ACTION, [line(ORE, 3, 120)]) };
     world.enhance = { [`${SWORD}:5`]: { cost: 200, seconds: 60, xp: 1, xpKnown: true } };
+    world.asks = { ...world.bids };
+    world.mode = 'hybrid';
+    world.gear = 'a';
     world.books = {};
     world.alchemy = {};
     world.onProfit = null;
@@ -223,15 +237,28 @@ const grid = (...tiles) => {
 const dotOf = (el) => el.querySelector('.toolasha-transmute-dot');
 const colorOf = (el) => dotOf(el)?.style.background;
 const settle = () => vi.advanceTimersByTimeAsync(3000);
+const drop = (key) => {
+    delete world.bids[key];
+    delete world.asks[key];
+};
+const price = (key, value) => {
+    world.bids[key] = value;
+    world.asks[key] = value;
+};
+const move = () => {
+    world.stamp += 1;
+    world.priceListeners.forEach((cb) => cb());
+};
+const fire = (event) => world.dmListeners.get(event)?.forEach((cb) => cb());
 const set = async (key, value) => {
     world.settings[key] = value;
     world.anySettingListeners.forEach((cb) => cb());
     await settle();
 };
+/** A price move, then long enough for the gap between price reworks to pass */
 const priceUpdate = async () => {
-    world.stamp += 1;
-    world.priceListeners.forEach((cb) => cb());
-    await settle();
+    move();
+    await vi.advanceTimersByTimeAsync(40_000);
 };
 const start = async (...tiles) => {
     grid(...tiles);
@@ -286,15 +313,24 @@ describe('orange dot', () => {
 
     test('a craft-and-enhance route names both', async () => {
         world.gameData.itemDetailMap[BLADE].enhancementCosts = [{ itemHrid: BAR, count: 1 }];
-        delete world.bids[`${BLADE}:0`];
-        world.bids[`${BLADE}:5`] = 100000;
+        drop(`${BLADE}:0`);
+        price(`${BLADE}:5`, 100000);
         world.enhance[`${BLADE}:5`] = { cost: 200, seconds: 60, xp: 1, xpKnown: true };
         const ore = tile(ORE);
         await start(ore);
         expect(dotOf(ore).title).toContain('Craft into Azure Blade, enhance to +5: +');
     });
 
+    test('a sale priced at the ask says it is a sell listing, and shows no bid size', async () => {
+        world.books[`${BLADE}:0`] = { listings: [{ price: 1000, quantity: 4 }] };
+        const ore = tile(ORE);
+        await start(ore);
+        expect(dotOf(ore).title).toContain('Sale priced as a sell listing, not an instant sale');
+        expect(dotOf(ore).title).not.toContain('Best bid');
+    });
+
     test('the best bid size shows only from a book in memory at the same bid', async () => {
+        world.mode = 'conservative';
         world.books[`${BLADE}:0`] = {
             listings: [
                 { price: 1000, quantity: 4 },
@@ -305,9 +341,31 @@ describe('orange dot', () => {
         const ore = tile(ORE);
         await start(ore);
         expect(dotOf(ore).title).toContain('Best bid last seen wants 12');
+        expect(dotOf(ore).title).not.toContain('sell listing');
         world.books[`${BLADE}:0`] = { listings: [{ price: 1500, quantity: 4 }] };
         await priceUpdate();
         expect(dotOf(ore).title).not.toContain('Best bid');
+    });
+
+    test('the dot sits below the stack price, in either color', async () => {
+        const ore = tile(ORE);
+        await start(ore);
+        expect(dotOf(ore).style.top).toBe('15px');
+        expect(dotOf(ore).style.right).toBe('3px');
+    });
+
+    test('one tile that throws does not stop the rest, or the craft queue', async () => {
+        const bad = tile(ROCK);
+        bad.querySelector = () => {
+            throw new Error('boom');
+        };
+        const ore = tile(ORE);
+        const sword = tile(SWORD);
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await start(bad, ore, sword);
+        expect(colorOf(ore)).toBe(ORANGE);
+        expect(colorOf(sword)).toBe(ORANGE);
+        error.mockRestore();
     });
 
     test('enhanced and untradable tiles get none', async () => {
@@ -327,7 +385,7 @@ describe('orange dot', () => {
             'an input priced by the value map',
             () => (world.profits[BLADE_ACTION].materialCosts[0].estimatedPrice = true),
         ],
-        ['a product with no bid', () => delete world.bids[`${BLADE}:0`]],
+        ['a product with no order', () => drop(`${BLADE}:0`)],
         ['a held item priced by the value map', () => (world.sources[ORE] = 'value')],
         ['a level too low to start the recipe', () => (world.recipes[0].action.levelRequirement.level = 90)],
     ])('%s: no dot', async (_name, arrange) => {
@@ -341,11 +399,11 @@ describe('orange dot', () => {
 
 describe('enhancing the held copy', () => {
     test.each([
-        ['no bid at +5 or +7', () => delete world.bids[`${SWORD}:5`]],
+        ['no order at +5 or +7', () => drop(`${SWORD}:5`)],
         ['an enhancement material priced by the value map', () => (world.sources[BAR] = 'value')],
-        ['an enhancement material with no ask', () => delete world.bids[`${BAR}:0`]],
+        ['an enhancement material with no ask', () => drop(`${BAR}:0`)],
         ['a run that cannot be quoted', () => (world.enhance = {})],
-        ['enhancing loses to selling the copy', () => (world.bids[`${SWORD}:5`] = 1100)],
+        ['enhancing loses to selling the copy', () => price(`${SWORD}:5`, 1100)],
     ])('%s: no dot', async (_name, arrange) => {
         arrange();
         const sword = tile(SWORD);
@@ -354,7 +412,7 @@ describe('enhancing the held copy', () => {
     });
 
     test('the level with the most per hour is named', async () => {
-        world.bids[`${SWORD}:7`] = 50_000;
+        price(`${SWORD}:7`, 50_000);
         world.enhance[`${SWORD}:7`] = { cost: 400, seconds: 120, xp: 1, xpKnown: true };
         const sword = tile(SWORD);
         await start(sword);
@@ -534,7 +592,7 @@ describe('late and repeated figures', () => {
             }
         }
         world.gameData = { itemDetailMap: map };
-        Object.assign(world, { bids, profits, enhance, recipes, inventory: bag });
+        Object.assign(world, { bids, asks: { ...bids }, profits, enhance, recipes, inventory: bag });
 
         const tiles = bag.map((s) => tile(s.itemHrid));
         grid(...tiles);
@@ -544,10 +602,137 @@ describe('late and repeated figures', () => {
         expect(world.quotes).toBe(160);
         expect(document.querySelectorAll('.toolasha-transmute-dot')).toHaveLength(180);
 
-        world.stamp += 1;
-        world.priceListeners.forEach((cb) => cb());
-        await vi.advanceTimersByTimeAsync(20_000);
+        move();
+        await vi.advanceTimersByTimeAsync(60_000);
         expect(world.profitCalls.length).toBe(400);
         expect(world.quotes).toBe(320);
+    });
+});
+
+describe('a rebuilt tile', () => {
+    /** Both halves on, then long enough for the alchemy figure to age out with nothing sweeping */
+    const agedOut = async () => {
+        world.settings.inventory_transmuteDots = true;
+        world.alchemy[ORE] = 10;
+        await start(tile(ORE));
+        await vi.advanceTimersByTimeAsync(61_000);
+        const fresh = tile(ORE);
+        grid(fresh);
+        return fresh;
+    };
+    const draw = (el) => world.providers.get('transmute-dots')(el);
+
+    test('keeps its dot while the alchemy figure is stale', async () => {
+        const fresh = await agedOut();
+        draw(fresh);
+        expect(colorOf(fresh)).toBe(ORANGE);
+        expect(dotOf(fresh).title).toContain('Transmuting');
+    });
+
+    test.each([
+        ['another character', () => (world.characterId = 8)],
+        ['another gold rate', () => (world.settings.actionPanel_craftingPlanGoldPerHour = 2000)],
+        ['another pricing mode', () => (world.mode = 'conservative')],
+    ])('is not given a figure held for %s', async (_name, change) => {
+        const fresh = await agedOut();
+        change();
+        draw(fresh);
+        expect(dotOf(fresh)).toBeNull();
+    });
+});
+
+describe('price moves', () => {
+    const started = async () => {
+        await start(tile(ORE), tile(SWORD));
+        expect([world.profitCalls.length, world.quotes]).toEqual([1, 1]);
+    };
+    const counts = () => [world.profitCalls.length, world.quotes];
+
+    test('a burst within the gap reworks the bag once, after it', async () => {
+        await started();
+        for (let i = 0; i < 10; i++) {
+            move();
+            await vi.advanceTimersByTimeAsync(1000);
+        }
+        expect(counts()).toEqual([1, 1]);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(counts()).toEqual([2, 2]);
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(counts()).toEqual([2, 2]);
+    });
+
+    test.each([
+        [
+            'gear',
+            () => {
+                world.gear = 'b';
+                fire('items_updated');
+            },
+        ],
+        ['gold rate', () => set('actionPanel_craftingPlanGoldPerHour', 2000)],
+    ])('a %s change inside the gap reworks at once', async (_name, change) => {
+        await started();
+        move();
+        await settle();
+        await change();
+        await settle();
+        expect(world.profitCalls.length).toBe(2);
+    });
+
+    test('a held stack short of a craft is re-figured at once', async () => {
+        await started();
+        move();
+        world.inventory[0].count = 1;
+        fire('items_updated');
+        await settle();
+        const ore = document.querySelector('.Item_itemContainer__x');
+        expect(dotOf(ore).title).toContain('buying 2 more');
+    });
+
+    test('a move every second does not keep the run from finishing', async () => {
+        for (const hrid of [ROCK, BAR]) {
+            world.recipes.push({ ...world.recipes[0], actionHrid: `${hrid}_b`, itemHrid: BLADE });
+            world.recipes.at(-1).action = { inputItems: [{ itemHrid: hrid, count: 1 }] };
+            world.profits[`${hrid}_b`] = profitOf(`${hrid}_b`, [line(hrid, 1, 1)]);
+            price(`${hrid}:0`, 10);
+        }
+        world.onProfit = () => new Promise((resolve) => setTimeout(resolve, 1500));
+        const tiles = [tile(ORE), tile(ROCK), tile(BAR)];
+        world.inventory.push(stack(BAR, 5));
+        grid(...tiles);
+        dots.initialize();
+        for (let i = 0; i < 100; i++) {
+            move();
+            await vi.advanceTimersByTimeAsync(1000);
+        }
+        expect(tiles.map(colorOf)).toEqual([ORANGE, ORANGE, ORANGE]);
+        // Three recipes, reworked about once per gap, not once per move
+        expect(world.profitCalls.length).toBeLessThanOrEqual(15);
+    });
+
+    test('the last move gets a sweep even with the inventory closed when the gap ends', async () => {
+        await started();
+        move();
+        document.body.textContent = '';
+        await vi.advanceTimersByTimeAsync(60_000);
+        const fresh = tile(ORE);
+        grid(fresh);
+        world.providers.get('transmute-dots')(fresh);
+        await settle();
+        expect(world.profitCalls.length).toBe(2);
+    });
+
+    test.each([
+        ['cleanup', async () => dots.cleanup()],
+        ['the setting going off', () => set('inventory_craftDots', false)],
+        ['a character switch', async () => fire('character_switching')],
+    ])('no timer is left after %s', async (_name, stop) => {
+        await started();
+        move();
+        await settle();
+        expect(vi.getTimerCount()).toBe(1);
+        await stop();
+        await settle();
+        expect(vi.getTimerCount()).toBe(0);
     });
 });

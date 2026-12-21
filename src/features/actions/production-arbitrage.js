@@ -94,7 +94,10 @@ function skillLevel(skillHrid) {
  * @param {number} priceStamp - When the caller's market data was fetched
  * @returns {string} A cache key
  */
-export function stateFingerprint(priceStamp = marketAPI.lastFetchTimestamp || 0) {
+export function stateFingerprint(
+    priceStamp = marketAPI.lastFetchTimestamp || 0,
+    priceVersion = marketAPI.priceVersion || 0
+) {
     const levels = PRODUCTION_SKILLS.map((skill) => skillLevel(skill.skillHrid)).join(',');
 
     const drinks = PRODUCTION_SKILLS.map((skill) =>
@@ -172,8 +175,6 @@ export function stateFingerprint(priceStamp = marketAPI.lastFetchTimestamp || 0)
     }).join('/');
 
     // A snapshot moves the fetch stamp; an order book opened or a custom price edited moves only `priceVersion`
-    const priceVersion = marketAPI.priceVersion || 0;
-
     return `${priceStamp}:${priceVersion}|${levels}|${drinks}|${gear}|${settings}|${house}|${community}|${actionBuffs}|${talismanVersion}|${loadouts}`;
 }
 

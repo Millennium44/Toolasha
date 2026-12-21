@@ -61,6 +61,7 @@ vi.mock('../market/alchemy-instead-of-buying.js', () => ({
     GOLD_RATE_SETTING: 'actionPanel_craftingPlanGoldPerHour',
     itemAlchemyActions: (hrid) => world.actions[hrid] ?? ['transmute'],
     alchemySetupSignature: () => world.setup,
+    pricingSignature: () => 'pricing',
 }));
 vi.mock('../market/transmute-beats-selling.js', () => ({
     alchemyBeatsSelling: (hrid) => {

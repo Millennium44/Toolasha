@@ -422,6 +422,16 @@ describe('rankProductionArbitrage', () => {
 });
 
 describe('stateFingerprint', () => {
+    test('the price stamp and version can be left out, and then a price move changes nothing', () => {
+        market.priceVersion = 1;
+        const bare = stateFingerprint('', '');
+        const full = stateFingerprint(5);
+        market.priceVersion = 2;
+        expect(stateFingerprint('', '')).toBe(bare);
+        expect(stateFingerprint(5)).not.toBe(full);
+        market.priceVersion = 0;
+    });
+
     test('moves with the buff state version, which is where a talisman change shows', () => {
         const before = stateFingerprint(5);
         game.buffVersion += 1;

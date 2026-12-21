@@ -1340,7 +1340,7 @@ export const settingsGroups = {
                 label: 'Dot inventory items where alchemy beats selling',
                 type: 'checkbox',
                 default: false,
-                help: 'Puts a small dot on +0 inventory items where transmuting, coinifying or decomposing pays more per hour than selling, after your gold rate. Needs "Your gold rate (gold/hr)" set. Hover the dot for the figure. Off by default because it marks icons.',
+                help: 'Dot on +0 inventory items where alchemy pays more per hour than selling, after your gold rate (set "Your gold rate (gold/hr)"). One dot per tile, colored for the better per-hour figure, crafting included if on; hover lists both. Off by default because it marks icons.',
             },
             inventory_craftDots: {
                 id: 'inventory_craftDots',
@@ -1348,7 +1348,7 @@ export const settingsGroups = {
                 label: 'Dot inventory items where crafting or enhancing beats selling',
                 type: 'checkbox',
                 default: false,
-                help: 'Orange dot on +0 inventory items where crafting them into something (+0, +5 or +7), or enhancing them to +5 or +7, pays more per hour than selling, after your gold rate. Needs real prices and "Your gold rate (gold/hr)". Hover for the route. Off by default because it marks icons.',
+                help: 'Orange dot on +0 items where crafting or enhancing (+5, +7), then selling, beats selling per hour after your gold rate. Needs real prices and "Your gold rate (gold/hr)". One dot per tile, colored for the better per-hour figure, alchemy included; hover lists both. Off by default: marks icons.',
             },
             itemTooltip_expectedValue: {
                 id: 'itemTooltip_expectedValue',

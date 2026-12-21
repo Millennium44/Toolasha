@@ -69,6 +69,7 @@ vi.mock('../actions/craft-enhance.js', () => ({
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getAutoDetectedParams: () => ({ enhancingLevel: 100 }) }));
 vi.mock('../../utils/market-data.js', () => ({
+    getPricingMode: () => 'ask',
     getItemPriceInfo: (hrid, { enhancementLevel = 0 } = {}) => {
         const bid = game.bids[`${hrid}:${enhancementLevel}`];
         return bid > 0
@@ -675,7 +676,7 @@ describe('the dot read leaves the tooltip lines as they were', () => {
         game.bids[`${CORE}:5`] = 5000;
         game.enhance[`${CORE}:5`] = { cost: 200, seconds: 60, xp: 1, xpKnown: true };
 
-        const dot = await settleCraftDotRoutes(CORE);
+        const dot = (await settleCraftDotRoutes(CORE)).routes;
         expect(dot.filter((route) => route.kind === 'craft').length).toBeGreaterThan(3);
         expect(dot.filter((route) => route.kind === 'enhance')).toHaveLength(1);
 
@@ -686,7 +687,7 @@ describe('the dot read leaves the tooltip lines as they were', () => {
 
         game.settings[CRAFT_SELLING_SETTING] = false;
         expect(await settleCraftRoutes(CORE)).toEqual([]);
-        expect((await settleCraftDotRoutes(CORE)).length).toBeGreaterThan(3);
+        expect((await settleCraftDotRoutes(CORE)).routes.length).toBeGreaterThan(3);
     });
 
     test('a superseded run answers null, not an empty list', async () => {
