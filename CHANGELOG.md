@@ -18,6 +18,10 @@ The test server renamed the talisman marker to a group number, so Toolasha's tal
 
 From floor 8 the floor exit hover adds the expected Purity Runes the exit now rolls: 2% on floor 8 and 2% more per floor.
 
+### Best Items: Profit/action column
+
+A sortable column shows profit for each action, so a gamble like transmuting reads as an average per try rather than only an hourly rate.
+
 ### Best Items: self-use materials box
 
 On the Decompose and Transmute tabs, a new box values what comes out at what it would cost you to buy, untaxed, for materials you will use yourself. The market volume cap is skipped while it is on.

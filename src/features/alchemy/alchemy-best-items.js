@@ -1743,6 +1743,8 @@ class AlchemyBestItems {
                 return this.chainPerHour(item.itemHrid);
             case 'Profit/hr':
                 return this.rowProfitPerHour(item);
+            case 'Profit/action':
+                return this.rowProfitPerAction(item);
             case 'XP/hr':
                 return item.xpPerHour;
             default:
@@ -1924,6 +1926,41 @@ class AlchemyBestItems {
      */
     rowProfitPerHour(item) {
         return this.differentChainStep(item)?.figure ?? item.profitPerHour;
+    }
+
+    /**
+     * The gold one action makes on average: the row's Profit/hr divided by the action rate it was worked out on
+     * (efficiency included). A volume-capped row divides its uncapped figure, since the cap limits how many sales an
+     * hour the market takes, not what each action earns. Null (a dash, sorted last) where
+     * the shown figure is not over this row's own actions: a chain step's own setup, or a retransmute that counts
+     * the extra attempts too. A row with no action rate has none either.
+     * @param {Object} item - A ranking row
+     * @returns {number|null}
+     */
+    rowProfitPerAction(item) {
+        if (item.retransmute || this.differentChainStep(item) !== null) return null;
+        const actionsPerHour = Number(item.profitData?.actionsPerHour);
+        const perHour = item.liquidityLimit
+            ? (item.uncappedProfitPerHour ?? this.rowProfitPerHour(item))
+            : this.rowProfitPerHour(item);
+        if (!(actionsPerHour > 0) || !Number.isFinite(perHour)) return null;
+        return perHour / actionsPerHour;
+    }
+
+    /**
+     * The hover of a Profit/action cell: what it is divided by, or why it has no figure.
+     * @param {Object} item - A ranking row
+     * @returns {string}
+     */
+    profitPerActionHover(item) {
+        if (item.retransmute)
+            return 'Profit/hr counts retransmuting, which spans more than one action, so it has no per-action figure.';
+        if (this.differentChainStep(item) !== null)
+            return "Profit/hr shows the chain's own first step, a different set of actions, so it has no per-action figure here.";
+        const actionsPerHour = Number(item.profitData?.actionsPerHour);
+        if (!(actionsPerHour > 0)) return 'No actions per hour for this row.';
+        const rate = formatWithSeparator(Math.round(actionsPerHour * 10) / 10);
+        return `Profit/hr ÷ ${rate} actions/hr${item.liquidityLimit ? ' (before the volume cap: each action earns this however many the market takes)' : ''}`;
     }
 
     /**
@@ -2677,7 +2714,7 @@ class AlchemyBestItems {
         const table = document.createElement('table');
         table.style.cssText = 'width: 100%; border-collapse: collapse; font-size: 0.8rem;';
 
-        const columns = ['#', 'Item', 'Lvl', 'Catalyst', 'Profit/hr', 'XP/hr'];
+        const columns = ['#', 'Item', 'Lvl', 'Catalyst', 'Profit/hr', 'Profit/action', 'XP/hr'];
         if (chainMode) columns.splice(4, 0, 'Chain/hr');
         // A clicked header reorders the rows; one whose column is no longer drawn has nothing to sort on
         const columnSort = columns.includes(this.columnSort?.column) ? this.columnSort : null;
@@ -2690,9 +2727,12 @@ class AlchemyBestItems {
         const headerRow = document.createElement('tr');
         headerRow.style.cssText = 'border-bottom: 1px solid #555;';
 
+        const narrow = Boolean(window.matchMedia?.('(max-width: 600px)')?.matches);
         for (const col of columns) {
             const th = document.createElement('th');
-            th.textContent = col;
+            // The column's id is its full name (a sort is kept by it); a phone shows it shortened
+            th.textContent = col === 'Profit/action' && narrow ? 'Profit/act' : col;
+            th.setAttribute('data-mwi-col', col);
             if (shownOrder.column === col) {
                 const arrow = document.createElement('span');
                 arrow.setAttribute('data-mwi-sort-arrow', shownOrder.descending ? 'desc' : 'asc');
@@ -2711,8 +2751,14 @@ class AlchemyBestItems {
             th.style.cssText =
                 'padding: 6px 8px; text-align: left; color: #aaa; font-weight: 500; cursor: pointer; user-select: none;';
             if (col === '#' || col === 'Lvl') th.style.textAlign = 'center';
-            if (col === 'Profit/hr' || col === 'XP/hr' || col === 'Chain/hr') {
+            if (col === 'Profit/hr' || col === 'Profit/action' || col === 'XP/hr' || col === 'Chain/hr') {
                 th.style.textAlign = 'right';
+            }
+            if (col === 'Profit/action') {
+                th.title =
+                    'Profit per action: the Profit/hr figure divided by the actions per hour it was worked out on';
+                // Room for a seventh column on a phone
+                if (narrow) th.style.padding = '6px 4px';
             }
             // The ranking's track record against finished runs, once measured
             // Its record is of sold-output figures, so it says nothing about one that keeps the outputs
@@ -2930,6 +2976,22 @@ class AlchemyBestItems {
             }
             row.appendChild(profitTd);
 
+            // Profit/action — Profit/hr over this row's own actions an hour, a dash where those are not the same actions
+            const perActionTd = document.createElement('td');
+            perActionTd.setAttribute('data-mwi-profit-per-action', 'true');
+            const perAction = this.rowProfitPerAction(item);
+            perActionTd.title = this.profitPerActionHover(item);
+            if (perAction === null) {
+                perActionTd.textContent = '\u2014';
+                perActionTd.style.cssText = 'padding: 4px 8px; text-align: right; color: #555;';
+            } else {
+                const rounded = Math.round(perAction);
+                perActionTd.textContent = formatKMB(rounded);
+                perActionTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${rounded >= 0 ? '#4ade80' : '#f87171'};`;
+            }
+            if (narrow) perActionTd.style.padding = '4px';
+            row.appendChild(perActionTd);
+
             // XP/hr
             const xpTd = document.createElement('td');
             xpTd.textContent = formatKMB(Math.round(item.xpPerHour));
@@ -3004,8 +3066,8 @@ class AlchemyBestItems {
         const expansionRow = document.createElement('tr');
         expansionRow.classList.add('mwi-best-items-breakdown');
         const td = document.createElement('td');
-        // The chain sorts draw a seventh column, Chain/hr
-        td.setAttribute('colspan', this.isChainMode() ? '7' : '6');
+        // The chain sorts draw an eighth column, Chain/hr
+        td.setAttribute('colspan', this.isChainMode() ? '8' : '7');
         td.style.cssText = 'padding: 8px 16px; background: #1e1e1e; font-size: 0.75rem;';
         if (item.selfUse) {
             const note = document.createElement('div');

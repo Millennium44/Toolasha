@@ -3263,6 +3263,7 @@ describe('the Include retransmuting box', () => {
             'Lvl',
             'Catalyst',
             'Profit/hr',
+            'Profit/action',
             'XP/hr',
         ]);
         bestItems.modal.querySelector('tbody tr').click();

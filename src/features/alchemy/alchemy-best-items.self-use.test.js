@@ -735,6 +735,20 @@ describe('the Self-use materials box', () => {
         expect(profitCell('Orb').querySelector('[data-mwi-unpriced]').title).toContain('Orb B');
     });
 
+    test('Profit/action follows the box: the net of one action on the outputs you keep', async () => {
+        fixture();
+        await open('decompose');
+        const perAction = () => rowOf('Hood').children[5];
+        // The seller's figure: 99,000 over 100 actions an hour
+        expect(perAction().textContent).toBe(formatKMB(990));
+
+        tick(true);
+        await settle();
+        // 351 of materials for a 200 hood
+        expect(perAction().textContent).toBe(formatKMB(151));
+        expect(perAction().title).toBe('Profit/hr ÷ 100 actions/hr');
+    });
+
     test('a row that cannot be valued (no actions an hour) is left out, never shown at the seller figure', async () => {
         fixture();
         calculator.decompose.mockImplementation((hrid) =>
