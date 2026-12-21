@@ -429,11 +429,14 @@ function enhanceQuoter(gameData, memo) {
                 bench = { params, drinkCost: enhancingDrinkCost(params) };
             }
             const { params, drinkCost } = bench;
+            // A copy spent as protection is one bought on the book, never the base-item craft rule's figure
+            const own = getItemPriceInfo(productHrid, { context: 'profit', side: 'buy', marketQuote: true });
+            const selfCopyPrice = own.source === 'book' && own.price > 0 ? own.price : null;
             memo.enhance.set(
                 mapKey,
                 realBookQuote(
                     enhanceWithDrinks(
-                        quoteDirectEnhancement(productHrid, 0, level, gameData, { params }),
+                        quoteDirectEnhancement(productHrid, 0, level, gameData, { params, selfCopyPrice }),
                         drinkCost
                     ),
                     productHrid,
