@@ -382,6 +382,7 @@ export function withLocalAppearance(worn, liveSlotted) {
             talismanTypeHrid: own.talismanTypeHrid,
             iconHrid: own.iconHrid,
             marker: own.marker,
+            groupNumber: own.groupNumber,
         };
     });
 }

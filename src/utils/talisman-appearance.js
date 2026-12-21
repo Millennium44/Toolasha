@@ -52,8 +52,10 @@ function gameDataOf(gameData) {
 function markerOf(talisman, gameData) {
     // A record that names no type is not a full game record (a party member's or sim copy): show nothing of it
     if (typeof talisman?.talismanTypeHrid !== 'string' || !talisman.talismanTypeHrid) return 0;
-    const max = Number(gameDataOf(gameData).talismanInfo?.maxMarker) || DEFAULT_MAX_MARKER;
-    const marker = talisman?.marker;
+    // The game renamed marker to group number (and maxMarker to maxGroupNumber); the live server still sends the old names
+    const info = gameDataOf(gameData).talismanInfo;
+    const max = Number(info?.maxGroupNumber) || Number(info?.maxMarker) || DEFAULT_MAX_MARKER;
+    const marker = talisman?.groupNumber ?? talisman?.marker;
     return Number.isInteger(marker) && marker > 0 && marker <= max ? marker : 0;
 }
 

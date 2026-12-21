@@ -106,6 +106,7 @@ function appearanceOf(record) {
         talismanTypeHrid: record?.talismanTypeHrid || COMBAT_TYPE,
         iconHrid: record?.iconHrid ?? null,
         marker: record?.marker ?? null,
+        ...(record?.groupNumber != null ? { groupNumber: record.groupNumber } : {}),
     };
 }
 

@@ -127,6 +127,13 @@ describe('swaps', () => {
         });
     });
 
+    test('a spare that carries the renamed groupNumber keeps it on the row appearance', () => {
+        const build = dto({ 1: A2 });
+        const spare = owned(M3, { marker: undefined, groupNumber: 5 });
+        const rows = generateTalismanSwaps(build, gameData(), inputsFor([spare]));
+        expect(rows[0].talismanAppearance.groupNumber).toBe(5);
+    });
+
     test('two spares with identical lines are one candidate per slot, not two', () => {
         const build = dto({ 1: A2 }, '/items/small_talisman_belt');
         const rows = generateTalismanSwaps(build, gameData(), inputsFor([owned(M3), owned(M3)]));

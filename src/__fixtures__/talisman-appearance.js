@@ -57,3 +57,15 @@ export const APPEARANCE_GAME_DATA = {
         },
     },
 };
+
+/**
+ * The 2026-12-21 test patch renamed the record's `marker` to `groupNumber` (measured live on the test server:
+ * keys id, characterID, talismanTypeHrid, iconHrid, groupNumber, modifiers, pendingModifiers, lockedModifierHrid,
+ * slotIndex) and `talismanInfo.maxMarker` to `maxGroupNumber` (9). Live still sends the old names.
+ */
+export const GROUP_NUMBER_RECORD = (() => {
+    const { marker: _marker, ...rest } = NEVER_CHOSEN_RECORD;
+    return { ...rest, id: 3080, groupNumber: 4 };
+})();
+
+export const GROUP_NUMBER_GAME_DATA = { ...APPEARANCE_GAME_DATA, talismanInfo: { maxGroupNumber: 9 } };

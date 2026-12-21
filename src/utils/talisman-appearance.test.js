@@ -4,6 +4,8 @@ import {
     CHOSEN_ICON_RECORD,
     NEVER_CHOSEN_RECORD,
     APPEARANCE_GAME_DATA as DATA,
+    GROUP_NUMBER_RECORD,
+    GROUP_NUMBER_GAME_DATA,
 } from '../__fixtures__/talisman-appearance.js';
 
 vi.mock('../core/data-manager.js', () => ({ default: { getInitClientData: () => null } }));
@@ -50,6 +52,26 @@ describe('talismanIconHrid, the game rule', () => {
         expect(talismanIconHrid({ talismanTypeHrid: '/talisman_types/combat' }, {})).toBe('/talisman_icons/combat');
         expect(talismanIconHrid({ iconHrid: '/talisman_icons/combat', marker: 3 }, DATA)).toBeNull();
         expect(talismanIconHrid(null, DATA)).toBeNull();
+    });
+});
+
+describe('the renamed group number', () => {
+    test('a record with groupNumber (no marker) shows its badge, under either max name', () => {
+        expect(talismanAppearance(GROUP_NUMBER_RECORD, GROUP_NUMBER_GAME_DATA).marker).toBe(4);
+        expect(talismanAppearance(GROUP_NUMBER_RECORD, DATA).marker).toBe(4);
+        expect(talismanBadgeHTML(GROUP_NUMBER_RECORD, { gameData: GROUP_NUMBER_GAME_DATA })).toContain(
+            'data-talisman-marker="4"'
+        );
+        expect(talismanMarkerNote(GROUP_NUMBER_RECORD)).toBe('marker 4');
+    });
+    test('maxGroupNumber bounds it, and groupNumber 0 shows none', () => {
+        const g = (groupNumber, max) =>
+            talismanAppearance({ ...GROUP_NUMBER_RECORD, groupNumber }, { talismanInfo: { maxGroupNumber: max } })
+                .marker;
+        expect([g(9, 9), g(10, 9), g(10, 12), g(0, 9)]).toEqual([9, 0, 10, 0]);
+    });
+    test('the old marker field still reads when there is no groupNumber', () => {
+        expect(talismanAppearance(NEVER_CHOSEN_RECORD, GROUP_NUMBER_GAME_DATA).marker).toBe(4);
     });
 });
 

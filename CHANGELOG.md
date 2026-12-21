@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Talisman group badges show again (test server)
+
+The test server renamed the talisman marker to a group number, so Toolasha's talisman badges went blank there. They read the new name now, and live keeps working.
+
 ### Labyrinth exits count Purity Runes (test server)
 
 From floor 8 the floor exit hover adds the expected Purity Runes the exit now rolls: 2% on floor 8 and 2% more per floor.

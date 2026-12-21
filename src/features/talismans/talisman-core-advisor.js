@@ -250,7 +250,7 @@ export function adviseCores({ talismans, ranking, power, typeHrid, gameData, pri
             // The game's icon and marker, so the table can tell two talismans of one type apart
             talismanTypeHrid: talisman.talismanTypeHrid ?? null,
             iconHrid: talisman.iconHrid ?? null,
-            marker: talisman.marker ?? 0,
+            marker: talisman.groupNumber ?? talisman.marker ?? 0,
             slotIndex: talisman.slotIndex,
             lineNumber,
             lines: (talisman.modifiers || []).map((m) => ({ hrid: m.hrid, grade: m.grade, name: nameOf(m.hrid) })),
