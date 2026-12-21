@@ -96,7 +96,7 @@ import tooltipWheelScroll from '../features/market/tooltip-wheel-scroll.js';
 import dungeonShopPlanner from '../features/inventory/dungeon-shop-planner.js';
 import treasureTracker from '../features/inventory/treasure-tracker.js';
 import tradeLedgerStore from '../features/market/trade-ledger-store.js';
-import selfUseWanted from '../features/market/self-use-wanted.js';
+import selfUseWanted, { isKeptForSelfUse, keptSignature } from '../features/market/self-use-wanted.js';
 import alchemyLookup from '../features/market/alchemy-lookup.js';
 import tradeLedgerView from '../features/market/trade-ledger-view.js';
 import staleCapitalView from '../features/market/stale-capital-view.js';
@@ -188,7 +188,8 @@ toolashaRoot.Market = {
     tooltipWheelScroll,
     dungeonShopPlanner,
     treasureTracker,
-    selfUseWanted,
+    // Named exports a caller in another bundle reaches through this global
+    selfUseWanted: Object.assign(selfUseWanted, { isKeptForSelfUse, keptSignature }),
     alchemyLookup,
     tradeLedgerStore,
     tradeLedgerView,
