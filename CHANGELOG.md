@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Character select remembers that you turned activity status off
+
+"Character select: Show activity status" is now one setting for all your characters. Opening a character that still had it on used to bring it back; if any character has it off, it stays off.
+
+### Pins, exclusions and other marks retry a failed save
+
+When the browser refuses to save a pin, exclusion, player color or similar mark, Toollennium now tries again by itself instead of waiting for your next change. It does not overwrite a newer choice from another tab or a sync.
+
 ### Removed talisman lines show as removed
 
 A talisman that still carries one of the per-skill Rare Find, Essence Find or Challenge Success lines the test server took out shows it as "Removed line (no effect)". It counts toward no bonus or reroll target, and "Use current lines" leaves it out.

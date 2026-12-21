@@ -384,6 +384,48 @@ describe('thread counts and the update check joined later', () => {
         expect(stored.get(FLAG_KEY)).toBe(true);
     });
 
+    test('a color characters disagreed about before v4 stays with each of them', async () => {
+        const color = (value) => ({ id: 'color_profit', type: 'color', value });
+        const status = { id: 'characterSelect_activityStatus', type: 'checkbox', isTrue: false };
+        stored.set('settings_shared_scope_v3', true);
+        putMap('alice', { color_profit: color('#111111'), sync_token: token('ghp_alice') });
+        putMap('bob', {
+            color_profit: color('#222222'),
+            sync_token: token('ghp_bob'),
+            characterSelect_activityStatus: status,
+        });
+
+        await settingsStorage.loadSettings();
+
+        // Besides the pin every load adds for an existing player, only the id that joined
+        const shared = Object.keys(stored.get(`json:${SHARED_KEY}`)).filter((id) => id !== 'sync_splitGist');
+        expect(shared).toEqual(['characterSelect_activityStatus']);
+        settingsStorage.currentCharacterId = 'bob';
+        const bob = await settingsStorage.loadSettings();
+        expect(bob.color_profit.value).toBe('#222222');
+        expect(bob.sync_token.value).toBe('ghp_bob');
+    });
+
+    test('a token another tab saves while the carry-over reads the maps is kept', async () => {
+        const status = { id: 'characterSelect_activityStatus', type: 'checkbox', isTrue: false };
+        stored.set('settings_shared_scope_v3', true);
+        stored.set(`json:${SHARED_KEY}`, { sync_token: token('ghp_old') });
+        putMap('bob', { characterSelect_activityStatus: status });
+        const known = vi.spyOn(settingsStorage, 'getKnownCharacters').mockImplementationOnce(async () => {
+            stored.set(`json:${SHARED_KEY}`, { sync_token: token('ghp_new') });
+            return [];
+        });
+
+        await settingsStorage.migrateSharedSettings('script_settingsMap_alice');
+
+        expect(known).toHaveBeenCalled();
+        expect(stored.get(`json:${SHARED_KEY}`)).toMatchObject({
+            sync_token: { value: 'ghp_new' },
+            characterSelect_activityStatus: { isTrue: false },
+        });
+        known.mockRestore();
+    });
+
     test('everyone on the default thread count decides nothing and reports nothing', async () => {
         const stock = entry('combatSim_maxThreads', 'number', 0);
         putMap('alice', { combatSim_maxThreads: stock });
