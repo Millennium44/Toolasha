@@ -20,7 +20,6 @@ import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { getItemPrice, getItemPriceInfo, formatPrice } from '../../utils/market-data.js';
-
 import { computeBestCraftingPlan } from '../../features/crafting-plan/crafting-plan-calculator.js';
 
 const UI_ID = 'mwi-cost-summary';
