@@ -18,6 +18,10 @@ The test server renamed the talisman marker to a group number, so Toolasha's tal
 
 From floor 8 the floor exit hover adds the expected Purity Runes the exit now rolls: 2% on floor 8 and 2% more per floor.
 
+### Best Items: self-use materials box
+
+On the Decompose and Transmute tabs, a new box values what comes out at what it would cost you to buy, untaxed, for materials you will use yourself. The market volume cap is skipped while it is on.
+
 ### Labyrinth exit hover follows the new floor rewards (test server)
 
 From floor 6, a floor exit's hover now adds the bonus tokens and shows 1 + (Floor − 6) / 5 refinement chests on average. The live server keeps its own figures until the patch arrives there.

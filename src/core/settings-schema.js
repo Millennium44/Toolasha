@@ -698,6 +698,15 @@ export const settingsGroups = {
                 help: 'Profit/hr on the Transmute tab counts transmuting the outputs again where that beats selling them, at your gold rate, capped by market volume. Needs the Retransmute figure setting and a gold rate. The same box sits in the table.',
                 requires: 'alchemy_bestItems',
             },
+            alchemy_bestItems_selfUse: {
+                id: 'alchemy_bestItems_selfUse',
+                needsPrices: true,
+                label: 'Alchemy panel: Best Items self-use materials (Decompose, Transmute)',
+                type: 'checkbox',
+                default: false,
+                help: 'Values every output as a material you keep: what it would cost you to buy, at your buy pricing with no market tax. Nothing is sold, so the volume cap is skipped. Items with an unpriced output are flagged. The same box sits in the table.',
+                requires: 'alchemy_bestItems',
+            },
             alchemy_bestItems_gearOnly: {
                 id: 'alchemy_bestItems_gearOnly',
                 label: 'Alchemy panel: Best Items gear only (Decompose)',

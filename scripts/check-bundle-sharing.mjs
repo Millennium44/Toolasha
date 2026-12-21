@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/self-use-alchemy.js',
+        // The item tooltips and the Lookup tab (market) and the Best Items self-use box (actions) value a run with it
+        'Pure arithmetic over a calculator result and the price readers handed to it; no module state to share.',
+    ],
+    [
         'src/utils/queue-slots.js',
         // The Iron Bell queue walk (ui) and the transmute queue walk (actions) read the queue header through it
         'One pure DOM read; no module state to share.',

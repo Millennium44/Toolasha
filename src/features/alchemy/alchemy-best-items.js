@@ -61,6 +61,8 @@ import { IRONCOW_VALUATION_SETTING, isIronCowCharacter } from '../../utils/ironc
 import { appendMeasuredRate } from './alchemy-measured-rate.js';
 import { HIDDEN_KEY_PREFIX, EVENTS_FIELD, applyHiddenChange } from './alchemy-best-items-hidden.js';
 import { ALCHEMY_TYPES, rankAlchemyType, getAlchemyBaseXP, calcXpPerAction } from './alchemy-rankings.js';
+import { valueRowAsMaterials } from './alchemy-self-use-rows.js';
+import { lookupMarketPricing } from '../market/alchemy-instead-of-buying.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { findAlchemyTablist, getAlchemyTabElements, readAlchemyTabType } from './alchemy-tabs.js';
@@ -95,6 +97,8 @@ const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 
 /** The setting for counting retransmuting in the Transmute tab's Profit/hr (default off) */
 export const INCLUDE_RETRANSMUTE_SETTING = 'alchemy_bestItems_retransmute';
+/** The setting for valuing the Decompose and Transmute outputs as materials you keep, at buy price (default off) */
+export const SELF_USE_SETTING = 'alchemy_bestItems_selfUse';
 /** Bound this table's rows by market volume (on unless turned off); only while volume capping is on at all */
 export const VOLUME_CAP_SETTING = 'alchemy_bestItems_volumeCap';
 
@@ -186,6 +190,7 @@ export function unpricedOutputNote(profitData) {
     const unpriced = Array.isArray(profitData?.unpricedOutputs) ? profitData.unpricedOutputs : [];
     if (unpriced.length === 0) return null;
     const names = unpriced.map((hrid) => dataManager.getItemDetails(hrid)?.name || hrid).join(', ');
+    if (profitData.selfUseOutputs) return `No buy price for ${names} — revenue and profit are understated.`;
     return `No market price for ${names} — revenue and profit are understated.`;
 }
 
@@ -382,7 +387,8 @@ class AlchemyBestItems {
      */
     marketChangeReachesRankings(change) {
         if (!change || change.full !== false || !(change.keys instanceof Set)) return true;
-        if (this.isChainMode() || this.retransmuteIncluded()) return true;
+        // A self-use row also reads the contents of its bonus crates, which no row lists
+        if (this.isChainMode() || this.retransmuteIncluded() || this.selfUseOn()) return true;
         const rows = this.cachedRankings[this.currentType];
         if (!rows) return true;
         const priced = new Set();
@@ -455,6 +461,8 @@ class AlchemyBestItems {
             config.onSettingChange(SHOP_PRICES_SETTING, () => this.handlePricingChange()),
             // The box re-ranks like a pricing change; the figure behind it charges time at the gold rate
             config.onSettingChange(INCLUDE_RETRANSMUTE_SETTING, () => this.handlePricingChange()),
+            // Self-use re-values every Decompose and Transmute row, so every held ranking is out of date
+            config.onSettingChange(SELF_USE_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(VOLUME_CAP_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(RETRANSMUTE_SETTING, () => this.handleRetransmuteSettingChange()),
             config.onSettingChange(GOLD_RATE_SETTING, () => this.handleRetransmuteSettingChange()),
@@ -501,10 +509,25 @@ class AlchemyBestItems {
      * @returns {boolean}
      */
     retransmuteIncluded(alchemyType = this.currentType) {
+        // Self-use keeps the outputs, so there is nothing to sell or transmute again: it wins when both are ticked
         return (
             alchemyType === 'transmute' &&
+            !this.selfUseOn(alchemyType) &&
             Boolean(config.getSetting(RETRANSMUTE_SETTING)) &&
             Boolean(config.getSetting(INCLUDE_RETRANSMUTE_SETTING))
+        );
+    }
+
+    /**
+     * Whether a tab's figures value the outputs as materials you keep: the Decompose and Transmute tabs with the
+     * box on. Read as an explicit true, so a missing value is off.
+     * @param {string} [alchemyType]
+     * @returns {boolean}
+     */
+    selfUseOn(alchemyType = this.currentType) {
+        return (
+            (alchemyType === 'decompose' || alchemyType === 'transmute') &&
+            config.getSettingValue(SELF_USE_SETTING, false) === true
         );
     }
 
@@ -797,7 +820,34 @@ class AlchemyBestItems {
         const unpriced = new Set();
         const rows = rankAlchemyType(alchemyType, { shopPrices: this.shopPricesOn(), unpricedInto: unpriced });
         this.unpricedEligible[alchemyType] = unpriced;
-        return rows;
+        return this.selfUseOn(alchemyType) ? this.valueAsMaterials(rows, alchemyType) : rows;
+    }
+
+    /**
+     * Every row of a ranking re-valued with its outputs kept (see alchemy-self-use-rows.js). A row that cannot be
+     * valued that way is left out rather than shown at the seller's figure under a self-use heading.
+     * @param {Array<Object>} rows - From rankAlchemyType
+     * @param {'decompose'|'transmute'} alchemyType
+     * @returns {Array<Object>}
+     */
+    valueAsMaterials(rows, alchemyType) {
+        try {
+            const { askOf, containerValue } = lookupMarketPricing();
+            const valued = [];
+            for (const row of rows) {
+                const kept = valueRowAsMaterials(row, {
+                    actionType: alchemyType,
+                    details: dataManager.getItemDetails(row.itemHrid),
+                    priceOf: askOf,
+                    containerValue,
+                });
+                if (kept) valued.push(kept);
+            }
+            return valued;
+        } catch (error) {
+            console.error('[AlchemyBestItems] Valuing the outputs as materials failed:', error);
+            return [];
+        }
     }
 
     /**
@@ -958,6 +1008,8 @@ class AlchemyBestItems {
 
         const items = [];
         for (const entry of list) {
+            // Nothing is sold when the outputs are kept, so there is no market volume to bound them by
+            if (entry.selfUse) continue;
             const sells = [
                 ...this.rowSells(entry),
                 ...(entry.retransmute ? sellsFromProfitData(entry.profitData) : []),
@@ -970,6 +1022,10 @@ class AlchemyBestItems {
 
         await Promise.all(
             list.map(async (entry, index) => {
+                if (entry.selfUse) {
+                    bounded[index] = entry;
+                    return;
+                }
                 try {
                     bounded[index] = await this.capRow(entry);
                 } catch (error) {
@@ -1068,7 +1124,7 @@ class AlchemyBestItems {
         this.rankingReads[alchemyType] = recorder
             ? { hrids: new Set([...recorder.keys].map((key) => String(key).split(':')[0])), wide: recorder.wide }
             : null;
-        const pending = raw.map((entry) => ({ ...entry, capPending: true }));
+        const pending = raw.map((entry) => (entry.selfUse ? entry : { ...entry, capPending: true }));
         this.cachedRankings[alchemyType] = pending;
         this.renderTable();
         this.refreshOwnStock();
@@ -1649,6 +1705,13 @@ class AlchemyBestItems {
      * @returns {string} Empty for a row retransmuting has nothing to do with
      */
     retransmuteHover(item) {
+        if (item.selfUse) {
+            return (
+                'Outputs are valued as materials you keep, at what they would cost you to buy (the buy side of ' +
+                'your pricing, no market tax). Not capped by market volume.\n' +
+                `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr`
+            );
+        }
         if (item.retransmute) {
             return (
                 `Counts retransmuting. Selling every output instead: ${formatKMB(Math.round(item.plainProfitPerHour))}/hr\n` +
@@ -1805,7 +1868,8 @@ class AlchemyBestItems {
      * @returns {Object} The row, with the chain's setup where there is one
      */
     chainView(item) {
-        if (!this.isChainMode()) return item;
+        // A self-use row's setup and breakdown are its own: the chain's are priced as sales
+        if (!this.isChainMode() || item.selfUse) return item;
         this.chainPerHour(item.itemHrid);
         const top = this.isOwnStockMode() ? this.ownStock.get(item.itemHrid)?.top : this.chainTops.get(item.itemHrid);
         if (!top) return item;
@@ -1829,7 +1893,8 @@ class AlchemyBestItems {
      * @returns {{figure: number}|null}
      */
     differentChainStep(item) {
-        if (!this.isChainMode()) return null;
+        // The chain step is a market figure; beside a self-use figure it is on other terms, so the row's own shows
+        if (!this.isChainMode() || item.selfUse) return null;
         this.chainPerHour(item.itemHrid);
         const top = this.chainTopFor(item.itemHrid);
         const figure = Number(top?.profitPerHour);
@@ -1934,6 +1999,10 @@ class AlchemyBestItems {
                       "Like the item tooltip it picks every step's setup for gold per hour, but it buys the item at " +
                       'the market price where the tooltip values an item you hold. For stock you hold, use Chain/hr (own stock).'
         );
+        if (this.selfUseOn())
+            lines.push(
+                'Self-use materials does not apply to chains: this stays at market prices, outputs sold after tax.'
+            );
         // The market chain never takes the shop's price: say so on the rows whose other figure did
         if (!own && shopPriced)
             lines.push("The row's shop price is not used here: the chain buys at the market price.");
@@ -2163,6 +2232,24 @@ class AlchemyBestItems {
         });
         retransmuteLabel.append(retransmuteBox, document.createElement('span'));
         controls.appendChild(retransmuteLabel);
+
+        // Self-use materials: persisted like the shop box, on the Decompose and Transmute tabs
+        const selfUseLabel = document.createElement('label');
+        selfUseLabel.setAttribute('data-mwi-self-use-label', 'true');
+        selfUseLabel.title =
+            'Value every output as a material you keep: what it would cost you to buy (the buy side of your pricing, ' +
+            'no market tax). The input, catalyst and teas are priced as before. Nothing is sold, so the Volume cap ' +
+            'does not apply, and Include retransmuting is off. The chain sorts stay at market prices.';
+        selfUseLabel.style.cssText = shopLabel.style.cssText;
+        const selfUseBox = document.createElement('input');
+        selfUseBox.type = 'checkbox';
+        selfUseBox.setAttribute('data-mwi-self-use', 'true');
+        selfUseBox.addEventListener('change', () => {
+            // The setting listener re-ranks
+            config.setSettingValue(SELF_USE_SETTING, selfUseBox.checked);
+        });
+        selfUseLabel.append(selfUseBox, document.createTextNode('Self-use materials'));
+        controls.appendChild(selfUseLabel);
 
         // Gear only: persisted like the shop box. Lumber, cheese, hides, teas, fibers and cores only yield
         // essences and bury the gear chains, so the Decompose tab can leave them out
@@ -2550,13 +2637,26 @@ class AlchemyBestItems {
             volumeLabel.style.display = liquidityCapEnabled() ? 'flex' : 'none';
             volumeLabel.querySelector('input').checked = this.volumeCapOn();
         }
+        const selfUseLabel = this.modal.querySelector('[data-mwi-self-use-label]');
+        if (selfUseLabel) {
+            selfUseLabel.style.display =
+                this.currentType === 'decompose' || this.currentType === 'transmute' ? 'flex' : 'none';
+            selfUseLabel.querySelector('input').checked = config.getSettingValue(SELF_USE_SETTING, false) === true;
+        }
         const retransmuteLabel = this.modal.querySelector('[data-mwi-include-retransmute-label]');
         if (retransmuteLabel) {
             const offered = this.currentType === 'transmute' && Boolean(config.getSetting(RETRANSMUTE_SETTING));
+            const keeping = this.selfUseOn();
             retransmuteLabel.style.display = offered ? 'flex' : 'none';
-            retransmuteLabel.querySelector('input').checked = Boolean(config.getSetting(INCLUDE_RETRANSMUTE_SETTING));
-            retransmuteLabel.querySelector('span').textContent =
-                retransmuteGoldRate() > 0 ? 'Include retransmuting' : 'Include retransmuting (set your gold rate)';
+            const retransmuteInput = retransmuteLabel.querySelector('input');
+            retransmuteInput.checked = Boolean(config.getSetting(INCLUDE_RETRANSMUTE_SETTING));
+            // Keeping the outputs sells nothing, so there is nothing to transmute again
+            retransmuteInput.disabled = keeping;
+            retransmuteLabel.querySelector('span').textContent = keeping
+                ? 'Include retransmuting (off while Self-use materials is on)'
+                : retransmuteGoldRate() > 0
+                  ? 'Include retransmuting'
+                  : 'Include retransmuting (set your gold rate)';
         }
         const gearBox = this.modal.querySelector('[data-mwi-gear-only]');
         if (gearBox) gearBox.checked = this.gearOnlyOn();
@@ -2615,7 +2715,8 @@ class AlchemyBestItems {
                 th.style.textAlign = 'right';
             }
             // The ranking's track record against finished runs, once measured
-            if (col === 'Profit/hr') {
+            // Its record is of sold-output figures, so it says nothing about one that keeps the outputs
+            if (col === 'Profit/hr' && !this.selfUseOn()) {
                 appendCalibrationBadge(th, 'alchemy', {
                     actionHrid: `/actions/alchemy/${this.currentType}`,
                     label: `alchemy ${this.currentType} profit`,
@@ -2906,6 +3007,14 @@ class AlchemyBestItems {
         // The chain sorts draw a seventh column, Chain/hr
         td.setAttribute('colspan', this.isChainMode() ? '7' : '6');
         td.style.cssText = 'padding: 8px 16px; background: #1e1e1e; font-size: 0.75rem;';
+        if (item.selfUse) {
+            const note = document.createElement('div');
+            note.setAttribute('data-mwi-self-use-note', 'true');
+            note.style.cssText = 'color: #888; margin-bottom: 4px;';
+            note.textContent =
+                'Self-use materials: the outputs below are valued as materials you keep, at what they would cost you to buy.';
+            td.appendChild(note);
+        }
         if (item.retransmute) {
             const note = document.createElement('div');
             note.setAttribute('data-mwi-retransmute-note', 'true');

@@ -183,6 +183,7 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
     'alchemy_bestItems_shopPrices',
     'alchemy_bestItems_volumeCap',
     'alchemy_bestItems_retransmute',
+    'alchemy_bestItems_selfUse',
     'market_itemFinder',
     'actions_arbitrageBoard',
     'actions_craftEnhance',
