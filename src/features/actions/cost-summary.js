@@ -307,7 +307,8 @@ function renderBuyLine(cost, estimated, levels) {
         row.title = 'No price to buy the finished item at right now, so there is nothing to compare crafting with.';
     } else if (estimated) {
         valueEl.textContent = `~${valueEl.textContent}`;
-        row.title = "No order on the side you buy from: this is an estimate from the game's value map, not a market price.";
+        row.title =
+            "No order on the side you buy from: this is an estimate from the game's value map, not a market price.";
     } else {
         row.title =
             'Cost to buy the finished item at your pricing mode. A lower crafting cost means making it is cheaper.';
