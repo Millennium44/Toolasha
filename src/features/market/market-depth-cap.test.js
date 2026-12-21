@@ -1,8 +1,14 @@
 /* @vitest-environment happy-dom */
 import { describe, test, expect, vi } from 'vitest';
 
+const character = vi.hoisted(() => ({ gameMode: 'standard' }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { on: vi.fn(), off: vi.fn(), getLastOrderBooks: vi.fn(() => null) },
+    default: {
+        on: vi.fn(),
+        off: vi.fn(),
+        getLastOrderBooks: vi.fn(() => null),
+        getCurrentCharacterGameMode: () => character.gameMode,
+    },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: vi.fn(() => () => {}) } }));
 vi.mock('../../core/config.js', () => ({ default: { getSetting: vi.fn(() => true) } }));
@@ -54,6 +60,22 @@ describe('order-book messages', () => {
 });
 
 describe('calculateDepthCap', () => {
+    test('an Iron Cow pays no market tax, so its break-even is the cost itself', () => {
+        const bids = [
+            { price: 1000, quantity: 3 },
+            { price: 999, quantity: 5 },
+        ];
+        character.gameMode = 'ironcow';
+        try {
+            const result = calculateDepthCap({ bids, costPerAction: 1000, quantityPerAction: 1 });
+
+            expect(result.thresholdPrice).toBe(1000);
+            expect(result.cumulativeQuantity).toBe(3);
+        } finally {
+            character.gameMode = 'standard';
+        }
+    });
+
     test('sums quantity across bid levels that still clear the cost threshold', () => {
         // threshold = cost / ((1-tax) * qty) = 100 / (0.95 * 2) = ~52.63
         const bids = [

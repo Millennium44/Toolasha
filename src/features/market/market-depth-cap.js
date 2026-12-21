@@ -24,7 +24,7 @@ import config from '../../core/config.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
-import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { calculatePriceAfterTax, outputTaxRate } from '../../utils/profit-helpers.js';
 import { GAME } from '../../utils/selectors.js';
 // Through the bridge, never a direct import: the panel lives in the ui bundle,
 // and importing its module here shipped a second copy of it in the market
@@ -65,7 +65,9 @@ export function calculateDepthCap({ bids, costPerAction, quantityPerAction, mark
     // a unit listed at 6 pays 5, not 5.76. A bid clears when its per-unit proceeds, times the expected
     // units per action, cover the cost; the break-even price is the lowest whole price that does.
     const clears = (price) => quantityPerAction * calculatePriceAfterTax(price, marketTax) >= costPerAction - 1e-9;
-    let thresholdPrice = Math.max(1, Math.floor(costPerAction / ((1 - marketTax) * quantityPerAction)) - 1);
+    // The search only climbs, so its start must use the rate actually charged: none on an Iron Cow
+    const chargedRate = outputTaxRate(marketTax);
+    let thresholdPrice = Math.max(1, Math.floor(costPerAction / ((1 - chargedRate) * quantityPerAction)) - 1);
     while (!clears(thresholdPrice) && thresholdPrice < Number.MAX_SAFE_INTEGER) thresholdPrice += 1;
 
     let cumulativeQuantity = 0;
