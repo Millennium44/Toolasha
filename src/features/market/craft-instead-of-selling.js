@@ -144,11 +144,23 @@ export function bookSale(itemHrid, level = 0) {
 }
 
 /**
+ * Whether a calculator line is priced from a real order. A missing price, a value-map estimate, a player's custom
+ * price and an upgrade item the calculator costs as crafted (its sub-inputs may rest on estimates) are none of
+ * them a price anyone can buy at, so the route that needs one is left out.
+ * @param {Object} material - One of the calculator's `materialCosts`
+ * @returns {boolean}
+ */
+function bookPriced(material) {
+    return !(material.missingPrice || material.estimatedPrice || material.customPrice || material.isCrafted);
+}
+
+/**
  * The cost of one craft's inputs, the held units at their sale value.
  *
  * Held units are drawn down across the lines the item sits on (an upgrade item and an input of the same item
- * cannot be held twice). A line's units beyond the stack are bought at that line's own ask. Any other input
- * must have a real price: no ask, or an estimate where no order exists, makes the whole bill unknown.
+ * cannot be held twice). A line's units beyond the stack are bought at that line's own buy price. Any other
+ * input, even one the player also holds, is bought: it must have a real order price (see `bookPriced`), or the
+ * whole bill is unknown.
  *
  * @param {Object} args - Inputs
  * @param {Array<Object>} args.materials - The calculator's `materialCosts`
@@ -175,7 +187,7 @@ export function priceCraftBill({ materials, heldHrid, heldSale, heldCount, amoun
             const short = units - take;
             if (short > 1e-9) {
                 // Units beyond the stack are bought: only a real ask prices them
-                if (material.missingPrice || (material.estimatedPrice && !material.isCrafted)) return null;
+                if (!bookPriced(material)) return null;
                 const ask = Number(material.askPrice);
                 if (!(ask > 0)) return null;
                 cost += short * ask;
@@ -186,10 +198,7 @@ export function priceCraftBill({ materials, heldHrid, heldSale, heldCount, amoun
             heldPerCraft += units;
             continue;
         }
-        if (material.missingPrice) return null;
-        // An estimate in place of an order is not a price anyone can buy at; a crafted upgrade item is the
-        // calculator's own craft-or-buy choice and is flagged estimated by construction
-        if (material.estimatedPrice && !material.isCrafted) return null;
+        if (!bookPriced(material)) return null;
         const line = units === Number(material.amount) ? Number(material.totalCost) : Number(material.askPrice) * units;
         if (!Number.isFinite(line) || line < 0) return null;
         // A priced input that costs nothing is an unpriced one: coin lines cost their face, nothing else is free
@@ -250,8 +259,11 @@ export function rateCraftRecipe({
     if ((profit.teaCosts || []).some((tea) => tea.missingPrice)) return [];
     const bill = priceCraftBill({ materials: profit.materialCosts, heldHrid, heldSale, heldCount, amountOf });
     if (!bill) return [];
-    const figures = craftUnitFigures({ materialCostPerAction: bill.costPerCraft, profit, taxRate });
-    if (!figures || !(figures.secondsPerUnit > 0)) return [];
+    const raw = craftUnitFigures({ materialCostPerAction: bill.costPerCraft, profit, taxRate });
+    if (!raw || !(raw.secondsPerUnit > 0)) return [];
+    // The calculator prices bonus drops (essence, rare finds) off the value map when no order exists, so they
+    // can only lower a route here, never make one: a positive net is left out, a negative one counts
+    const figures = { ...raw, otherNetPerUnit: Math.min(raw.otherNetPerUnit, 0) };
     const perCraftOutput = (Number(profit.outputAmount) || 1) * (1 + (Number(profit.gourmetBonus) || 0));
     // Units drawn from the stack per finished product, and what that product's inputs besides them cost
     const coveredPerProduct = bill.coveredPerCraft / perCraftOutput;
@@ -297,7 +309,6 @@ export function rateCraftRecipe({
             coveredPerProduct,
             boughtHeldPerProduct: bill.boughtHeldPerCraft / perCraftOutput,
             enhanceCostPerProduct: enhance ? Number(enhance.cost) || 0 : 0,
-            bonusNetPerProduct: figures.otherNetPerUnit,
             secondsPerProduct: seconds,
             timeCostPerProduct: timeCost,
             // The units one craft takes at most, for the tooltip to say what the route needs
@@ -321,6 +332,8 @@ export function bestCraftRoutes(routes, limit = MAX_CRAFT_ROUTES) {
 
 /** Per cache key: the finished routes */
 const routeCache = new Map();
+/** The state part of the keys held in {@link routeCache} */
+let cachedState = null;
 /** Running background jobs, by cache key */
 const jobs = new Map();
 /** Bumped by clearCraftSellCache so a running job knows its work is void */
@@ -332,6 +345,7 @@ let epoch = 0;
  */
 export function clearCraftSellCache() {
     routeCache.clear();
+    cachedState = null;
     jobs.clear();
     epoch += 1;
 }
@@ -353,22 +367,30 @@ function maxUnitsNeeded(recipes) {
  * @returns {string}
  */
 function cacheKeyFor(itemHrid, heldBucket) {
+    return stateKey(itemHrid, heldBucket).key;
+}
+
+/**
+ * The key, and the part of it that is not the item or the stack: when that moves, every cached item is stale.
+ * @param {string} itemHrid - The held item
+ * @param {number} heldBucket - Units held, capped at what any recipe takes
+ * @returns {{key: string, state: string}}
+ */
+function stateKey(itemHrid, heldBucket) {
     const params = getAutoDetectedParams();
-    return [
-        itemHrid,
-        // The full Craft & Enhance state: price data age, character, skills, gear, drinks, pricing mode,
-        // Artisan rounding, the enhancing bench
+    const state = [
         craftEnhanceFingerprint({
             targetLevel: 0,
             ownedMode: 'instead-of-selling',
             params,
             priceStamp: craftEnhancePriceStamp(),
-            heldDigest: `${itemHrid}=${heldBucket}`,
+            heldDigest: '',
         }),
         pricingSignature(),
         Math.max(0, Number(config.getSetting(GOLD_RATE_SETTING)) || 0),
         CRAFT_LEVELS.join(','),
     ].join('|');
+    return { key: `${itemHrid}|${heldBucket}|${state}`, state };
 }
 
 /**
@@ -388,7 +410,7 @@ async function computeRoutes(itemHrid, { gameData, heldCount, key, startEpoch, c
     const current = () =>
         startEpoch === epoch &&
         dataManager.getCurrentCharacterId?.() === characterId &&
-        key === cacheKeyForNow(itemHrid, heldCount);
+        key === cacheKeyForNow(itemHrid);
     const heldSale = bookSale(itemHrid, 0);
     if (!(heldSale > 0)) return [];
     const output = (hrid) => gameData.itemDetailMap?.[hrid];
@@ -490,15 +512,14 @@ async function computeRoutes(itemHrid, { gameData, heldCount, key, startEpoch, c
 }
 
 /**
- * The key a run would start under now, for the check after each await.
+ * The key a run would start under now (the live stack, prices and settings), for the check after each await.
  * @param {string} itemHrid
- * @param {number} heldCount
  * @returns {string}
  */
-function cacheKeyForNow(itemHrid, heldCount) {
+function cacheKeyForNow(itemHrid) {
     const gameData = dataManager.getInitClientData?.();
     const needed = gameData ? maxUnitsNeeded(recipesConsuming(itemHrid, gameData)) : 0;
-    return cacheKeyFor(itemHrid, Math.min(heldCount, needed));
+    return cacheKeyFor(itemHrid, Math.min(heldAtBase(itemHrid), needed));
 }
 
 /**
@@ -555,7 +576,12 @@ function lookup(itemHrid) {
         if (!(heldCount >= 1)) return { cached: [] };
         const recipes = recipesConsuming(itemHrid, gameData);
         if (recipes.length === 0) return { cached: [] };
-        const key = cacheKeyFor(itemHrid, Math.min(heldCount, maxUnitsNeeded(recipes)));
+        const { key, state } = stateKey(itemHrid, Math.min(heldCount, maxUnitsNeeded(recipes)));
+        // The price data, character, gear or a setting moved: nothing cached under the old state is read again
+        if (state !== cachedState) {
+            routeCache.clear();
+            cachedState = state;
+        }
         if (routeCache.has(key)) return { cached: routeCache.get(key) };
         return {
             start: () => {

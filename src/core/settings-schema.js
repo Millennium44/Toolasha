@@ -1331,7 +1331,7 @@ export const settingsGroups = {
                 requires: 'itemTooltip_alchemyInsteadOfSelling',
                 help:
                     'Under Instead of selling, names the item you could craft from the one you hold (at +0, +5 or +7) ' +
-                    'when that pays more than selling it. Held units count at their sale after tax, the rest at the ask. ' +
+                    'when that pays more than selling it. Held units count at their sale after tax, the rest at your buy price. ' +
                     'Time is charged at your gold rate. Needs real prices.',
             },
             inventory_transmuteDots: {

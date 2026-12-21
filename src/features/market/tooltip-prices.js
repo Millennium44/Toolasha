@@ -245,8 +245,8 @@ export function sellingTitle() {
 function craftSellingTitle() {
     return (
         'Instead of selling: craft the item you hold into a product that uses it and sell that. The held units ' +
-        'it uses are charged at what selling them brings after tax, every other input at its ask, and the time at ' +
-        `your gold rate. Estimated prices are left out. ${goldRateSentence()}`
+        'it uses are charged at what selling them brings after tax, every other input at your buy price, and the time at ' +
+        `your gold rate. Bonus drops are not counted. Estimated and custom prices are left out. ${goldRateSentence()}`
     );
 }
 
@@ -1615,7 +1615,7 @@ class TooltipPrices {
             if (missing) parts.push(missing);
             const hover = escapeAttribute(parts.length ? `${sellingTitle()}\n${parts.join(' · ')}` : sellingTitle());
             // Red: selling beats every alchemy action, so the line reads at a glance like the winning ones
-            html += `<div style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${hover}">`;
+            html += `<div class="mwi-selling-loser" style="color: ${config.COLOR_TOOLTIP_LOSS};" title="${hover}">`;
             html += `• Selling wins: ${formatKMB(sellValue)} after tax vs best alchemy `;
             html += `${atLeast}${formatKMB(bestLoser.valuePerUnit)}/unit (${bestLoser.actionType})${caveat}</div>`;
         }
@@ -1638,13 +1638,18 @@ class TooltipPrices {
             // The pointer may have moved to another item while the recipes were costed
             if (tooltipElement.dataset.pricesProcessedItem !== itemName || !tooltipElement.isConnected) return;
             if (!routes.length) return;
+            // Either switch may have been turned off while the recipes were costed
+            if (!config.getSetting(SELLING_SETTING) || !config.getSetting(CRAFT_SELLING_SETTING)) return;
             const tooltipText = tooltipElement.querySelector('[class*="ItemTooltipText_itemTooltipText"]');
             if (!tooltipText || tooltipText.querySelector('.mwi-craft-instead-lines')) return;
             const lines = this.buildCraftInsteadOfSellingHTML(itemHrid, routes);
             const selling = tooltipText.querySelector(`.${SELLING_SECTION_CLASS}`);
             const container = selling?.firstElementChild;
             if (container) {
-                container.insertAdjacentHTML('beforeend', lines);
+                // Before a red "Selling wins" line, so the greens read first and the red stays about alchemy
+                const loser = container.querySelector('.mwi-selling-loser');
+                if (loser) loser.insertAdjacentHTML('beforebegin', lines);
+                else container.insertAdjacentHTML('beforeend', lines);
             } else {
                 const divided = !tooltipText.querySelector(`.${INSTEAD_SECTION_CLASS}`);
                 const div = dom.createStyledDiv(
@@ -1686,11 +1691,10 @@ class TooltipPrices {
                 `uses ${formatKMB(route.heldUnitsPerProduct)} ${nameOf(heldHrid)} per item at ${formatKMB(route.sellValue)} each (what selling it brings)`,
             ];
             if (route.boughtHeldPerProduct > 0) {
-                parts.push(`you hold ${formatKMB(Number(held?.count) || 0)}, the rest bought at the ask`);
+                parts.push(`you hold ${formatKMB(Number(held?.count) || 0)}, the rest bought at your buy price`);
             }
             parts.push(`other inputs ${formatKMB(route.otherInputsPerProduct)}`);
             if (route.enhanceCostPerProduct > 0) parts.push(`enhancing ${formatKMB(route.enhanceCostPerProduct)}`);
-            if (route.bonusNetPerProduct) parts.push(`bonus drops ${formatKMB(route.bonusNetPerProduct)}`);
             if (route.timeCostPerProduct > 0) {
                 parts.push(
                     `${formatKMB(route.timeCostPerProduct)} for ${timeReadable(route.secondsPerProduct)} at your gold rate`

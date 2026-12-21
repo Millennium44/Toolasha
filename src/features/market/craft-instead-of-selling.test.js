@@ -277,18 +277,24 @@ describe('priceCraftBill', () => {
         ).toBeNull();
     });
 
-    test("a crafted upgrade item is the calculator's own craft-or-buy choice and is kept", () => {
-        const bill = priceCraftBill({
-            materials: [
-                line(CORE, 1, 120),
-                line(BAR, 1, 80, { estimatedPrice: true, isCrafted: true, isUpgradeItem: true }),
-            ],
-            heldHrid: CORE,
-            heldSale: 100,
-            heldCount: 5,
-            amountOf,
-        });
-        expect(bill.costPerCraft).toBe(180);
+    test('a custom-priced input, or an upgrade item costed as crafted, is not a real price', () => {
+        const base = { heldHrid: CORE, heldSale: 100, heldCount: 5, amountOf };
+        expect(
+            priceCraftBill({ ...base, materials: [line(CORE, 2, 120), line(BAR, 1, 1, { customPrice: true })] })
+        ).toBeNull();
+        expect(
+            priceCraftBill({
+                ...base,
+                materials: [
+                    line(CORE, 1, 120),
+                    line(BAR, 1, 80, { estimatedPrice: true, isCrafted: true, isUpgradeItem: true }),
+                ],
+            })
+        ).toBeNull();
+        // The same two rules for held units bought beyond the stack
+        expect(
+            priceCraftBill({ ...base, heldCount: 1, materials: [line(CORE, 2, 1, { customPrice: true })] })
+        ).toBeNull();
     });
 
     test('a recipe that needs a second held item draws one stack down across the lines', () => {
@@ -389,11 +395,13 @@ describe('rateCraftRecipe', () => {
         expect(rate({ profit: null })).toEqual([]);
     });
 
-    test('bonus drops the calculator counts ride along, net of tax', () => {
-        const plain = rate({ levels: [0] })[0];
+    test('bonus drops can only lower a route: a positive net is not counted, a negative one is', () => {
         const base = profitOf([line(CORE, 2, 120), line(BAR, 1, 50)]);
-        const withBonus = rate({ levels: [0], profit: { ...base, profitPerHour: base.profitPerHour + 20 * 3600 } })[0];
-        expect(withBonus.margin - plain.margin).toBeCloseTo(10, 6);
+        const plain = rate({ levels: [0] })[0];
+        const richer = rate({ levels: [0], profit: { ...base, profitPerHour: base.profitPerHour + 20 * 3600 } })[0];
+        expect(richer.margin).toBeCloseTo(plain.margin, 6);
+        const poorer = rate({ levels: [0], profit: { ...base, profitPerHour: base.profitPerHour - 20 * 3600 } })[0];
+        expect(plain.margin - poorer.margin).toBeCloseTo(10, 6);
     });
 });
 
@@ -559,6 +567,30 @@ describe('the live routes', () => {
         expect(await settleCraftRoutes(CORE)).toEqual([]);
         game.onProfit = null;
         expect((await settleCraftRoutes(CORE)).length).toBeGreaterThan(0);
+    });
+
+    test('a second item the recipe needs is bought at its buy price even when you hold it', async () => {
+        const before = (await settleCraftRoutes(CORE)).find((r) => r.level === 0).margin;
+        game.inventory.push({
+            itemHrid: BAR,
+            count: 50,
+            enhancementLevel: 0,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        game.bids[`${BAR}:0`] = 1;
+        clearCraftSellCache();
+        expect((await settleCraftRoutes(CORE)).find((r) => r.level === 0).margin).toBeCloseTo(before, 9);
+    });
+
+    test('the cache is dropped when the state it was built under moves, not kept for every stamp', async () => {
+        await settleCraftRoutes(CORE);
+        game.stamp = 2;
+        await settleCraftRoutes(CORE);
+        game.stamp = 1;
+        const calls = game.profitCalls.length;
+        await settleCraftRoutes(CORE);
+        // Stamp 1 was evicted when stamp 2 arrived, so it is worked out again
+        expect(game.profitCalls.length).toBeGreaterThan(calls);
     });
 
     test('an item two recipes consume lists the better product first', async () => {

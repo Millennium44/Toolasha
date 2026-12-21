@@ -69,6 +69,7 @@ vi.mock('../../core/config.js', () => ({
             if (id === 'itemTooltip_selfUseKeepChip') return settings.keepChip;
             if (id === 'itemTooltip_alchemyInsteadOfBuying') return settings.insteadOfBuying;
             if (id === 'itemTooltip_alchemyInsteadOfSelling') return settings.insteadOfSelling;
+            if (id === 'itemTooltip_craftInsteadOfSelling') return settings.craftInsteadOfSelling ?? false;
             if (id === 'actionPanel_craftingPlanGoldPerHour') return settings.goldRate;
             if (id === 'itemTooltip_expectedValue') return settings.expectedValueRow;
             if (id === 'itemTooltip_gathering') return settings.gathering ?? true;
@@ -2241,6 +2242,68 @@ describe('instead of selling', () => {
         expect(section(await hover('Cheese Sword +3'))).toBeNull();
     });
 
+    describe('with the craft routes', () => {
+        const craft = () => ({
+            kind: 'craft',
+            productHrid: '/items/cheese',
+            level: 0,
+            sellValue: 45,
+            valuePerUnit: 90,
+            margin: 45,
+            productSale: 500,
+            otherInputsPerProduct: 10,
+            heldUnitsPerProduct: 1,
+            boughtHeldPerProduct: 0,
+            enhanceCostPerProduct: 0,
+            secondsPerProduct: 5,
+            timeCostPerProduct: 0,
+        });
+        beforeEach(() => {
+            settings.craftInsteadOfSelling = true;
+            craftState.pending = false;
+            craftState.routes = [craft()];
+            craftState.settled = [craft()];
+        });
+        afterEach(() => {
+            settings.craftInsteadOfSelling = false;
+            craftState.routes = [];
+            craftState.settled = [];
+        });
+
+        test('the real tooltip pass draws them into the selling section, after the winning action', async () => {
+            const el = await hover();
+            const lines = [...section(el).querySelectorAll('[title]')].map((l) => l.textContent);
+            expect(lines[0]).toMatch(/^• Decompose/);
+            expect(lines[1]).toBe('• Craft Cheese: +45/unit (90/unit vs 45 after tax)');
+        });
+
+        test('they go before a red "Selling wins" line, which stays about alchemy', async () => {
+            alchemyState.candidates['decompose|/items/cheese_sword'] = [swordDecompose({ catalystCostPerHour: 6000 })];
+            const lines = [...section(await hover()).querySelectorAll('[title]')].map((l) => l.textContent);
+            expect(lines[0]).toMatch(/^• Craft Cheese/);
+            expect(lines[1]).toMatch(/^• Selling wins: 45 after tax vs best alchemy/);
+        });
+
+        test('parent off, own setting off, and an enhanced item each draw nothing', async () => {
+            settings.insteadOfSelling = false;
+            expect((await hover()).querySelector('.mwi-craft-instead-lines')).toBeNull();
+            settings.insteadOfSelling = true;
+            settings.craftInsteadOfSelling = false;
+            expect((await hover()).querySelector('.mwi-craft-instead-lines')).toBeNull();
+            settings.craftInsteadOfSelling = true;
+            expect((await hover('Cheese Sword +3')).querySelector('.mwi-craft-instead-lines')).toBeNull();
+        });
+
+        test('a setting turned off while the recipes were costed draws nothing', async () => {
+            craftState.pending = true;
+            const el = itemTooltip('Cheese Sword');
+            observerState.handler(el);
+            settings.craftInsteadOfSelling = false;
+            for (let i = 0; i < 40; i++) await Promise.resolve();
+            expect(el.querySelector('.mwi-craft-instead-lines')).toBeNull();
+        });
+    });
+
     test('a loss to selling draws one red line with both figures', async () => {
         // 10.8 cheese at a bid of 9 = 97.2 less a 60 catalyst spend: worth 37 an action against a bid of 45
         alchemyState.candidates['decompose|/items/cheese_sword'] = [swordDecompose({ catalystCostPerHour: 6000 })];
@@ -3826,9 +3889,15 @@ describe('the craft routes under "Instead of selling"', () => {
         return root;
     };
     beforeEach(() => {
+        settings.insteadOfSelling = true;
+        settings.craftInsteadOfSelling = true;
         craftState.pending = false;
         craftState.routes = [];
         craftState.settled = [];
+    });
+    afterEach(() => {
+        settings.insteadOfSelling = false;
+        settings.craftInsteadOfSelling = false;
     });
 
     test('each route names what to craft, the level and the gain per unit over the sale', () => {
