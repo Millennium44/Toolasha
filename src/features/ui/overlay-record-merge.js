@@ -7,6 +7,7 @@
  *
  * - `visible`, `span`, `zoom`, `layoutActivity`: row by row (layout by layout). The later save of one row wins.
  * - `order`: the rows this tab moved are moved in the stored order; every other row stays where the store has it.
+ * - widths the panel fitted to its own column count: all of them or none (see `fittedSpan`).
  * - `columns` with `columnsPinned`: together, since a count means something else without its pin.
  * - anything else, fields this build does not know included: as a whole, the later save of that field wins.
  *
@@ -27,11 +28,18 @@ const asOrder = (value) => [
     ...new Set((Array.isArray(value) ? value : []).filter((key) => typeof key === 'string' && key)),
 ];
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const sameMap = (a, b) => {
+    const [one, other] = [asMap(a), asMap(b)];
+    const keys = Object.keys(one);
+    return (
+        keys.length === Object.keys(other).length && keys.every((key) => has(other, key) && same(one[key], other[key]))
+    );
+};
 
 /**
  * One edit. `key` names the row in a map field; `drop` removes the field or row instead of setting it; `ifStill`
- * holds the stored value the edit is only meant to replace; `from`/`to` are an order before and after.
- * @typedef {{field: string, key?: string, value?: *, drop?: boolean, ifStill?: {value: *}, from?: string[],
+ * is the stored map the edit is only meant to replace; `from`/`to` are an order before and after.
+ * @typedef {{field: string, key?: string, value?: *, drop?: boolean, ifStill?: Object, from?: string[],
  *   to?: string[]}} OverlayChange
  */
 
@@ -44,9 +52,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  * @param {Iterable<string>} [options.replaced] - Fields set outright (Reset, a layout applied): written whole even
  *   where this tab sees no difference, so nothing another tab put in them is mixed into the arrangement
  * @param {Object|null} [options.fittedSpan] - Widths the panel fitted to its own column count rather than the
- *   player choosing them; such a width only replaces the one it was fitted from
- * @returns {Array<[string, OverlayChange]>} Edits by id, to note in order. An order move has the id `order+`,
- *   which the caller makes unique, since moves add up instead of replacing one another
+ *   player choosing them. They go in together, and only over the widths they were fitted from: some rows of one
+ *   fit among another's match no preset at any count, and the panel would never fit that layout again
+ * @returns {Array<[string, OverlayChange]>} Edits by id, to note in order. An id ending in `+` (an order move, a
+ *   fit) is made unique by the caller, since those add up instead of replacing one another
  */
 export function overlayChanges(before, after, { replaced = [], fittedSpan = null } = {}) {
     const outright = new Set(replaced);
@@ -61,15 +70,17 @@ export function overlayChanges(before, after, { replaced = [], fittedSpan = null
         if (outright.has(field)) {
             set(field);
         } else if (MAP_FIELDS.includes(field)) {
-            const old = asMap(before[field]);
+            let old = asMap(before[field]);
+            if (field === 'span' && fittedSpan) {
+                changes.push(['span+', { field, value: structuredClone(fittedSpan), ifStill: structuredClone(old) }]);
+                old = fittedSpan;
+            }
             const now = asMap(after[field]);
             for (const key of new Set([...Object.keys(old), ...Object.keys(now)])) {
                 if (has(old, key) === has(now, key) && same(old[key], now[key])) continue;
                 const change = has(now, key)
                     ? { field, key, value: structuredClone(now[key]) }
                     : { field, key, drop: true };
-                if (field === 'span' && fittedSpan && fittedSpan[key] === now[key])
-                    change.ifStill = { value: old[key] };
                 changes.push([`${field}:${key}`, change]);
             }
         } else if (field === 'order') {
@@ -95,6 +106,7 @@ export function applyOverlayChanges(stored, changes) {
     const next = { ...stored };
     for (const change of changes) {
         const { field, key } = change;
+        if (change.ifStill && !sameMap(next[field], change.ifStill)) continue;
         if (change.to) {
             next.order = moveInOrder(next.order, change.from, change.to);
         } else if (key === undefined) {
@@ -102,7 +114,6 @@ export function applyOverlayChanges(stored, changes) {
             else next[field] = structuredClone(change.value);
         } else {
             const map = { ...asMap(next[field]) };
-            if (change.ifStill && !same(map[key], change.ifStill.value)) continue;
             if (change.drop) delete map[key];
             else map[key] = structuredClone(change.value);
             next[field] = map;

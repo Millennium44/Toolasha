@@ -93,6 +93,7 @@ vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => store.di
 
 const { registerRow } = await import('../../utils/overlay-rows.js');
 const { toOPanelConfig } = await import('../../utils/opanel-config.js');
+const { presetSpans } = await import('./overlay-layouts.js');
 const shared = (await import('./overlay-panel.js')).default;
 
 const ALICE = 'overlayPanelV2_alice';
@@ -464,21 +465,84 @@ describe('widths fitted to one screen', () => {
         await tab._refitPreset(columns);
     }
 
-    test('are saved with the next change, but never over a width the other tab chose', async () => {
-        const a = await openTab('a');
-        const b = await openTab('b');
-        const start = structuredClone(a.settings.span);
-        await refit(a, 6);
-        const fitted = a.settings.span;
-        const changed = Object.keys(fitted).filter((key) => fitted[key] !== start[key]);
-        expect(changed.length).toBeGreaterThan(1);
-        const [chosen, other] = changed;
+    /** Widths by row, in one order. @returns {string} */
+    const widths = (span) => JSON.stringify(Object.entries(span).sort());
 
-        b.settings.span = { ...b.settings.span, [chosen]: 7 };
-        b._save();
+    test('are saved with the next change', async () => {
+        const a = await openTab('a');
+        a._save();
+        const start = widths(stored().span);
+        await refit(a, 6);
         toggleRow(a, 'r1');
 
-        expect(stored().span[chosen]).toBe(7);
-        expect(stored().span[other]).toBe(fitted[other]);
+        expect(widths(stored().span)).not.toBe(start);
+        expect(widths(stored().span)).toBe(widths(presetSpans('Dashboard', 6)));
+    });
+
+    test('leave every width alone once the other tab chose one', async () => {
+        const a = await openTab('a');
+        const b = await openTab('b');
+        await refit(a, 6);
+
+        b.settings.span = { ...b.settings.span, [Object.keys(b.settings.span)[0]]: 7 };
+        b._save();
+        const chosen = widths(stored().span);
+        toggleRow(a, 'r1');
+
+        expect(widths(stored().span)).toBe(chosen);
+        expect(stored().visible.r1).toBe(a.settings.visible.r1);
+    });
+
+    test('of two tabs at different counts are never stored as a mix, which nothing would fit again', async () => {
+        const fits = new Set(Array.from({ length: 12 }, (_, at) => widths(presetSpans('Dashboard', at + 1))));
+        for (const [one, other] of [
+            [3, 6],
+            [6, 3],
+            [6, 8],
+            [5, 3],
+            [7, 10],
+        ]) {
+            store.data.clear();
+            const a = await openTab('a');
+            const b = await openTab('b');
+            await refit(a, one);
+            await refit(b, other);
+            a.hide();
+            b.hide();
+            expect(fits.has(widths(stored().span)), `${one} beside ${other}`).toBe(true);
+        }
+    });
+
+    test('do not touch a layout of their own the other tab applied', async () => {
+        const a = await openTab('a');
+        const b = await openTab('b');
+        const span = { ...b.settings.span, [Object.keys(b.settings.span)[0]]: 5 };
+        store.data.set('overlayLayouts', {
+            Mine: { savedAt: 1, file: toOPanelConfig({ ...structuredClone(b.settings), span }) },
+        });
+        await refit(a, 6);
+        expect(await b.applyNamedLayout('Mine')).toBe(true);
+        const mine = widths(stored().span);
+
+        a.hide();
+
+        expect(widths(stored().span)).toBe(mine);
+    });
+
+    test('fitted twice around a refused write, and a width set by hand on top, all arrive', async () => {
+        const a = await openTab('a');
+        a._save();
+        store.refuseWrites = true;
+        await refit(a, 6);
+        a._save();
+        await refit(a, 3);
+        expect(widths(a.settings.span)).toBe(widths(presetSpans('Dashboard', 3)));
+        a._save();
+        store.refuseWrites = false;
+        const row = Object.keys(a.settings.span)[0];
+        a.settings.span = { ...a.settings.span, [row]: 9 };
+        a._save();
+
+        expect(widths(stored().span)).toBe(widths({ ...presetSpans('Dashboard', 3), [row]: 9 }));
     });
 });

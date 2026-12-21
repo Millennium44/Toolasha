@@ -30,6 +30,10 @@ The break-even price under an order book no longer includes market tax on Iron C
 
 A zone picked in the Configure tab with no tier no longer takes the tier of the fight you are in.
 
+### Two tabs keep each other's overlay changes
+
+With two tabs open on one character, rows, options and moves made in either tab are all kept, and a layout applied in one is no longer undone by the other. The other tab's changes show after a reload.
+
 ### Removed talisman lines show as removed
 
 A talisman that still carries one of the per-skill Rare Find, Essence Find or Challenge Success lines the test server took out shows it as "Removed line (no effect)". It counts toward no bonus or reroll target, and "Use current lines" leaves it out.

@@ -546,8 +546,8 @@ class OverlayPanel {
         this.baseline = defaultSettings();
         /** Edits not yet known to be stored, by storage key: a write the store refused goes out with the next */
         this.owed = createOwedScopes();
-        /** Numbers the order moves, which add up instead of replacing one another */
-        this.orderMoves = 0;
+        /** Numbers the edits that add up instead of replacing one another (order moves, fits) */
+        this.addedEdits = 0;
         /** Widths fitted to this screen's columns by `_refitPreset` since the last save; null when none */
         this.fittedSpan = null;
         this.panel = null;
@@ -995,14 +995,7 @@ class OverlayPanel {
         const owed = this.owed.for(characterKey(STORAGE_KEY));
         const changes = overlayChanges(this.baseline, this.settings, { replaced, fittedSpan: this.fittedSpan });
         for (const [id, change] of changes) {
-            if (change.ifStill && (owed.has(id) || owed.has(change.field))) {
-                // Over an earlier fitted width still on its way, what that one replaced; over a width chosen by
-                // hand and not stored yet, nothing: there is no stored one to compare with
-                const earlier = owed.get(id)?.ifStill;
-                if (earlier) change.ifStill = earlier;
-                else delete change.ifStill;
-            }
-            owed.note(change.to ? `${id}${++this.orderMoves}` : id, change);
+            owed.note(id.endsWith('+') ? `${id}${++this.addedEdits}` : id, change);
         }
         const whole = structuredClone(this.settings);
         this.baseline = structuredClone(this.settings);
@@ -1307,8 +1300,8 @@ class OverlayPanel {
             // In memory and on screen only. The overlay settings are synced, and devices with
             // different widths (a phone and a desktop) would each rewrite the spans on every open and
             // push them; what is stored stays what the player applied, and a reload re-fits from it.
-            // A later save for another reason writes these spans, except over a width another tab has
-            // chosen since (`fittedSpan`).
+            // A later save for another reason writes these spans, all of them, unless another tab has
+            // changed any width since (`fittedSpan`).
             this.settings.span = { ...wanted.settings.span };
             this.fittedSpan = { ...wanted.settings.span };
             this._renderBody('a preset re-fitted to the new column count');
