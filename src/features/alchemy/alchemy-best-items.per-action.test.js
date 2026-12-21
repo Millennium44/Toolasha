@@ -633,6 +633,17 @@ describe('the Profit/action column', () => {
         expect(bestItems.modal.querySelector('.mwi-best-items-breakdown td').getAttribute('colspan')).toBe('7');
     });
 
+    test('on a phone every column gives up side padding, so the seventh fits', () => {
+        const paddings = () => {
+            render([row('a', 100, 100), row('b', 900, 100)]);
+            const of = (selector) => [...bestItems.modal.querySelectorAll(selector)].map((cell) => cell.style.padding);
+            return { heads: new Set(of('thead th')), cells: new Set(of('tbody td')) };
+        };
+        expect(paddings()).toEqual({ heads: new Set(['6px 8px']), cells: new Set(['4px 8px']) });
+        window.matchMedia = () => ({ matches: true });
+        expect(paddings()).toEqual({ heads: new Set(['6px 4px']), cells: new Set(['4px']) });
+    });
+
     test('on a phone the heading is shortened but sorts under its full name', () => {
         window.matchMedia = () => ({ matches: true });
         render([row('a', 100, 100), row('b', 900, 100)]);

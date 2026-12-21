@@ -2757,8 +2757,6 @@ class AlchemyBestItems {
             if (col === 'Profit/action') {
                 th.title =
                     'Profit per action: the Profit/hr figure divided by the actions per hour it was worked out on';
-                // Room for a seventh column on a phone
-                if (narrow) th.style.padding = '6px 4px';
             }
             // The ranking's track record against finished runs, once measured
             // Its record is of sold-output figures, so it says nothing about one that keeps the outputs
@@ -2768,6 +2766,8 @@ class AlchemyBestItems {
                     label: `alchemy ${this.currentType} profit`,
                 });
             }
+            // Room for a seventh column on a phone
+            if (narrow) th.style.padding = '6px 4px';
             headerRow.appendChild(th);
         }
         thead.appendChild(headerRow);
@@ -2989,7 +2989,6 @@ class AlchemyBestItems {
                 perActionTd.textContent = formatKMB(rounded);
                 perActionTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${rounded >= 0 ? '#4ade80' : '#f87171'};`;
             }
-            if (narrow) perActionTd.style.padding = '4px';
             row.appendChild(perActionTd);
 
             // XP/hr
@@ -2997,6 +2996,8 @@ class AlchemyBestItems {
             xpTd.textContent = formatKMB(Math.round(item.xpPerHour));
             xpTd.style.cssText = 'padding: 4px 8px; text-align: right; color: #93c5fd;';
             row.appendChild(xpTd);
+
+            if (narrow) for (const cell of row.children) cell.style.padding = '4px';
 
             row.style.cursor = 'pointer';
             row.addEventListener('click', () => this.toggleBreakdown(row, item, tbody));
