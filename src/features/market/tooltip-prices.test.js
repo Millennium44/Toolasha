@@ -54,6 +54,8 @@ const taxState = vi.hoisted(() => ({ rate: 0 }));
 /** The character's self-use keep list */
 const evState = vi.hoisted(() => ({ estimated: 0, firm: null }));
 const keepState = vi.hoisted(() => ({ kept: new Set() }));
+/** What the craft-instead-of-selling lookup answers */
+const craftState = vi.hoisted(() => ({ pending: false, routes: [], settled: [] }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -99,6 +101,12 @@ vi.mock('../../core/config.js', () => ({
         COLOR_TOOLTIP_LOSS: '#f00',
         COLOR_BORDER: '#444',
     },
+}));
+vi.mock('./craft-instead-of-selling.js', () => ({
+    CRAFT_SELLING_SETTING: 'itemTooltip_craftInsteadOfSelling',
+    liveCraftRoutes: () => ({ pending: craftState.pending, routes: craftState.routes }),
+    settleCraftRoutes: async () => craftState.settled,
+    clearCraftSellCache: () => {},
 }));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
@@ -3781,5 +3789,95 @@ describe('the craft PROFIT block with an unpriced part', () => {
         const unlisted = { ...base, itemPrice: { ask: 0, bid: 0 }, totalMaterialCost: 1200 };
         expect(lineOf({ ...unlisted, ...unpricedMaterial }, 'Cost:').textContent).toBe('Cost: ≥ 1.2K/item');
         expect(lineOf({ ...unlisted, ...pricedMaterials }, 'Cost:').textContent).toBe('Cost: 1.2K/item');
+    });
+});
+
+describe('the craft routes under "Instead of selling"', () => {
+    const craftRoute = (overrides = {}) => ({
+        kind: 'craft',
+        productHrid: '/items/cheese_sword',
+        level: 5,
+        sellValue: 99,
+        valuePerUnit: 475,
+        margin: 376,
+        productSale: 2000,
+        otherInputsPerProduct: 50,
+        heldUnitsPerProduct: 2,
+        boughtHeldPerProduct: 0,
+        enhanceCostPerProduct: 200,
+        bonusNetPerProduct: 0,
+        secondsPerProduct: 61,
+        timeCostPerProduct: 0,
+        ...overrides,
+    });
+    const tooltip = (withSelling) => {
+        const root = document.createElement('div');
+        root.dataset.pricesProcessedItem = 'Cheese';
+        const text = document.createElement('div');
+        text.className = 'ItemTooltipText_itemTooltipText__x';
+        if (withSelling) {
+            const selling = document.createElement('div');
+            selling.className = 'mwi-alchemy-instead-selling';
+            selling.innerHTML = '<div><div>Instead of selling:</div><div>• Transmute</div></div>';
+            text.appendChild(selling);
+        }
+        root.appendChild(text);
+        document.body.appendChild(root);
+        return root;
+    };
+    beforeEach(() => {
+        craftState.pending = false;
+        craftState.routes = [];
+        craftState.settled = [];
+    });
+
+    test('each route names what to craft, the level and the gain per unit over the sale', () => {
+        const el = document.createElement('div');
+        el.innerHTML = tooltipPrices.buildCraftInsteadOfSellingHTML('/items/cheese', [
+            craftRoute(),
+            craftRoute({ level: 0, margin: 20, valuePerUnit: 119 }),
+        ]);
+        expect([...el.querySelectorAll('[title]')].map((l) => l.textContent)).toEqual([
+            '• Craft Cheese Sword +5: +376/unit (475/unit vs 99 after tax)',
+            '• Craft Cheese Sword: +20/unit (119/unit vs 99 after tax)',
+        ]);
+        expect(el.querySelector('[title]').getAttribute('title')).toContain('other inputs 50');
+    });
+
+    test('lines go inside an existing selling section, under its heading', async () => {
+        craftState.routes = [craftRoute()];
+        const root = tooltip(true);
+        await tooltipPrices.injectCraftInsteadOfSellingDisplay(root, '/items/cheese', 'Cheese');
+        expect(root.querySelectorAll('.mwi-alchemy-instead-selling .mwi-craft-instead-lines')).toHaveLength(1);
+        expect(root.textContent.match(/Instead of selling:/g)).toHaveLength(1);
+        root.remove();
+    });
+
+    test('with no selling section it draws its own, once, when the routes are worked out', async () => {
+        craftState.pending = true;
+        craftState.settled = [craftRoute()];
+        const root = tooltip(false);
+        await tooltipPrices.injectCraftInsteadOfSellingDisplay(root, '/items/cheese', 'Cheese');
+        await tooltipPrices.injectCraftInsteadOfSellingDisplay(root, '/items/cheese', 'Cheese');
+        expect(root.querySelectorAll('.mwi-craft-instead-selling')).toHaveLength(1);
+        expect(root.textContent).toContain('Instead of selling:');
+        expect(root.textContent).toContain('• Craft Cheese Sword +5');
+        root.remove();
+    });
+
+    test('draws nothing for no routes, and nothing into a tooltip that moved on to another item', async () => {
+        const empty = tooltip(false);
+        await tooltipPrices.injectCraftInsteadOfSellingDisplay(empty, '/items/cheese', 'Cheese');
+        expect(empty.querySelector('.mwi-craft-instead-selling')).toBeNull();
+        empty.remove();
+
+        craftState.pending = true;
+        craftState.settled = [craftRoute()];
+        const moved = tooltip(false);
+        const drawing = tooltipPrices.injectCraftInsteadOfSellingDisplay(moved, '/items/cheese', 'Cheese');
+        moved.dataset.pricesProcessedItem = 'Other item';
+        await drawing;
+        expect(moved.querySelector('.mwi-craft-instead-selling')).toBeNull();
+        moved.remove();
     });
 });

@@ -84,6 +84,7 @@ export const IRON_COW_SETTINGS = new Set([
     'itemTooltip_selfUseAlchemy',
     'itemTooltip_alchemyInsteadOfBuying',
     'itemTooltip_alchemyInsteadOfSelling',
+    'itemTooltip_craftInsteadOfSelling',
     'itemTooltip_selfUseKeepChip',
     'taskProfitCalculator',
     'profitCalc_keyPricingMode', // Prices in tooltips / UI

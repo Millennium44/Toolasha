@@ -378,6 +378,7 @@ const MARKET_EXTRAS = [
     'itemTooltip_heldCraftCompare',
     'itemTooltip_multiActionProfit',
     'itemTooltip_alchemyInsteadOfSelling',
+    'itemTooltip_craftInsteadOfSelling',
     'inventory_transmuteDots',
     'dungeonTokenTooltips_crafts',
     'shopTokenValues',

@@ -1322,6 +1322,18 @@ export const settingsGroups = {
                     'more for one unit you hold than selling it after tax. Outputs are sold after tax whatever your K ' +
                     'marks say. Estimated prices are left out. Alchemy time is charged at "Your gold rate (gold/hr)".',
             },
+            itemTooltip_craftInsteadOfSelling: {
+                id: 'itemTooltip_craftInsteadOfSelling',
+                needsPrices: true,
+                label: 'Show crafts that beat selling an item you hold',
+                type: 'checkbox',
+                default: true,
+                requires: 'itemTooltip_alchemyInsteadOfSelling',
+                help:
+                    'Under Instead of selling, names the item you could craft from the one you hold (at +0, +5 or +7) ' +
+                    'when that pays more than selling it. Held units count at their sale after tax, the rest at the ask. ' +
+                    'Time is charged at your gold rate. Needs real prices.',
+            },
             inventory_transmuteDots: {
                 id: 'inventory_transmuteDots',
                 needsPrices: true,

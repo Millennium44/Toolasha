@@ -93,6 +93,12 @@ import {
     SELLING_SETTING,
     GOLD_RATE_SETTING,
 } from './alchemy-instead-of-buying.js';
+import {
+    liveCraftRoutes,
+    settleCraftRoutes,
+    clearCraftSellCache,
+    CRAFT_SELLING_SETTING,
+} from './craft-instead-of-selling.js';
 
 // Compiled regex patterns (created once, reused for performance)
 const REGEX_ENHANCEMENT_STRIP = /\s*\+\d+$/;
@@ -155,6 +161,9 @@ const INSTEAD_SECTION_CLASS = 'mwi-alchemy-instead';
 
 /** The "Instead of selling" section's class */
 const SELLING_SECTION_CLASS = 'mwi-alchemy-instead-selling';
+
+/** The craft routes' own section, drawn when no alchemy line opened the "Instead of selling" one */
+const CRAFT_SECTION_CLASS = 'mwi-craft-instead-selling';
 
 /**
  * The outputs a route could not price, named for its hover. A crate on the list (it opens into a loot table) is one
@@ -226,6 +235,18 @@ export function sellingTitle() {
         'Instead of selling: one unit you hold, decomposed, transmuted or coinified, against selling it at your sell ' +
         'price after tax. The catalyst and tea are bought at your buy price and every output is sold at your sell ' +
         `price after tax (K marks do not apply). Estimated prices are left out. ${goldRateSentence()}`
+    );
+}
+
+/**
+ * Hover text on every "Craft ..." line under "Instead of selling".
+ * @returns {string}
+ */
+function craftSellingTitle() {
+    return (
+        'Instead of selling: craft the item you hold into a product that uses it and sell that. The held units ' +
+        'it uses are charged at what selling them brings after tax, every other input at its ask, and the time at ' +
+        `your gold rate. Estimated prices are left out. ${goldRateSentence()}`
     );
 }
 
@@ -1050,6 +1071,7 @@ class TooltipPrices {
                 '.market-multi-action-injected',
                 `.${INSTEAD_SECTION_CLASS}`,
                 `.${SELLING_SECTION_CLASS}`,
+                `.${CRAFT_SECTION_CLASS}`,
                 '.market-enhancement-injected',
                 '.mwi-enhancement-milestones',
                 '.mwi-ability-status',
@@ -1217,6 +1239,9 @@ class TooltipPrices {
             !isCollectionTooltip
         ) {
             await this.injectInsteadOfSellingDisplay(tooltipElement, itemHrid, itemName);
+            // Not awaited: the recipes are costed in the background and drawn when they are known
+            if (config.getSetting(CRAFT_SELLING_SETTING))
+                this.injectCraftInsteadOfSellingDisplay(tooltipElement, itemHrid, itemName);
         }
 
         // Check for gathering sources (Foraging, Woodcutting, Milking)
@@ -1596,6 +1621,89 @@ class TooltipPrices {
         }
         html += '</div></div>';
         return html;
+    }
+
+    /**
+     * The craft routes that beat selling the units you hold, drawn under "Instead of selling" once worked out.
+     * Nothing is drawn while they are being costed, for an item you do not hold, or when no craft wins.
+     * @param {Element} tooltipElement
+     * @param {string} itemHrid
+     * @param {string} itemName - The name this tooltip was processed for
+     * @returns {Promise<void>}
+     */
+    async injectCraftInsteadOfSellingDisplay(tooltipElement, itemHrid, itemName) {
+        try {
+            const first = liveCraftRoutes(itemHrid);
+            const routes = first.pending ? await settleCraftRoutes(itemHrid) : first.routes;
+            // The pointer may have moved to another item while the recipes were costed
+            if (tooltipElement.dataset.pricesProcessedItem !== itemName || !tooltipElement.isConnected) return;
+            if (!routes.length) return;
+            const tooltipText = tooltipElement.querySelector('[class*="ItemTooltipText_itemTooltipText"]');
+            if (!tooltipText || tooltipText.querySelector('.mwi-craft-instead-lines')) return;
+            const lines = this.buildCraftInsteadOfSellingHTML(itemHrid, routes);
+            const selling = tooltipText.querySelector(`.${SELLING_SECTION_CLASS}`);
+            const container = selling?.firstElementChild;
+            if (container) {
+                container.insertAdjacentHTML('beforeend', lines);
+            } else {
+                const divided = !tooltipText.querySelector(`.${INSTEAD_SECTION_CLASS}`);
+                const div = dom.createStyledDiv(
+                    { color: config.COLOR_TOOLTIP_INFO, marginTop: divided ? '8px' : '2px' },
+                    '',
+                    CRAFT_SECTION_CLASS
+                );
+                div.innerHTML =
+                    (divided
+                        ? '<div style="border-top: 1px solid rgba(255,255,255,0.2); padding-top: 8px;">'
+                        : '<div>') +
+                    sectionHeading('Instead of selling:') +
+                    lines +
+                    '</div>';
+                tooltipText.appendChild(div);
+            }
+            dom.fixTooltipOverflow(tooltipElement, { forceTop: config.getSetting('itemTooltip_pinTop') });
+        } catch (error) {
+            console.error('[TooltipPrices] Craft-instead-of-selling lines failed:', error);
+        }
+    }
+
+    /**
+     * One line per craft route: what to craft, the level, and what one held unit becomes against its sale.
+     * @param {string} heldHrid - The held item
+     * @param {Array<Object>} routes - From `liveCraftRoutes`, best margin first
+     * @returns {string}
+     */
+    buildCraftInsteadOfSellingHTML(heldHrid, routes) {
+        const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
+        const held = dataManager
+            .getInventory?.()
+            ?.find((stack) => stack?.itemHrid === heldHrid && !stack.enhancementLevel);
+        let html = '<div class="mwi-craft-instead-lines">';
+        for (const route of routes) {
+            const product = `${nameOf(route.productHrid)}${route.level > 0 ? ` +${route.level}` : ''}`;
+            const parts = [
+                `Sells for ${formatKMB(route.productSale)} after tax${route.level > 0 ? ` at +${route.level}` : ''}`,
+                `uses ${formatKMB(route.heldUnitsPerProduct)} ${nameOf(heldHrid)} per item at ${formatKMB(route.sellValue)} each (what selling it brings)`,
+            ];
+            if (route.boughtHeldPerProduct > 0) {
+                parts.push(`you hold ${formatKMB(Number(held?.count) || 0)}, the rest bought at the ask`);
+            }
+            parts.push(`other inputs ${formatKMB(route.otherInputsPerProduct)}`);
+            if (route.enhanceCostPerProduct > 0) parts.push(`enhancing ${formatKMB(route.enhanceCostPerProduct)}`);
+            if (route.bonusNetPerProduct) parts.push(`bonus drops ${formatKMB(route.bonusNetPerProduct)}`);
+            if (route.timeCostPerProduct > 0) {
+                parts.push(
+                    `${formatKMB(route.timeCostPerProduct)} for ${timeReadable(route.secondsPerProduct)} at your gold rate`
+                );
+            }
+            const hover = escapeAttribute(`${craftSellingTitle()}\n${parts.join(' · ')}`);
+            const bold = (text) =>
+                `<span style="color: ${config.COLOR_TOOLTIP_PROFIT}; font-weight: bold;">${text}</span>`;
+            html += `<div style="color: ${config.COLOR_TOOLTIP_PROFIT};" title="${hover}">`;
+            html += `• Craft ${product}: ${bold(`+${formatKMB(route.margin)}/unit`)} `;
+            html += `(${formatKMB(route.valuePerUnit)}/unit vs ${formatKMB(route.sellValue)} after tax)</div>`;
+        }
+        return `${html}</div>`;
     }
 
     /**
@@ -3583,6 +3691,7 @@ class TooltipPrices {
             this.unwatchMarkMeaning = null;
             selfUseWanted.stopWatching();
             stopInsteadListeners();
+            clearCraftSellCache();
 
             this.isActive = false;
             this.isInitialized = false;

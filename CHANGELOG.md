@@ -18,6 +18,10 @@ The test server renamed the talisman marker to a group number, so Toolasha's tal
 
 From floor 8 the floor exit hover adds the expected Purity Runes the exit now rolls: 2% on floor 8 and 2% more per floor.
 
+### Instead of selling suggests crafts
+
+An item tooltip now also says when crafting the held item into a product, at +0, +5 or +7, and selling that beats selling the item. Every input and the finished item must have a real market price, or the route is left out.
+
 ### Best Items: Profit/action column
 
 A sortable column shows profit for each action, so a gamble like transmuting reads as an average per try rather than only an hourly rate.
