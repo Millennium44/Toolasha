@@ -1,0 +1,595 @@
+/**
+ * "Instead of selling": craft the item you hold into something that uses it.
+ *
+ * The tooltip's "Instead of selling" section compares one held unit with the alchemy actions. This is the
+ * other way out of a held item: a recipe that consumes it, and the finished item sold (at +0, or enhanced to
+ * +5 or +7 first). A Colossus Core is worth more as Colossus Plate Legs than as a core, or it is not, and the
+ * player wants to know which without opening Craft & Enhance.
+ *
+ * ## The comparison
+ *
+ * The held units a craft uses are charged at what selling them would bring after tax (that is what crafting
+ * gives up), every other input at its real ask, the crafting time and (for +N) the enhancing cost and time at
+ * the player's gold rate. A route is shown when its profit per product, over selling the held units it uses,
+ * is positive, and its value is shown per held unit: what one held unit becomes, against its sale.
+ *
+ * ## What is never guessed
+ *
+ * - A missing price is a missing route, never a 0: an input with no ask, a value-map estimate in place of an
+ *   order, a product with no real bid at that level, a tea with no price, an enhancement run that cannot be
+ *   quoted. The route (or that level) is left out.
+ * - Held units short of what a craft needs are bought at the ask, not valued as held.
+ * - A recipe the character cannot start yet is left out.
+ *
+ * The recipe math is the profit calculator's, read the way Craft & Enhance reads it (`craftUnitFigures`,
+ * `evaluateLevel`), so the two surfaces cannot drift apart. The routes are worked out in the background and
+ * cached per everything that moves them; the tooltip draws nothing until they are ready.
+ */
+
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
+import profitCalculator from './profit-calculator.js';
+import { GOLD_RATE_SETTING, pricingSignature } from './alchemy-instead-of-buying.js';
+import { quoteDirectEnhancement } from '../combat-sim/direct-enhancement-cost.js';
+import { productionRecipes } from '../actions/production-arbitrage.js';
+import {
+    craftEnhanceFingerprint,
+    craftEnhancePriceStamp,
+    enhanceWithDrinks,
+    enhancingDrinkCost,
+} from '../actions/craft-enhance.js';
+import { buildHeldPool, craftUnitFigures, evaluateLevel } from '../actions/craft-enhance-rank.js';
+import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
+import { canStartAction } from '../../utils/efficiency.js';
+import { calculatePriceAfterTax, outputTaxRate } from '../../utils/profit-helpers.js';
+import {
+    ARTISAN_MATERIAL_MODE,
+    artisanInputTotal,
+    getArtisanMaterialMode,
+    usesWorstCaseRounding,
+} from '../../utils/artisan-material-mode.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { yieldToEventLoop } from '../../utils/background-work.js';
+
+/** The setting that draws the craft routes (a child of the "Instead of selling" setting) */
+export const CRAFT_SELLING_SETTING = 'itemTooltip_craftInsteadOfSelling';
+
+/** The enhancement levels a route is rated at besides +0 */
+export const CRAFT_LEVELS = Object.freeze([0, 5, 7]);
+
+/** Most routes shown */
+export const MAX_CRAFT_ROUTES = 3;
+
+/** Most recipes costed for one item; the best-selling products first */
+const MAX_RECIPES = 40;
+
+/** Recipes costed before the main thread is handed back */
+const BATCH_SIZE = 6;
+
+/** The coin item is no input anyone holds */
+const COIN_HRID = '/items/coin';
+
+/**
+ * Per item details map: every item to the recipes that consume it.
+ * @type {WeakMap<Object, Map<string, Array<Object>>>}
+ */
+const consumerIndexCache = new WeakMap();
+
+/**
+ * Every item to the production recipes that consume it, as a direct input or as the upgrade item.
+ *
+ * `perCraft` is the recipe's printed count, summed over every line the item sits on (an item that is both an
+ * input and the upgrade item counts both). Artisan can lower it per craft; the costing reads the calculator's
+ * own lines for that. A recipe that makes the item it consumes is skipped.
+ *
+ * @param {Array<{actionHrid: string, action: Object, skill: Object, itemHrid: string}>} recipes - From
+ *   `productionRecipes()`
+ * @returns {Map<string, Array<{actionHrid: string, action: Object, skill: Object, itemHrid: string,
+ *   perCraft: number}>>}
+ */
+export function buildConsumerIndex(recipes) {
+    const index = new Map();
+    for (const recipe of recipes || []) {
+        const counts = new Map();
+        for (const input of recipe.action?.inputItems || []) {
+            if (!input?.itemHrid || input.itemHrid === COIN_HRID) continue;
+            counts.set(input.itemHrid, (counts.get(input.itemHrid) || 0) + (Number(input.count || input.amount) || 1));
+        }
+        const upgrade = recipe.action?.upgradeItemHrid;
+        if (upgrade && upgrade !== COIN_HRID) counts.set(upgrade, (counts.get(upgrade) || 0) + 1);
+        for (const [itemHrid, perCraft] of counts) {
+            if (itemHrid === recipe.itemHrid) continue;
+            const list = index.get(itemHrid) || [];
+            list.push({ ...recipe, perCraft });
+            index.set(itemHrid, list);
+        }
+    }
+    return index;
+}
+
+/**
+ * The recipes that consume an item.
+ * @param {string} itemHrid - The held item
+ * @param {Object} gameData - The game's `initClientData` (the cache key)
+ * @returns {Array<Object>} From {@link buildConsumerIndex}; empty for an item nothing consumes
+ */
+export function recipesConsuming(itemHrid, gameData) {
+    if (!gameData) return [];
+    let index = consumerIndexCache.get(gameData);
+    if (!index) {
+        index = buildConsumerIndex(productionRecipes());
+        consumerIndexCache.set(gameData, index);
+    }
+    return index.get(itemHrid) || [];
+}
+
+/**
+ * A real order-book sale after tax, or null: a value-map estimate, a player's custom price and a missing book
+ * all answer null, which the ranking carries as "no quote" and never as 0.
+ * @param {string} itemHrid - The item
+ * @param {number} [level=0] - Enhancement level
+ * @returns {number|null}
+ */
+export function bookSale(itemHrid, level = 0) {
+    const info = getItemPriceInfo(itemHrid, {
+        enhancementLevel: level,
+        context: 'profit',
+        side: 'sell',
+        marketQuote: true,
+    });
+    if (!(info.price > 0) || info.source !== 'book') return null;
+    const net = calculatePriceAfterTax(info.price);
+    return net > 0 ? net : null;
+}
+
+/**
+ * The cost of one craft's inputs, the held units at their sale value.
+ *
+ * Held units are drawn down across the lines the item sits on (an upgrade item and an input of the same item
+ * cannot be held twice). A line's units beyond the stack are bought at that line's own ask. Any other input
+ * must have a real price: no ask, or an estimate where no order exists, makes the whole bill unknown.
+ *
+ * @param {Object} args - Inputs
+ * @param {Array<Object>} args.materials - The calculator's `materialCosts`
+ * @param {string} args.heldHrid - The item being sold
+ * @param {number} args.heldSale - One held unit's sale value after tax
+ * @param {number} args.heldCount - Units held (+0)
+ * @param {(material: Object) => number} args.amountOf - Units one craft consumes of a line
+ * @returns {{costPerCraft: number, heldPerCraft: number, coveredPerCraft: number, boughtHeldPerCraft: number,
+ *   othersPerCraft: number}|null} Null when any line cannot be priced or no held unit is used
+ */
+export function priceCraftBill({ materials, heldHrid, heldSale, heldCount, amountOf }) {
+    let remaining = Math.max(0, Number(heldCount) || 0);
+    let cost = 0;
+    let others = 0;
+    let heldPerCraft = 0;
+    let covered = 0;
+    let bought = 0;
+    for (const material of materials || []) {
+        const units = Number(amountOf(material));
+        if (!Number.isFinite(units) || units < 0) return null;
+        if (material.itemHrid === heldHrid) {
+            const take = Math.min(remaining, units);
+            remaining -= take;
+            const short = units - take;
+            if (short > 1e-9) {
+                // Units beyond the stack are bought: only a real ask prices them
+                if (material.missingPrice || (material.estimatedPrice && !material.isCrafted)) return null;
+                const ask = Number(material.askPrice);
+                if (!(ask > 0)) return null;
+                cost += short * ask;
+                bought += short;
+            }
+            cost += take * heldSale;
+            covered += take;
+            heldPerCraft += units;
+            continue;
+        }
+        if (material.missingPrice) return null;
+        // An estimate in place of an order is not a price anyone can buy at; a crafted upgrade item is the
+        // calculator's own craft-or-buy choice and is flagged estimated by construction
+        if (material.estimatedPrice && !material.isCrafted) return null;
+        const line = units === Number(material.amount) ? Number(material.totalCost) : Number(material.askPrice) * units;
+        if (!Number.isFinite(line) || line < 0) return null;
+        // A priced input that costs nothing is an unpriced one: coin lines cost their face, nothing else is free
+        if (!(line > 0) && material.itemHrid !== COIN_HRID && units > 0) return null;
+        cost += line;
+        others += line;
+    }
+    if (!(covered > 0)) return null;
+    return {
+        costPerCraft: cost,
+        heldPerCraft,
+        coveredPerCraft: covered,
+        boughtHeldPerCraft: bought,
+        othersPerCraft: others,
+    };
+}
+
+/**
+ * Rate one recipe consuming the held item at each level; the levels that beat selling become routes.
+ *
+ * Per product: sale at the level, plus what the calculator counts beyond the sale (bonus drops), less the
+ * inputs (held units at their sale value), the enhancement run and the time at the gold rate. That is the
+ * profit over selling the held units the craft uses; per held unit it is divided by the units drawn from the
+ * stack. A level counts only when it beats every lower level of the same recipe (a worse, longer route is no
+ * choice).
+ *
+ * @param {Object} args - Inputs
+ * @param {Object} args.recipe - From {@link recipesConsuming}
+ * @param {Object} args.profit - The calculator's answer for the recipe
+ * @param {string} args.heldHrid - The item being sold
+ * @param {number} args.heldSale - One held unit's sale after tax
+ * @param {number} args.heldCount - Units held (+0)
+ * @param {number} args.goldPerHour - The player's gold rate
+ * @param {number} args.taxRate - The market tax rate
+ * @param {(material: Object) => number} args.amountOf - Units one craft consumes of a line
+ * @param {(level: number) => number|null} args.saleAt - The product's sale after tax at a level, null without a
+ *   real quote
+ * @param {(level: number) => Object|null} args.enhanceAt - The enhancement run from +0 to a level (with drinks),
+ *   null when it cannot be priced
+ * @param {number[]} [args.levels] - The levels to rate
+ * @returns {Array<Object>} Routes, lowest level first
+ */
+export function rateCraftRecipe({
+    recipe,
+    profit,
+    heldHrid,
+    heldSale,
+    heldCount,
+    goldPerHour,
+    taxRate,
+    amountOf,
+    saleAt,
+    enhanceAt,
+    levels = CRAFT_LEVELS,
+}) {
+    if (!profit || (profit.actionHrid && profit.actionHrid !== recipe.actionHrid)) return [];
+    // A tea with no price understates the craft cost: unpriced, not cheap
+    if ((profit.teaCosts || []).some((tea) => tea.missingPrice)) return [];
+    const bill = priceCraftBill({ materials: profit.materialCosts, heldHrid, heldSale, heldCount, amountOf });
+    if (!bill) return [];
+    const figures = craftUnitFigures({ materialCostPerAction: bill.costPerCraft, profit, taxRate });
+    if (!figures || !(figures.secondsPerUnit > 0)) return [];
+    const perCraftOutput = (Number(profit.outputAmount) || 1) * (1 + (Number(profit.gourmetBonus) || 0));
+    // Units drawn from the stack per finished product, and what that product's inputs besides them cost
+    const coveredPerProduct = bill.coveredPerCraft / perCraftOutput;
+    const rate = Math.max(0, Number(goldPerHour) || 0);
+
+    const routes = [];
+    let bestGain = 0;
+    for (const level of [...levels].sort((a, b) => a - b)) {
+        const sale = saleAt(level);
+        if (!(sale > 0)) continue;
+        const enhance = level > 0 ? enhanceAt(level) : null;
+        if (level > 0 && !enhance) continue;
+        const rated = evaluateLevel({
+            level,
+            craftCostPerUnit: figures.craftCostPerUnit,
+            unpricedInputs: [],
+            secondsPerUnit: figures.secondsPerUnit,
+            otherNetPerUnit: figures.otherNetPerUnit,
+            craftXpPerUnit: null,
+            enhance,
+            saleAfterTax: sale,
+        });
+        if (rated.status !== 'ok' || !Number.isFinite(rated.profitPerUnit)) continue;
+        const seconds = figures.secondsPerUnit + (enhance ? Number(enhance.seconds) || 0 : 0);
+        const timeCost = (seconds / 3600) * rate;
+        const profitPerProduct = rated.profitPerUnit - timeCost;
+        const gain = profitPerProduct / coveredPerProduct;
+        if (!(gain > 0) || !Number.isFinite(gain)) continue;
+        if (!(gain > bestGain)) continue;
+        bestGain = gain;
+        routes.push({
+            kind: 'craft',
+            actionHrid: recipe.actionHrid,
+            productHrid: recipe.itemHrid,
+            level,
+            sellValue: heldSale,
+            valuePerUnit: heldSale + gain,
+            margin: gain,
+            // Per product: the sale, the other inputs, the enhancing, the time
+            productSale: sale,
+            otherInputsPerProduct: bill.othersPerCraft / perCraftOutput,
+            heldUnitsPerProduct: bill.heldPerCraft / perCraftOutput,
+            coveredPerProduct,
+            boughtHeldPerProduct: bill.boughtHeldPerCraft / perCraftOutput,
+            enhanceCostPerProduct: enhance ? Number(enhance.cost) || 0 : 0,
+            bonusNetPerProduct: figures.otherNetPerUnit,
+            secondsPerProduct: seconds,
+            timeCostPerProduct: timeCost,
+            // The units one craft takes at most, for the tooltip to say what the route needs
+            heldPerCraft: bill.heldPerCraft,
+        });
+    }
+    return routes;
+}
+
+/**
+ * The best few craft routes out of every recipe's.
+ * @param {Array<Object>} routes - Every route from {@link rateCraftRecipe}
+ * @param {number} [limit] - Most routes kept
+ * @returns {Array<Object>} Best margin first
+ */
+export function bestCraftRoutes(routes, limit = MAX_CRAFT_ROUTES) {
+    return [...routes].sort((a, b) => b.margin - a.margin).slice(0, limit);
+}
+
+// ---- Live wiring ----
+
+/** Per cache key: the finished routes */
+const routeCache = new Map();
+/** Running background jobs, by cache key */
+const jobs = new Map();
+/** Bumped by clearCraftSellCache so a running job knows its work is void */
+let epoch = 0;
+
+/**
+ * Forget every figure and void any running job (the feature's teardown, a character swap).
+ * @returns {void}
+ */
+export function clearCraftSellCache() {
+    routeCache.clear();
+    jobs.clear();
+    epoch += 1;
+}
+
+/**
+ * The most units of one item any consuming recipe takes in a craft, rounded up: the stack above it changes no
+ * figure, so the cache key does not move when the stack does.
+ * @param {Array<Object>} recipes - From {@link recipesConsuming}
+ * @returns {number}
+ */
+function maxUnitsNeeded(recipes) {
+    return recipes.reduce((most, recipe) => Math.max(most, Math.ceil(recipe.perCraft)), 0);
+}
+
+/**
+ * Everything the routes of one held item depend on, as a key.
+ * @param {string} itemHrid - The held item
+ * @param {number} heldBucket - Units held, capped at what any recipe takes
+ * @returns {string}
+ */
+function cacheKeyFor(itemHrid, heldBucket) {
+    const params = getAutoDetectedParams();
+    return [
+        itemHrid,
+        // The full Craft & Enhance state: price data age, character, skills, gear, drinks, pricing mode,
+        // Artisan rounding, the enhancing bench
+        craftEnhanceFingerprint({
+            targetLevel: 0,
+            ownedMode: 'instead-of-selling',
+            params,
+            priceStamp: craftEnhancePriceStamp(),
+            heldDigest: `${itemHrid}=${heldBucket}`,
+        }),
+        pricingSignature(),
+        Math.max(0, Number(config.getSetting(GOLD_RATE_SETTING)) || 0),
+        CRAFT_LEVELS.join(','),
+    ].join('|');
+}
+
+/**
+ * Work out the craft routes for one held item. Everything it reads is passed in or read here once, and the
+ * run is dropped (null) when the character or the key moved under it.
+ *
+ * @param {string} itemHrid - The held item
+ * @param {Object} args - Inputs
+ * @param {Object} args.gameData - The game's `initClientData`
+ * @param {number} args.heldCount - Units held (+0)
+ * @param {string} args.key - The cache key the run started under
+ * @param {number} args.startEpoch - {@link epoch} when the run started
+ * @param {string} args.characterId - The character the run started for
+ * @returns {Promise<Array<Object>|null>}
+ */
+async function computeRoutes(itemHrid, { gameData, heldCount, key, startEpoch, characterId }) {
+    const current = () =>
+        startEpoch === epoch &&
+        dataManager.getCurrentCharacterId?.() === characterId &&
+        key === cacheKeyForNow(itemHrid, heldCount);
+    const heldSale = bookSale(itemHrid, 0);
+    if (!(heldSale > 0)) return [];
+    const output = (hrid) => gameData.itemDetailMap?.[hrid];
+    const recipes = recipesConsuming(itemHrid, gameData)
+        .filter((recipe) => {
+            const product = output(recipe.itemHrid);
+            if (!product?.isTradable) return false;
+            // A product with no real quote at any level has nothing to compare; one with no enhancement recipe has +0 only
+            return CRAFT_LEVELS.some(
+                (level) => (level === 0 || product.enhancementCosts?.length > 0) && bookSale(recipe.itemHrid, level)
+            );
+        })
+        .sort((a, b) => (bookSale(b.itemHrid, 0) || 0) - (bookSale(a.itemHrid, 0) || 0))
+        .slice(0, MAX_RECIPES);
+    if (recipes.length === 0) return [];
+
+    const params = getAutoDetectedParams();
+    const drinkCost = enhancingDrinkCost(params);
+    const taxRate = outputTaxRate();
+    const goldPerHour = Math.max(0, Number(config.getSetting(GOLD_RATE_SETTING)) || 0);
+    const worstCase = usesWorstCaseRounding(getArtisanMaterialMode(), Infinity);
+    const skills = dataManager.getSkills?.() || [];
+    const enhanceByItem = new Map();
+    const enhanceFor = (productHrid, level) => {
+        const mapKey = `${productHrid}:${level}`;
+        if (!enhanceByItem.has(mapKey)) {
+            enhanceByItem.set(
+                mapKey,
+                enhanceWithDrinks(quoteDirectEnhancement(productHrid, 0, level, gameData, { params }), drinkCost)
+            );
+        }
+        return enhanceByItem.get(mapKey);
+    };
+
+    const routes = [];
+    for (let start = 0; start < recipes.length; start += BATCH_SIZE) {
+        for (const recipe of recipes.slice(start, start + BATCH_SIZE)) {
+            let profit = null;
+            try {
+                profit = await profitCalculator.calculateProfit(recipe.itemHrid, {
+                    actionHrid: recipe.actionHrid,
+                    keepSellTax: true,
+                    upgradeCraftArtisanMode: worstCase ? ARTISAN_MATERIAL_MODE.WORST_CASE : null,
+                    // A held upgrade item is not crafted first: no chain time in the action
+                    upgradeItemOwned: recipe.action.upgradeItemHrid === itemHrid,
+                });
+            } catch (error) {
+                console.error(`[CraftInsteadOfSelling] Costing ${recipe.actionHrid} failed:`, error);
+            }
+            // Superseded while the calculator ran: this answer is for a character or a state no longer on screen
+            if (!current()) return null;
+            if (!profit) continue;
+            const level = skills.find((skill) => skill.skillHrid === recipe.skill.skillHrid)?.level ?? 1;
+            const requiredLevel = recipe.action.levelRequirement?.level || 1;
+            if (
+                !canStartAction({
+                    requiredLevel,
+                    skillLevel: level,
+                    teaSkillLevelBonus: Number(profit.teaSkillLevelBonus) || 0,
+                    actionLevelBonus: Number(profit.actionLevelBonus) || 0,
+                })
+            ) {
+                continue;
+            }
+            try {
+                routes.push(
+                    ...rateCraftRecipe({
+                        recipe,
+                        profit,
+                        heldHrid: itemHrid,
+                        heldSale,
+                        heldCount,
+                        goldPerHour,
+                        taxRate,
+                        amountOf: (material) =>
+                            worstCase && !material.isUpgradeItem && Number(material.baseAmount) > 0
+                                ? artisanInputTotal(
+                                      material.baseAmount,
+                                      Number(profit.artisanBonus) || 0,
+                                      1,
+                                      ARTISAN_MATERIAL_MODE.WORST_CASE
+                                  )
+                                : material.amount,
+                        saleAt: (lvl) => bookSale(recipe.itemHrid, lvl),
+                        enhanceAt: (lvl) =>
+                            output(recipe.itemHrid)?.enhancementCosts?.length > 0
+                                ? enhanceFor(recipe.itemHrid, lvl)
+                                : null,
+                    })
+                );
+            } catch (error) {
+                console.error(`[CraftInsteadOfSelling] Rating ${recipe.actionHrid} failed:`, error);
+            }
+        }
+        await yieldToEventLoop();
+        if (!current()) return null;
+    }
+    return bestCraftRoutes(routes);
+}
+
+/**
+ * The key a run would start under now, for the check after each await.
+ * @param {string} itemHrid
+ * @param {number} heldCount
+ * @returns {string}
+ */
+function cacheKeyForNow(itemHrid, heldCount) {
+    const gameData = dataManager.getInitClientData?.();
+    const needed = gameData ? maxUnitsNeeded(recipesConsuming(itemHrid, gameData)) : 0;
+    return cacheKeyFor(itemHrid, Math.min(heldCount, needed));
+}
+
+/**
+ * Units of an item held at +0 in the inventory.
+ * @param {string} itemHrid
+ * @returns {number}
+ */
+function heldAtBase(itemHrid) {
+    const pool = buildHeldPool(dataManager.getInventory?.() ?? null);
+    return pool?.get(`${itemHrid}:0`) || 0;
+}
+
+/**
+ * The craft routes that beat selling one unit of a held item, from the cache when known.
+ *
+ * Nothing is returned for an item the character does not hold at +0 (the comparison is about a unit you
+ * hold), for an Iron Cow character, or while the figures are still being worked out ({@link settleCraftRoutes}
+ * waits for them).
+ *
+ * @param {string} itemHrid - The held item
+ * @returns {{pending: boolean, routes: Array<Object>}} `pending` when a background run is still working
+ */
+export function liveCraftRoutes(itemHrid) {
+    const found = lookup(itemHrid);
+    if (found.cached) return { pending: false, routes: found.cached };
+    if (found.start) found.start();
+    return { pending: Boolean(found.start), routes: [] };
+}
+
+/**
+ * The finished craft routes for one item: at once when cached, otherwise when the background run is done. A run
+ * whose state moved under it (a character swap, a price update, a cleared cache) answers no routes.
+ * @param {string} itemHrid - The held item
+ * @returns {Promise<Array<Object>>}
+ */
+export async function settleCraftRoutes(itemHrid) {
+    const found = lookup(itemHrid);
+    if (found.cached) return found.cached;
+    if (!found.start) return [];
+    return (await found.start()) ?? [];
+}
+
+/**
+ * Look one item up: its cached routes, or a function that starts (or joins) its run.
+ * @param {string} itemHrid
+ * @returns {{cached?: Array<Object>, start?: () => Promise<Array<Object>|null>}}
+ */
+function lookup(itemHrid) {
+    try {
+        if (!config.getSetting(CRAFT_SELLING_SETTING) || isIronCowCharacter()) return { cached: [] };
+        const gameData = dataManager.getInitClientData?.();
+        if (!gameData) return { cached: [] };
+        const heldCount = heldAtBase(itemHrid);
+        if (!(heldCount >= 1)) return { cached: [] };
+        const recipes = recipesConsuming(itemHrid, gameData);
+        if (recipes.length === 0) return { cached: [] };
+        const key = cacheKeyFor(itemHrid, Math.min(heldCount, maxUnitsNeeded(recipes)));
+        if (routeCache.has(key)) return { cached: routeCache.get(key) };
+        return {
+            start: () => {
+                if (!jobs.has(key)) {
+                    const startEpoch = epoch;
+                    const characterId = dataManager.getCurrentCharacterId?.();
+                    let job = null;
+                    job = (async () => {
+                        try {
+                            const routes = await computeRoutes(itemHrid, {
+                                gameData,
+                                heldCount,
+                                key,
+                                startEpoch,
+                                characterId,
+                            });
+                            // Only a run that was never superseded is kept: a void run's figures belong to no key
+                            if (routes && startEpoch === epoch) routeCache.set(key, routes);
+                            return routes;
+                        } catch (error) {
+                            console.error('[CraftInsteadOfSelling] Routes failed for', itemHrid, error);
+                            return null;
+                        } finally {
+                            // Only this run's own entry: a clear may have started a newer run under the same key
+                            if (jobs.get(key) === job) jobs.delete(key);
+                        }
+                    })();
+                    jobs.set(key, job);
+                }
+                return jobs.get(key);
+            },
+        };
+    } catch (error) {
+        console.error('[CraftInsteadOfSelling] Lookup failed for', itemHrid, error);
+        return { cached: [] };
+    }
+}
