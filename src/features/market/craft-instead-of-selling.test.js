@@ -398,6 +398,15 @@ describe('rateCraftRecipe', () => {
         expect(rate({ profit: null })).toEqual([]);
     });
 
+    test('a crafting tea priced only by an estimate or a custom price is no route', () => {
+        const profit = {
+            ...profitOf([line(CORE, 2, 120)]),
+            teaCosts: [{ itemHrid: '/items/tea', missingPrice: false }],
+        };
+        expect(rate({ profit, realPrice: (hrid) => hrid !== '/items/tea' })).toEqual([]);
+        expect(rate({ profit, realPrice: () => true }).length).toBeGreaterThan(0);
+    });
+
     test('bonus drops can only lower a route: a positive net is not counted, a negative one is', () => {
         const base = profitOf([line(CORE, 2, 120), line(BAR, 1, 50)]);
         const plain = rate({ levels: [0] })[0];

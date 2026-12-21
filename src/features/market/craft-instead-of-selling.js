@@ -272,6 +272,8 @@ export function priceCraftBill({ materials, heldHrid, heldSale, heldCount, amoun
  * @param {(level: number) => Object|null} args.enhanceAt - The enhancement run from +0 to a level (with drinks),
  *   null when it cannot be priced
  * @param {number[]} [args.levels] - The levels to rate
+ * @param {(itemHrid: string) => boolean} [args.realPrice] - Whether a crafting drink's price is a real book price;
+ *   an estimated or custom one would understate the craft cost
  * @returns {Array<Object>} Routes, lowest level first
  */
 export function rateCraftRecipe({
@@ -286,10 +288,11 @@ export function rateCraftRecipe({
     saleAt,
     enhanceAt,
     levels = CRAFT_LEVELS,
+    realPrice = () => true,
 }) {
     if (!profit || (profit.actionHrid && profit.actionHrid !== recipe.actionHrid)) return [];
-    // A tea with no price understates the craft cost: unpriced, not cheap
-    if ((profit.teaCosts || []).some((tea) => tea.missingPrice)) return [];
+    // A tea with no price, or only an estimated or custom one, can understate the craft cost: unpriced, not cheap
+    if ((profit.teaCosts || []).some((tea) => tea.missingPrice || !realPrice(tea.itemHrid))) return [];
     const bill = priceCraftBill({ materials: profit.materialCosts, heldHrid, heldSale, heldCount, amountOf });
     if (!bill) return [];
     const raw = craftUnitFigures({ materialCostPerAction: bill.costPerCraft, profit, taxRate });
@@ -533,6 +536,7 @@ async function computeRoutes(itemHrid, { gameData, heldCount, key, startEpoch, c
                                   )
                                 : material.amount,
                         saleAt: (lvl) => bookSale(recipe.itemHrid, lvl),
+                        realPrice: bookBuyable,
                         enhanceAt: (lvl) =>
                             output(recipe.itemHrid)?.enhancementCosts?.length > 0
                                 ? enhanceFor(recipe.itemHrid, lvl)
