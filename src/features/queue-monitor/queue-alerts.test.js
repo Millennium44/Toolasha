@@ -45,8 +45,8 @@ vi.mock('../../core/config.js', () => ({
 
 vi.mock('../notifications/notification-service.js', () => ({
     default: {
-        notify: (eventKey, message) => {
-            game.notified.push({ eventKey, message });
+        notify: (eventKey, message, options) => {
+            game.notified.push({ eventKey, message, setting: options?.setting });
             return { fired: game.fired, channels: game.fired ? ['toast'] : [], reason: game.reason };
         },
     },
@@ -110,6 +110,8 @@ describe('queue alerts', () => {
         expect(game.notified).toHaveLength(1);
         expect(game.notified[0].eventKey).toBe('character-idle:Alt');
         expect(game.notified[0].message).toContain('Alt');
+        // What a held notice is re-checked against when the digest goes out
+        expect(game.notified[0].setting).toBe('notifications_otherCharacterIdle');
     });
 
     test('an announcement that reached no channel gives the claim back and is retried', async () => {

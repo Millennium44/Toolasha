@@ -150,7 +150,9 @@ class QueueAlerts {
             const message = character.offlineCap
                 ? `${character.characterName} has probably reached its offline progress limit.`
                 : `${character.characterName} has probably run out of queued actions.`;
-            const result = notificationService.notify(`character-idle:${characterId}`, message);
+            const result = notificationService.notify(`character-idle:${characterId}`, message, {
+                setting: 'notifications_otherCharacterIdle',
+            });
             if (result?.fired !== true) {
                 // Reached no channel (no toast host yet, permission refused, or inside the notify cooldown): give the claim back and leave the
                 // spell unannounced, so the next pass retries it rather than losing it for good
