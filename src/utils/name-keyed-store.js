@@ -152,7 +152,11 @@ export function createNameKeyedStore({ key, storeName = 'settings', max = 500, i
             },
         });
         try {
-            await storage.update(key, (stored) => owed.fold(stored), storeName, { onLanded: owed.onLanded });
+            await storage.set(key, { ...entries }, storeName, true, {
+                fold: owed.fold,
+                onLanded: owed.onLanded,
+                retry: true,
+            });
         } catch (error) {
             console.error(`[NameKeyedStore] Saving ${key} failed:`, error);
         }

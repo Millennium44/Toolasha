@@ -16,8 +16,11 @@
  * const owed = createOwedEdits();
  * owed.note(hrid, wanted);
  * const save = owed.take({ shape: 'array', whole: list, apply: (held, edits) => foldWantedList(held, edits) });
- * await storage.setJSON(KEY, list, 'settings', false, { fold: save.fold, onLanded: save.onLanded });
+ * await storage.setJSON(KEY, list, 'settings', true, { fold: save.fold, onLanded: save.onLanded, retry: true });
  * ```
+ *
+ * `retry` is what sends a refused write again with no further edit: storage queues it, and stands it down when
+ * anyone else wrote the record since, leaving the edit owed here for the next save.
  */
 
 /**

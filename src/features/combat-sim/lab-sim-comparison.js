@@ -723,6 +723,7 @@ export class LabComparisonStore {
             await storage.set(runsKey, whole, 'settings', false, {
                 fold: save.fold,
                 onLanded: save.onLanded,
+                retry: true,
             });
             // The baseline names a run in the list, so it is written after it, and only when this tab moved it.
             // Written even when the runs write failed: storage keeps that one queued and lands it at the next

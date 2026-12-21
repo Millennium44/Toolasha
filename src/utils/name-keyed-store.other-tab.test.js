@@ -7,27 +7,21 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const world = vi.hoisted(() => ({ disk: new Map(), refuseReads: false, writes: [], gate: null }));
 
-// A store that runs an update's mutate against the disk in the write's own step, as IndexedDB does
+// A store that runs a write's fold against the disk in the write's own step, as IndexedDB does
 vi.mock('../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => (world.refuseReads ? fallback : (world.disk.get(key) ?? fallback)),
-        set: async (key, value) => {
-            world.writes.push({ key, value: structuredClone(value) });
-            world.disk.set(key, structuredClone(value));
-            return true;
-        },
-        update: async (key, mutate, _store, options = {}) => {
+        set: async (key, value, _store, _immediate, options = {}) => {
             if (world.gate) {
                 const verdict = await new Promise((resolve) => world.gate.push(resolve));
-                if (verdict === 'refuse') return null;
+                if (verdict === 'refuse') return false;
             }
-            if (world.refuseReads) return null;
-            const next = mutate(structuredClone(world.disk.get(key)), world.disk.has(key));
-            if (next === undefined) return { written: false, value: world.disk.get(key) };
+            if (world.refuseReads) return false;
+            const next = options.fold ? options.fold(structuredClone(world.disk.get(key)), value) : value;
             world.writes.push({ key, value: structuredClone(next) });
             world.disk.set(key, structuredClone(next));
             options.onLanded?.();
-            return { written: true, value: next };
+            return true;
         },
     },
 }));

@@ -13,17 +13,12 @@ vi.mock('../core/storage.js', () => ({
             if (store.release) await store.release;
             return store.data[key] ?? fallback;
         },
-        set: async (key, value, storeName) => {
-            store.sets.push({ key, value, storeName });
-            store.data[key] = value;
-        },
-        update: async (key, mutate, storeName) => {
+        set: async (key, value, storeName, _immediate, options = {}) => {
             if (store.release) await store.release;
-            const next = mutate(store.data[key], key in store.data);
-            if (next === undefined) return { written: false, value: store.data[key] };
+            const next = options.fold ? options.fold(store.data[key], value) : value;
             store.sets.push({ key, value: next, storeName });
             store.data[key] = next;
-            return { written: true, value: next };
+            return true;
         },
     },
 }));
