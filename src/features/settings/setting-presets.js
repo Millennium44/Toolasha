@@ -380,6 +380,7 @@ const MARKET_EXTRAS = [
     'itemTooltip_alchemyInsteadOfSelling',
     'itemTooltip_craftInsteadOfSelling',
     'inventory_transmuteDots',
+    'inventory_craftDots',
     'dungeonTokenTooltips_crafts',
     'shopTokenValues',
     'upgradeAdvisor_compareRoutes',

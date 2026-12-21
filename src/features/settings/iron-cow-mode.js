@@ -130,6 +130,7 @@ export const IRON_COW_SETTINGS = new Set([
     'market_bulkSellAssistant',
     'market_bulkSellTransmuteHint',
     'inventory_transmuteDots',
+    'inventory_craftDots',
     'market_raiseBuyPriceToCoverQuantity',
     'market_consumableBuyOpenRecommended',
     'chestKeyMarketButton',
