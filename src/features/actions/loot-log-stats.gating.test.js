@@ -21,6 +21,7 @@ import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
 import lootLogHistory from './loot-log-history.js';
+import { getItemPrices, onProfitPriceInputsChange } from '../../utils/market-data.js';
 
 vi.mock('../../utils/toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('../../core/config.js', () => ({
@@ -39,7 +40,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getActionDetails: vi.fn(), getItemDetails: vi.fn(), on: vi.fn(), off: vi.fn() },
 }));
 vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
+    onProfitPriceInputsChange: vi.fn(() => () => {}),
     getItemPrices: vi.fn(),
     getItemPriceInfo: vi.fn(),
 }));
@@ -294,5 +295,56 @@ describe('LootLogStats: rows drawn before the expected-value calculator finished
 
         stats.cleanup();
         expect(dataManager.off).toHaveBeenCalledWith('expected_value_initialized', handler);
+    });
+});
+
+describe('LootLogStats: a total drawn before the prices arrived', () => {
+    let stats;
+    const drops = { '/items/milk': 3 };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        config.getSetting.mockImplementation((key) => key === 'lootLogStats');
+        dataManager.getItemDetails.mockReturnValue({ name: 'Milk', isTradable: true });
+        getItemPrices.mockReturnValue(null);
+        document.body.innerHTML = '';
+        stats = new LootLogStats();
+    });
+
+    const priceFeed = () => onProfitPriceInputsChange.mock.calls[0][0];
+
+    test('is redrawn once a missing price arrives, and not on a feed update that changed none', async () => {
+        await stats.initialize();
+        const redraw = vi.spyOn(stats, 'repriceStampedRows').mockImplementation(() => {});
+        expect(stats.calculateTotalValue(drops).minimum).toBe(true);
+
+        priceFeed()();
+        expect(redraw).not.toHaveBeenCalled();
+
+        getItemPrices.mockReturnValue({ ask: 10, bid: 8 });
+        priceFeed()();
+        expect(redraw).toHaveBeenCalledTimes(1);
+        expect(stats.calculateTotalValue(drops)).toMatchObject({ askTotal: 30, bidTotal: 24, minimum: false });
+
+        priceFeed()();
+        expect(redraw).toHaveBeenCalledTimes(1);
+    });
+
+    test('a value-map push that prices a missing drop redraws too', async () => {
+        await stats.initialize();
+        const redraw = vi.spyOn(stats, 'repriceStampedRows').mockImplementation(() => {});
+        stats.calculateTotalValue(drops);
+        getItemPrices.mockReturnValue({ ask: 10, bid: 10 });
+        dataManager.on.mock.calls.find((call) => call[0] === 'market_item_values_updated')[1]();
+        expect(redraw).toHaveBeenCalledTimes(1);
+    });
+
+    test('a feed update redraws nothing when nothing was missing', async () => {
+        getItemPrices.mockReturnValue({ ask: 10, bid: 8 });
+        await stats.initialize();
+        const redraw = vi.spyOn(stats, 'repriceStampedRows').mockImplementation(() => {});
+        stats.calculateTotalValue(drops);
+        priceFeed()();
+        expect(redraw).not.toHaveBeenCalled();
     });
 });

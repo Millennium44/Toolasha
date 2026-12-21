@@ -75,7 +75,8 @@ vi.mock('../../core/dom-observer.js', () => ({
 
 vi.mock('../notifications/notification-service.js', () => ({
     default: {
-        notify: (key) => {
+        notify: (key, _message, options) => {
+            notify.lastSetting = options?.setting;
             notify.calls++;
             notify.lastKey = key;
         },
@@ -263,6 +264,8 @@ describe('drink timer updates', () => {
         // The notification must be keyed and worded for cooking (the running
         // action, lowest ordinal), never for woodcutting (queued, array[0]).
         expect(notify.lastKey).toBe('consumable-low:/action_types/cooking');
+        // What a held notice is re-checked against when the digest goes out
+        expect(notify.lastSetting).toBe('notifications_consumableLow');
     });
 
     test('cleanup cancels a pending redraw and removes the rows', () => {

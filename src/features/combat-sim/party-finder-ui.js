@@ -2799,12 +2799,13 @@ export class PartyFinderTab {
     _seedZones() {
         this._zonesSeeded = true;
         const panel = this.host?.panel;
-        const zoneHrid = panel?.querySelector('#mwi-csim-zone')?.value || getCurrentCombatZone()?.zoneHrid;
-        const tierValue = panel?.querySelector('#mwi-csim-tier')?.value;
-        const tier =
-            tierValue != null && tierValue !== ''
-                ? parseInt(tierValue, 10) || 0
-                : getCurrentCombatZone()?.difficultyTier || 0;
+        // Zone and tier come from one source together: a tier is only meaningful for its own zone
+        const picked = panel?.querySelector('#mwi-csim-zone')?.value;
+        const current = picked ? null : getCurrentCombatZone();
+        const zoneHrid = picked || current?.zoneHrid;
+        const tier = picked
+            ? parseInt(panel.querySelector('#mwi-csim-tier')?.value, 10) || 0
+            : current?.difficultyTier || 0;
         if (zoneHrid) this._addZone(zoneHrid, tier);
     }
 

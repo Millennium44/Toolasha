@@ -282,14 +282,17 @@ class MarketplaceBadgeFilter {
         if (!fresh.length) return;
 
         if (fresh.length === 1) {
-            notificationService.notify('market-listing-filled', describeFinishedListing(fresh[0]));
+            notificationService.notify('market-listing-filled', describeFinishedListing(fresh[0]), {
+                setting: 'notifications_marketListingFilled',
+            });
             return;
         }
         const lines = fresh.slice(0, MAX_LISTING_LINES).map(describeFinishedListing);
         if (fresh.length > MAX_LISTING_LINES) lines.push(`+${fresh.length - MAX_LISTING_LINES} more`);
         notificationService.notify(
             'market-listing-filled',
-            [`${fresh.length} market listings have finished.`, ...lines].join('\n')
+            [`${fresh.length} market listings have finished.`, ...lines].join('\n'),
+            { setting: 'notifications_marketListingFilled' }
         );
     }
 

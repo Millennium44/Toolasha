@@ -125,6 +125,8 @@ import {
     decideAutoSwitch,
     pauseForManualChoice,
 } from './overlay-layouts.js';
+import { overlayChanges, applyOverlayChanges } from './overlay-record-merge.js';
+import { createOwedScopes } from '../../utils/owed-edits.js';
 import { hasCoarsePointer, isMobileMode } from '../../utils/mobile.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { showToast } from '../../utils/toast.js';
@@ -536,6 +538,18 @@ class OverlayPanel {
     constructor() {
         this.isInitialized = false;
         this.settings = defaultSettings();
+        /**
+         * The settings as this tab last read or saved them: what `_save` compares against to find what this tab
+         * changed. Always this tab's own copy, never what a write made of it. Another tab's row in here that is
+         * not in `settings` would read as this tab having taken it out.
+         */
+        this.baseline = defaultSettings();
+        /** Edits not yet known to be stored, by storage key: a write the store refused goes out with the next */
+        this.owed = createOwedScopes();
+        /** Numbers the edits that add up instead of replacing one another (order moves, fits) */
+        this.addedEdits = 0;
+        /** Widths fitted to this screen's columns by `_refitPreset` since the last save; null when none */
+        this.fittedSpan = null;
         this.panel = null;
         /** The container the docked panel was put into, so it can be put back */
         this.dockHost = null;
@@ -730,7 +744,12 @@ class OverlayPanel {
         );
         for (const key of state?.keys() || []) {
             const write = waiting.get(key);
-            if (write) state.set(key, { found: write.value !== null, value: structuredClone(write.value) });
+            if (!write) continue;
+            // An edited layout goes over what is stored, which may hold another tab's changes by now
+            const held = state.get(key);
+            if (write.changes && held.found && held.value && typeof held.value === 'object') {
+                state.set(key, { found: true, value: applyOverlayChanges(held.value, write.changes) });
+            } else state.set(key, { found: write.value !== null, value: structuredClone(write.value) });
         }
         const { ok, value: saved } = await this._readSettings(state);
         // Overtaken, or read for a character who has left since
@@ -768,6 +787,9 @@ class OverlayPanel {
             ordered.push(key);
         }
         this.settings.order = ordered;
+        // After the defaults and the rows added above: filling those in is not a change the player made
+        this.baseline = structuredClone(this.settings);
+        this.fittedSpan = null;
 
         // Before the panel is drawn, so the first render of the popover already
         // has the Update button and the "Showing:" line on it
@@ -953,30 +975,69 @@ class OverlayPanel {
         return { ok: true, value: { ...carried, ...migrate(legacy) } };
     }
 
-    _save() {
+    /**
+     * Save what this tab changed since its last save, into whatever is stored when the write runs.
+     *
+     * Only the changes, because another tab on this character (or a sync pull) may have saved its own since this
+     * one read the layout; see `overlay-record-merge.js` for how each field combines. What the others changed is
+     * kept in storage and shows here after a reload. It is not put on screen: the write lands seconds later, and
+     * tiles moving under a player still arranging them would be worse than seeing them late.
+     *
+     * @param {Object} [options]
+     * @param {string[]} [options.replaced] - Fields a Reset or an applied layout has just set, which replace the
+     *   stored ones outright instead of being merged into them
+     */
+    _save({ replaced = [] } = {}) {
         if (this._unread()) {
             console.warn('[OverlayPanel] The stored layout has not been read, so this change is not saved over it.');
             return;
         }
-        this._writeOverlayRecord(STORAGE_KEY, this.settings);
+        const owed = this.owed.for(characterKey(STORAGE_KEY));
+        const changes = overlayChanges(this.baseline, this.settings, { replaced, fittedSpan: this.fittedSpan });
+        for (const [id, change] of changes) {
+            owed.note(id.endsWith('+') ? `${id}${++this.addedEdits}` : id, change);
+        }
+        const whole = structuredClone(this.settings);
+        this.baseline = structuredClone(this.settings);
+        this.fittedSpan = null;
+
+        const save = owed.take({
+            shape: 'object',
+            // Nothing stored to put the changes into: a fresh character, or a layout just carried over
+            whole,
+            apply: (held, edits) => applyOverlayChanges(held, edits.values()),
+        });
+        this._writeOverlayRecord(STORAGE_KEY, whole, {
+            fold: save.fold,
+            onLanded: save.onLanded,
+            changes: [...save.edits.values()],
+        });
     }
 
     /**
      * Hand this character's record to storage, remembering it until it lands.
      * @param {string} base - The key, unscoped
      * @param {*} value - What to store
+     * @param {Object} [merge] - For a write that goes into what is stored instead of over it
+     * @param {Function} [merge.fold] - As in `storage.set`
+     * @param {() => void} [merge.onLanded] - Told only when a transaction holding the write commits
+     * @param {Array<Object>} [merge.changes] - The edits it carries, for a read made before it lands
      * @returns {Promise<void>}
      */
-    async _writeOverlayRecord(base, value) {
+    async _writeOverlayRecord(base, value, { fold, onLanded: committed, changes = null } = {}) {
         const key = characterKey(base);
-        const write = { value };
+        const write = { value, changes };
         this.unlanded.set(key, write);
-        const onLanded = () => {
+        const landed = () => {
             if (this.unlanded.get(key) === write) this.unlanded.delete(key);
+        };
+        const onLanded = () => {
+            committed?.();
+            landed();
         };
         try {
             // One that failed is queued again by storage, and stays here until that lands
-            if ((await writeScoped(base, value, 'settings', false, { onLanded })) !== false) onLanded();
+            if ((await writeScoped(base, value, 'settings', false, { fold, onLanded })) !== false) landed();
         } catch (error) {
             console.error(`[OverlayPanel] Saving ${base} failed:`, error);
         }
@@ -1239,8 +1300,10 @@ class OverlayPanel {
             // In memory and on screen only. The overlay settings are synced, and devices with
             // different widths (a phone and a desktop) would each rewrite the spans on every open and
             // push them; what is stored stays what the player applied, and a reload re-fits from it.
-            // A later save for another reason writes these spans, and that edit is a real one.
+            // A later save for another reason writes these spans, all of them, unless another tab has
+            // changed any width since (`fittedSpan`).
             this.settings.span = { ...wanted.settings.span };
+            this.fittedSpan = { ...wanted.settings.span };
             this._renderBody('a preset re-fitted to the new column count');
             this._placePicker();
         } catch (error) {
@@ -3269,7 +3332,7 @@ class OverlayPanel {
         this.settings.order = [...dashboard.order];
         this.settings.curatedDefaults = true;
         this.justEnabled.clear();
-        this._save();
+        this._save({ replaced: ['visible', 'order', 'curatedDefaults'] });
         this._renderBody();
         this._renderPicker();
         this._placePicker();
@@ -3339,7 +3402,7 @@ class OverlayPanel {
         // before the resize it was the old, possibly 9-column, width)
         this.settings.span = presetSpans('Dashboard', this._columns());
 
-        this._save();
+        this._save({ replaced: ['order', 'columns', 'columnsPinned', 'zoom', 'textScale', 'span'] });
         this._renderBody();
         this._renderPicker();
         this._placePicker();
@@ -3453,7 +3516,9 @@ class OverlayPanel {
             this.settings.columnsPinned = true;
         } else if (arriving.columnsPinned !== true) this.settings.columnsPinned = false;
 
-        this._save();
+        // Everything the layout says, whole. What it does not say (the luck options, docking, what each layout
+        // is for) was not replaced here and stays as stored
+        this._save({ replaced: [...Object.keys(arriving), 'columns', 'columnsPinned'] });
 
         // The frame a file remembers is restored as it was written. There is
         // nothing to grow it to any more: a layout fits whatever width it lands

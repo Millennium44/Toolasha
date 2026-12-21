@@ -19,6 +19,7 @@ const game = vi.hoisted(() => ({
     styles: new Map(),
     handlers: [],
     notified: [],
+    settingsNamed: [],
     settings: {},
     settingCallbacks: {},
 }));
@@ -50,8 +51,9 @@ vi.mock('../../core/dom-observer.js', () => ({
 // alternative is a real toast for every listing this file invents.
 vi.mock('../notifications/notification-service.js', () => ({
     default: {
-        notify: (id, message) => {
+        notify: (id, message, options) => {
             game.notified.push({ id, message });
+            game.settingsNamed.push(options?.setting);
             return { fired: true };
         },
     },
@@ -556,6 +558,8 @@ describe('which listing array the handler believes', () => {
                 message: 'Cancelled, bought 20 of 100 Egg for up to 70 — 1,900 coins and 80 items to collect',
             },
         ]);
+        // What a held notice is re-checked against when the digest goes out
+        expect(game.settingsNamed.at(-1)).toBe('notifications_marketListingFilled');
     });
 
     test('and stops once the refund has been claimed', () => {
