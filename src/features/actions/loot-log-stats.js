@@ -952,7 +952,7 @@ class LootLogStats {
             const prices = getItemPrices(baseHrid, level);
             const ask = prices?.ask || 0;
             const bid = prices?.bid || 0;
-            // A side that counts as nothing for want of a price makes the total a floor rather than a whole
+            // A drop that counts as nothing for want of any price makes the total a floor rather than a whole
             // figure with a 0 in it
             if (this.missingDropPrice(baseHrid, level, prices)) minimum = true;
             if (!prices) continue;

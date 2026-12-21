@@ -9,7 +9,7 @@
 import { describe, test, expect, vi } from 'vitest';
 
 const prices = vi.hoisted(() => ({ byHrid: {} }));
-const buying = vi.hoisted(() => ({ quote: null, details: null, asked: null, ironCow: false }));
+const buying = vi.hoisted(() => ({ quote: null, details: null, asked: null, ironCow: false, byLevel: null }));
 
 vi.mock('../../utils/ironcow-valuation.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -30,12 +30,17 @@ vi.mock('../../utils/market-data.js', () => ({
         buying.asked = options;
         // A sell-side read would see a different, higher figure
         if (options.side !== 'buy') return { price: 999, source: 'book', estimated: false };
+        if (buying.byLevel) {
+            const price = buying.byLevel[options.enhancementLevel] ?? null;
+            return { price, source: price === null ? null : 'book', estimated: false };
+        }
         return buying.quote ?? { price: null, source: null, estimated: false };
     },
     formatPrice: (value) => String(value),
 }));
 
 const { computeDirectCosts, computeBuyCost } = await import('./cost-summary.js');
+const { upgradeOutputLevels } = await import('../../utils/upgrade-enhancement.js');
 
 function material(overrides = {}) {
     return {
@@ -160,7 +165,7 @@ describe('computeBuyCost', () => {
         buying.details = { isTradable: true };
         buying.quote = quote(40);
         expect(computeBuyCost('/items/cheese', 3)).toEqual({ cost: 120, estimated: false });
-        expect(buying.asked).toEqual({ context: 'profit', side: 'buy' });
+        expect(buying.asked).toEqual({ context: 'profit', side: 'buy', enhancementLevel: 0 });
     });
 
     test('no buy price is no figure, never 0 or the sell price', () => {
@@ -189,5 +194,17 @@ describe('computeBuyCost', () => {
         expect(computeBuyCost('/items/cape', 1).cost).toBeNull();
         buying.quote = quote(40, 'custom');
         expect(computeBuyCost('/items/cape', 1).cost).toBe(40);
+    });
+
+    test('a craft from an enhanced copy is compared with buying at the levels it can come out at', () => {
+        buying.details = { isTradable: true };
+        buying.byLevel = { 0: 10, 3: 100, 4: 200, 5: 400 };
+        // +5 carries 3.5 levels: +3 or +4, evenly
+        expect(computeBuyCost('/items/sword', 2, upgradeOutputLevels(5)).cost).toBe(300);
+        expect(computeBuyCost('/items/sword', 1, upgradeOutputLevels(5, { retainAll: true })).cost).toBe(400);
+        expect(computeBuyCost('/items/sword', 1, upgradeOutputLevels(0)).cost).toBe(10);
+        buying.byLevel = { 0: 10, 3: 100 };
+        expect(computeBuyCost('/items/sword', 1, upgradeOutputLevels(5)).cost).toBeNull();
+        buying.byLevel = null;
     });
 });
