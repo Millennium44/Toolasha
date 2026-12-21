@@ -9,6 +9,16 @@
 import { describe, test, expect, vi } from 'vitest';
 
 const prices = vi.hoisted(() => ({ byHrid: {} }));
+const buying = vi.hoisted(() => ({ quote: null, details: null, asked: null, ironCow: false }));
+
+vi.mock('../../utils/ironcow-valuation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    isIronCowCharacter: () => buying.ironCow,
+}));
+
+vi.mock('../../core/data-manager.js', () => ({
+    default: { getItemDetails: () => buying.details, on: () => {}, off: () => {} },
+}));
 
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -16,10 +26,16 @@ vi.mock('../../utils/market-data.js', () => ({
         const key = options.enhancementLevel > 0 ? `${hrid}@${options.enhancementLevel}` : hrid;
         return key in prices.byHrid ? prices.byHrid[key] : null;
     },
+    getItemPriceInfo: (hrid, options = {}) => {
+        buying.asked = options;
+        // A sell-side read would see a different, higher figure
+        if (options.side !== 'buy') return { price: 999, source: 'book', estimated: false };
+        return buying.quote ?? { price: null, source: null, estimated: false };
+    },
     formatPrice: (value) => String(value),
 }));
 
-const { computeDirectCosts } = await import('./cost-summary.js');
+const { computeDirectCosts, computeBuyCost } = await import('./cost-summary.js');
 
 function material(overrides = {}) {
     return {
@@ -134,5 +150,44 @@ describe('computeDirectCosts', () => {
             directComplete: true,
             missingComplete: true,
         });
+    });
+});
+
+describe('computeBuyCost', () => {
+    const quote = (price, source = 'book') => ({ price, source, estimated: source === 'value' });
+
+    test('prices the finished item at the buy side of the profit pricing mode', () => {
+        buying.details = { isTradable: true };
+        buying.quote = quote(40);
+        expect(computeBuyCost('/items/cheese', 3)).toEqual({ cost: 120, estimated: false });
+        expect(buying.asked).toEqual({ context: 'profit', side: 'buy' });
+    });
+
+    test('no buy price is no figure, never 0 or the sell price', () => {
+        buying.details = { isTradable: true };
+        buying.quote = null;
+        expect(computeBuyCost('/items/cheese', 3)).toEqual({ cost: null, estimated: false });
+    });
+
+    test('a value-map stand-in is reported as an estimate', () => {
+        buying.details = { isTradable: true };
+        buying.quote = quote(40, 'value');
+        expect(computeBuyCost('/items/cheese', 1)).toEqual({ cost: 40, estimated: true });
+    });
+
+    test('an Iron Cow character cannot buy, so a vendor value is not shown as a buy cost', () => {
+        buying.ironCow = true;
+        buying.details = { isTradable: true };
+        buying.quote = quote(40, 'vendor');
+        expect(computeBuyCost('/items/cheese', 1).cost).toBeNull();
+        buying.ironCow = false;
+    });
+
+    test('an untradable item cannot be bought, unless the player set a custom price for it', () => {
+        buying.details = {};
+        buying.quote = quote(40, 'value');
+        expect(computeBuyCost('/items/cape', 1).cost).toBeNull();
+        buying.quote = quote(40, 'custom');
+        expect(computeBuyCost('/items/cape', 1).cost).toBe(40);
     });
 });

@@ -847,7 +847,7 @@ export const settingsGroups = {
                 label: 'Action panel: Show cost summary',
                 type: 'checkbox',
                 default: true,
-                help: 'Compact 4-line cost comparison for the selected produce quantity: direct recipe cost, missing direct mats, best crafting plan, and finished item market price.',
+                help: 'Compact 4-line cost comparison for the selected produce quantity: direct recipe cost, missing direct mats, best crafting plan, and the cost to buy the finished item.',
             },
             actions_arbitrageBoard: {
                 id: 'actions_arbitrageBoard',

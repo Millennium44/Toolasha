@@ -2,10 +2,12 @@
  * Cost Summary
  * Compact 4-line cost comparison block for production action panels.
  * Shows: direct recipe cost, missing direct mats cost, best crafting plan
- * cost, and finished item market price for the selected produce quantity.
+ * cost, and the cost to buy the finished item, for the selected produce quantity. Every
+ * line is a buy-side cost, so the block answers whether making is cheaper than buying.
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import {
     findActionInput,
     attachInputListeners,
@@ -16,7 +18,9 @@ import {
 } from '../../utils/action-panel-helper.js';
 import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
-import { getItemPrice, formatPrice } from '../../utils/market-data.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { getItemPrice, getItemPriceInfo, formatPrice } from '../../utils/market-data.js';
+
 import { computeBestCraftingPlan } from '../../features/crafting-plan/crafting-plan-calculator.js';
 
 const UI_ID = 'mwi-cost-summary';
@@ -169,6 +173,26 @@ export function computeDirectCosts(materials) {
     return { directCost, missingCost, directComplete, missingComplete };
 }
 
+/**
+ * What buying `count` of the finished item costs, at the buy side of the player's pricing mode.
+ * Never the sell price, and never 0 for a missing one. An untradable item, or any item for an Iron Cow
+ * character (no market access; its figures are vendor values), cannot be bought, so only the player's own
+ * custom price gives it a figure.
+ *
+ * @param {string} itemHrid - The finished item
+ * @param {number} count - How many
+ * @returns {{cost: number|null, estimated: boolean}} `estimated`: nobody lists it, so the unit price is the
+ *   game's value map
+ */
+export function computeBuyCost(itemHrid, count) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+    const buyable =
+        info.source === 'custom' ||
+        (!isIronCowCharacter() && dataManager.getItemDetails(itemHrid)?.isTradable === true);
+    if (!buyable || !(info.price > 0)) return { cost: null, estimated: false };
+    return { cost: info.price * count, estimated: info.estimated };
+}
+
 function buildBlock(actionHrid, numActions, outputHrid, outputCount, upgradeItemLevel = 0) {
     const materials = calculateMaterialRequirements(actionHrid, numActions, true, { upgradeItemLevel });
     const { directCost, missingCost, directComplete, missingComplete } = computeDirectCosts(materials);
@@ -186,13 +210,7 @@ function buildBlock(actionHrid, numActions, outputHrid, outputCount, upgradeItem
         }
     }
 
-    let marketCost = null;
-    if (outputHrid) {
-        const unitSellPrice = getItemPrice(outputHrid, { context: 'profit', side: 'sell' });
-        if (unitSellPrice !== null) {
-            marketCost = unitSellPrice * outputCount;
-        }
-    }
+    const buy = outputHrid ? computeBuyCost(outputHrid, outputCount) : { cost: null, estimated: false };
 
     const pricingMode = config.getSetting('profitCalc_pricingMode') || 'hybrid';
     const pricingLabel = config.getPricingModeLabel(pricingMode);
@@ -203,12 +221,22 @@ function buildBlock(actionHrid, numActions, outputHrid, outputCount, upgradeItem
         missingCost,
         missingComplete,
         planCost,
-        marketCost,
+        buyCost: buy.cost,
+        buyEstimated: buy.estimated,
         pricingLabel,
     });
 }
 
-function renderBlock({ directCost, directComplete, missingCost, missingComplete, planCost, marketCost, pricingLabel }) {
+function renderBlock({
+    directCost,
+    directComplete,
+    missingCost,
+    missingComplete,
+    planCost,
+    buyCost,
+    buyEstimated,
+    pricingLabel,
+}) {
     const container = document.createElement('div');
     container.id = UI_ID;
     container.style.cssText = `
@@ -241,7 +269,7 @@ function renderBlock({ directCost, directComplete, missingCost, missingComplete,
     container.appendChild(renderLine('Direct recipe cost', directCost, !directComplete));
     container.appendChild(renderLine('Missing direct mats', missingCost, !missingComplete));
     container.appendChild(renderLine('Best crafting plan', planCost));
-    container.appendChild(renderLine('Finished item market', marketCost));
+    container.appendChild(renderBuyLine(buyCost, buyEstimated));
 
     const footer = document.createElement('div');
     footer.textContent = `Pricing: ${pricingLabel}`;
@@ -255,6 +283,22 @@ function renderBlock({ directCost, directComplete, missingCost, missingComplete,
     container.appendChild(footer);
 
     return container;
+}
+
+/** The finished item's line, with its own hover: what the materials lines say about partial data is not its */
+function renderBuyLine(cost, estimated) {
+    const row = renderLine('Buy finished item', cost);
+    const valueEl = row.lastChild;
+    if (cost === null) {
+        row.title = 'The finished item has no price you can buy it at, so there is nothing to compare crafting with.';
+    } else if (estimated) {
+        valueEl.textContent = `~${valueEl.textContent}`;
+        row.title = "Nobody is listing it: this is an estimate from the game's value map, not a price you can buy at.";
+    } else {
+        row.title =
+            'Cost to buy the finished item at your pricing mode. A lower crafting cost means making it is cheaper.';
+    }
+    return row;
 }
 
 function renderLine(label, value, partial = false) {
