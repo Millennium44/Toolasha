@@ -138,8 +138,9 @@ vi.mock('./loot-log-stats.js', () => ({
             return {
                 askTotal: count * world.askPerDrop,
                 bidTotal: count,
-                minimum: world.minimum,
-                guess: world.guess,
+                // A '/items/flagged' drop marks only the sums that hold it
+                minimum: world.minimum || Boolean(drops?.['/items/flagged']),
+                guess: world.guess || Boolean(drops?.['/items/guessed']),
             };
         };
         getActionName = (hrid) => hrid.split('/').pop().replace(/_/g, ' ');
@@ -839,6 +840,36 @@ describe('a flagged value is marked on the row, the footer and the export', () =
         expect(text()).not.toMatch(/[≥~]\s?\d/);
         const [row] = buildPivotCsvRows([buildRowView(entry({ actionCount: 10, entryCount: 1, totalTimeMs: HOUR }))]);
         expect(row.minimum).toBe('');
+    });
+
+    test('gold/hr is marked by the timed drops alone, the value by all of them', async () => {
+        world.history = [
+            entry({ drops: { '/items/milk': 100 } }),
+            entry({
+                startTime: '2026-08-02T10:00:00.000Z',
+                endTime: undefined,
+                totalActiveMillis: 0,
+                drops: { '/items/flagged': 1, '/items/guessed': 1 },
+            }),
+        ];
+        await open();
+
+        const marked = bodyRows()[0].querySelectorAll('td[title]');
+        expect(marked.length).toBe(1);
+        expect(marked[0].textContent).toContain('≥');
+        const gold = bodyRows()[0].querySelectorAll('td')[5];
+        expect(gold.textContent).not.toMatch(/[≥~]/);
+    });
+
+    test('the CSV keeps the gold/hr flags apart from the value flags', () => {
+        const [row] = buildPivotCsvRows([
+            buildRowView({
+                ...entry({ actionCount: 10, entryCount: 1, totalTimeMs: HOUR }),
+                drops: { '/items/milk': 1, '/items/flagged': 1 },
+                timedDrops: { '/items/milk': 1 },
+            }),
+        ]);
+        expect(row).toMatchObject({ minimum: 'yes', goldMinimum: '' });
     });
 
     test('the CSV flags a minimum row', () => {

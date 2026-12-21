@@ -49,7 +49,7 @@ import lootLogHistory from './loot-log-history.js';
 // feature descriptor the registry wants ({name, initialize, cleanup}), which has
 // none of these methods on it — calling one gave "calculateTotalValue is not a
 // function" the moment this panel was opened. The four helpers used here read
-// dataManager and the expected-value calculator and touch no instance state, and
+// dataManager and the expected-value calculator and need no started state, and
 // the constructor only sets fields, so a formatting-only instance is safe and
 // needs no lifecycle of its own.
 import { LootLogStats } from './loot-log-stats.js';
@@ -210,9 +210,12 @@ export function buildRowView(row) {
         displayName: category ? `${category} — ${name}${suffix}` : `${name}${suffix}`,
         askTotal,
         bidTotal,
-        // The value and the gold per hour built from it are a floor / include a guessed token
+        // The value, over every drop, is a floor / includes a guessed token
         minimum,
         guess,
+        // The same for the gold per hour, which is built from the timed entries' drops alone
+        goldMinimum: (timedTotals ?? { minimum }).minimum,
+        goldGuess: (timedTotals ?? { guess }).guess,
         ...rates,
     };
 }
@@ -234,6 +237,8 @@ export const PIVOT_CSV_COLUMNS = [
     { key: 'goldPerHourBid', label: 'Gold/hr (bid)' },
     { key: 'minimum', label: 'Value Is Minimum' },
     { key: 'guess', label: 'Value Includes Guessed Token Price' },
+    { key: 'goldMinimum', label: 'Gold/hr Is Minimum' },
+    { key: 'goldGuess', label: 'Gold/hr Includes Guessed Token Price' },
 ];
 
 /**
@@ -263,6 +268,8 @@ export function buildPivotCsvRows(views) {
         goldPerHourBid: Math.round(view.goldPerHourBid),
         minimum: view.minimum ? 'yes' : '',
         guess: view.guess ? 'yes' : '',
+        goldMinimum: view.goldMinimum ? 'yes' : '',
+        goldGuess: view.goldGuess ? 'yes' : '',
     }));
 }
 
@@ -475,7 +482,8 @@ function drawRow(tbody, view) {
     tr.appendChild(cell(shortDuration(row.totalTimeMs / 1000)));
     tr.appendChild(xpCell(view));
     tr.appendChild(pairCell(view.askTotal, view.bidTotal, view));
-    tr.appendChild(pairCell(view.goldPerHourAsk, view.goldPerHourBid, view));
+    const goldFlags = { minimum: view.goldMinimum, guess: view.goldGuess };
+    tr.appendChild(pairCell(view.goldPerHourAsk, view.goldPerHourBid, goldFlags));
     tbody.appendChild(tr);
 
     if (!expanded.has(view.key)) {
