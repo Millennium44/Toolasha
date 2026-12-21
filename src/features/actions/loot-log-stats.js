@@ -8,7 +8,7 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
-import { getItemPrices, getItemPriceInfo } from '../../utils/market-data.js';
+import { getItemPrices, getItemPriceInfo, onProfitPriceInputsChange } from '../../utils/market-data.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
@@ -332,6 +332,8 @@ class LootLogStats {
         // Percentiles already worked out, keyed by what they were worked out
         // from — an entry that has not changed costs a lookup, not a transform
         this.luckCache = new Map();
+        // Drops drawn as a minimum for want of a price: key -> {baseHrid, level, sides}
+        this._missingPrices = new Map();
         // Enhancing-run merge: the computed summary of every enhancing entry seen
         // (by characterActionId), and which the user has picked to combine.
         this.enhSummaries = new Map();
@@ -379,6 +381,16 @@ class LootLogStats {
         const repriceOnEvReady = () => this.repriceStampedRows();
         dataManager.on('expected_value_initialized', repriceOnEvReady);
         this.unregisterHandlers.push(() => dataManager.off('expected_value_initialized', repriceOnEvReady));
+
+        // Rows are stamped, so one drawn before the market data arrived would keep its minimum mark.
+        // Redraw only when a drop that was missing a price has gained one: a redraw closes open breakdowns.
+        // The value map is pushed outside the market's own notification, so it is watched too
+        const repriceIfFound = () => {
+            if (this.missingPricesMoved()) this.repriceStampedRows();
+        };
+        this.unregisterHandlers.push(onProfitPriceInputsChange(repriceIfFound));
+        dataManager.on('market_item_values_updated', repriceIfFound);
+        this.unregisterHandlers.push(() => dataManager.off('market_item_values_updated', repriceIfFound));
 
         // The per-row statistics overlays and the historical entries, each under its own setting
         this.syncParts();
@@ -856,11 +868,44 @@ class LootLogStats {
     }
 
     /**
+     * Whether a market-priced drop with no price at all counts as 0, so the figure holding it is a minimum:
+     * a tradable item, an enhanced drop or a chest. An untradable plain item has no market price to miss, and
+     * a book with one side quoted is a price. The drop is remembered for {@link missingPricesMoved}.
+     * @param {string} baseHrid - Item HRID without an enhancement suffix
+     * @param {number} level - Enhancement level
+     * @param {{ask: ?number, bid: ?number}|null} prices - From `getItemPrices`
+     * @returns {boolean}
+     */
+    missingDropPrice(baseHrid, level, prices) {
+        if (prices?.ask > 0 || prices?.bid > 0) return false;
+        const details = dataManager.getItemDetails(baseHrid);
+        const missing = level > 0 || details?.isTradable === true || Boolean(details?.isOpenable);
+        if (missing) this._missingPrices.set(`${baseHrid}::${level}`, { baseHrid, level });
+        return missing;
+    }
+
+    /**
+     * Whether any drop remembered as missing a price has one now. Those are forgotten; a redraw records again
+     * whatever is still missing.
+     * @returns {boolean}
+     */
+    missingPricesMoved() {
+        let moved = false;
+        for (const [key, { baseHrid, level }] of this._missingPrices) {
+            const prices = getItemPrices(baseHrid, level);
+            if (!(prices?.ask > 0 || prices?.bid > 0)) continue;
+            this._missingPrices.delete(key);
+            moved = true;
+        }
+        return moved;
+    }
+
+    /**
      * Calculate total value of drops
      * @param {Object} drops - Drops object { [itemHrid]: count, ... }
      * @returns {{askTotal: number, bidTotal: number, minimum: boolean, guess: boolean}} `minimum`: a chest was
-     *   valued on its real-priced contents alone, so the totals are a floor; `guess`: a dungeon token priced
-     *   from the game's value map is counted at that price
+     *   valued on its real-priced contents alone, or a drop with a market price to miss counts as 0, so the totals
+     *   are a floor; `guess`: a dungeon token priced from the game's value map is counted at that price
      */
     calculateTotalValue(drops) {
         let askTotal = 0;
@@ -907,11 +952,9 @@ class LootLogStats {
             const prices = getItemPrices(baseHrid, level);
             const ask = prices?.ask || 0;
             const bid = prices?.bid || 0;
-            // Nothing prices it: an enhanced drop counts as nothing and a chest nothing in which is priced
-            // counts as nothing, so the total is a floor rather than a whole figure with a 0 in it
-            if ((level > 0 || dataManager.getItemDetails(baseHrid)?.isOpenable) && !(ask > 0) && !(bid > 0)) {
-                minimum = true;
-            }
+            // A side that counts as nothing for want of a price makes the total a floor rather than a whole
+            // figure with a 0 in it
+            if (this.missingDropPrice(baseHrid, level, prices)) minimum = true;
             if (!prices) continue;
 
             askTotal += ask * count;
@@ -1093,7 +1136,7 @@ class LootLogStats {
      * @param {string} actionHrid - Action HRID
      * @param {number} actionCount - Number of completed actions
      * @returns {{askExpected: number, bidExpected: number, minimum: boolean}|null} Null when unavailable; `minimum`
-     *   when a chest in the table was valued on its real-priced contents alone
+     *   when a chest in the table was valued on its real-priced contents alone, or a drop's price is missing
      */
     calculateExpectedRunValue(actionHrid, actionCount) {
         if (!actionHrid || !actionCount) return null;
@@ -1129,6 +1172,8 @@ class LootLogStats {
                 bidExpected += priced.bid;
                 if (priced.minimum) minimum = true;
                 hasAnyPrice = true;
+            } else if (this.missingDropPrice(itemHrid, 0, null)) {
+                minimum = true;
             }
         };
 
@@ -1195,7 +1240,8 @@ class LootLogStats {
 
         const prices = getItemPrices(itemHrid, 0);
         if (!prices) return null;
-        return { ask: (prices.ask || 0) * count, bid: (prices.bid || 0) * count, minimum: false };
+        const minimum = this.missingDropPrice(itemHrid, 0, prices);
+        return { ask: (prices.ask || 0) * count, bid: (prices.bid || 0) * count, minimum };
     }
 
     /**
@@ -1905,8 +1951,8 @@ class LootLogStats {
      *
      * @param {string} hrid - Item HRID, with its `::level` suffix for an enhanced drop (priced at that level)
      * @returns {{name: string, askPerItem: number, bidPerItem: number, minimum: boolean, guess: boolean}}
-     *   `minimum`: a chest valued on its real-priced contents alone; `guess`: a dungeon token priced from the
-     *   game's value map
+     *   `minimum`: a chest valued on its real-priced contents alone, or a price is missing (see
+     *   `missingDropPrice`); `guess`: a dungeon token priced from the game's value map
      */
     resolveItemPricing(hrid) {
         const baseHrid = hrid.replace(/::\d+$/, '');
@@ -1953,8 +1999,8 @@ class LootLogStats {
                 askPerItem = prices.ask || 0;
                 bidPerItem = prices.bid || 0;
             }
-            // An enhanced drop, or a chest, that nothing prices is not worth an exact 0
-            if ((level > 0 || itemDetails?.isOpenable) && !(askPerItem > 0) && !(bidPerItem > 0)) minimum = true;
+            // A missing price is not worth an exact 0
+            minimum = this.missingDropPrice(baseHrid, level, prices);
         }
 
         return { name, askPerItem, bidPerItem, minimum, guess };
@@ -2504,6 +2550,7 @@ class LootLogStats {
         this.actionsSpriteUrl = null;
         this.historicalRendered = 0;
         this.luckCache.clear();
+        this._missingPrices.clear();
         this.initialized = false;
     }
 }

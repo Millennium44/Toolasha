@@ -13,7 +13,7 @@ export const MINIMUM_MARK = '≥ ';
 export const GUESS_MARK = '~';
 
 const MINIMUM_TITLE =
-    "A minimum: a chest counts only the contents priced from real listings or custom prices. Contents priced only from the game's value map, or with no price at all, are left out.";
+    "A minimum: anything with no price counts as 0, and a chest counts only the contents priced from real listings or custom prices, not from the game's value map alone.";
 const GUESS_TITLE = "Counts a dungeon token priced from the game's value map, not from a live listing.";
 const KEY_GUESS_TITLE =
     "A dungeon key is costed from crafting materials priced from the game's value map, not from live listings, so the cost is an estimate.";
