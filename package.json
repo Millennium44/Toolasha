@@ -58,7 +58,7 @@
         "markdownlint-cli": "^0.50.1",
         "mathjs": "15.3.0",
         "prettier": "^3.10.3",
-        "rollup": "^4.70.2",
+        "rollup": "^5.0.4",
         "rollup-plugin-banner2": "^1.2.2",
         "vitest": "^5.1.2"
     },
