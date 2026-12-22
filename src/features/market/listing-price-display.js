@@ -66,6 +66,8 @@ function createStyledCell(content, color, options = {}) {
 class ListingPriceDisplay {
     constructor() {
         this.allListings = {}; // Maintained listing state
+        // Expired listings, kept apart: nothing rests behind them, but the game may still draw their rows
+        this.expiredListings = {};
         this.unregisterWebSocket = null;
         this.unregisterObserver = null;
         this.isInitialized = false;
@@ -141,6 +143,7 @@ class ListingPriceDisplay {
                 // Read from the data manager, not the message: a listing update that arrived while the
                 // login was still being processed is merged there and missing here
                 this.allListings = {};
+                this.expiredListings = {};
                 this.loadInitialListings();
             }
         };
@@ -279,10 +282,7 @@ class ListingPriceDisplay {
         this.activeRefreshes.add(tableNode);
 
         // Check if we should process immediately (rows already match)
-        const rowCount = tbody.querySelectorAll('tr').length;
-        const listingCount = Object.keys(this.allListings).length;
-
-        if (rowCount === listingCount && rowCount > 0) {
+        if (this._rowsReady(tbody)) {
             this.updateTable(tableNode);
             this.activeRefreshes.delete(tableNode);
             return;
@@ -293,10 +293,7 @@ class ListingPriceDisplay {
 
         if (!observer) {
             observer = new MutationObserver(() => {
-                const currentRowCount = tbody.querySelectorAll('tr').length;
-                const currentListingCount = Object.keys(this.allListings).length;
-
-                if (currentRowCount === currentListingCount && currentRowCount > 0) {
+                if (this._rowsReady(tbody)) {
                     // Rows match - process the table
                     this.updateTable(tableNode);
                     this.activeRefreshes.delete(tableNode);
@@ -334,25 +331,52 @@ class ListingPriceDisplay {
     }
 
     /**
+     * Whether the table has one row for every listing that has not expired. Expired rows are left out
+     * of the count, since the game may draw one or not. A row is told by its React key (the listing id),
+     * or failing that by its status cell
+     * @param {HTMLElement} tbody - Table body element
+     * @returns {boolean}
+     */
+    _rowsReady(tbody) {
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+        const idsByRow = listingIdsByRow(tbody);
+        const live = rows.filter((row) => !this._isExpiredRow(row, idsByRow.get(row)));
+        return rows.length > 0 && live.length === Object.keys(this.allListings).length;
+    }
+
+    /**
+     * @param {HTMLElement} row - Table row element
+     * @param {string|undefined} id - The row's listing id, when its React key was found
+     * @returns {boolean}
+     */
+    _isExpiredRow(row, id) {
+        if (this.expiredListings[id]) return true;
+        if (this.allListings[id]) return false;
+        return row.children[0]?.textContent.trim() === 'Expired';
+    }
+
+    /**
      * Handle listing data from WebSocket
      * @param {Object} listing - Listing data
      */
     handleListing(listing) {
-        // Filter out cancelled, expired and fully claimed listings. The data manager drops an expiry at
-        // once, so keeping one here leaves the row count unmatched and the table without its columns
+        // Filter out cancelled and fully claimed listings
         if (
             listing.status === '/market_listing_status/cancelled' ||
-            listing.status === '/market_listing_status/expired' ||
             (listing.status === '/market_listing_status/filled' &&
                 listing.unclaimedItemCount === 0 &&
                 listing.unclaimedCoinCount === 0)
         ) {
             delete this.allListings[listing.id];
+            delete this.expiredListings[listing.id];
             return;
         }
 
-        // Store/update listing data
-        this.allListings[listing.id] = {
+        // Store/update listing data. An expired listing is not a resting order, and the data manager drops
+        // it on the next update, so it is held apart from the listings the table must have a row for
+        const expired = listing.status === '/market_listing_status/expired';
+        delete (expired ? this.allListings : this.expiredListings)[listing.id];
+        (expired ? this.expiredListings : this.allListings)[listing.id] = {
             id: listing.id,
             isSell: listing.isSell,
             itemHrid: listing.itemHrid,
@@ -397,15 +421,15 @@ class ListingPriceDisplay {
             }
         }
 
-        const rowCount = tbody.querySelectorAll('tr').length;
-        const listingCount = Object.keys(this.allListings).length;
-
-        if (rowCount !== listingCount) {
+        // An empty table with nothing held still gets its headers
+        const empty = !tbody.querySelector('tr') && Object.keys(this.allListings).length === 0;
+        if (!empty && !this._rowsReady(tbody)) {
             return; // Table not fully populated yet
         }
 
         // OPTIMIZATION: Pre-fetch all market prices in one batch
-        const itemsToPrice = Object.values(this.allListings).map((listing) => ({
+        const held = [...Object.values(this.allListings), ...Object.values(this.expiredListings)];
+        const itemsToPrice = held.map((listing) => ({
             itemHrid: listing.itemHrid,
             enhancementLevel: listing.enhancementLevel,
         }));
@@ -758,7 +782,7 @@ class ListingPriceDisplay {
      * @param {HTMLElement} tbody - Table body element
      */
     addDataToRows(tbody) {
-        const listings = Object.values(this.allListings);
+        const listings = [...Object.values(this.allListings), ...Object.values(this.expiredListings)];
         const used = new Set();
         const rows = Array.from(tbody.querySelectorAll('tr'));
 
@@ -767,7 +791,7 @@ class ListingPriceDisplay {
         const keyed = new Map();
         const idsByRow = listingIdsByRow(tbody);
         for (const row of rows) {
-            const keyedListing = this.allListings[idsByRow.get(row)];
+            const keyedListing = this._listingById(idsByRow.get(row));
             if (!keyedListing || used.has(keyedListing.id)) continue;
             used.add(keyedListing.id);
             keyed.set(row, keyedListing);
@@ -775,12 +799,15 @@ class ListingPriceDisplay {
 
         for (const row of rows) {
             const rowInfo = this.extractRowInfo(row);
+            // An expired row takes only an expired listing's figures, so an identical live one keeps its own
+            const rowExpired = this._isExpiredRow(row, idsByRow.get(row));
 
             // Find matching listing with improved criteria
             const matchedListing =
                 keyed.get(row) ||
                 listings.find((listing) => {
                     if (used.has(listing.id)) return false;
+                    if (Boolean(this.expiredListings[listing.id]) !== rowExpired) return false;
 
                     // Basic matching criteria
                     const itemMatch = listing.itemHrid === rowInfo.itemHrid;
@@ -829,6 +856,14 @@ class ListingPriceDisplay {
                 // No match - leave row without dataset (placeholder cells will be added)
             }
         }
+    }
+
+    /**
+     * @param {string|number|undefined} id - Listing id
+     * @returns {Object|undefined} The held listing, expired or not
+     */
+    _listingById(id) {
+        return this.allListings[id] || this.expiredListings[id];
     }
 
     /**
@@ -1481,7 +1516,7 @@ class ListingPriceDisplay {
 
         for (const row of tbody.querySelectorAll('tr')) {
             if (row.querySelector('.mwi-listing-marker-cell')) continue;
-            const listing = this.allListings[row.dataset.listingId];
+            const listing = this._listingById(row.dataset.listingId);
             for (const marker of markers) {
                 const cell = document.createElement('td');
                 cell.classList.add('mwi-listing-marker-cell');
@@ -1540,7 +1575,7 @@ class ListingPriceDisplay {
         const byName = new Map(listingMarkers.all().map((marker) => [marker.name, marker]));
         for (const cell of tableNode.querySelectorAll('.mwi-listing-marker-cell')) {
             const marker = byName.get(cell.dataset.markerName);
-            const listing = this.allListings[cell.parentElement?.dataset.listingId];
+            const listing = this._listingById(cell.parentElement?.dataset.listingId);
             if (marker && listing) this.fillMarkerCell(cell, marker, listing, tableNode);
         }
     }
@@ -1581,6 +1616,7 @@ class ListingPriceDisplay {
             this.clearDisplays();
             this.unwireHeaderSorting();
             this.allListings = {};
+            this.expiredListings = {};
             this.activeRefreshes = new WeakSet();
             this.isInitialized = false;
         } catch (error) {

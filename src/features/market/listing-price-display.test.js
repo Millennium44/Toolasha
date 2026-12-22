@@ -724,6 +724,9 @@ describe('a login snapshot sent again on a reconnect', () => {
         listingPriceDisplay.unregisterWebSocket?.();
         listingPriceDisplay.unregisterWebSocket = null;
         listingPriceDisplay.allListings = {};
+        listingPriceDisplay.expiredListings = {};
+        removeRowKeys();
+        document.body.innerHTML = '';
         for (const key of ['on', 'off', 'getCurrentCharacterId', 'getMarketListings']) delete dataManager[key];
     });
 
@@ -757,6 +760,102 @@ describe('a login snapshot sent again on a reconnect', () => {
             endMarketListings: [buildPlacedListing({ id: 2, status: '/market_listing_status/expired' })],
         });
         expect(held()).toEqual([1]);
+    });
+
+    describe('with an expired listing', () => {
+        const EXPIRED = '/market_listing_status/expired';
+        /** Three identical sells apart from id and collectable coins; 2, in the middle, is the expired one */
+        const listing = (id, status) =>
+            buildPlacedListing({ id, unclaimedCoinCount: id * 100, ...(status ? { status } : {}) });
+        const expired = () => listing(2, EXPIRED);
+
+        /** A My Listings table drawing one row per id, 2 as expired */
+        const draw = (ids, keyed = true) => {
+            const sample = listing(1);
+            const cells = (id) =>
+                `<td>${id === 2 ? 'Expired' : 'Active'}</td><td>${sample.isSell ? 'Sell' : 'Buy'}</td>` +
+                `<td><svg><use href="/s.svg#${sample.itemHrid.split('/').pop()}"></use></svg>` +
+                `${sample.filledQuantity} / ${sample.orderQuantity}</td><td>${sample.price}</td><td></td>`;
+            document.body.innerHTML =
+                '<div><table><thead><tr><th></th><th></th><th></th><th></th><th></th></tr></thead><tbody>' +
+                ids.map((id) => `<tr>${cells(id)}</tr>`).join('') +
+                '</tbody></table></div>';
+            // happy-dom gives an SVG <use> no href.baseVal
+            for (const use of document.querySelectorAll('use')) {
+                Object.defineProperty(use, 'href', { value: { baseVal: use.getAttribute('href') } });
+            }
+            const table = document.querySelector('div');
+            const tbody = table.querySelector('tbody');
+            removeRowKeys();
+            if (keyed) {
+                installRowKeys(
+                    tbody,
+                    [...tbody.children].map((row, i) => [row, String(ids[i])])
+                );
+            }
+            return table;
+        };
+        const shown = (table) =>
+            [...table.querySelectorAll('tbody tr')].map((row) => [
+                row.dataset.listingId,
+                row.dataset.unclaimedCoinCount,
+            ]);
+        const own = (...ids) => ids.map((id) => [String(id), String(id * 100)]);
+
+        const expire = () => handlers.market_listings_updated({ endMarketListings: [expired()] });
+        const atLogin = () => login([listing(1), expired(), listing(3)]);
+        const byUpdate = () => {
+            login([listing(1), listing(2), listing(3)]);
+            expire();
+        };
+
+        for (const keyed of [true, false]) {
+            const how = keyed ? 'keyed rows' : 'rows without keys';
+
+            test.each([
+                ['held at login and drawn', atLogin, [1, 2, 3]],
+                ['held at login and not drawn', atLogin, [1, 3]],
+                ['expiring by update and drawn', byUpdate, [1, 2, 3]],
+                ['expiring by update and removed', byUpdate, [1, 3]],
+            ])(`%s: the columns show, each row its own (${how})`, (_name, arrive, ids) => {
+                arrive();
+                const table = draw(ids, keyed);
+
+                listingPriceDisplay.updateTable(table);
+
+                expect(table.querySelector('.mwi-listing-price-header')).not.toBeNull();
+                expect(shown(table)).toEqual(own(...ids));
+            });
+        }
+
+        test('a drawn expired row the data manager has already dropped does not hide the columns', () => {
+            login([listing(1), listing(3)]);
+            const table = draw([1, 2, 3], false);
+
+            listingPriceDisplay.updateTable(table);
+
+            expect(table.querySelector('.mwi-listing-price-header')).not.toBeNull();
+            expect(shown(table)[0]).toEqual(own(1)[0]);
+            expect(shown(table)[2]).toEqual(own(3)[0]);
+        });
+
+        test('a table not yet redrawn for a new listing is waited for, not taken as complete', () => {
+            login([listing(1), expired()]);
+            const table = draw([1, 2]);
+            login([listing(1), expired(), listing(3)]);
+
+            listingPriceDisplay.updateTable(table);
+            expect(table.querySelector('.mwi-listing-price-header')).toBeNull();
+
+            const redrawn = draw([1, 2, 3]);
+            listingPriceDisplay.updateTable(redrawn);
+            expect(shown(redrawn)).toEqual(own(1, 2, 3));
+        });
+
+        test('an expired listing is not counted as your resting order', () => {
+            atLogin();
+            expect(Object.keys(listingPriceDisplay.allListings)).toEqual(['1', '3']);
+        });
     });
 
     test('a login of a character no longer current changes nothing', () => {
