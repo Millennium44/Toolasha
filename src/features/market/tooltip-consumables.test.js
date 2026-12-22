@@ -7,6 +7,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const observerState = vi.hoisted(() => ({ handler: null }));
 
+const market = vi.hoisted(() => ({ loaded: true, fetching: null }));
 const pricing = vi.hoisted(() => ({ mode: 'conservative' }));
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -39,7 +40,7 @@ vi.mock('../../core/data-manager.js', () => {
     };
 });
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => true, fetch: async () => {}, getPrice: () => ({ ask: 50, bid: 40 }) },
+    default: { isLoaded: () => market.loaded, fetch: () => market.fetching, getPrice: () => ({ ask: 50, bid: 40 }) },
 }));
 vi.mock('../../utils/dom.js', () => ({
     default: {
@@ -150,5 +151,24 @@ describe('consumable tooltips in a translated client', () => {
         pricing.mode = 'optimistic';
         expect(await costLine()).toContain('Cost: 0.4 per HP (buy)');
         pricing.mode = 'conservative';
+    });
+});
+
+describe('switched off while the prices are still loading', () => {
+    test('nothing is subscribed once the load finishes', async () => {
+        tooltipConsumables.disable();
+        const subscribe = vi.spyOn(tooltipObserver, 'subscribe');
+        let loaded;
+        market.loaded = false;
+        market.fetching = new Promise((resolve) => (loaded = resolve));
+
+        const starting = tooltipConsumables.initialize();
+        tooltipConsumables.disable();
+        loaded();
+        await starting;
+
+        expect(subscribe).not.toHaveBeenCalled();
+        market.loaded = true;
+        subscribe.mockRestore();
     });
 });

@@ -7,11 +7,15 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
+
 vi.mock('../../core/config.js', () => ({
     default: {
         SCRIPT_COLOR_MAIN: '#8bc34a',
-        getSetting: () => true,
-        onSettingChange: () => {},
+        getSetting: (key) => settings.values[key] ?? true,
+        onSettingChange: (key, fn) => {
+            settings.listeners[key] = fn;
+        },
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => null } }));
@@ -223,5 +227,67 @@ describe('quests_updated', () => {
         el.textContent = 'Defeat - Sherlock';
         vi.advanceTimersByTime(2000);
         expect(el.querySelector('span.script_taskMapIndex')).toBeNull();
+    });
+});
+
+describe('flipping one toggle while the other stays on', () => {
+    /** The combat panel's zone tab, in the shape addMapIndices selects. */
+    function zoneTab() {
+        const host = document.createElement('div');
+        host.innerHTML =
+            '<div class="MainPanel_subPanelContainer__1i-H9"><div class="CombatPanel_tabsComponentContainer__GsQlg">' +
+            '<div class="MuiTabs-root MuiTabs-vertical"><button class="MuiButtonBase-root MuiTab-root">' +
+            '<span class="MuiBadge-root">Smelly Planet</span></button></div></div></div>';
+        document.body.appendChild(host);
+    }
+
+    /** Flip a setting the way the settings panel does: store it, then tell the listener. */
+    function toggle(key, value) {
+        settings.values[key] = value;
+        settings.listeners[key](value);
+    }
+
+    const count = (selector) => document.querySelectorAll(selector).length;
+
+    beforeEach(() => {
+        settings.values = {};
+        document.body.innerHTML = '';
+        zoneIndices.disable();
+        zoneIndices.monsterZoneCache = new Map([['jerry', 3]]);
+        nameEl('Defeat - Jerry');
+        zoneTab();
+        zoneIndices.initialize();
+        zoneIndices.addTaskIndices();
+        zoneIndices.addMapIndices();
+    });
+
+    afterEach(() => {
+        settings.values = {};
+        zoneIndices.disable();
+    });
+
+    it('task numbers turned on after a map-only start build the zone cache once', () => {
+        settings.values = { taskMapIndex: false };
+        zoneIndices.disable();
+        zoneIndices.initialize();
+        const build = vi.spyOn(zoneIndices, 'buildMonsterZoneCache');
+
+        toggle('taskMapIndex', true);
+
+        expect(build).toHaveBeenCalledTimes(1);
+        build.mockRestore();
+    });
+
+    it.each([
+        ['taskMapIndex', 'span.script_taskMapIndex', 'span.script_mapIndex'],
+        ['mapIndex', 'span.script_mapIndex', 'span.script_taskMapIndex'],
+    ])('%s off removes its own labels, and on draws them again at once', (key, own, other) => {
+        toggle(key, false);
+        expect(count(own)).toBe(0);
+        expect(count(other)).toBe(1);
+
+        toggle(key, true);
+        expect(count(own)).toBe(1);
+        expect(count(other)).toBe(1);
     });
 });

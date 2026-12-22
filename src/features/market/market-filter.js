@@ -255,6 +255,7 @@ class MarketFilter {
             { value: 'ring', label: 'Ring' },
             { value: 'pouch', label: 'Pouch' },
             { value: 'back', label: 'Back' },
+            { value: 'charm', label: 'Charm' },
         ];
 
         slots.forEach((slot) => {

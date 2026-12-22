@@ -48,7 +48,11 @@ beforeEach(() => {
         itemDetailMap: {
             '/items/wisdom_necklace': {
                 name: 'Wisdom Necklace',
-                equipmentDetail: { type: '/equipment_types/neck', noncombatStats: { skillingExperience: 0.1 } },
+                equipmentDetail: {
+                    type: '/equipment_types/neck',
+                    noncombatStats: { skillingExperience: 0.1 },
+                    combatStats: { combatExperience: 0.1 },
+                },
             },
             '/items/artificer_cape': {
                 name: 'Artificer Cape',
@@ -91,7 +95,7 @@ describe('calculateExperienceMultiplier', () => {
         onTestServer();
         state.gameData.itemDetailMap['/items/melee_charm'] = {
             name: 'Melee Charm',
-            equipmentDetail: { type: '/equipment_types/charm', noncombatStats: { meleeExperience: 0.03 } },
+            equipmentDetail: { type: '/equipment_types/charm', combatStats: { meleeExperience: 0.03 } },
         };
         state.equipment.set('/item_locations/charm', { itemHrid: '/items/melee_charm', enhancementLevel: 0 });
         const result = calculateExperienceMultiplier('/skills/melee', '/action_types/combat');

@@ -16,6 +16,69 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Combat XP per hour is right when your device clock is off by more than a minute.
 - Manual enhancing figures no longer count a Wisdom Tea you have run out of.
 
+### The consumables walk no longer skips items
+
+On a busy page the game could ignore the walk's Buy press while the form still closed, and the walk moved on as if the item was bought. It now waits for the game to confirm each purchase; one that did not go through is said so and offered again. Bulk Sell does the same for sales.
+
+### Auto-fill no longer undercuts your own listing
+
+When your own listing is already the best one, a new listing matches its price instead of stepping past it, on both the sell and the buy side.
+
+### Combat Level panel counts charm experience
+
+Your combat charm and bulwark experience is now included, so time to level is shorter for anyone wearing one.
+
+### Craft cost in item tooltips
+
+With no market price on one side, the tooltip's craft cost is now per item rather than per craft. An estimated upgrade-item price in the materials table is marked ~.
+
+### Action times for alchemy on enhanced items
+
+Time left now shows while you coinify, decompose or transmute an enhanced item, and queue totals no longer leave that action out.
+
+### Old orders no longer overwrite your last buy or sell price
+
+Collecting or cancelling an old market order after a reload could replace the newer price remembered for that item.
+
+### Dungeon Tracker starts fresh after a restart
+
+When the party restarts the same dungeon, the tracker no longer picks up the old run's timer. Reopening the chart pop-out also no longer breaks its Esc key.
+
+### Crafting plan times use your loadout's gear
+
+Plan times and the buy-or-craft choice now count the Production Efficiency community buff and the gear your loadout for that skill would equip.
+
+### Battle summary says what it could not price
+
+The summary now says how many drops had no price and are missing from the revenue total.
+
+### Marketplace Slot filter offers Charm
+
+The Slot list in the marketplace filter was missing charms, so they could not be picked out by slot.
+
+### Switch weapon fixes
+
+- If one sim fails, the other runs stop instead of continuing in the background.
+- The run length line shows the All Zones hours when All zones is picked.
+
+### Talisman reroll rows count your locked line
+
+Reroll rows in the Combat Sim's Upgrade tab now include the line you have locked, so their orb cost matches Improve mine.
+
+### Reused action panels drop old figures
+
+The bag count and the budget calculator's last breakdown no longer stay behind when the open panel switches to another action.
+
+### Small fixes across the original panels
+
+- The sidebar skill percentage no longer shows 100.0% before you level.
+- Sorting tasks with a reroll chooser open keeps that card in order.
+- House costs follow a room change inside the open window.
+- Zone numbers on the map and tasks turn on and off right away, each on its own, and the Dragon Key Fragment shows its zone.
+- Turning off market item counts no longer un-dims other items.
+- The ability book calculator goes away as soon as you turn it off.
+- Output totals include essences in non-English games.
+
 ### Your last change wins after a lost storage connection
 
 A pin, exclusion or saved list changed twice around a lost storage connection now keeps the last change, and an overlay change made while storage is unreachable is saved once it is back.

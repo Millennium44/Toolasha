@@ -165,8 +165,9 @@ class OutputTotals {
                 return;
             }
 
-            // Check for essences
-            if (container.innerText.toLowerCase().includes('essence')) {
+            // Check for essences: by the drop's icon, which every game language shares, or the English word. An
+            // essence can drop far above the rare cutoff below, so a translated client would get no total for it
+            if (this.holdsEssence(container) || container.innerText.toLowerCase().includes('essence')) {
                 this.processDropContainer(container, amount, isIndeterminate, placeholderLabel);
                 processedContainers.add(container);
                 return;
@@ -186,6 +187,17 @@ class OutputTotals {
 
         // Process XP element
         this.processXpElement(detailPanel, amount, isIndeterminate, placeholderLabel);
+    }
+
+    /**
+     * @param {HTMLElement} container - A drop table container
+     * @returns {boolean} Whether any item icon in it is an essence
+     */
+    holdsEssence(container) {
+        return Array.from(container.querySelectorAll('use')).some((use) => {
+            const href = use.getAttribute('href') || use.getAttribute('xlink:href') || '';
+            return href.includes('items_sprite') && href.endsWith('_essence');
+        });
     }
 
     /**

@@ -95,6 +95,19 @@ describe('item count display — refresh on character switch', () => {
         expect(tile.querySelector('.mwi-item-count')?.textContent).toBe('2');
     });
 
+    test('turning it off leaves a tile another feature dimmed as it was', () => {
+        const dimmed = document.createElement('div');
+        dimmed.className = 'Item_item Item_clickable';
+        dimmed.style.opacity = '0.5';
+        document.body.appendChild(dimmed);
+        tile.style.opacity = '0.25';
+
+        itemCountDisplay.disable();
+
+        expect(dimmed.style.opacity).toBe('0.5');
+        expect(tile.style.opacity).toBe('1.0');
+    });
+
     test('refreshes after switching to a character with a different inventory', async () => {
         // A different character's data lands — the marketplace tile itself
         // (and the DOM around it) is untouched, only the inventory data changes.

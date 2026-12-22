@@ -23,6 +23,7 @@ import {
     resolveDetailPanel,
 } from '../../utils/action-panel-helper.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
+import { resolveActionContext } from '../../utils/action-context.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { artisanTeaShortfall } from '../../utils/drink-calculator.js';
@@ -380,6 +381,19 @@ export function calculateSavingsPerHour(saving, craftSeconds) {
 }
 
 /**
+ * Time and efficiency for one plan step: the gear the step's skill equips and the community buff,
+ * the same setup the XP/hr beside it is worked out with.
+ * @param {Object} actionDetails - Action details
+ * @param {Array} skills - Character skills
+ * @param {Object} itemDetailMap - Item details
+ * @returns {Object} From calculateActionStats
+ */
+function calculateStepStats(actionDetails, skills, itemDetailMap) {
+    const { equipment } = resolveActionContext(actionDetails.type);
+    return calculateActionStats(actionDetails, { skills, equipment, itemDetailMap, includeCommunityBuff: true });
+}
+
+/**
  * Total crafting time of a plan's craft steps, using the same per-step arithmetic as the Crafting Steps rows.
  * @param {Array<{actionHrid: string, actionsNeeded: number}>} steps - From collectCraftSteps
  * @returns {number} Seconds
@@ -387,12 +401,11 @@ export function calculateSavingsPerHour(saving, craftSeconds) {
 function totalCraftSecondsOf(steps) {
     const gameData = dataManager.getInitClientData();
     const skills = dataManager.getSkills();
-    const equipment = dataManager.getEquipment();
     let seconds = 0;
     for (const step of steps) {
         const actionDetails = step.actionHrid ? gameData?.actionDetailMap?.[step.actionHrid] : null;
         if (!actionDetails || !(step.actionsNeeded > 0)) continue;
-        const stats = calculateActionStats(actionDetails, { skills, equipment, itemDetailMap: gameData.itemDetailMap });
+        const stats = calculateStepStats(actionDetails, skills, gameData.itemDetailMap);
         seconds += (stats.actionTime * step.actionsNeeded) / calculateEfficiencyMultiplier(stats.totalEfficiency);
     }
     return seconds;
@@ -892,7 +905,6 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
 
         const gameData = dataManager.getInitClientData();
         const skills = dataManager.getSkills();
-        const equipment = dataManager.getEquipment();
         let totalCraftSeconds = 0;
         let totalXP = 0;
 
@@ -904,11 +916,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
             if (step.actionHrid) {
                 const actionDetails = gameData?.actionDetailMap?.[step.actionHrid];
                 if (actionDetails) {
-                    const stats = calculateActionStats(actionDetails, {
-                        skills,
-                        equipment,
-                        itemDetailMap: gameData.itemDetailMap,
-                    });
+                    const stats = calculateStepStats(actionDetails, skills, gameData.itemDetailMap);
                     const effMultiplier = calculateEfficiencyMultiplier(stats.totalEfficiency);
                     const totalSeconds = (stats.actionTime * step.actionsNeeded) / effMultiplier;
                     totalCraftSeconds += totalSeconds;
