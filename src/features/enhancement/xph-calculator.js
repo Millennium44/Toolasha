@@ -15,7 +15,7 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { makeResizable } from '../../utils/floating-panel.js';
-import { saveGeometry, restoreGeometry, clearSize } from '../../utils/panel-geometry.js';
+import { saveGeometry, restoreGeometry, clearSize, clampPanelToViewport } from '../../utils/panel-geometry.js';
 import {
     getCheapestProtectionPrice,
     getRealisticBaseItemPrice,
@@ -347,7 +347,11 @@ class XPHCalculator {
         if (!this.panel) return;
         const visible = this.panel.style.display !== 'none';
         this.panel.style.display = visible ? 'none' : 'flex';
-        if (!visible) bringPanelToFront(this.panel);
+        if (!visible) {
+            bringPanelToFront(this.panel);
+            // It opens 560px wide and 60px in from the right, which on a phone hangs off the left edge
+            clampPanelToViewport(this.panel);
+        }
     }
 
     _buildPanel() {

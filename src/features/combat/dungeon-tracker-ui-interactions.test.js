@@ -488,6 +488,32 @@ describe('keeping a dragged tracker on screen', () => {
         interactions.cleanup();
     });
 
+    test('opening on a phone brings in the whole panel, not a strip, without saving it', () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 412 });
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 924 });
+        const container = buildContainer('');
+        const state = makeState({ position: { x: 900, y: 50 } });
+        const interactions = new DungeonTrackerUIInteractions(state, null, null);
+        interactions.container = container;
+        place(container, { left: 352, top: 50, width: 392 });
+
+        interactions.keepOnScreen({ opening: true });
+
+        expect(container.style.left).toBe('20px');
+        expect(state.position).toEqual({ x: 900, y: 50 });
+        expect(state.save).not.toHaveBeenCalled();
+    });
+
+    test('opening on a desktop leaves a panel parked part way off where it is', () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 });
+        const container = buildContainer('');
+        const interactions = new DungeonTrackerUIInteractions(makeState({ position: { x: 1400, y: 50 } }), null, null);
+        interactions.container = container;
+        place(container, { left: 1400, top: 50, width: 480 });
+        interactions.keepOnScreen({ opening: true });
+        expect(container.style.left).toBe('1400px');
+    });
+
     test('a panel at its default place is left alone', () => {
         const container = buildContainer('');
         container.style.left = '50%';

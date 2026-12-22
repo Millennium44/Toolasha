@@ -410,8 +410,11 @@ class DecomposeHistoryTracker {
                 this.activeSession.enhancementLevel !== enhancementLevel
             ) {
                 // Different item or enhancement level — end current session and start new one
-                await this.endSession({ finished: true });
+                // The new session opens before the old one's save is awaited: a batch landing during that
+                // save would otherwise open a session of its own, with no baseline, and then be replaced
+                const closing = this.endSession({ finished: true });
                 await this.startSession(inputItemHrid, enhancementLevel, Date.now(), baseline);
+                await closing;
             } else {
                 // Same item and level, same session. A different action — the
                 // next queued copy, or a restart with another catalyst or count
@@ -863,7 +866,11 @@ class DecomposeHistoryTracker {
     async clearHistory() {
         try {
             const cleared = await sessionStore.clear(this.getCharacterScope());
-            if (cleared) this.activeSession = null;
+            if (cleared && this.activeSession) {
+                this.activeSession = null;
+                // The run is still going: its next message is measured from here, not counted as one attempt
+                if (this.isInitialized) await this.handleActionsUpdated();
+            }
             return cleared;
         } catch (error) {
             console.error('[DecomposeHistoryTracker] Failed to clear history:', error);

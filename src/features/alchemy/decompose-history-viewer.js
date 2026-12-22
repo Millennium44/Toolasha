@@ -1462,7 +1462,7 @@ class DecomposeHistoryViewer {
         const exportBtn = document.createElement('button');
         exportBtn.textContent = 'Export';
         styleGameButton(exportBtn, 'primary', true);
-        exportBtn.addEventListener('click', () => this.exportHistory());
+        exportBtn.addEventListener('click', () => this.exportLatest());
         rightGroup.appendChild(exportBtn);
 
         // Backup (JSON) button — lossless, for hand-editing and re-importing
@@ -2156,6 +2156,24 @@ class DecomposeHistoryViewer {
         const preFix = session ? preFixDataNote(session, 'decompose') : '';
         if (preFix) notes.push(preFix);
         return notes.join('; ');
+    }
+
+    /**
+     * Export the history as it stands now. The list on screen is from when the window opened, so exporting it
+     * left out every attempt a run made while the window stayed open. The table is redrawn to match the file.
+     */
+    async exportLatest() {
+        const fresh = await decomposeHistoryTracker.loadSessions();
+        if (!this.isInitialized) return;
+        // A failed read comes back empty; what is on screen is better than that
+        if (!decomposeHistoryTracker.storedHistoryUnreadable()) {
+            this.sessions = structuredClone(fresh);
+            this.cachedDateRange = null;
+            this.profitCache.clear();
+            this.applyFilters();
+            this.renderTable();
+        }
+        this.exportHistory();
     }
 
     /**

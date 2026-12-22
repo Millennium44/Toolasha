@@ -16,6 +16,8 @@ import { saveGeometry, clearSize, savedSize } from '../../utils/panel-geometry.j
 
 /** Key of the tracker's size in the shared panelGeometry record (its position lives in its own ui-state record) */
 export const GEOMETRY_KEY = 'dungeonTracker';
+/** A panel wider than this share of the window is brought wholly on screen when it opens (a phone, in practice) */
+const FILLS_SCREEN_SHARE = 0.6;
 /** Smallest the user may drag the tracker; the auto-sized panel's own min-width is wider */
 const MIN_RESIZE_WIDTH = 250;
 const MIN_RESIZE_HEIGHT = 120;
@@ -110,7 +112,7 @@ class DungeonTrackerUIInteractions {
         };
         window.addEventListener('resize', this.resizeHandler);
         // After the first layout, when the panel's real width is known
-        this.timerRegistry.scheduleTimeout(() => this.keepOnScreen(), 0);
+        this.timerRegistry.scheduleTimeout(() => this.keepOnScreen({ opening: true }), 0);
     }
 
     /**
@@ -237,12 +239,20 @@ class DungeonTrackerUIInteractions {
         };
     }
 
-    /** Re-apply the drag's bounds to a dragged panel at its current size; nothing for a default one. */
-    keepOnScreen() {
+    /**
+     * Re-apply the drag's bounds to a dragged panel at its current size; nothing for a default one.
+     * @param {{opening?: boolean}} [options] - `opening`: the panel is just being shown, so a phone gets all of it
+     */
+    keepOnScreen({ opening = false } = {}) {
         if (!this.container || !this.state.position || this.isDragging) return;
         const rect = this.container.getBoundingClientRect();
         if (!(rect.width > 0)) return;
-        const { x, y } = this.clampPosition(rect.left, rect.top, rect.width);
+        const kept = this.clampPosition(rect.left, rect.top, rect.width);
+        // On a phone the panel is most of the screen: 100px of it is an unreadable strip, and the spot it opens at
+        // usually comes from a drag in a wider window. A drag made here may still leave it part way off.
+        const fillsScreen = opening && rect.width > window.innerWidth * FILLS_SCREEN_SHARE;
+        const x = fillsScreen ? Math.max(0, Math.min(rect.left, window.innerWidth - rect.width)) : kept.x;
+        const { y } = kept;
         if (x === rect.left && y === rect.top) return;
         this.container.style.left = `${x}px`;
         this.container.style.top = `${y}px`;

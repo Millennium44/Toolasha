@@ -65,6 +65,7 @@ const stubModule = vi.hoisted(() => () => ({
         update = vi.fn(async () => {});
         setupAll = vi.fn();
         applyInitialStates = vi.fn();
+        keepOnScreen = vi.fn();
         onDelete = vi.fn();
         onImport = vi.fn();
         dispose = vi.fn();
@@ -447,6 +448,16 @@ describe('between two runs of a repeating dungeon', () => {
         await vi.waitFor(() => expect(text('#mwi-dt-wave-counter')).toBe('Wave 1/65'));
         expect(ui.container.style.display).toBe('flex');
         expect(text('#mwi-dt-time-label')).toBe('Elapsed:');
+    });
+
+    test('the panel is placed when it opens, not on every update after', () => {
+        const place = vi.spyOn(ui.interactions, 'keepOnScreen');
+        ui.hide();
+        ui.show();
+        expect(place).toHaveBeenCalledExactlyOnceWith({ opening: true });
+        ui.show();
+        expect(place).toHaveBeenCalledTimes(1);
+        place.mockRestore();
     });
 
     test('the last run of the action finishing still hides the panel', () => {

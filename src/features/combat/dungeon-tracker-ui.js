@@ -1494,8 +1494,12 @@ class DungeonTrackerUI {
      */
     show() {
         if (this.container) {
+            const wasHidden = this.container.style.display === 'none';
             // Flex, not block: the panel is a column whose content area scrolls inside its height cap
             this.container.style.display = 'flex';
+            // Hidden, it had no width to measure, so nothing before this could place it. Only then: this runs on
+            // every update, and must not undo a drag
+            if (wasHidden) this.interactions?.keepOnScreen({ opening: true });
         }
     }
 

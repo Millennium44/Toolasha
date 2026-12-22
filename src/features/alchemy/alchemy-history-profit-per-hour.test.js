@@ -15,14 +15,19 @@ const START = Date.UTC(2026, 11, 1);
 const HOUR_MS = 3600 * 1000;
 const ACTION_SECONDS = 3;
 
-const mocks = vi.hoisted(() => ({ prices: {}, timing: null, timingFor: null }));
+const mocks = vi.hoisted(() => ({ prices: {}, timing: null, timingFor: null, stored: [], unreadable: false }));
+/** The part of a tracker the viewers read; hoisted so the mock factories below can use it */
+const tracker = vi.hoisted(() => ({
+    loadSessions: async () => mocks.stored,
+    storedHistoryUnreadable: () => mocks.unreadable,
+}));
 
 vi.mock('../../core/storage.js', () => ({
     default: { get: async (_key, _store, fallback) => fallback, set: async () => true },
 }));
-vi.mock('./transmute-history-tracker.js', () => ({ transmuteHistoryTracker: { loadSessions: async () => [] } }));
-vi.mock('./decompose-history-tracker.js', () => ({ decomposeHistoryTracker: { loadSessions: async () => [] } }));
-vi.mock('./coinify-history-tracker.js', () => ({ coinifyHistoryTracker: { loadSessions: async () => [] } }));
+vi.mock('./transmute-history-tracker.js', () => ({ transmuteHistoryTracker: tracker }));
+vi.mock('./decompose-history-tracker.js', () => ({ decomposeHistoryTracker: tracker }));
+vi.mock('./coinify-history-tracker.js', () => ({ coinifyHistoryTracker: tracker }));
 vi.mock('../market/alchemy-profit-calculator.js', () => ({
     default: {
         getAlchemyActionTiming: (actionHrid, itemHrid) =>
@@ -329,6 +334,43 @@ describe.each(VIEWERS)('%s history: CSV', (kind, viewer) => {
         spy.mockRestore();
         return captured;
     }
+
+    /** Press the window's own Export button and hand back the file */
+    async function pressExport() {
+        let file = null;
+        viewer.isInitialized = true;
+        vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+            file = blob;
+            return 'blob:mock';
+        });
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+        [...viewer.modal.querySelectorAll('button')].find((b) => b.textContent === 'Export').click();
+        await vi.waitFor(() => expect(file).not.toBeNull());
+        return file.text();
+    }
+
+    test('Export writes attempts made after the window was opened', async () => {
+        draw(viewer, [session({ totalAttempts: 10 })]);
+        mocks.stored = [session({ totalAttempts: 25 }), session({ id: 's2', totalAttempts: 4 })];
+        mocks.unreadable = false;
+
+        const rows = (await pressExport()).split('\n').slice(1);
+
+        expect(rows).toHaveLength(2);
+        expect(rows.join('\n')).toContain('"25"');
+    });
+
+    test('Export keeps what is on screen when the stored history cannot be read', async () => {
+        draw(viewer, [session({ totalAttempts: 10 })]);
+        mocks.stored = [];
+        mocks.unreadable = true;
+
+        const rows = (await pressExport()).split('\n').slice(1);
+
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toContain('"10"');
+    });
 
     test('end time and duration are appended after Profit/h; existing columns keep their places', () => {
         const s = session({ hours: 2 });

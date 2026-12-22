@@ -64,6 +64,7 @@ const stubModule = vi.hoisted(() => () => ({
         update = vi.fn(async () => {});
         setupAll = vi.fn();
         applyInitialStates = vi.fn();
+        keepOnScreen = vi.fn();
         onDelete = vi.fn();
         onImport = vi.fn();
     },

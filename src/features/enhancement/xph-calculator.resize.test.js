@@ -29,6 +29,7 @@ vi.mock('../../utils/panel-z-index.js', () => ({
 }));
 vi.mock('../../utils/panel-geometry.js', () => ({
     markPanelInteracted: vi.fn(),
+    clampPanelToViewport: vi.fn(),
     saveGeometry: vi.fn(async () => {}),
     clearGeometry: vi.fn(async () => {}),
     clearSize: vi.fn(async () => {}),
@@ -43,7 +44,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
 }));
 
 const { default: calc } = await import('./xph-calculator.js');
-const { saveGeometry, clearSize, clearGeometry } = await import('../../utils/panel-geometry.js');
+const { saveGeometry, clearSize, clearGeometry, clampPanelToViewport } = await import('../../utils/panel-geometry.js');
 
 const panel = () => document.getElementById('mwi-xph-calc-panel');
 const grips = () => document.querySelectorAll('.toolasha-resize-grip');
@@ -79,6 +80,15 @@ describe('xph calculator resize', () => {
         expect(grips().length).toBe(0);
         calc.initialize();
         expect(grips().length).toBe(1);
+    });
+
+    test('opening holds the panel inside the window; closing does not', () => {
+        calc.initialize();
+        calc._toggle();
+        expect(panel().style.display).toBe('flex');
+        expect(clampPanelToViewport).toHaveBeenCalledExactlyOnceWith(panel());
+        calc._toggle();
+        expect(clampPanelToViewport).toHaveBeenCalledTimes(1);
     });
 
     test('a drag saves the size under the panel key and lifts the 580px cap', () => {

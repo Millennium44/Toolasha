@@ -6,6 +6,15 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy history counts every attempt with the game open
+
+- A batch that finished just as the queue moved to another item, or right after you cleared the history, could be saved as a single attempt. It now counts in full.
+- Export writes the history as it stands when you press it, not as it was when you opened the window.
+
+### Two panels open fully on phones
+
+- Enhancing XP/hr and the Dungeon Tracker open inside the screen on a phone, instead of partly or almost entirely off its edge.
+
 ### Mayhem, Pierce and Parry follow the new patch (test server)
 
 - The Combat Simulator gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even when it is the only one.
