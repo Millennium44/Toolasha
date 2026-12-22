@@ -426,6 +426,7 @@ class PinnedActionsPage {
                 expPerHour: isWarm ? (cachedStats.expPerHour ?? null) : null,
                 liquidityLimit: isWarm ? (cachedStats.liquidityLimit ?? null) : null,
                 hasMissingPrices: isWarm && Boolean(cachedStats.hasMissingPrices),
+                outputPriceEstimated: isWarm && Boolean(cachedStats.outputPriceEstimated),
                 // Distinct from a resolved `null` (computed, nothing to report):
                 // this row hasn't been computed yet, and must say so rather than
                 // read as a method that simply makes nothing.
@@ -473,6 +474,7 @@ class PinnedActionsPage {
             row.expPerHour = stats?.expPerHour ?? null;
             row.liquidityLimit = stats?.liquidityLimit ?? null;
             row.hasMissingPrices = Boolean(stats?.hasMissingPrices);
+            row.outputPriceEstimated = Boolean(stats?.outputPriceEstimated);
         } catch (error) {
             // computeStats already catches everything itself; this is a second net
             // so a row can never be left pending forever (or take the rest of the
@@ -806,7 +808,7 @@ class PinnedActionsPage {
                 ? 'measuring…'
                 : action.hasMissingPrices
                   ? '-- ⚠'
-                  : `${profitPrefix}${formatCompact(action.profitPerHour)}`;
+                  : `${profitPrefix}${formatCompact(action.profitPerHour)}${action.outputPriceEstimated ? ' ⚠' : ''}`;
             const expText = action.pending ? 'measuring…' : formatCompact(action.expPerHour);
 
             const row = document.createElement('div');
@@ -1189,6 +1191,8 @@ class PinnedActionsPage {
             let expPerHour = null;
             let sells = [];
             let hasMissingPrices = false;
+            // A sale price estimated from crafting cost: marked as the action tile marks it
+            let outputPriceEstimated = false;
 
             if (pinnedItemHrid && actionHrid.startsWith('/actions/alchemy/')) {
                 const alchemyType = actionHrid.replace('/actions/alchemy/', '');
@@ -1207,6 +1211,7 @@ class PinnedActionsPage {
                 } else {
                     const profitData = await calculateProductionProfit(actionHrid, { keepSellTax: true });
                     hasMissingPrices = Boolean(profitData?.hasMissingPrices);
+                    outputPriceEstimated = Boolean(profitData?.outputPriceEstimated);
                     profitPerHour = hasMissingPrices ? null : (profitData?.profitPerHour ?? null);
                     sells = sellsFromProfitData(profitData);
                 }
@@ -1233,6 +1238,7 @@ class PinnedActionsPage {
                 liquidityLimit,
                 liquidityChecked: true,
                 hasMissingPrices,
+                outputPriceEstimated,
                 checkedAt: Date.now(),
             };
             const cacheKey = pinnedItemHrid ? `${actionHrid}|${pinnedItemHrid}` : actionHrid;

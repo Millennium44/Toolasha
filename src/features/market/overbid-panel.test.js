@@ -1316,6 +1316,7 @@ describe('panel', () => {
                 '58m old',
                 '2h 5m old',
             ]);
+            root().querySelector('[data-overbid-note="unknown"]').click();
             expect(root().textContent).toContain(
                 'No recent price data for sword +5 (sell), so it could not be checked.'
             );
@@ -1392,12 +1393,39 @@ describe('panel', () => {
             expect(root().querySelector('[data-overbid-probable-table]')).toBeNull();
         });
 
+        it('the explanations stay behind their labels until pressed, and stay open through a redraw', async () => {
+            hoisted.listings = [listing({ id: 1 }), listing({ id: 2, itemHrid: SWORD, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = old(90);
+            fire();
+            await openByTab();
+            const label = (id) => root().querySelector(`[data-overbid-note="${id}"]`);
+            const shown = () =>
+                ['No recent price data', 'older than 15 minutes'].map((t) => root().textContent.includes(t));
+            expect(label('unknown').textContent).toBe('1 not checked ⓘ');
+            expect(label('unknown').title).toContain('No recent price data for sword (sell)');
+            expect(shown()).toEqual([false, false]);
+
+            label('unknown').click();
+            expect(shown()).toEqual([true, false]);
+            // A real button, reached and pressed by keyboard, that keeps the focus over the redraw
+            expect(label('unknown').tagName).toBe('BUTTON');
+            expect(document.activeElement).toBe(label('unknown'));
+            label('probable').click();
+            fire();
+            expect(shown()).toEqual([true, true]);
+            expect(label('probable').getAttribute('aria-expanded')).toBe('true');
+
+            label('unknown').click();
+            expect(shown()).toEqual([false, true]);
+        });
+
         it('a figure from before the listing existed is named as unchecked, not probable', async () => {
             hoisted.listings = [listing({ id: 1, createdTimestamp: new Date(NOW - 10 * 60_000).toISOString() })];
             hoisted.observations[`${CHEESE}:0:sell`] = old(90);
             fire();
             await openByTab();
             expect(root().querySelector('[data-overbid-probable-table]')).toBeNull();
+            root().querySelector('[data-overbid-note="unknown"]').click();
             expect(root().textContent).toContain('No recent price data for cheese (sell)');
         });
 
@@ -1408,6 +1436,7 @@ describe('panel', () => {
                 listing({ id: 3, enhancementLevel: 1, isSell: false, price: 10 }),
             ];
             await openByTab();
+            root().querySelector('[data-overbid-note="unknown"]').click();
             expect(root().textContent).toContain('cheese +1 (sell) x2, cheese +1 (buy)');
         });
     });
@@ -1537,6 +1566,7 @@ describe('panel', () => {
             await overbidPanel.initialize();
             hoisted.listings = [listing()];
             tab(container).click();
+            root().querySelector('[data-overbid-note="unknown"]').click();
             expect(root().textContent).toContain('No recent price data for cheese (sell), so it could not be checked.');
             expect(seen()).toContain('Nothing is undercut or outbid right now');
         });

@@ -1136,7 +1136,8 @@ class ActionFilter {
             // Check if panel should be visible
             const isFilterHidden = actionPanel.dataset.mwiFilterHidden === 'true';
 
-            if (!isFilterHidden) {
+            // A tile hidden for negative profit matches the text but is not on screen
+            if (!isFilterHidden && actionPanel.dataset.mwiProfitHidden !== 'true') {
                 visiblePanels++;
                 containerStats.visible++;
             }
@@ -1144,7 +1145,7 @@ class ActionFilter {
             // Apply display directly — don't rely on other features to read the data attribute
             if (isFilterHidden) {
                 actionPanel.style.display = 'none';
-            } else if (actionPanel.style.display === 'none') {
+            } else if (actionPanel.style.display === 'none' && actionPanel.dataset.mwiProfitHidden !== 'true') {
                 actionPanel.style.display = '';
             }
         }
