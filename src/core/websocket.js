@@ -159,6 +159,9 @@ const SKIP_DEDUP_TYPES = new Set([
     'achievements_updated',
 ]);
 
+/** How long an `action_completed` or `loot_opened` counts as a re-delivery of the same message */
+const TTL_DEDUP_WINDOW_MS = 50;
+
 /** How many characters from each end of a message go into the TTL dedup key */
 const TTL_KEY_EDGE = 64;
 
@@ -803,9 +806,13 @@ class WebSocketHook {
             // `ttlDedupKey`) to collapse these duplicates. Two genuine consecutive
             // messages of either type are far enough apart that a repeat inside 50ms
             // is a duplicate rather than a second event.
+            // The age is checked here as well as when pruning: pruning runs only when a message is accepted, so
+            // an entry can be minutes old. Two openings of a chest that paid the same are byte-identical (the
+            // rows carry no real timestamp), and the second was dropped however long after the first it came.
             const now = Date.now();
-            const dedupKey = `${socketKey}:${ttlDedupKey(message)}`;
-            if (this.recentActionCompleted.has(dedupKey)) {
+            const dedupKey = `${socketKey}:${messageType === 'loot_opened' ? message : ttlDedupKey(message)}`;
+            const age = now - this.recentActionCompleted.get(dedupKey);
+            if (age >= 0 && age <= TTL_DEDUP_WINDOW_MS) {
                 return; // Duplicate from second listener — skip
             }
             this.recentActionCompleted.set(dedupKey, now);
@@ -814,7 +821,7 @@ class WebSocketHook {
             // message's own key inside the loop — harmless as written, and one
             // edit away from pruning against the wrong string.
             for (const [pruneKey, ts] of this.recentActionCompleted) {
-                if (now - ts > 50) {
+                if (now - ts > TTL_DEDUP_WINDOW_MS || ts > now) {
                     this.recentActionCompleted.delete(pruneKey);
                 }
             }

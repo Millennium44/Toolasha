@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Every chest you open is counted
+
+- Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.
+
 ### Enhancement Tracker keeps runs apart
 
 - Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.
