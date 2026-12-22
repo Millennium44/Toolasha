@@ -184,17 +184,10 @@ class HousePanelObserver {
                     return;
                 }
 
-                for (const mutation of mutations) {
-                    if (mutation.type === 'childList' || mutation.type === 'characterData') {
-                        const header = modalContent.querySelector('[class*="HousePanel_header"]');
-                        if (header && mutation.target.contains(header)) {
-                            // Room switched, reprocess
-                            lastRoomHrid = houseRoomHrid;
-                            this.processModalContent(modalContent);
-                            break;
-                        }
-                    }
-                }
+                // The header names another room. Which node changed is no guide: React rewrites a lone text child in
+                // place, so the record's target is that text node, which does not contain the header
+                lastRoomHrid = houseRoomHrid;
+                this.processModalContent(modalContent);
             },
             {
                 childList: true,
