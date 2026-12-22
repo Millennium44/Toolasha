@@ -74,6 +74,9 @@ const BATCH_SIZE = 6;
 /** The coin item is no input anyone holds */
 const COIN_HRID = '/items/coin';
 
+/** Trainee charms, which every other charm is enhanced with */
+const TRAINEE_PREFIX = '/items/trainee_';
+
 /**
  * Per item details map: every item to the recipes that consume it.
  * @type {WeakMap<Object, Map<string, Array<Object>>>}
@@ -180,9 +183,9 @@ function bookBuyable(itemHrid) {
 }
 
 /**
- * Keeps an enhancement quote only when everything it buys has a real book price: every material but coins, the
- * protection item the plan spends and the enhancing drinks the run takes. The quote itself accepts estimated and
- * custom prices without saying so.
+ * Keeps an enhancement quote only when everything it buys has a real book price: every material but coins and
+ * trainee charms (a fixed shop price), the protection item the plan spends and the enhancing drinks the run takes.
+ * The quote itself accepts estimated and custom prices without saying so.
  * @param {Object|null} quote - From enhanceWithDrinks
  * @param {string} productHrid - The item being enhanced
  * @param {Object} gameData - The game's `initClientData`
@@ -192,7 +195,9 @@ function bookBuyable(itemHrid) {
 function realBookQuote(quote, productHrid, gameData, drinks) {
     if (!quote) return null;
     for (const cost of gameData.itemDetailMap?.[productHrid]?.enhancementCosts || []) {
-        if (cost.itemHrid !== COIN_HRID && !bookBuyable(cost.itemHrid)) return null;
+        // Trainee charms are never listed: the game's shop sells them at the fixed price the quote charges
+        if (cost.itemHrid === COIN_HRID || cost.itemHrid.startsWith(TRAINEE_PREFIX)) continue;
+        if (!bookBuyable(cost.itemHrid)) return null;
     }
     if (quote.protectFrom > 0 && quote.protectionItemHrid && !bookBuyable(quote.protectionItemHrid)) return null;
     if (quote.seconds > 0) {
