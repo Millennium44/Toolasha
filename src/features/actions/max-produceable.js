@@ -12,6 +12,7 @@
 import dataManager from '../../core/data-manager.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import config from '../../core/config.js';
+import { pricesMoved } from '../../utils/price-change.js';
 import marketAPI from '../../api/marketplace.js';
 import actionPanelSort from './action-panel-sort.js';
 import actionFilter from './action-filter.js';
@@ -91,6 +92,7 @@ class MaxProduceable {
         this.itemsUpdatedHandler = null;
         this.actionCompletedHandler = null;
         this.characterSwitchingHandler = null; // Handler for character switch cleanup
+        this.pricesUpdatedHandler = null; // Handler for market price changes
         this.pricingModeHandler = null; // Handler for pricing mode changes
         this.maxProduceableSettingHandler = null; // Handler for the maxProduceable toggle
         this.profitPerHourSettingHandler = null; // Handler for the profit/hr display toggle
@@ -158,6 +160,11 @@ class MaxProduceable {
         this.characterSwitchingHandler = () => {
             this.clearAllReferences();
         };
+        // A price refresh or a newly read order book changes profit/hr and the sort; share the items timer
+        this.pricesUpdatedHandler = (change) => {
+            if (pricesMoved(change)) this.itemsUpdatedHandler();
+        };
+        marketAPI.on?.(this.pricesUpdatedHandler);
 
         // Event-driven updates (no polling needed)
         dataManager.on('items_updated', this.itemsUpdatedHandler);
@@ -1139,6 +1146,11 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             if (this.buffsUpdatedHandler) {
                 dataManager.off('buffs_updated', this.buffsUpdatedHandler);
                 this.buffsUpdatedHandler = null;
+            }
+
+            if (this.pricesUpdatedHandler) {
+                marketAPI.off?.(this.pricesUpdatedHandler);
+                this.pricesUpdatedHandler = null;
             }
 
             if (this.characterSwitchingHandler) {
