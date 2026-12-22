@@ -3508,7 +3508,7 @@ class SettingsUI {
                 return;
             }
             close();
-            const result = await this.config.syncSettingsToAllCharacters(selected);
+            const result = await this.config.syncSettingsToAllCharacters(selected, IRON_COW_SETTINGS);
             if (result.success) {
                 alert(describe(result.count));
             } else {

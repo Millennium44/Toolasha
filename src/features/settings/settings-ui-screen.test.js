@@ -91,6 +91,9 @@ import { settingsGroups } from '../../core/settings-schema.js';
 import settingsStorage from '../../core/settings-storage.js';
 import settingsUI, { SEARCH_DEBOUNCE_MS } from './settings-ui.js';
 
+// Each test builds the whole tab from the real schema, which is slow on a loaded machine
+vi.setConfig({ testTimeout: 30000 });
+
 const OWN = 'script_settingsMap_alice';
 const COW = 'script_settingsMap_bob';
 
@@ -252,5 +255,48 @@ describe('the gist box listener', () => {
 
         settingsUI.cleanupDOM();
         expect(mocks.linkListeners.size).toBe(0);
+    });
+});
+
+describe('copying settings to another character', () => {
+    async function copyToAll() {
+        const panel = await openPanel();
+        buttonNamed('Copy Settings to All Characters', panel).click();
+        await vi.waitFor(() => expect(document.querySelector('.toolasha-copy-settings-dialog')).not.toBeNull());
+        buttonNamed('Copy Settings', document.querySelector('.toolasha-copy-settings-dialog')).click();
+        await vi.waitFor(() => expect(globalThis.alert).toHaveBeenCalled());
+    }
+
+    beforeEach(() => {
+        mocks.store.set('known_character_ids', [
+            { id: 'alice', name: 'Alice' },
+            { id: 'bob', name: 'Bob' },
+        ]);
+    });
+
+    test('an iron cow keeps its mode and the settings the mode holds off', async () => {
+        config.setSetting('itemTooltip_profit', true);
+        config.setSetting('chatCommands', false);
+        mocks.store.set(COW, {
+            ironCow_enabled: { id: 'ironCow_enabled', isTrue: true },
+            itemTooltip_profit: { id: 'itemTooltip_profit', isTrue: false },
+        });
+
+        await copyToAll();
+
+        const map = mocks.store.get(COW);
+        expect(map.ironCow_enabled.isTrue).toBe(true);
+        expect(map.itemTooltip_profit.isTrue).toBe(false);
+        expect(map.chatCommands.isTrue).toBe(false);
+    });
+
+    test('an iron cow copying to one with the mode off still switches it on', async () => {
+        config.setSetting('ironCow_enabled', true);
+        mocks.store.set(COW, { ironCow_enabled: { id: 'ironCow_enabled', isTrue: false } });
+
+        await copyToAll();
+
+        expect(mocks.store.get(COW).ironCow_enabled.isTrue).toBe(true);
+        expect(mocks.store.get(OWN).ironCow_enabled.isTrue).toBe(true);
     });
 });

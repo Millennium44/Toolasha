@@ -2255,9 +2255,11 @@ class SettingsStorage {
      * Sync current settings to a specified subset of characters.
      * @param {Object} settings - Current settings to copy
      * @param {string[]} targetIds - IDs to sync to (omit to sync to all others)
+     * @param {Iterable<string>} [modeManagedIds] - The settings Iron Cow mode holds; a target with the mode on keeps
+     *   its own values of these
      * @returns {Promise<number>} Number of characters synced
      */
-    async syncSettingsToAllCharacters(settings, targetIds) {
+    async syncSettingsToAllCharacters(settings, targetIds, modeManagedIds = []) {
         // The source is whoever was current when the button was pressed — the
         // character `settings` was read off. Re-reading it after the awaits
         // below would exclude the wrong character from the targets and copy the
@@ -2280,7 +2282,15 @@ class SettingsStorage {
             if (character.id === sourceId) continue;
             const characterKey = `${this.storageKey}_${character.id}`;
             const before = await storage.getJSON(characterKey, this.storageArea, null);
-            let targetWritten = await this._writeMapWithStamps(characterKey, settings, before, {
+            // A copy never switches a target's Iron Cow mode off: that would unlock an iron cow's market features
+            // from a market character's map. Under it the locked settings stay as the target had them, since
+            // nothing forces them off again until they are next written
+            let map = settings;
+            if (valueOf(before?.ironCow_enabled)) {
+                map = { ...settings, ironCow_enabled: before.ironCow_enabled };
+                for (const id of modeManagedIds) if (before[id]) map[id] = before[id];
+            }
+            let targetWritten = await this._writeMapWithStamps(characterKey, map, before, {
                 absentIsChange: true,
             });
 
