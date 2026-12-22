@@ -1440,6 +1440,8 @@ class HouseCostDisplay {
 
         for (const tab of this.currentMaterialsTabs) {
             const itemHrid = tab.getAttribute('data-item-hrid');
+            // The "× All" control shares this list and has a badge, but no material
+            if (!itemHrid) continue;
             const material = updatedMaterials.find((m) => m.itemHrid === itemHrid);
 
             const badgeSpan = tab.querySelector('[class*="TabsComponent_badge"]');

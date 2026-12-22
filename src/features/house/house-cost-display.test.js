@@ -951,4 +951,18 @@ describe('materials a buy order has bought but not claimed', () => {
         expect(tab.getAttribute('data-missing-quantity')).toBe('500');
     });
 
+    test('the × All control is skipped and the open modal still redraws', async () => {
+        const modal = await openModal();
+        const clearAll = document.createElement('button');
+        clearAll.innerHTML = '<span class="TabsComponent_badge__x">× All</span>';
+        houseCostDisplay.currentMaterialsTabs.push(clearAll);
+        inventoryState.items = [
+            { itemHrid: '/items/mat_0', itemLocationHrid: '/item_locations/inventory', count: 1000 },
+        ];
+
+        await houseCostDisplay._itemsUpdatedHandler();
+
+        expect(clearAll.textContent).toBe('× All');
+        expect(modal.textContent).toContain('Missing: 0');
+    });
 });
