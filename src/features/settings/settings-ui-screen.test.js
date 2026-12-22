@@ -296,6 +296,33 @@ describe('copying settings from another character', () => {
     });
 });
 
+describe('copying to or from a character with nothing stored', () => {
+    const held = (map) => [map?.ironCow_enabled?.isTrue, map?.itemTooltip_profit?.isTrue];
+
+    test('push and pull leave the mode off and the held settings at their defaults, not missing', async () => {
+        const fallback = Object.values(settingsGroups).find((group) => group.settings.itemTooltip_profit).settings
+            .itemTooltip_profit.default;
+        const cow = { ironCow_enabled: { id: 'ironCow_enabled', isTrue: true } };
+        cow.itemTooltip_profit = { id: 'itemTooltip_profit', isTrue: !fallback };
+
+        await settingsStorage.syncSettingsToAllCharacters(cow, ['bob'], IRON_COW_SETTINGS);
+        expect(held(mocks.store.get(COW))).toEqual([false, fallback]);
+
+        mocks.store.set(COW, cow);
+        mocks.store.delete(OWN);
+        await config.copySettingsFromCharacter('bob', IRON_COW_SETTINGS);
+        expect(held(mocks.store.get(OWN))).toEqual([false, fallback]);
+    });
+
+    beforeEach(() => {
+        mocks.store.set('known_character_ids', [
+            { id: 'alice', name: 'Alice' },
+            { id: 'bob', name: 'Bob' },
+        ]);
+        mocks.store.delete(COW);
+    });
+});
+
 describe('copying settings to another character', () => {
     async function copyToAll() {
         const panel = await openPanel();

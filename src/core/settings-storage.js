@@ -481,6 +481,20 @@ function withoutSecrets(value) {
 }
 
 /**
+ * A stored entry holding a setting's schema default, in the shape of another entry for it.
+ * @param {string} id - Setting id
+ * @param {Object} shape - An entry for that id
+ * @returns {Object}
+ */
+function defaultEntry(id, shape) {
+    const definition = Object.values(settingsGroups).find((group) => group.settings[id])?.settings[id];
+    const entry = { ...shape };
+    if (Object.hasOwn(entry, 'isTrue')) entry.isTrue = definition?.default ?? false;
+    if (Object.hasOwn(entry, 'value')) entry.value = definition?.default ?? '';
+    return entry;
+}
+
+/**
  * The sync settings (the sync group). A settings file never sets any of them: files get shared, and another
  * player's could start this device syncing, widen what it uploads, or stop a running sync.
  * @returns {string[]} Setting ids
@@ -2329,7 +2343,11 @@ class SettingsStorage {
         const sourceOn = valueOf(source.ironCow_enabled);
         const targetOn = valueOf(before?.ironCow_enabled);
         const held = ['ironCow_enabled', ...(sourceOn || targetOn ? modeManagedIds : [])];
-        return withHeldSettings(source, before, held);
+        // A held id the target has nothing for takes its default rather than going missing: a first run reads
+        // the ids a map lacks as settings new to this player
+        const local = { ...before };
+        for (const id of held) if (local[id] === undefined && source[id]) local[id] = defaultEntry(id, source[id]);
+        return withHeldSettings(source, local, held);
     }
 
     /**
