@@ -1211,7 +1211,7 @@ export function getSkillActionsForDisplay(skillName, playerLevel, equipment = da
  *
  * @param {Array<string>} teaHrids - Array of tea item HRIDs
  * @param {number} drinkConcentration - Drink concentration as decimal
- * @returns {{ total: number, breakdown: Array<{hrid: string, name: string, unitsPerHour: number, unitPrice: number, costPerHour: number}>, hasMissingPrices: boolean }}
+ * @returns {{ total: number, breakdown: Array<{hrid: string, name: string, unitsPerHour: number, unitPrice: number, costPerHour: number, unpriced: boolean}>, hasMissingPrices: boolean }}
  */
 function calculateTeaCostPerHour(teaHrids, drinkConcentration) {
     const gameData = dataManager.getInitClientData();
@@ -1227,7 +1227,9 @@ function calculateTeaCostPerHour(teaHrids, drinkConcentration) {
         const unitPrice = priceInfo.price || 0;
         const costPerHour = unitPrice * drinksPerHour;
         const name = gameData?.itemDetailMap?.[teaHrid]?.name || teaHrid;
-        breakdown.push({ hrid: teaHrid, name, unitsPerHour: drinksPerHour, unitPrice, costPerHour });
+        // A custom price of 0 is a price; only a tea with none at all leaves its cost out of the total
+        const unpriced = priceInfo.price === null;
+        breakdown.push({ hrid: teaHrid, name, unitsPerHour: drinksPerHour, unitPrice, costPerHour, unpriced });
         total += costPerHour;
     }
 

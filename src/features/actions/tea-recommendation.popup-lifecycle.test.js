@@ -281,10 +281,17 @@ describe('the Unrefine tab', () => {
 });
 
 describe('an unpriced tea in the tea cost', () => {
-    const row = (name, unitPrice) => ({ name, unitsPerHour: 12, unitPrice, costPerHour: unitPrice * 12 });
+    /** `price` null is a tea with no price; 0 is a custom price of nothing */
+    const row = (name, price) => ({
+        name,
+        unitsPerHour: 12,
+        unitPrice: price || 0,
+        costPerHour: (price || 0) * 12,
+        unpriced: price === null,
+    });
 
     test('the XP popup marks the total as a floor and names no price', async () => {
-        mocks.teaCost = { total: 1200, breakdown: [row('A', 100), row('B', 0)], hasMissingPrices: true };
+        mocks.teaCost = { total: 1200, breakdown: [row('A', 100), row('B', null)], hasMissingPrices: true };
         mocks.alternatives = [
             { teas: ['A'], avgScore: 1000, teaCostPerHour: mocks.teaCost },
             { teas: ['B'], avgScore: 900, teaCostPerHour: mocks.teaCost },
@@ -298,10 +305,18 @@ describe('an unpriced tea in the tea cost', () => {
     });
 
     test('a combination with no priced tea at all says so instead of dropping the line', async () => {
-        mocks.teaCost = { total: 0, breakdown: [row('B', 0)], hasMissingPrices: true };
+        mocks.teaCost = { total: 0, breakdown: [row('B', null)], hasMissingPrices: true };
         await teaRecommendation.showRecommendation('xp', makeAnchor());
 
         expect(popups()[0].textContent).toContain('Tea cost: unpriced/hr');
+    });
+
+    test('a tea priced at 0 on purpose is not blamed for an estimate beside it', async () => {
+        mocks.teaCost = { total: 1200, breakdown: [row('A', 100), row('B', 0)], hasMissingPrices: true };
+        await teaRecommendation.showRecommendation('xp', makeAnchor());
+
+        expect(popups()[0].textContent).toContain('Tea cost: ~1.2K/hr');
+        expect(popups()[0].textContent).not.toContain('no price');
     });
 
     test('an estimated price is marked and a fully priced cost is not', async () => {

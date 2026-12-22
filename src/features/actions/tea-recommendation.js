@@ -54,12 +54,12 @@ export function headlineValueText(goal, optimal) {
 /**
  * The tea cost per hour as text. A tea with no price adds nothing to the sum, so the figure is then a floor
  * ("≥"); a sum resting on an estimated price is marked "~".
- * @param {{total:number, breakdown?:Array<{unitPrice:number}>, hasMissingPrices?:boolean}} costData
+ * @param {{total:number, breakdown?:Array<{unpriced?:boolean}>, hasMissingPrices?:boolean}} costData
  * @returns {string}
  */
 function teaCostText(costData) {
-    // hasMissingPrices tells a missing price apart from a deliberate custom price of 0
-    const unpriced = costData.hasMissingPrices && costData.breakdown?.some((tea) => !(tea.unitPrice > 0));
+    // Asked per tea: hasMissingPrices is also set by an estimate, and a custom price of 0 is a price
+    const unpriced = costData.breakdown?.some((tea) => tea.unpriced);
     if (unpriced) return costData.total > 0 ? `≥ ${formatKMB(costData.total)}` : 'unpriced';
     return `${costData.hasMissingPrices ? '~' : ''}${formatKMB(costData.total)}`;
 }
@@ -871,11 +871,11 @@ class TeaRecommendation {
                     { text: tea.name, align: 'left' },
                     { text: tea.unitsPerHour.toFixed(1), align: 'right' },
                     {
-                        text: tea.unitPrice > 0 || !costData.hasMissingPrices ? formatKMB(tea.unitPrice) : 'no price',
+                        text: tea.unpriced ? 'no price' : formatKMB(tea.unitPrice),
                         align: 'right',
                     },
                     {
-                        text: tea.unitPrice > 0 || !costData.hasMissingPrices ? formatKMB(tea.costPerHour) : '—',
+                        text: tea.unpriced ? '—' : formatKMB(tea.costPerHour),
                         align: 'right',
                         color: config.COLOR_GOLD,
                     },
