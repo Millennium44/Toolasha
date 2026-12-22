@@ -6,9 +6,8 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Figures keep up with gear, scrolls and character switches
+### Figures keep up after reconnects and character switches
 
-- Swapping a piece of gear no longer sometimes leaves the slot counted as empty.
 - Gear you took off, or a scroll that ran out, while you were disconnected no longer counts after reconnecting.
 - Switching characters no longer misses updates the game sends during the switch, such as a finished action.
 
