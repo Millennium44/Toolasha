@@ -1508,7 +1508,8 @@ class NetworthHistoryChart {
 
         // Other section (listings)
         // What the headline holds and no item row does: the item maps carry neither guild shrines nor excluded
-        // items, both of which are in the total, so their moves are in here with the rounding
+        // items, both of which are in the total, so their moves are in here with the rounding (and whatever moved
+        // between the two readings compared, when the detail window is shorter than a day)
         const history = networthHistory.getHistory();
         if (history.length >= 2) {
             let oldHourly = history[0];
@@ -1534,7 +1535,7 @@ class NetworthHistoryChart {
             if (Math.abs(residual) > 0) {
                 otherTotal += residual;
                 otherItems.push({
-                    name: 'Not itemized (shrines, excluded items, rounding)',
+                    name: 'Not itemized',
                     key: '_rest',
                     value: residual,
                 });

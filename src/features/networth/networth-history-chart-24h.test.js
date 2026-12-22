@@ -149,6 +149,6 @@ describe('the 24h breakdown of value no item row carries', () => {
         };
         const container = document.createElement('div');
         chart.render24hBreakdown(container);
-        expect(container.textContent).toContain('Not itemized (shrines, excluded items, rounding)+900');
+        expect(container.textContent).toContain('Not itemized+900');
     });
 });
