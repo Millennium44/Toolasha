@@ -219,7 +219,7 @@ function setupMutationObserver() {
 
 /**
  * Set up listeners for equipment and consumable changes
- * Refreshes enhancement calculator and production/gathering profit panels when gear or teas change
+ * Refreshes enhancement calculator and production/gathering profit panels when gear, teas or buffs change
  */
 function setupEnhancementRefreshListeners() {
     // Listen for equipment changes (equipping/unequipping items) with debouncing
@@ -232,6 +232,8 @@ function setupEnhancementRefreshListeners() {
             }, DEBOUNCE_DELAY);
         };
         dataManager.on('items_updated', itemsUpdatedHandler);
+        // House rooms, community, guild, achievement and seal buffs change the figures with no item moving
+        dataManager.on('buffs_updated', itemsUpdatedHandler);
     }
 
     // Listen for consumable changes (drinking teas) with debouncing
@@ -916,6 +918,7 @@ export function disablePanelObserver() {
     // Remove dataManager event listeners
     if (itemsUpdatedHandler) {
         dataManager.off('items_updated', itemsUpdatedHandler);
+        dataManager.off('buffs_updated', itemsUpdatedHandler);
         itemsUpdatedHandler = null;
     }
     if (consumablesUpdatedHandler) {
