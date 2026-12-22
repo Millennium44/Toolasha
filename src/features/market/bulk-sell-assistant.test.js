@@ -148,11 +148,15 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
             .reduce((sum, r) => sum + r.count, 0),
 }));
 
+const link = vi.hoisted(() => ({ connected: true }));
+vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () => link.connected } }));
+
 // The vendor confirm goes through the game's React handler; here it still clicks, so the counts hold
-const reactClicks = vi.hoisted(() => ({ calls: [] }));
+const reactClicks = vi.hoisted(() => ({ calls: [], noHandler: false }));
 vi.mock('../../utils/react-click.js', () => ({
     clickThroughReact: (element, options) => {
         reactClicks.calls.push({ element, options });
+        if (reactClicks.noHandler) return 'none';
         element.click();
         return 'dom';
     },
@@ -1559,6 +1563,11 @@ describe('confirming from the strip', () => {
     // Confirm only while `awaiting_confirm`, which is the state every test
     // below drives it in.
     const confirmBtn = () => bulkSell.chip.querySelector(`.${CHIP}-main`);
+    /** The strip's main button, then the next task, where a market confirm is pressed */
+    const pressMain = () => {
+        confirmBtn().click();
+        vi.advanceTimersByTime(0);
+    };
     const skipBtn = () => bulkSell.chip.querySelector(`.${CHIP}-skip`);
     /** The headline and the detail under it, whether or not the detail is folded out */
     const statusText = () =>
@@ -1594,7 +1603,7 @@ describe('confirming from the strip', () => {
         const modal = openModal();
         runAtStep0();
 
-        confirmBtn().click();
+        pressMain();
         expect(gameClicks).toBe(1);
 
         closeModalAndSettle(modal);
@@ -1606,7 +1615,7 @@ describe('confirming from the strip', () => {
         runAtStep0();
         bulkSell.decision = { insta: false, price: 900000, avgPrice: null, reason: 'queue ok' };
 
-        confirmBtn().click();
+        pressMain();
 
         expect(gameClicks).toBe(0);
         expect(bulkSell.confirmNote).toMatch(/sells instantly, but this step lists/);
@@ -1617,7 +1626,7 @@ describe('confirming from the strip', () => {
         const modal = openModal({ header: 'Sell Listing' });
         runAtStep0();
 
-        confirmBtn().click();
+        pressMain();
 
         expect(gameClicks).toBe(0);
         expect(bulkSell.confirmNote).toMatch(/listing form, but this step sells instantly/);
@@ -1629,7 +1638,7 @@ describe('confirming from the strip', () => {
         runAtStep0();
         bulkSell.decision = { insta: false, price: 900000, avgPrice: null, reason: 'queue ok' };
 
-        confirmBtn().click();
+        pressMain();
 
         expect(gameClicks).toBe(1);
         modal.remove();
@@ -1659,21 +1668,104 @@ describe('confirming from the strip', () => {
         closeModalAndSettle(modal);
     });
 
-    test("a market modal confirm keeps the plain click, not the game's handler", () => {
+    test("a market modal confirm is pressed through the game's own handler, before the redraw", () => {
         reactClicks.calls = [];
         const modal = openModal();
         runAtStep0();
+        const clicksAtRedraw = [];
+        const render = bulkSell._render.bind(bulkSell);
+        const spy = vi.spyOn(bulkSell, '_render').mockImplementation(() => {
+            clicksAtRedraw.push(gameClicks);
+            render();
+        });
 
-        confirmBtn().click();
+        pressMain();
+        spy.mockRestore();
         expect(gameClicks).toBe(1);
-        expect(reactClicks.calls).toHaveLength(0);
+        expect(reactClicks.calls).toHaveLength(1);
+        expect(reactClicks.calls[0].options).toEqual({ reactFirst: true, ownHandlerOnly: true });
+        expect(clicksAtRedraw[0]).toBe(1);
+        closeModalAndSettle(modal);
+    });
+
+    test('a sale the game never shows is offered again, and a late one withdraws the offer', () => {
+        const modal = openModal();
+        runAtStep0();
+        vi.advanceTimersByTime(200);
+        pressMain();
+        modal.remove();
+        vi.advanceTimersByTime(8400);
+        expect(statusText()).toContain('was not sold: the game did not answer');
+        expect(bulkSell._sellAgain).toBeGreaterThan(0);
+
+        game.items = [inventory('/items/milk', 4)];
+        vi.advanceTimersByTime(200);
+        expect(bulkSell._sellAgain).toBe(0);
+        expect(statusText()).not.toContain('was not sold');
+    });
+
+    test('a late sale withdraws the offer when the stack to offer differs from the one queued', () => {
+        const modal = openModal();
+        runAtStep0();
+        vi.advanceTimersByTime(200);
+        pressMain();
+        modal.remove();
+        // Grown since the step began: the offer is for the new count
+        game.items = [inventory('/items/cheese', 40), inventory('/items/milk', 4)];
+        vi.advanceTimersByTime(8400);
+        expect(bulkSell._sellAgain).toBe(40);
+
+        game.items = [inventory('/items/milk', 4)];
+        vi.advanceTimersByTime(200);
+        expect(statusText()).not.toContain('was not sold');
+    });
+
+    test('time spent disconnected does not count against the sale', () => {
+        const modal = openModal();
+        runAtStep0();
+        vi.advanceTimersByTime(200);
+        pressMain();
+        modal.remove();
+        link.connected = false;
+        vi.advanceTimersByTime(30000);
+        expect(statusText()).not.toContain('was not sold');
+        link.connected = true;
+        game.items = [inventory('/items/milk', 4)];
+        vi.advanceTimersByTime(200);
+        expect(statusText()).not.toContain('was not sold');
+        expect(bulkSell._sellAgain).toBe(0);
+    });
+
+    test('a page too busy to press in time leaves the confirm to be pressed again', () => {
+        const modal = openModal();
+        runAtStep0();
+        confirmBtn().click();
+        vi.setSystemTime(Date.now() + 150);
+        vi.advanceTimersByTime(0);
+        expect(gameClicks).toBe(0);
+        expect(bulkSell.confirmNote).toContain('too busy');
+        pressMain();
+        expect(gameClicks).toBe(1);
+        closeModalAndSettle(modal);
+    });
+
+    test('a market confirm with no handler of its own is left to the player', () => {
+        reactClicks.noHandler = true;
+        const modal = openModal();
+        runAtStep0();
+
+        pressMain();
+        reactClicks.noHandler = false;
+        expect(gameClicks).toBe(0);
+        expect(bulkSell.confirmNote).toContain('press it yourself');
+        expect(bulkSell._confirmedStep).toBe(null);
         closeModalAndSettle(modal);
     });
 
     test("the game's own button still confirms, and lands in the same place", () => {
         const first = openModal();
         runAtStep0();
-        confirmBtn().click();
+        pressMain();
         closeModalAndSettle(first);
         const viaStrip = walkState();
 
@@ -1693,9 +1785,9 @@ describe('confirming from the strip', () => {
         openModal();
         runAtStep0();
 
-        confirmBtn().click();
-        confirmBtn().click();
-        confirmBtn().click();
+        pressMain();
+        pressMain();
+        pressMain();
 
         expect(gameClicks).toBe(1);
         expect(confirmBtn().disabled).toBe(true);
@@ -1704,7 +1796,7 @@ describe('confirming from the strip', () => {
     test('it refuses with the modal shut, and says so', () => {
         runAtStep0();
 
-        confirmBtn().click();
+        pressMain();
 
         expect(gameClicks).toBe(0);
         expect(statusText()).toMatch(/not open/i);
@@ -1714,7 +1806,7 @@ describe('confirming from the strip', () => {
         openModal({ item: 'milk' });
         runAtStep0();
 
-        confirmBtn().click();
+        pressMain();
 
         expect(gameClicks).toBe(0);
         expect(statusText()).toMatch(/milk/i);
@@ -1725,7 +1817,7 @@ describe('confirming from the strip', () => {
         openModal({ qty: 3 });
         runAtStep0();
 
-        confirmBtn().click();
+        pressMain();
 
         expect(gameClicks).toBe(0);
         expect(statusText()).toMatch(/3/);
@@ -1745,7 +1837,7 @@ describe('confirming from the strip', () => {
         openModal({ unreadableQty: true });
         runAtStep0();
 
-        confirmBtn().click();
+        pressMain();
 
         expect(gameClicks).toBe(0);
         expect(statusText()).toMatch(/quantity cannot be read/);
@@ -1761,7 +1853,7 @@ describe('confirming from the strip', () => {
         test('unchanged: sells the queued count', () => {
             openModal({ qty: 18 });
             runAtStep0();
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(1);
             expect(bulkSell.current.count).toBe(18);
         });
@@ -1770,7 +1862,7 @@ describe('confirming from the strip', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             setCheese(25);
-            confirmBtn().click();
+            pressMain();
             expect(modal.querySelector('input').value).toBe('25');
             expect(bulkSell.current.count).toBe(25);
             expect(gameClicks).toBe(1);
@@ -1780,7 +1872,7 @@ describe('confirming from the strip', () => {
             const modal = openModal({ item: 'milk', qty: 4 });
             runAtStep0();
             setCheese(25);
-            confirmBtn().click();
+            pressMain();
             expect(modal.querySelector('input').value).toBe('4');
             expect(gameClicks).toBe(0);
             expect(bulkSell.confirmNote).toContain('not Cheese');
@@ -1791,7 +1883,7 @@ describe('confirming from the strip', () => {
             const modal = openModal({ qty: 18, header: 'Buy Now' });
             runAtStep0();
             setCheese(25);
-            confirmBtn().click();
+            pressMain();
             expect(modal.querySelector('input').value).toBe('18');
             expect(gameClicks).toBe(0);
             expect(bulkSell.confirmNote).toContain('not a sell form');
@@ -1802,7 +1894,7 @@ describe('confirming from the strip', () => {
             const modal = openModal({ qty: 18, enhancement: 3 });
             runAtStep0();
             setCheese(25);
-            confirmBtn().click();
+            pressMain();
             expect(modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input').value).toBe('18');
             expect(gameClicks).toBe(0);
             expect(bulkSell.confirmNote).toContain('+3');
@@ -1812,7 +1904,7 @@ describe('confirming from the strip', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             setCheese(7);
-            confirmBtn().click();
+            pressMain();
             expect(modal.querySelector('input').value).toBe('7');
             expect(gameClicks).toBe(1);
         });
@@ -1821,7 +1913,7 @@ describe('confirming from the strip', () => {
             openModal({ qty: 18 });
             runAtStep0();
             game.items = [inventory('/items/milk', 4)];
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(0);
             expect(bulkSell.statusNote).toBe('no longer in inventory');
         });
@@ -1833,7 +1925,7 @@ describe('confirming from the strip', () => {
             // A craft queued while the sell form was open needs every one of the 18
             plans.queued = { '/items/cheese': 18 };
             try {
-                confirmBtn().click();
+                pressMain();
                 expect(gameClicks).toBe(0);
                 expect(bulkSell.statusNote).toBe('held for queued actions or reservations');
                 expect(bulkSell.heldCount).toBe(heldBefore + 18);
@@ -1857,7 +1949,7 @@ describe('confirming from the strip', () => {
                 const closes = addClose(modal);
                 runAtStep0();
                 game.items = [inventory('/items/milk', 4)];
-                confirmBtn().click();
+                pressMain();
                 expect(closes()).toBe(0);
                 expect(bulkSell.statusNote).toBe('no longer in inventory');
                 expect(gameClicks).toBe(0);
@@ -1868,7 +1960,7 @@ describe('confirming from the strip', () => {
                 const closes = addClose(modal);
                 runAtStep0();
                 game.items = [inventory('/items/milk', 4)];
-                confirmBtn().click();
+                pressMain();
                 expect(closes()).toBe(1);
                 expect(bulkSell.statusNote).toBe('no longer in inventory');
                 expect(gameClicks).toBe(0);
@@ -1884,7 +1976,7 @@ describe('confirming from the strip', () => {
             input.addEventListener('input', () => {
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '20');
             });
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(0);
             expect(statusText()).toMatch(/only takes 20; 5 would be left over/);
         });
@@ -1937,7 +2029,7 @@ describe('confirming from the strip', () => {
         test('growth that needs a lower bid level writes the lower minimum price', () => {
             const modal = runDecided();
             game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
-            confirmBtn().click();
+            pressMain();
             expect(priceOf(modal)).toBe('50');
             expect(modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input').value).toBe('10');
             expect(bulkSell.decision.price).toBe(50);
@@ -1950,7 +2042,7 @@ describe('confirming from the strip', () => {
         test('a price field still asleep is woken and written', () => {
             const modal = runDecided({ pricePrewoken: false });
             game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
-            confirmBtn().click();
+            pressMain();
             expect(priceOf(modal)).toBe('50');
             expect(gameClicks).toBe(1);
         });
@@ -1958,7 +2050,7 @@ describe('confirming from the strip', () => {
         test('a price field that cannot be reached refuses rather than submit the old minimum', () => {
             const modal = runDecided({ price: null });
             game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(0);
             expect(bulkSell.confirmNote).toContain('minimum price of 50');
             expect(modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input').value).toBe('5');
@@ -1974,7 +2066,7 @@ describe('confirming from the strip', () => {
             bulkSell.state = 'awaiting_confirm';
             expect(bulkSell.decision.insta).toBe(true);
             game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(0);
             expect(bulkSell.confirmNote).toContain('be listed instead');
             expect(priceOf(modal)).toBe('100');
@@ -1992,12 +2084,12 @@ describe('confirming from the strip', () => {
             band.value = { min: 40, max: 90 };
             expect(bulkSell.decision.warning).toBeUndefined();
             game.items = [inventory('/items/cheese', 3), inventory('/items/milk', 4)];
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(0);
             expect(bulkSell.confirmNote).toContain('above the tradable range');
             expect(statusText()).toContain('above the tradable range');
             // Seen now: the next press sells the three
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(1);
             expect(modal.querySelector('div[class*="MarketplacePanel_quantityInputs"] input').value).toBe('3');
             band.value = null;
@@ -2008,7 +2100,7 @@ describe('confirming from the strip', () => {
             const modal = runDecided();
             band.value = { min: 40, max: 90 };
             game.items = [inventory('/items/cheese', 10), inventory('/items/milk', 4)];
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(0);
             expect(bulkSell.confirmNote).toContain('above the tradable range');
             // The game's own button, pressed now, sells what the strip describes
@@ -2018,7 +2110,7 @@ describe('confirming from the strip', () => {
             expect(bulkSell.decision.price).toBe(50);
             // Said once on the line, not twice
             expect(statusText().split('above the tradable range')).toHaveLength(2);
-            confirmBtn().click();
+            pressMain();
             expect(gameClicks).toBe(1);
             band.value = null;
         });
@@ -2026,7 +2118,7 @@ describe('confirming from the strip', () => {
         test('an unchanged count leaves the decision and the price alone', () => {
             const modal = runDecided();
             const before = bulkSell.decision;
-            confirmBtn().click();
+            pressMain();
             expect(bulkSell.decision).toBe(before);
             expect(priceOf(modal)).toBe('100');
             expect(gameClicks).toBe(1);
@@ -2060,7 +2152,7 @@ describe('confirming from the strip', () => {
             expect(statusText()).toContain('Press Sell again for the rest');
 
             // Its own press re-opens the same step, not the next item
-            confirmBtn().click();
+            pressMain();
             expect(bulkSell.index).toBe(0);
             expect(bulkSell.state).toBe('preparing');
             expect(bulkSell.current.itemHrid).toBe('/items/cheese');
@@ -2078,7 +2170,7 @@ describe('confirming from the strip', () => {
             expect(bulkSell.state).toBe('awaiting_next');
             expect(bulkSell._sellAgain).toBe(0);
             expect(statusText()).toContain('Press Next for the next item');
-            confirmBtn().click();
+            pressMain();
             expect(bulkSell.index).toBe(1);
         });
 
@@ -2130,7 +2222,7 @@ describe('confirming from the strip', () => {
             vi.advanceTimersByTime(3000);
             expect(bulkSell._sellAgain).toBe(0);
             expect(statusText()).toContain('Press Next for the next item');
-            confirmBtn().click();
+            pressMain();
             expect(bulkSell.index).toBe(1);
         });
 
@@ -2159,7 +2251,7 @@ describe('confirming from the strip', () => {
             // Stack unchanged so far: the bag is still being watched for a late sale
             expect(bulkSell._afterCloseWatch).not.toBeNull();
             expect(confirmBtn().disabled).toBe(true);
-            confirmBtn().click();
+            pressMain();
             bulkSell._onMainClick();
             expect(bulkSell.index).toBe(0);
             expect(bulkSell.state).toBe('awaiting_next');
@@ -2168,7 +2260,7 @@ describe('confirming from the strip', () => {
             vi.advanceTimersByTime(2000);
             expect(bulkSell._afterCloseWatch).toBeNull();
             expect(confirmBtn().disabled).toBe(false);
-            confirmBtn().click();
+            pressMain();
             expect(bulkSell.index).toBe(1);
         });
 
@@ -2203,7 +2295,7 @@ describe('confirming from the strip', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             loseThePoll();
-            confirmBtn().click();
+            pressMain();
             expect(bulkSell.state).toBe('awaiting_confirm');
             setCheese(0);
             modal.remove();
@@ -2220,13 +2312,13 @@ describe('confirming from the strip', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
             const spy = vi.spyOn(globalThis, 'clearInterval');
-            confirmBtn().click();
+            pressMain();
             const first = bulkSell.modalPoll;
             expect(first).not.toBeNull();
             expect(spy).toHaveBeenCalled();
             spy.mockRestore();
             // The native confirm path is not re-entered by a second press
-            confirmBtn().click();
+            pressMain();
             setCheese(0);
             modal.remove();
             vi.advanceTimersByTime(200);
@@ -2238,7 +2330,7 @@ describe('confirming from the strip', () => {
             runAtStep0();
             setCheese(25);
             loseThePoll();
-            confirmBtn().click();
+            pressMain();
             setCheese(7);
             modal.remove();
             vi.advanceTimersByTime(200);
@@ -2265,7 +2357,7 @@ describe('confirming from the strip', () => {
         test('a refusal with the modal still open advances nothing', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
-            confirmBtn().click();
+            pressMain();
             notices.handler({ level: 'error', key: 'errorNotification.itemIsLocked' });
             vi.advanceTimersByTime(1000);
             expect(bulkSell.state).toBe('awaiting_confirm');
@@ -2276,7 +2368,7 @@ describe('confirming from the strip', () => {
         test('stop during the wait: nothing advances afterwards', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
-            confirmBtn().click();
+            pressMain();
             bulkSell._stop('Stopped');
             modal.remove();
             vi.advanceTimersByTime(1000);
@@ -2286,7 +2378,7 @@ describe('confirming from the strip', () => {
         test('skip during the wait: nothing advances afterwards', () => {
             const modal = openModal({ qty: 18 });
             runAtStep0();
-            confirmBtn().click();
+            pressMain();
             skipBtn().click();
             const after = { state: bulkSell.state, index: bulkSell.index };
             modal.remove();
@@ -2363,7 +2455,7 @@ describe('confirming from the strip', () => {
             openModal({ item: 'cheese', qty: 18, enhancement: 5 });
             runAtStep0();
 
-            confirmBtn().click();
+            pressMain();
 
             expect(gameClicks).toBe(0);
             expect(statusText()).toMatch(/\+5, not \+0/);
@@ -2373,7 +2465,7 @@ describe('confirming from the strip', () => {
             openModal({ item: 'sword', qty: 1, enhancement: 3 });
             runAtEnhancedStep();
 
-            confirmBtn().click();
+            pressMain();
 
             expect(gameClicks).toBe(1);
         });
@@ -2382,7 +2474,7 @@ describe('confirming from the strip', () => {
             openModal({ item: 'sword', qty: 1 });
             runAtEnhancedStep();
 
-            confirmBtn().click();
+            pressMain();
 
             expect(gameClicks).toBe(0);
             expect(statusText()).toMatch(/does not say what enhancement level/);
@@ -2392,7 +2484,7 @@ describe('confirming from the strip', () => {
             openModal();
             runAtStep0();
 
-            confirmBtn().click();
+            pressMain();
 
             expect(gameClicks).toBe(1);
         });
@@ -2410,7 +2502,7 @@ describe('confirming from the strip', () => {
             bulkSell.decision = { insta: false, vendor: true, price: 10, reason: 'vendor' };
             bulkSell._render();
 
-            confirmBtn().click();
+            pressMain();
 
             expect(gameClicks).toBe(0);
             expect(bulkSell._confirmTarget().why).toMatch(/item menu is not open/);
@@ -2421,7 +2513,7 @@ describe('confirming from the strip', () => {
             runAtStep0();
 
             skipBtn().click();
-            confirmBtn().click();
+            pressMain();
 
             expect(gameClicks).toBe(0);
             expect(bulkSell._confirmTarget().why).toMatch(/no sale waiting/);
@@ -2452,14 +2544,14 @@ describe('confirming from the strip', () => {
         test('one Next click opens one book, however many items find no market data', () => {
             unmarketable();
 
-            confirmBtn().click();
+            pressMain();
             vi.advanceTimersByTime(20_000);
 
             expect(navigations).toEqual(['/items/cheese']);
             expect(bulkSell.state).toBe('awaiting_next');
             expect(statusText()).toMatch(/Skipped cheese \(no market data\)/);
 
-            confirmBtn().click();
+            pressMain();
             vi.advanceTimersByTime(20_000);
             expect(navigations).toEqual(['/items/cheese', '/items/milk']);
         });
@@ -2467,8 +2559,8 @@ describe('confirming from the strip', () => {
         test('a double-click on Next still opens one book: the ignored second press keeps the flag', () => {
             unmarketable();
 
-            confirmBtn().click();
-            confirmBtn().click();
+            pressMain();
+            pressMain();
             vi.advanceTimersByTime(20_000);
 
             expect(navigations).toEqual(['/items/cheese']);
@@ -2478,7 +2570,7 @@ describe('confirming from the strip', () => {
 
         test('the Skip button is a click of its own, so it opens the next book', () => {
             unmarketable();
-            confirmBtn().click();
+            pressMain();
             navigations.length = 0;
 
             skipBtn().click();
@@ -2496,7 +2588,7 @@ describe('confirming from the strip', () => {
 
         test('a book landing after Skip opens no sell form for the skipped item', () => {
             unmarketable();
-            confirmBtn().click();
+            pressMain();
             const opened = () => shortcuts.insta.length + shortcuts.listing.length;
             const before = opened();
 
@@ -2512,7 +2604,7 @@ describe('confirming from the strip', () => {
 
         test('a sell modal appearing after Skip is not filled with the skipped stack', () => {
             unmarketable();
-            confirmBtn().click();
+            pressMain();
 
             skipBtn().click();
             const modal = openModal({ item: 'cheese', qty: 1 });
@@ -2603,7 +2695,7 @@ describe('confirming from the strip', () => {
 
         /** Press Confirm and let the bounded arming wait run out or finish */
         const pressAndSettle = async () => {
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(1200);
         };
 
@@ -2613,7 +2705,7 @@ describe('confirming from the strip', () => {
             clearInterval(bulkSell.modalPoll);
             bulkSell.modalPoll = null;
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(1200);
             expect(gameClicks).toBe(1);
             expect(bulkSell.modalPoll).not.toBeNull();
@@ -2630,7 +2722,7 @@ describe('confirming from the strip', () => {
             openMenu();
             vendorRun();
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(150);
             expect(armClicks).toBe(1);
             expect(gameClicks).toBe(0);
@@ -2656,7 +2748,7 @@ describe('confirming from the strip', () => {
             openMenu();
             vendorRun();
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(150);
             expect(armClicks).toBe(1);
             favoriteCurrent();
@@ -2671,7 +2763,7 @@ describe('confirming from the strip', () => {
             openMenu();
             vendorRun();
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(150);
             favoriteCurrent();
             await vi.advanceTimersByTimeAsync(1200);
@@ -2683,7 +2775,7 @@ describe('confirming from the strip', () => {
             openMenu({ label: 'Confirm Sell For 400K Coins' });
             vendorRun();
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(100);
             favoriteCurrent();
             await vi.advanceTimersByTimeAsync(1200);
@@ -2718,7 +2810,7 @@ describe('confirming from the strip', () => {
             openMenu({ label: 'Confirm Sell For 400K Coins' });
             vendorRun();
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(150);
             expect(gameClicks).toBe(0);
 
@@ -2740,7 +2832,7 @@ describe('confirming from the strip', () => {
             openMenu();
             vendorRun();
 
-            confirmBtn().click();
+            pressMain();
             bulkSell._onConfirmClick();
             await vi.advanceTimersByTimeAsync(1200);
             expect(gameClicks).toBe(1);
@@ -2758,7 +2850,7 @@ describe('confirming from the strip', () => {
             const menu = openMenu();
             vendorRun();
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(420);
             menu.querySelector('.Button_sell__x').click();
             await vi.advanceTimersByTimeAsync(1200);
@@ -2827,7 +2919,7 @@ describe('confirming from the strip', () => {
             vendorRun();
             const sell = menu.querySelector('.Button_sell__x');
 
-            confirmBtn().click();
+            pressMain();
             sell.click();
             await vi.advanceTimersByTimeAsync(1200);
 
@@ -2875,7 +2967,7 @@ describe('confirming from the strip', () => {
             await vi.advanceTimersByTimeAsync(360);
             expect(bulkSell.state).toBe('awaiting_confirm');
 
-            confirmBtn().click();
+            pressMain();
             sell.click();
             await vi.advanceTimersByTimeAsync(1200);
 
@@ -2910,7 +3002,7 @@ describe('confirming from the strip', () => {
             vendorRun();
             const sell = menu.querySelector('.Button_sell__x');
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(100);
             bulkSell._clearTransient();
             expect(bulkSell._vendorArming).toBe(false);
@@ -2933,7 +3025,7 @@ describe('confirming from the strip', () => {
             const sell = menu.querySelector('.Button_sell__x');
 
             sell.click(); // the player arms it
-            confirmBtn().click();
+            pressMain();
             sell.click();
             await vi.advanceTimersByTimeAsync(1200);
 
@@ -2950,7 +3042,7 @@ describe('confirming from the strip', () => {
 
             sell.click(); // the player arms it
             await vi.advanceTimersByTimeAsync(2000);
-            confirmBtn().click();
+            pressMain();
             sell.click();
             sell.click();
             await vi.advanceTimersByTimeAsync(1200);
@@ -2966,7 +3058,7 @@ describe('confirming from the strip', () => {
             vendorRun();
             const sell = menu.querySelector('.Button_sell__x');
 
-            confirmBtn().click();
+            pressMain();
             await vi.advanceTimersByTimeAsync(420);
             sell.click();
             sell.click();
@@ -3207,7 +3299,7 @@ describe('confirming from the strip', () => {
                 reactClicks.calls = [];
                 expect(bulkSell._confirmTarget().armed).toBe(true);
 
-                confirmBtn().click();
+                pressMain();
                 await vi.advanceTimersByTimeAsync(1200);
                 expect(armClicks).toBe(0);
                 expect(gameClicks).toBe(1);
@@ -3807,6 +3899,7 @@ describe('the status bar and its Retry button', () => {
             openModal();
             await reachConfirm();
             part('main').click();
+            vi.advanceTimersByTime(0);
             expect(gameClicks).toBe(1);
             expect(detail()).toBe('Spread 1.1% ≤ 2%. Confirm sent — waiting for the game.');
             wellFormed('sent');
@@ -4036,6 +4129,7 @@ describe('the status bar and its Retry button', () => {
 
             // And the sale is still the player's one press
             part('main').click();
+            vi.advanceTimersByTime(0);
             expect(gameClicks).toBe(1);
         });
 
@@ -4120,6 +4214,7 @@ describe('the status bar and its Retry button', () => {
             openModal();
             await reachConfirm();
             part('main').click();
+            vi.advanceTimersByTime(0);
             expect(gameClicks).toBe(1);
             // Sent and unanswered: a retry now could offer the stack twice
             expect(retryOffered()).toBe(true);
@@ -4141,6 +4236,7 @@ describe('the status bar and its Retry button', () => {
             const modal = openModal();
             await reachConfirm();
             part('main').click();
+            vi.advanceTimersByTime(0);
             const step = bulkSell._confirmedStep;
             expect(retryBtn().disabled).toBe(true);
 
@@ -4214,7 +4310,7 @@ describe('the status bar and its Retry button', () => {
                 expect(retryBtn().disabled).toBe(true);
             });
 
-            test('the modal closing with no sale lands: Retry comes back once the late-sale watch is over', async () => {
+            test('the modal closing with no sale lands: said so, and the step is offered again', async () => {
                 const modal = openModal();
                 await reachConfirm();
                 nativeConfirm(modal).click();
@@ -4226,11 +4322,14 @@ describe('the status bar and its Retry button', () => {
                 vi.advanceTimersByTime(250);
                 expect(bulkSell.state).toBe('awaiting_next');
                 vi.advanceTimersByTime(2000);
-                expect(bulkSell._afterCloseWatch).toBeNull();
-                expect(retryEnabled()).toBe(true);
+                // A slow answer is still being waited for
+                expect(bulkSell._afterCloseWatch).not.toBeNull();
+                vi.advanceTimersByTime(6200);
+                expect(headline()).toContain('was not sold: the game did not answer');
+                expect(part('main').textContent).toContain('Sell again');
 
-                retryBtn().click();
-                vi.advanceTimersByTime(600);
+                part('main').click();
+                expect(bulkSell.index).toBe(0);
                 expect(navigations).toEqual([GOLEM, GOLEM]);
                 expect(bulkSell._confirmedStep).toBeNull();
             });

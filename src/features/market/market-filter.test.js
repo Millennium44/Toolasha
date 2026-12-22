@@ -147,6 +147,13 @@ describe('market filter', () => {
         expect(shown(grid)).toEqual(['earrings_of_armor']);
     });
 
+    test('the slot dropdown offers Charm and filters to charms', () => {
+        game.items['/items/basic_stamina_charm'] = gear(1, 'charm', 'stamina');
+        const grid = openMarketplace(['wooden_sword', 'basic_stamina_charm']);
+        choose('toolasha-slot-filter', 'charm');
+        expect(shown(grid)).toEqual(['basic_stamina_charm']);
+    });
+
     test('an item whose icon carries only xlink:href is filtered like the rest', () => {
         const grid = openMarketplace(['wooden_sword', 'holy_sword', 'holy_bow'], { xlink: ['wooden_sword'] });
         choose('toolasha-level-min', 50);

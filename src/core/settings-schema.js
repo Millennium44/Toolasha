@@ -1755,7 +1755,7 @@ export const settingsGroups = {
                 label: 'Achievement bonus',
                 type: 'checkbox',
                 default: true,
-                help: 'Include your enhancing achievement success bonus',
+                help: 'Include your enhancing achievement bonuses (success, experience, rare find, speed)',
                 disabledBy: 'enhanceSim_autoDetect',
             },
             // --- GEAR (compact rows: checkbox + optional tier + enhancement level) ---
@@ -2078,7 +2078,7 @@ export const settingsGroups = {
                     { value: 'undercut', label: 'Undercut by 1 (best sell - 1)' },
                     { value: 'follow', label: 'Follow the Sell pricing dropdown' },
                 ],
-                help: 'When creating sell listings, choose whether to match or undercut the current best sell price. Follow undercuts by 1 while the Sell pricing dropdown is on Patient −1 and matches otherwise. Only the listing form uses this; it never changes profit estimates.',
+                help: 'For new sell listings: match or undercut the best sell price. Your own best listing is matched, not undercut. Follow undercuts by 1 while the Sell pricing dropdown is on Patient −1, else matches. Only the listing form uses this; profit estimates never change.',
             },
             market_autoFillBuyStrategy: {
                 id: 'market_autoFillBuyStrategy',
@@ -2096,7 +2096,7 @@ export const settingsGroups = {
                     { value: 'undercut', label: 'Undercut by 1 (best buy - 1)' },
                     { value: 'follow', label: 'Follow the Buy pricing dropdown' },
                 ],
-                help: 'When creating buy listings, choose whether to outbid, match, or undercut the current best buy price. Follow outbids by 1 while the Buy pricing dropdown is on Patient +1 and matches otherwise. Only the listing form uses this; it never changes profit estimates.',
+                help: 'For new buy listings: outbid, match or undercut the best buy price. Your own best listing is always just matched. Follow outbids by 1 while the Buy pricing dropdown is on Patient +1, else matches. Only the listing form uses this; profit estimates never change.',
             },
             market_autoClickMax: {
                 id: 'market_autoClickMax',

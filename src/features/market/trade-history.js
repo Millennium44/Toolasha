@@ -103,6 +103,45 @@ const SAVE_COALESCE_MS = 1500;
 const MAX_ENTRIES = 4000;
 
 /**
+ * Which fills have already been taken into the history, so a listing re-sent after a reload (collected or
+ * cancelled) is not read as a new trade. Device-local (`toolasha_local_`): it is what this device recorded.
+ */
+const SEEN_KEY_BASE = 'toolasha_local_tradeSeenFills';
+
+/** The most listings remembered, the longest-untouched dropped first */
+const MAX_SEEN = 1000;
+
+/**
+ * Fold remembered fills, the larger filled quantity winning.
+ *
+ * Each entry is `[id, filledQuantity, historyKey, stampField, observedAt]`: the last three name the price it
+ * stands for, so a mark is believed only where that price is in the history (see `markBacked`).
+ * @param {Array<Array>} stored - Entries as stored
+ * @param {Array<Array>} held - Entries in memory, the more recently touched
+ * @returns {Array<Array>} At most `MAX_SEEN` entries, oldest first
+ */
+function mergeSeen(stored, held) {
+    const merged = new Map((Array.isArray(stored) ? stored : []).map((entry) => [entry[0], entry]));
+    for (const entry of held) {
+        const before = merged.get(entry[0]);
+        merged.delete(entry[0]);
+        merged.set(entry[0], before && before[1] > entry[1] ? before : entry);
+    }
+    return [...merged.values()].slice(-MAX_SEEN);
+}
+
+/**
+ * Whether the price a remembered fill stands for reached the history: that side is stamped no earlier than
+ * the fill. A mark stored while its history write failed is not, so the fill is recorded again.
+ * @param {Object} history - The history map
+ * @param {Array} entry - A remembered fill
+ * @returns {boolean}
+ */
+function markBacked(history, [, , key, stamp, observedAt]) {
+    return (history[key]?.[stamp] || 0) >= observedAt;
+}
+
+/**
  * The map, trimmed to `MAX_ENTRIES` oldest-first.
  * @param {Object} history - The history map
  * @returns {Object} The same map, or a trimmed copy
@@ -138,28 +177,78 @@ export function mergeCappedHistory(local, incoming) {
  */
 class TradeHistory {
     constructor() {
-        this.history = {}; // itemHrid:enhancementLevel -> { buy, sell }
+        // Everything belonging to one character, replaced whole on a switch: a save still in flight keeps
+        // the object it started with, so it cannot read or write the next character's
+        this._state = this._freshState();
         this.isInitialized = false;
         this.isLoaded = false;
-        this.characterId = null;
         this.marketUpdateHandler = null; // Store handler reference for cleanup
         this._saveChain = null;
         this._saveTimer = null;
         this.initPromise = null;
-        // Listing id -> the filled quantity last seen this session. Collecting or canceling an order sends it
-        // again with its fills unchanged, and that is not a new trade
-        this._seenFills = new Map();
+    }
+
+    /**
+     * @returns {Object} Empty per-character state: `history` is itemHrid:enhancementLevel -> { buy, sell };
+     *   `seen` is listing id -> remembered fill, so an order re-sent with its fills unchanged (collected,
+     *   canceled) is not a new trade, across reloads too (see SEEN_KEY_BASE)
+     * @private
+     */
+    _freshState() {
+        return { characterId: null, history: {}, seen: new Map(), seenDirty: false };
+    }
+
+    get characterId() {
+        return this._state.characterId;
+    }
+
+    set characterId(value) {
+        this._state.characterId = value;
+    }
+
+    get history() {
+        return this._state.history;
+    }
+
+    set history(value) {
+        this._state.history = value;
+    }
+
+    get _seenFills() {
+        return this._state.seen;
+    }
+
+    set _seenFills(value) {
+        this._state.seen = value;
+    }
+
+    get _seenDirty() {
+        return this._state.seenDirty;
+    }
+
+    set _seenDirty(value) {
+        this._state.seenDirty = value;
     }
 
     /**
      * Get character-specific storage key
+     * @param {string} [characterId] - Defaults to the current state's
      * @returns {string} Storage key with character ID suffix
      */
-    getStorageKey() {
-        if (this.characterId) {
-            return `tradeHistory_${this.characterId}`;
+    getStorageKey(characterId = this.characterId) {
+        if (characterId) {
+            return `tradeHistory_${characterId}`;
         }
         return 'tradeHistory'; // Fallback for no character ID
+    }
+
+    /**
+     * The key of the current character's recorded fills
+     * @param {string} [characterId] - Defaults to the current state's
+     * @returns {string}
+     */
+    getSeenKey(characterId = this.characterId) {
+        return characterId ? `${SEEN_KEY_BASE}_${characterId}` : SEEN_KEY_BASE;
     }
 
     /**
@@ -292,6 +381,13 @@ class TradeHistory {
             } else {
                 this.history = mergeHistory(probe.found ? probe.value : {}, this.history);
             }
+
+            const seen = await storage.tryGet(this.getSeenKey(), 'settings');
+            if (dataManager.getCurrentCharacterId() !== owner) return;
+            if (seen?.found && Array.isArray(seen.value)) {
+                const backed = seen.value.filter((entry) => markBacked(this.history, entry));
+                this._seenFills = new Map(mergeSeen(backed, this._seenFills.values()).map((e) => [e[0], e]));
+            }
         } catch (error) {
             console.error('[TradeHistory] Failed to load history:', error);
             // Keep whatever is in memory
@@ -315,25 +411,42 @@ class TradeHistory {
      * @returns {Promise<boolean>} Whether a write landed
      */
     async saveHistory() {
+        // Whose save this is, fixed now: the run may wait behind another past a character switch
+        const state = this._state;
         const run = async () => {
             try {
-                const storageKey = this.getStorageKey();
+                const storageKey = this.getStorageKey(state.characterId);
                 const probe = await storage.tryGet(storageKey, 'settings');
                 if (probe === null) {
                     console.warn('[TradeHistory] History not saved: storage could not be read first');
                     return false;
                 }
-                this.history = mergeHistory(probe.found ? probe.value : {}, this.history);
-                this.history = pruneHistory(this.history);
+                state.history = pruneHistory(mergeHistory(probe.found ? probe.value : {}, state.history));
+                const seen = state.seenDirty ? [...state.seen.values()] : null;
+                state.seenDirty = false;
                 // Not `immediate`: a price recorded a heartbeat before the tab
                 // closes is not worth flushing the store on every fill for
                 // The write is debounced, and the probe above is only as fresh as the moment it ran: a sync pull
                 // can store a copy in the seconds before this lands. The same fold runs again inside the
                 // transaction that lands it, so that copy is merged rather than written over.
-                return await storage.setJSON(storageKey, this.history, 'settings', false, {
-                    fold: (stored, held) =>
-                        stored && typeof stored === 'object' ? pruneHistory(mergeHistory(stored, held)) : held,
-                });
+                const writes = [
+                    storage.setJSON(storageKey, state.history, 'settings', false, {
+                        fold: (stored, held) =>
+                            stored && typeof stored === 'object' ? pruneHistory(mergeHistory(stored, held)) : held,
+                    }),
+                ];
+                // Queued in the same breath, so a page closing inside the debounce flushes both or neither.
+                // A mark that lands without its price is ignored on load (see markBacked)
+                if (seen) {
+                    writes.push(
+                        storage.setJSON(this.getSeenKey(state.characterId), seen, 'settings', false, {
+                            fold: (stored, held) => mergeSeen(stored, held),
+                        })
+                    );
+                }
+                const [saved, marked = true] = await Promise.all(writes);
+                if (seen && !(saved && marked)) state.seenDirty = true;
+                return saved;
             } catch (error) {
                 console.error('[TradeHistory] Failed to save history:', error);
                 return false;
@@ -404,12 +517,16 @@ class TradeHistory {
         data.endMarketListings.forEach((order) => {
             // Only track orders that actually filled
             if (order.filledQuantity === 0) return;
-            if (order.id !== undefined) {
-                if (this._seenFills.get(order.id) === order.filledQuantity) return;
-                this._seenFills.set(order.id, order.filledQuantity);
-            }
+            if (order.id !== undefined && this._seenFills.get(order.id)?.[1] === order.filledQuantity) return;
 
             const key = `${order.itemHrid}:${order.enhancementLevel || 0}`;
+            if (order.id !== undefined) {
+                // Re-inserted so the cap drops the listings untouched longest
+                this._seenFills.delete(order.id);
+                const stamp = order.isSell ? 'sellAt' : 'buyAt';
+                this._seenFills.set(order.id, [order.id, order.filledQuantity, key, stamp, observedAt]);
+                this._seenDirty = true;
+            }
 
             // Get existing history for this item or create new
             const itemHistory = this.history[key] || {};
@@ -494,14 +611,12 @@ class TradeHistory {
      * Handle character switch - clear old data and reinitialize
      */
     async handleCharacterSwitch() {
-        // Disable first to clean up old handlers
+        // Disable first to clean up old handlers; the save it flushes holds the departing state
         this.disable();
-        // …and let the save it flushed land against the old character's key
-        // before the map it is writing is emptied out from under it
-        await this._saveChain;
 
-        // Clear old character's data from memory
-        this.history = {};
+        // Cleared before anything is awaited: the registry initializes the arriving character from a later
+        // step, and must find nothing of the departing one's
+        this._state = this._freshState();
         this.isLoaded = false;
 
         // Reinitialize with new character
