@@ -170,9 +170,12 @@ export function fillKey(record) {
  * write would fold them into one, and the baseline has already moved past the lost one.
  * @param {Array<Object>} fills - Fills just detected, at most one per listing (not modified)
  * @param {Array<Object>} held - Rows already recorded, in memory or still being written
+ * @param {{from: number, to: number}} moved - The last stretch fills were moved over, kept by the store between
+ *   events and updated here. A fill read inside it, of any listing, was seen after the moved one and is recorded
+ *   no earlier: the ledger matches buys to sells in time order
  * @returns {Array<Object>} The fills to record
  */
-function spaceFills(fills, held) {
+function spaceFills(fills, held, moved) {
     const ids = new Set(fills.map((row) => String(row.listingId)));
     const taken = new Set();
     // A trimmed row no longer shows the quantity it was read with, so its whole millisecond is taken
@@ -183,8 +186,10 @@ function spaceFills(fills, held) {
         if (row.trimmed) trimmed.add(trimStamp(row));
     }
     return fills.map((row) => {
-        let spaced = row;
+        let spaced = row.t >= moved.from && row.t < moved.to ? { ...row, t: moved.to } : row;
+        const from = spaced === row ? row.t : moved.from;
         while (taken.has(fillKey(spaced)) || trimmed.has(trimStamp(spaced))) spaced = { ...spaced, t: spaced.t + 1 };
+        if (spaced !== row) Object.assign(moved, { from, to: spaced.t });
         return spaced;
     });
 }
@@ -498,6 +503,8 @@ registerSyncRetention({
 
 class TradeLedgerStore {
     constructor() {
+        /** Where the last colliding fill was moved from and to (see `spaceFills`) */
+        this._movedFills = { from: 0, to: 0 };
         this.records = [];
         this.states = {};
         this.isInitialized = false;
@@ -1656,7 +1663,7 @@ class TradeLedgerStore {
         const { fills: found, states, changed } = detectFills(previous, batch, { snapshot, changedIds });
         this.states = states;
         const unsaved = [...(this._unsavedFills.get(owner)?.values() || [])].map((entry) => entry.row);
-        const fills = found.length > 0 ? spaceFills(found, [...this.records, ...unsaved]) : found;
+        const fills = found.length > 0 ? spaceFills(found, [...this.records, ...unsaved], this._movedFills) : found;
 
         let dirty = null;
         if (fills.length > 0) {
@@ -1987,6 +1994,7 @@ class TradeLedgerStore {
      * Stop recording (keeps stored data)
      */
     disable() {
+        this._movedFills = { from: 0, to: 0 };
         noteTeardown(this);
         this._capsEpoch += 1;
         try {

@@ -374,6 +374,42 @@ describe('fills of one listing read in the same millisecond', () => {
         ]);
     });
 
+    test('a sale read after two equal buys in one tick is recorded after both, and matched to both', async () => {
+        dataManagerMock.characterData = {};
+        const buy = (filled) => listing(3, filled, { isSell: false, price: 10 });
+        const sell = (filled) => listing(4, filled, { price: 20 });
+        dataManagerMock.listings = [buy(0), sell(0)];
+        await tradeLedgerStore.initialize();
+        await awaitSaves();
+        await event(buy(1));
+        await event(buy(2));
+        await event(sell(2));
+        await settle();
+        const units = (rows) => rows.map((r) => [r.listingId, r.t, r.quantity]);
+        const expected = [
+            [3, DAY3, 1],
+            [3, DAY3 + 1, 1],
+            [4, DAY3 + 1, 2],
+        ];
+        expect(units(stored())).toEqual(expected);
+
+        tradeLedgerStore.disable();
+        tradeLedgerStore.records = [];
+        await tradeLedgerStore.load();
+        expect(units(tradeLedgerStore.getRecords())).toEqual(expected);
+    });
+
+    test('a fill read on a clock set back keeps its own time after others were moved', async () => {
+        await start();
+        await event(listing(3, 1));
+        await event(listing(3, 2));
+        vi.setSystemTime(DAY3 - 60_000);
+        await event(listing(4, 1));
+        await settle();
+
+        expect(stored().find((r) => r.listingId === 4).t).toBe(DAY3 - 60_000);
+    });
+
     test('a later fill that finishes the listing is kept beside an equal one', async () => {
         await start();
         await event(listing(3, 2));
