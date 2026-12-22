@@ -1877,6 +1877,25 @@ describe('the Decompose chain/hr sort', () => {
         expect(bestItems.rowProfitPerHour(capped)).toBe(777_000);
     });
 
+    test("XP/hr is the chain step's own when the cell beside it shows that step, and sorts on it", () => {
+        fixture();
+        const fast = { ...step(500, 3600), profitPerHour: 777_000, winningCatalystHrid: '/items/prime_catalyst' };
+        market.candidates['/items/item_d'] = [fast];
+        bestItems.sortMode = 'decomposeChainPerHour';
+        const own = { ...step(500, 360), profitPerHour: 900, winningCatalystHrid: null };
+        const other = { ...row('item_u', 1), xpPerHour: 5000 };
+        open([{ ...row('item_d', 900), profitData: own, xpPerHour: 100 }, other]);
+        const xpOf = (name) =>
+            Array.from(bestItems.modal.querySelectorAll('tbody tr')).find((tr) => tr.children[1].textContent === name)
+                .lastElementChild.textContent;
+        // 3600 actions an hour at item level 0 (the fixture's gear has none), not the winner's 100
+        const stepXp = 3600 * calcXpPerAction('decompose', 0, 1);
+        expect(xpOf('item_d')).toBe(formatKMB(Math.round(stepXp)));
+
+        bestItems.modal.querySelector('th[data-mwi-col="XP/hr"]').click();
+        expect(names()).toEqual(['item_d', 'item_u']);
+    });
+
     test('a chain top step with no figure of its own leaves the row profit in the cell', () => {
         fixture();
         market.candidates['/items/item_d'] = [step(500, 360)];
