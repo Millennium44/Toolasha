@@ -1643,12 +1643,11 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
             value += consumed * dropUnitValue(price, consumable.itemHrid, 0);
         }
         if (value <= 0) continue;
-        entries.push({
-            tag: COMBAT_CONSUMABLE_TAG,
-            start,
-            end: start + Math.max(0, num(session?.durationSeconds)) * 1000,
-            value,
-        });
+        // The live stretches are device stamps, so the span is read off the device's own: when the run was last
+        // seen, and how long it had run by then. The server start stands in for a record with no such stamp
+        const length = Math.max(0, num(session?.durationSeconds)) * 1000;
+        const end = num(session?.timestamp) || start + length;
+        entries.push({ tag: COMBAT_CONSUMABLE_TAG, start: end - length, end, value });
     }
 
     addSpanExcess({ live, entries, offline, add });

@@ -25,6 +25,8 @@
  * cannot tell anybody who is away — which is the whole point of having one.
  */
 
+import { localTimeOf } from '../../core/server-clock.js';
+
 /** Milliseconds in an hour */
 const HOUR_MS = 3_600_000;
 
@@ -56,7 +58,8 @@ export function forecastLabyrinthEntries({ characterInfo, maxEntries = LABYRINTH
     const cooldownHours = Number(characterInfo.labyrinthCooldownHours);
     const timestamp = characterInfo.lastLabyrinthTimestamp;
     const parsed = timestamp ? Date.parse(timestamp) : NaN;
-    const lastEntryAt = parsed >= EARLIEST_REAL_TIMESTAMP_MS ? parsed : NaN;
+    // The server's stamp, read on this device's clock so it compares with `now`
+    const lastEntryAt = parsed >= EARLIEST_REAL_TIMESTAMP_MS ? localTimeOf(parsed) : NaN;
 
     if (!Number.isFinite(entries) || !Number.isFinite(cooldownHours) || cooldownHours <= 0) {
         return { ok: false, reason: 'incomplete labyrinth info' };

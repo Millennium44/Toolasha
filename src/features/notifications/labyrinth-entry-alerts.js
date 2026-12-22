@@ -47,6 +47,7 @@ import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
 import { forecastLabyrinthEntries } from './labyrinth-entry-forecast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
+import { serverTimeOf } from '../../core/server-clock.js';
 
 /** Master switch; nothing below it is consulted while this is off */
 export const MASTER_SETTING = 'notifications_labyrinthEntryAvailable';
@@ -167,7 +168,8 @@ class LabyrinthEntryAlerts {
         // once the server has moved `lastLabyrinthTimestamp` the projection has
         // run on to the *next* deadline and the moved stamp is the instant.
         const due = forecast.nextEntryAt != null && now >= forecast.nextEntryAt;
-        const instant = due ? forecast.nextEntryAt : (forecast.lastEntryAt ?? now);
+        // Named by the server's instant: the forecast is on this device's clock, which moves when the offset is learned
+        const instant = serverTimeOf(due ? forecast.nextEntryAt : (forecast.lastEntryAt ?? now));
         if (this.announcedAt != null && Math.abs(instant - this.announcedAt) < SAME_EVENT_TOLERANCE_MS) return null;
 
         // The projection fires before the count has moved, so the entry it is

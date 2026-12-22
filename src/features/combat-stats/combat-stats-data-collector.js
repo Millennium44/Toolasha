@@ -17,6 +17,7 @@ import {
     estimateFightingSeconds,
     UNOBSERVED_GAP_SECONDS,
 } from './consumable-reconcile.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /**
  * How long a finished run stays on the overlay.
@@ -1114,7 +1115,8 @@ class CombatStatsDataCollector {
             // start time is the server's clock and "now" is ours, so a short
             // run on a client a second or two behind measured negative — which
             // the session picker then rendered as no duration at all.
-            const combatStartTime = new Date(data.combatStartTime).getTime() / 1000;
+            // Read on this device's clock, like "now": a wrong clock otherwise stretches or zeroes the run
+            const combatStartTime = localTimeOf(new Date(data.combatStartTime).getTime()) / 1000;
             const currentTime = Date.now() / 1000;
             const durationSeconds = Number.isFinite(combatStartTime) ? Math.max(0, currentTime - combatStartTime) : 0;
 

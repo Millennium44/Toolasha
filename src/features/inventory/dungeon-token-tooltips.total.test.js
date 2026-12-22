@@ -497,3 +497,32 @@ describe('rows use the side the inventory badge uses', () => {
         expect(line.getAttribute('title')).toContain('bid price before tax');
     });
 });
+
+describe('a task shop chest priced partly from guesses', () => {
+    const render = async () => {
+        const el = labyrinthTooltip('Amount: 25', 'Task Token');
+        state.handler(el);
+        await Promise.resolve();
+        return el.querySelector('.dungeon-token-shop-injected');
+    };
+
+    test('a value-map content marks the row and the held total as an estimate', async () => {
+        state.ev['/items/large_treasure_chest'] = { expectedValue: 50_000, isPartial: false, estimatedCount: 2 };
+        const block = await render();
+        expect(block.querySelector('table').textContent).toContain('~50.0K EV');
+        expect(block.textContent).toContain('≈ ~100.0K');
+    });
+
+    test('an unpriced content marks them as a floor', async () => {
+        state.ev['/items/large_treasure_chest'] = { expectedValue: 50_000, isPartial: true, estimatedCount: 0 };
+        const block = await render();
+        expect(block.querySelector('table').textContent).toContain('≥ 50.0K EV');
+        expect(block.textContent).toContain('≈ ≥ 100.0K');
+    });
+
+    test('a whole figure carries no mark', async () => {
+        state.ev['/items/large_treasure_chest'] = { expectedValue: 50_000, isPartial: false, estimatedCount: 0 };
+        const block = await render();
+        expect(block.textContent).not.toMatch(/[~≥]/);
+    });
+});

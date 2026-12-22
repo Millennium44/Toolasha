@@ -465,6 +465,17 @@ describe('the breakdown link', () => {
         combatScore.currentPanel = null;
     });
 
+    test('hidden equipment is named on the skiller score too, folded and unfolded', () => {
+        const { profileData, scoreData } = profile(8);
+        Object.assign(scoreData, { equipmentHidden: true, hasEquipmentData: false, skillerTotal: 0 });
+        combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
+        const toggle = document.querySelector('#mwi-skiller-score-toggle');
+
+        expect(toggle.textContent).toContain('(Equipment hidden)');
+        toggle.click();
+        expect(toggle.textContent).toContain('(Equipment hidden)');
+    });
+
     test('your own profile offers a way through to the breakdown', () => {
         const { profileData, scoreData } = profile(7);
         combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
@@ -652,6 +663,28 @@ describe('sim export split button', () => {
             ['shykai', 99],
             ['milkonomy', 99],
         ]);
+    });
+
+    test.each([
+        ['hides their equipment', { hideWearableItems: true, wearableItemMap: {} }, '✓ Copied, no gear'],
+        [
+            'shows gear',
+            { wearableItemMap: { '/item_locations/head': { itemHrid: '/items/red_culinary_hat' } } },
+            '✓ Copied',
+        ],
+    ])('every export of a profile that %s says what was copied', async (_name, profile, status) => {
+        stub.profileList = [{ characterID: 99, characterName: 'Other', timestamp: Date.now(), profile }];
+        combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
+        await flush();
+
+        const sim = document.querySelector('#mwi-combat-sim-export-btn');
+        const milkonomy = document.querySelector('#mwi-milkonomy-export-btn');
+        for (const button of [sim, milkonomy]) {
+            button.click();
+            await flush();
+            expect(button.textContent).toBe(status);
+        }
+        stub.profileList = [];
     });
 
     test('pressing an export twice before its status clears still puts the button label back', async () => {

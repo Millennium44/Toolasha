@@ -106,6 +106,16 @@ export function normalizeHexColor(text) {
 }
 
 /**
+ * A string as a double-quoted attribute value. `&` first: left alone, stored text such as "&quot;" rendered as
+ * the character it names, and the next save kept that instead.
+ * @param {*} value
+ * @returns {string}
+ */
+function escapeAttribute(value) {
+    return String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+}
+
+/**
  * Clamp a number setting to the min/max declared on its input (empty/absent bounds are ignored).
  * @param {number} value
  * @param {string|number|null|undefined} min - The input's min attribute
@@ -420,6 +430,8 @@ class SettingsUI {
         this.closeSelfUseKeepList?.();
 
         this.unwatchPricingSideRows();
+        this._stopGistLinkListener?.();
+        this._stopGistLinkListener = null;
 
         // Clear state
         this.settingsPanel = null;
@@ -1146,7 +1158,7 @@ class SettingsUI {
                     <input type="text"
                         id="${settingId}"
                         class="toolasha-text-input"
-                        value="${String(value).replace(/"/g, '&quot;')}"
+                        value="${escapeAttribute(value)}"
                         placeholder="${settingDef.placeholder || ''}">
                 `;
                 if (!hasVars) return input;
@@ -1184,7 +1196,7 @@ class SettingsUI {
                     <input type="password"
                         id="${settingId}"
                         class="toolasha-text-input"
-                        value="${String(value).replace(/"/g, '&quot;')}"
+                        value="${escapeAttribute(value)}"
                         autocomplete="off"
                         spellcheck="false"
                         placeholder="${settingDef.placeholder || ''}">
@@ -1195,7 +1207,7 @@ class SettingsUI {
                 const value = currentSetting?.value ?? settingDef.default ?? [];
                 // Store as JSON string
                 const jsonValue = JSON.stringify(value);
-                const escapedValue = jsonValue.replace(/"/g, '&quot;');
+                const escapedValue = escapeAttribute(jsonValue);
 
                 return `
                     <input type="hidden"
@@ -1638,6 +1650,11 @@ class SettingsUI {
             });
             document.querySelectorAll('.toolasha-settings-group').forEach((group) => {
                 group.style.display = 'block';
+                // Fold again what the filter opened, unless it has been opened for good since
+                if (group.dataset.filterOpened) {
+                    delete group.dataset.filterOpened;
+                    group.classList.toggle('collapsed', this.collapsedGroups.has(group.dataset.group));
+                }
             });
             return;
         }
@@ -1670,6 +1687,11 @@ class SettingsUI {
             // its own to show, so the search points somewhere rather than nowhere
             const keep = visibleCount > 0 || (groupMatches && !changedOnly);
             group.style.display = keep ? 'block' : 'none';
+            // A match folded away is not shown. Opened without saving, so the fold comes back with the filter
+            if (visibleCount > 0 && group.classList.contains('collapsed')) {
+                group.classList.remove('collapsed');
+                group.dataset.filterOpened = 'true';
+            }
         });
     }
 
@@ -1905,6 +1927,7 @@ class SettingsUI {
         if (!confirmed) return;
 
         const owner = captureBulkOwner();
+        const autoDetected = this._enhanceSimAutoDetectOn();
         const applied = await applyPresets(presetIds, owner, { record: false });
         // Applied for a character that is no longer on screen: applyPreset wrote nothing, so say nothing
         if (!isBulkOwnerCurrent(owner)) return;
@@ -1923,10 +1946,10 @@ class SettingsUI {
         // A preset writes stored values even for settings the mode locks;
         // re-force them so Iron Cow wins immediately, not on its next apply
         this._reapplyModes();
-        this._syncAllCheckboxInputs();
         // A preset is a one-shot and a mode is not: whichever modes were on
         // before are still on, and the chips have to keep saying so
         this._refreshModeChips();
+        this._followEnhanceSimAutoDetect(autoDetected);
         this.applyDisabledByState();
         this.applySettingsFilter();
         this._setRestoreVisible(true);
@@ -2516,6 +2539,8 @@ class SettingsUI {
         refresh();
         // A sync elsewhere can change the link (forget a gist that is gone, discover one); redraw while
         // the box is on screen, and stop listening once the panel has gone
+        // One box listens at a time: a rebuilt panel lets the old one's listener go at once
+        this._stopGistLinkListener?.();
         const stopListening = syncManager.onLinkChange(() => {
             if (!box.isConnected) {
                 stopListening();
@@ -2523,6 +2548,7 @@ class SettingsUI {
             }
             refresh();
         });
+        this._stopGistLinkListener = stopListening;
         const say = (result) => {
             note.textContent = result?.message || '';
             note.style.color = result?.ok ? '#8c8' : '#e88';
@@ -3034,7 +3060,15 @@ class SettingsUI {
             // row's default never had would flag the row as changed forever
             const value = { enabled: enabledEl?.checked ?? true };
             if (tierEl?.value) value.tier = tierEl.value;
-            value.level = parseInt(levelEl?.value, 10) || 0;
+            // The box's min and max do not bind a typed value, and an emptied box is not a choice of +0
+            const typedLevel = parseInt(levelEl?.value, 10);
+            const keptLevel = this.currentSettings[settingId]?.value?.level ?? 0;
+            value.level = clampToInputRange(
+                Number.isFinite(typedLevel) ? typedLevel : keptLevel,
+                levelEl?.min,
+                levelEl?.max
+            );
+            if (levelEl) levelEl.value = String(value.level);
 
             // Update disabled state on sub-inputs
             const container = enabledEl?.parentElement;
@@ -3313,10 +3347,9 @@ class SettingsUI {
      * Same mechanics as the all-characters copy — same dialog, same per-character
      * checkboxes, the same whole-settings-map write — narrowed to the ids whose
      * *recorded* game mode says iron cow. A character whose mode was never
-     * recorded is skipped and named rather than guessed at, and copying onto an
-     * iron cow composes with Iron Cow Mode exactly as a manual edit does: the
-     * values land, and that character's own force-disable pass owns them from
-     * the next time its mode is applied.
+     * recorded is skipped and named rather than guessed at. The copy never moves
+     * Iron Cow Mode itself, and where either side has it on, the target keeps its
+     * own values for the settings the mode holds off.
      */
     async handleSyncIronCow() {
         const others = await this._otherKnownCharacters();
@@ -3473,7 +3506,7 @@ class SettingsUI {
                 return;
             }
             close();
-            const result = await this.config.syncSettingsToAllCharacters(selected);
+            const result = await this.config.syncSettingsToAllCharacters(selected, IRON_COW_SETTINGS);
             if (result.success) {
                 alert(describe(result.count));
             } else {
@@ -3632,11 +3665,20 @@ class SettingsUI {
                 const text = await file.text();
                 const result = await settingsStorage.importSettings(text);
 
-                if (result) {
+                if (result?.unreadable) {
+                    alert(
+                        'Failed to import settings: the settings saved on this device could not be read. ' +
+                            'Some settings may already have been imported. Reload the page and try again.'
+                    );
+                } else if (result) {
                     const msg =
                         `Settings imported successfully (${result.imported} keys imported` +
                         (result.skipped > 0 ? `, ${result.skipped} skipped from other characters` : '') +
-                        '). Please refresh the page.';
+                        '). Please refresh the page.' +
+                        (result.ignoredCredentials
+                            ? ' The GitHub token and passphrase in the file were ignored.'
+                            : '') +
+                        (result.keptSync ? ' Sync settings were left as they are.' : '');
                     alert(msg);
                     window.location.reload();
                 } else {
@@ -3670,6 +3712,7 @@ class SettingsUI {
         // The character may have changed while the snapshot saved; its switches are not ours to turn off
         if (!isBulkOwnerCurrent(owner)) return;
 
+        const autoDetected = this._enhanceSimAutoDetectOn();
         const off = {};
         for (const id of Object.keys(snapshot)) off[id] = false;
         writeCheckboxValues(off);
@@ -3678,8 +3721,8 @@ class SettingsUI {
         }
 
         this._reapplyModes();
-        this._syncAllCheckboxInputs();
         this._refreshModeChips();
+        this._followEnhanceSimAutoDetect(autoDetected);
         this.applyDisabledByState();
         this.applySettingsFilter();
         this._setRestoreVisible(true, restoreBtn);
@@ -3696,6 +3739,7 @@ class SettingsUI {
         const snapshot = await loadBulkSnapshot(owner);
         if (!snapshot || !isBulkOwnerCurrent(owner)) return;
 
+        const autoDetected = this._enhanceSimAutoDetectOn();
         writeCheckboxValues(snapshot);
         for (const [id, value] of Object.entries(snapshot)) {
             if (this.currentSettings[id]) this.currentSettings[id].isTrue = value;
@@ -3703,12 +3747,31 @@ class SettingsUI {
         await clearBulkSnapshot(owner);
 
         this._reapplyModes();
-        this._syncAllCheckboxInputs();
         // Restore undoes the last bulk write, which never included a mode
         this._refreshModeChips();
+        this._followEnhanceSimAutoDetect(autoDetected);
         this.applyDisabledByState();
         this.applySettingsFilter();
         this._setRestoreVisible(false, restoreBtn);
+    }
+
+    /** @returns {boolean} Whether the enhancement simulator is showing detected gear */
+    _enhanceSimAutoDetectOn() {
+        return Boolean(this.config.settingsMap.enhanceSim_autoDetect?.isTrue);
+    }
+
+    /**
+     * After a bulk write, redraw the checkboxes, and the gear rows between stored and detected values. Stored
+     * values go back first, so the redraw lands on them, and detection is laid over the result: the other order
+     * showed a detected tick while the setting was stored off.
+     * @param {boolean} wasOn - Auto-detect before the write
+     */
+    _followEnhanceSimAutoDetect(wasOn) {
+        const on = this._enhanceSimAutoDetectOn();
+        if (wasOn) this.restoreEnhanceSimSavedValues();
+        this._syncAllCheckboxInputs();
+        if (on) this.populateEnhanceSimFromDetection();
+        if (on || wasOn) this.updateEnhanceSimSummary();
     }
 
     /**
@@ -4667,6 +4730,11 @@ class SettingsUI {
                 `;
                 buyInput.addEventListener('change', () => {
                     const val = buyInput.value.trim();
+                    // Text the box cannot read ("1,5") reads as empty, which would clear the price
+                    if (buyInput.validity?.badInput || Number(val) < 0) {
+                        buyInput.value = workingOverrides[key].buy ?? '';
+                        return;
+                    }
                     if (val === '') {
                         delete workingOverrides[key].buy;
                     } else {
@@ -4697,6 +4765,10 @@ class SettingsUI {
                 `;
                 sellInput.addEventListener('change', () => {
                     const val = sellInput.value.trim();
+                    if (sellInput.validity?.badInput || Number(val) < 0) {
+                        sellInput.value = workingOverrides[key].sell ?? '';
+                        return;
+                    }
                     if (val === '') {
                         delete workingOverrides[key].sell;
                     } else {
@@ -4756,7 +4828,7 @@ class SettingsUI {
                 }
             }
 
-            const enhLevel = parseInt(enhInput.value) || 0;
+            const enhLevel = Math.min(20, Math.max(0, parseInt(enhInput.value) || 0));
             const key = `${selection.itemHrid}:${enhLevel}`;
 
             if (!workingOverrides[key]) {

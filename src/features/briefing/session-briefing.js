@@ -91,6 +91,7 @@ import { noticePanel } from '../notifications/notice-log-panel.js';
 import marketUndercutAlerts from '../notifications/market-undercut-alerts.js';
 import enhancementTracker from '../enhancement/enhancement-tracker.js';
 import { guildXpTracker, consumablesPanel } from '../../utils/bundle-bridge.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /** The setting that turns the whole thing on */
 export const MASTER_SETTING = 'sessionBriefing';
@@ -398,7 +399,7 @@ function readCommunityBuffs() {
                     .split('/')
                     .pop() ||
                 'A buff',
-            expiresAt: Date.parse(buff.expireTime ?? ''),
+            expiresAt: localTimeOf(Date.parse(buff.expireTime ?? '')),
         }))
         .filter((buff) => Number.isFinite(buff.expiresAt));
 }

@@ -10,6 +10,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 import { getSettingDefinition } from '../../core/settings-schema.js';
 
 const game = vi.hoisted(() => ({
@@ -389,5 +390,51 @@ describe('the settings schema backs what the feature reads', () => {
 
         // The caveat belongs on the toggle, next to the claim it qualifies
         expect(getSettingDefinition(MASTER_SETTING).help).toMatch(/projection, not an observation/i);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        learnServerClock(SERVER);
+    };
+
+    beforeEach(async () => {
+        learn();
+        game.settings = { [MASTER_SETTING]: true, [LEAD_HOURS_SETTING]: 3 };
+        game.notified = [];
+        game.notifyResult = { fired: true, channels: ['toast'] };
+        // One slot free, the last task an hour ago on a 3h cadence: full in 2h
+        game.characterData = {
+            characterInfo: { taskSlotCap: 6, taskCooldownHours: 3, lastTaskTimestamp: at(-HOUR), unreadTaskCount: 0 },
+        };
+        game.characterQuests = Array.from({ length: 5 }, () => ({ ...boardTask }));
+        taskSlotAlerts.disable();
+        await taskSlotAlerts.initialize();
+    });
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('the board fills in two hours, and is announced once under one name', () => {
+        game.notified = [];
+        taskSlotAlerts.announcedFillsAt = null;
+
+        taskSlotAlerts.check();
+
+        expect(game.notified).toHaveLength(1);
+        expect(game.notified[0].message).toContain('2h');
+        expect(game.notified[0].key).toContain(String(Math.round((SERVER + 2 * HOUR) / 60_000)));
+        expect(taskSlotAlerts.forecast(Date.now()).msUntilFull).toBe(2 * HOUR);
     });
 });

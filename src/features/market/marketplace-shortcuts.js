@@ -18,6 +18,7 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { isMobileMode } from '../../utils/mobile.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { GAME } from '../../utils/selectors.js';
+import { serverNow } from '../../core/server-clock.js';
 
 /** Press events kept inside the portaled panel so the game's click-away closer never sees them. */
 const PANEL_PRESS_EVENTS = ['touchstart', 'touchend', 'mousedown', 'mouseup', 'pointerdown', 'pointerup'];
@@ -264,7 +265,7 @@ class MarketplaceShortcuts {
                     : orderBooks[enhancementLevel];
                 const topAsk = orderBook?.asks?.[0];
                 if (topAsk?.createdTimestamp) {
-                    const ageMs = Date.now() - new Date(topAsk.createdTimestamp).getTime();
+                    const ageMs = serverNow() - new Date(topAsk.createdTimestamp).getTime();
                     if (ageMs > 0) {
                         const ageStr = formatRelativeTime(ageMs);
                         ageHtml = `<div style="font-size: 0.7em; opacity: 0.7; margin-top: 1px;">Top ask: ~${ageStr}</div>`;
@@ -855,39 +856,11 @@ class MarketplaceShortcuts {
         this.timerRegistry.scheduleTimeout(() => {
             if (modal.querySelector('.mwi-owned-count')) return;
 
-            // Extract item HRID from the SVG icon in the modal
-            const useEl = modal.querySelector('svg use[href], svg use[xlink\\:href]');
-            if (!useEl) return;
-            const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href');
-            if (!href) return;
-            const idMatch = href.match(/#(.+)$/);
-            if (!idMatch) return;
-            const itemSlug = idMatch[1];
-            const itemHrid = `/items/${itemSlug}`;
-
-            // Determine enhancement level from modal (if present)
-            let enhancementLevel = 0;
-            const allInputs = modal.querySelectorAll('input');
-            for (const input of allInputs) {
-                const parent = input.closest('div');
-                if (parent?.textContent?.includes('Enhancement Level')) {
-                    enhancementLevel = parseInt(input.value) || 0;
-                    break;
-                }
-            }
-
-            // Look up inventory count for this specific item + enhancement level
-            const inventory = dataManager.characterItems || [];
-            let count = 0;
-            for (const item of inventory) {
-                if (
-                    item.itemHrid === itemHrid &&
-                    (item.enhancementLevel || 0) === enhancementLevel &&
-                    item.itemLocationHrid === '/item_locations/inventory'
-                ) {
-                    count += item.count || 0;
-                }
-            }
+            // The dialog stays open while its enhancement level is changed, so the count is read again after
+            // any press or typing in it
+            const readOwned = () => this.readOwnedCount(modal);
+            const count = readOwned();
+            if (count === null) return;
 
             // Inject below the "Price" label area, before "Quantity"
             const quantityInput = this.findQuantityInput(modal);
@@ -902,7 +875,62 @@ class MarketplaceShortcuts {
             ownedEl.style.cssText = `text-align: center; font-size: 13px; color: ${config.COLOR_TEXT_SECONDARY}; margin: 4px 0;`;
             ownedEl.innerHTML = `Owned: <span style="color: ${config.COLOR_ACCENT}; font-weight: 600;">${formatWithSeparator(count)}</span>`;
             quantityRow.insertAdjacentElement('beforebegin', ownedEl);
+
+            const repaint = () => {
+                if (!ownedEl.isConnected) return;
+                const next = readOwned();
+                if (next === null) return;
+                const value = ownedEl.querySelector('span');
+                const text = formatWithSeparator(next);
+                if (value.textContent !== text) value.textContent = text;
+            };
+            modal.addEventListener('input', repaint, true);
+            // The level buttons set the field through React, which fires no input event
+            modal.addEventListener('click', () => this.timerRegistry.scheduleTimeout(repaint, 0), true);
         }, 100);
+    }
+
+    /**
+     * How many of the dialog's item, at the enhancement level it asks for, are in the inventory.
+     * @param {HTMLElement} modal - Modal container element
+     * @returns {number|null} Null when the dialog names no item
+     */
+    readOwnedCount(modal) {
+        // Extract item HRID from the SVG icon in the modal
+        const useEl = modal.querySelector('svg use[href], svg use[xlink\\:href]');
+        if (!useEl) return null;
+        const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href');
+        if (!href) return null;
+        const idMatch = href.match(/#(.+)$/);
+        if (!idMatch) return null;
+        const itemSlug = idMatch[1];
+        const itemHrid = `/items/${itemSlug}`;
+
+        // Determine enhancement level from modal (if present)
+        let enhancementLevel = 0;
+        const allInputs = modal.querySelectorAll('input');
+        for (const input of allInputs) {
+            const parent = input.closest('div');
+            if (parent?.textContent?.includes('Enhancement Level')) {
+                enhancementLevel = parseInt(input.value) || 0;
+                break;
+            }
+        }
+
+        // Look up inventory count for this specific item + enhancement level
+        const inventory = dataManager.characterItems || [];
+        let count = 0;
+        for (const item of inventory) {
+            if (
+                item.itemHrid === itemHrid &&
+                (item.enhancementLevel || 0) === enhancementLevel &&
+                item.itemLocationHrid === '/item_locations/inventory'
+            ) {
+                count += item.count || 0;
+            }
+        }
+
+        return count;
     }
 
     /**
@@ -1068,6 +1096,9 @@ class MarketplaceShortcuts {
                     e.stopPropagation();
                     withInput((input) => {
                         const current = parseItemCount(input.value, 0);
+                        // Nothing to halve in an empty box; the floor of 1 would fill a price or
+                        // quantity the player never entered
+                        if (!(current > 0)) return;
                         setReactInputValue(input, Math.max(1, Math.floor(current / 2)));
                     });
                 });
@@ -1083,6 +1114,7 @@ class MarketplaceShortcuts {
                     e.stopPropagation();
                     withInput((input) => {
                         const current = parseItemCount(input.value, 0);
+                        if (!(current > 0)) return;
                         setReactInputValue(input, current * 2);
                     });
                 });

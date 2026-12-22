@@ -485,7 +485,7 @@ describe('a device whose clock runs ahead (#1227)', () => {
     });
 
     test('its removal loses to a re-add on a correct clock within the skew window', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../core/server-clock.js');
         const { stampAfter } = await import('./deletion-tombstones.js');
         const { withRemovals } = await import('./watchlist.js');
 
@@ -493,7 +493,7 @@ describe('a device whose clock runs ahead (#1227)', () => {
         vi.useFakeTimers();
         vi.setSystemTime(T + 2 * HOUR);
         resetServerClock();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
         const a = { entries: [], removed: withRemovals(undefined, ['/items/x']) };
 
         // B, correct, adds the item 30 minutes after the removal

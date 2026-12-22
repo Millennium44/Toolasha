@@ -16,6 +16,7 @@
 
 import config from '../../core/config.js';
 import { formatRelativeTime, formatDateTime } from '../../utils/formatters.js';
+import { serverNow } from '../../core/server-clock.js';
 
 /** The one setting behind every listing-age display */
 export const LISTING_AGE_SETTING = 'market_listingAge';
@@ -55,7 +56,7 @@ export function showsMyListingsAge() {
 export function formatListingTimestamp(timestamp) {
     const ageFormat = config.getSettingValue('market_listingAgeFormat', 'datetime');
     if (ageFormat === 'elapsed') {
-        return formatRelativeTime(Date.now() - timestamp);
+        return formatRelativeTime(serverNow() - timestamp);
     }
     return formatDateTime(new Date(timestamp));
 }
