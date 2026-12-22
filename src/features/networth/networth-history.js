@@ -38,6 +38,21 @@ const MARKER_REPAIR_PREFIX = 'networthMarkerRepair';
 /** The include switch whose 3.92.0 widening the seal scroll repair marks */
 const LAB_SWITCH = 'networth_includeLabyrinthTokens';
 const SNAPSHOT_INTERVAL = 60 * 60 * 1000; // 1 hour
+/**
+ * The recorded figures besides `total` that compaction compares. A move between them (coins into a buy listing,
+ * for one) leaves the total as it was, and the reading that shows it is not a repeat.
+ */
+const COMPOSITION_FIELDS = [
+    'nonExcluded',
+    'gold',
+    'inventory',
+    'equipment',
+    'listings',
+    'house',
+    'abilities',
+    'guildShrines',
+    'tax',
+];
 const MAX_DETAIL_SNAPSHOTS = 25; // ~24h of hourly snapshots + 1 buffer
 
 /**
@@ -791,9 +806,9 @@ class NetworthHistory {
     }
 
     /**
-     * Append a snapshot and compact consecutive identical totals.
-     * If 3+ consecutive entries share the same total (and the same tax, where stamped), keep only the first and
-     * last.
+     * Append a snapshot and compact consecutive identical readings.
+     * If 3+ consecutive entries share the same total (and the same composition figures and tax, where both
+     * carry them), keep only the first and last.
      * @param {Object} snapshot - Snapshot object with t, total, and breakdown fields
      */
     pushSnapshot(snapshot) {
@@ -808,7 +823,12 @@ class NetworthHistory {
         // gross flat while the after-tax figure moves, and the forecast reads those daily changes
         const sameAsCurrent = (point) =>
             point.total === currentTotal &&
-            !(Number.isFinite(point.tax) && Number.isFinite(snapshot.tax) && point.tax !== snapshot.tax);
+            !COMPOSITION_FIELDS.some(
+                (field) =>
+                    Number.isFinite(point[field]) &&
+                    Number.isFinite(snapshot[field]) &&
+                    point[field] !== snapshot[field]
+            );
         while (runStart > 0 && sameAsCurrent(this.history[runStart - 1])) {
             runStart--;
         }
