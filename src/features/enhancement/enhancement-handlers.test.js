@@ -1349,3 +1349,27 @@ describe('a character switch in the middle of an attempt', () => {
         expect(state.calls.at(-1)).toEqual(['success', 5, 6, false]);
     });
 });
+
+describe('a completion from another queue action, with no queue update in between', () => {
+    test('ends the stored run where it was last seen and is not scored into it', async () => {
+        state.current = {
+            id: 'old',
+            itemHrid: '/items/enchanted_cloak_refined',
+            targetLevel: 15,
+            protectFrom: 2,
+            currentLevel: 9,
+            totalXP: 0,
+            lastUpdateTime: 5000,
+            lastAttempt: { actionId: 'a1', level: 9, currentCount: 40, timestamp: 5000 },
+        };
+
+        // Reconnected: the queue now holds another copy of the same item under a new action
+        const next = attempt(3, 7);
+        next.endCharacterAction.id = 'a2';
+        await state.handlers.action_completed(next);
+
+        expect(state.calls[0]).toEqual(['finalize', 5000]);
+        expect(state.calls[1][0]).toBe('start');
+        expect(state.calls.some(([kind]) => kind === 'success' || kind === 'failure')).toBe(false);
+    });
+});

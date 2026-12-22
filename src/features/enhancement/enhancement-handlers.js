@@ -770,9 +770,16 @@ async function handleEnhancementResult(action, data) {
         let currentSession = enhancementTracker.getCurrentSession();
         let isNewSession = false;
 
-        // A session for a different item ends here; this attempt starts the next one
-        if (currentSession && currentSession.itemHrid !== itemHrid) {
-            await enhancementTracker.finalizeCurrentSession();
+        // A session for a different item ends here; this attempt starts the next one. So does one
+        // recorded on a different queue action: that run changed where no actions_updated reached
+        // this page (a dropped connection), and it ended when it was last seen, not now
+        const last = currentSession?.lastAttempt;
+        const otherRun = last?.actionId != null && action.id != null && last.actionId !== action.id;
+        if (currentSession && (currentSession.itemHrid !== itemHrid || otherRun)) {
+            const lastSeen = otherRun
+                ? Math.max(currentSession.lastUpdateTime || 0, last.timestamp || 0) || undefined
+                : undefined;
+            await enhancementTracker.finalizeCurrentSession(lastSeen);
             if (!sameCharacter()) return;
             currentSession = await startSessionFor(action, itemHrid, newLevel, baselineLevel, baselineSeenAt);
             if (!currentSession) return;
