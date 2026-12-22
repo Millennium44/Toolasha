@@ -242,6 +242,26 @@ describe('the widget under the button belongs to the item on screen', () => {
         }
     });
 
+    test('a row the game replaced or removed does not leave its line behind', () => {
+        const { buttons, cleanup } = panel('cheese');
+        try {
+            const result = { nstar: 100, cumulativeQuantity: 100, thresholdPrice: 1, hitBookEnd: false };
+            marketDepthCap.renderDepthCap(buttons, result, 1000);
+            const replacement = buttons.cloneNode(true);
+            buttons.replaceWith(replacement);
+            bridge.context = null;
+            marketDepthCap.processOrderBook();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
+
+            marketDepthCap.renderDepthCap(replacement, result, 1000);
+            replacement.remove();
+            marketDepthCap.processOrderBook();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
+        } finally {
+            cleanup();
+        }
+    });
+
     test('switched on with the book already open: the figure is drawn from the data manager, with no new push', () => {
         vi.useFakeTimers();
         const { cleanup } = panel('cheese');

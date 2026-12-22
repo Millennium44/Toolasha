@@ -175,7 +175,10 @@ class MarketDepthCap {
     processOrderBook(_container) {
         if (!config.getSetting('market_depthCapEnabled')) return;
         const buttonContainer = document.querySelector(GAME.MARKETPLACE_NEW_LISTING_BUTTONS);
-        if (!buttonContainer) return;
+        if (!buttonContainer) {
+            this.removeLine();
+            return;
+        }
         if (buttonContainer.classList.contains('mwi-depth-cap-set')) return;
 
         // The button container is shared between items and enhancement levels —
@@ -185,7 +188,7 @@ class MarketDepthCap {
         // otherwise a "Sell depth: 4,000 actions" computed for the chest you
         // were just looking at stays on screen, now captioned by a different
         // item's order book.
-        const forget = () => this.drawnLine(buttonContainer)?.remove();
+        const forget = () => this.removeLine();
 
         const itemHrid = this.getCurrentItemHrid();
         if (!itemHrid) {
@@ -227,15 +230,15 @@ class MarketDepthCap {
     }
 
     /**
-     * @param {HTMLElement} buttonContainer - The new-listing button row
-     * @returns {Element|null} The line drawn under that row, if any
+     * Take down the drawn line, wherever it is: it is a sibling of the button row, so it outlives a row the game
+     * replaces or removes.
      */
-    drawnLine(buttonContainer) {
-        return buttonContainer.parentElement?.querySelector(':scope > .mwi-depth-cap') ?? null;
+    removeLine() {
+        document.querySelectorAll('.mwi-depth-cap').forEach((el) => el.remove());
     }
 
     renderDepthCap(buttonContainer, result, bestBidPrice) {
-        this.drawnLine(buttonContainer)?.remove();
+        this.removeLine();
 
         // Nothing to say when there is no threshold, or when the best bid clears it but the book
         // is too thin to absorb one action (no "below break-even" claim to make there)
