@@ -465,6 +465,17 @@ describe('the breakdown link', () => {
         combatScore.currentPanel = null;
     });
 
+    test('hidden equipment is named on the skiller score too, folded and unfolded', () => {
+        const { profileData, scoreData } = profile(8);
+        Object.assign(scoreData, { equipmentHidden: true, hasEquipmentData: false, skillerTotal: 0 });
+        combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
+        const toggle = document.querySelector('#mwi-skiller-score-toggle');
+
+        expect(toggle.textContent).toContain('(Equipment hidden)');
+        toggle.click();
+        expect(toggle.textContent).toContain('(Equipment hidden)');
+    });
+
     test('your own profile offers a way through to the breakdown', () => {
         const { profileData, scoreData } = profile(7);
         combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
