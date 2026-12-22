@@ -769,6 +769,7 @@ async function handleEnhancementResult(action, data) {
 
         let currentSession = enhancementTracker.getCurrentSession();
         let isNewSession = false;
+        let isExtended = false;
 
         // A session for a different item ends here; this attempt starts the next one. So does one
         // recorded on a different queue action: that run changed where no actions_updated reached
@@ -807,6 +808,7 @@ async function handleEnhancementResult(action, data) {
                 await enhancementTracker.extendSessionTarget(extendableSessionId, newTarget);
                 if (!sameCharacter()) return;
                 currentSession = enhancementTracker.getCurrentSession();
+                isExtended = true;
 
                 enhancementUI.switchToSession(extendableSessionId);
                 enhancementUI.scheduleUpdate();
@@ -820,6 +822,9 @@ async function handleEnhancementResult(action, data) {
             }
         }
         if (!currentSession || !sameCharacter()) return;
+        // The session now belongs to this attempt's run. A queue id left over from before a dropped
+        // connection would read at the next actions_updated as a new run and end it mid-run
+        if (isNewSession || isExtended) trackedEnhanceActionId = action.id ?? null;
 
         // The level the attempt started from: the queue row seen just before it when there was
         // one, else the level the session's previous attempt ended at — provided that attempt

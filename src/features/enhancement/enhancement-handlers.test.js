@@ -1373,3 +1373,45 @@ describe('a completion from another queue action, with no queue update in betwee
         expect(state.calls.some(([kind]) => kind === 'success' || kind === 'failure')).toBe(false);
     });
 });
+
+describe('a queue update after a session changed hands with no queue update', () => {
+    const row = (id, ordinal) => cachedEnhanceAction({ id, ordinal });
+    const completion = (id, level, count) => {
+        const message = attempt(level, count);
+        message.endCharacterAction.id = id;
+        return message;
+    };
+    const queueBehindB = async () => {
+        state.actions = [row('a2', 1), row('a3', 2)];
+        await state.handlers.actions_updated({ endCharacterActions: [row('a3', 2)] });
+    };
+    const trackA = async () => {
+        state.actions = [row('a1', 0)];
+        await state.handlers.actions_updated({ endCharacterActions: [row('a1', 0)] });
+        await state.handlers.action_completed(completion('a1', 5, 1));
+        trackerMock.finalizeCurrentSession.mockClear();
+    };
+
+    test('the session started for the new run is not ended mid-run', async () => {
+        await trackA();
+        // Reconnected: a2 replaced a1 and no actions_updated said so
+        await state.handlers.action_completed(completion('a2', 3, 7));
+        expect(trackerMock.finalizeCurrentSession).toHaveBeenCalledTimes(1);
+
+        await queueBehindB();
+
+        expect(trackerMock.finalizeCurrentSession).toHaveBeenCalledTimes(1);
+    });
+
+    test('nor is a session extended for the new run', async () => {
+        await trackA();
+        state.current = null;
+        trackerMock.findExtendableSession = () => 'old_session';
+        await state.handlers.action_completed(completion('a2', 6, 7));
+        trackerMock.findExtendableSession = () => null;
+
+        await queueBehindB();
+
+        expect(trackerMock.finalizeCurrentSession).not.toHaveBeenCalled();
+    });
+});
