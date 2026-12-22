@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alerts and trackers during a reconnect
+
+- Alerts and trackers no longer miss or misread what happens while the game is reconnecting, such as your action queue running empty.
+
 ### Figures keep up after reconnects and character switches
 
 - Gear you took off, or a scroll that ran out, while you were disconnected no longer counts after reconnecting.
