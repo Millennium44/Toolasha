@@ -1746,7 +1746,7 @@ class AlchemyBestItems {
             case 'Profit/action':
                 return this.rowProfitPerAction(item);
             case 'XP/hr':
-                return item.xpPerHour;
+                return this.rowXpPerHour(item);
             default:
                 return null;
         }
@@ -1926,6 +1926,21 @@ class AlchemyBestItems {
      */
     rowProfitPerHour(item) {
         return this.differentChainStep(item)?.figure ?? item.profitPerHour;
+    }
+
+    /**
+     * The XP per hour the XP/hr column shows: the row's own, or, where a chain sort shows another setup's first
+     * step, that step's, so the Catalyst, Profit/hr and XP/hr cells all describe one setup.
+     * @param {Object} item - A ranking row
+     * @returns {number}
+     */
+    rowXpPerHour(item) {
+        if (this.differentChainStep(item) === null) return item.xpPerHour;
+        const top = this.chainTopFor(item.itemHrid);
+        const actionsPerHour = Number(top?.actionsPerHour);
+        if (!(actionsPerHour > 0)) return item.xpPerHour;
+        const level = dataManager.getItemDetails(item.itemHrid)?.itemLevel || 0;
+        return actionsPerHour * calcXpPerAction('decompose', level, top.successRate);
     }
 
     /**
@@ -2993,7 +3008,7 @@ class AlchemyBestItems {
 
             // XP/hr
             const xpTd = document.createElement('td');
-            xpTd.textContent = formatKMB(Math.round(item.xpPerHour));
+            xpTd.textContent = formatKMB(Math.round(this.rowXpPerHour(item)));
             xpTd.style.cssText = 'padding: 4px 8px; text-align: right; color: #93c5fd;';
             row.appendChild(xpTd);
 
