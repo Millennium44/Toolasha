@@ -131,7 +131,8 @@ class ViewActionButton {
             e.preventDefault();
             e.stopPropagation();
             this.pendingActionCount = this._extractRequiredCount(actionMenu, itemHrid, itemName);
-            navigateToItem(itemHrid);
+            // Nothing opened: the count box on screen belongs to the action already there
+            if (!navigateToItem(itemHrid)) return;
             this._fillActionCountAfterNavigation();
         });
 
