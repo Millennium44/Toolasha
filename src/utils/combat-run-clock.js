@@ -12,6 +12,7 @@
  */
 import dataManager from '../core/data-manager.js';
 import { runningCombatAction } from './combat-actions.js';
+import { localTimeOf } from '../core/server-clock.js';
 
 /**
  * Seconds the live run has been going.
@@ -23,7 +24,8 @@ import { runningCombatAction } from './combat-actions.js';
 export function liveRunSeconds(data, now = Date.now()) {
     const fallback = data?.durationSeconds || 0;
     if (!data?.combatStartTime) return fallback;
-    const startMs = new Date(data.combatStartTime).getTime();
+    // The start is the server's stamp; `now` and `data.timestamp` are this device's
+    const startMs = localTimeOf(new Date(data.combatStartTime).getTime());
     if (!Number.isFinite(startMs)) return fallback;
 
     let endMs = now;

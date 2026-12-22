@@ -9,6 +9,7 @@
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 
 const store = vi.hoisted(() => ({
     saved: null,
@@ -723,5 +724,44 @@ describe('connection-interrupted flag', () => {
         await collector.onSocketClosed(FIRST);
 
         expect(store.writes).toEqual([]);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+    };
+
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a new battle measures the run on the clock the trackers use', async () => {
+        learn();
+        fighting(ZONE);
+        collector.consumableTracker.startTime = Date.now() - 600_000;
+        collector.consumableTracker.actualConsumed = { '/items/tea': 3 };
+        collector.consumableTracker.runKey = at(-900_000);
+
+        await collector.onNewBattle({
+            battleId: 5,
+            combatStartTime: at(-900_000),
+            players: [{ character: { id: 'me', name: 'Millennium44' }, loot: {}, consumables: [] }],
+        });
+
+        expect(collector.latestCombatData.durationSeconds).toBe(900);
+        // A run measured short would read as a new one and throw the counts away
+        expect(collector.consumableTracker.actualConsumed).toEqual({ '/items/tea': 3 });
     });
 });
