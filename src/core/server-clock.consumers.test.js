@@ -26,6 +26,7 @@ vi.mock('./config.js', () => ({
 
 const { observeMessage, resetServerClock } = await import('./server-clock.js');
 const { liveRunSeconds } = await import('../utils/combat-run-clock.js');
+const { forecastLabyrinthEntries } = await import('../features/notifications/labyrinth-entry-forecast.js');
 
 const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
 const MINUTE = 60_000;
@@ -52,6 +53,14 @@ describe.each([
     test('a combat run that started ten minutes ago has run ten minutes', () => {
         learn();
         expect(liveRunSeconds({ combatStartTime: at(-10 * MINUTE) })).toBe(600);
+    });
+
+    test('a labyrinth entry due in two hours is due in two hours', () => {
+        learn();
+        const forecast = forecastLabyrinthEntries({
+            characterInfo: { labyrinthEntries: 1, labyrinthCooldownHours: 3, lastLabyrinthTimestamp: at(-HOUR) },
+        });
+        expect(forecast.msUntilNext).toBe(2 * HOUR);
     });
 
     test('before any stamp has been seen the device clock is used as it is', () => {

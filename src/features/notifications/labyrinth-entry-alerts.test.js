@@ -7,6 +7,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 
 const game = vi.hoisted(() => ({
     settings: {},
@@ -242,6 +243,33 @@ describe('labyrinth entry alerts', () => {
         goOnline();
         expect(labyrinthEntryAlerts.check()?.fired).toBe(true);
         expect(labyrinthEntryAlerts.check()).toBeNull();
+        expect(game.notified).toHaveLength(1);
+    });
+});
+
+describe('labyrinth entry alerts on a device 3 hours fast', () => {
+    afterEach(() => {
+        labyrinthEntryAlerts.disable();
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('one regeneration is announced once, though the clock offset is learned between two checks', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW + 3 * HOUR);
+        resetServerClock();
+        game.settings = { [MASTER_SETTING]: true };
+        game.notified = [];
+        game.notifyResult = { fired: true, channels: ['toast'] };
+        labyrinthEntryAlerts.lastEntries = null;
+        labyrinthEntryAlerts.announcedAt = null;
+        stock({ entries: 1, lastHoursAgo: 49 });
+        labyrinthEntryAlerts.check({ seed: true });
+        labyrinthEntryAlerts.check();
+
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: new Date(NOW).toISOString() } });
+        labyrinthEntryAlerts.check();
+
         expect(game.notified).toHaveLength(1);
     });
 });
