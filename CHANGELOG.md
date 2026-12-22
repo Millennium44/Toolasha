@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Settings files no longer carry your GitHub token
+
+- Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file never takes them either; yours stay as they are.
+- Importing now restores device-wide settings such as colors, and a damaged file is refused instead of replacing your settings.
+
+### Small fixes in settings
+
+- Search shows matches inside folded groups.
+- The custom price editor no longer saves negative prices, or clears one you mistyped.
+- Copying settings no longer switches Iron Cow mode off on an iron cow.
+- Enhancing gear levels stay within 0-20, and All Off no longer leaves detected gear on screen.
+
 ### Your last change wins after a lost storage connection
 
 A pin, exclusion or saved list changed twice around a lost storage connection now keeps the last change, and an overlay change made while storage is unreachable is saved once it is back.
