@@ -11,6 +11,7 @@ import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vi
 import * as mathjs from 'mathjs';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { calculateSuccessXP } from './enhancement-xp.js';
+import { formatKMB } from '../../utils/formatters.js';
 
 const ITEM = '/items/test_sword';
 const MASTER_ALCHEMY_CHARM = '/items/master_alchemy_charm';
@@ -1415,5 +1416,22 @@ describe('compareProtectionCosts: a chosen protection against the best plan, on 
             protectionItemHrid: '/items/unpriced_guard',
         });
         expect(compared.own.unpriced).toBe(true);
+    });
+});
+
+describe('buildEnhancementTooltipHTML: the Count total of a recipe that costs coins', () => {
+    test('counts items only, not the coin amount', () => {
+        const data = calculateEnhancementPath(MASTER_ALCHEMY_CHARM, 1, enhancingConfig);
+        const materials = data.optimalStrategy.materialBreakdown;
+        const coins = materials.find((row) => row.itemHrid === '/items/coin');
+        expect(coins.totalQuantity).toBeGreaterThan(1000);
+        const items = materials
+            .filter((row) => row !== coins)
+            .reduce((sum, row) => sum + row.totalQuantity, 1 + (data.optimalStrategy.protectionCount || 0));
+
+        const out = buildEnhancementTooltipHTML(data);
+        const total = out.match(/>Total<\/td><td[^>]*>([^<]*)<\/td>/)?.[1];
+
+        expect(total).toBe(formatKMB(items));
     });
 });
