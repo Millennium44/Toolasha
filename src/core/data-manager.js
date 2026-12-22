@@ -199,6 +199,18 @@ function mergeCollectionRows(held, delta) {
     return merged;
 }
 
+/**
+ * Whether two item records are the same inventory row. The game keys its rows by `hash`
+ * (character, location, item and enhancement level); `id` stands in where a record has none.
+ * @param {Object} a - Item record
+ * @param {Object} b - Item record
+ * @returns {boolean} True when they are the same row, or when neither key can tell them apart
+ */
+function isSameItemRow(a, b) {
+    if (a.hash && b.hash) return a.hash === b.hash;
+    return a.id === undefined || b.id === undefined || a.id === b.id;
+}
+
 /** The localStorage key the game keeps its compressed client data under (`localStorageUtil.Keys.initClientData`) */
 const GAME_CLIENT_DATA_KEY = 'initClientData';
 
@@ -2469,7 +2481,10 @@ class DataManager {
         for (const item of items) {
             if (item.itemLocationHrid !== '/item_locations/inventory') {
                 if (item.count === 0) {
-                    this.characterEquipment.delete(item.itemLocationHrid);
+                    // A swap sends the arriving piece and the departing one as two rows, in either order: as in
+                    // the game's own handler, only the row still held in the slot empties it
+                    const held = this.characterEquipment.get(item.itemLocationHrid);
+                    if (held && isSameItemRow(held, item)) this.characterEquipment.delete(item.itemLocationHrid);
                 } else {
                     this.characterEquipment.set(item.itemLocationHrid, item);
                 }
