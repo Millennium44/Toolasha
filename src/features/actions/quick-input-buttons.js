@@ -549,6 +549,9 @@ class QuickInputButtons {
         this._releaseDetachedPanels();
 
         let actionDetails = null;
+        // While the panel is being drawn the figures just read are the current ones (and the scroll
+        // simulation is armed); afterwards every press reads them again, see currentRates below
+        let building = true;
         try {
             // Check if already injected for this same action
             const actionNameElement = context.nameElement;
@@ -634,6 +637,13 @@ class QuickInputButtons {
                 (efficiencyBreakdown?.effectiveRequirement ?? 0) - (efficiencyBreakdown?.effectiveLevel ?? 0)
             );
             let levelContext = null;
+
+            // The panel is drawn once per action and stays open while levels are gained, teas run
+            // out and buffs end, so what a press writes into the queue box is worked out then
+            const currentRates = () =>
+                building
+                    ? { actionTime, totalEfficiency, efficiencyMultiplier, levelEfficiencyDeficit, levelContext }
+                    : this._readRates(actionDetails, gameData);
 
             // Find the container to insert after (same as original MWI Tools)
             const inputContainer = numberInput.parentNode.parentNode.parentNode;
@@ -861,16 +871,18 @@ class QuickInputButtons {
                 margin-top: 4px;
             `;
 
-                const computeTotalSeconds = (queueCount) =>
-                    levelContext
+                const computeTotalSeconds = (queueCount) => {
+                    const rates = currentRates();
+                    return rates.levelContext
                         ? computeProgressiveQueueTime(
                               queueCount,
-                              levelContext,
-                              totalEfficiency,
-                              actionTime,
-                              levelEfficiencyDeficit
+                              rates.levelContext,
+                              rates.totalEfficiency,
+                              rates.actionTime,
+                              rates.levelEfficiencyDeficit
                           )
-                        : Math.ceil(queueCount / efficiencyMultiplier) * actionTime;
+                        : Math.ceil(queueCount / rates.efficiencyMultiplier) * rates.actionTime;
+                };
 
                 // An unlimited Repeat is bounded by what the player is holding, and the queue
                 // row for this very action already says so. Ask the same calculator rather than
@@ -928,17 +940,25 @@ class QuickInputButtons {
 
                     // Update summary when collapsed
                     if (speedSummaryDiv) {
+                        // The rate beside the total comes from the same figures as the total
+                        const rates = currentRates();
+                        const perHour = Math.round(
+                            calculateEffectiveActionsPerHour(
+                                calculateActionsPerHour(rates.actionTime),
+                                rates.efficiencyMultiplier
+                            )
+                        );
                         const inputValue = numberInput.value;
                         if (inputValue === '∞') {
                             const bounded = unlimitedTimeText();
-                            speedSummaryDiv.textContent = `${actionsPerHourWithEfficiency}/hr | Total time: ${bounded || '∞'}`;
+                            speedSummaryDiv.textContent = `${perHour}/hr | Total time: ${bounded || '∞'}`;
                         } else {
                             const queueCount = parseInt(inputValue) || 0;
                             if (queueCount > 0) {
                                 const totalSeconds = computeTotalSeconds(queueCount);
-                                speedSummaryDiv.textContent = `${actionsPerHourWithEfficiency}/hr | Total time: ${timeReadable(totalSeconds)}`;
+                                speedSummaryDiv.textContent = `${perHour}/hr | Total time: ${timeReadable(totalSeconds)}`;
                             } else {
-                                speedSummaryDiv.textContent = `${actionsPerHourWithEfficiency}/hr | Total time: 0s`;
+                                speedSummaryDiv.textContent = `${perHour}/hr | Total time: 0s`;
                             }
                         }
                     }
@@ -983,7 +1003,8 @@ class QuickInputButtons {
                 totalEfficiency,
                 levelContext,
                 levelEfficiencyDeficit,
-                panel
+                panel,
+                currentRates
             );
 
             // The button rows are their own setting ('actionPanel_totalTime_quickInputs') —
@@ -1017,13 +1038,14 @@ class QuickInputButtons {
                         // Queue count (actions) = Time-consuming actions × efficiencyMultiplier
                         // Round to whole number (input doesn't accept decimals); levels gained on the way add to it
                         const totalSeconds = hours * 60 * 60;
+                        const rates = currentRates();
                         const actionCount = actionsForSeconds(
                             totalSeconds,
-                            levelContext,
-                            totalEfficiency,
-                            actionTime,
-                            levelEfficiencyDeficit,
-                            efficiencyMultiplier
+                            rates.levelContext,
+                            rates.totalEfficiency,
+                            rates.actionTime,
+                            rates.levelEfficiencyDeficit,
+                            rates.efficiencyMultiplier
                         );
                         this.setInputValue(numberInput, actionCount);
                     });
@@ -1090,8 +1112,43 @@ class QuickInputButtons {
         } catch (error) {
             console.error('[Toolasha] Error injecting quick input buttons:', error);
         } finally {
+            building = false;
             // Clear scroll simulation regardless of success/failure
             if (actionDetails?.type) dataManager.clearScrollSimulation(actionDetails.type);
+        }
+    }
+
+    /**
+     * The action's speed, efficiency and level position as they are now, with the chosen scrolls.
+     * @param {Object} actionDetails - Action details, with its hrid
+     * @param {Object} gameData - Cached game data
+     * @returns {{actionTime: number, totalEfficiency: number, efficiencyMultiplier: number,
+     *   levelEfficiencyDeficit: number, levelContext: Object|null}}
+     * @private
+     */
+    _readRates(actionDetails, gameData) {
+        // A profit section awaiting its figures may hold a simulation of its own; it goes back after
+        const armed = dataManager.scrollSimulationByActionType?.[actionDetails.type];
+        dataManager.setScrollSimulation(actionDetails.type, getChosenScrolls(actionDetails.type));
+        try {
+            const { actionTime, totalEfficiency, efficiencyBreakdown } = this.calculateActionMetrics(
+                actionDetails,
+                gameData,
+                resolveActionContext(actionDetails.type)
+            );
+            return {
+                actionTime,
+                totalEfficiency,
+                efficiencyMultiplier: 1 + totalEfficiency / 100,
+                levelEfficiencyDeficit: Math.max(
+                    0,
+                    (efficiencyBreakdown?.effectiveRequirement ?? 0) - (efficiencyBreakdown?.effectiveLevel ?? 0)
+                ),
+                levelContext: this._buildLevelContext(actionDetails, gameData),
+            };
+        } finally {
+            if (armed) dataManager.setScrollSimulation(actionDetails.type, armed);
+            else dataManager.clearScrollSimulation(actionDetails.type);
         }
     }
 
@@ -1479,7 +1536,7 @@ class QuickInputButtons {
             return maxActions;
         } catch (error) {
             console.error('[Toolasha] Error calculating max value:', error);
-            return 10000; // Safe fallback on error
+            return 0; // Nothing is filled: any other number would be one the player never asked for
         }
     }
 
@@ -1547,6 +1604,8 @@ class QuickInputButtons {
      * @param {number} [levelEfficiencyDeficit=0] - Levels owed before level efficiency starts
      * @param {HTMLElement|null} [panel=null] - The panel the queue input belongs to; its listeners
      *   on the game's input are released with the panel's other wiring
+     * @param {Function|null} [currentRates=null] - The rates as they are now (see `_readRates`), read when
+     *   the target level or the queue count changes; without it the drawn figures are used
      * @returns {HTMLElement|null} Level progress section or null if not applicable
      */
     createLevelProgressSection(
@@ -1557,7 +1616,8 @@ class QuickInputButtons {
         totalEfficiency,
         levelContext,
         levelEfficiencyDeficit = 0,
-        panel = null
+        panel = null,
+        currentRates = null
     ) {
         try {
             if (!levelContext) {
@@ -1738,20 +1798,26 @@ class QuickInputButtons {
             // `restoring`: the section was rebuilt (a scroll chip changed, the panel redrew) and is showing the
             // saved target again. That is not the player asking for a fill, so a count they typed stays; the box
             // is filled only when it is empty or still holds what this calculator wrote last.
+            const drawnRates = { actionTime, totalEfficiency, levelEfficiencyDeficit, levelContext };
+
             const updateTargetLevel = (restoring = false) => {
                 const targetLevel = parseInt(targetLevelInput.value);
                 this._targetLevelByAction.set(actionDetails.hrid, targetLevel);
 
-                if (targetLevel > currentLevel && targetLevel <= maxLevel()) {
+                // XP, level and rates as they are now, not as they were when the panel was drawn
+                const rates = currentRates ? currentRates() : drawnRates;
+                const now = rates.levelContext;
+
+                if (now && targetLevel > now.currentLevel && targetLevel <= maxLevel()) {
                     const result = calculateMultiLevelProgress(
-                        currentLevel,
-                        currentXP,
+                        now.currentLevel,
+                        now.currentXP,
                         targetLevel,
-                        totalEfficiency,
-                        actionTime,
-                        modifiedXP,
-                        levelExperienceTable,
-                        levelEfficiencyDeficit
+                        rates.totalEfficiency,
+                        rates.actionTime,
+                        now.modifiedXP,
+                        now.levelExperienceTable,
+                        rates.levelEfficiencyDeficit
                     );
 
                     targetLevelResult.innerHTML = `
@@ -1786,15 +1852,18 @@ class QuickInputButtons {
                 const actionCount = parseInt(numberInput.value, 10);
                 if (!actionCount || actionCount <= 0) return;
 
+                const rates = currentRates ? currentRates() : drawnRates;
+                const now = rates.levelContext;
+                if (!now) return;
                 const result = calculateLevelFromActions(
-                    currentLevel,
-                    currentXP,
+                    now.currentLevel,
+                    now.currentXP,
                     actionCount,
-                    totalEfficiency,
-                    actionTime,
-                    modifiedXP,
-                    levelExperienceTable,
-                    levelEfficiencyDeficit
+                    rates.totalEfficiency,
+                    rates.actionTime,
+                    now.modifiedXP,
+                    now.levelExperienceTable,
+                    rates.levelEfficiencyDeficit
                 );
 
                 targetLevelResult.innerHTML = `

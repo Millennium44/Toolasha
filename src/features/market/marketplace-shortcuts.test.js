@@ -19,7 +19,8 @@ vi.mock('../../core/dom-observer.js', () => ({
         },
     },
 }));
-vi.mock('../../core/data-manager.js', () => ({ default: { characterItems: [] } }));
+const inventory = vi.hoisted(() => []);
+vi.mock('../../core/data-manager.js', () => ({ default: { characterItems: inventory } }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
 
 const settingsMock = vi.hoisted(() => ({ market_quickInputButtons: true, market_multiplierButtons: true }));
@@ -388,6 +389,33 @@ describe('the ÷2 / ×2 multiplier buttons read price and quantity as comma-form
             const input = modal.querySelector('input');
             // Without the fix: parseInt("45,000,000") === 45, 45 * 2 === 90
             expect(input.value).toBe('90000000');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe('÷2 and ×2 on an empty box', () => {
+    test.each(['÷2', '×2'])('%s writes nothing', (label) => {
+        vi.useFakeTimers();
+        try {
+            const modal = document.createElement('div');
+            modal.innerHTML = `
+                <div class="MarketplacePanel_header__x">Sell Listing</div>
+                <div class="MarketplacePanel_priceInputs__x">
+                    <input value="" />
+                    <div class="MarketplacePanel_buttonContainer__a"><button class="btn">1</button></div>
+                    <div class="MarketplacePanel_buttonContainer__b"><button class="btn">Max</button></div>
+                </div>`;
+            document.body.appendChild(modal);
+            marketplaceShortcuts.injectMultiplierButtons(modal);
+            vi.advanceTimersByTime(100);
+
+            Array.from(modal.querySelectorAll('button'))
+                .find((button) => button.textContent === label)
+                .click();
+
+            expect(modal.querySelector('input').value).toBe('');
         } finally {
             vi.useRealTimers();
         }
@@ -784,5 +812,49 @@ describe('a shortcut follows the item and the player it was pressed for', () => 
         closing.remove();
         vi.advanceTimersByTime(200);
         expect(closing.querySelector('input').value).toBe('1');
+    });
+});
+
+describe('the owned count follows the enhancement level the dialog asks for', () => {
+    afterEach(() => {
+        inventory.length = 0;
+        delete settingsMock.market_showOwnedInBuyModal;
+        vi.useRealTimers();
+    });
+
+    test('typing or pressing a level button recounts that level', () => {
+        vi.useFakeTimers();
+        const stack = (enhancementLevel, count) => ({
+            itemHrid: '/items/cheese_sword',
+            itemLocationHrid: '/item_locations/inventory',
+            enhancementLevel,
+            count,
+        });
+        settingsMock.market_showOwnedInBuyModal = true;
+        inventory.push(stack(0, 4), stack(5, 1), stack(5, 2));
+        document.body.innerHTML = `
+            <div class="Modal_modalContainer__x">
+                <div class="MarketplacePanel_header__x">Buy Listing</div>
+                <svg><use href="#cheese_sword"></use></svg>
+                <div>Enhancement Level<input id="level" value="0" /><button id="up">+</button></div>
+                <div><div><div class="MarketplacePanel_quantityInputs__x"><input value="1" /></div></div></div>
+            </div>`;
+        const modal = document.body.firstElementChild;
+        marketplaceShortcuts.injectOwnedCount(modal);
+        vi.advanceTimersByTime(100);
+        const owned = () => modal.querySelector('.mwi-owned-count span').textContent;
+        expect(owned()).toBe('4');
+
+        const level = modal.querySelector('#level');
+        // The game's own button rewrites the field without an input event
+        modal.querySelector('#up').addEventListener('click', () => (level.value = '5'));
+        modal.querySelector('#up').click();
+        vi.advanceTimersByTime(0);
+        expect(owned()).toBe('3');
+
+        level.value = '7';
+        level.dispatchEvent(new Event('input', { bubbles: true }));
+        expect(owned()).toBe('0');
+        expect(modal.querySelectorAll('.mwi-owned-count')).toHaveLength(1);
     });
 });

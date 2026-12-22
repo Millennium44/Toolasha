@@ -10,6 +10,84 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - The explanations above the list are now behind a small ⓘ, so the items fit in a small panel. Press or hover it to read them.
 
+### Timers on a device whose clock is wrong
+
+When your device clock is off by more than a minute, these are now right once an action has completed:
+
+- Combat per-hour figures, buff countdowns and the labyrinth room deadline.
+- Task and labyrinth entry timers, and community buff warnings.
+- Level-up and trial-start alerts, which a fast clock could drop.
+- Listing ages and queue estimates in the market.
+
+### Counts filled into boxes
+
+- Time buttons and the target level calculator fill counts from your current level and speed, not those from when the panel opened.
+- Max no longer fills 10,000 when it cannot work out a count, and ÷2 and ×2 leave an empty market box empty.
+- View Action no longer types a count into the current action when it cannot open the other one.
+
+### Market History filters and Philosopher's Stone costs
+
+- Searching or changing the Type, Status or date filters in Market History no longer forgets the items, levels and types you had selected.
+- In the Philosopher's Stone calculator, clicking a cost and leaving it untouched, or pressing Escape, no longer saves it as your own price.
+
+### Exports to other simulators
+
+- The import button on the Shykai simulator says Import Failed, not Imported, when it cannot reach the import box.
+- Exporting another player whose profile shows no equipment says "Copied, no gear".
+
+### Settings files no longer carry your GitHub token
+
+- Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.
+- Importing now restores device-wide settings such as colors, keeping any the file lacks, and refuses a damaged file instead of replacing your settings.
+
+### Small fixes in settings
+
+- Search shows matches inside folded groups.
+- The custom price editor no longer saves negative prices, or clears one you mistyped.
+- Copying settings between characters never switches Iron Cow mode on or off.
+- Enhancing gear levels stay within 0-20, and All Off, presets and Restore show the enhancing simulator's boxes as they are saved.
+
+### Loot log and chest values
+
+- The loot log's percent of expected no longer counts essence and rare-find drops as luck, and its line says so.
+- Turning loot log drop luck or enhancing cost on or off applies without a reload.
+- Chest tiles in the inventory get their value as soon as expected values finish loading.
+- The task token shop table marks a chest value that is a minimum (≥) or partly estimated (~).
+
+### Labels that follow the item shown
+
+- Level badges and the talisman warning in a loadout now follow the slot when you put another item in it.
+- Consumable runway captions no longer stay under a slot that changed item.
+- The owned count in the buy dialog follows the enhancement level you pick.
+
+### Guild XP rates from too few readings
+
+- Guild XP rates show a dash until there are two readings, and time to next level waits for 15 minutes of them.
+- A guild XP rate measured over only a few minutes now says so.
+
+### Pop-out chat filters
+
+- A custom filter ending in /g no longer hides every other matching message.
+
+### Item Dictionary and hidden gear
+
+- Opening another item from the Item Dictionary now updates the transmute rates and the View Action button.
+- A profile with hidden equipment says so on the Skiller Score and in the copied Build Score.
+
+### XP figures with a wrong clock or an empty tea
+
+- Combat XP per hour is right when your device clock is off by more than a minute.
+- Manual enhancing figures no longer count a Wisdom Tea you have run out of.
+
+### Alerts and trackers during a reconnect
+
+- Alerts and trackers no longer miss or misread what happens while the game is reconnecting, such as your action queue running empty.
+
+### Figures keep up after reconnects and character switches
+
+- Gear you took off, or a scroll that ran out, while you were disconnected no longer counts after reconnecting.
+- Updates the game sends while you log in, reconnect or switch characters are no longer lost or overwritten.
+
 ### Enhancement Tracker keeps runs apart
 
 - Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.

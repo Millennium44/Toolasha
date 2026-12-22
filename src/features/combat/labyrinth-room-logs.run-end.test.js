@@ -39,7 +39,7 @@ vi.mock('../../core/websocket.js', () => ({
 }));
 
 const { labyrinthRoomLogs } = await import('./labyrinth-room-logs.js');
-const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
 const { clearStamp, resetOwnClear } = await import('../../utils/cleared-record.js');
 
 const skillList = (foraging) => [
@@ -185,7 +185,7 @@ describe('a room logged on a device whose clock is out', () => {
         (skew) => {
             resetServerClock();
             vi.setSystemTime(T + skew);
-            noteServerStamp(T, T + skew);
+            learnServerClock(T, T + skew);
 
             labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: running });
             labyrinthRoomLogs.onRoomProgress(progress);
@@ -210,7 +210,7 @@ describe('a room logged on a device whose clock is out', () => {
 
             // The first server stamp arrives with the room open
             vi.setSystemTime(T + skew + 10_000);
-            noteServerStamp(T + 10_000, T + skew + 10_000);
+            learnServerClock(T + 10_000, T + skew + 10_000);
 
             vi.setSystemTime(T + skew + 30_000);
             labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: ending });
@@ -226,7 +226,7 @@ describe('a room logged on a device whose clock is out', () => {
         vi.setSystemTime(T + 180_000);
         clearStamp();
         vi.setSystemTime(T + 185_000);
-        noteServerStamp(T + 5_000, T + 185_000);
+        learnServerClock(T + 5_000, T + 185_000);
         for (const floor of [10, 11]) {
             labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: { ...running, currentFloor: floor } });
             labyrinthRoomLogs.onRoomProgress(progress);
@@ -241,7 +241,7 @@ describe('a room logged on a device whose clock is out', () => {
     test('a clock a few seconds out is left as it is', () => {
         resetServerClock();
         vi.setSystemTime(T + 8_000);
-        noteServerStamp(T, T + 8_000);
+        learnServerClock(T, T + 8_000);
         labyrinthRoomLogs.onLabyrinthUpdated({ labyrinth: running });
         labyrinthRoomLogs.onRoomProgress(progress);
         expect(labyrinthRoomLogs.activeSession.startedAt).toBe(T + 8_000);

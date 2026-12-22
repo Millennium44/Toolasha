@@ -72,6 +72,30 @@ describe('the item popup', () => {
         expect(findActionForItem).toHaveBeenCalledWith('/items/milk');
     });
 
+    test('View Action that opens nothing leaves the count box on screen alone', async () => {
+        vi.useFakeTimers();
+        try {
+            const { navigateToItem } = await import('../../utils/item-navigation.js');
+            const { setReactInputValue } = await import('../../utils/react-input.js');
+            lookups.itemsByName = { Milk: '/items/milk' };
+            findActionForItem.mockReturnValueOnce({ actionHrid: '/actions/milking/cow', type: 'gathering' });
+            navigateToItem.mockReturnValue(false);
+            // The action panel the popup was opened from, asking for 5 cheese
+            document.body.innerHTML =
+                '<div class="SkillActionDetail_name__z">Cheese</div>' +
+                '<div class="maxActionCountInput"><input value="5" /></div>';
+
+            const menu = popup('Milk', null);
+            viewActionButton.injectPopupButton(menu);
+            menu.querySelector('.mwi-view-action-popup-button').click();
+            vi.advanceTimersByTime(2000);
+
+            expect(setReactInputValue).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('an icon-less English popup still resolves by its name', () => {
         lookups.itemsByName = { Milk: '/items/milk' };
 

@@ -235,6 +235,29 @@ describe('drawing on the grid', () => {
         ]);
     });
 
+    test('a slot rewritten to another item never keeps the old item’s caption', async () => {
+        mocks.latest = snapshot([
+            { itemHrid: GUMMY, inventoryAmount: 100, consumptionRate: 0.1 },
+            { itemHrid: DONUT, inventoryAmount: 50, consumptionRate: 0.5 },
+        ]);
+        const el = grid(GUMMY);
+        feature.initialize();
+        feature.redraw();
+        const use = el.querySelector('use');
+        const rewrite = (hrid) => {
+            const href = `#${hrid.split('/').pop()}`;
+            use.setAttribute('href', href);
+            use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', href);
+            return new Promise((resolve) => setTimeout(resolve, 0));
+        };
+
+        await rewrite(DONUT);
+        expect(captions().map(({ item, text, under }) => [item, text, under])).toEqual([[DONUT, '1m', DONUT]]);
+
+        await rewrite(COFFEE);
+        expect(captions()).toEqual([]);
+    });
+
     test('an item the forecast does not know about gets no caption at all', () => {
         mocks.latest = snapshot([{ itemHrid: GUMMY, inventoryAmount: 100, consumptionRate: 0.1 }]);
         grid(GUMMY, DONUT);

@@ -26,6 +26,7 @@ import { clampToBand } from '../../utils/market-values.js';
 import { parseQuantityCell, quantityShownAs } from '../../utils/listing-quantity.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 import { buyRefund } from '../../utils/trade-ledger.js';
+import { serverNow } from '../../core/server-clock.js';
 
 const FILLED_STATUS = '/market_listing_status/filled';
 
@@ -1300,7 +1301,7 @@ class ListingPriceDisplay {
         const topOrder = topOrders.find((o) => !ownListingIds.has(o.listingId));
         if (!topOrder) return -1;
 
-        return Date.now() - estimatedListingAge.estimateTimestamp(topOrder.listingId);
+        return serverNow() - estimatedListingAge.estimateTimestamp(topOrder.listingId);
     }
 
     /**
@@ -1354,7 +1355,7 @@ class ListingPriceDisplay {
         // formatting elapsed time whatever the format said, so choosing
         // Date/Time changed two of the three age displays and left this one.
         // The tilde stays either way: the age is an estimate, not a reading.
-        const formatted = formatListingTimestamp(Date.now() - ageMs);
+        const formatted = formatListingTimestamp(serverNow() - ageMs);
         return createStyledCell(`~${formatted}`, estimatedListingAge.getStalenessColor(lastUpdated), {
             fontSize: '0.9em',
             title: lastUpdated ? estimatedListingAge.getStalenessTooltip(lastUpdated) : undefined,
