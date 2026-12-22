@@ -420,7 +420,7 @@ class DataManager {
         this._activeSocketAwaitingCharacter = false;
         this._activeSocketInitGeneration = 0;
         // The hold on the arriving login's messages while its init waits for storage or for a departing
-        // character's teardown: {generation, hold}. Null when nothing is being held.
+        // character's teardown: {generation, characterId, hold}. Null when nothing is being held.
         this._loginHold = null;
 
         // Event listeners
@@ -2409,6 +2409,17 @@ class DataManager {
         // An init rejected by _handleInitCharacterData must not replace a working connection or
         // leave it waiting forever for character data that will never be installed.
         if (!data?.character?.id || !data.character.name) return null;
+        // A newer login of the same character replaces one still loading. Its payload carries the state, but not
+        // the events: a chest opened, a chat line. So what was held goes out first, to everyone, while the older
+        // socket is still the active one; the newer payload then replaces whatever state it changed. For another
+        // character, or one a switch has not yet made current, the new hold below drops it instead.
+        if (
+            this._loginHold &&
+            String(this._loginHold.characterId) === String(data.character.id) &&
+            String(this.currentCharacterId) === String(data.character.id)
+        ) {
+            this._loginHold.hold.release();
+        }
         const initGeneration = ++this._activeSocketInitGeneration;
         if (context?.socket) {
             this.activeSocket = context.socket;
@@ -2417,10 +2428,9 @@ class DataManager {
             // Every login suspends before it is fully installed: a switch on the teardown, and all of them on
             // the stored action boundary. What its socket sends meanwhile used to be written into the state it
             // was about to replace, and read against that state by every feature. The hook keeps it from all
-            // of them until _endLoginHold. A newer init carries everything sent before it, so the hook drops
-            // what was held for an older one.
+            // of them until _endLoginHold.
             const hold = this.webSocketHook.holdMessages?.(context.socket);
-            this._loginHold = hold ? { generation: initGeneration, hold } : null;
+            this._loginHold = hold ? { generation: initGeneration, characterId: data.character.id, hold } : null;
             return initGeneration;
         }
 
@@ -2452,10 +2462,11 @@ class DataManager {
      */
     _endLoginHold(generation, characterId) {
         if (!this._loginHold || this._loginHold.generation !== generation) return;
-        const { hold } = this._loginHold;
-        this._loginHold = null;
-        if (String(this.currentCharacterId) === String(characterId)) hold.release();
-        else hold.drop();
+        const ending = this._loginHold;
+        if (String(this.currentCharacterId) === String(characterId)) ending.hold.release();
+        else ending.hold.drop();
+        // A listener may have caused another login meanwhile, whose hold this now is
+        if (this._loginHold === ending) this._loginHold = null;
     }
 
     /**

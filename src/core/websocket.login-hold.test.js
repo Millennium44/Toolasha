@@ -254,7 +254,7 @@ describe('while held messages are being delivered', () => {
         expect(seen).toEqual([1, 2]);
     });
 
-    test('a login that starts then takes over, and the rest is dropped', async () => {
+    test('a login of the same character that starts then comes after the rest', async () => {
         const socket = { id: 'A' };
         const next = { id: 'A2' };
         const seen = [];
@@ -271,13 +271,50 @@ describe('while held messages are being delivered', () => {
         release();
         await ended;
         await dataManager._switchChain;
-        expect(seen).toEqual([1, 3]);
+        expect(seen).toEqual([1, 2, 3]);
         expect(webSocketHook._hold).toBeNull();
     });
 });
 
 describe('how a hold ends', () => {
-    test('a second login drops what the first was holding and keeps its own', async () => {
+    test('a second login of the same character delivers what the first held, once, before itself', async () => {
+        await send('init_character_data', login('a'), { id: 'A' });
+        const seen = [];
+        const ownSocket = (context) => dataManager.isFromActiveSocket(context);
+        listen('loot_opened', (data, context) => seen.push([data.openedItem.count, ownSocket(context)]));
+        listen('chat_message_received', (data) => seen.push(data.message.m));
+        listen('init_character_data', () => seen.push('login'));
+
+        const socket = { id: 'S1' };
+        const first = await suspended('a', [action(1)], socket);
+        send('loot_opened', { openedItem: { itemHrid: '/items/large_treasure_chest', count: 3 } }, socket);
+        send('chat_message_received', { message: { m: 'hello' } }, socket);
+        expect(seen).toEqual(['login']);
+
+        const second = send('init_character_data', login('a', [action(2)]), { id: 'S2' });
+        const expected = ['login', [3, true], 'hello', 'login'];
+        expect(seen).toEqual(expected);
+        first.release();
+        await second;
+        expect(seen).toEqual(expected);
+    });
+
+    test('a second login of a character the switch has not reached yet drops what the first held', async () => {
+        await send('init_character_data', login('a'), { id: 'A' });
+        const seen = [];
+        listen('loot_opened', (data) => seen.push([data.n, dataManager.getCurrentCharacterId()]));
+
+        const { release } = await switching('b', login('b'), { id: 'B1' });
+        send('loot_opened', { n: 1 }, dataManager.activeSocket);
+        const socket = { id: 'B2' };
+        const last = send('init_character_data', login('b', [action(1)]), socket);
+        send('loot_opened', { n: 2 }, socket);
+        release();
+        await last;
+        expect(seen).toEqual([[2, 'b']]);
+    });
+
+    test('the older state never outlasts the second login', async () => {
         const seen = [];
         listen('actions_updated', () => seen.push(queue()));
         const first = await suspended('a', [action(1), action(2)], { id: 'A' });
@@ -288,7 +325,9 @@ describe('how a hold ends', () => {
         send('actions_updated', done(2), socket);
         first.release();
         await second;
-        expect(seen).toEqual([[3]]);
+        // The first login's own update, then the second's, on the second's queue
+        expect(seen).toEqual([[2], [3]]);
+        expect(queue()).toEqual([3]);
     });
 
     test('a switch on to a third character never delivers the second one’s messages', async () => {

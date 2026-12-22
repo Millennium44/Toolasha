@@ -939,8 +939,8 @@ class WebSocketHook {
      * listeners afterwards, in the order they came. Only our own listeners wait; the game reads its frame as
      * always. Logins themselves and the static game data are never held, and other sockets are untouched.
      *
-     * One hold at a time: a new one drops what the last had kept, since the newer login's payload already
-     * includes it. The caller must end its hold with `release()` or `drop()`; both do nothing on a hold that
+     * One hold at a time: a new one drops what the last still kept, so a caller that wants those messages
+     * delivered releases the last one first. The caller must end its hold with `release()` or `drop()`; both do nothing on a hold that
      * has ended or been replaced.
      * @param {Object} socket - The arriving login's socket
      * @returns {{release: () => void, drop: () => void}} `release` delivers what was kept, `drop` discards it
