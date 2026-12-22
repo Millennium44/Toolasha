@@ -6,6 +6,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Counts filled into boxes
+
+- Time buttons and the target level calculator fill counts from your current level and speed, not those from when the panel opened.
+- Max no longer fills 10,000 when it cannot work out a count, and ÷2 and ×2 leave an empty market box empty.
+- View Action no longer types a count into the current action when it cannot open the other one.
+
+### Market History filters and Philosopher's Stone costs
+
+- Searching or changing the Type, Status or date filters in Market History no longer forgets the items, levels and types you had selected.
+- In the Philosopher's Stone calculator, clicking a cost and leaving it untouched, or pressing Escape, no longer saves it as your own price.
+
+### Exports to other simulators
+
+- The import button on the Shykai simulator says Import Failed, not Imported, when it cannot reach the import box.
+- Exporting another player whose profile shows no equipment says "Copied, no gear".
+
 ### Settings files no longer carry your GitHub token
 
 - Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.

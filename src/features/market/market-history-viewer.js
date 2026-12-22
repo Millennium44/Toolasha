@@ -597,7 +597,11 @@ class MarketHistoryViewer {
         // Auto-cleanup invalid filter selections (only on first pass to prevent infinite recursion).
         // Not when nothing matches at all: every selection would then read as invalid and be dropped, losing
         // the player's saved filters. The table says "No rows match" with a Clear filters button instead.
-        if (!this._cleanupInProgress && (filtered.length > 0 || this.listings.length === 0)) {
+        // Neither while a filter that is not saved narrows the rows (search box, Type and Status dropdowns, the
+        // last-fill date range): a selection it merely hides would be dropped from storage for good
+        const narrowedForNow =
+            hasSearchTerm || hasTypeFilter || hasStatusFilter || (this.dateBasis === 'fill' && Boolean(dateMatches));
+        if (!this._cleanupInProgress && !narrowedForNow && (filtered.length > 0 || this.listings.length === 0)) {
             this._cleanupInProgress = true;
             const cleaned = this.cleanupInvalidSelections();
 

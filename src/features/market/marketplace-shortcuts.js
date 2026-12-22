@@ -1095,6 +1095,9 @@ class MarketplaceShortcuts {
                     e.stopPropagation();
                     withInput((input) => {
                         const current = parseItemCount(input.value, 0);
+                        // Nothing to halve in an empty box; the floor of 1 would fill a price or
+                        // quantity the player never entered
+                        if (!(current > 0)) return;
                         setReactInputValue(input, Math.max(1, Math.floor(current / 2)));
                     });
                 });
@@ -1110,6 +1113,7 @@ class MarketplaceShortcuts {
                     e.stopPropagation();
                     withInput((input) => {
                         const current = parseItemCount(input.value, 0);
+                        if (!(current > 0)) return;
                         setReactInputValue(input, current * 2);
                     });
                 });
