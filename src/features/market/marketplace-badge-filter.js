@@ -281,10 +281,11 @@ class MarketplaceBadgeFilter {
         const fresh = finished.filter((listing) => !previous.has(listing.id));
         if (!fresh.length) return;
 
+        // No quiet spell: `previous` already holds each listing to one notice, and it has moved on, so a listing
+        // the service held back would never be named
+        const options = { setting: 'notifications_marketListingFilled', cooldownMs: 0 };
         if (fresh.length === 1) {
-            notificationService.notify('market-listing-filled', describeFinishedListing(fresh[0]), {
-                setting: 'notifications_marketListingFilled',
-            });
+            notificationService.notify('market-listing-filled', describeFinishedListing(fresh[0]), options);
             return;
         }
         const lines = fresh.slice(0, MAX_LISTING_LINES).map(describeFinishedListing);
@@ -292,7 +293,7 @@ class MarketplaceBadgeFilter {
         notificationService.notify(
             'market-listing-filled',
             [`${fresh.length} market listings have finished.`, ...lines].join('\n'),
-            { setting: 'notifications_marketListingFilled' }
+            options
         );
     }
 
