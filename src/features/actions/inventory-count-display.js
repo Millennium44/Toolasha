@@ -246,6 +246,15 @@ class InventoryCountDisplay {
         const nameEl = panel.querySelector('[class*="SkillActionDetail_name"]');
         if (!nameEl) return;
 
+        // infoContainer may be panel itself if SkillActionDetail_info is absent.
+        // The span is inserted as a sibling of infoContainer (outside panel's subtree
+        // in that case), so we must scope the guard to infoContainer.parentElement
+        // rather than panel to reliably find and remove any previously inserted span.
+        const infoContainer = nameEl.closest('[class*="SkillActionDetail_info"]') ?? nameEl.parentElement;
+        const scopeEl = infoContainer.parentElement ?? infoContainer;
+        // Before the returns below: a reused panel may now show an action with no one item to count
+        scopeEl.querySelector('.mwi-inv-count-detail')?.remove();
+
         const actionName = nameEl.textContent.trim();
         // Name first: an exact English match costs nothing, and the fiber lookup walks the whole React
         // tree, which this path runs on every detail panel mounted. The fiber resolves a translated name.
@@ -255,14 +264,6 @@ class InventoryCountDisplay {
         const actionDetails = dataManager.getActionDetails(actionHrid);
         const outputHrid = getPrimaryOutputHrid(actionDetails);
         if (!outputHrid) return;
-
-        // infoContainer may be panel itself if SkillActionDetail_info is absent.
-        // The span is inserted as a sibling of infoContainer (outside panel's subtree
-        // in that case), so we must scope the guard to infoContainer.parentElement
-        // rather than panel to reliably find and remove any previously inserted span.
-        const infoContainer = nameEl.closest('[class*="SkillActionDetail_info"]') ?? nameEl.parentElement;
-        const scopeEl = infoContainer.parentElement ?? infoContainer;
-        scopeEl.querySelector('.mwi-inv-count-detail')?.remove();
 
         const count = buildCountMap().get(outputHrid) || 0;
 
