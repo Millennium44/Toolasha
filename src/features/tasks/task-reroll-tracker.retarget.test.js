@@ -151,3 +151,27 @@ describe('a task replaced by a free reroll', () => {
         }
     });
 });
+
+describe('a card the game reuses for another task', () => {
+    const line = (el) => el.querySelector('.mwi-reroll-cost-display');
+    const retarget = (el, name, goal) => {
+        el.querySelector('[class*="RandomTask_name"]').textContent = name;
+        el.children[el.children.length - 1].textContent = `Progress: 0 / ${goal}`;
+    };
+
+    test('stops showing the previous task spend, and shows it again for a recorded task', () => {
+        deliver([{ id: 8, actionHrid: '/actions/milking/cow', goalCount: 100, coinRerollCount: 2 }]);
+        const el = card('Milking - Cow', 100);
+        tracker.updateTaskDisplay(el, new Set());
+        expect(line(el).style.visibility).toBe('visible');
+        expect(line(el).textContent).toContain('30');
+
+        retarget(el, 'Foraging - Egg', 250);
+        tracker.updateTaskDisplay(el, new Set());
+        expect(line(el).style.visibility).toBe('hidden');
+
+        retarget(el, 'Milking - Cow', 100);
+        tracker.updateTaskDisplay(el, new Set());
+        expect(line(el).style.visibility).toBe('visible');
+    });
+});
