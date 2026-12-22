@@ -1313,3 +1313,10 @@ describe('watchTabForAcquisition with a count that is already net of holdings', 
         expect(tab.textContent).toContain('Acquired');
     });
 });
+
+describe('materialTabName with a name that already carries its level', () => {
+    test('the level is not written twice', () => {
+        expect(materialTabName({ itemName: 'ring +3', enhancementLevel: 3 })).toBe('Ring +3');
+        expect(materialTabName({ itemName: 'ring', enhancementLevel: 3 })).toBe('Ring +3');
+    });
+});

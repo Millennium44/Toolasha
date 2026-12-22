@@ -211,6 +211,17 @@ describe('budget plan tabs fill the buy box', () => {
         ]);
     });
 
+    test("a tab for an enhanced item carries its level, so its cost is that level's", async () => {
+        combatSimUI.upgradeRowPurchase = () => ({
+            itemHrid: '/items/ring',
+            enhancementLevel: 3,
+            quantity: 1,
+            name: 'Ring +3',
+        });
+        await openPlanInMarketplace([{ key: 'ring' }]);
+        expect(tabs.created[0].material.enhancementLevel).toBe(3);
+    });
+
     test('the first item is armed with its whole book stack as the market opens on it', async () => {
         const added = await openPlanInMarketplace([{ key: 'fireball' }, { key: 'affinity' }, { key: 'ring' }]);
         expect(added).toBe(3);

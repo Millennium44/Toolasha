@@ -256,7 +256,8 @@ export function materialTabName(material) {
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
         .join(' ');
     const level = Math.max(0, Math.floor(Number(material?.enhancementLevel) || 0));
-    return level > 0 ? `${titleCase} +${level}` : titleCase;
+    // A caller's name may already end in its level
+    return level > 0 && !titleCase.endsWith(` +${level}`) ? `${titleCase} +${level}` : titleCase;
 }
 
 export function createMaterialTab(material, referenceTab, onClickCallback, options = {}) {

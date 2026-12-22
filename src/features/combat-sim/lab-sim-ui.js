@@ -1023,6 +1023,8 @@ export async function openPlanInMarketplace(picks) {
             missing: item.count || 1,
             required: item.count || 1,
             isTradeable: true,
+            // Prices the missing line at this level's ask rather than the +0 item's
+            enhancementLevel: item.enhancementLevel || 0,
         };
         const tab = createMaterialTab(
             material,
