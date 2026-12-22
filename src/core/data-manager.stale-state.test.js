@@ -454,3 +454,50 @@ describe('messages that arrive while a login with nobody departing waits for sto
         expect(record.guildBuildingLevelMap).toEqual({ [SHRINE]: 6 });
     });
 });
+
+describe('a held message keeps the time it arrived', () => {
+    const LOGIN = Date.parse('2026-12-21T10:00:00Z');
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    test('for the battle, the action unit and the lists it dates', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(LOGIN);
+        await dispatch('init_character_data', initial('a'), socketA);
+
+        let release;
+        io.flush.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+        const socketB = { id: 'B' };
+        const action = buildCharacterAction({ id: 1, characterID: 'b', currentCount: 0 });
+        const done = dispatch('init_character_data', initial('b', { characterActions: [action] }), socketB);
+        await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+
+        vi.setSystemTime(LOGIN + 1000);
+        const players = [{ character: { id: 'b', name: 'Name b' } }, { character: { id: 'c', name: 'Name c' } }];
+        dispatch('new_battle', { players, monsters: [] }, socketB);
+        vi.setSystemTime(LOGIN + 2000);
+        dispatch(
+            'action_completed',
+            buildActionCompleted({ endCharacterAction: { ...action, currentCount: 1 }, endCharacterSkills: [] }),
+            socketB
+        );
+        dispatch('monsters_updated', { monsters: [] }, socketB);
+        dispatch('collections_updated', { collections: [] }, socketB);
+
+        vi.setSystemTime(LOGIN + 9000);
+        release();
+        await done;
+
+        expect(dataManager.battleDataReceivedAt).toBe(LOGIN + 1000);
+        expect(dataManager.getPartyMembers()).toMatchObject({ source: 'battle', updatedAt: LOGIN + 1000 });
+        expect(dataManager.getElapsedSecondsInCurrentUnit(1, 1, 60)).toBe(7);
+        expect(dataManager.getCharacterMonstersAt()).toBe(LOGIN + 2000);
+        expect(dataManager.characterCollectionsAt).toBe(LOGIN + 2000);
+
+        // A message handled as it comes is timed by the clock again
+        dispatch('new_battle', { players, monsters: [] }, socketB);
+        expect(dataManager.battleDataReceivedAt).toBe(LOGIN + 9000);
+    });
+});

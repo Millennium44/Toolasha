@@ -422,6 +422,8 @@ class DataManager {
         // Messages from the arriving login's socket, held while its init waits for storage or for a departing
         // character's teardown: {generation, departing, messages}. Null when nothing is being held.
         this._heldMessages = null;
+        // While a held message is being applied, when it arrived (ms); null otherwise. See _messageTime
+        this._replayedArrival = null;
 
         // Event listeners
         this.eventListeners = new Map();
@@ -1860,7 +1862,7 @@ class DataManager {
             if (!this._isFromActiveSocket(context)) return;
             if (!Array.isArray(data?.monsters)) return;
             this.characterMonsters = data.monsters;
-            this.characterMonstersAt = Date.now();
+            this.characterMonstersAt = this._messageTime();
             this.emit('monsters_updated', data);
         });
 
@@ -1875,7 +1877,7 @@ class DataManager {
             this.characterCollections = Array.isArray(this.characterCollections)
                 ? mergeCollectionRows(this.characterCollections, data.collections)
                 : data.collections;
-            this.characterCollectionsAt = Date.now();
+            this.characterCollectionsAt = this._messageTime();
             this.emit('collections_updated', data);
         });
 
@@ -2270,7 +2272,7 @@ class DataManager {
 
             // Store battle data (includes party consumables)
             this.battleData = data;
-            this.battleDataReceivedAt = Date.now();
+            this.battleDataReceivedAt = this._messageTime();
 
             this._notePartyFromBattle(data);
 
@@ -2470,7 +2472,7 @@ class DataManager {
         // The wildcard's own copy of the login: with nobody departing its shrine levels are this character's,
         // and capturing them now is what writes them down
         if (data?.type === 'init_character_data' && !this._heldMessages.departing) return false;
-        this._heldMessages.messages.push({ handler, data, context });
+        this._heldMessages.messages.push({ handler, data, context, arrivedAt: Date.now() });
         return true;
     }
 
@@ -2483,13 +2485,26 @@ class DataManager {
         const held = this._heldMessages;
         if (!held || held.generation !== generation) return;
         this._heldMessages = null;
-        for (const { handler, data, context } of held.messages) {
+        for (const { handler, data, context, arrivedAt } of held.messages) {
+            this._replayedArrival = arrivedAt;
             try {
                 handler(data, context);
             } catch (error) {
                 console.error('[DataManager] A message held during a login failed:', error);
+            } finally {
+                this._replayedArrival = null;
             }
         }
+    }
+
+    /**
+     * When the message being handled arrived: now, unless it was held and is being applied late. Only for
+     * the synchronous part of a handler.
+     * @returns {number} Epoch milliseconds
+     * @private
+     */
+    _messageTime() {
+        return this._replayedArrival ?? Date.now();
     }
 
     /**
@@ -2692,7 +2707,7 @@ class DataManager {
 
         this.characterData.partyInfo = data.partyInfo ?? null;
         // Strictly after the fight roster it may share a millisecond with: a tie would go to the older source.
-        this.partyInfoReceivedAt = Math.max(Date.now(), (this.battlePartyRoster?.updatedAt ?? 0) + 1);
+        this.partyInfoReceivedAt = Math.max(this._messageTime(), (this.battlePartyRoster?.updatedAt ?? 0) + 1);
         this.partyInfoSource = 'party';
 
         const status = data.partyInfo?.party?.status ?? null;
@@ -2985,7 +3000,7 @@ class DataManager {
         }
         if (!changed) return false;
 
-        this.guildShrineCapturedAt = Date.now();
+        this.guildShrineCapturedAt = this._messageTime();
         this.guildShrineHydrated = false;
         this.guildShrineGuildId = captured.guildId ?? this.guildShrineGuildId ?? null;
         this.persistGuildShrineLevels();
@@ -3240,7 +3255,7 @@ class DataManager {
         this.actionUnitBoundary = {
             actionId: front.id,
             currentCount: front.currentCount,
-            unitStartTime: Date.now(),
+            unitStartTime: this._messageTime(),
         };
 
         this._persistActionUnitBoundary();
@@ -3564,7 +3579,7 @@ class DataManager {
                 .join(',');
         const previous = keyOf(this.getPartyMembers().members);
 
-        this.battlePartyRoster = { members, updatedAt: Date.now() };
+        this.battlePartyRoster = { members, updatedAt: this._messageTime() };
         // Announce what readers now get, not the fight's own list: a solo fight fought while a
         // party is still forming does not change who the party is.
         const roster = this.getPartyMembers();
