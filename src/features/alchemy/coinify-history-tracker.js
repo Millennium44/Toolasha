@@ -718,8 +718,8 @@ class CoinifyHistoryTracker {
      */
     async importSessions(sessions) {
         try {
-            await sessionStore.save(this.getCharacterScope(), sessions);
-            return true;
+            // Restoring: a session this device deleted or cleared would otherwise be dropped again on the next read
+            return (await sessionStore.saveRestoring(this.getCharacterScope(), sessions)) !== false;
         } catch (error) {
             console.error('[CoinifyHistoryTracker] Failed to save imported sessions:', error);
             return false;

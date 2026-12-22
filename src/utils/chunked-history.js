@@ -1896,6 +1896,29 @@ class ChunkedHistory {
     }
 
     /**
+     * A save that puts entries back on purpose (a backup file import): an entry this store does not hold has any
+     * deletion covering it replaced by a restore mark first. A plain `save` writes such a row, and the next
+     * read drops it again as deleted.
+     * @param {string} charId - Whose history
+     * @param {Array<Object>} entries - The whole history to store, as for `save`
+     * @returns {Promise<boolean>} As `save` answers
+     */
+    async saveRestoring(charId, entries) {
+        if (!charId) return false;
+        const held = new Set((await this.load(charId)).map((entry) => this._identity(entry)));
+        // Only a committed read of this character has its deletions in memory
+        if (this._loaded && this._charId === charId) {
+            const added = (entries || []).filter((entry) => !held.has(this._identity(entry)));
+            const marked = this._stonesWithout(this._tombs, added);
+            if (marked) {
+                this._tombs = marked;
+                await this._writeTombs(charId, marked);
+            }
+        }
+        return this.save(charId, entries);
+    }
+
+    /**
      * Adopt the stored entries a list lacks because it was built on a read that failed.
      *
      * `load()` answers a failed read with `[]`, and a recorder keeps that as its history and appends to it.
