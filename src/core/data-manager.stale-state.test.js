@@ -3,7 +3,12 @@
  * Every test drives the real message handlers with the rows the game sends.
  */
 
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { buildActionCompleted } from '../__fixtures__/wire/action-completed.js';
+import { buildCharacterAction } from '../__fixtures__/wire/character-actions.js';
+import { buildListingPlaced } from '../__fixtures__/wire/market.js';
+import { buildQuest } from '../__fixtures__/wire/quests-updated.js';
+import { buildSkillRow } from '../__fixtures__/wire/skills-updated.js';
 import { buildItemsUpdated } from '../__fixtures__/wire/items-updated.js';
 
 const io = vi.hoisted(() => ({ handlers: new Map(), flush: vi.fn() }));
@@ -80,6 +85,7 @@ beforeEach(() => {
     dataManager.activeSocket = null;
     dataManager.activeSocketCharacterId = null;
     dataManager._activeSocketAwaitingCharacter = false;
+    dataManager._heldMessages = null;
     dataManager.isCharacterSwitching = false;
     dataManager.lastCharacterSwitchTime = 0;
     socketA = { id: 'A' };
@@ -162,5 +168,150 @@ describe('personal (scroll) buffs that have ended', () => {
 
         expect(read()).toBe(0);
         expect(dataManager.characterData.characterBuffs).toEqual([]);
+    });
+});
+
+describe('messages for the arriving character while the departing one is torn down', () => {
+    const SHRINE = '/guild_shrines/force';
+    const action = (characterID, id, overrides = {}) =>
+        buildCharacterAction({ id, characterID, ordinal: id, ...overrides });
+    let socketB;
+    let release;
+
+    /** Log in as `a`, then start a switch to `b` that waits on the departing character's flush */
+    async function switchTo(login, first = {}) {
+        socketB = { id: 'B' };
+        await dispatch('init_character_data', initial('a', first), socketA);
+        io.flush.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+        const pending = dispatch('init_character_data', initial('b', login), socketB);
+        await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+        return { pending };
+    }
+
+    beforeEach(() => {
+        release = null;
+    });
+
+    // A failed test must not leave its switch pending in front of the next one's
+    afterEach(async () => {
+        release?.();
+        await dataManager._switchChain;
+    });
+
+    test('reach that character, in order, and never the departing one', async () => {
+        const wine = itemRow('b', '/items/wine', 0, INVENTORY, 5);
+        const claimed = buildQuest({ id: 7, category: '/quest_category/random_task' });
+        const { pending } = await switchTo(
+            {
+                characterItems: [wine],
+                characterActions: [action('b', 1), action('b', 2), action('b', 3)],
+                characterQuests: [claimed],
+                characterSkills: [buildSkillRow('/skills/milking', 10, 1000)],
+            },
+            {
+                characterItems: [itemRow('a', '/items/wine', 0, INVENTORY, 40)],
+                characterActions: [action('a', 50)],
+                characterSkills: [buildSkillRow('/skills/milking', 90, 9000)],
+            }
+        );
+
+        dispatch(
+            'action_completed',
+            buildActionCompleted({
+                endCharacterAction: action('b', 1, { currentCount: 1, isDone: true }),
+                endCharacterItems: [{ ...wine, count: 4 }, itemRow('b', '/items/cheese', 0, INVENTORY, 1)],
+                endCharacterSkills: [buildSkillRow('/skills/milking', 11, 1400)],
+                endCharacterQuests: null,
+            }),
+            socketB
+        );
+        dispatch('actions_updated', { endCharacterActions: [action('b', 1, { isDone: true })] }, socketB);
+        dispatch(
+            'items_updated',
+            { endCharacterItems: [{ ...wine, count: 0 }, itemRow('b', '/items/cheese_sword', 2, MAIN_HAND, 1)] },
+            socketB
+        );
+        dispatch('quests_updated', { endCharacterQuests: [{ ...claimed, status: '/quest_status/claimed' }] }, socketB);
+        dispatch('market_listings_updated', buildListingPlaced(), socketB);
+
+        // Still the departing character's, untouched
+        expect(dataManager.getCurrentCharacterId()).toBe('a');
+        expect(dataManager.getInventory().map((row) => row.count)).toEqual([40]);
+        expect(dataManager.getCurrentActions().map((row) => row.id)).toEqual([50]);
+        expect(dataManager.getSkills()[0].level).toBe(90);
+        expect(dataManager.getMarketListings()).toEqual([]);
+
+        const initialized = vi.fn();
+        dataManager.on('character_initialized', initialized);
+        release();
+        await pending;
+        await vi.waitFor(() => expect(initialized).toHaveBeenCalled());
+
+        expect(dataManager.getCurrentCharacterId()).toBe('b');
+        expect(dataManager.getCurrentActions().map((row) => row.id)).toEqual([2, 3]);
+        expect(dataManager.getInventory().map((row) => [row.itemHrid, row.count])).toEqual([
+            ['/items/cheese', 1],
+            ['/items/cheese_sword', 1],
+        ]);
+        expect(dataManager.getEquipment().get(MAIN_HAND)?.enhancementLevel).toBe(2);
+        expect(dataManager.getSkills()[0].level).toBe(11);
+        expect(dataManager.characterQuests).toEqual([]);
+        expect(dataManager.getMarketListings()).toHaveLength(1);
+        // Features start from the payload, so it must carry the same listings
+        expect(initialized.mock.calls[0][0].myMarketListings).toHaveLength(1);
+        expect(initialized.mock.calls[0][0]._isCharacterSwitch).toBe(true);
+
+        // And later messages are applied as they come
+        dispatch('actions_updated', { endCharacterActions: [action('b', 2, { isDone: true })] }, socketB);
+        expect(dataManager.getCurrentActions().map((row) => row.id)).toEqual([3]);
+    });
+
+    test("the arriving login's shrine levels are not taken for the departing character's", async () => {
+        const { pending } = await switchTo(
+            { characterGuildBuffMap: {}, guildBuildingLevelMap: { [SHRINE]: 4 } },
+            { characterGuildBuffMap: {}, guildBuildingLevelMap: { [SHRINE]: 9 } }
+        );
+        expect(dataManager.getGuildBuildingLevel(SHRINE)).toBe(9);
+
+        dispatch('guild_updated', { guild: { id: 2 }, guildBuildingLevelMap: { [SHRINE]: 5 } }, socketB);
+        expect(dataManager.getGuildBuildingLevel(SHRINE)).toBe(9);
+
+        release();
+        await pending;
+        expect(dataManager.getGuildBuildingLevel(SHRINE)).toBe(5);
+        expect(dataManager.characterData.guild).toEqual({ id: 2 });
+    });
+
+    test('a switch on to a third character keeps each message with its own', async () => {
+        const { pending: pendingB } = await switchTo({ characterActions: [action('b', 1)] });
+        dispatch('actions_updated', { endCharacterActions: [action('b', 1, { isDone: true })] }, socketB);
+
+        const socketC = { id: 'C' };
+        const pendingC = dispatch(
+            'init_character_data',
+            initial('c', { characterActions: [action('c', 8), action('c', 9)] }),
+            socketC
+        );
+        dispatch('actions_updated', { endCharacterActions: [action('c', 8, { isDone: true })] }, socketC);
+        dispatch('actions_updated', { endCharacterActions: [action('b', 4)] }, socketB);
+
+        release();
+        await pendingB;
+        await pendingC;
+
+        expect(dataManager.getCurrentCharacterId()).toBe('c');
+        expect(dataManager.getCurrentActions().map((row) => row.id)).toEqual([9]);
+    });
+
+    test('a switch whose login cannot be read does not go on holding messages', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { pending } = await switchTo({ characterActions: null });
+        release();
+        await pending;
+        expect(error).toHaveBeenCalled();
+        error.mockRestore();
+
+        dispatch('items_updated', { endCharacterItems: [itemRow('b', '/items/wine', 0, INVENTORY, 3)] }, socketB);
+        expect(dataManager.getInventory().map((row) => row.count)).toEqual([3]);
     });
 });
