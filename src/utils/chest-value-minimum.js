@@ -95,6 +95,12 @@ export function markedPair(askText, bidText, flags = {}, separator = '/') {
     const bidPrefix = askMark.prefix === bidMark.prefix ? '' : bidMark.prefix;
     return {
         text: `${askMark.prefix}${askText}${separator}${bidPrefix}${bidText}`,
-        title: [...new Set([askMark.title, bidMark.title].filter(Boolean))].join(' '),
+        // "≥ a/b" reads the same whether one side or both are floors, so the hover says which
+        title: [
+            ...new Set([askMark.title, bidMark.title].filter(Boolean)),
+            ...(sides.ask === sides.bid
+                ? []
+                : [`Only the ${sides.ask ? 'ask (first)' : 'bid (second)'} figure is short a price.`]),
+        ].join(' '),
     };
 }
