@@ -11551,6 +11551,7 @@ class CombatSimUI {
             lifesteal: 'Lifesteal',
             manaLeech: 'Mana Leech',
             ripple: 'Ripple',
+            parry: 'Parry',
         };
         if (labels[source]) return labels[source];
 

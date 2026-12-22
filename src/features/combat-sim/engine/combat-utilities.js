@@ -19,6 +19,13 @@ export const DRAGONBREATH_RESISTANCE_BUFF_TYPE = '/buff_types/dragonbreath_resis
  */
 export const SMITE_FULL_MAX_HITPOINTS = 10000;
 
+/**
+ * What an auto attack on the last (or only) enemy gains, 2026-12-22 test patch. Fixed amounts the game writes into
+ * the Mayhem and Pierce stat descriptions; they are not in the game data and do not grow with the stat.
+ */
+export const MAYHEM_LAST_ENEMY_DAMAGE = 0.05;
+export const PIERCE_LAST_ENEMY_PENETRATION = 0.1;
+
 /** The owner's Amplify that a reflected hit of each damage type takes */
 const AMPLIFY_BY_DAMAGE_TYPE = {
     '/damage_types/physical': 'physicalAmplify',
@@ -286,6 +293,7 @@ class CombatUtilities {
      * @param {number} [options.damageScale] - Multiplies the rolled damage before mitigation (an Echo hit: 0.5)
      * @param {boolean} [options.isEcho] - This is an Echo hit: it leaves thorns, retaliation, life drain, life steal
      *   and mana leech to the hit it echoes, so none of them is applied twice
+     * @param {boolean} [options.lastEnemy] - An auto attack against the only or last living enemy (2026-12-22 patch)
      * @returns {Object} Attack result
      */
     static processAttack(source, target, abilityEffect = null, taskDamageMode = TASK_DAMAGE_OFF, options = null) {
@@ -472,6 +480,9 @@ class CombatUtilities {
             // Blaze gets no Ability Damage bonus (2026-12-06 dev rule)
             damageRoll *= 1 + source.combatDetails.combatStats.abilityDamage;
         }
+        // 2026-12-22 test patch: a Mayhem weapon's auto attack on the last enemy deals 5% more
+        const lastEnemy = newRules && !abilityEffect && options?.lastEnemy === true;
+        if (lastEnemy && source.combatDetails.combatStats.mayhem > 0) damageRoll *= 1 + MAYHEM_LAST_ENEMY_DAMAGE;
         if (options?.damageScale) damageRoll *= options.damageScale;
 
         let damageDone = 0;
@@ -486,6 +497,10 @@ class CombatUtilities {
             // is dealing. Measured on the test server for physical crits; the elemental case is assumed.
             const shatter = isCrit ? source.talismanMechanics?.shatter : 0;
             if (shatter > 0) sourcePenetration += shatter;
+            // 2026-12-22 test patch: a Pierce weapon's auto attack on the last enemy gains armor penetration
+            if (lastEnemy && damageType === '/damage_types/physical' && source.combatDetails.combatStats.pierce > 0) {
+                sourcePenetration += PIERCE_LAST_ENEMY_PENETRATION;
+            }
 
             if (sourcePenetration > 0 && targetResistance > 0) {
                 penetratedTargetResistance = targetResistance / (1 + sourcePenetration);

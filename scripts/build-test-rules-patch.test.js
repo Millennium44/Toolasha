@@ -59,7 +59,7 @@ describe('the module it writes', () => {
         expect(patch.format).toBe(1);
         // live 2026-11-28 base; test-server 2026-12-21 target (the saved captures it was built from)
         expect(patch.base.versionTimestamp).toBe('2026-11-28T19:47:26.612140284Z');
-        expect(patch.target.versionTimestamp).toBe('2026-12-21T12:50:38.806875183Z');
+        expect(patch.target.versionTimestamp).toBe('2026-12-22T11:21:12.287026858Z');
         expect(patch.coveredMaps).toEqual(TEST_RULES_MAPS);
         // The 2026-12-19 patch is in it: an Explorer piece with its double-progress stat, its recipe and its drop
         expect(

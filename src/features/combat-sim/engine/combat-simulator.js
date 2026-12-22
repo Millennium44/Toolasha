@@ -160,6 +160,20 @@ const FORTIFY_MAX_STACKS = 4;
 const FORTIFY_MAX_STACKS_NEW = 3;
 // Parry rolls per incoming attack (2026-12-06 dev rule: at most five holders roll)
 const PARRY_MAX_ROLLS = 5;
+// What each parry heals the ally lowest by health fraction (2026-12-22 test patch), a fixed amount like the two above
+const PARRY_HEAL_HITPOINTS = 100;
+
+/**
+ * @param {Object|null|undefined} unit
+ * @returns {boolean}
+ */
+const isAlive = (unit) => Boolean(unit) && unit.combatDetails.currentHitpoints > 0;
+
+/**
+ * @param {Object} unit
+ * @returns {number} Current over maximum hitpoints
+ */
+const healthFraction = (unit) => unit.combatDetails.currentHitpoints / unit.combatDetails.maxHitpoints;
 /**
  * Curse and weaken from sources with different per-hit values (2026-12-06 dev rule): the new value is
  * max(existing, min(existing + perHit, perHit * maxStacks)). One source alone climbs perHit, 2 perHit ... 5 perHit.
@@ -1127,6 +1141,22 @@ class CombatSimulator {
     }
 
     /**
+     * 2026-12-22 test patch: a parry also heals the living ally lowest by health fraction, the parrier included.
+     * Measured on the test server: exactly 100, not raised by Healing Amplify, and also when the counter misses.
+     * @param {Object} parrier - The unit that parried
+     */
+    _processParryHeal(parrier) {
+        if (!dragonPlanetRules()) return;
+        const allies = (parrier.isPlayer ? this.players : this.enemies)?.filter(isAlive) || [];
+        if (allies.length === 0) return;
+        const healed = allies.reduce((low, unit) => (healthFraction(unit) < healthFraction(low) ? unit : low));
+        const amount = healed.addHitpoints(PARRY_HEAL_HITPOINTS);
+        if (!(amount > 0)) return;
+        this.simResult.addHitpointsGained(healed, 'parry', amount);
+        this.recordHealLog(parrier, 'parry', healed, amount);
+    }
+
+    /**
      * One auto attack: the swing, its pierces, and every per-hit side effect
      * the engine models on a swing.
      *
@@ -1236,7 +1266,10 @@ class CombatSimulator {
             // attack so a corpse can never be credited as a fresh death.
             const targetWasAlive = target.combatDetails.currentHitpoints > 0;
 
-            const attackResult = this._processAttack(source, target, null);
+            // Nobody left for a chain to carry on to: the only enemy alive, or the last one in line
+            const lastEnemy = !parryTarget && !aliveTargets.some((unit) => isAlive(unit) && !attackedTargets.has(unit));
+            const attackResult = this._processAttack(source, target, null, lastEnemy ? { lastEnemy } : null);
+            if (parryTarget) this._processParryHeal(parryTarget);
             if (this.zone.isDungeon && target.isPlayer && attackResult.didHit && attackResult.damageDone > 0) {
                 const log = this.generateCombatLog(source, 'autoAttack', target, attackResult);
                 this.addToWipeLogs(log);
@@ -2489,6 +2522,7 @@ class CombatSimulator {
                 const tempSource = parryTarget;
 
                 const attackResult = this._processAttack(tempSource, tempTarget, null);
+                this._processParryHeal(tempSource);
 
                 this.simResult.addAttack(
                     tempSource,
@@ -2816,14 +2850,15 @@ class CombatSimulator {
      * @param {Object} source - Attacking unit
      * @param {Object} target - Defending unit
      * @param {Object|null} abilityEffect - Ability effect, or null for an auto attack
+     * @param {Object|null} [options] - Passed to `CombatUtilities.processAttack`
      * @returns {Object} The attack result
      */
-    _processAttack(source, target, abilityEffect) {
+    _processAttack(source, target, abilityEffect, options = null) {
         // A window that has run out is gone before this hit is mitigated, whether or not its expiry event has fired
         if (target.fortifyStacks > 0 && target.fortifyExpireTime <= this.simulationTime) {
             target.removeExpiredBuffs(this.simulationTime);
         }
-        const attackResult = CombatUtilities.processAttack(source, target, abilityEffect, this.taskDamageMode);
+        const attackResult = CombatUtilities.processAttack(source, target, abilityEffect, this.taskDamageMode, options);
         const newRules = dragonPlanetRules();
         // 2026-12-06 test patch: "gains a stack every time an enemy attacks you, instead of when taking damage"
         const fortifies = newRules ? !source.isPlayer : attackResult.didHit;

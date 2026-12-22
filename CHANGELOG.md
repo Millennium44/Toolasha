@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Mayhem, Pierce and Parry follow the new patch (test server)
+
+- The Combat Simulator gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even when it is the only one.
+- Each parry heals the ally with the lowest health percentage for 100, listed as Parry in the healing breakdown.
+- Test-server rules use the newest game data, including Taurus Slasher at 200% slash damage. Live results change when the patch reaches the live server.
+
 ### Net worth history keeps coins moved into orders
 
 - The net worth history keeps the reading that shows coins going into or out of a buy order, even when your total did not change.
