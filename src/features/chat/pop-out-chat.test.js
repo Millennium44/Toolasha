@@ -829,5 +829,9 @@ describe('pop-out chat window: custom regex filter', () => {
             const shown = ['buy a', 'buy b', 'buy c'].map((m) => matchesFilter(pane, { m }));
             expect(shown).toEqual([true, true, true]);
         }
+
+        // Case is ignored only where the player wrote no flags or asked for it
+        const matches = (typed) => buildCustomRegex(typed).test('buy');
+        expect(['/BUY/g', '/BUY/gy', '/BUY/gi', '/BUY/'].map(matches)).toEqual([false, false, true, true]);
     });
 });
