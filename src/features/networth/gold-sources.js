@@ -102,6 +102,7 @@ import { localDayKey, localDayStart } from './networth-calendar.js';
 import { stepBetween } from './networth-markers.js';
 import { ownPlayer } from '../../utils/combat-players.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /**
  * How many archived combat runs the history keeps, when the caller does not
@@ -1393,8 +1394,10 @@ export function combatLootByDay({ liveDays = [], sessions = [], entries = [], of
         const start = Date.parse(session?.combatStartTime);
         if (!Number.isFinite(start)) continue;
         const loot = combatSessionLootValue(session, price);
-        const end = start + Math.max(0, num(session?.durationSeconds)) * 1000;
         const run = runAt(start);
+        // The feed's readings are this device's stamps; the archived span is the server's start and length
+        const serverEnd = start + Math.max(0, num(session?.durationSeconds)) * 1000;
+        const end = run.watched ? localTimeOf(serverEnd) : serverEnd;
         run.readings.push({ t: end, value: loot.value, kind: 'archive' });
         run.items = Math.max(run.items, loot.items);
         run.end = Math.max(run.end, end);
@@ -1643,10 +1646,12 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
             value += consumed * dropUnitValue(price, consumable.itemHrid, 0);
         }
         if (value <= 0) continue;
+        const end = start + Math.max(0, num(session?.durationSeconds)) * 1000;
+        // Onto the live stretches' clock (this device's) when there are any to set it against
         entries.push({
             tag: COMBAT_CONSUMABLE_TAG,
-            start,
-            end: start + Math.max(0, num(session?.durationSeconds)) * 1000,
+            start: live.length ? localTimeOf(start) : start,
+            end: live.length ? localTimeOf(end) : end,
             value,
         });
     }

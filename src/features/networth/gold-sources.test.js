@@ -1,5 +1,6 @@
 /* global process */
-import { describe, test, expect, afterEach } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
+import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 import {
     attributeGoldSources,
     alchemySessionNet,
@@ -22,6 +23,8 @@ import {
     windowStart,
     SOURCE_META,
     DEFAULT_SESSION_CAP,
+    combatConsumablesByDay,
+    combatLootByDay,
 } from './gold-sources.js';
 import {
     createSession,
@@ -1696,6 +1699,72 @@ describe('skilling drinks', () => {
         expect(result.totals.sources.skillingDrinks).toBe(-36_000);
         expect(result.totals.sources.consumables).toBe(0);
         expect(result.totals.sources.dungeonKeys).toBe(0);
+    });
+});
+
+describe('an archived run beside live stamps on a device whose clock is wrong', () => {
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test.each([0, 3_600_000, -3_600_000])('100 units eaten are counted once (skew %i)', (skew) => {
+        const server = Date.parse('2026-08-05T10:00:00.000Z');
+        const RUN = 2 * 3_600_000;
+        vi.useFakeTimers();
+        vi.setSystemTime(server + RUN + skew);
+        resetServerClock();
+        learnServerClock(server + RUN);
+
+        const { byDay } = combatConsumablesByDay({
+            liveDays: [
+                {
+                    combatConsumables: {
+                        stretches: [{ from: server + skew, to: server + RUN + skew, used: { '/items/donut': 100 } }],
+                    },
+                },
+            ],
+            sessions: [
+                {
+                    combatStartTime: new Date(server).toISOString(),
+                    durationSeconds: RUN / 1000,
+                    players: [{ name: 'me', consumables: [{ itemHrid: '/items/donut', consumed: 100 }] }],
+                },
+            ],
+            price: () => 1,
+        });
+
+        expect([...byDay.values()].reduce((sum, value) => sum + value, 0)).toBeCloseTo(100, 6);
+    });
+
+    test.each([0, 3_600_000, -3_600_000])('a watched run ends where the live feed saw it end (skew %i)', (skew) => {
+        const server = Date.parse('2026-08-05T10:00:00.000Z');
+        const RUN = 2 * 3_600_000;
+        vi.useFakeTimers();
+        vi.setSystemTime(server + RUN + skew);
+        resetServerClock();
+        learnServerClock(server + RUN);
+        const start = new Date(server).toISOString();
+        const run = (withArchive) =>
+            combatLootByDay({
+                liveDays: [
+                    {
+                        runs: {
+                            [start]: {
+                                stretches: [
+                                    {
+                                        first: { t: server + skew, loot: {} },
+                                        last: { t: server + RUN + skew, loot: {} },
+                                    },
+                                ],
+                            },
+                        },
+                    },
+                ],
+                sessions: withArchive ? [{ combatStartTime: start, durationSeconds: RUN / 1000, players: [] }] : [],
+            });
+
+        expect([...run(true).coveredDays]).toEqual([...run(false).watchedDays]);
     });
 });
 
