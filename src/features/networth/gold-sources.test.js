@@ -24,7 +24,6 @@ import {
     SOURCE_META,
     DEFAULT_SESSION_CAP,
     combatConsumablesByDay,
-    combatLootByDay,
 } from './gold-sources.js';
 import {
     createSession,
