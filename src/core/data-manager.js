@@ -1488,7 +1488,9 @@ class DataManager {
         // boundary instead of discarding it; anything else falls back to a fresh one.
         await this._restoreActionUnitBoundary(newCharacterId);
 
-        // Build equipment map
+        // Build equipment map. From nothing: the login list is the whole of what is worn, and a reconnect
+        // to the same character has not been through the switch's clearing above
+        this.characterEquipment.clear();
         this.updateEquipmentMap(data.characterItems);
 
         // Build house room map

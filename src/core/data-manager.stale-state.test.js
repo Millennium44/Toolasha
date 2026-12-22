@@ -123,3 +123,17 @@ describe('a slot whose item is swapped', () => {
         expect(dataManager.getEquipment().has(MAIN_HAND)).toBe(false);
     });
 });
+
+describe('a reconnect to the same character without a reload', () => {
+    test('takes off gear that was unequipped while disconnected', async () => {
+        const worn = itemRow('a', '/items/cheese_sword', 3, MAIN_HAND, 1);
+        const boots = itemRow('a', '/items/cheese_boots', 0, '/item_locations/feet', 1);
+        await dispatch('init_character_data', initial('a', { characterItems: [worn, boots] }), socketA);
+
+        // The login list holds only what exists: the emptied slot has no row at all
+        const items = [itemRow('a', '/items/cheese_sword', 3, INVENTORY, 1), boots];
+        await dispatch('init_character_data', initial('a', { characterItems: items }), { id: 'A2' });
+
+        expect([...dataManager.getEquipment().keys()]).toEqual(['/item_locations/feet']);
+    });
+});
