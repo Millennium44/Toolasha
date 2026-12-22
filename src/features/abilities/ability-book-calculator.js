@@ -622,6 +622,7 @@ class AbilityBookCalculator {
             disposeTransmuteSections('dictionary');
             for (const observer of this.panelWatchers.values()) observer.disconnect();
             this.panelWatchers.clear();
+            document.querySelectorAll('.tillLevel').forEach((calculator) => this.removeCalculator(calculator));
             this.isActive = false;
             this.isInitialized = false;
         } catch (error) {
