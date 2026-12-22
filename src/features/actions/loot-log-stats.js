@@ -2156,7 +2156,8 @@ class LootLogStats {
             ? ''
             : `Extrapolated from ${Math.round(duration)}s of activity — too short to be a daily rate`;
 
-        if (dayValueAsk === 0 && dayValueBid === 0 && !minimum) {
+        // A run with no duration has no rate, flagged or not
+        if (!(duration > 0) || (dayValueAsk === 0 && dayValueBid === 0 && !minimum)) {
             dayValueSpan.textContent = 'Daily Output: —';
         } else {
             const dayMark = markedPair(formatLargeNumber(dayValueAsk, 1), formatLargeNumber(dayValueBid, 1), total);
