@@ -2101,3 +2101,13 @@ describe('two key counts that are not one run', () => {
         expect(labelOn(first)).toBe('[Run #1: 180m 0s]');
     });
 });
+
+test('a wipe that posts "Battle ended" before "Party failed" reads as failed', async () => {
+    const key = message('[08/04 10:00:00 AM]', 'Key counts: [Alice - 12]');
+    message('[08/04 10:04:00 AM]', 'Battle ended: Chimerical Den');
+    message('[08/04 10:04:00 AM]', 'Party failed on wave 7');
+
+    await annotations.annotateAllMessages();
+
+    expect(labelOn(key)).toBe('[FAILED]');
+});

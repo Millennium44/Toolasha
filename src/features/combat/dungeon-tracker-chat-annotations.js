@@ -688,7 +688,9 @@ class DungeonTrackerChatAnnotations {
                     break;
                 }
                 if (ev.type === 'key' || ev.type === 'fail' || ev.type === 'cancel') {
-                    next = ev;
+                    // A wipe can post "Battle ended" just before "Party failed": the fail wins, as it
+                    // does live and in the chat backfill
+                    next = ev.type === 'cancel' && events[j + 1]?.type === 'fail' ? events[j + 1] : ev;
                     break;
                 }
             }
