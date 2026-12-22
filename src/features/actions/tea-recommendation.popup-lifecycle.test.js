@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     floorOn: false,
     runningAlchemy: '/actions/alchemy/coinify',
     profitableActionsCount: undefined,
+    teaCost: null,
+    alternatives: [],
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -60,8 +62,8 @@ vi.mock('../../utils/tea-optimizer.js', () => ({
             actionsEvaluated: 1,
             profitableActionsCount: mocks.profitableActionsCount,
             excludedActions: [],
-            allResults: [],
-            teaCostPerHour: { total: 0, breakdown: [] },
+            allResults: mocks.alternatives,
+            teaCostPerHour: mocks.teaCost || { total: 0, breakdown: [] },
         };
     },
     getTeaBuffDescription: () => '',
@@ -93,6 +95,8 @@ beforeEach(() => {
     mocks.floorOn = false;
     mocks.runningAlchemy = '/actions/alchemy/coinify';
     mocks.profitableActionsCount = undefined;
+    mocks.teaCost = null;
+    mocks.alternatives = [];
 });
 
 afterEach(() => {
@@ -273,5 +277,40 @@ describe('the Unrefine tab', () => {
     test('a running Unrefine is read on the Current Action tab', async () => {
         mocks.runningAlchemy = '/actions/alchemy/unrefine';
         expect(await askOnAlchemyPanel('Current Action')).toBe('unrefine');
+    });
+});
+
+describe('an unpriced tea in the tea cost', () => {
+    const row = (name, unitPrice) => ({ name, unitsPerHour: 12, unitPrice, costPerHour: unitPrice * 12 });
+
+    test('the XP popup marks the total as a floor and names no price', async () => {
+        mocks.teaCost = { total: 1200, breakdown: [row('A', 100), row('B', 0)], hasMissingPrices: true };
+        mocks.alternatives = [
+            { teas: ['A'], avgScore: 1000, teaCostPerHour: mocks.teaCost },
+            { teas: ['B'], avgScore: 900, teaCostPerHour: mocks.teaCost },
+        ];
+        await teaRecommendation.showRecommendation('xp', makeAnchor());
+        const popup = popups()[0];
+
+        expect(popup.textContent).toContain('Tea cost: ≥ 1.2K/hr');
+        expect(popup.textContent).toContain('no price');
+        expect(popup.textContent).toContain('≥ 1.2K cost/hr');
+    });
+
+    test('a combination with no priced tea at all says so instead of dropping the line', async () => {
+        mocks.teaCost = { total: 0, breakdown: [row('B', 0)], hasMissingPrices: true };
+        await teaRecommendation.showRecommendation('xp', makeAnchor());
+
+        expect(popups()[0].textContent).toContain('Tea cost: unpriced/hr');
+    });
+
+    test('an estimated price is marked and a fully priced cost is not', async () => {
+        mocks.teaCost = { total: 1200, breakdown: [row('A', 100)], hasMissingPrices: true };
+        await teaRecommendation.showRecommendation('xp', makeAnchor());
+        expect(popups()[0].textContent).toContain('Tea cost: ~1.2K/hr');
+
+        mocks.teaCost = { total: 1200, breakdown: [row('A', 100)], hasMissingPrices: false };
+        await teaRecommendation.showRecommendation('xp', makeAnchor());
+        expect(popups()[0].textContent).toContain('Tea cost: 1.2K/hr');
     });
 });

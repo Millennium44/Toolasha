@@ -51,6 +51,18 @@ export function headlineValueText(goal, optimal) {
     return formatKMB(optimal.avgScore);
 }
 
+/**
+ * The tea cost per hour as text. A tea with no price adds nothing to the sum, so the figure is then a floor
+ * ("≥"); a sum resting on an estimated price is marked "~".
+ * @param {{total:number, breakdown?:Array<{unitPrice:number}>, hasMissingPrices?:boolean}} costData
+ * @returns {string}
+ */
+function teaCostText(costData) {
+    const unpriced = costData.breakdown?.some((tea) => !(tea.unitPrice > 0));
+    if (unpriced) return costData.total > 0 ? `≥ ${formatKMB(costData.total)}` : 'unpriced';
+    return `${costData.hasMissingPrices ? '~' : ''}${formatKMB(costData.total)}`;
+}
+
 const UNPRICED_FLOOR_TITLE = 'Leans on an unpriced item or tea — the gold figure treats it as free';
 
 /**
@@ -800,7 +812,7 @@ class TeaRecommendation {
 
         // Expandable tea cost breakdown
         const costData = result.teaCostPerHour;
-        if (costData?.total > 0) {
+        if (costData?.total > 0 || costData?.hasMissingPrices) {
             const costSection = document.createElement('div');
             costSection.style.cssText = 'margin-top: 6px; font-size: 11px;';
 
@@ -810,7 +822,7 @@ class TeaRecommendation {
                 text-decoration: underline;
                 color: ${config.COLOR_GOLD};
             `;
-            costToggle.textContent = `Tea cost: ${formatKMB(costData.total)}/hr ▶`;
+            costToggle.textContent = `Tea cost: ${teaCostText(costData)}/hr ▶`;
             costToggle.title = 'Click to expand';
 
             const costDetail = document.createElement('div');
@@ -857,8 +869,12 @@ class TeaRecommendation {
                 const cells = [
                     { text: tea.name, align: 'left' },
                     { text: tea.unitsPerHour.toFixed(1), align: 'right' },
-                    { text: formatKMB(tea.unitPrice), align: 'right' },
-                    { text: formatKMB(tea.costPerHour), align: 'right', color: config.COLOR_GOLD },
+                    { text: tea.unitPrice > 0 ? formatKMB(tea.unitPrice) : 'no price', align: 'right' },
+                    {
+                        text: tea.unitPrice > 0 ? formatKMB(tea.costPerHour) : '—',
+                        align: 'right',
+                        color: config.COLOR_GOLD,
+                    },
                 ];
                 for (const { text, align, color } of cells) {
                     const cell = document.createElement('span');
@@ -882,7 +898,7 @@ class TeaRecommendation {
                 border-top: 1px solid rgba(255, 255, 255, 0.15);
                 color: rgba(255, 255, 255, 0.5);
             `;
-            ['Total', '', '', formatKMB(costData.total)].forEach((text, i) => {
+            ['Total', '', '', teaCostText(costData)].forEach((text, i) => {
                 const cell = document.createElement('span');
                 cell.textContent = text;
                 cell.style.textAlign = i === 0 ? 'left' : 'right';
@@ -894,7 +910,7 @@ class TeaRecommendation {
             costToggle.addEventListener('click', () => {
                 const isHidden = costDetail.style.display === 'none';
                 costDetail.style.display = isHidden ? 'block' : 'none';
-                costToggle.textContent = `Tea cost: ${formatKMB(costData.total)}/hr ${isHidden ? '▼' : '▶'}`;
+                costToggle.textContent = `Tea cost: ${teaCostText(costData)}/hr ${isHidden ? '▼' : '▶'}`;
             });
 
             costSection.appendChild(costToggle);
@@ -931,8 +947,9 @@ class TeaRecommendation {
                     color: rgba(255, 255, 255, 0.6);
                     padding: 2px 0;
                 `;
+                const altCost = alt.teaCostPerHour;
                 const costSuffix =
-                    alt.teaCostPerHour?.total > 0 ? ` · ${formatKMB(alt.teaCostPerHour.total)} cost/hr` : '';
+                    altCost?.total > 0 || altCost?.hasMissingPrices ? ` · ${teaCostText(altCost)} cost/hr` : '';
                 const unpricedMark = shouldWarnUnpriced(goal, alt.hasMissingPrices) ? ' ⚠ missing prices' : '';
                 altRow.textContent = `${alt.teas.join(', ')} (${formatKMB(alt.avgScore)}/hr${costSuffix})${unpricedMark}`;
                 if (unpricedMark) altRow.title = UNPRICED_WARNING_TITLE;
