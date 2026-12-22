@@ -115,6 +115,14 @@ describe('equipment level display — chest key zone label placement', () => {
         expect(overlay.style.cssText).toMatch(/left:\s*2px/);
     });
 
+    test('the Dragon Key Fragment reads Z12, its zone', async () => {
+        const container = document.body.appendChild(makeItemContainer('dragon_key_fragment'));
+        equipmentLevelDisplay.initialize();
+        await wait(0);
+
+        expect(container.querySelector('.script_itemLevel')?.textContent).toBe('Z12');
+    });
+
     test.each(['constellation_entry_key', 'constellation_chest_key'])(
         'the Constellation Temple %s reads D5, one line, bottom-left',
         async (key) => {
