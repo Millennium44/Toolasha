@@ -2465,9 +2465,12 @@ describe('folded header status line', () => {
         expect(render).not.toHaveBeenCalled();
     });
 
-    test('says All stocked when no section has a run-out, and nothing when never drawn', () => {
-        consumablesPanel._runOutSections = [];
-        expect(consumablesPanel._minimizedSummary()).toBe('All stocked');
+    test('a fold with nothing measured says nothing, not that the stock is enough', () => {
+        consumablesPanel._tab = 'labyrinth';
+        consumablesPanel._render({ force: true });
+        consumablesPanel.minimizeCtl.setCollapsed(true);
+        expect(line().style.display).toBe('none');
+        expect(line().textContent).toBe('');
         consumablesPanel._runOutSections = null;
         expect(consumablesPanel._minimizedSummary()).toBeNull();
     });
