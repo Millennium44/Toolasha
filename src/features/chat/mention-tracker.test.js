@@ -440,6 +440,33 @@ describe('mention tracker — chat_message_updated (deletion)', () => {
 });
 
 describe('channel ids match the game', () => {
+    // `chatChannelTypeDetailMap` as the game sent it on 2026-12-22: channel → its tab text
+    test.each([
+        ['beginner', 'Beginner'],
+        ['chinese', '中文'],
+        ['english', 'English'],
+        ['french', 'Français'],
+        ['general', 'Global'],
+        ['german', 'Deutsch'],
+        ['guild', 'Guild'],
+        ['ironcow', 'Ironcow'],
+        ['japanese', '日本語'],
+        ['korean', '한국어'],
+        ['moderator', 'Mod'],
+        ['party', 'Party'],
+        ['portuguese', 'Português'],
+        ['recruit', 'Recruit'],
+        ['russian', 'Русский'],
+        ['spanish', 'Español'],
+        ['trade', 'Trade'],
+        ['vietnamese', 'Tiếng Việt'],
+        ['whisper', 'Whisper'],
+    ])('%s is found by its tab and named in the popup', (type, tabName) => {
+        const channel = `/chat_channel_types/${type}`;
+        expect(mentionTracker.getChannelFromTabName(`${tabName}2`)).toBe(channel);
+        expect(mentionTracker.getChannelDisplayName(channel)).not.toContain('/');
+    });
+
     test('Global and Mod tabs map to the real general and moderator channel types', () => {
         expect(mentionTracker.getChannelFromTabName('Global')).toBe('/chat_channel_types/general');
         expect(mentionTracker.getChannelFromTabName('Mod')).toBe('/chat_channel_types/moderator');

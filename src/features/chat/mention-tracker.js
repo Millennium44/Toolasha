@@ -9,6 +9,37 @@ import webSocketHook from '../../core/websocket.js';
 import domObserver from '../../core/dom-observer.js';
 import mentionPopup from './mention-popup.js';
 
+/**
+ * Chat tab text → channel. Help is left out on purpose: the tag this puts on a tab also
+ * keys its saved chat history (`chat-wire-line.js` `UNKEYED_CHANNELS`).
+ */
+const CHANNEL_BY_TAB_NAME = {
+    Party: '/chat_channel_types/party',
+    Guild: '/chat_channel_types/guild',
+    Local: '/chat_channel_types/local',
+    Whisper: '/chat_channel_types/whisper',
+    Global: '/chat_channel_types/general',
+    General: '/chat_channel_types/general',
+    Trade: '/chat_channel_types/trade',
+    Beginner: '/chat_channel_types/beginner',
+    Recruit: '/chat_channel_types/recruit',
+    Ironcow: '/chat_channel_types/ironcow',
+    Mod: '/chat_channel_types/moderator',
+    Moderator: '/chat_channel_types/moderator',
+    // Language rooms are labeled in their own language
+    English: '/chat_channel_types/english',
+    Русский: '/chat_channel_types/russian',
+    中文: '/chat_channel_types/chinese',
+    한국어: '/chat_channel_types/korean',
+    日本語: '/chat_channel_types/japanese',
+    Português: '/chat_channel_types/portuguese',
+    Español: '/chat_channel_types/spanish',
+    Français: '/chat_channel_types/french',
+    Deutsch: '/chat_channel_types/german',
+    'Tiếng Việt': '/chat_channel_types/vietnamese',
+    Vietnamese: '/chat_channel_types/vietnamese',
+};
+
 class MentionTracker {
     constructor() {
         this.initialized = false;
@@ -209,7 +240,8 @@ class MentionTracker {
             '/chat_channel_types/general': 'General',
             '/chat_channel_types/moderator': 'Moderator',
         };
-        return channelMap[channel] || channel;
+        const tabName = Object.keys(CHANNEL_BY_TAB_NAME).find((name) => CHANNEL_BY_TAB_NAME[name] === channel);
+        return channelMap[channel] || tabName || channel;
     }
 
     /**
@@ -257,33 +289,7 @@ class MentionTracker {
         // Strip trailing numbers (unread counts) from tab name
         const cleanName = tabName.replace(/\d+$/, '');
 
-        const nameMap = {
-            Party: '/chat_channel_types/party',
-            Guild: '/chat_channel_types/guild',
-            Local: '/chat_channel_types/local',
-            Whisper: '/chat_channel_types/whisper',
-            Global: '/chat_channel_types/general',
-            General: '/chat_channel_types/general',
-            Trade: '/chat_channel_types/trade',
-            Beginner: '/chat_channel_types/beginner',
-            Recruit: '/chat_channel_types/recruit',
-            Ironcow: '/chat_channel_types/ironcow',
-            Mod: '/chat_channel_types/moderator',
-            Moderator: '/chat_channel_types/moderator',
-            // Language rooms are labeled in their own language
-            English: '/chat_channel_types/english',
-            Русский: '/chat_channel_types/russian',
-            中文: '/chat_channel_types/chinese',
-            한국어: '/chat_channel_types/korean',
-            日本語: '/chat_channel_types/japanese',
-            Português: '/chat_channel_types/portuguese',
-            Español: '/chat_channel_types/spanish',
-            Français: '/chat_channel_types/french',
-            Deutsch: '/chat_channel_types/german',
-            'Tiếng Việt': '/chat_channel_types/vietnamese',
-            Vietnamese: '/chat_channel_types/vietnamese',
-        };
-        return nameMap[cleanName] || null;
+        return CHANNEL_BY_TAB_NAME[cleanName] || null;
     }
 
     /**
