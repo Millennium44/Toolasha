@@ -2197,8 +2197,8 @@ class ChunkedHistory {
      *   keepStored?: boolean}} options - Whether the store holds this character's memory (a save for anyone
      *   else folds as a plain union, and tells memory nothing), the snapshot entry this write set, if any,
      *   whether to write now rather than after the debounce (default: the store's own setting), and whether
-     *   an entry let go of here stays on disk (a restore: another tab may have put it back, and the
-     *   deletions on disk, not the ones in this tab's memory, decide on the next read)
+     *   an entry let go of here stays on disk (a restore: another tab may have put it back) unless the
+     *   deletions on disk, not the ones in this tab's memory, still name it
      * @returns {Promise<boolean>} The write's outcome, settled at commit
      * @private
      */
@@ -2246,11 +2246,12 @@ class ChunkedHistory {
                     continue;
                 }
                 const letGo = held?.has(id) || this._tombstoned(id, entry, stones);
-                if (letGo && !keepStored) {
+                if (letGo) {
                     // Read now, not when the write was made: once the deleting write settles, the row is asked about
-                    const own = justDeleted.get(chunkId)?.has(id);
-                    if (own || !canAsk || this._stoneKeys(id, entry, stones).length === 0) continue;
-                    doubted.add(id);
+                    const own = !keepStored && justDeleted.get(chunkId)?.has(id);
+                    const ask = canAsk && !own && this._stoneKeys(id, entry, stones).length > 0;
+                    if (ask) doubted.add(id);
+                    else if (!keepStored) continue;
                 }
                 out = out || [...value];
                 at.set(id, out.length);

@@ -288,6 +288,20 @@ describe.each([
         expect((await tracker.loadStoredSessions()).map((s) => s.id).sort()).toEqual(['s_1', 's_3', 's_9']);
     });
 
+    test('most of the history deleted here, and back on disk from a stale tab, stays deleted after an import', async () => {
+        const ids = [1, 2, 3, 4, 5, 6, 7, 8];
+        await otherTab().save('char-1', all(...ids));
+        await tracker.deleteSessions(ids.slice(1, -1).map((n) => `s_${n}`));
+        for (const key of storageMock.store.keys()) {
+            if (!key.includes('Tomb_')) storageMock.store.set(key, all(...ids));
+        }
+
+        await importFile(all(1));
+
+        // Left on disk, a read refuses that many deletions at once and shows them all again
+        expect(await reloaded()).toEqual(['s_1', 's_8']);
+    });
+
     test("a held deletion of a file's row is marked; one of a row not in the file is left", async () => {
         const store = otherTab();
         await store.save('char-1', all(1, 2, 3, 4, 5));
