@@ -217,7 +217,9 @@ class TaskSorter {
      */
     isTaskCompleted(taskCard) {
         const claimButton = taskCard.querySelector(GAME.TASK_CLAIM_BUTTON);
-        return claimButton && claimButton.textContent.includes('Claim Reward');
+        // Always a boolean: a card with no green button (null) and one whose green button is the reroll chooser's
+        // Pay (false) are both unfinished, and the comparators test them for inequality
+        return Boolean(claimButton && claimButton.textContent.includes('Claim Reward'));
     }
 
     /**
