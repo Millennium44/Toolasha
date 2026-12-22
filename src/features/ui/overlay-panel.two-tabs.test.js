@@ -51,12 +51,16 @@ vi.mock('../../core/storage.js', () => {
             get: async (key) => read(key).value,
             // As the real one: the fold runs against what is stored when the write lands, and in a tab's queue the
             // newest write of a key stands for the older ones. No fold here swallows a throw: a test should see it
-            set: async (key, value, _storeName, _immediate = false, { fold, onLanded } = {}) => {
+            set: async (key, value, _storeName, _immediate = false, { fold, onLanded, retry } = {}) => {
                 const land = () => {
                     store.data.set(key, copy(fold ? fold(copy(store.data.get(key)), value) : value));
                     onLanded?.();
                 };
-                if (store.refuseWrites) return false;
+                if (store.refuseWrites) {
+                    // No connection to be had: only a `retry` write is kept, to go out when there is one
+                    if (retry && fold) store.queued.set(`${store.tab}|${key}`, land);
+                    return false;
+                }
                 if (!store.debounce) {
                     land();
                     return true;
@@ -372,6 +376,19 @@ describe('writes that do not land', () => {
 
         expect(stored().visible).toMatchObject({ r1: false, r3: false, r5: false, r2: true });
         expect(order()).toEqual(['r1', 'r3', 'r2', 'r4', 'r5']);
+    });
+
+    test('a change made with no connection goes out by itself, with no further edit', async () => {
+        store.data.set(ALICE, arranged());
+        const a = await openTab('a');
+
+        store.refuseWrites = true;
+        toggleRow(a, 'r1');
+        await settle();
+        expect(stored().visible.r1).toBe(true);
+        store.refuseWrites = false;
+        land('a');
+        expect(stored().visible).toMatchObject({ r1: false, r2: true });
     });
 
     test('a refused Reset is still a reset when the next edit carries it', async () => {

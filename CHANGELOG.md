@@ -49,6 +49,10 @@ The bag count and the budget calculator's last breakdown no longer stay behind w
 - The ability book calculator goes away as soon as you turn it off.
 - Output totals include essences in non-English games.
 
+### Your last change wins after a lost storage connection
+
+A pin, exclusion or saved list changed twice around a lost storage connection now keeps the last change, and an overlay change made while storage is unreachable is saved once it is back.
+
 ### Dropping an item on a deleted tab keeps it
 
 If sync removed a custom tab while you were dragging an item onto it, the item was taken off its own tab too. It now stays where it was.

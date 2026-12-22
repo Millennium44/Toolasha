@@ -425,6 +425,81 @@ describe('a refused write and one already queued: the one asked for later is the
     });
 });
 
+describe('a write still waiting for a connection when a newer one goes ahead of it', () => {
+    /** Ask for a write while the connection is lost, and bring the connection back between two polls */
+    const waitingThenBack = async (ask) => {
+        vi.spyOn(storage, '_reconnect').mockResolvedValue(undefined);
+        storage.db = null;
+        storage._dbNulledReason = 'closed';
+        const answer = ask();
+        await vi.advanceTimersByTimeAsync(50);
+        storage.db = fake.db;
+        return answer;
+    };
+    const editLater = (id, wanted) => {
+        const owed = scopes.for('list');
+        owed.note(id, wanted);
+        const save = owed.take({ shape: 'array', whole: [id], apply: foldWantedList });
+        return storage.set('list', [id], 'settings', false, {
+            fold: save.fold,
+            onLanded: save.onLanded,
+            retry: true,
+        });
+    };
+
+    test('an immediate one does not go over the newer choice the store refused', async () => {
+        // Asked for first, awaited last: it is still polling when the connection returns
+        let first;
+        await waitingThenBack(() => {
+            first = edit('list', 'a', false);
+        });
+        holds.refuse = true;
+        const second = edit('list', 'a', true);
+        await settle();
+        expect(await second).toBe(false);
+        holds.refuse = false;
+
+        await vi.advanceTimersByTimeAsync(100);
+        expect(await first).toBe(false);
+        await debounce();
+        expect(data.get('list')).toEqual(['x', 'y', 'z', 'a']);
+        expect(scopes.for('list').size).toBe(0);
+        expect(storage._retryGuards.size).toBe(0);
+    });
+
+    test('a debounced one does not take the place of the newer choice queued meanwhile', async () => {
+        await waitingThenBack(() => {
+            editLater('x', false);
+        });
+        editLater('x', true);
+        editLater('b', true);
+        await vi.advanceTimersByTimeAsync(100);
+        await debounce();
+        expect(data.get('list')).toEqual(['x', 'y', 'z', 'b']);
+        expect(scopes.for('list').size).toBe(0);
+    });
+
+    test('nor does it put a row back into a list cleared since', async () => {
+        await waitingThenBack(() => {
+            editLater('a', true);
+        });
+        storage.set('list', [], 'settings');
+        await vi.advanceTimersByTimeAsync(100);
+        await debounce();
+        expect(data.get('list')).toEqual([]);
+    });
+
+    test('with nothing newer it is written when the connection is back', async () => {
+        await waitingThenBack(() => {
+            edit('list', 'a', true);
+        });
+        edit('other', 'p', true);
+        await vi.advanceTimersByTimeAsync(110);
+        expect(data.get('list')).toEqual(['x', 'y', 'z', 'a']);
+        expect(data.get('other')).toEqual(['o', 'p']);
+    });
+});
+
 describe('through the callers', () => {
     test('a pin refused just before a character switch lands on the character it was made on', async () => {
         game.characterId = 'A';
