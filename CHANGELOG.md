@@ -72,6 +72,19 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - The pop-out chat window shows earlier messages when it opens. Its panes were empty until someone spoke.
 
+### Dungeon chat timers
+
+- An idle stretch or a clock change no longer counts as one very long run that skews the average.
+- A wipe that also posts "Battle ended" is labeled FAILED, not canceled.
+
+### Lab plan market tabs
+
+- They ask for the right number of ability books when you already hold some, and price an enhanced item at its own level.
+
+### Action filter after a skill change
+
+- Text typed into the action filter just before you switch skills no longer hides the next skill's actions.
+
 ### Every chest you open is counted
 
 - Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.
