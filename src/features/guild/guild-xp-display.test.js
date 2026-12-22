@@ -644,6 +644,13 @@ describe('Overview rates with little behind them', () => {
         expect(value(grid, 'lastDay')).toBe('0');
     });
 
+    test('a rate over a few seconds says so on both tiles', () => {
+        const grid = draw({ lastHourXPH: 12000, lastDayXPH: 12000, hourSpanMs: 3000, daySpanMs: 3000 });
+
+        expect(grid.textContent).toContain('Last hour XP/h (over 1 minute)');
+        expect(grid.textContent).toContain('Last day XP/h (over 1 minute)');
+    });
+
     test('a last pair days apart says how far apart', () => {
         const grid = draw({ lastXPH: 40, lastSpanMs: 3 * 24 * 60 * 60 * 1000, daySpanMs: 0 });
 

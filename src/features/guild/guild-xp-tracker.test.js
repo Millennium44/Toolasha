@@ -1420,6 +1420,12 @@ describe('a rate that has too little behind it', () => {
         await guildXPTracker._onGuildUpdated({ guild: guildAt(110) });
 
         expect(guildXPTracker.getTimeToLevel('Milky')).toBeNull();
+        // The tile still has a figure (10 XP in 3 s), and the span it needs to be labeled with
+        expect(guildXPTracker.getGuildStats('Milky')).toMatchObject({
+            lastHourXPH: 12000,
+            hourSpanMs: 3000,
+            daySpanMs: 3000,
+        });
     });
 
     test('a quarter hour of readings does, and a burst inside it does not take the rate over', async () => {

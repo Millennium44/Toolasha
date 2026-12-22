@@ -237,10 +237,10 @@ function calcXPH(prev, cur) {
  * Compute XP/hr stats for a history array.
  * @param {Array} arr - [{t, xp}, ...]
  * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number, lastSpanMs: number,
- *   daySpanMs: number, chart: Array}} A span of 0 means that rate could not be measured, not that it is zero
+ *   hourSpanMs: number, daySpanMs: number, chart: Array}} A span of 0 means that rate could not be measured, not that it is zero
  */
 export function calcStats(arr) {
-    const empty = { lastXPH: 0, lastHourXPH: 0, lastDayXPH: 0, lastSpanMs: 0, daySpanMs: 0, chart: [] };
+    const empty = { lastXPH: 0, lastHourXPH: 0, lastDayXPH: 0, lastSpanMs: 0, hourSpanMs: 0, daySpanMs: 0, chart: [] };
     if (!arr || arr.length < 2) return empty;
 
     // Last XP/h (between last two entries)
@@ -269,9 +269,10 @@ export function calcStats(arr) {
     }
 
     const lastSpanMs = arr[arr.length - 1].t - arr[arr.length - 2].t;
+    const hourSpanMs = last1h.length >= 2 ? last1h[last1h.length - 1].t - last1h[0].t : 0;
     const daySpanMs = last1d.length >= 2 ? last1d[last1d.length - 1].t - last1d[0].t : 0;
 
-    return { lastXPH, lastHourXPH, lastDayXPH, lastSpanMs, daySpanMs, chart };
+    return { lastXPH, lastHourXPH, lastDayXPH, lastSpanMs, hourSpanMs, daySpanMs, chart };
 }
 
 /**
