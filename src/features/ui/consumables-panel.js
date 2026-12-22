@@ -74,6 +74,8 @@ import {
     findBuyConfirmButton,
     buyModalIdentityProblem,
 } from '../../utils/market-modal.js';
+import connectionState from '../../core/connection-state.js';
+import { clickThroughReact } from '../../utils/react-click.js';
 import {
     forecast,
     forecastAll,
@@ -239,6 +241,10 @@ const BUY_STEP_POLL_MS = 200;
 const BUY_FORM_WAIT_MS = 8000;
 /** How long after our confirm press a server refusal is still taken to be the answer to it */
 const BUY_REFUSAL_WINDOW_MS = 10000;
+/** How long after the form closes the game has to show the purchase before it counts as not bought */
+const BUY_PROOF_WAIT_MS = 8000;
+/** A press that would go out later than this after the player's own click is handed back instead */
+const BUY_PRESS_MAX_LAG_MS = 100;
 
 /**
  * How the idle plan's pins treat a value left behind by the pre-scoping build.
@@ -427,6 +433,10 @@ class ConsumablesPanel {
         this._buyStep = null;
         /** What happened to the last item (closed unbought, skipped), shown until the next one opens */
         this._buyNote = '';
+        /** Listing ids already taken as proof of one of this walk's purchases, so none proves two */
+        this._buyClaimedIds = new Set();
+        /** The dataManager subscriptions that watch for purchases, while any purchase is unproven */
+        this._buyProofHandlers = null;
         /**
          * Bumped on every `reloadIdlePins()` call. The pins are read with two
          * awaited `readScoped` calls, and `character_switched` fires a fresh
@@ -2199,6 +2209,8 @@ class ConsumablesPanel {
     _startBuyAll(queue) {
         this._buyWidgetHidden = false;
         this._buyQueue = queue.slice();
+        this._buyClaimedIds.clear();
+        this._syncBuyProofListeners();
         this._advanceBuyQueue();
     }
 
@@ -2209,6 +2221,12 @@ class ConsumablesPanel {
         const next = this._buyQueue?.shift();
         if (!next) {
             this._syncBuyWidget();
+            return;
+        }
+        // Offered again after no answer: the answer may have come since
+        if (next.watch && this._checkBuyProof(next.watch)) {
+            this._syncBuyProofListeners();
+            this._noteBoughtAfterAll(this._buyItemName(next.itemHrid));
             return;
         }
         // Priced at open time, not at queue time — the earlier buys in the
@@ -2268,11 +2286,17 @@ class ConsumablesPanel {
         this._buyStep = null;
         if (!this._buyConfirmAvailable(strategy)) return null;
         const step = {
+            // The queue entry, put back as it was if the game never answers
+            item: next,
+            // What would show this item was bought: set at the press, or carried by a re-offered item
+            watch: next.watch || null,
+            proofDeadline: 0,
             itemHrid: next.itemHrid,
             name: this._buyItemName(next.itemHrid),
             count: next.count,
             mode: strategy.mode === 'instant' ? 'instant' : 'order',
             // opening -> ready (the form is up for exactly this item) -> sent (our press, or the player's)
+            // -> waiting (the form closed, the purchase not yet shown by the game)
             phase: 'opening',
             pressed: false,
             seen: false,
@@ -2324,7 +2348,11 @@ class ConsumablesPanel {
             this._endBuyStep(step, '');
             return;
         }
-        const modal = document.querySelector(MODAL_SELECTOR);
+        if (step.phase === 'waiting') {
+            this._pollBuyProof(step);
+            return;
+        }
+        const modal = this._buyFormModal(step);
         const problem = buyModalIdentityProblem(modal, step.itemHrid, step.name);
         if (!problem) {
             if (!step.seen) {
@@ -2356,10 +2384,175 @@ class ConsumablesPanel {
         }
     }
 
-    /** The modal closed: the one thing that ends a step */
+    /**
+     * The open modal that is this step's buy form, else the first modal open. The game can have another
+     * modal up in front of the form, which must not read as the form having closed.
+     * @param {Object} step - The walk step
+     * @returns {Element|null}
+     */
+    _buyFormModal(step) {
+        const modals = Array.from(document.querySelectorAll(MODAL_SELECTOR));
+        return modals.find((modal) => !buyModalIdentityProblem(modal, step.itemHrid, step.name)) || modals[0] || null;
+    }
+
+    /**
+     * The form closed. Unpressed, the item is dealt with. Pressed, a closed form says nothing (the game
+     * closes it even when it drops the order), so the step waits to see the purchase.
+     * @param {Object} step - The walk step
+     */
     _finishBuyStep(step) {
-        if (step.pressed) this._endBuyStep(step, '');
-        else this._endBuyStep(step, `${step.name} was closed without buying.`, true);
+        if (!step.pressed) {
+            this._endBuyStep(step, `${step.name} was closed without buying.`, true);
+            return;
+        }
+        if (step.watch?.proven) {
+            this._completeBuyStep(step);
+            return;
+        }
+        step.phase = 'waiting';
+        step.proofDeadline = Date.now() + BUY_PROOF_WAIT_MS;
+        this._refreshBuyUi();
+    }
+
+    /**
+     * What would show that a press bought something, read before the press goes out.
+     * @param {Object} step - The walk step
+     * @returns {Object} The watch
+     */
+    _newBuyWatch(step) {
+        const own = (dataManager.getMarketListings?.() || []).filter((row) => row?.itemHrid === step.itemHrid);
+        return {
+            itemHrid: step.itemHrid,
+            characterId: step.characterId,
+            kind: step.kind || step.mode,
+            count: step.count,
+            knownIds: new Set(own.map((row) => row.id)),
+            lastHeld: heldInInventory(dataManager.getInventory?.(), step.itemHrid),
+            proven: false,
+            partial: '',
+        };
+    }
+
+    /**
+     * Whether the game has shown this purchase: a buy listing that did not exist at the press, or, for an
+     * instant buy, more of the item held (which of the two a Buy Now sends is not captured; either counts).
+     * An older order filling or being cancelled is not proof.
+     * @param {Object} watch - From `_newBuyWatch`
+     * @param {Array<Object>} [rows] - The listings a message carried; the current list when omitted
+     * @returns {boolean}
+     */
+    _checkBuyProof(watch, rows = dataManager.getMarketListings?.()) {
+        if (watch.proven) return true;
+        if (watch.characterId !== currentCharacterId()) return false;
+        const row = (rows || []).find(
+            (listing) =>
+                listing &&
+                !listing.isSell &&
+                listing.itemHrid === watch.itemHrid &&
+                !(Number(listing.enhancementLevel) > 0) &&
+                !watch.knownIds.has(listing.id) &&
+                !this._buyClaimedIds.has(listing.id)
+        );
+        if (row) {
+            this._buyClaimedIds.add(row.id);
+            const filled = Number(row.filledQuantity) || 0;
+            if (watch.kind === 'instant' && row.status !== '/market_listing_status/active' && filled < watch.count) {
+                const name = this._buyItemName(watch.itemHrid);
+                watch.partial = `Only ${formatWithSeparator(filled)} of ${formatWithSeparator(watch.count)} ${name} were bought.`;
+            }
+            watch.proven = true;
+            return true;
+        }
+        const held = heldInInventory(dataManager.getInventory?.(), watch.itemHrid);
+        // Posting an order brings nothing into the bag, so a rise there proves only an instant buy.
+        // Compared with the last look, not the press: a drink used meanwhile must not hide the arrival
+        if (watch.kind === 'instant' && held > watch.lastHeld) watch.proven = true;
+        watch.lastHeld = held;
+        return watch.proven;
+    }
+
+    /** Subscribe to purchases while any press is unproven, and only then */
+    _syncBuyProofListeners() {
+        const wanted = Boolean(
+            (this._buyStep?.watch && !this._buyStep.watch.proven) || this._buyQueue?.some((item) => item.watch)
+        );
+        if (wanted === Boolean(this._buyProofHandlers)) return;
+        if (wanted) {
+            this._buyProofHandlers = {
+                market_listings_updated: (data) => this._onBuyProof(data?.endMarketListings || []),
+                items_updated: () => this._onBuyProof([]),
+            };
+            for (const [event, handler] of Object.entries(this._buyProofHandlers)) dataManager.on(event, handler);
+            return;
+        }
+        for (const [event, handler] of Object.entries(this._buyProofHandlers)) dataManager.off(event, handler);
+        this._buyProofHandlers = null;
+    }
+
+    /**
+     * A listing or inventory message: settle whatever it proves, late answers included.
+     * @param {Array<Object>} rows - The listings the message carried
+     */
+    _onBuyProof(rows) {
+        // Items offered again first: theirs is the older press
+        for (const item of [...(this._buyQueue || [])]) {
+            if (!item.watch || !this._checkBuyProof(item.watch, rows)) continue;
+            this._buyQueue.splice(this._buyQueue.indexOf(item), 1);
+            this._noteBoughtAfterAll(this._buyItemName(item.itemHrid));
+        }
+        const step = this._buyStep;
+        if (step?.watch && !step.watch.proven && this._checkBuyProof(step.watch, rows)) {
+            if (step.phase === 'waiting') this._completeBuyStep(step);
+            else if (!step.pressed) this._endLateBoughtStep(step);
+        }
+        this._syncBuyProofListeners();
+    }
+
+    /** A late answer for an item that had been offered again: say so and drop the offer */
+    _noteBoughtAfterAll(name) {
+        this._buyNote = `${name} was bought after all.`;
+        showToast(this._buyNote, { kind: 'warn' });
+        this._refreshBuyUi();
+    }
+
+    /** The re-offered item's form is open and its first press has now been answered: close it unpressed */
+    _endLateBoughtStep(step) {
+        const modal = this._buyFormModal(step);
+        if (modal && !buyModalIdentityProblem(modal, step.itemHrid, step.name)) {
+            modal.querySelector('[class*="Modal_closeButton"]')?.click();
+        }
+        this._endBuyStep(step, `${step.name} was bought after all.`, true);
+    }
+
+    /** The purchase was shown by the game: the step is done */
+    _completeBuyStep(step) {
+        const partial = step.watch?.partial || '';
+        this._endBuyStep(step, partial, Boolean(partial));
+    }
+
+    /** One look, after the form closed, for the purchase */
+    _pollBuyProof(step) {
+        // No answer can arrive with the game disconnected, so that time does not count against it
+        if (connectionState.isConnected?.() === false) {
+            step.proofDeadline = Date.now() + BUY_PROOF_WAIT_MS;
+            return;
+        }
+        if (this._checkBuyProof(step.watch)) {
+            this._completeBuyStep(step);
+            return;
+        }
+        if (Date.now() < step.proofDeadline) return;
+        this._requeueBuy(step, `${step.name} was not bought: the game did not answer.`);
+    }
+
+    /**
+     * Put a pressed but unproven item back at the front of the queue, still watched, so that Next offers
+     * it again and a late answer takes it out.
+     */
+    _requeueBuy(step, note) {
+        this._buyQueue = this._buyQueue || [];
+        this._buyQueue.unshift({ ...step.item, watch: step.watch });
+        this._endBuyStep(step, note, true);
     }
 
     /** Stop everything a step is listening to. Idempotent. */
@@ -2385,6 +2578,7 @@ class ConsumablesPanel {
         this._buyStep = null;
         this._buyNote = note || '';
         if (toast && note) showToast(note, { kind: 'warn' });
+        this._syncBuyProofListeners();
         this._refreshBuyUi();
     }
 
@@ -2394,6 +2588,8 @@ class ConsumablesPanel {
         this._buyStep = null;
         this._buyNote = '';
         this._buyQueue = [];
+        this._buyClaimedIds.clear();
+        this._syncBuyProofListeners();
     }
 
     /** The ✕: stop the whole walk; the shortfall stays on the panel */
@@ -2408,11 +2604,11 @@ class ConsumablesPanel {
         if (!step) return;
         // After Buy was sent the press is out; Skip only moves on (a press that never landed must not
         // leave the walk stuck), and the form, if still up, is left for the player to read
-        if (step.phase === 'sent') {
+        if (step.phase === 'sent' || step.phase === 'waiting') {
             this._endBuyStep(step, `Moved on from ${step.name}; check My Listings and your inventory.`);
             return;
         }
-        const modal = document.querySelector(MODAL_SELECTOR);
+        const modal = this._buyFormModal(step);
         // Only a form that is this step's is closed; one the player swapped in is theirs
         if (modal && !buyModalIdentityProblem(modal, step.itemHrid, step.name)) {
             modal.querySelector('[class*="Modal_closeButton"]')?.click();
@@ -2432,6 +2628,14 @@ class ConsumablesPanel {
                 return {
                     label: `Opening ${step.name}…`,
                     title: 'Waiting for the buy form to open.',
+                    enabled: false,
+                    action: 'none',
+                };
+            }
+            if (step.phase === 'waiting') {
+                return {
+                    label: 'Waiting for the game…',
+                    title: 'The form closed; waiting for the game to show the purchase. Nothing is pressed.',
                     enabled: false,
                     action: 'none',
                 };
@@ -2477,7 +2681,7 @@ class ConsumablesPanel {
      * @returns {{button: HTMLButtonElement}|{why: string}}
      */
     _buyConfirmTarget(step) {
-        const modal = document.querySelector(MODAL_SELECTOR);
+        const modal = this._buyFormModal(step);
         const wrong = buyModalIdentityProblem(modal, step.itemHrid, step.name);
         if (wrong) return { why: wrong };
         if (step.kind && buyFormKind(modal) !== step.kind) return { why: 'the buy form changed kind' };
@@ -2494,6 +2698,7 @@ class ConsumablesPanel {
 
     /** The walk button pressed while a step is ready: press the game's confirm, once */
     _onBuyConfirmClick() {
+        const clickedAt = Date.now();
         const step = this._buyStep;
         if (!step || step.phase !== 'ready' || step.pressed) return;
         if (step.characterId !== currentCharacterId()) {
@@ -2502,6 +2707,11 @@ class ConsumablesPanel {
         }
         // Still inside the arm delay: an impatient extra press of the button that was Next a moment ago
         if (Date.now() < step.armedAt) return;
+        // Offered again after no answer: looked at once more before anything is bought a second time
+        if (step.watch && this._checkBuyProof(step.watch)) {
+            this._endLateBoughtStep(step);
+            return;
+        }
         if (!this._buyPressAllowed()) {
             this._refuseBuyConfirm(step, 'the recommended-form setting is off (or this is an Iron Cow)');
             return;
@@ -2512,28 +2722,42 @@ class ConsumablesPanel {
             return;
         }
         // Marked before anything is pressed: a second click lands on a step that is already sent
+        const earlier = step.watch;
+        step.watch = this._newBuyWatch(step);
         step.pressed = true;
         step.phase = 'sent';
         step.note = '';
         this._watchBuyRefusal(step);
-        this._refreshBuyUi();
+        this._syncBuyProofListeners();
+        const handBack = (why) => {
+            step.pressed = false;
+            step.phase = 'ready';
+            step.watch = earlier;
+            this._stopBuyRefusalWatch(step);
+            this._syncBuyProofListeners();
+            this._refuseBuyConfirm(step, why);
+        };
         // After this click handler has returned, on the live button re-found from the DOM and checked
-        // again. A plain click, the way Bulk Sell presses market modal confirms (proven live): the React
-        // route walks up fiber ancestors and could report success having pressed nothing, and its DOM
-        // fallback after a throw could press a second time.
+        // again. Through the game's own handler: the game silently drops an order sent by a scripted
+        // click that comes late after the player's. The panel is redrawn only after the press.
         setTimeout(() => {
             if (this._buyStep !== step || !step.pressed) return;
             const again = this._buyPressAllowed()
                 ? this._buyConfirmTarget(step)
                 : { why: 'the setting was turned off' };
             if (again.why) {
-                step.pressed = false;
-                step.phase = 'ready';
-                this._stopBuyRefusalWatch(step);
-                this._refuseBuyConfirm(step, again.why);
+                handBack(again.why);
                 return;
             }
-            again.button.click();
+            if (Date.now() - clickedAt > BUY_PRESS_MAX_LAG_MS) {
+                handBack('the page was too busy to send it in time, so press again');
+                return;
+            }
+            if (clickThroughReact(again.button, { reactFirst: true, ownHandlerOnly: true }) === 'none') {
+                handBack('the game’s confirm could not be pressed, so press it yourself');
+                return;
+            }
+            this._refreshBuyUi();
         }, 0);
     }
 
@@ -2551,10 +2775,13 @@ class ConsumablesPanel {
     _watchNativeBuyConfirm(step) {
         step.nativeStop?.();
         const markSent = () => {
+            // Read before the game's own handler runs: this listener is on the capture phase
+            step.watch = this._newBuyWatch(step);
             step.pressed = true;
             step.phase = 'sent';
             step.note = '';
             this._watchBuyRefusal(step);
+            this._syncBuyProofListeners();
             this._refreshBuyUi();
         };
         const submitsHere = (modal, button) => {
@@ -2594,13 +2821,13 @@ class ConsumablesPanel {
             }
             if (notice.level !== 'error' || !SALE_REFUSAL_KEYS.includes(notice.key)) return;
             // Never re-armed: an error inside the window can belong to something else, and an
-            // orderNotFulfilled can follow a partial fill. The Buy state ends and the player checks.
-            this._endBuyStep(
-                step,
+            // orderNotFulfilled can follow a partial fill. The Buy state ends and the player checks; the
+            // item is offered again only when nothing of it has been seen arriving.
+            const note =
                 `The game answered ${step.name} with an error (${notice.key.replace('errorNotification.', '')}). ` +
-                    'Check My Listings and your inventory, and finish by hand if needed.',
-                true
-            );
+                'Check My Listings and your inventory, and finish by hand if needed.';
+            if (this._checkBuyProof(step.watch)) this._endBuyStep(step, note, true);
+            else this._requeueBuy(step, note);
         });
         step.refusalTimer = setTimeout(() => this._stopBuyRefusalWatch(step), BUY_REFUSAL_WINDOW_MS);
     }
