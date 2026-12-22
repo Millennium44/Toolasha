@@ -666,6 +666,19 @@ describe('the Self-use materials box', () => {
         expect(profitCell('Hood').textContent).toBe(formatKMB(99_000));
     });
 
+    test('the selling figure in the hover says it is not volume capped while the other rows are', async () => {
+        fixture();
+        liquidity.enabled = true;
+        await open('decompose');
+        tick(true);
+        await settle();
+        expect(profitCell('Hood').title).toContain('/hr (not capped by market volume)');
+
+        liquidity.enabled = false;
+        bestItems.renderTable();
+        expect(profitCell('Hood').title).not.toContain('(not capped');
+    });
+
     test('an output with a sell price but no buy price is flagged unpriced and left out of the figure', async () => {
         fixture();
         await open('decompose');
