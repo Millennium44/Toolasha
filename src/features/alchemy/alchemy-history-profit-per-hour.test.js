@@ -349,14 +349,6 @@ describe.each(VIEWERS)('%s history: CSV', (kind, viewer) => {
         expect(row).toContain('no end time was recorded');
     });
 
-    test('time stopped at the offline limit is left out of the duration', () => {
-        draw(viewer, [session({ hours: 2, idleMs: 30 * 60 * 1000 })]);
-        const row = captureCsv().split('\n')[1];
-        const s = session({ hours: 2 });
-        expect(row.endsWith(`,"${((s.lastActivityTime - s.startTime) / 60000 - 30).toFixed(1)}"`)).toBe(true);
-        expect(row).toContain('30.0 min stopped at the offline limit');
-    });
-
     test('a dash is an empty cell and an estimate says so in the Data Note', () => {
         draw(viewer, [session({ id: 'short', lastActivityTime: START + 1000 })]);
         expect(captureCsv().split('\n')[1].split('","').at(-3)).toBe('');

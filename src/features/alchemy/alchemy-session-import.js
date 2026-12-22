@@ -279,9 +279,6 @@ export function validateAlchemySession(kind, session) {
             return { ok: false, error: `Session ${label} has a lastActivityTime before its startTime.` };
         }
     }
-    if (session.idleMs !== undefined && (!isFiniteNumber(session.idleMs) || session.idleMs < 0)) {
-        return { ok: false, error: `Session ${label} has a non-numeric or negative idleMs.` };
-    }
     if (
         session.bulkMultiplier !== undefined &&
         (!isFiniteNumber(session.bulkMultiplier) || session.bulkMultiplier <= 0)

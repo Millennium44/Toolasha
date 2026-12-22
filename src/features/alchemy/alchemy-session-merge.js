@@ -83,7 +83,7 @@ function isTime(value) {
  */
 export function sessionPaceMs(session) {
     if (!isTime(session?.startTime) || !isTime(session?.lastActivityTime)) return null;
-    const span = Number(session.lastActivityTime) - Number(session.startTime) - num(session.idleMs);
+    const span = Number(session.lastActivityTime) - Number(session.startTime);
     const attempts = num(session.totalAttempts);
     if (!(span > 0) || !(attempts > 0)) return null;
     return span / attempts;
@@ -151,7 +151,6 @@ function sumCounters(target, a, b) {
         'catalystOfCoinificationUsed',
         'catalystOfDecompositionUsed',
         'primeCatalystUsed',
-        'idleMs',
     ];
 
     for (const field of fields) {

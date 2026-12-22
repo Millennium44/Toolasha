@@ -95,7 +95,14 @@ class CoinifyHistoryTracker {
         // Counts teardowns, logins and character switches; a read begun before one must not act after it
         this.epoch = 0;
         this.handlers = {
-            actionsUpdated: () => this.whenResumed(() => this.handleActionsUpdated()),
+            // Held, it stands for the queue and inventory of this moment, not of the replay
+            actionsUpdated: () =>
+                this.whenResumed(
+                    (queue) => this.handleActionsUpdated({ queue }),
+                    this.resumeGate.isClosed()
+                        ? { actions: dataManager.getCurrentActions(), inventory: dataManager.characterItems }
+                        : undefined
+                ),
             actionCompleted: (data, context) =>
                 this.whenResumed((message) => this.handleActionCompleted(message, context), data),
             itemsUpdated: (data, context) =>
@@ -248,8 +255,6 @@ class CoinifyHistoryTracker {
         if (!session) return false;
 
         const idleMs = idleInGapMs(session, span);
-        if (idleMs > 0) session.idleMs = (session.idleMs || 0) + idleMs;
-
         const point = session.resumePoint;
         this.activeSession = session;
         this.itemCounts.reset();
@@ -270,9 +275,16 @@ class CoinifyHistoryTracker {
                 actionId: running.id,
                 currentCount: running.currentCount,
                 catalystHrid: this.extractItemHrid(running.secondaryItemHash),
+                inventory,
             });
         }
-        return true;
+        if (!(idleMs > 0)) return true;
+
+        // The game stopped at the offline limit, so the run ends there and its next stretch is a session of its
+        // own: one row spanning the idle days would spread its earnings over them
+        session.lastActivityTime = Date.now() - idleMs;
+        await this.endSession({ finished: true });
+        return epoch !== this.epoch;
     }
 
     /**
@@ -341,10 +353,14 @@ class CoinifyHistoryTracker {
      * is still the one running. See `alchemy-running-action.js` for why, and
      * `initialize()` for why this is safe to read synchronously here.
      *
-     * @param {{allowResume?: boolean}} [options] - `allowResume` only on a fresh page, see `resumeSession`
+     * @param {{allowResume?: boolean, queue?: {actions: Array<Object>, inventory: Array<Object>}}} [options] -
+     *   `allowResume` only on a fresh page, see `resumeSession`; `queue` for an update that was held
      */
     async handleActionsUpdated(options = {}) {
-        const coinifyAction = runningAlchemyAction(dataManager.getCurrentActions(), COINIFY_ACTION_HRID);
+        const coinifyAction = runningAlchemyAction(
+            options.queue?.actions ?? dataManager.getCurrentActions(),
+            COINIFY_ACTION_HRID
+        );
 
         if (coinifyAction) {
             const inputItemHrid = this.extractItemHrid(coinifyAction.primaryItemHash);
@@ -362,7 +378,8 @@ class CoinifyHistoryTracker {
                 catalystHrid: this.extractItemHrid(coinifyAction.secondaryItemHash),
             };
             // Messages held while the history is read are measured from here, and the cached rows change in place
-            if (options.allowResume) baseline.inventory = dataManager.characterItems?.map((row) => ({ ...row }));
+            if (options.queue) baseline.inventory = options.queue.inventory;
+            else if (options.allowResume) baseline.inventory = dataManager.characterItems?.map((row) => ({ ...row }));
             if (!this.activeSession) {
                 // No active session — carry on the run a reload interrupted, or start one
                 if (

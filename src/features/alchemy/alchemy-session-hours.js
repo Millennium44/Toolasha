@@ -25,7 +25,7 @@ export const PROFIT_PER_HOUR_HEADER_TITLE =
     'end time use attempts × today\'s action time (marked ≈). Sessions under 5 minutes show "—".';
 
 /**
- * Recorded length of a session: first to last activity, less the time the game had stopped at the offline cap.
+ * Recorded length of a session: first to last activity.
  * @param {Object} session - A stored session
  * @returns {number|null} Milliseconds, or null for a session recorded before end times were saved
  */
@@ -35,7 +35,7 @@ export function recordedSpanMs(session) {
     if (session?.lastActivityTime == null || !Number.isFinite(start) || !Number.isFinite(last) || last < start) {
         return null;
     }
-    return Math.max(0, last - start - (Number(session.idleMs) || 0));
+    return last - start;
 }
 
 /** The CSV headers `csvSessionTimes` fills. */
@@ -51,10 +51,7 @@ export function csvSessionTimes(session) {
     if (spanMs === null) return { values: ['', ''], note: 'no end time was recorded for this session' };
     return {
         values: [formatDateTime(new Date(Number(session.lastActivityTime))), (spanMs / 60000).toFixed(1)],
-        note:
-            Number(session.idleMs) > 0
-                ? `duration leaves out ${(session.idleMs / 60000).toFixed(1)} min stopped at the offline limit`
-                : '',
+        note: '',
     };
 }
 

@@ -364,16 +364,23 @@ describe('coinify after the game was closed for hours', () => {
         expect(store.sessions[0].totalAttempts).toBe(12);
         expect(store.sessions[0].totalSuccesses).toBe(9);
         expect(store.sessions[0].totalCoinsEarned).toBe(9 * COINS_PER_SUCCESS);
-        expect(store.sessions[0].idleMs).toBeUndefined();
     });
 
-    test('time past the offline limit is recorded as idle', async () => {
+    test('past the offline limit the run ends where the game stopped, and a new session goes on', async () => {
         await closeMidRun();
         comeBackAfter(25 * HOUR, 0);
+        const back = Date.now();
         await loadPage(coinifyHistoryTracker);
+        await deliver(1);
 
-        expect(coinifyHistoryTracker.activeSession.totalAttempts).toBe(9);
-        expect(coinifyHistoryTracker.activeSession.idleMs).toBe(5 * HOUR);
+        const [closed, next] = store.sessions;
+        expect(closed.totalAttempts).toBe(9);
+        expect(closed.totalSuccesses).toBe(8);
+        expect(Math.abs(back - 5 * HOUR - closed.lastActivityTime)).toBeLessThan(1000);
+        expect(closed.resumePoint).toBeUndefined();
+        expect(next.startTime).toBeGreaterThanOrEqual(back);
+        expect(next.totalAttempts).toBe(3);
+        expect(next.totalSuccesses).toBe(1);
     });
 
     test('a character that was online elsewhere since is not resumed', async () => {
@@ -438,6 +445,49 @@ describe('coinify messages that arrive while the history is being read', () => {
         expect(store.sessions[0].totalAttempts).toBe(15);
         expect(store.sessions[0].totalSuccesses).toBe(11);
         expect(store.sessions[0].totalCoinsEarned).toBe(11 * COINS_PER_SUCCESS);
+    });
+
+    test('are measured in full when nothing happened in the gap', async () => {
+        await loadPage(coinifyHistoryTracker);
+        await deliver(3);
+        unloadPage();
+
+        const finish = holdRead();
+        coinifyHistoryTracker.initialize();
+        const held = push(2);
+        finish();
+        await held;
+
+        expect(store.sessions).toHaveLength(1);
+        expect(store.sessions[0].totalAttempts).toBe(6);
+        expect(store.sessions[0].totalSuccesses).toBe(5);
+        expect(store.sessions[0].totalCoinsEarned).toBe(5 * COINS_PER_SUCCESS);
+    });
+
+    test('an action change and its first batch are each read at their own moment', async () => {
+        await loadPage(coinifyHistoryTracker);
+        await deliver(3);
+        unloadPage();
+        playBatch(0);
+
+        const finish = holdRead();
+        coinifyHistoryTracker.initialize();
+        // The next queued copy of the same item starts and completes a batch before the read ends
+        world.count = 0;
+        game.actions = [{ ...coinifyAction(0), id: ACTION_ID + 1 }];
+        const changed = coinifyHistoryTracker.handlers.actionsUpdated({}, { socket: game.socket });
+        const rows = playBatch(2);
+        game.actions = [{ ...coinifyAction(world.count), id: ACTION_ID + 1 }];
+        const completed = coinifyHistoryTracker.handlers.actionCompleted(
+            { type: 'action_completed', endCharacterAction: game.actions[0], endCharacterItems: rows },
+            { socket: game.socket }
+        );
+        finish();
+        await Promise.all([changed, completed]);
+
+        const total = (field) => store.sessions.reduce((sum, session) => sum + session[field], 0);
+        expect(total('totalAttempts')).toBe(9);
+        expect(total('totalSuccesses')).toBe(5);
     });
 
     test('coins collected from a listing during the read are not successes', async () => {
