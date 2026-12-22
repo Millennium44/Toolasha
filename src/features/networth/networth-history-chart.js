@@ -1514,7 +1514,9 @@ class NetworthHistoryChart {
         }
 
         // Other section (listings)
-        // Compute rounding residual from hourly snapshot total
+        // What the headline holds and no item row does: the item maps carry neither guild shrines nor excluded
+        // items, both of which are in the total, so their moves are in here with the rounding (and whatever moved
+        // between the two readings compared, when the detail window is shorter than a day)
         const history = networthHistory.getHistory();
         if (history.length >= 2) {
             let oldHourly = history[0];
@@ -1539,7 +1541,11 @@ class NetworthHistoryChart {
             const residual = last24hChange - activityTotal - marketTotal - otherTotal;
             if (Math.abs(residual) > 0) {
                 otherTotal += residual;
-                otherItems.push({ name: 'Rounding', key: '_rounding', value: residual });
+                otherItems.push({
+                    name: 'Not itemized',
+                    key: '_rest',
+                    value: residual,
+                });
             }
         }
 
@@ -1718,13 +1724,11 @@ class NetworthHistoryChart {
         categories.push({ label: 'Listings', value: raw.listings || 0, prev: prevRaw?.listings });
         categories.push({ label: 'House', value: raw.house || 0, prev: prevRaw?.house });
         categories.push({ label: 'Abilities', value: raw.abilities || 0, prev: prevRaw?.abilities });
-        // Older snapshots predate this field — 0 rather than undefined, consistent
-        // with the other categories above, but not backfilled onto prevRaw.
-        categories.push({
-            label: 'Guild Shrines',
-            value: raw.guildShrines || 0,
-            prev: prevRaw?.guildShrines,
-        });
+        // A reading without the field (older than the category, or taken before the shrine buffs arrived) has no
+        // figure: a 0 beside a delta would read as every shrine lost
+        if (Number.isFinite(raw.guildShrines)) {
+            categories.push({ label: 'Guild Shrines', value: raw.guildShrines, prev: prevRaw?.guildShrines });
+        }
         if (raw.nonExcluded != null && raw.nonExcluded !== raw.total) {
             const excluded = raw.total - raw.nonExcluded;
             const prevExcluded = prevRaw?.nonExcluded != null ? prevRaw.total - prevRaw.nonExcluded : null;

@@ -25,6 +25,27 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - The pop-out chat window shows earlier messages when it opens. Its panes were empty until someone spoke.
 
+### Every chest you open is counted
+
+- Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.
+
+### Action tiles and materials follow changes
+
+- Tile profit and sorting update when market prices change, including after Refresh Prices.
+- Required materials and output totals update when your stock, tea or buffs change.
+- Filtering actions no longer brings back tiles hidden for negative profit.
+- The pinned actions page marks a profit built on an estimated sale price.
+
+### Net worth history details
+
+- The chart's point details no longer show all your guild shrines as lost for a reading taken before they loaded.
+- The 24h breakdown calls its leftover row Not itemized instead of Rounding.
+- A failed storage write no longer loses older item detail during the storage upgrade.
+
+### A shorter overbid table
+
+- The explanations above the list are now behind a small ⓘ, so the items fit in a small panel. Press or hover it to read them.
+
 ### Timers on a device whose clock is wrong
 
 When your device clock is off by more than a minute, these are now right once an action has completed:

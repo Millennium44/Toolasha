@@ -70,7 +70,9 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('./gathering-profit.js', () => ({ calculateGatheringProfit: async () => mockDataManager.gatheringProfit }));
-vi.mock('./production-profit.js', () => ({ calculateProductionProfit: async () => null }));
+vi.mock('./production-profit.js', () => ({
+    calculateProductionProfit: async () => mockDataManager.productionProfit ?? null,
+}));
 
 const mockActionPanelSort = vi.hoisted(() => ({
     pinned: [],
@@ -378,6 +380,31 @@ describe('gathering prices', () => {
 
         expect(stats.profitPerHour).toBeNull();
         expect(stats.hasMissingPrices).toBe(true);
+    });
+});
+
+describe('an estimated sale price', () => {
+    test('is marked on the pinned row as it is on the action tile', async () => {
+        const actionHrid = '/actions/crafting/unlisted';
+        mockDataManager.actionDetails = {
+            [actionHrid]: { name: 'Unlisted', type: '/action_types/crafting', levelRequirement: { level: 1 } },
+        };
+        mockActionPanelSort.pinned = [actionHrid];
+        mockActionPanelSort.cachedStats = {};
+        mockDataManager.productionProfit = { profitPerHour: 5000, outputPriceEstimated: true };
+        page.itemsSpriteUrl = null;
+        page.sortColumn = 'name';
+        page.isActive = true;
+        page.contentArea = document.createElement('div');
+        try {
+            await page.loadActions();
+            expect(page.contentArea.textContent).toContain('⚠');
+        } finally {
+            mockDataManager.productionProfit = null;
+            page.isActive = false;
+            page.contentArea = null;
+            page.allActions = [];
+        }
     });
 });
 

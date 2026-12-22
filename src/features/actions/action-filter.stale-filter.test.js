@@ -154,3 +154,55 @@ describe('ActionFilter stale filterValue must not leak into non-filterable pages
         expect(tile.style.display).toBe('none');
     });
 });
+
+describe('the text filter and tiles hidden for negative profit', () => {
+    beforeEach(async () => {
+        document.body.innerHTML = '';
+        mocks.settings = { actionPanel_showFilter: true };
+        await actionFilter.initialize();
+    });
+
+    afterEach(() => {
+        actionFilter.cleanup();
+        vi.useRealTimers();
+    });
+
+    it('says nothing matches when every match is hidden for negative profit', () => {
+        vi.useFakeTimers();
+        const title = makeTitle();
+        mocks.titleCallback(title);
+        const loss = makeTile('Cheese');
+        actionFilter.registerPanel(loss, 'Cheese');
+        loss.dataset.mwiProfitHidden = 'true';
+        loss.style.display = 'none';
+        actionFilter.noResultsMessage = document.createElement('div');
+
+        const input = title.querySelector('#mwi-action-filter');
+        input.value = 'chee';
+        input.dispatchEvent(new Event('input'));
+        vi.advanceTimersByTime(300);
+        expect(actionFilter.noResultsMessage.style.display).toBe('block');
+    });
+
+    it('typing and clearing a filter does not bring back a profit-hidden tile', () => {
+        vi.useFakeTimers();
+        const title = makeTitle();
+        mocks.titleCallback(title);
+        const loss = makeTile('Cheese');
+        const gain = makeTile('Cheese Sword');
+        actionFilter.registerPanel(loss, 'Cheese');
+        actionFilter.registerPanel(gain, 'Cheese Sword');
+        // As max produceable / gathering stats hide it
+        loss.dataset.mwiProfitHidden = 'true';
+        loss.style.display = 'none';
+
+        const input = title.querySelector('#mwi-action-filter');
+        for (const value of ['chee', '']) {
+            input.value = value;
+            input.dispatchEvent(new Event('input'));
+            vi.advanceTimersByTime(300);
+            expect(loss.style.display).toBe('none');
+            expect(gain.style.display).toBe('');
+        }
+    });
+});
