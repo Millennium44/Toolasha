@@ -361,7 +361,10 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     craftingPlanCalculator: () => (planState.planner ? { computeBestCraftingPlan: planState.planner } : null),
 }));
 vi.mock('../../utils/profit-helpers.js', () => ({
-    resolveItemPrice: (hrid, opts) => (hrid in planState.prices ? { price: planState.prices[hrid][opts.mode] } : 0),
+    resolveItemPrice: (hrid, opts) =>
+        hrid in planState.prices
+            ? { price: planState.prices[hrid][opts.mode], estimated: planState.prices[hrid].estimated }
+            : 0,
     calculatePriceAfterTax: (price) => price * (1 - taxState.rate),
     calculateValueAfterTax: (price) => price * (1 - taxState.rate),
 }));
@@ -3491,6 +3494,19 @@ describe('buildDetailedProfitDisplay upgrade item with no quote', () => {
         expect(html).toMatch(/Buy Old Gadget<\/td>.*?>-<\/td>.*?>-<\/td>/s);
         expect(totalRow(html)).toContain('≥ 300');
         expect(totalRow(html)).toContain('≥ 270');
+    });
+
+    test('an upgrade item priced from the value map carries "~" like any other material', () => {
+        planState.prices = {
+            '/items/alloy': { ask: 100, bid: 90 },
+            '/items/old_gadget': { ask: 500, bid: 400, estimated: true },
+        };
+
+        const html = render();
+
+        expect(html).toMatch(/Buy Old Gadget<\/td>.*?>~500<\/td>.*?>~400<\/td>/s);
+        expect(totalRow(html)).toContain('~800');
+        expect(totalRow(html)).toContain('~670');
     });
 
     test('a quoted upgrade item carries no mark', () => {

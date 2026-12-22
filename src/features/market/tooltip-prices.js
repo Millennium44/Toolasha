@@ -2114,8 +2114,10 @@ class TooltipPrices {
         // A partial craft cost (an input nothing prices was counted as 0) is no quote: it reads as unpriced,
         // so the row is a "-" and the Total a floor, not a cheap figure
         const quotedPrice = (resolved) => (resolved.partial ? 0 : (resolved.price ?? 0));
-        let askPrice = quotedPrice(resolveItemPrice(upgradeHrid, { mode: 'ask', side: 'buy' }));
-        let bidPrice = quotedPrice(resolveItemPrice(upgradeHrid, { mode: 'bid', side: 'buy' }));
+        const askResolved = resolveItemPrice(upgradeHrid, { mode: 'ask', side: 'buy' });
+        const bidResolved = resolveItemPrice(upgradeHrid, { mode: 'bid', side: 'buy' });
+        let askPrice = quotedPrice(askResolved);
+        let bidPrice = quotedPrice(bidResolved);
 
         const craftedAsk = getProductionCostDetailed(upgradeHrid, 'ask');
         const craftedBid = getProductionCostDetailed(upgradeHrid, 'bid');
@@ -2136,9 +2138,12 @@ class TooltipPrices {
         }
 
         const row = { itemName: `Buy ${upgradeDetails.name}`, amount: 1, askPrice, bidPrice, depth };
+        row.askEstimated = Boolean(askResolved.estimated);
+        row.bidEstimated = Boolean(bidResolved.estimated);
         if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) {
             row.bidPrice = craftBid;
             row.bidPartial = craftedBid.partial;
+            row.bidEstimated = false;
         }
         row.askUnpriced = !(row.askPrice > 0);
         row.bidUnpriced = !(row.bidPrice > 0);
@@ -2273,9 +2278,11 @@ class TooltipPrices {
                         };
                     }
                     let bidPartial = false;
+                    let bidEstimated = Boolean(bidResolved.estimated);
                     if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) {
                         bidPrice = craftBid;
                         bidPartial = craftedBid.partial;
+                        bidEstimated = false;
                     }
                     // Nothing to buy it at and nothing to craft it from: unpriced, not free
                     return {
@@ -2286,6 +2293,8 @@ class TooltipPrices {
                         askUnpriced: !(askPrice > 0),
                         bidUnpriced: !(bidPrice > 0),
                         bidPartial,
+                        askEstimated: Boolean(askResolved.estimated),
+                        bidEstimated,
                     };
                 }
 
@@ -2355,8 +2364,8 @@ class TooltipPrices {
                         html += '<tr>';
                         html += `<td style="padding: 2px 4px; padding-left: ${indent}px; opacity: 0.8;">${sub.itemName}</td>`;
                         html += `<td style="padding: 2px 4px; text-align: center; opacity: 0.8;">${sub.amount.toFixed(1)}</td>`;
-                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${priceCell(sub.askPrice, sub.askUnpriced, sub.askPartial)}</td>`;
-                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${priceCell(sub.bidPrice, sub.bidUnpriced, sub.bidPartial)}</td>`;
+                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${priceCell(sub.askPrice, sub.askUnpriced, sub.askPartial, sub.askEstimated)}</td>`;
+                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${priceCell(sub.bidPrice, sub.bidUnpriced, sub.bidPartial, sub.bidEstimated)}</td>`;
                         html += '</tr>';
                     }
                 }
