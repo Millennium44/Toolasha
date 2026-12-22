@@ -6,9 +6,8 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Level numbers, dictionary and hidden gear
+### Item Dictionary and hidden gear
 
-- The level number on an item icon updates when the game swaps the item in that slot.
 - Opening another item from the Item Dictionary now updates the transmute rates and the View Action button.
 - A profile with hidden equipment says so on the Skiller Score and in the copied Build Score.
 
