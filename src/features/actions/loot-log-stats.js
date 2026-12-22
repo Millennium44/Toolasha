@@ -104,6 +104,20 @@ function enhancementLevelOf(hrid) {
 }
 
 /**
+ * A currency's coins per unit on each side. A side the currency rules cannot price counts 0 and is a floor; the
+ * other side's figure is not borrowed for it.
+ * @param {string} baseHrid - Item HRID without an enhancement suffix
+ * @returns {{ask: number, bid: number, minimumAsk: boolean, minimumBid: boolean}|null} Null when neither side
+ *   is priced here (the caller reads the item some other way)
+ */
+function currencySides(baseHrid) {
+    const ask = resolveCurrencyValue(baseHrid, 'ask');
+    const bid = resolveCurrencyValue(baseHrid, 'bid');
+    if (ask === null && bid === null) return null;
+    return { ask: ask ?? 0, bid: bid ?? 0, minimumAsk: ask === null, minimumBid: bid === null };
+}
+
+/**
  * Loot log entries as CSV rows, one per item per session.
  *
  * Pure: the pricing and naming come in as functions, so the arithmetic can be
@@ -936,11 +950,12 @@ class LootLogStats {
             }
 
             // Cowbells and tokens have no order book — value them the way the rest of Toolasha does
-            const askCurrency = resolveCurrencyValue(baseHrid, 'ask');
-            const bidCurrency = resolveCurrencyValue(baseHrid, 'bid');
-            if (askCurrency !== null || bidCurrency !== null) {
-                askTotal += (askCurrency ?? bidCurrency) * count;
-                bidTotal += (bidCurrency ?? askCurrency) * count;
+            const currency = currencySides(baseHrid);
+            if (currency) {
+                askTotal += currency.ask * count;
+                bidTotal += currency.bid * count;
+                minimumAsk = minimumAsk || currency.minimumAsk;
+                minimumBid = minimumBid || currency.minimumBid;
                 if (isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid')) guess = true;
                 continue;
             }
@@ -1093,11 +1108,12 @@ class LootLogStats {
                 continue;
             }
             // Cowbell and token values are already net of tax, like container EV
-            const askCurrency = resolveCurrencyValue(baseHrid, 'ask');
-            const bidCurrency = resolveCurrencyValue(baseHrid, 'bid');
-            if (askCurrency !== null || bidCurrency !== null) {
-                askRevenue += (askCurrency ?? bidCurrency) * count;
-                bidRevenue += (bidCurrency ?? askCurrency) * count;
+            const currency = currencySides(baseHrid);
+            if (currency) {
+                askRevenue += currency.ask * count;
+                bidRevenue += currency.bid * count;
+                minimumAsk = minimumAsk || currency.minimumAsk;
+                minimumBid = minimumBid || currency.minimumBid;
                 if (isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid')) guess = true;
                 continue;
             }
@@ -1245,16 +1261,8 @@ class LootLogStats {
      *   prices it
      */
     priceExpectedDrop(itemHrid, count) {
-        const askCurrency = resolveCurrencyValue(itemHrid, 'ask');
-        const bidCurrency = resolveCurrencyValue(itemHrid, 'bid');
-        if (askCurrency !== null || bidCurrency !== null) {
-            return {
-                ask: (askCurrency ?? bidCurrency) * count,
-                bid: (bidCurrency ?? askCurrency) * count,
-                minimumAsk: false,
-                minimumBid: false,
-            };
-        }
+        const currency = currencySides(itemHrid);
+        if (currency) return { ...currency, ask: currency.ask * count, bid: currency.bid * count };
 
         const chest = this.chestPricing(itemHrid);
         if (chest) {
@@ -2021,11 +2029,11 @@ class LootLogStats {
         // Priced by a currency rule or by its contents: neither falls back to a market price
         let resolved = false;
 
-        const askCurrency = resolveCurrencyValue(baseHrid, 'ask');
-        const bidCurrency = resolveCurrencyValue(baseHrid, 'bid');
-        if (askCurrency !== null || bidCurrency !== null) {
-            askPerItem = askCurrency ?? bidCurrency;
-            bidPerItem = bidCurrency ?? askCurrency;
+        const currency = currencySides(baseHrid);
+        if (currency) {
+            askPerItem = currency.ask;
+            bidPerItem = currency.bid;
+            missing = { ask: currency.minimumAsk, bid: currency.minimumBid };
             guess = isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid');
             resolved = true;
         }

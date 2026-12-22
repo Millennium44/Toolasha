@@ -7,7 +7,8 @@
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const game = vi.hoisted(() => ({ prices: {}, items: {}, ironCow: false }));
+const game = vi.hoisted(() => ({ prices: {}, items: {}, actions: {}, history: [], ironCow: false }));
+const currency = vi.hoisted(() => ({ ask: null, bid: null }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -26,7 +27,7 @@ vi.mock('../../core/data-manager.js', () => ({
         on: vi.fn(),
         off: vi.fn(),
         getItemDetails: vi.fn((hrid) => game.items[hrid] || null),
-        getActionDetails: vi.fn(() => null),
+        getActionDetails: vi.fn((hrid) => game.actions[hrid] || null),
         getInitClientData: vi.fn(() => ({ actionDetailMap: {} })),
         getCurrentCharacterId: vi.fn(() => 'c1'),
         getCurrentCharacterGameMode: vi.fn(() => (game.ironCow ? 'ironcow' : 'standard')),
@@ -36,10 +37,15 @@ vi.mock('../../utils/market-data.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getItemPrices: vi.fn((hrid, level = 0) => game.prices[`${hrid}::${level}`] ?? null),
 }));
+vi.mock('./loot-log-currency.js', () => ({
+    resolveCurrencyValue: (hrid, side) => (hrid === '/items/token' ? currency[side] : null),
+    isCurrencyValueGuessed: () => false,
+}));
+vi.mock('./loot-log-history.js', () => ({ default: { _load: async () => game.history } }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: false } }));
 
-const { LootLogStats } = await import('./loot-log-stats.js');
-const { buildRowView, buildPivotCsvRows } = await import('./loot-log-pivot-panel.js');
+const { LootLogStats, buildLootLogRows, buildLootLogChatLine } = await import('./loot-log-stats.js');
+const { buildRowView, buildPivotCsvRows, lootLogPivotPanel } = await import('./loot-log-pivot-panel.js');
 const { aggregatePivotRows } = await import('./loot-log-analytics.js');
 const { markedPair } = await import('../../utils/chest-value-minimum.js');
 
@@ -58,6 +64,10 @@ const entry = {
 let stats;
 beforeEach(() => {
     game.ironCow = false;
+    game.actions = {};
+    game.history = [entry];
+    currency.ask = null;
+    currency.bid = null;
     game.items = {
         [SPEAR]: { name: 'Spear', isTradable: true },
         [ASKY]: { name: 'Asky', isTradable: true },
@@ -173,5 +183,70 @@ describe('a drop with no ask', () => {
         const third = document.createElement('div');
         stats.injectTimeAndDailyOutput(third, { ...entry, endTime: entry.startTime });
         expect(third.querySelector('.mwi-loot-log-day-value').textContent).toBe('Daily Output: —');
+    });
+
+    test('the hover names the side that is short', () => {
+        expect(markedPair('1', '2', { minimumAsk: true, minimumBid: false }).title).toContain('Only the ask (first)');
+        expect(markedPair('1', '2', { minimum: true }).title).not.toContain('Only the');
+    });
+});
+
+describe('the other readers of a one-sided drop', () => {
+    const resolvers = () => ({
+        itemInfo: (hrid) => stats.resolveItemPricing(hrid),
+        actionName: () => 'Fly',
+    });
+
+    test('the chat line names the bid-only drop first and marks the total', () => {
+        const line = buildLootLogChatLine(entry, { ...resolvers(), topDrops: 1 });
+        expect(line).toMatch(/2[.,]?[\d.]*K? Spear \+1 more/);
+        expect(line).toMatch(/total ≥ 500\/2\.1T/);
+    });
+
+    test('a CSV row for the bid-only drop says its value is a minimum', () => {
+        const rows = buildLootLogRows([entry], resolvers());
+        expect(rows.find((row) => row.itemHrid === SPEAR)).toMatchObject({ askValue: 0, minimum: 'yes' });
+        expect(rows.find((row) => row.itemHrid === LOG).minimum).toBe('');
+    });
+
+    test('the Expected line marks the side that is short', () => {
+        game.actions = { '/actions/x': { dropTable: [{ itemHrid: SPEAR, dropRate: 1, minCount: 1, maxCount: 1 }] } };
+        const second = document.createElement('div');
+        stats.injectTotalValue(second, { ...entry, actionHrid: '/actions/x' });
+        expect(second.textContent).toMatch(/Expected: ≥ 0\/8\.5B \(/);
+    });
+
+    test('a stored entry drawn below the log is marked the same way', () => {
+        const el = stats.renderHistoricalEntry(entry);
+        expect(el.textContent).toMatch(/Total Value: ≥ 500\/2\.1T/);
+        expect(el.textContent).toMatch(/Daily Output: ≥ [\d.K]+\/[\d.]+T/);
+    });
+
+    test('the pivot panel draws the mark on the value and gold cells and the footer', async () => {
+        lootLogPivotPanel.show({ remember: false });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        lootLogPivotPanel.render();
+        const panel = lootLogPivotPanel.panel;
+        const cells = [...panel.querySelectorAll('tbody tr td')].map((td) => td.textContent);
+        expect(cells[4]).toMatch(/^≥ 500 \/ 2\.1T$/);
+        expect(cells[5]).toMatch(/^≥ 500 \/ 2\.1T$/);
+        expect(panel.textContent).toContain('Total value (ask/bid): ≥ 500 / 2.1T');
+        lootLogPivotPanel.hide({ remember: false });
+    });
+
+    test('a currency with one side unpriced counts 0 there, marked, and borrows nothing', () => {
+        currency.ask = null;
+        currency.bid = 4800;
+        const drops = { '/items/token': 3 };
+        expect(stats.calculateTotalValue(drops)).toMatchObject({
+            askTotal: 0,
+            bidTotal: 14_400,
+            minimumAsk: true,
+            minimumBid: false,
+        });
+        expect(stats.resolveItemPricing('/items/token')).toMatchObject({ askPerItem: 0, minimumAsk: true });
+        expect(stats.priceExpectedDrop('/items/token', 3)).toMatchObject({ ask: 0, bid: 14_400, minimumAsk: true });
+        stats.calculateInputCost = () => ({ askCost: 0, bidCost: 0, inputs: [] });
+        expect(stats.calculateProfit({ ...entry, drops })).toMatchObject({ askProfit: 0, minimumAsk: true });
     });
 });
