@@ -298,3 +298,15 @@ describe('cost details mark a total that leaves an unpriced input out', () => {
         expect(html).toContain('(2×)');
     });
 });
+
+describe('a disable and re-enable (a character switch)', () => {
+    test('the panel opens on the latest session again, not the oldest', () => {
+        game.sessions = { s1: sessionFixture(), s2: sessionFixture({ id: 's2' }), s3: sessionFixture({ id: 's3' }) };
+        enhancementUI.createFloatingUI();
+        enhancementUI.cleanup();
+
+        enhancementUI.createFloatingUI();
+
+        expect(enhancementUI.getCurrentSession().id).toBe('s3');
+    });
+});

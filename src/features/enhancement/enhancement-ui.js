@@ -2160,7 +2160,8 @@ class EnhancementUI {
         // Reset state
         this.isOnEnhancingScreen = false;
         this.isCollapsed = false;
-        this.currentViewingIndex = 0;
+        // Back to "the latest": a re-enable (a character switch) must not open on the oldest session
+        this.currentViewingIndex = -1;
         this.isDragging = false;
     }
 }
