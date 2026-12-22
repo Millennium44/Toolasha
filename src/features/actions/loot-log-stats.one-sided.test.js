@@ -250,3 +250,24 @@ describe('the other readers of a one-sided drop', () => {
         expect(stats.calculateProfit({ ...entry, drops })).toMatchObject({ askProfit: 0, minimumAsk: true });
     });
 });
+
+describe('the percentage of expected', () => {
+    test('leaves essence drops out, since the expectation has none', () => {
+        game.items['/items/essence'] = { name: 'Essence', isTradable: true };
+        game.prices['/items/essence::0'] = { ask: 1000, bid: 900 };
+        game.actions = {
+            '/actions/x': {
+                dropTable: [{ itemHrid: LOG, dropRate: 1, minCount: 1, maxCount: 1 }],
+                essenceDropTable: [{ itemHrid: '/items/essence', dropRate: 0.1, minCount: 1, maxCount: 1 }],
+            },
+        };
+        stats.gatheringQuantityFor = () => 0;
+        const second = document.createElement('div');
+        stats.injectTotalValue(second, {
+            ...entry,
+            actionHrid: '/actions/x',
+            drops: { [LOG]: 10, '/items/essence': 3 },
+        });
+        expect(second.textContent).toContain('(+0.0% of expected)');
+    });
+});

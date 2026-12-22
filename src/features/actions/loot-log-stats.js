@@ -1444,7 +1444,9 @@ class LootLogStats {
         const expected = this.calculateExpectedRunValue(logData.actionHrid, logData.actionCount);
         if (expected && (expected.askExpected > 0 || expected.bidExpected > 0)) {
             const basisExpected = expected.askExpected > 0 ? expected.askExpected : expected.bidExpected;
-            const basisActual = expected.askExpected > 0 ? askTotal : bidTotal;
+            // The expectation walks the action's own drop table, so essence and rare-find drops come off this side too
+            const fromTable = this.calculateTotalValue(this.dropTableDrops(logData));
+            const basisActual = expected.askExpected > 0 ? fromTable.askTotal : fromTable.bidTotal;
             const ratio = signedPercent(((basisActual - basisExpected) / basisExpected) * 100);
 
             const expectedLine = document.createElement('div');
@@ -1455,6 +1457,9 @@ class LootLogStats {
                 expected
             );
             expectedLine.textContent = `Expected: ${expectedPair.text} (`;
+            expectedLine.title = [expectedPair.title, 'Essence and rare-find drops are left out of the comparison.']
+                .filter(Boolean)
+                .join(' ');
 
             const ratioSpan = document.createElement('span');
             ratioSpan.style.cssText = `color: ${ratio.color}; font-weight: bold;`;
@@ -1486,6 +1491,23 @@ class LootLogStats {
         });
 
         secondDiv.appendChild(wrapper);
+    }
+
+    /**
+     * The part of a run's drops that {@link calculateExpectedRunValue} expects anything of: the action's drop
+     * table and what Processing makes from it.
+     * @param {Object} logData - Log entry ({actionHrid, drops})
+     * @returns {Object} A drops object
+     */
+    dropTableDrops(logData) {
+        const actionDetail = dataManager.getActionDetails(logData.actionHrid);
+        const expected = new Set([
+            ...(actionDetail?.dropTable || []).map((drop) => drop.itemHrid),
+            ...Object.keys(this.processingConversionsFor(actionDetail)),
+        ]);
+        return Object.fromEntries(
+            Object.entries(logData.drops || {}).filter(([hrid]) => expected.has(hrid.replace(/::\d+$/, '')))
+        );
     }
 
     /**
