@@ -565,7 +565,8 @@ class CombatStatsUI {
         const combatData = combatStatsDataCollector.getLatestData();
         if (!combatData?.players?.length) return 'no combat data yet';
 
-        if (!marketAPI.isLoaded()) await marketAPI.fetch();
+        // As the popup does: with no prices every income reads as coins alone and food as free
+        if (!marketAPI.isLoaded() && !(await marketAPI.fetch())) return 'market data not available, nothing shared';
         const [chatFields, chatUseCheckboxes] = await Promise.all([
             this.loadChatFields(),
             this.loadChatUseCheckboxes(),

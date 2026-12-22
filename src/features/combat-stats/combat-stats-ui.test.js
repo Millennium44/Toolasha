@@ -128,7 +128,11 @@ vi.mock('../combat/combat-drop-luck.js', () => ({
 }));
 vi.mock('../combat/combat-boss-eta.js', () => ({ default: { getEtaText: () => mocks.bossEta } }));
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => true, fetch: async () => ({}), getPrice: () => null },
+    default: {
+        isLoaded: () => !mocks.marketDown,
+        fetch: async () => (mocks.marketDown ? null : {}),
+        getPrice: () => null,
+    },
 }));
 vi.mock('./combat-stats-data-collector.js', () => ({
     default: {
@@ -1039,6 +1043,21 @@ describe('the "Share combat stats to chat" palette verb', () => {
         const value = container.querySelector('input').value;
         expect(value.startsWith('Combat Stats:')).toBe(true);
         expect(result).toBe(`filled chat (${value.length} chars)`);
+    });
+
+    test('with no market data, shares nothing rather than a run priced at nothing', async () => {
+        const container = document.createElement('div');
+        container.className = 'Chat_chatInputContainer__x';
+        container.innerHTML = '<input />';
+        document.body.appendChild(container);
+        mocks.marketDown = true;
+
+        combatStatsUI.initialize();
+        const result = await command().run();
+        mocks.marketDown = false;
+
+        expect(container.querySelector('input').value).toBe('');
+        expect(result).toMatch(/market data not available/);
     });
 
     test('with chat hidden, answers that it copied', async () => {
