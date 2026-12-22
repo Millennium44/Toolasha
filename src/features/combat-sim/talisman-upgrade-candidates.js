@@ -536,7 +536,8 @@ export async function prepareTalismanRerolls({
             talismanTypeHrid: COMBAT_TYPE,
             modifiers: copyLines(slot.record.modifiers),
             pendingModifiers: null,
-            lockedModifierHrid: '',
+            // A locked line is kept by a reroll until unlocked (free), so it counts in the orbs, as in Improve mine
+            lockedModifierHrid: own?.lockedModifierHrid || '',
         };
         const plan = await planImprovements(ranking.rows, {
             owned: [record],
