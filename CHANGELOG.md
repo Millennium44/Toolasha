@@ -6,6 +6,25 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Imported alchemy sessions stay
+
+- Alchemy sessions imported from a backup file after you had deleted or cleared them vanished on the next read. They stay now.
+
+### House upgrades count filled buy orders
+
+- House costs and Missing Mats no longer ask you to buy materials your buy orders have filled but you have not claimed yet.
+- They say how much is still to claim before you can upgrade.
+- The Houses panel no longer counts a listed or worn item as one you can spend.
+
+### Net worth dates and calendar
+
+- A date range that ends in the past shows the change and rate for those dates only, not up to today.
+- The calendar no longer counts a setting change as money earned or lost.
+
+### Pop-out chat opens with its messages
+
+- The pop-out chat window shows earlier messages when it opens. Its panes were empty until someone spoke.
+
 ### Enhancement Tracker keeps runs apart
 
 - Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.
