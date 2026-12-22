@@ -4,6 +4,7 @@
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import { numberFormatter } from '../../utils/formatters.js';
 import { calculateMaterialRequirements, isArtisanTeaOutOfStock } from '../../utils/material-calculator.js';
 import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
@@ -14,7 +15,12 @@ import {
     onActionPanelsRefresh,
     onDetailPanel,
     resolveDetailPanel,
+    refreshActionPanels,
 } from '../../utils/action-panel-helper.js';
+
+/** Data whose change moves a panel's figures with the input left alone (stock, teas, house and buffs) */
+const DATA_EVENTS = ['items_updated', 'consumables_updated', 'buffs_updated'];
+const DATA_DEBOUNCE_MS = 300;
 
 class RequiredMaterials {
     constructor() {
@@ -22,6 +28,8 @@ class RequiredMaterials {
         this.observers = [];
         this.processedPanels = new WeakSet();
         this.unsubscribeRefresh = null;
+        this.dataHandler = null;
+        this.dataTimer = null;
         // Panel -> takes its input listeners off again
         this.inputCleanups = new Map();
     }
@@ -36,6 +44,15 @@ class RequiredMaterials {
         // The Q'd/Missing figures read the action queue; a finite queue change
         // must redraw a panel already on screen
         this.unsubscribeRefresh = onActionPanelsRefresh((panel, value) => this.updateRequiredMaterials(panel, value));
+
+        this.dataHandler = () => {
+            clearTimeout(this.dataTimer);
+            this.dataTimer = setTimeout(
+                () => refreshActionPanels((panel, value) => this.updateRequiredMaterials(panel, value)),
+                DATA_DEBOUNCE_MS
+            );
+        };
+        DATA_EVENTS.forEach((event) => dataManager.on(event, this.dataHandler));
 
         // Process existing panels
         this.processActionPanels();
@@ -268,6 +285,12 @@ class RequiredMaterials {
         if (this.unsubscribeRefresh) {
             this.unsubscribeRefresh();
             this.unsubscribeRefresh = null;
+        }
+
+        clearTimeout(this.dataTimer);
+        if (this.dataHandler) {
+            DATA_EVENTS.forEach((event) => dataManager.off(event, this.dataHandler));
+            this.dataHandler = null;
         }
 
         document.querySelectorAll('.mwi-required-materials, .mwi-artisan-warning').forEach((el) => el.remove());

@@ -18,14 +18,21 @@ import {
     performInitialUpdate,
     onDetailPanel,
     resolveDetailPanel,
+    PANEL_SELECTOR,
 } from '../../utils/action-panel-helper.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+
+/** Data whose change moves the totals with the input left alone (gear, teas, house and buffs) */
+const DATA_EVENTS = ['items_updated', 'consumables_updated', 'buffs_updated'];
+const DATA_DEBOUNCE_MS = 300;
 
 class OutputTotals {
     constructor() {
         this.observedInputs = new Map(); // input element → cleanup function
         this.unregisterObserver = null;
+        this.dataHandler = null;
+        this.dataTimer = null;
         this.isInitialized = false;
     }
 
@@ -43,6 +50,18 @@ class OutputTotals {
 
         this.isInitialized = true;
         this.setupObserver();
+
+        // Debounced, so the game has redrawn its per-action figures before they are multiplied
+        this.dataHandler = () => {
+            clearTimeout(this.dataTimer);
+            this.dataTimer = setTimeout(() => {
+                for (const input of this.observedInputs.keys()) {
+                    const panel = input.isConnected ? input.closest(PANEL_SELECTOR) : null;
+                    if (panel) this.updateOutputTotals(panel, input);
+                }
+            }, DATA_DEBOUNCE_MS);
+        };
+        DATA_EVENTS.forEach((event) => dataManager.on(event, this.dataHandler));
     }
 
     /**
@@ -399,6 +418,12 @@ class OutputTotals {
      */
     disable() {
         try {
+            clearTimeout(this.dataTimer);
+            if (this.dataHandler) {
+                DATA_EVENTS.forEach((event) => dataManager.off(event, this.dataHandler));
+                this.dataHandler = null;
+            }
+
             // Clean up all input observers
             for (const cleanup of this.observedInputs.values()) {
                 cleanup();
