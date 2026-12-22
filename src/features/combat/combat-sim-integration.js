@@ -198,20 +198,18 @@ async function importDataToSimulator(button) {
         timerRegistry.scheduleTimeout(() => {
             // Step 2: Fill import field with JSON data
             const importInput = document.querySelector('input#inputSetGroupCombatAll');
-            if (importInput) {
-                // exportObj already has JSON strings for each slot, just stringify once
-                setReactInputValue(importInput, JSON.stringify(exportObj), { focus: false });
-            } else {
-                console.error('[Toolasha Combat Sim] Import input field not found');
+            const importButton = document.querySelector('button#buttonImportSet');
+            // Without both nothing reaches the sim, and it keeps whatever build it held
+            if (!importInput || !importButton) {
+                console.error('[Toolasha Combat Sim] Import input field or button not found');
+                showImportFailed(button);
+                return;
             }
+            // exportObj already has JSON strings for each slot, just stringify once
+            setReactInputValue(importInput, JSON.stringify(exportObj), { focus: false });
 
             // Step 3: Click import button
-            const importButton = document.querySelector('button#buttonImportSet');
-            if (importButton) {
-                importButton.click();
-            } else {
-                console.error('[Toolasha Combat Sim] Import button not found');
-            }
+            importButton.click();
 
             // Step 4: Toggle dungeon mode BEFORE setting player names.
             // Toggling from 3-player to 5-player mode causes a re-render that adds
@@ -309,13 +307,21 @@ async function importDataToSimulator(button) {
         }, 100);
     } catch (error) {
         console.error('[Toolasha Combat Sim] Import failed:', error);
-        button.textContent = 'Import Failed';
-        button.style.backgroundColor = '#dc3545'; // Red
-        timerRegistry.scheduleTimeout(() => {
-            button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
-            button.style.backgroundColor = config.COLOR_ACCENT;
-        }, 3000);
+        showImportFailed(button);
     }
+}
+
+/**
+ * Say on the import button that nothing was imported, then restore it.
+ * @param {Element} button - The import button
+ */
+function showImportFailed(button) {
+    button.textContent = 'Import Failed';
+    button.style.backgroundColor = '#dc3545'; // Red
+    timerRegistry.scheduleTimeout(() => {
+        button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
+        button.style.backgroundColor = config.COLOR_ACCENT;
+    }, 3000);
 }
 
 /**
