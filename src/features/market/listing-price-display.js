@@ -23,51 +23,11 @@ import { coinFormatter, formatKMB } from '../../utils/formatters.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { clampToBand } from '../../utils/market-values.js';
-import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { parseQuantityCell, quantityShownAs } from '../../utils/listing-quantity.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 import { buyRefund } from '../../utils/trade-ledger.js';
 
 const FILLED_STATUS = '/market_listing_status/filled';
-
-/**
- * The filled and order quantities from a listing row's quantity cell, e.g.
- * "62075 / 405K" or "0 / 1" (an enhancement-level prefix like "+7" is stripped
- * by the caller first).
- *
- * Built from {@link gameDigitsSource} rather than a hardcoded `[0-9,.]+`,
- * which assumed the separator is always a comma or a period — wrong in a
- * space-grouping locale, where the whole cell would fail to match at all.
- *
- * @param {string} text - The quantity cell's text, already stripped of any
- *   enhancement-level prefix
- * @returns {{filledQuantity: number, orderQuantity: number,
- *   filledSuffixMultiplier: number, orderSuffixMultiplier: number}|null} The two
- *   quantities and the abbreviation multiplier each was read with — the
- *   multiplier is what the caller compares a live quantity against with
- *   rounding tolerance — or null when the cell is not in the expected shape
- */
-export function parseQuantityCell(text) {
-    const digits = gameDigitsSource();
-    const match = String(text || '').match(
-        new RegExp(`(${digits})\\s*([KMB]?)\\s*\\/\\s*(${digits})\\s*([KMB]?)`, 'i')
-    );
-    if (!match) return null;
-
-    const suffixMultiplier = (suffix) => {
-        if (!suffix) return 1;
-        const upper = suffix.toUpperCase();
-        return upper === 'K' ? 1000 : upper === 'M' ? 1000000 : upper === 'B' ? 1000000000 : 1;
-    };
-
-    const filledSuffixMultiplier = suffixMultiplier(match[2]);
-    const orderSuffixMultiplier = suffixMultiplier(match[4]);
-    return {
-        filledQuantity: Math.round(parseGameNumber(match[1]) * filledSuffixMultiplier),
-        orderQuantity: Math.round(parseGameNumber(match[3]) * orderSuffixMultiplier),
-        filledSuffixMultiplier,
-        orderSuffixMultiplier,
-    };
-}
 
 /**
  * Create a styled table cell for the listings table.
@@ -834,16 +794,16 @@ class ListingPriceDisplay {
 
                     // If quantity info is available from row, use it for precise matching
                     if (rowInfo.filledQuantity !== null && rowInfo.orderQuantity !== null) {
-                        const filledMatch =
-                            rowInfo.filledSuffixMultiplier > 1
-                                ? Math.floor(listing.filledQuantity / rowInfo.filledSuffixMultiplier) ===
-                                  Math.floor(rowInfo.filledQuantity / rowInfo.filledSuffixMultiplier)
-                                : listing.filledQuantity === rowInfo.filledQuantity;
-                        const orderMatch =
-                            rowInfo.orderSuffixMultiplier > 1
-                                ? Math.floor(listing.orderQuantity / rowInfo.orderSuffixMultiplier) ===
-                                  Math.floor(rowInfo.orderQuantity / rowInfo.orderSuffixMultiplier)
-                                : listing.orderQuantity === rowInfo.orderQuantity;
+                        const filledMatch = quantityShownAs(
+                            listing.filledQuantity,
+                            rowInfo.filledQuantity,
+                            rowInfo.filledSuffixMultiplier
+                        );
+                        const orderMatch = quantityShownAs(
+                            listing.orderQuantity,
+                            rowInfo.orderQuantity,
+                            rowInfo.orderSuffixMultiplier
+                        );
                         const quantityMatch = filledMatch && orderMatch;
                         return quantityMatch;
                     }
@@ -1634,3 +1594,5 @@ class ListingPriceDisplay {
 const listingPriceDisplay = new ListingPriceDisplay();
 
 export default listingPriceDisplay;
+
+export { parseQuantityCell };
