@@ -827,6 +827,8 @@ class HousesPanel {
         // free, and missing coins are not a material to buy
         let unpricedMissing = 0;
         let coinsMissing = 0;
+        // Set when a material is only enough counting units a buy order has not handed over yet
+        let claimNeeded = false;
 
         for (const material of room.materials) {
             const line = document.createElement('div');
@@ -855,12 +857,13 @@ class HousesPanel {
             label.append(icon, name);
 
             // The bag only (not a worn or listed copy), plus what buy orders have bought and not yet claimed
-            const have =
-                material.itemHrid === '/items/coin'
-                    ? coins
-                    : heldInInventory(material.itemHrid) + unclaimedBoughtCount(material.itemHrid);
+            const bagged = material.itemHrid === '/items/coin' ? coins : heldInInventory(material.itemHrid);
+            const have = bagged + (material.itemHrid === '/items/coin' ? 0 : unclaimedBoughtCount(material.itemHrid));
             const need = material.count || 0;
             const missing = Math.max(0, need - have);
+            // The game takes materials from the bag only, so these have to be claimed before it upgrades
+            const toClaim = missing ? 0 : Math.max(0, need - bagged);
+            if (toClaim) claimNeeded = true;
 
             // Straight to the listing for the thing you are short of, which is
             // the next thing you were going to do anyway. Coins are not bought.
@@ -887,7 +890,9 @@ class HousesPanel {
                 ? `Short ${formatLargeNumber(missing)} ${name.textContent}` +
                   (price > 0 ? `, about ${formatLargeNumber(Math.round(price * missing))} to buy.` : '.') +
                   (material.itemHrid === '/items/coin' ? '' : '\nClick to open its marketplace listing.')
-                : `Enough ${name.textContent} in hand.`;
+                : toClaim
+                  ? `Enough ${name.textContent}, ${formatLargeNumber(toClaim)} to claim from your buy orders.`
+                  : `Enough ${name.textContent} in hand.`;
 
             line.append(label, amount);
             this.detailEl.appendChild(line);
@@ -906,7 +911,10 @@ class HousesPanel {
             shortParts.push(`${unpricedMissing} missing material${unpricedMissing === 1 ? ' has' : 's have'} no price`);
         }
         if (coinsMissing) shortParts.push(`Short ${formatLargeNumber(coinsMissing)} coins`);
-        remaining.textContent = shortParts.length ? shortParts.join(' · ') : 'Every material is already in hand';
+        const covered = claimNeeded
+            ? 'Every material is ready once you claim your buy orders'
+            : 'Every material is already in hand';
+        remaining.textContent = shortParts.length ? shortParts.join(' · ') : covered;
         Object.assign(remaining.style, {
             marginTop: '6px',
             paddingTop: '4px',

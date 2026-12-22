@@ -965,4 +965,31 @@ describe('materials a buy order has bought but not claimed', () => {
         expect(clearAll.textContent).toBe('× All');
         expect(modal.textContent).toContain('Missing: 0');
     });
+
+    test.each([
+        ['all in the bag', 1000, 0, 0, ''],
+        ['part unclaimed', 960, 40, 0, '40 to claim from your buy orders before you can upgrade'],
+        ['all unclaimed', 0, 1000, 0, '1,000 to claim from your buy orders before you can upgrade'],
+        ['still short', 100, 400, 500, ''],
+    ])('the hover asks for a claim only when it makes the material enough: %s', async (_, bag, bought, short, note) => {
+        inventoryState.items = [
+            { itemHrid: '/items/mat_0', itemLocationHrid: '/item_locations/inventory', count: bag },
+        ];
+        inventoryState.listings = [listing('/items/mat_0', bought)];
+        const modal = await openModal();
+        const row = [...modal.querySelectorAll('span')].find((span) => span.textContent === 'Mat 0').parentElement;
+
+        expect(row.textContent).toContain(`Missing: ${short}`);
+        expect(row.title).toBe(note);
+
+        const badge = document.createElement('span');
+        document.createElement('div').appendChild(badge);
+        houseCostDisplay.addPricingCell(null, badge, {
+            itemHrid: '/items/mat_0',
+            count: 1000,
+            marketPrice: 10,
+            totalValue: 10_000,
+        });
+        expect(badge.nextElementSibling.title).toBe(note);
+    });
 });

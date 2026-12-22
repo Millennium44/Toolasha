@@ -218,6 +218,19 @@ function heldForHouse(itemHrid) {
     return effectiveInventory(itemHrid, 0, { held: heldInInventory(itemHrid) + unclaimedBoughtCount(itemHrid) });
 }
 
+/**
+ * Hover text for a material that is only enough counting units still waiting on the player's buy orders: the game
+ * takes materials from the bag only.
+ * @param {string} itemHrid - Material
+ * @param {number} required - Units the upgrade takes
+ * @returns {string} The note, or '' when the bag covers it or the material is short anyway
+ */
+function claimNote(itemHrid, required) {
+    if (heldForHouse(itemHrid) < required) return '';
+    const toClaim = required - heldInInventory(itemHrid);
+    return toClaim > 0 ? `${formatWithSeparator(toClaim)} to claim from your buy orders before you can upgrade` : '';
+}
+
 class HouseCostDisplay {
     constructor() {
         this.isActive = false;
@@ -722,6 +735,9 @@ class HouseCostDisplay {
             <span style="color: ${hasEnough ? '#4ade80' : '#f87171'}; margin-left: auto; text-align: right;">${coinFormatter(amountNeeded)}</span>
         `;
 
+        const note = claimNote(materialData.itemHrid, materialData.count);
+        if (note) pricingCell.title = note;
+
         // Insert immediately after the item badge
         itemContainer.after(pricingCell);
     }
@@ -1062,6 +1078,8 @@ class HouseCostDisplay {
         `;
         missingSpan.textContent = `Missing: ${coinFormatter(amountNeeded)}`;
         row.appendChild(missingSpan);
+        const note = claimNote(material.itemHrid, material.count);
+        if (note) row.title = note;
 
         container.appendChild(row);
     }
