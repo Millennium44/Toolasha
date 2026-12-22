@@ -9,6 +9,7 @@
 /** @vitest-environment happy-dom */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 import { buildListingPlaced, buildListingCancelled } from '../../__fixtures__/wire/market.js';
 import { _resetGameNumberSeparators } from '../../utils/number-parser.js';
 
@@ -2262,5 +2263,36 @@ describe('a tab closing inside the save debounce still writes the log', () => {
 
         await estimatedListingAge.disable();
         expect(storageMock.teardownListeners.size).toBe(0);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+    };
+
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a listing newer than every anchor is estimated at the server now, not before or after it', () => {
+        learn();
+        estimatedListingAge.estimationPoints = [
+            { id: 100, timestamp: SERVER - 20_000 },
+            { id: 200, timestamp: SERVER - 10_000 },
+        ];
+
+        expect(estimatedListingAge.estimateTimestamp(100_000)).toBe(SERVER);
     });
 });

@@ -7,6 +7,7 @@
  */
 
 import { describe, test, expect, vi, afterEach } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 
 const dataManagerMock = vi.hoisted(() => ({
     handlers: {},
@@ -622,5 +623,40 @@ describe('estimated fill time after the queue length', () => {
             askListing(140, 1, old),
         ];
         expect(show(book).textContent).toBe('1');
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+    };
+
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a full page of sell orders extrapolates from the time since the newest one', () => {
+        learn();
+        const asks = Array.from({ length: 20 }, (_, i) => ({
+            price: 100,
+            quantity: 1,
+            createdTimestamp: at(-(40 - i) * 60_000),
+        }));
+
+        expect(queueLengthEstimator.computeQueueStats(asks).queueLength).toBeCloseTo(
+            20 * (1 + (19 / 20) * (21 / 19)),
+            6
+        );
     });
 });

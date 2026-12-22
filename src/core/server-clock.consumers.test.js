@@ -27,8 +27,12 @@ vi.mock('./config.js', () => ({
 const { observeMessage, resetServerClock } = await import('./server-clock.js');
 const { liveRunSeconds } = await import('../utils/combat-run-clock.js');
 const { getScrollBuffRemainingSeconds } = await import('../utils/scroll-buff.js');
+const { buildRow } = await import('../utils/stale-capital.js');
+const { queueAt } = await import('../utils/order-book.js');
 const { reflectFromBuffMap } = await import('../utils/reflect-state.js');
 const { forecastLabyrinthEntries } = await import('../features/notifications/labyrinth-entry-forecast.js');
+const { formatListingTimestamp } = await import('../features/market/listing-age-display.js');
+const { formatRelativeTime } = await import('../utils/formatters.js');
 
 const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
 const MINUTE = 60_000;
@@ -61,6 +65,24 @@ describe.each([
         learn();
         game.buffs = [{ hrid: '/buff_types/wisdom', expiresAt: at(30 * MINUTE), characterID: 'me' }];
         expect(getScrollBuffRemainingSeconds('/items/scroll_of_wisdom')).toBe(1800);
+    });
+
+    test('a listing created an hour ago is an hour old', () => {
+        learn();
+        const row = buildRow({ createdTimestamp: at(-HOUR), price: 5, orderQuantity: 3 }, Date.now(), null);
+        expect(row.ageMs).toBe(HOUR);
+        expect(formatListingTimestamp(SERVER - HOUR)).toBe(formatRelativeTime(HOUR));
+    });
+
+    test('a full page of orders extrapolates from the time since the newest one', () => {
+        learn();
+        const asks = Array.from({ length: 20 }, (_, i) => ({
+            price: 100,
+            quantity: 1,
+            createdTimestamp: at(-(40 - i) * MINUTE),
+        }));
+        // 19 minutes of span, 21 minutes since the newest
+        expect(queueAt(asks, 100).quantity).toBeCloseTo(20 * (1 + (19 / 20) * (21 / 19)), 6);
     });
 
     test('a reflect buff cast a second ago is still up, and one long over is not', () => {

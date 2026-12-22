@@ -19,6 +19,7 @@ import { readScoped } from '../../utils/character-key.js';
 import { GAME } from '../../utils/selectors.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
 import listingArchive, { listingTime, listingRevision } from './listing-archive.js';
+import { serverNow } from '../../core/server-clock.js';
 
 /** Store both halves of the old shared key live in */
 const LISTINGS_STORE = 'marketListings';
@@ -2714,7 +2715,7 @@ class EstimatedListingAge {
 
         if (points.length === 0) {
             // No data, assume recent (1 hour ago)
-            return Date.now() - 60 * 60 * 1000;
+            return serverNow() - 60 * 60 * 1000;
         }
 
         if (points.length === 1) {
@@ -2733,8 +2734,8 @@ class EstimatedListingAge {
             estimate = this.linearRegression(listingId);
         }
 
-        // CRITICAL: Clamp to reasonable bounds
-        const now = Date.now();
+        // CRITICAL: Clamp to reasonable bounds. The estimate is on the server's clock
+        const now = serverNow();
 
         // Never allow future timestamps (listings cannot be created in the future)
         if (estimate > now) {
