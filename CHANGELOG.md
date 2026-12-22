@@ -6,6 +6,15 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Timers on a device whose clock is wrong
+
+When your device clock is off by more than a minute, these are now right once an action has completed:
+
+- Combat per-hour figures, buff countdowns and the labyrinth room deadline.
+- Task and labyrinth entry timers, and community buff warnings.
+- Level-up and trial-start alerts, which a fast clock could drop.
+- Listing ages and queue estimates in the market.
+
 ### The consumables walk no longer skips items
 
 On a busy page the game could ignore the walk's Buy press while the form still closed, and the walk moved on as if the item was bought. It now waits for the game to confirm each purchase; one that did not go through is said so and offered again. Bulk Sell does the same for sales.
