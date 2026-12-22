@@ -1407,6 +1407,9 @@ describe('panel', () => {
 
             label('unknown').click();
             expect(shown()).toEqual([true, false]);
+            // A real button, reached and pressed by keyboard, that keeps the focus over the redraw
+            expect(label('unknown').tagName).toBe('BUTTON');
+            expect(document.activeElement).toBe(label('unknown'));
             label('probable').click();
             fire();
             expect(shown()).toEqual([true, true]);

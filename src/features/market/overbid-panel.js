@@ -360,13 +360,21 @@ function unknownNoteText(unknownRows) {
  */
 function noteToggle(id, label, text, options) {
     const open = options.openNotes?.has(id) === true;
-    const button = document.createElement('span');
+    const button = document.createElement('button');
+    button.type = 'button';
     button.dataset.overbidNote = id;
     button.textContent = `${label} ⓘ`;
     button.title = text;
-    button.setAttribute('role', 'button');
     button.setAttribute('aria-expanded', String(open));
-    button.style.cursor = 'pointer';
+    // Drawn as the text around it, not as a button
+    Object.assign(button.style, {
+        background: 'none',
+        border: 'none',
+        padding: '0',
+        font: 'inherit',
+        color: 'inherit',
+        cursor: 'pointer',
+    });
     button.addEventListener('click', () => options.onToggleNote?.(id));
     return { button, note: open ? panelNote(text) : null };
 }
@@ -663,6 +671,8 @@ class OverbidPanel {
                     onToggleNote: (id) => {
                         if (!this.openNotes.delete(id)) this.openNotes.add(id);
                         this.panel?.render();
+                        // The redraw replaced the button that was pressed; a keyboard user stays on it
+                        document.querySelector(`#toolasha-${PANEL_ID}-panel [data-overbid-note="${id}"]`)?.focus();
                     },
                 });
             },
