@@ -16,7 +16,6 @@ import {
     calculateEnhancementPath,
     buildEnhancementTooltipHTML,
     buildEnhancementMilestonesHTML,
-    getProductionCost,
     installEnhancementSourceToggle,
     uninstallEnhancementSourceToggle,
 } from '../enhancement/tooltip-enhancement.js';
@@ -31,6 +30,7 @@ import {
     timeReadable,
 } from '../../utils/formatters.js';
 import { getItemPrice, getItemPriceInfo, getItemPrices } from '../../utils/market-data.js';
+import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
 import { applyLoadoutLevelToGameLines } from '../../utils/loadout-tooltip-rewrite.js';
 import { getAlchemyOutputShopValue } from '../../utils/alchemy-shop-value.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
@@ -2107,8 +2107,10 @@ class TooltipPrices {
         let askPrice = quotedPrice(resolveItemPrice(upgradeHrid, { mode: 'ask', side: 'buy' }));
         let bidPrice = quotedPrice(resolveItemPrice(upgradeHrid, { mode: 'bid', side: 'buy' }));
 
-        const craftAsk = getProductionCost(upgradeHrid, 'ask');
-        const craftBid = getProductionCost(upgradeHrid, 'bid');
+        const craftedAsk = getProductionCostDetailed(upgradeHrid, 'ask');
+        const craftedBid = getProductionCostDetailed(upgradeHrid, 'bid');
+        const craftAsk = craftedAsk.cost;
+        const craftBid = craftedBid.cost;
         const isCrafted = craftAsk > 0 && (askPrice === 0 || craftAsk < askPrice);
 
         if (isCrafted) {
@@ -2117,11 +2119,20 @@ class TooltipPrices {
             const deeperBid = deeperRows.reduce((s, r) => s + r.bidPrice * r.amount, 0);
             askPrice = craftAsk - deeperAsk;
             bidPrice = (craftBid || craftAsk) - deeperBid;
-            return [{ itemName: `Craft ${upgradeDetails.name}`, amount: 1, askPrice, bidPrice, depth }, ...deeperRows];
+            const row = { itemName: `Craft ${upgradeDetails.name}`, amount: 1, askPrice, bidPrice, depth };
+            row.askPartial = craftedAsk.partial;
+            row.bidPartial = craftBid > 0 ? craftedBid.partial : craftedAsk.partial;
+            return [row, ...deeperRows];
         }
 
-        if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) bidPrice = craftBid;
-        return [{ itemName: `Buy ${upgradeDetails.name}`, amount: 1, askPrice, bidPrice, depth }];
+        const row = { itemName: `Buy ${upgradeDetails.name}`, amount: 1, askPrice, bidPrice, depth };
+        if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) {
+            row.bidPrice = craftBid;
+            row.bidPartial = craftedBid.partial;
+        }
+        row.askUnpriced = !(row.askPrice > 0);
+        row.bidUnpriced = !(row.bidPrice > 0);
+        return [row];
     }
 
     /**
@@ -2228,8 +2239,11 @@ class TooltipPrices {
                     // Zeroing the craft cost makes isCrafted false, so the row is a
                     // plain "Buy X" at market with no sub-rows.
                     const expandChain = craftEnabled && !config.getSetting('itemTooltip_detailedProfitFlat');
-                    const craftAsk = expandChain ? getProductionCost(material.itemHrid, 'ask') : 0;
-                    const craftBid = expandChain ? getProductionCost(material.itemHrid, 'bid') : 0;
+                    const unexpanded = { cost: 0, partial: false };
+                    const craftedAsk = expandChain ? getProductionCostDetailed(material.itemHrid, 'ask') : unexpanded;
+                    const craftedBid = expandChain ? getProductionCostDetailed(material.itemHrid, 'bid') : unexpanded;
+                    const craftAsk = craftedAsk.cost;
+                    const craftBid = craftedBid.cost;
                     const isCrafted = craftAsk > 0 && (askPrice === 0 || craftAsk < askPrice);
                     if (isCrafted) {
                         // Split: show only direct inputs cost on this row, sub-rows handle deeper chain
@@ -2238,10 +2252,31 @@ class TooltipPrices {
                         const subBidTotal = subRows.reduce((s, r) => s + r.bidPrice * r.amount, 0);
                         askPrice = craftAsk - subAskTotal;
                         bidPrice = (craftBid || craftAsk) - subBidTotal;
-                        return { ...material, itemName: `Craft ${material.itemName}`, askPrice, bidPrice, subRows };
+                        return {
+                            ...material,
+                            itemName: `Craft ${material.itemName}`,
+                            askPrice,
+                            bidPrice,
+                            subRows,
+                            askPartial: craftedAsk.partial,
+                            bidPartial: craftBid > 0 ? craftedBid.partial : craftedAsk.partial,
+                        };
                     }
-                    if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) bidPrice = craftBid;
-                    return { ...material, itemName: `Buy ${material.itemName}`, askPrice, bidPrice };
+                    let bidPartial = false;
+                    if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) {
+                        bidPrice = craftBid;
+                        bidPartial = craftedBid.partial;
+                    }
+                    // Nothing to buy it at and nothing to craft it from: unpriced, not free
+                    return {
+                        ...material,
+                        itemName: `Buy ${material.itemName}`,
+                        askPrice,
+                        bidPrice,
+                        askUnpriced: !(askPrice > 0),
+                        bidUnpriced: !(bidPrice > 0),
+                        bidPartial,
+                    };
                 }
 
                 return {
@@ -2274,14 +2309,19 @@ class TooltipPrices {
 
             // Total row
             // A floor when a material has no quote; an estimate (~) when one is a value-map stand-in
-            const boundMark = (unpricedKey, estimatedKey) =>
-                materialsWithPrices.some((m) => m[unpricedKey])
+            const allRows = materialsWithPrices.flatMap((m) => [m, ...(m.subRows ?? [])]);
+            const boundMark = (unpricedKey, partialKey, estimatedKey) =>
+                allRows.some((m) => m[unpricedKey] || m[partialKey])
                     ? '≥ '
-                    : materialsWithPrices.some((m) => m[estimatedKey])
+                    : allRows.some((m) => m[estimatedKey])
                       ? '~'
                       : '';
-            const askFloor = boundMark('askUnpriced', 'askEstimated');
-            const bidFloor = boundMark('bidUnpriced', 'bidEstimated');
+            const askFloor = boundMark('askUnpriced', 'askPartial', 'askEstimated');
+            const bidFloor = boundMark('bidUnpriced', 'bidPartial', 'bidEstimated');
+            const priceCell = (price, unpriced, partial, estimated) => {
+                if (unpriced) return '-';
+                return `${partial ? '≥ ' : estimated ? '~' : ''}${formatKMB(price)}`;
+            };
             html += `<tr style="border-bottom: 1px solid ${config.COLOR_BORDER};">`;
             html += '<td style="padding: 2px 4px; font-weight: bold;">Total</td>';
             html += `<td style="padding: 2px 4px; text-align: center;">${totalCount.toFixed(1)}</td>`;
@@ -2296,8 +2336,8 @@ class TooltipPrices {
                 html += '<tr>';
                 html += `<td style="padding: 2px 4px;">${material.itemName}</td>`;
                 html += `<td style="padding: 2px 4px; text-align: center;">${material.amount.toFixed(1)}</td>`;
-                html += `<td style="padding: 2px 4px; text-align: right;">${material.askUnpriced ? '-' : (material.askEstimated ? '~' : '') + formatKMB(material.askPrice)}</td>`;
-                html += `<td style="padding: 2px 4px; text-align: right;">${material.bidUnpriced ? '-' : (material.bidEstimated ? '~' : '') + formatKMB(material.bidPrice)}</td>`;
+                html += `<td style="padding: 2px 4px; text-align: right;">${priceCell(material.askPrice, material.askUnpriced, material.askPartial, material.askEstimated)}</td>`;
+                html += `<td style="padding: 2px 4px; text-align: right;">${priceCell(material.bidPrice, material.bidUnpriced, material.bidPartial, material.bidEstimated)}</td>`;
                 html += '</tr>';
                 if (material.subRows) {
                     for (const sub of material.subRows) {
@@ -2305,8 +2345,8 @@ class TooltipPrices {
                         html += '<tr>';
                         html += `<td style="padding: 2px 4px; padding-left: ${indent}px; opacity: 0.8;">${sub.itemName}</td>`;
                         html += `<td style="padding: 2px 4px; text-align: center; opacity: 0.8;">${sub.amount.toFixed(1)}</td>`;
-                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${formatKMB(sub.askPrice)}</td>`;
-                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${formatKMB(sub.bidPrice)}</td>`;
+                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${priceCell(sub.askPrice, sub.askUnpriced, sub.askPartial)}</td>`;
+                        html += `<td style="padding: 2px 4px; text-align: right; opacity: 0.8;">${priceCell(sub.bidPrice, sub.bidUnpriced, sub.bidPartial)}</td>`;
                         html += '</tr>';
                     }
                 }
