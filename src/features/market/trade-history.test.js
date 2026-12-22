@@ -353,6 +353,77 @@ describe('a fill already recorded stays recorded across a reload', () => {
     });
 });
 
+describe('a switch and a reload around a save still in flight', () => {
+    const send = (row) => tradeHistory.handleMarketUpdate(buildListingsUpdated([row]));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const SEEN = 'toolasha_local_tradeSeenFills_market123';
+    let release;
+    let plain;
+
+    /** Every write waits on `release`, as the real debounced one waits on its timer */
+    beforeEach(() => {
+        plain = storageMock.setJSON.getMockImplementation();
+        const gate = new Promise((resolve) => (release = resolve));
+        storageMock.setJSON.mockImplementation(async (...args) => {
+            await gate;
+            return plain(...args);
+        });
+    });
+
+    afterEach(async () => {
+        release();
+        await tradeHistory.flushSave();
+        storageMock.setJSON.mockImplementation(plain);
+        tradeHistory.disable();
+    });
+
+    test('the arriving character is loaded clean, and the departing save lands under its own key', async () => {
+        storageMock.storeFor('settings').set('tradeHistory_alt', { '/items/log:0': { buy: 120, buyAt: 1 } });
+        await tradeHistory.initialize();
+        send(buildFilledBuyUncollected());
+
+        // data-manager's order: the registry tears down, the id moves, then this module's own listener and
+        // the registry's re-initialize answer `character_switched`
+        tradeHistory.disable();
+        dataManagerMock.characterId = 'alt';
+        const switched = dataManagerMock._emit('character_switched', { newId: 'alt' });
+        await tradeHistory.initialize();
+
+        expect(tradeHistory.history).toEqual({ '/items/log:0': { buy: 120, buyAt: 1 } });
+        expect(tradeHistory.isLoaded).toBe(true);
+        release();
+        await switched;
+        await tradeHistory.flushSave();
+        expect(tradeHistory.history).toEqual({ '/items/log:0': { buy: 120, buyAt: 1 } });
+        expect(Object.keys(stored())).toEqual(['/items/sugar:0']);
+        expect(storageMock.storeFor('settings').get('tradeHistory_alt')).toEqual({
+            '/items/log:0': { buy: 120, buyAt: 1 },
+        });
+    });
+
+    test('the mark is queued with the price, not after it has landed', async () => {
+        send(buildFilledBuyUncollected());
+        tradeHistory.flushSave();
+        await settle();
+
+        expect(storageMock.setJSON.mock.calls.map(([key]) => key)).toEqual([KEY, SEEN]);
+    });
+
+    test('a mark that landed without its price does not hide the fill', async () => {
+        storageMock.setJSON.mockImplementation(async (key, ...rest) => key !== KEY && plain(key, ...rest));
+        send(buildFilledBuyUncollected());
+        await tradeHistory.flushSave();
+        expect(storageMock.storeFor('settings').get(SEEN)).toHaveLength(1);
+
+        tradeHistory.history = {};
+        tradeHistory._seenFills = new Map();
+        await tradeHistory.loadHistory();
+        send(buildCollectedBuy());
+
+        expect(tradeHistory.getHistory('/items/sugar')).toMatchObject({ buy: 45280 });
+    });
+});
+
 describe('saves are gathered rather than made per fill', () => {
     test('a burst of fills produces one read-merge-write', async () => {
         tradeHistory.handleMarketUpdate({ endMarketListings: [order('/items/a', true, 1)] });
