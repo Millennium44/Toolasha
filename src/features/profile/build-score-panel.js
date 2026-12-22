@@ -306,6 +306,7 @@ export function buildScoreSummaryText(score, owner) {
     for (const section of skillerSections(score)) {
         lines.push(`  ${section.title}: ${section.score.toFixed(1)}`);
     }
+    if (score.equipmentHidden && !score.hasEquipmentData) lines.push('Equipment is hidden and not priced.');
     return lines.join('\n');
 }
 
