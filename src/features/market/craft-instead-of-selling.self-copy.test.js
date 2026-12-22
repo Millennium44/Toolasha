@@ -11,6 +11,8 @@ const SWORD = '/items/sword';
 const BAR = '/items/bar';
 const MIRROR = '/items/mirror_of_protection';
 const CORE = '/items/core';
+const CHARM = '/items/basic_attack_charm';
+const TRAINEE = '/items/trainee_attack_charm';
 const ACTION = '/actions/crafting/sword';
 
 vi.mock('../../core/config.js', () => ({
@@ -26,6 +28,17 @@ vi.mock('../../core/data-manager.js', () => {
         [BAR]: { name: 'Bar', isTradable: true },
         [MIRROR]: { name: 'Mirror of Protection', isTradable: true },
         [CORE]: { name: 'Core', isTradable: true },
+        // As the game ships them: the trainee charm has no isTradable field and no listing
+        [TRAINEE]: { name: 'Trainee Attack Charm' },
+        [CHARM]: {
+            name: 'Basic Attack Charm',
+            isTradable: true,
+            itemLevel: 1,
+            enhancementCosts: [
+                { itemHrid: TRAINEE, count: 2 },
+                { itemHrid: '/items/coin', count: 54 },
+            ],
+        },
         [SWORD]: {
             name: 'Sword',
             isTradable: true,
@@ -41,7 +54,7 @@ vi.mock('../../core/data-manager.js', () => {
             getCurrentCharacterId: () => 7,
             getSkills: () => [{ skillHrid: '/skills/crafting', level: 60 }],
             getInventory: () =>
-                [ORE, SWORD].map((itemHrid) => ({
+                [ORE, SWORD, CHARM].map((itemHrid) => ({
                     itemHrid,
                     count: 3,
                     enhancementLevel: 0,
@@ -226,5 +239,27 @@ describe('protection whose ask reads as inflated', () => {
         game.bids[`${CORE}:0`] = 5_000;
         expect(sharedQuote().protectionItemHrid).toBe(CORE);
         expect((await enhanceCosts(false)).crafted).toBe(crafted);
+    });
+});
+
+describe('a charm, enhanced with trainee charms', () => {
+    beforeEach(() => {
+        game.prices[`${CHARM}:0`] = 1_000_000;
+        game.prices[`${CHARM}:5`] = 100_000_000;
+    });
+
+    test('has a route: the shop sells trainee charms at a fixed price', async () => {
+        const { routes } = await settleCraftDotRoutes(CHARM);
+        const params = { enhancingLevel: 100, toolBonus: 0, speedBonus: 0, teas: {}, guzzlingBonus: 1 };
+        const quote = quoteDirectEnhancement(CHARM, 0, 5, dataManager.getInitClientData(), { params });
+        // Two trainee charms and 54 coins an attempt, at the least
+        expect(quote.cost).toBeGreaterThanOrEqual(quote.attempts * 500_054 - 1);
+        expect(routes.map((r) => [r.kind, r.level])).toEqual([['enhance', 5]]);
+        expect(routes[0].margin).toBeCloseTo(98_000_000 - 980_000 - quote.cost, 6);
+    });
+
+    test('any other unlisted material still leaves the route out', async () => {
+        delete game.prices[`${BAR}:0`];
+        expect((await settleCraftDotRoutes(SWORD)).routes).toEqual([]);
     });
 });
