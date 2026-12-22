@@ -618,3 +618,35 @@ describe('_parseWeeklyXP — locale-grouped figures', () => {
         expect(guildXPDisplay._parseWeeklyXP('1.234')).toBe(1234);
     });
 });
+
+describe('Overview rates with little behind them', () => {
+    function draw(stats) {
+        game.settings = { guildXPDisplay: true, guildIdleDisplay: false };
+        game.guildStats = { lastHourXPH: 0, lastXPH: 0, lastDayXPH: 0, chart: [], ...stats };
+        guildXPDisplay.initialize();
+        const grid = buildOverviewGrid();
+        game.observers['GuildPanel_dataGrid'](grid);
+        return grid;
+    }
+    const value = (grid, key) => grid.querySelector(`[data-fold-body="${key}"]`).textContent;
+
+    test('fewer than two readings is drawn as unknown, not as 0 XP/h', () => {
+        const grid = draw({ lastSpanMs: 0, daySpanMs: 0 });
+
+        expect(value(grid, 'lastHour')).toBe('—');
+        expect(value(grid, 'lastDay')).toBe('—');
+    });
+
+    test('a measured idle guild still reads 0', () => {
+        const grid = draw({ lastSpanMs: 30 * 60 * 1000, daySpanMs: 30 * 60 * 1000 });
+
+        expect(value(grid, 'lastHour')).toBe('0');
+        expect(value(grid, 'lastDay')).toBe('0');
+    });
+
+    test('a last pair days apart says how far apart', () => {
+        const grid = draw({ lastXPH: 40, lastSpanMs: 3 * 24 * 60 * 60 * 1000, daySpanMs: 0 });
+
+        expect(grid.textContent).toContain('Last XP/h (over 3 days)');
+    });
+});

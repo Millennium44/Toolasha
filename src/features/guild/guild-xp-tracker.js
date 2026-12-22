@@ -236,10 +236,11 @@ function calcXPH(prev, cur) {
 /**
  * Compute XP/hr stats for a history array.
  * @param {Array} arr - [{t, xp}, ...]
- * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number, chart: Array}}
+ * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number, lastSpanMs: number,
+ *   daySpanMs: number, chart: Array}} A span of 0 means that rate could not be measured, not that it is zero
  */
 export function calcStats(arr) {
-    const empty = { lastXPH: 0, lastHourXPH: 0, lastDayXPH: 0, chart: [] };
+    const empty = { lastXPH: 0, lastHourXPH: 0, lastDayXPH: 0, lastSpanMs: 0, daySpanMs: 0, chart: [] };
     if (!arr || arr.length < 2) return empty;
 
     // Last XP/h (between last two entries)
@@ -267,7 +268,10 @@ export function calcStats(arr) {
         });
     }
 
-    return { lastXPH, lastHourXPH, lastDayXPH, chart };
+    const lastSpanMs = arr[arr.length - 1].t - arr[arr.length - 2].t;
+    const daySpanMs = last1d.length >= 2 ? last1d[last1d.length - 1].t - last1d[0].t : 0;
+
+    return { lastXPH, lastHourXPH, lastDayXPH, lastSpanMs, daySpanMs, chart };
 }
 
 /**
@@ -322,6 +326,8 @@ const GUILD_LEVELS_PER_MAX_MEMBER = 3;
 // of the window they were drawn from — two points a few minutes apart inside a 24h window
 // would otherwise extrapolate to a wildly misleading hourly rate.
 const MIN_STABLE_SAMPLE_FRACTION = 0.25;
+/** The shortest span a time to next level is projected from, the one the member slot ETA accepts over an hour */
+const MIN_ETA_SPAN_MS = WINDOW_1H * MIN_STABLE_SAMPLE_FRACTION;
 
 /**
  * The native `levelExperienceTable` is indexed by level (index 0 unused, level 1 at
@@ -1680,12 +1686,18 @@ class GuildXPTracker {
      * @returns {number|null} Milliseconds, or null
      */
     getTimeToLevel(guildName) {
-        const currentXP = this.getCurrentGuildXP(guildName);
-        if (currentXP === null) return null;
+        const series = this._seriesOf(guildName);
+        if (!series.length) return null;
+        const newest = series[series.length - 1];
 
-        const stats = this.getGuildStats(guildName);
-        const rate = stats.lastDayXPH > 0 ? stats.lastDayXPH : stats.lastXPH;
-        return calcTimeToLevel(currentXP, rate);
+        // The last day when it spans long enough to project from, else back to the nearest reading that does:
+        // two readings seconds apart turn one grant into an hourly rate
+        const longEnough = (sample) => newest.t - sample.t >= MIN_ETA_SPAN_MS;
+        const day = inLastInterval(series, WINDOW_1D);
+        const from = day.length && longEnough(day[0]) ? day[0] : series.findLast(longEnough);
+        if (!from) return null;
+
+        return calcTimeToLevel(newest.xp, calcXPH(from, newest));
     }
 
     /**
