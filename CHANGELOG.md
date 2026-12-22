@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Your last change wins after a lost storage connection
+
+A pin, exclusion or saved list changed twice around a lost storage connection now keeps the last change, and an overlay change made while storage is unreachable is saved once it is back.
+
 ### Orange dot where crafting or enhancing beats selling
 
 A new setting, off by default, marks +0 inventory items that pay more per hour crafted into something, or enhanced to +5 or +7, than sold, after your gold rate. When alchemy also wins, the one dot takes the better one's color and the hover lists both.
