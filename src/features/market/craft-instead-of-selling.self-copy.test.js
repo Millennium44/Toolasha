@@ -1,14 +1,16 @@
 /**
- * An item protected by a copy of itself, craftable and enhanceable: the craft routes buy that copy on the book,
- * with the base-item crafting setting on or off. The enhancement quote and the input pricing rule are the real ones.
+ * What the craft routes pay for protection: a copy of the item itself (craftable and enhanceable), the Mirror of
+ * Protection or a listed protection item is bought on the book, whatever the shared rule would make of it. The enhancement quote and the input pricing rule are the real ones.
  */
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ settings: {}, craftBase: false, prices: {} }));
+const game = vi.hoisted(() => ({ settings: {}, craftBase: false, prices: {}, bids: {}, craftCosts: {} }));
 
 const ORE = '/items/ore';
 const SWORD = '/items/sword';
 const BAR = '/items/bar';
+const MIRROR = '/items/mirror_of_protection';
+const CORE = '/items/core';
 const ACTION = '/actions/crafting/sword';
 
 vi.mock('../../core/config.js', () => ({
@@ -22,7 +24,15 @@ vi.mock('../../core/data-manager.js', () => {
     const items = {
         [ORE]: { name: 'Ore', isTradable: true },
         [BAR]: { name: 'Bar', isTradable: true },
-        [SWORD]: { name: 'Sword', isTradable: true, itemLevel: 10, enhancementCosts: [{ itemHrid: BAR, count: 1 }] },
+        [MIRROR]: { name: 'Mirror of Protection', isTradable: true },
+        [CORE]: { name: 'Core', isTradable: true },
+        [SWORD]: {
+            name: 'Sword',
+            isTradable: true,
+            itemLevel: 10,
+            enhancementCosts: [{ itemHrid: BAR, count: 1 }],
+            protectionItemHrids: [CORE],
+        },
     };
     return {
         default: {
@@ -48,7 +58,9 @@ vi.mock('../../utils/market-data.js', () => ({
     },
     getItemPrices: (hrid, level = 0) => {
         const price = game.prices[`${hrid}:${level}`];
-        return price > 0 ? { ask: price, bid: price } : null;
+        // A key in `bids` splits the book; null is a book with no buyers
+        const bid = `${hrid}:${level}` in game.bids ? game.bids[`${hrid}:${level}`] : price;
+        return price > 0 ? { ask: price, bid } : null;
     },
     getItemPrice: (hrid) => game.prices[`${hrid}:0`] ?? null,
 }));
@@ -65,6 +77,11 @@ vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getProductionCost: (hrid) => (hrid === SWORD ? 10 : 0),
     getProductionCostDetailed: (hrid) => ({ cost: hrid === SWORD ? 10 : 0, partial: false }),
+    // The real guard, on this fixture's craft costs
+    getRealisticBaseItemPrice: (hrid, { quoteOf }) => {
+        const quotes = quoteOf(hrid);
+        return applyInflationGuard({ ...quotes, productionCost: game.craftCosts[hrid] ?? 0 });
+    },
 }));
 vi.mock('../enhancement/enhancement-params-source.js', () => ({ enhancementParamsFor: () => ({}) }));
 vi.mock('../../utils/tester-shop.js', () => ({ testerShopEnabled: () => false, testerGearPrice: () => null }));
@@ -115,12 +132,15 @@ vi.mock('../../utils/enhancement-config.js', () => ({
 const { clearCraftSellCache, settleCraftDotRoutes, settleCraftRoutes, CRAFT_SELLING_SETTING } =
     await import('./craft-instead-of-selling.js');
 const { quoteDirectEnhancement } = await import('../combat-sim/direct-enhancement-cost.js');
+const { applyInflationGuard } = await import('../../utils/enhancement-pricing.js');
 const dataManager = (await import('../../core/data-manager.js')).default;
 
 beforeEach(() => {
     game.settings = { [CRAFT_SELLING_SETTING]: true, profitCalc_pricingMode: 'hybrid' };
     game.craftBase = false;
     game.prices = { [`${ORE}:0`]: 100, [`${SWORD}:0`]: 100_000, [`${SWORD}:7`]: 5_000_000, [`${BAR}:0`]: 2000 };
+    game.bids = {};
+    game.craftCosts = {};
     clearCraftSellCache();
 });
 
@@ -163,5 +183,48 @@ describe('an item protected by its own copy', () => {
         const off = await crafted(false);
         expect(off).toBeGreaterThan(0);
         expect(await crafted(true)).toBeCloseTo(off, 6);
+    });
+});
+
+describe('protection whose ask reads as inflated', () => {
+    const sharedQuote = () => {
+        const params = { enhancingLevel: 100, toolBonus: 0, speedBonus: 0, teas: {}, guzzlingBonus: 1 };
+        return quoteDirectEnhancement(SWORD, 0, 7, dataManager.getInitClientData(), { params });
+    };
+
+    test.each([
+        ['the mirror, at an ask over 1.3 times its bid', MIRROR, () => (game.bids[`${MIRROR}:0`] = 5_000)],
+        ['a listed protection item, at an ask over 1.3 times its bid', CORE, () => (game.bids[`${CORE}:0`] = 5_000)],
+        [
+            'a listed protection item with no bid, at an ask over 1.3 times its craft cost',
+            CORE,
+            () => {
+                game.bids[`${CORE}:0`] = null;
+                game.craftCosts[CORE] = 5_000;
+            },
+        ],
+    ])('is still bought at the ask: %s', async (_name, hrid, inflate) => {
+        game.prices[`${hrid}:0`] = 50_000;
+        const { held, crafted } = await enhanceCosts(false);
+        const plain = sharedQuote();
+        expect(plain.protectionItemHrid).toBe(hrid);
+        expect(crafted).toBe(plain.cost);
+
+        inflate();
+        // The fixture bites: the shared rule prices the same run on the lower figure
+        expect(sharedQuote().cost).toBeLessThan(plain.cost);
+        const after = await enhanceCosts(false);
+        expect(after.crafted).toBe(plain.cost);
+        expect(after.held).toBe(held);
+    });
+
+    test('the cheapest ask is spent, not the one the guard makes look cheapest', async () => {
+        game.prices[`${MIRROR}:0`] = 50_000;
+        const { crafted } = await enhanceCosts(false);
+        // Dearer to buy than the mirror, but its low bid makes the guard answer 5000
+        game.prices[`${CORE}:0`] = 60_000;
+        game.bids[`${CORE}:0`] = 5_000;
+        expect(sharedQuote().protectionItemHrid).toBe(CORE);
+        expect((await enhanceCosts(false)).crafted).toBe(crafted);
     });
 });

@@ -159,14 +159,24 @@ function bookPriced(material) {
 }
 
 /**
- * Whether an item has a real order-book buy price: not a value-map estimate, not a player's custom price, not
- * missing. The enhancement run's inputs are bought at it, so a run resting on anything else is no route.
+ * An item's real order-book buy price, or null: a value-map estimate, a player's custom price and a missing book
+ * are none of them a price it can be bought at.
+ * @param {string} itemHrid - The item
+ * @returns {number|null}
+ */
+function bookBuyPrice(itemHrid) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
+    return info.price > 0 && info.source === 'book' ? info.price : null;
+}
+
+/**
+ * Whether an item has a real order-book buy price. The enhancement run's inputs are bought at it, so a run resting
+ * on anything else is no route.
  * @param {string} itemHrid - The item
  * @returns {boolean}
  */
 function bookBuyable(itemHrid) {
-    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
-    return info.price > 0 && info.source === 'book';
+    return bookBuyPrice(itemHrid) !== null;
 }
 
 /**
@@ -429,14 +439,16 @@ function enhanceQuoter(gameData, memo) {
                 bench = { params, drinkCost: enhancingDrinkCost(params) };
             }
             const { params, drinkCost } = bench;
-            // A copy spent as protection is one bought on the book, never the base-item craft rule's figure
-            const own = getItemPriceInfo(productHrid, { context: 'profit', side: 'buy', marketQuote: true });
-            const selfCopyPrice = own.source === 'book' && own.price > 0 ? own.price : null;
             memo.enhance.set(
                 mapKey,
                 realBookQuote(
                     enhanceWithDrinks(
-                        quoteDirectEnhancement(productHrid, 0, level, gameData, { params, selfCopyPrice }),
+                        // Protection is bought on the book: the shared rule would take a craft cost, or read an ask
+                        // far above its bid as inflated and answer less than anyone sells at
+                        quoteDirectEnhancement(productHrid, 0, level, gameData, {
+                            params,
+                            protectionPriceOf: bookBuyPrice,
+                        }),
                         drinkCost
                     ),
                     productHrid,
