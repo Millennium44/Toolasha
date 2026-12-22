@@ -103,6 +103,31 @@ const SAVE_COALESCE_MS = 1500;
 const MAX_ENTRIES = 4000;
 
 /**
+ * Which fills have already been taken into the history, so a listing re-sent after a reload (collected or
+ * cancelled) is not read as a new trade. Device-local (`toolasha_local_`): it is what this device recorded.
+ */
+const SEEN_KEY_BASE = 'toolasha_local_tradeSeenFills';
+
+/** The most listings remembered, the longest-untouched dropped first */
+const MAX_SEEN = 1000;
+
+/**
+ * Fold remembered fills into a map of listing id to filled quantity, the larger quantity winning.
+ * @param {Array<[number|string, number]>} stored - `[id, filledQuantity]` pairs as stored
+ * @param {Iterable<[number|string, number]>} held - Pairs in memory, the more recently touched
+ * @returns {Array<[number|string, number]>} At most `MAX_SEEN` pairs, oldest first
+ */
+function mergeSeen(stored, held) {
+    const merged = new Map(Array.isArray(stored) ? stored : []);
+    for (const [id, quantity] of held) {
+        const before = merged.get(id) || 0;
+        merged.delete(id);
+        merged.set(id, Math.max(before, quantity));
+    }
+    return [...merged].slice(-MAX_SEEN);
+}
+
+/**
  * The map, trimmed to `MAX_ENTRIES` oldest-first.
  * @param {Object} history - The history map
  * @returns {Object} The same map, or a trimmed copy
@@ -146,9 +171,10 @@ class TradeHistory {
         this._saveChain = null;
         this._saveTimer = null;
         this.initPromise = null;
-        // Listing id -> the filled quantity last seen this session. Collecting or canceling an order sends it
-        // again with its fills unchanged, and that is not a new trade
+        // Listing id -> the filled quantity already recorded. Collecting or canceling an order sends it
+        // again with its fills unchanged, and that is not a new trade. Kept across reloads (see SEEN_KEY_BASE)
         this._seenFills = new Map();
+        this._seenDirty = false;
     }
 
     /**
@@ -160,6 +186,14 @@ class TradeHistory {
             return `tradeHistory_${this.characterId}`;
         }
         return 'tradeHistory'; // Fallback for no character ID
+    }
+
+    /**
+     * The key of the current character's recorded fills
+     * @returns {string}
+     */
+    getSeenKey() {
+        return this.characterId ? `${SEEN_KEY_BASE}_${this.characterId}` : SEEN_KEY_BASE;
     }
 
     /**
@@ -292,6 +326,10 @@ class TradeHistory {
             } else {
                 this.history = mergeHistory(probe.found ? probe.value : {}, this.history);
             }
+
+            const seen = await storage.tryGet(this.getSeenKey(), 'settings');
+            if (dataManager.getCurrentCharacterId() !== owner) return;
+            if (seen?.found) this._seenFills = new Map(mergeSeen(seen.value, this._seenFills));
         } catch (error) {
             console.error('[TradeHistory] Failed to load history:', error);
             // Keep whatever is in memory
@@ -330,10 +368,23 @@ class TradeHistory {
                 // The write is debounced, and the probe above is only as fresh as the moment it ran: a sync pull
                 // can store a copy in the seconds before this lands. The same fold runs again inside the
                 // transaction that lands it, so that copy is merged rather than written over.
-                return await storage.setJSON(storageKey, this.history, 'settings', false, {
+                // Taken with the history it accounts for, and written only once that has landed: a fill marked
+                // recorded whose price never reached storage would be skipped on every later sight of it
+                const seenKey = this.getSeenKey();
+                const seen = this._seenDirty ? [...this._seenFills] : null;
+                this._seenDirty = false;
+                const saved = await storage.setJSON(storageKey, this.history, 'settings', false, {
                     fold: (stored, held) =>
                         stored && typeof stored === 'object' ? pruneHistory(mergeHistory(stored, held)) : held,
                 });
+                if (seen && saved) {
+                    await storage.setJSON(seenKey, mergeSeen([], seen), 'settings', false, {
+                        fold: (stored, held) => mergeSeen(stored, held),
+                    });
+                } else if (seen) {
+                    this._seenDirty = true;
+                }
+                return saved;
             } catch (error) {
                 console.error('[TradeHistory] Failed to save history:', error);
                 return false;
@@ -406,7 +457,10 @@ class TradeHistory {
             if (order.filledQuantity === 0) return;
             if (order.id !== undefined) {
                 if (this._seenFills.get(order.id) === order.filledQuantity) return;
+                // Re-inserted so the cap drops the listings untouched longest
+                this._seenFills.delete(order.id);
                 this._seenFills.set(order.id, order.filledQuantity);
+                this._seenDirty = true;
             }
 
             const key = `${order.itemHrid}:${order.enhancementLevel || 0}`;
@@ -502,6 +556,8 @@ class TradeHistory {
 
         // Clear old character's data from memory
         this.history = {};
+        this._seenFills = new Map();
+        this._seenDirty = false;
         this.isLoaded = false;
 
         // Reinitialize with new character

@@ -287,6 +287,70 @@ describe('only a new fill is a trade', () => {
     });
 });
 
+describe('a fill already recorded stays recorded across a reload', () => {
+    const send = (row) => tradeHistory.handleMarketUpdate(buildListingsUpdated([row]));
+    const reload = async () => {
+        await tradeHistory.flushSave();
+        tradeHistory.history = {};
+        tradeHistory._seenFills = new Map();
+        tradeHistory._seenDirty = false;
+        tradeHistory.isLoaded = false;
+        await tradeHistory.loadHistory();
+    };
+
+    beforeEach(() => {
+        tradeHistory._seenFills = new Map();
+        tradeHistory._seenDirty = false;
+    });
+
+    test('collecting or canceling an older order after a reload keeps the later price', async () => {
+        send(buildFilledBuyUncollected());
+        send(buildPartlyFilledBuy());
+        send(buildFilledBuyUncollected({ id: 900299, price: 40000 }));
+        send(buildPartlyFilledBuy({ id: 900298, price: 500 }));
+        await reload();
+
+        send(buildCollectedBuy());
+        send(buildCancelledPartlyFilledBuy());
+
+        expect(tradeHistory.getHistory('/items/sugar')).toMatchObject({ buy: 40000 });
+        expect(tradeHistory.getHistory('/items/cheese')).toMatchObject({ buy: 500 });
+    });
+
+    test('a listing that filled further while away is still recorded', async () => {
+        send(buildPartlyFilledBuy());
+        send(buildPartlyFilledBuy({ id: 900299, price: 500 }));
+        await reload();
+
+        send(buildPartlyFilledBuy({ filledQuantity: 6 }));
+
+        expect(tradeHistory.getHistory('/items/cheese')).toMatchObject({ buy: 584 });
+    });
+
+    test('a fill is not marked recorded when its price could not be saved', async () => {
+        storageMock.setJSON.mockResolvedValueOnce(false);
+        send(buildFilledBuyUncollected());
+        await reload();
+
+        send(buildCollectedBuy());
+
+        expect(tradeHistory.getHistory('/items/sugar')).toMatchObject({ buy: 45280 });
+    });
+
+    test('one character’s recorded fills are not filed under another', async () => {
+        send(buildFilledBuyUncollected());
+        dataManagerMock.characterId = 'other';
+        await tradeHistory.handleCharacterSwitch();
+        send(buildFilledBuyUncollected({ id: 900299 }));
+        await tradeHistory.flushSave();
+
+        const seen = (id) => storageMock.storeFor('settings').get(`toolasha_local_tradeSeenFills_${id}`);
+        expect(seen('market123').map(([id]) => id)).toEqual([buildFilledBuyUncollected().id]);
+        expect(seen('other').map(([id]) => id)).toEqual([900299]);
+        tradeHistory.disable();
+    });
+});
+
 describe('saves are gathered rather than made per fill', () => {
     test('a burst of fills produces one read-merge-write', async () => {
         tradeHistory.handleMarketUpdate({ endMarketListings: [order('/items/a', true, 1)] });
