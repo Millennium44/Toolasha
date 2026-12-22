@@ -42,6 +42,7 @@ const SOURCE_LABELS = {
     cowbell: 'Cowbell valuation',
     dungeonToken: 'Dungeon Token shop value',
     expectedValue: 'Expected Value',
+    chestLessKey: 'Expected Value less the chest key',
     custom: 'Custom price override',
     market: 'Market price',
     taskToken: 'Task Token shop value',
