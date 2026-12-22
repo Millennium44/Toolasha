@@ -527,6 +527,28 @@ function withHeldSettings(value, before, held) {
 }
 
 /**
+ * An imported character map for a device with nothing stored: the held ids that a load would otherwise pin to an
+ * older player's value are written as a new install has them.
+ * @param {*} value - The map to write, held ids already left out
+ * @param {*} original - The map from the file
+ * @param {Set<string>} held - Ids a file never sets
+ * @returns {{map: *, filled: Set<string>}} The map, and the ids written as defaults
+ */
+function withNewInstallValues(value, original, held) {
+    const map = parseMap(value);
+    const asked = parseMap(original);
+    const filled = new Set();
+    if (!map || !asked) return { map: value, filled };
+    const next = { ...map };
+    for (const { id } of PINNED_PREVIOUS_DEFAULTS) {
+        if (!held.has(id) || next[id] || !asked[id]) continue;
+        next[id] = defaultEntry(id, asked[id]);
+        filled.add(id);
+    }
+    return { map: next, filled };
+}
+
+/**
  * A map that is this player's own copy (the settings mirror), with any credential it lacks filled from this device.
  * @param {*} value - The mirrored map
  * @param {Object|null} before - The map this device holds under the same key
@@ -2073,6 +2095,7 @@ class SettingsStorage {
             fill = false,
             carryFrom = null,
             wholeMap = false,
+            fillOnly = null,
         } = {}
     ) {
         const old = before && typeof before === 'object' ? before : {};
@@ -2086,7 +2109,9 @@ class SettingsStorage {
         // the settings that must only ever be chosen by hand: their changed values are stamped as fills, which lose
         // to every pin and real value in a sync merge (see sync-payload `localStampWins`)
         const byHand = Boolean(ids) && !wholeMap && !absentIsChange;
-        const unchosen = system || byHand ? [] : changed.filter((id) => CHOSEN_BY_HAND_ONLY.includes(id));
+        const unchosen = system
+            ? []
+            : changed.filter((id) => fillOnly?.has(id) || (!byHand && CHOSEN_BY_HAND_ONLY.includes(id)));
         const removed = Object.keys(old).filter((id) => !Object.hasOwn(next, id));
         const filled = fill ? Object.keys(next).filter((id) => !Object.hasOwn(old, id) && !ids?.has(id)) : [];
         if (changed.length === 0 && removed.length === 0 && filled.length === 0 && !carryFrom) return null;
@@ -2336,18 +2361,26 @@ class SettingsStorage {
      * @param {Object} source - The map being copied
      * @param {Object|null} before - The target's stored map
      * @param {Iterable<string>} modeManagedIds - The settings Iron Cow mode holds
-     * @returns {Object} The map to write
+     * @returns {{map: Object, filled: Set<string>}} The map to write, and the ids in it that are this install's
+     *   defaults rather than anyone's choice
      * @private
      */
     _keepIronCowMode(source, before, modeManagedIds) {
         const sourceOn = valueOf(source.ironCow_enabled);
         const targetOn = valueOf(before?.ironCow_enabled);
         const held = ['ironCow_enabled', ...(sourceOn || targetOn ? modeManagedIds : [])];
-        // A held id the target has nothing for takes its default rather than going missing: a first run reads
-        // the ids a map lacks as settings new to this player
-        const local = { ...before };
-        for (const id of held) if (local[id] === undefined && source[id]) local[id] = defaultEntry(id, source[id]);
-        return withHeldSettings(source, local, held);
+        // A target with no map takes the defaults, so a first run does not read the held ids as new to it. One
+        // with a map keeps lacking what it lacked: the loader answers those, pinning what an older player had
+        const local = before ?? {};
+        const filled = new Set();
+        if (!before) {
+            for (const id of held) {
+                if (!source[id]) continue;
+                local[id] = defaultEntry(id, source[id]);
+                filled.add(id);
+            }
+        }
+        return { map: withHeldSettings(source, local, held), filled };
     }
 
     /**
@@ -2383,9 +2416,10 @@ class SettingsStorage {
             const { readable, map: before } = await this._readMap(characterKey);
             // A target that cannot be read could be an iron cow: leave it rather than write over its mode
             if (!readable) continue;
-            const map = this._keepIronCowMode(settings, before, modeManagedIds);
+            const { map, filled } = this._keepIronCowMode(settings, before, modeManagedIds);
             let targetWritten = await this._writeMapWithStamps(characterKey, map, before, {
                 absentIsChange: true,
+                fillOnly: filled,
             });
 
             for (let i = 0; i < TASK_CHARACTER_SCOPED_PREFIXES.length; i++) {
@@ -2492,8 +2526,9 @@ class SettingsStorage {
         }
         const { readable, map: before } = await this._readMap(destinationKey);
         if (!readable) return false;
-        const map = this._keepIronCowMode(sourceMap, before, modeManagedIds);
-        if (!(await this._writeMapWithStamps(destinationKey, map, before, { absentIsChange: true }))) return false;
+        const { map, filled } = this._keepIronCowMode(sourceMap, before, modeManagedIds);
+        const options = { absentIsChange: true, fillOnly: filled };
+        if (!(await this._writeMapWithStamps(destinationKey, map, before, options))) return false;
         // The map is the source character's; the migration record left behind is
         // this character's, and it describes a map that is no longer here. A
         // source last written by a build that predates a merge would otherwise
@@ -2627,6 +2662,33 @@ class SettingsStorage {
     }
 
     /**
+     * The device-wide ids a file's device-wide map lacks because they were at their default where it was written
+     * (that map holds only what someone changed). Taken only when this character's copy in the file is the
+     * default and no other character's copy disagrees, so a stale per-character value is never applied.
+     * @param {Object} data - The parsed file
+     * @param {string|null} characterId - The importing character
+     * @param {Object|null} before - The device-wide map stored here
+     * @param {Set<string>} held - Ids a file never sets
+     * @returns {Object} Entries to lay over the stored map
+     * @private
+     */
+    _fileSharedDefaults(data, characterId, before, held) {
+        const shared = parseMap(data[SHARED_SETTINGS_KEY]);
+        const own = parseMap(data[`${this.storageKey}_${characterId}`]);
+        if (!shared || !own || !before) return {};
+        const others = Object.keys(data)
+            .filter((key) => key.startsWith(`${this.storageKey}_`) && key !== SHARED_SETTINGS_KEY)
+            .map((key) => parseMap(data[key]));
+        const entries = {};
+        for (const id of this.sharedSettingIds()) {
+            if (held.has(id) || shared[id] || !own[id] || !before[id]) continue;
+            const asDefault = canonical(valueOf(defaultEntry(id, own[id])));
+            if (others.every((map) => !map?.[id] || canonical(valueOf(map[id])) === asDefault)) entries[id] = own[id];
+        }
+        return entries;
+    }
+
+    /**
      * Import settings from JSON
      * Only imports global keys and keys matching the current character ID.
      * Character-specific keys for other characters are skipped.
@@ -2645,8 +2707,9 @@ class SettingsStorage {
      * @param {string} jsonString - JSON string
      * @param {Object} [options] - How to read it
      * @param {boolean} [options.ownData] - The JSON is this player's own copy (the settings mirror), not a file
-     * @returns {Promise<{imported: number, skipped: number, ignoredCredentials?: boolean, keptSync?: boolean}|null>}
-     *   Import result; null when nothing or only part was written
+     * @returns {Promise<{imported: number, skipped: number, ignoredCredentials?: boolean, keptSync?: boolean}
+     *   |{unreadable: true}|null>} Import result; `unreadable` when a stored map could not be read, null for any
+     *   other failure. Either failure may follow a partial write once the first map has landed
      */
     async importSettings(jsonString, { ownData = false } = {}) {
         try {
@@ -2746,7 +2809,7 @@ class SettingsStorage {
                 const { readable, map } = await this._readMap(key);
                 if (!readable) {
                     console.error(`[Settings Storage] Import refused: ${key} could not be read`);
-                    return null;
+                    return { unreadable: true };
                 }
                 stored.set(key, map);
             }
@@ -2766,21 +2829,34 @@ class SettingsStorage {
 
             for (const [key, value] of entries) {
                 const isMap = key.startsWith(this.storageKey);
-                const before = isMap ? stored.get(key) : null;
-                let incoming = value;
-                if (isMap && ownData) incoming = withLocalSecrets(value, before);
-                else if (isMap) {
-                    incoming = withHeldSettings(value, before, held);
-                    if (key === SHARED_SETTINGS_KEY) incoming = { ...before, ...parseMap(incoming) };
-                }
                 const written = isMap
-                    ? await this._writeMapWithStamps(
-                          key,
-                          incoming,
-                          before,
-                          { absentIsChange: true },
-                          parseMap(incoming)
-                      )
+                    ? // Read again and written under the settings-write lock: another tab's save since the reads
+                      // above (a token typed there) is what this device now holds
+                      await this._serializeWrite(async () => {
+                          const { readable, map: before } = await this._readMap(key);
+                          if (!readable) return 'unreadable';
+                          let incoming = value;
+                          let filled = null;
+                          if (ownData) incoming = withLocalSecrets(value, before);
+                          else {
+                              incoming = withHeldSettings(value, before, held);
+                              if (key === SHARED_SETTINGS_KEY) {
+                                  const defaults = this._fileSharedDefaults(data, currentCharId, before, held);
+                                  incoming = { ...before, ...defaults, ...parseMap(incoming) };
+                              } else if (!before && !stored.get(this.storageKey)) {
+                                  // Nothing stored: a held id left out would read as an older player's map and be
+                                  // pinned to the old default, so it is written as what a new install has
+                                  ({ map: incoming, filled } = withNewInstallValues(incoming, value, held));
+                              }
+                          }
+                          return this._writeMapWithStamps(
+                              key,
+                              incoming,
+                              before,
+                              { absentIsChange: true, fillOnly: filled },
+                              parseMap(incoming)
+                          );
+                      })
                     : (await storage.setJSON(
                           key,
                           // Restored tabs, goals, watchlist rows and layouts are newer than any deletion the gist
@@ -2789,10 +2865,10 @@ class SettingsStorage {
                           this.storageArea,
                           true
                       )) !== false;
-                if (!written) {
+                if (!written || written === 'unreadable') {
                     await this.reconcileKeyMigrationState(importedKeys);
                     console.error(`[Settings Storage] Import stopped: ${key} could not be written`);
-                    return null;
+                    return written === 'unreadable' ? { unreadable: true } : null;
                 }
                 imported++;
                 importedKeys.push(key);

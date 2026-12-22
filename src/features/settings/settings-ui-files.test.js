@@ -19,10 +19,12 @@ vi.mock('../../core/storage.js', () => ({
         },
         set: async (key, value) => {
             mocks.store.set(key, value);
+            mocks.onWrite?.(key);
             return true;
         },
         setJSON: async (key, value) => {
             mocks.store.set(key, value);
+            mocks.onWrite?.(key);
             return true;
         },
         setMany: async (entries) => {
@@ -96,6 +98,7 @@ async function importFile(text) {
 beforeEach(() => {
     mocks.store.clear();
     mocks.unreadable = null;
+    mocks.onWrite = null;
     settingsStorage.setCharacterId('alice', 'Alice');
     vi.spyOn(window.location, 'reload').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -290,5 +293,68 @@ describe('the device-wide map in a file', () => {
 
         expect(mocks.store.get(SHARED).formatting_precision.value).toBe(3);
         expect(mocks.store.get(SHARED).color_profit.value).toBe('#112233');
+    });
+});
+
+describe('a save from another tab while the import runs', () => {
+    test('keeps the token typed there', async () => {
+        mocks.store.set(OWN, choice());
+        mocks.store.set(SHARED, secrets());
+        mocks.onWrite = (key) => {
+            if (key !== OWN) return;
+            mocks.onWrite = null;
+            mocks.store.set(SHARED, { ...secrets(), sync_token: { id: 'sync_token', value: 'ghp_NEWER' } });
+        };
+
+        await importFile(JSON.stringify({ [OWN]: choice(), [SHARED]: {} }));
+
+        expect(mocks.store.get(SHARED).sync_token.value).toBe('ghp_NEWER');
+    });
+});
+
+describe('a device-wide color left at its default where the file was written', () => {
+    const color = (value) => ({ color_profit: { id: 'color_profit', type: 'color', value } });
+    const fallback = () => settingsStorage.buildDefaults().color_profit.value;
+
+    test('comes back', async () => {
+        mocks.store.set(SHARED, color('#112233'));
+
+        await importFile(JSON.stringify({ [OWN]: color(fallback()), [SHARED]: {} }));
+
+        expect(mocks.store.get(SHARED).color_profit.value).toBe(fallback());
+    });
+
+    test.each([
+        ['this character’s copy is not the default', () => ({ [OWN]: color('#445566') })],
+        ['another character’s copy disagrees', () => ({ [OWN]: color(fallback()), [ALT]: color('#445566') })],
+    ])('is left alone when %s', async (_name, maps) => {
+        mocks.store.set(SHARED, color('#112233'));
+
+        await importFile(JSON.stringify({ ...maps(), [SHARED]: {} }));
+
+        expect(mocks.store.get(SHARED).color_profit.value).toBe('#112233');
+    });
+});
+
+describe('importing on a browser with nothing stored', () => {
+    test('does not leave the split gist layout pinned off', async () => {
+        settingsStorage.setCharacterId('alice', 'Alice');
+        const file = { ...settingsStorage.buildDefaults(), ...choice() };
+
+        await importFile(JSON.stringify({ [OWN]: file }));
+        const loaded = await settingsStorage.loadSettings();
+
+        expect(loaded.sync_splitGist.isTrue).toBe(true);
+    });
+});
+
+describe('a stored map that cannot be read', () => {
+    test('is what the alert says', async () => {
+        mocks.store.set(SHARED, secrets());
+        mocks.unreadable = SHARED;
+
+        const message = await importFile(JSON.stringify({ [SHARED]: {} }));
+
+        expect(message).toContain('saved on this device could not be read');
     });
 });

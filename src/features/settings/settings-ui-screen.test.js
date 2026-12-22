@@ -323,6 +323,29 @@ describe('copying to or from a character with nothing stored', () => {
     });
 });
 
+describe('copying to a character with an older map', () => {
+    test('leaves the ids it lacks missing, with no choice stamped on them', async () => {
+        const lacked = [
+            'market_enhanceProfitPerHour',
+            'labyrinthMissingSuppliesButton',
+            'itemTooltip_multiActionProfit',
+            'networth_abilityBooksAsInventory',
+        ];
+        const whole = structuredClone(config.settingsMap);
+        const older = structuredClone(whole);
+        for (const id of lacked) delete older[id];
+        older.ironCow_enabled = { id: 'ironCow_enabled', isTrue: true };
+        mocks.store.set(COW, older);
+        mocks.store.set('known_character_ids', [{ id: 'bob', name: 'Bob' }]);
+
+        await settingsStorage.syncSettingsToAllCharacters(whole, ['bob'], new Set([...IRON_COW_SETTINGS, ...lacked]));
+
+        const map = mocks.store.get(COW);
+        const stamps = mocks.store.get(`settings_changedAt_${COW}`) ?? {};
+        expect(lacked.filter((id) => map[id] || stamps[id])).toEqual([]);
+    });
+});
+
 describe('copying settings to another character', () => {
     async function copyToAll() {
         const panel = await openPanel();

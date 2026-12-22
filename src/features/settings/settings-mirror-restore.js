@@ -124,7 +124,7 @@ async function handleChoice(choice, characterId, characterKey, mirrored) {
     const result = await settingsStorage.importSettings(JSON.stringify({ [characterKey]: mirrored }), {
         ownData: true,
     });
-    if (!result) {
+    if (!result || result.unreadable) {
         console.error('[SettingsMirrorRestore] Restore import failed');
         return;
     }
