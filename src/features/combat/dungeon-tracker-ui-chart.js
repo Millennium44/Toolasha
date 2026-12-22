@@ -315,6 +315,9 @@ class DungeonTrackerUIChart {
      */
     createPopoutModal() {
         // Remove existing modal if any
+        // The old pop-out goes through its own close: a bare removal left its ESC
+        // listener on the document, which then destroyed the new pop-out's chart
+        if (this.closeModal) this.closeModal();
         const existingModal = document.getElementById('mwi-dt-chart-modal');
         if (existingModal) {
             existingModal.remove();
