@@ -6,6 +6,23 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Market fills and food are no longer missed
+
+- The trade ledger lost a fill when two equal fills of one listing arrived together, which is common while the tab is in the background. It keeps both now.
+- Combat Statistics counts every food and drink used when the page catches up after a stall.
+
+### Every finished listing is announced
+
+- You get a notice for each market listing that finishes. A second one within ten minutes used to stay silent.
+
+### Dungeon chests in Welcome Back
+
+- Welcome Back takes the chest key's cost off dungeon chests, as net worth does, so offline profit is no longer too high.
+
+### Enhancement tooltip count
+
+- The total count in the enhancement tooltip no longer includes coins.
+
 ### Enhancement Tracker keeps runs apart
 
 - Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.
