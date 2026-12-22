@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 /**
- * The Shykai page's import button, driven through initialize()/disable().
+ * The Shykai page's import button and startup polls, driven through initialize()/disable().
  */
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -81,5 +81,54 @@ describe('the import button', () => {
         expect(document.querySelector('#player1-tab').textContent).toBe('Player 1');
         await tick(3000);
         expect(button.textContent).toContain('Import from Toollennium');
+    });
+});
+
+describe('the results panel polls', () => {
+    const PANEL = '<div class="col-md-5"><div id="simulationResultExperienceGain"></div></div>';
+    const addResults = async () => {
+        document.querySelector('#simulationResultExperienceGain').innerHTML = '<div class="row"></div>';
+        await tick(200);
+    };
+
+    test('a panel appearing while enabled gets the calculator', async () => {
+        initialize();
+        document.body.innerHTML = PANEL;
+        await tick(200);
+        await addResults();
+
+        expect(stub.calculator).toHaveBeenCalledTimes(1);
+    });
+
+    test('a panel appearing after disable is left alone', async () => {
+        initialize();
+        disable();
+        document.body.innerHTML = PANEL;
+        await tick(200);
+        await addResults();
+
+        expect(stub.calculator).not.toHaveBeenCalled();
+    });
+
+    test('initializing twice watches the panel once', async () => {
+        initialize();
+        initialize();
+        document.body.innerHTML = PANEL;
+        await tick(200);
+        await addResults();
+
+        expect(stub.calculator).toHaveBeenCalledTimes(1);
+    });
+
+    test('results arriving just before disable draw nothing', async () => {
+        initialize();
+        document.body.innerHTML = PANEL;
+        await tick(200);
+        document.querySelector('#simulationResultExperienceGain').innerHTML = '<div class="row"></div>';
+        await tick(0);
+        disable();
+        await tick(200);
+
+        expect(stub.calculator).not.toHaveBeenCalled();
     });
 });
