@@ -177,6 +177,8 @@ const COINIFY_ACTION_HRID = '/actions/alchemy/coinify';
 const BAG_OF_10_COWBELLS_HRID = '/items/bag_of_10_cowbells';
 
 const QUEUE_EDIT_MENU_MARKER_CLASS = 'toolasha-queue-edit-menu-enhanced';
+// Added beside the marker while `actionQueue_compactRows` is on: two lines per row instead of up to six
+const QUEUE_EDIT_MENU_COMPACT_CLASS = 'toolasha-queue-edit-menu-compact';
 const QUEUE_EDIT_MENU_STYLE_ID = 'toolasha-queue-edit-menu-width-styles';
 
 // How often item-flow-recorder's change notifications may repaint the "so far this run" row.
@@ -190,24 +192,27 @@ const RUN_SO_FAR_REDRAW_THROTTLE_MS = 2000;
 // that was already under way, not a slow start.
 const RUN_COVERAGE_TOLERANCE_MS = 2 * 60 * 1000;
 
+// Both classes, so a compact rule outranks the plain width contract it overrides
+const COMPACT_MENU = `${QUEUE_EDIT_MENU_MARKER_CLASS}.${QUEUE_EDIT_MENU_COMPACT_CLASS}`;
+
 // The native popup declares no width, so it sizes to its intrinsic content and Toolasha's own
 // injected timing/profit rows drive it: measured 164px with short rows and 338px once a row
 // carries a completion clock and a profit figure. 414px is the preferred desktop inner width; on constrained
 // viewports it shrinks continuously (min() formula) rather than switching at a fixed breakpoint,
-// staying fully on-screen. dvw is preferred where supported, falling back to vw.
+// staying fully on-screen. dvw is preferred where supported, falling back to vw. The box the game
+// draws around the menu has its own cap (336px on a 412px phone), hence the 100%: a wider menu
+// put the delete buttons past the edge.
 const QUEUE_EDIT_MENU_CSS = `
 .${QUEUE_EDIT_MENU_MARKER_CLASS} {
     width: min(414px, calc(100vw - 64px));
-    max-width: min(414px, calc(100vw - 64px));
-    min-width: min(280px, calc(100vw - 64px));
+    max-width: min(414px, 100%);
+    min-width: min(280px, 100%);
     box-sizing: border-box;
     overflow-x: hidden;
 }
 @supports (width: 100dvw) {
     .${QUEUE_EDIT_MENU_MARKER_CLASS} {
         width: min(414px, calc(100dvw - 64px));
-        max-width: min(414px, calc(100dvw - 64px));
-        min-width: min(280px, calc(100dvw - 64px));
     }
 }
 .${QUEUE_EDIT_MENU_MARKER_CLASS} .mwi-queue-action-time,
@@ -237,6 +242,64 @@ const QUEUE_EDIT_MENU_CSS = `
    reason to wrap the whole row; if a row still wraps, pin the delete button to the right edge. */
 .${QUEUE_EDIT_MENU_MARKER_CLASS} [class*="QueuedActions_action__"] [class*="Button_warning__"] {
     margin-left: auto;
+}
+/* Compact rows. The text column becomes a wrapping flex line: the game's own name and count first, its
+   "Use: <catalyst>" line after them, then a full-width break (::after, order 2), then every figure Toollennium
+   appends (order 3). Styling only, so the game's nodes and its drag handling are untouched. */
+.${COMPACT_MENU} [class*="QueuedActions_action__"] + [class*="QueuedActions_action__"] {
+    border-top: 1px solid rgba(255, 255, 255, 0.11);
+}
+.${COMPACT_MENU} [class*="QueuedActions_actionText"] {
+    display: flex;
+    flex-flow: row wrap;
+    align-items: baseline;
+    column-gap: 10px;
+    font-size: 13px;
+    line-height: 1.3;
+}
+.${COMPACT_MENU} [class*="QueuedActions_actionText"] [class*="QueuedActions_text__"] {
+    font-size: inherit;
+    line-height: inherit;
+}
+.${COMPACT_MENU} [class*="QueuedActions_actionText"]::after {
+    content: '';
+    order: 2;
+    flex: 0 0 100%;
+    height: 0;
+}
+.${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="mwi-queue-"] {
+    order: 3;
+    width: auto;
+    margin-top: 0 !important;
+}
+/* Kept apart from the rules above: a browser without :has() drops only these. 540px is the width at which a time,
+   clock, material count, profit and XP share one line; the game caps the box around the menu at 480px. */
+@supports selector(:has(*)) {
+    .${COMPACT_MENU} {
+        width: min(540px, calc(100vw - 64px));
+        max-width: min(540px, 100%);
+    }
+    .MuiTooltip-tooltip:has(> .${COMPACT_MENU}) {
+        max-width: min(572px, calc(100vw - 32px)) !important;
+    }
+    /* The row's middle line, present only when the count follows it: fills what line one has left */
+    .${COMPACT_MENU} [class*="QueuedActions_text__"] + div:has(+ div:not([class*="mwi-"])):not([class*="mwi-"]) {
+        order: 1;
+        flex: 1 1 60px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    /* An enhancing row's middle line is its target and protection levels, which must never be cut: it opens line two */
+    .${COMPACT_MENU}
+        [class*="QueuedActions_text__"]:has(use[*|href*="#enhancing"])
+        + div:has(+ div:not([class*="mwi-"])):not([class*="mwi-"]) {
+        order: 3;
+        flex: 0 1 auto;
+        white-space: normal;
+        font-size: 0.9em;
+    }
 }
 `;
 
@@ -991,13 +1054,11 @@ class ActionTimeDisplay {
      * or strips the queue annotations to match. A closed menu needs nothing.
      */
     revisitOpenQueueMenu() {
-        const queueMenu = this._lastQueueMenu?.isConnected
-            ? this._lastQueueMenu
-            : document.querySelector('[class*="QueuedActions_queuedActionsEditMenu"]');
-        if (!queueMenu?.isConnected) return;
+        const queueMenu = this.openQueueMenu();
+        if (!queueMenu) return;
 
         const queueEnabled = Boolean(config.getSetting('actionQueue'));
-        queueMenu.classList.toggle(QUEUE_EDIT_MENU_MARKER_CLASS, queueEnabled);
+        this.syncQueueMenuClasses(queueMenu);
 
         if (this.queueMenuObserver) {
             this.queueMenuObserver();
@@ -1011,6 +1072,28 @@ class ActionTimeDisplay {
         }
 
         this._stripQueueAnnotations(queueMenu);
+    }
+
+    /**
+     * The QueuedActions edit menu on the page now. `_lastQueueMenu` is only set once rows were drawn.
+     * @returns {Element|null}
+     */
+    openQueueMenu() {
+        return this._lastQueueMenu?.isConnected
+            ? this._lastQueueMenu
+            : document.querySelector('[class*="QueuedActions_queuedActionsEditMenu"]');
+    }
+
+    /**
+     * Put the width marker and the compact-rows class on an edit menu, or take them off, to match the settings.
+     * @param {Element|null|undefined} queueMenu - The QueuedActions edit menu element
+     */
+    syncQueueMenuClasses(queueMenu) {
+        if (!queueMenu) return;
+        const queueEnabled = Boolean(config.getSetting('actionQueue'));
+        const compact = queueEnabled && Boolean(config.getSettingValue('actionQueue_compactRows', true));
+        queueMenu.classList.toggle(QUEUE_EDIT_MENU_MARKER_CLASS, queueEnabled);
+        queueMenu.classList.toggle(QUEUE_EDIT_MENU_COMPACT_CLASS, compact);
     }
 
     /**
@@ -1968,6 +2051,7 @@ class ActionTimeDisplay {
                 'actionBar_showActionsPerHour',
                 'actionBar_showTimeRemaining',
                 'actionQueue_completionTimeStyle',
+                'actionQueue_compactRows',
                 'profitCalc_pricingMode',
                 ...PATIENT_TICK_SETTING_KEYS,
                 IRONCOW_VALUATION_SETTING,
@@ -1984,7 +2068,10 @@ class ActionTimeDisplay {
                         if (key === 'actionQueue' && this.isInitialized) this.revisitOpenQueueMenu();
                         return;
                     }
-                    if (key === 'actionQueue_completionTimeStyle') {
+                    if (key === 'actionQueue_compactRows') {
+                        // Styling only: the open menu's rows need no redraw
+                        this.syncQueueMenuClasses(this.openQueueMenu());
+                    } else if (key === 'actionQueue_completionTimeStyle') {
                         this.redrawQueueMenu();
                     } else if (key === 'profitCalc_excludeSellTax') {
                         // Queue rows hold the old figures too, and the bar may be off
@@ -2253,7 +2340,7 @@ class ActionTimeDisplay {
                 // this module up and the queue off, the menu is left at its native size.
                 // classList.add is a no-op if already present, so repeated mounts/reorders of the
                 // same element can never duplicate the marker.
-                queueMenu.classList.toggle(QUEUE_EDIT_MENU_MARKER_CLASS, Boolean(config.getSetting('actionQueue')));
+                this.syncQueueMenuClasses(queueMenu);
 
                 this.injectQueueTimes(queueMenu);
 
@@ -6845,11 +6932,9 @@ class ActionTimeDisplay {
             // injected rows and width-pin marker forever otherwise: applyEnabledSettings() only
             // revisits an open menu when `actionQueue` itself changes, and cleanupAll() below only
             // tears down observers/listeners, never DOM this module already wrote into that menu.
-            const queueMenu = this._lastQueueMenu?.isConnected
-                ? this._lastQueueMenu
-                : document.querySelector('[class*="QueuedActions_queuedActionsEditMenu"]');
-            if (queueMenu?.isConnected) {
-                queueMenu.classList.remove(QUEUE_EDIT_MENU_MARKER_CLASS);
+            const queueMenu = this.openQueueMenu();
+            if (queueMenu) {
+                queueMenu.classList.remove(QUEUE_EDIT_MENU_MARKER_CLASS, QUEUE_EDIT_MENU_COMPACT_CLASS);
                 this._stripQueueAnnotations(queueMenu);
             }
             this._lastQueueMenu = null;

@@ -35,6 +35,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - A batch that finished as the queue moved to another item, just after you cleared the history, or while the page was loading now counts in full.
 - Export writes the history as it stands when you press it, with two new columns: Session End and Duration (min).
 
+### Compact rows in the action queue
+
+- Each row of the queue window fits on two lines, with the time, profit and XP side by side, so about twice as many rows show at once. "Queued actions: Compact rows" turns it off.
+- On a phone the window no longer runs past the right edge, which hid the delete buttons.
+
 ### Orange dot where crafting or enhancing beats selling
 
 - A new setting, off by default, marks +0 inventory items that pay more per hour crafted into something, or enhanced to +5 or +7, than sold, after your gold rate. When alchemy also wins, the one dot takes the better one's color and the hover lists both.

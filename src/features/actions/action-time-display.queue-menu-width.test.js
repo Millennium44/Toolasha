@@ -16,6 +16,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const observerState = vi.hoisted(() => ({ handler: null, unregistered: 0 }));
 const settings = vi.hoisted(() => ({ actionQueue: true }));
+const settingListeners = vi.hoisted(() => ({}));
 
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
@@ -45,7 +46,10 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => Boolean(settings[key]),
-        getSettingValue: (_key, fallback) => fallback,
+        getSettingValue: (key, fallback) => settings[key] ?? fallback,
+        onSettingChange: (key, callback) => {
+            settingListeners[key] = callback;
+        },
         COLOR_TEXT_SECONDARY: '#999',
         COLOR_TOOLTIP_INFO: '#abc',
     },
@@ -63,6 +67,7 @@ const { default: actionTimeDisplay } = await import('./action-time-display.js');
 
 const STYLE_ID = 'toolasha-queue-edit-menu-width-styles';
 const MARKER_CLASS = 'toolasha-queue-edit-menu-enhanced';
+const COMPACT_CLASS = 'toolasha-queue-edit-menu-compact';
 
 /** The native edit-menu popper with a single queued-action row. */
 function editMenu() {
@@ -99,13 +104,13 @@ describe('QueuedActions edit-menu width contract', () => {
 
         expect(styleText()).toContain(`.${MARKER_CLASS} {`);
         expect(styleText()).toContain('width: min(414px, calc(100vw - 64px));');
-        expect(styleText()).toContain('max-width: min(414px, calc(100vw - 64px));');
+        expect(styleText()).toContain('max-width: min(414px, 100%);');
     });
 
-    test('the 280px native floor survives, giving way only when the viewport cannot fit it', () => {
+    test('the 280px native floor survives, giving way only when the box around the menu cannot fit it', () => {
         actionTimeDisplay.initializeQueueObserver();
 
-        expect(styleText()).toContain('min-width: min(280px, calc(100vw - 64px));');
+        expect(styleText()).toContain('min-width: min(280px, 100%);');
     });
 
     test('constrained viewports shrink continuously via dvw with a vw fallback, not a JS measurement', () => {
@@ -187,7 +192,8 @@ describe('QueuedActions edit-menu width contract', () => {
         document.body.appendChild(other);
 
         expect(other.classList.contains(MARKER_CLASS)).toBe(false);
-        expect(styleText()).not.toContain('MuiTooltip');
+        // Only the box holding the marked menu may be named
+        expect(styleText().replaceAll('.MuiTooltip-tooltip:has(> .', '')).not.toContain('MuiTooltip');
     });
 
     test('re-initializing never appends a duplicate stylesheet', () => {
@@ -205,5 +211,73 @@ describe('QueuedActions edit-menu width contract', () => {
 
         expect(document.getElementById(STYLE_ID)).toBeNull();
         expect(observerState.unregistered).toBe(1);
+    });
+
+    describe('compact rows', () => {
+        afterEach(() => {
+            delete settings.actionQueue_compactRows;
+        });
+
+        test('are on by default and off with their setting', () => {
+            actionTimeDisplay.initializeQueueObserver();
+            const menu = editMenu();
+            observerState.handler(menu);
+            expect(menu.classList.contains(COMPACT_CLASS)).toBe(true);
+
+            settings.actionQueue_compactRows = false;
+            const plain = editMenu();
+            observerState.handler(plain);
+            expect(plain.classList.contains(MARKER_CLASS)).toBe(true);
+            expect(plain.classList.contains(COMPACT_CLASS)).toBe(false);
+        });
+
+        test('never apply while the queue annotations are off', () => {
+            settings.actionQueue = false;
+            actionTimeDisplay.initializeQueueObserver();
+            const menu = editMenu();
+            observerState.handler(menu);
+            expect(menu.classList.contains(COMPACT_CLASS)).toBe(false);
+        });
+
+        test('the setting switches an open menu at once, both ways', () => {
+            actionTimeDisplay.settingListenersRegistered = false;
+            settings.actionQueue = false; // registers the listeners, then stops: nothing else is needed here
+            actionTimeDisplay.initialize();
+            settings.actionQueue = true;
+            actionTimeDisplay.initializeQueueObserver();
+            const menu = editMenu();
+            observerState.handler(menu);
+            expect(menu.classList.contains(COMPACT_CLASS)).toBe(true);
+
+            settings.actionQueue_compactRows = false;
+            settingListeners.actionQueue_compactRows(false);
+            expect(menu.classList.contains(COMPACT_CLASS)).toBe(false);
+            expect(menu.classList.contains(MARKER_CLASS)).toBe(true);
+
+            settings.actionQueue_compactRows = true;
+            settingListeners.actionQueue_compactRows(true);
+            expect(menu.classList.contains(COMPACT_CLASS)).toBe(true);
+        });
+
+        test('disabling the module takes the class off an open menu', () => {
+            actionTimeDisplay.initializeQueueObserver();
+            const menu = editMenu();
+            observerState.handler(menu);
+            actionTimeDisplay.disable();
+            expect(menu.classList.contains(COMPACT_CLASS)).toBe(false);
+        });
+
+        test('put every appended figure after a full-width break, below the name and count', () => {
+            actionTimeDisplay.initializeQueueObserver();
+            const css = styleText();
+            const scope = `.${MARKER_CLASS}.${COMPACT_CLASS}`;
+            expect(css).toContain('max-width: min(540px, 100%);');
+            // The game caps the tooltip box at 480px; the wider menu lifts it for this menu alone
+            expect(css).toContain(`.MuiTooltip-tooltip:has(> ${scope}) {`);
+            // An enhancing row's target and protection levels go below the break and are never shortened
+            expect(css).toMatch(/#enhancing"\]\)[^{]*\{[^}]*order: 3;[^}]*white-space: normal;/);
+            expect(css).toMatch(/QueuedActions_actionText"\]::after \{[^}]*order: 2;[^}]*flex: 0 0 100%;/);
+            expect(css).toMatch(/> \[class\*="mwi-queue-"\] \{[^}]*order: 3;/);
+        });
     });
 });

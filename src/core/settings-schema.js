@@ -545,6 +545,17 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
             },
+            actionQueue_compactRows: {
+                id: 'actionQueue_compactRows',
+                label: 'Queued actions: Compact rows',
+                type: 'checkbox',
+                default: true,
+                help:
+                    'Fits each row of the queue window on two lines, the name and count above and the time, profit and ' +
+                    'XP below, so about twice as many rows show at once. The window is a little wider on a computer. ' +
+                    'Off: one figure per line.',
+                requires: 'actionQueue',
+            },
             actionQueue_showValue: {
                 id: 'actionQueue_showValue',
                 needsPrices: true,
