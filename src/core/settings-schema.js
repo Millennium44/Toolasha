@@ -171,7 +171,7 @@ export const settingsGroups = {
                 label: 'Character select: Show activity status',
                 type: 'checkbox',
                 default: true,
-                help: 'On the character-select screen, shows what each character is expected to be doing and the earliest point it may need attention (action or queue end, materials, or offline cap)',
+                help: 'On the character-select screen, shows what each character is expected to be doing and the earliest point it may need attention (action or queue end, materials, or offline cap). Shared by every character on this device.',
             },
             startupRecovery_autoReload: {
                 id: 'startupRecovery_autoReload',

@@ -84,7 +84,7 @@ describe('with GM storage available', () => {
             script_settingsMap_shared: { sync_token: { id: 'sync_token', value: 'redacted-in-real-life' } },
             settings_key_migrations_applied_script_settingsMap_char1: ['patientTickSides'],
             settings_default_rewrites_v2_script_settingsMap_char1: true,
-            settings_shared_scope_v3: true,
+            settings_shared_scope_v4: true,
             known_character_ids: [{ id: 'char1', name: 'Hero' }],
             // Not a settings key at all — must never be mirrored
             alchemyHistory_char1: [{ item: 'gold', count: 5 }],
@@ -103,7 +103,7 @@ describe('with GM storage available', () => {
                 'script_settingsMap_shared',
                 'settings_key_migrations_applied_script_settingsMap_char1',
                 'settings_default_rewrites_v2_script_settingsMap_char1',
-                'settings_shared_scope_v3',
+                'settings_shared_scope_v4',
                 'known_character_ids',
             ].sort()
         );

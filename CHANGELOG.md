@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Character select remembers that you turned activity status off
+
+"Character select: Show activity status" is now one setting for all your characters. Opening a character that still had it on used to bring it back; if any character has it off, it stays off. It also no longer shows for the first minute when a page opens on character select.
+
+### Pins, exclusions and other marks retry a failed save
+
+When the browser refuses to save a pin, exclusion, player color or similar mark, Toollennium now tries again by itself instead of waiting for your next change. It does not overwrite a newer choice from another tab or a sync.
+
 ### Loot totals say when they are a minimum
 
 A tradable drop with no market price still counts as 0, and the total now shows "≥" so you know it is worth at least that much.

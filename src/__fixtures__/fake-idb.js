@@ -29,6 +29,14 @@ export function createFakeDb(initial) {
                     });
                     return request;
                 },
+                getAllKeys() {
+                    const request = { onsuccess: null, onerror: null, result: undefined };
+                    queue.push(() => {
+                        request.result = [...data.keys()].sort();
+                        request.onsuccess?.();
+                    });
+                    return request;
+                },
                 put(value, key) {
                     const request = { onsuccess: null, onerror: null };
                     queue.push(() => {

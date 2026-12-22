@@ -259,6 +259,7 @@ class ScrollSimulator {
             await storage.setJSON(storageKeyFor(charId), whole, 'settings', false, {
                 fold: save.fold,
                 onLanded: save.onLanded,
+                retry: true,
             });
         } catch (error) {
             console.error('[ScrollSimulator] Saving scroll selections failed:', error);

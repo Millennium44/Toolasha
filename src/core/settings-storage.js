@@ -560,6 +560,9 @@ const SHARED_SETTING_GROUPS = ['sync', 'colors'];
  * Text size, font and the game-text pair are how this player reads, like the
  * number format. They joined without a flag bump: they were new settings when
  * they joined, so no per-character value existed for a carry-over to find.
+ *
+ * The character-select status is shown on a screen no character is logged in on, for all of them at once, so
+ * it has one answer. It was per character first, and v4 of the flag carries an existing "off" over.
  */
 const SHARED_SETTING_IDS = [
     'formatting_useKMBFormat',
@@ -578,6 +581,7 @@ const SHARED_SETTING_IDS = [
     'ui_fontFamily',
     'ui_gameText',
     'ui_gameTextScale',
+    'characterSelect_activityStatus',
 ];
 
 /**
@@ -585,11 +589,20 @@ const SHARED_SETTING_IDS = [
  * write actually landed. Device-wide, not per character: the carry-over reads
  * every character's map in one pass.
  *
- * Bump the suffix whenever the shared set grows. The carry-over never
- * reconsiders an id the shared map already answers, so re-running it after a
- * bump only looks at the ids that just joined.
+ * Bump the suffix whenever the shared set grows, and name the ids that joined in
+ * {@link SHARED_SCOPE_JOINED_IDS}. The carry-over never reconsiders an id the shared map already answers, nor,
+ * on a device that ran the previous one, an id that one left per character because characters disagreed.
+ *
+ * Kept on this device (`LOCAL_ONLY_KEY_PREFIXES` in `sync-payload.js`): each device has its own per-character
+ * copies to look at, and a flag pulled from another would skip them.
  */
-const SHARED_SCOPE_FLAG_KEY = 'settings_shared_scope_v3';
+const SHARED_SCOPE_FLAG_KEY = 'settings_shared_scope_v4';
+
+/** The flag of the carry-over before this one */
+const PREVIOUS_SHARED_SCOPE_FLAG_KEY = 'settings_shared_scope_v3';
+
+/** The ids that joined the shared set with the current flag */
+const SHARED_SCOPE_JOINED_IDS = ['characterSelect_activityStatus'];
 
 /**
  * Where a carry-over that could not decide records what it found. Nothing shows it any more: the notice
@@ -1032,6 +1045,10 @@ class SettingsStorage {
     async migrateSharedSettings(characterKey) {
         try {
             if (await storage.get(SHARED_SCOPE_FLAG_KEY, this.storageArea, false)) return;
+            const previousRun = await storage.tryGet(PREVIOUS_SHARED_SCOPE_FLAG_KEY, this.storageArea);
+            if (previousRun === null) return; // Could not see what was decided before; retry next load
+            const undecided =
+                previousRun.found && previousRun.value ? SHARED_SCOPE_JOINED_IDS : this.sharedSettingIds();
 
             const keys = await storage.tryGetAllKeys(this.storageArea);
             if (!Array.isArray(keys)) return; // Could not list; decide nothing, retry next load
@@ -1064,11 +1081,10 @@ class SettingsStorage {
             );
             const nameFor = (key) => names.get(key) ?? key.slice(this.storageKey.length + 1) ?? key;
 
-            const next = { ...existing };
+            const carried = {};
             const conflicts = [];
-            let changed = false;
 
-            for (const settingId of this.sharedSettingIds()) {
+            for (const settingId of undecided) {
                 if (settingId in existing) continue; // Already answered — never reconsidered
                 const type = defaults[settingId]?.type;
                 const defaultValue = comparableValue(defaults[settingId], type);
@@ -1092,15 +1108,26 @@ class SettingsStorage {
                     if (!mine) continue; // Left per character; the player is told instead
                     winner = mine;
                 }
-                next[settingId] = { ...winner.entry };
-                changed = true;
+                carried[settingId] = { ...winner.entry };
             }
 
-            if (changed) {
+            if (Object.keys(carried).length > 0) {
+                // On the map as it stands now, adding only what it still lacks: another tab may have saved a
+                // device-wide setting (a token, say) since it was read above
+                const written = await this._serializeWrite(async () => {
+                    const { readable, map } = await this._readSharedSettings();
+                    if (!readable) return false;
+                    const now = map ?? {};
+                    const missing = Object.keys(carried).filter((id) => !(id in now));
+                    if (missing.length === 0) return true;
+                    const next = { ...now };
+                    for (const id of missing) next[id] = carried[id];
+                    return this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, now, { system: true });
+                });
                 // Storage answers a refused or failed write with false, not a
                 // throw. Recording over an unwritten map would strand every
                 // character on its own token forever.
-                if (!(await this._writeMapWithStamps(SHARED_SETTINGS_KEY, next, existing, { system: true }))) return;
+                if (!written) return;
             }
             if (conflicts.length > 0) {
                 // A previous run's record may still be waiting to be shown —

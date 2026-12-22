@@ -1,6 +1,6 @@
 /**
  * Cross-device sync, the color palette, number formatting, quiet hours, the
- * simulator's thread limit and the update check are stored per device, not per
+ * simulator's thread limit, the update check and the character-select status are stored per device, not per
  * character.
  *
  * What these pin: nobody loses a value, a disagreement resolves by the
@@ -71,7 +71,7 @@ const { default: settingsStorage } = await import('./settings-storage.js');
 const { settingsGroups } = await import('./settings-schema.js');
 
 const SHARED_KEY = 'script_settingsMap_shared';
-const FLAG_KEY = 'settings_shared_scope_v3';
+const FLAG_KEY = 'settings_shared_scope_v4';
 const CONFLICT_KEY = 'settings_shared_scope_conflicts';
 
 /** Write a character's stored settings map */
@@ -133,6 +133,7 @@ describe('the shared scope is device-wide', () => {
                 'ui_fontFamily',
                 'ui_gameText',
                 'ui_gameTextScale',
+                'characterSelect_activityStatus',
             ])
         );
 
@@ -362,6 +363,67 @@ describe('thread counts and the update check joined later', () => {
         // Newly shared — carried across on this pass
         expect(settings.combatSim_maxThreads.value).toBe(12);
         expect(stored.get(FLAG_KEY)).toBe(true);
+    });
+
+    test('a device that already ran v3 carries a character-select status switched off on any one character', async () => {
+        const status = (isTrue) => ({ id: 'characterSelect_activityStatus', type: 'checkbox', isTrue });
+        stored.set(`json:${SHARED_KEY}`, { updateCheck: on('updateCheck') });
+        stored.set('settings_shared_scope_v3', true);
+        putMap('alice', { characterSelect_activityStatus: status(true) });
+        putMap('bob', {
+            characterSelect_activityStatus: status(false),
+            updateCheck: { ...on('updateCheck'), isTrue: false },
+        });
+
+        const settings = await settingsStorage.loadSettings();
+
+        expect(settings.characterSelect_activityStatus.isTrue).toBe(false);
+        expect(settings.updateCheck.isTrue).toBe(true);
+        // On and off is one opinion and a default, not a disagreement to report
+        expect(await settingsStorage.sharedScopeConflicts()).toBeNull();
+        expect(stored.get(FLAG_KEY)).toBe(true);
+    });
+
+    test('a color characters disagreed about before v4 stays with each of them', async () => {
+        const color = (value) => ({ id: 'color_profit', type: 'color', value });
+        const status = { id: 'characterSelect_activityStatus', type: 'checkbox', isTrue: false };
+        stored.set('settings_shared_scope_v3', true);
+        putMap('alice', { color_profit: color('#111111'), sync_token: token('ghp_alice') });
+        putMap('bob', {
+            color_profit: color('#222222'),
+            sync_token: token('ghp_bob'),
+            characterSelect_activityStatus: status,
+        });
+
+        await settingsStorage.loadSettings();
+
+        // Besides the pin every load adds for an existing player, only the id that joined
+        const shared = Object.keys(stored.get(`json:${SHARED_KEY}`)).filter((id) => id !== 'sync_splitGist');
+        expect(shared).toEqual(['characterSelect_activityStatus']);
+        settingsStorage.currentCharacterId = 'bob';
+        const bob = await settingsStorage.loadSettings();
+        expect(bob.color_profit.value).toBe('#222222');
+        expect(bob.sync_token.value).toBe('ghp_bob');
+    });
+
+    test('a token another tab saves while the carry-over reads the maps is kept', async () => {
+        const status = { id: 'characterSelect_activityStatus', type: 'checkbox', isTrue: false };
+        stored.set('settings_shared_scope_v3', true);
+        stored.set(`json:${SHARED_KEY}`, { sync_token: token('ghp_old') });
+        putMap('bob', { characterSelect_activityStatus: status });
+        const known = vi.spyOn(settingsStorage, 'getKnownCharacters').mockImplementationOnce(async () => {
+            stored.set(`json:${SHARED_KEY}`, { sync_token: token('ghp_new') });
+            return [];
+        });
+
+        await settingsStorage.migrateSharedSettings('script_settingsMap_alice');
+
+        expect(known).toHaveBeenCalled();
+        expect(stored.get(`json:${SHARED_KEY}`)).toMatchObject({
+            sync_token: { value: 'ghp_new' },
+            characterSelect_activityStatus: { isTrue: false },
+        });
+        known.mockRestore();
     });
 
     test('everyone on the default thread count decides nothing and reports nothing', async () => {

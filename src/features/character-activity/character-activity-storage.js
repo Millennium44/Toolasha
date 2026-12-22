@@ -11,10 +11,13 @@
  */
 
 import storage from '../../core/storage.js';
+import settingsStorage from '../../core/settings-storage.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
 const STORE_NAME = 'characterActivityStatus';
 const ACCOUNT_PREFS_KEY = 'accountPreferences';
+/** Device-wide (SHARED_SETTING_IDS in settings-storage.js), so its stored value is the account's answer */
+const ENABLED_SETTING_ID = 'characterSelect_activityStatus';
 const RECORD_KEY_PREFIX = 'character_';
 const SCHEMA_VERSION = 1;
 
@@ -124,11 +127,10 @@ export async function saveCharacterActivity(characterId, record, immediate = fal
 }
 
 /**
- * Load the account-level presentation/enable preferences used on character select, where no
- * per-character settings context exists. Always returns a complete object.
+ * The mirrored record alone, completed with the defaults.
  * @returns {Promise<{enabled: boolean, dateFormat: string, timeFormat: string}>}
  */
-export async function loadAccountPreferences() {
+async function loadMirroredPreferences() {
     try {
         const saved = await storage.getJSON(ACCOUNT_PREFS_KEY, STORE_NAME, null);
         return { ...DEFAULT_ACCOUNT_PREFS, ...(saved || {}) };
@@ -136,6 +138,30 @@ export async function loadAccountPreferences() {
         console.error('[CharacterActivity] Failed to load account preferences:', error);
         return { ...DEFAULT_ACCOUNT_PREFS };
     }
+}
+
+/**
+ * Load the account-level presentation/enable preferences used on character select, where no
+ * per-character settings context exists. Always returns a complete object.
+ *
+ * Whether the status shows is the device-wide setting itself. The mirror answers for it only when no value is
+ * stored (nobody ever turned it off, or no character has loaded since the setting became device-wide) or the
+ * settings cannot be read. The date and time formats are per character, so they are always the mirror's.
+ *
+ * Character select can be the first screen of a page, drawn before the database has opened. A read made then
+ * answers with the defaults, which showed the status for a minute to a player who had turned it off.
+ * @returns {Promise<{enabled: boolean, dateFormat: string, timeFormat: string}>}
+ */
+export async function loadAccountPreferences() {
+    if (!storage.db) await storage.ready;
+    const mirrored = await loadMirroredPreferences();
+    try {
+        const { entry } = await settingsStorage.readSharedSetting(ENABLED_SETTING_ID);
+        if (typeof entry?.isTrue === 'boolean') return { ...mirrored, enabled: entry.isTrue };
+    } catch (error) {
+        console.error('[CharacterActivity] Failed to read the character select setting:', error);
+    }
+    return mirrored;
 }
 
 /**
@@ -147,7 +173,7 @@ export async function loadAccountPreferences() {
  */
 export async function saveAccountPreferences(prefs) {
     try {
-        const current = await loadAccountPreferences();
+        const current = await loadMirroredPreferences();
         return await storage.setJSON(ACCOUNT_PREFS_KEY, { ...current, ...prefs }, STORE_NAME);
     } catch (error) {
         console.error('[CharacterActivity] Failed to save account preferences:', error);

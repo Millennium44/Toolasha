@@ -3568,6 +3568,7 @@ describe('device-only records added to the local-only prefixes', () => {
         'dungeonTracker_inProgressRun_32030',
         'dungeonTracker_inProgressRun',
         'settings_shared_scope_conflicts',
+        'settings_shared_scope_v4',
     ];
 
     test.each(KEYS)('%s never reaches a payload', (key) => {

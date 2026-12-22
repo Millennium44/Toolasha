@@ -9,16 +9,11 @@ const store = vi.hoisted(() => ({ data: {}, sets: [] }));
 vi.mock('../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => store.data[key] ?? fallback,
-        set: async (key, value, storeName) => {
-            store.sets.push({ key, storeName });
-            store.data[key] = value;
-        },
-        update: async (key, mutate, storeName) => {
-            const next = mutate(store.data[key], key in store.data);
-            if (next === undefined) return { written: false, value: store.data[key] };
+        set: async (key, value, storeName, _immediate, options = {}) => {
+            const next = options.fold ? options.fold(store.data[key], value) : value;
             store.sets.push({ key, storeName });
             store.data[key] = next;
-            return { written: true, value: next };
+            return true;
         },
     },
 }));

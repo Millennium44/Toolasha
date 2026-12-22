@@ -230,7 +230,7 @@ beforeEach(async () => {
     toasts.length = 0;
 
     const area = settingsArea();
-    area.set('settings_shared_scope_v3', true);
+    area.set('settings_shared_scope_v4', true);
     area.set('script_settingsMap_shared', sharedMap());
     area.set('toolasha_sync_gistId', 'gist-1');
     area.set('toolasha_sync_lastSyncedAt', '2026-11-01T00:00:00.000Z');

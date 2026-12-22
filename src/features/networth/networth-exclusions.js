@@ -94,6 +94,7 @@ async function persist(owner) {
         await storage.setJSON(storageKey(owner.charId), owner.list, 'settings', false, {
             fold: save.fold,
             onLanded: save.onLanded,
+            retry: true,
         });
     } catch (error) {
         console.error('[NetworthExclusions] Saving exclusions failed:', error);

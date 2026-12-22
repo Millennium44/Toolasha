@@ -965,6 +965,7 @@ class OverbidPanel {
             await storage.set(hiddenStorageKey(owner), whole, HIDDEN_STORE, true, {
                 fold: save.fold,
                 onLanded: save.onLanded,
+                retry: true,
             });
         } catch (error) {
             console.error('[OverbidPanel] Saving hidden items failed:', error);

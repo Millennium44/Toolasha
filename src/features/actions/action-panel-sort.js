@@ -388,7 +388,11 @@ class ActionPanelSort {
         const whole = Array.from(this.pinnedActions);
         // Nothing readable to fold into: this tab's whole list goes out, never its last toggle alone
         const save = owed.take({ shape: 'array', whole, apply: foldWantedList });
-        await storage.setJSON(key, whole, 'settings', true, { fold: save.fold, onLanded: save.onLanded });
+        await storage.setJSON(key, whole, 'settings', true, {
+            fold: save.fold,
+            onLanded: save.onLanded,
+            retry: true,
+        });
     }
 
     /**
