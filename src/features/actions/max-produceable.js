@@ -184,6 +184,7 @@ class MaxProduceable {
         config.onSettingChange('actionPanel_maxProduceable', this.maxProduceableSettingHandler);
         config.onSettingChange('actionPanel_showProfitPerHour_production', this.profitPerHourSettingHandler);
         config.onSettingChange('actionPanel_showExpPerHour_production', this.expPerHourSettingHandler);
+        config.onSettingChange('actionPanel_hideNegativeProfit', this.profitPerHourSettingHandler);
 
         // The chosen scrolls, the tile setting and the simulation switch change what the tiles show
         this.stopTileScrolls = onTileScrollsChanged(() => {
@@ -1161,6 +1162,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
 
             if (this.profitPerHourSettingHandler) {
                 config.offSettingChange('actionPanel_showProfitPerHour_production', this.profitPerHourSettingHandler);
+                config.offSettingChange('actionPanel_hideNegativeProfit', this.profitPerHourSettingHandler);
                 this.profitPerHourSettingHandler = null;
             }
 

@@ -390,12 +390,14 @@ function generateCostsByLevelTable(
     const lines = [];
     const gameData = dataManager.getInitClientData();
     const itemLevel = itemDetails.itemLevel || 1;
+    // A Philosopher's Mirror in the slot is not a protect-from item: the protected run, which the mirror route is
+    // weighed against, is priced as with an empty slot (the sweep's rule too), never with free protection
+    const slotProtector = protectionItemHrid === MIRROR_HRID ? null : protectionItemHrid;
     // An enhanced copy in the slot is priced at its own level
-    const slotLevel = protectionItemHrid ? getProtectionItemLevelFromUI(panel) : 0;
+    const slotLevel = slotProtector ? getProtectionItemLevelFromUI(panel) : 0;
     // A protect-from setting with an empty slot still protects: the run is priced with the cheapest protection
     // item that would work (the item itself, Mirror of Protection, the item's own list), and labeled as assumed
-    const assumedProtection =
-        protectFromLevel >= 2 && !protectionItemHrid ? priceProtection(itemDetails.hrid || '') : null;
+    const assumedProtection = protectFromLevel >= 2 && !slotProtector ? priceProtection(itemDetails.hrid || '') : null;
     // The XP formula keys on the item's own level - the same reading calculateSuccessXP
     // takes. Falling back to a level *requirement* answered with whatever skill the item
     // happens to gate on, which is a different number and made the panel and the tooltip
@@ -431,7 +433,7 @@ function generateCostsByLevelTable(
             // it out silently pinned the chain to the 1% stand-in the calculator defaults to.
             blessedTeaBonus: params.blessedTeaBonus,
             // Conservation keeps a protection item a failure would consume (never a Philosopher's Mirror)
-            conservation: protectionKeepChance(params.conservation, protectionItemHrid),
+            conservation: protectionKeepChance(params.conservation, slotProtector),
         };
         const calc = calculateEnhancement({ ...chainArgs, protectFrom: effectiveProtect });
 
@@ -464,15 +466,12 @@ function generateCostsByLevelTable(
             });
         }
 
-        // Add protection item cost (but NOT for Philosopher's Mirror - it uses different mechanics)
+        // Add protection item cost
         let protectionCost = 0;
         let protectionUnpriced = false;
-        const usesAssumed = !protectionItemHrid && Boolean(assumedProtection) && effectiveProtect > 0;
-        if (
-            calc.protectionCount > 0 &&
-            (usesAssumed || (protectionItemHrid && protectionItemHrid !== '/items/philosophers_mirror'))
-        ) {
-            const pricedHrid = usesAssumed ? assumedProtection.itemHrid : protectionItemHrid;
+        const usesAssumed = !slotProtector && Boolean(assumedProtection) && effectiveProtect > 0;
+        if (calc.protectionCount > 0 && (usesAssumed || slotProtector)) {
+            const pricedHrid = usesAssumed ? assumedProtection.itemHrid : slotProtector;
             const protectionItemDetail = pricedHrid ? gameData.itemDetailMap[pricedHrid] : null;
             // The one shared protection rule: the profit resolver's price through the inflation guard,
             // so this table, the sweep's options and the tooltip read one number. No quote leaves the
@@ -481,7 +480,7 @@ function generateCostsByLevelTable(
             // A partial craft bill is a lower bound, unpriced like a partial material
             const protectionPrice = usesAssumed
                 ? (!assumedProtection.partial && assumedProtection.price) || 0
-                : slotProtectionPrice(protectionItemHrid, itemDetails.hrid, slotLevel);
+                : slotProtectionPrice(slotProtector, itemDetails.hrid, slotLevel);
             protectionUnpriced = !(protectionPrice > 0);
 
             protectionCost = calc.protectionCount * protectionPrice;
