@@ -623,7 +623,7 @@ describe('cleanup disposes the history section', () => {
 });
 
 describe('an import redraws the header stats and the chart, not just the list', () => {
-    test('history.onImport is wired to refreshAfterImport, which redraws both unconditionally', async () => {
+    test('history.onImport is wired to refreshAfterStoredRunsChange, which redraws both unconditionally', async () => {
         // The history stub has no `consumeFilterReset` at all, so
         // `updateRunHistory()`'s own early return (`!consumeFilterReset?.()`)
         // fires exactly as it would for a real import that touched no
@@ -634,6 +634,22 @@ describe('an import redraws the header stats and the chart, not just the list', 
 
         const onImportCallback = ui.history.onImport.mock.calls.at(-1)[0];
         await onImportCallback();
+
+        expect(drawHistoryStatsSpy).toHaveBeenCalled();
+        expect(updateChartSpy).toHaveBeenCalled();
+
+        drawHistoryStatsSpy.mockRestore();
+        updateChartSpy.mockRestore();
+    });
+});
+
+describe('a delete redraws the header stats and the chart, not just the list', () => {
+    test('history.onDelete redraws both with no run active and no filter reset', async () => {
+        const drawHistoryStatsSpy = vi.spyOn(ui, 'drawHistoryStats');
+        const updateChartSpy = vi.spyOn(ui, 'updateChart');
+
+        const onDeleteCallback = ui.history.onDelete.mock.calls.at(-1)[0];
+        await onDeleteCallback();
 
         expect(drawHistoryStatsSpy).toHaveBeenCalled();
         expect(updateChartSpy).toHaveBeenCalled();

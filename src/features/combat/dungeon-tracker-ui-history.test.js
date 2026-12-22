@@ -380,6 +380,19 @@ describe('run rendering is capped per group', () => {
         dungeonTrackerStorage.getAllRuns.mockResolvedValue([]);
     });
 
+    test('delete reseeds the chat run numbers, then redraws the panel', async () => {
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const onDelete = vi.fn();
+        history.onDelete(onDelete);
+        const runList = render(history, history.groupByTeam([run('Aster,Briar'), run('Aster,Briar')]));
+        dungeonTrackerChatAnnotations.refreshRunCounts.mockClear();
+
+        runList.querySelector('.mwi-dt-delete-run').click();
+
+        await vi.waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
+        expect(dungeonTrackerChatAnnotations.refreshRunCounts).toHaveBeenCalledTimes(1);
+    });
+
     test('delete passes the full run identity, so a same-timestamp run is not caught with it', async () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const first = run('Aster,Briar');

@@ -173,11 +173,11 @@ class DungeonTrackerUI {
         // forgets to guard.
         this.history.onDelete(() => {
             if (!this.history) return;
-            return this.refreshHistoryAndStats();
+            return this.refreshAfterStoredRunsChange();
         });
         this.history.onImport(() => {
             if (!this.history) return;
-            return this.refreshAfterImport();
+            return this.refreshAfterStoredRunsChange();
         });
 
         // Create UI elements
@@ -1435,20 +1435,19 @@ class DungeonTrackerUI {
     }
 
     /**
-     * Refresh after a JSON backup import specifically: the run list, and —
+     * Refresh after a delete or a JSON backup import: the run list, and —
      * unconditionally — the header's Last/Avg/Runs figures and an open chart.
      *
      * `refreshHistoryAndStats()` alone is not enough here. With a run active
      * it calls `update()`, which always redraws those; but with none active
      * it calls `updateRunHistory()`, which only redraws them when rebuilding
-     * the list also reset a stale dungeon/tier/team filter — the one thing an
-     * import never does on its own, however many runs it just merged in. Left
-     * to `refreshHistoryAndStats()` alone, the list below would show the
-     * import while the header above and any open chart kept showing whatever
-     * they held before it.
+     * the list also reset a stale dungeon/tier/team filter — which a delete or
+     * an import usually does not. Left to `refreshHistoryAndStats()` alone, the
+     * list below would show the change while the header above and any open
+     * chart kept showing whatever they held before it.
      * @returns {Promise<void>}
      */
-    async refreshAfterImport() {
+    async refreshAfterStoredRunsChange() {
         await this.refreshHistoryAndStats();
         const ticket = captureOwner(this);
         if (!stillOurs(ticket)) return;

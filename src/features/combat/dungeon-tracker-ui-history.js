@@ -1112,6 +1112,11 @@ class DungeonTrackerUIHistory {
                 // this section no longer belongs to.
                 if (this.disposed) return;
 
+                // Chat run numbers and averages are seeded from stored history, so
+                // reseed them or they keep counting the deleted run
+                await dungeonTrackerChatAnnotations.refreshRunCounts();
+                if (this.disposed) return;
+
                 // Trigger refresh via callback
                 if (this.onDeleteCallback) {
                     this.onDeleteCallback();
