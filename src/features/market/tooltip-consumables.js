@@ -41,6 +41,8 @@ class TooltipConsumables {
         if (!marketAPI.isLoaded()) {
             // Joins the startup fetch the entrypoint already began (or the cache)
             await marketAPI.fetch();
+            // Switched off while the prices loaded: subscribing now would outlive disable()
+            if (!this.isInitialized) return;
         }
 
         // Add CSS to prevent tooltip cutoff (if not already added)
