@@ -624,6 +624,21 @@ describe('a failure while building kits', () => {
 });
 
 describe('a run the panel has moved on from, or cannot draw', () => {
+    test('one failing sim stops the other lanes, so no kit still queued is run', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        runs.impl = async () => {
+            throw new Error('worker died');
+        };
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-status]').textContent).toBe('Simulation error: worker died');
+        // runSwitchSims' lanes read this signal before taking the next kit
+        expect(runs.calls[0].signal.aborted).toBe(true);
+        errors.mockRestore();
+    });
+
     test('a result that throws while drawing says so and the run buttons come back', async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         runs.impl = async () => ({

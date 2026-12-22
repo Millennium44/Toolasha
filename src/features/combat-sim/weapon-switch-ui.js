@@ -1305,6 +1305,8 @@ export class WeaponSwitchPanel {
         } catch (error) {
             if (this._run !== run) return;
             console.error('[WeaponSwitch] Simulation failed:', error);
+            // The other lanes' runs are stopped too
+            run.controller.abort();
             this._status = `Simulation error: ${error.message || error}`;
             this._results.delete(key);
         } finally {
