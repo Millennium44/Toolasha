@@ -674,6 +674,12 @@ class ChunkedHistory {
          * @type {Map<*, Object>}
          */
         this._adopted = new Map();
+        /**
+         * chunkId -> identities deleted here whose chunk write has not settled yet. That write takes them off disk
+         * itself; a later one that still finds a deleted row there asks the stored deletions first (`_settleDoubted`)
+         * @type {Map<string, Set<*>>}
+         */
+        this._justDeleted = new Map();
 
         /**
          * Tombstones this store removed because their entry outlived the deletion (`id -> at` of the stone),
@@ -1694,6 +1700,7 @@ class ChunkedHistory {
         this._legacy = state.legacy;
         this._known = new Map();
         this._adopted = new Map();
+        this._justDeleted = new Map();
         this._loaded = true;
         if (collapsed.chunks.size > 0 && !state.legacy) this._writeChunks(charId, collapsed.chunks);
         if (!state.legacy) this._removeDeletedChunks(charId, state, applied.dropped);
@@ -2162,6 +2169,9 @@ class ChunkedHistory {
      *   holds was let go of here — deleted, pruned, slid out of a window — and
      *   stays gone;
      * - one a tombstone matches stays gone;
+     * - except that either of those, when this store holds a deletion of it that an earlier write already carried
+     *   out, was put on disk again by someone: a stale tab, or a restore this tab has not heard of. It is left
+     *   there by the fold, which cannot read a second key, and decided right after (`_settleDoubted`);
      * - anything else is news and is kept, on disk and — once the write has
      *   committed, and while the store still holds the same character — in
      *   memory, so the next save carries it too.
@@ -2198,6 +2208,9 @@ class ChunkedHistory {
         // was made under
         const known = owned ? this._known : new Map();
         const stones = owned ? this._tombs : {};
+        const justDeleted = owned ? this._justDeleted : new Map();
+        // A storage that cannot read two keys at once (a stand-in) drops by memory alone, as before
+        const canAsk = typeof storage.updateMany === 'function';
         const removal = storage.FOLD_DELETE;
         /** What the fold's last run kept from disk, for memory once the write commits */
         let outcome = null;
@@ -2216,6 +2229,7 @@ class ChunkedHistory {
             const held = known.get(chunkId);
             let out = null;
             const adopted = [];
+            const doubted = new Set();
             for (const entry of stored) {
                 if (entry == null) continue;
                 const id = this._identity(entry);
@@ -2232,7 +2246,12 @@ class ChunkedHistory {
                     continue;
                 }
                 const letGo = held?.has(id) || this._tombstoned(id, entry, stones);
-                if (letGo && !keepStored) continue;
+                if (letGo && !keepStored) {
+                    // Read now, not when the write was made: once the deleting write settles, the row is asked about
+                    const own = justDeleted.get(chunkId)?.has(id);
+                    if (own || !canAsk || this._stoneKeys(id, entry, stones).length === 0) continue;
+                    doubted.add(id);
+                }
                 out = out || [...value];
                 at.set(id, out.length);
                 out.push(entry);
@@ -2240,18 +2259,94 @@ class ChunkedHistory {
             }
             if (!out) return empty();
             const result = this._sorted(out);
-            outcome = { result, adopted };
+            outcome = { result, adopted, doubted };
             return result;
         };
         const key = this.keyFor(charId, chunkId);
         // A storage without folding deletes (a stand-in) removes the chunk outright, as before
         if (bucket.length === 0 && removal === undefined) return Promise.resolve(storage.delete(key, this.storeName));
-        return Promise.resolve(storage.set(key, bucket, this.storeName, immediate, { fold })).then((ok) => {
-            if (ok !== false && owned && outcome && outcome.adopted.length > 0) {
-                this._adopt(chunkId, outcome.adopted, outcome.result, known, written);
+        const carriedOut = [...(justDeleted.get(chunkId) || [])];
+        const settled = () => {
+            for (const id of carriedOut) justDeleted.get(chunkId)?.delete(id);
+        };
+        return Promise.resolve(storage.set(key, bucket, this.storeName, immediate, { fold })).then(
+            (ok) => {
+                settled();
+                if (ok === false || !owned || !outcome) return ok;
+                const { adopted, result, doubted } = outcome;
+                if (adopted.length > 0) this._adopt(chunkId, adopted, result, known, written);
+                if (doubted.size === 0) return ok;
+                return this._settleDoubted(charId, chunkId, doubted, { known, stones, written }).then(() => ok);
+            },
+            (error) => {
+                settled();
+                throw error;
             }
-            return ok;
-        });
+        );
+    }
+
+    /**
+     * Decide the rows a chunk write left on disk although this store holds a deletion of them.
+     *
+     * Another tab may have put such a row back on purpose (a file restore, which files a restore mark, or a gist
+     * repair, which takes the deletion off), and only the stored deletions say so. The chunk and the deletions key
+     * are read and the chunk rewritten in one transaction, so a mark cannot land in between, and a restore writes
+     * its mark before its rows. A row whose deletion the stored map no longer holds stays, and joins memory with
+     * what the map says of it; any other goes. An outcome that could not be had (storage busy with the key,
+     * closing, failing) leaves the row on disk, still deleted for every read, for the next write of the chunk.
+     * @param {string} charId - Whose record
+     * @param {string} chunkId - Which bucket
+     * @param {Set<*>} doubted - Identities of the rows left
+     * @param {{known: Map<string, Set<*>>, stones: Object, written: ({json: string, count: number}|null)}} made -
+     *   The memory the chunk write was made under, and the snapshot entry it set
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _settleDoubted(charId, chunkId, doubted, { known, stones, written }) {
+        const key = this.keyFor(charId, chunkId);
+        const tombKey = this.tombKey(charId);
+        const seen = this._seenStones.get(charId) || {};
+        let judged = stones;
+        let left = null;
+        let kept = [];
+        try {
+            const done = await storage.updateMany(this.storeName, [key, tombKey], (values) => {
+                const stored = values[key];
+                if (!Array.isArray(stored)) return undefined;
+                judged = withoutClearedStones(stones, values[tombKey], seen);
+                kept = [];
+                left = stored.filter((entry) => {
+                    const id = this._identity(entry);
+                    if (!doubted.has(id)) return true;
+                    if (this._stoneKeys(id, entry, judged).length > 0) return false;
+                    kept.push(entry);
+                    return true;
+                });
+                return left.length === stored.length ? undefined : { [key]: left };
+            });
+            if (!done || !left) return;
+        } catch (error) {
+            console.error(`[${this.label}] Checking the deletions of chunk ${chunkId} failed:`, error);
+            return;
+        }
+        if (kept.length > 0 && known === this._known) {
+            for (const entry of kept) {
+                const id = this._identity(entry);
+                for (const stoneKey of this._stoneKeys(id, entry, stones)) {
+                    if (judged[stoneKey]) stones[stoneKey] = judged[stoneKey];
+                    else delete stones[stoneKey];
+                }
+                // No longer let go of here: a write already queued without it must keep it
+                known.get(chunkId)?.delete(id);
+            }
+            this._adopt(chunkId, kept, left, known, written);
+        }
+        // Nothing left: the key goes, folded, so a row that lands meanwhile stays
+        if (left.length === 0) {
+            await storage.set(key, [], this.storeName, true, {
+                fold: (stored) => (Array.isArray(stored) && stored.length === 0 ? storage.FOLD_DELETE : stored) ?? [],
+            });
+        }
     }
 
     /**
@@ -2347,6 +2442,16 @@ class ChunkedHistory {
         const now = Date.now();
         // After a restore mark on the row, even one stamped ahead of this clock (`_stonesWithout`): deleting a
         // restored row again is the newer decision
+        const carryOut = (id, entry) => {
+            let chunkId;
+            try {
+                chunkId = String(this.groupOf(entry));
+            } catch {
+                return;
+            }
+            if (!this._justDeleted.has(chunkId)) this._justDeleted.set(chunkId, new Set());
+            this._justDeleted.get(chunkId).add(id);
+        };
         const stampFor = (id) => (isRestoreMark(this._tombs[id]) ? Math.max(now, this._tombs[id].at + 1) : now);
         let added = false;
 
@@ -2356,6 +2461,7 @@ class ChunkedHistory {
             if (id === undefined || id === null || surviving.has(id)) continue;
             const stone = this._stoneFor(entry, stampFor(id), false);
             this._tombs[id] = stone;
+            carryOut(id, entry);
             for (const legacy of this._legacyIdentities(entry, id)) this._tombs[legacy] = { ...stone };
             added = true;
         }
@@ -2375,6 +2481,7 @@ class ChunkedHistory {
                 if (id === undefined || id === null || surviving.has(id)) continue;
                 const stone = this._stoneFor(entry, stampFor(id), false);
                 this._tombs[id] = stone;
+                carryOut(id, entry);
                 // Under the earlier identity too, so a device on the earlier build
                 // drops its own copy instead of handing it back on the next sync
                 for (const legacy of this._legacyIdentities(entry, id)) this._tombs[legacy] = { ...stone };
@@ -2877,6 +2984,7 @@ class ChunkedHistory {
         this._revived = new Map();
         this._known = new Map();
         this._adopted = new Map();
+        this._justDeleted = new Map();
         this._legacy = false;
         // A read still in flight was for the departing character. Moving the
         // token past it is what stops it committing its entries into the

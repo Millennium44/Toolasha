@@ -39,6 +39,13 @@ const storageMock = vi.hoisted(() => {
             for (const [key, value] of Object.entries(entries)) store.set(key, structuredClone(value));
             return Object.keys(entries).length;
         },
+        // One transaction over several keys, as the real one: nothing lands between its read and its write
+        updateMany: async (_storeName, keys, mutate) => {
+            const read = (key) => (store.has(key) ? structuredClone(store.get(key)) : undefined);
+            const entries = mutate(Object.fromEntries(keys.map((key) => [key, read(key)])));
+            for (const [key, value] of Object.entries(entries || {})) store.set(key, structuredClone(value));
+            return { written: Object.keys(entries || {}) };
+        },
         flushAll: async () => {},
     };
 });
@@ -219,6 +226,56 @@ describe.each([
         await tracker.importSessions([...(await tracker.loadStoredSessions()), session(20)]);
         await flush();
         expect(await reloaded()).toEqual(['s_1', 's_2', 's_20', 's_3']);
+    });
+
+    describe('after another tab restored a session deleted here', () => {
+        const record = async (n) => {
+            await tracker.importSessions([...(await tracker.loadStoredSessions()), session(n)]);
+            await flush();
+        };
+        beforeEach(async () => {
+            await otherTab().save('char-1', all(1, 2, 3));
+            await tracker.deleteSessions(['s_2']);
+            const other = otherTab();
+            await other.load('char-1');
+            await other.save('char-1', all(1, 2, 3), { restore: ['s_2'] });
+            expect(await reloaded()).toEqual(['s_1', 's_2', 's_3']);
+        });
+
+        test('recording into the same day here keeps it, on disk and in the list here', async () => {
+            await record(20);
+            expect(await reloaded()).toEqual(['s_1', 's_2', 's_20', 's_3']);
+            expect((await tracker.loadStoredSessions()).map((s) => s.id).sort()).toEqual(['s_1', 's_2', 's_20', 's_3']);
+            await record(21);
+            expect(await reloaded()).toEqual(['s_1', 's_2', 's_20', 's_21', 's_3']);
+        });
+
+        test('an import here whose deletion record is refused does not cost it on the next save', async () => {
+            storageMock.fault.tombWrite = true;
+            await importFile(all(1));
+            storageMock.fault.tombWrite = false;
+            await record(20);
+            expect(await reloaded()).toEqual(['s_1', 's_2', 's_20', 's_3']);
+        });
+
+        test('nor does a save made while that record is still being written', async () => {
+            let release;
+            storageMock.fault.gate = new Promise((resolve) => (release = resolve));
+            const importing = importFile(all(1));
+            await flush();
+            await record(20);
+            release();
+            await importing;
+            storageMock.fault.gate = null;
+            expect(await reloaded()).toEqual(['s_1', 's_2', 's_20', 's_3']);
+        });
+
+        test('deleting it here again sticks', async () => {
+            await record(20);
+            await tracker.deleteSessions(['s_2']);
+            await record(21);
+            expect(await reloaded()).toEqual(['s_1', 's_20', 's_21', 's_3']);
+        });
     });
 
     test('a session deleted here and in no file stays deleted after an import', async () => {

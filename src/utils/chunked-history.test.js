@@ -40,6 +40,13 @@ const storageMock = vi.hoisted(() => {
             for (const [key, value] of Object.entries(entries)) store.set(key, value);
             return Object.keys(entries).length;
         }),
+        // One transaction over several keys, as the real one: nothing lands between its read and its write
+        updateMany: vi.fn(async (_storeName, keys, mutate) => {
+            const read = (key) => (store.has(key) ? structuredClone(store.get(key)) : undefined);
+            const entries = mutate(Object.fromEntries(keys.map((key) => [key, read(key)])));
+            for (const [key, value] of Object.entries(entries || {})) store.set(key, structuredClone(value));
+            return { written: Object.keys(entries || {}) };
+        }),
         isQuotaExceeded: vi.fn(() => false),
     };
     // Delegates, so a test that makes `getAllKeys` hang or throw exercises the
