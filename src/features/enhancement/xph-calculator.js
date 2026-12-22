@@ -286,6 +286,9 @@ class XPHCalculator {
         this.sortColumn = 'xph';
         this.sortAsc = false;
         this.lastResults = [];
+        // Bumped by every run and by disable(), so a run still waiting on market volume cannot
+        // overwrite the table a newer one drew
+        this.runToken = 0;
         this.isDragging = false;
         this.dragOffset = { x: 0, y: 0 };
     }
@@ -679,6 +682,7 @@ class XPHCalculator {
     }
 
     async _compute(maxLevel, protectFrom) {
+        const token = ++this.runToken;
         const gameData = dataManager.getInitClientData();
         const status = this.panel.querySelector('#mwi-xph-status');
         if (!gameData) {
@@ -705,6 +709,7 @@ class XPHCalculator {
             const bounded = await Promise.all(slice.map((row) => capXPHRowProfit(row)));
             results.splice(i, bounded.length, ...bounded);
             await yieldToEventLoop();
+            if (token !== this.runToken) return;
         }
 
         this.lastResults = results;
@@ -791,6 +796,7 @@ class XPHCalculator {
     disable() {
         try {
             unregisterCommand('Enhancing XP/hr');
+            this.runToken++;
             this.unregisterHandlers.forEach((fn) => fn());
             this.unregisterHandlers = [];
             this.timerRegistry.clearAll();
