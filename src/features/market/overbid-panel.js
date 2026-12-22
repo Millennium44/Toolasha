@@ -350,6 +350,28 @@ function unknownNoteText(unknownRows) {
 }
 
 /**
+ * A short label with an info mark that opens its explanation, so the explanation takes no room until asked for.
+ * The whole label is pressed, for touch; a mouse can read the explanation from the hover title as well.
+ * @param {string} id - Which note this is, for the caller's set of open ones
+ * @param {string} label - The text before the mark
+ * @param {string} text - The explanation
+ * @param {Object} options - {@link drawOverbidTable}'s options: `openNotes` and `onToggleNote`
+ * @returns {{button: HTMLElement, note: HTMLElement|null}} The label, and the explanation when it is open
+ */
+function noteToggle(id, label, text, options) {
+    const open = options.openNotes?.has(id) === true;
+    const button = document.createElement('span');
+    button.dataset.overbidNote = id;
+    button.textContent = `${label} ⓘ`;
+    button.title = text;
+    button.setAttribute('role', 'button');
+    button.setAttribute('aria-expanded', String(open));
+    button.style.cursor = 'pointer';
+    button.addEventListener('click', () => options.onToggleNote?.(id));
+    return { button, note: open ? panelNote(text) : null };
+}
+
+/**
  * Draw the table into a panel body.
  * @param {HTMLElement} body - Panel body
  * @param {Object[]} rows - Beaten listings to show (the ones not hidden)
@@ -364,12 +386,17 @@ function unknownNoteText(unknownRows) {
  * @param {(row: Object) => void} [options.onHide] - Called with a row whose hide control was pressed
  * @param {(row: Object) => void} [options.onUnhide] - Called with a hidden row whose unhide control was pressed
  * @param {() => void} [options.onToggleHidden] - Called when the show/hide-hidden line is pressed
+ * @param {Set<string>} [options.openNotes] - The explanations that are open: `unknown`, `probable`
+ * @param {(id: string) => void} [options.onToggleNote] - Called when an explanation's label is pressed
  */
 export function drawOverbidTable(body, rows, unknown = 0, options = {}) {
     const hiddenRows = options.hiddenRows || [];
     const probableRows = options.probableRows || [];
     const showHidden = options.showHidden === true && hiddenRows.length > 0;
 
+    // One line above the list: the hidden toggle on the left, what could not be checked on the right
+    const line = document.createElement('div');
+    Object.assign(line.style, { display: 'flex', flexWrap: 'wrap', columnGap: '12px' });
     if (hiddenRows.length > 0) {
         const toggle = document.createElement('a');
         toggle.href = '#';
@@ -380,19 +407,24 @@ export function drawOverbidTable(body, rows, unknown = 0, options = {}) {
             event.preventDefault();
             options.onToggleHidden?.();
         });
-        const line = document.createElement('div');
         line.appendChild(toggle);
-        body.appendChild(line);
     }
+    let unknownNote = null;
     if (unknown > 0) {
-        body.appendChild(
-            panelNote(
-                options.unknownRows?.length
-                    ? unknownNoteText(options.unknownRows)
-                    : `Price data is old or missing for ${unknown} of your listings, so ${unknown === 1 ? 'it' : 'they'} could not be checked.`
-            )
+        const { button, note } = noteToggle(
+            'unknown',
+            `${unknown} not checked`,
+            options.unknownRows?.length
+                ? unknownNoteText(options.unknownRows)
+                : `Price data is old or missing for ${unknown} of your listings, so ${unknown === 1 ? 'it' : 'they'} could not be checked.`,
+            options
         );
+        Object.assign(button.style, { marginLeft: 'auto', color: 'rgba(232, 236, 245, 0.5)' });
+        line.appendChild(button);
+        unknownNote = note;
     }
+    if (line.childElementCount) body.appendChild(line);
+    if (unknownNote) body.appendChild(unknownNote);
     const hiddenFresh = showHidden ? hiddenRows.filter((row) => !row.probable) : [];
     const hiddenProbable = showHidden ? hiddenRows.filter((row) => row.probable) : [];
     const drawn = [...rows, ...hiddenFresh];
@@ -406,14 +438,18 @@ export function drawOverbidTable(body, rows, unknown = 0, options = {}) {
 
     if (drawn.length) drawGroup(body, drawn, hiddenRows, showHidden, options, false);
     if (drawnProbable.length) {
+        const { button, note } = noteToggle(
+            'probable',
+            'Probably overbid',
+            'The price in front of these is older than 15 minutes, so they may have changed since.',
+            options
+        );
         const heading = document.createElement('div');
         heading.dataset.overbidProbableHeading = 'true';
-        heading.textContent = 'Probably overbid';
-        Object.assign(heading.style, { marginTop: '8px', fontWeight: 'bold' });
+        heading.appendChild(button);
+        Object.assign(heading.style, { marginTop: '4px', fontWeight: 'bold' });
         body.appendChild(heading);
-        body.appendChild(
-            panelNote('The price in front of these is older than 15 minutes, so they may have changed since.')
-        );
+        if (note) body.appendChild(note);
         drawGroup(body, drawnProbable, hiddenRows, showHidden, options, true);
     }
 }
@@ -540,6 +576,8 @@ class OverbidPanel {
         this.touchedKeys = new Set();
         /** Draw the hidden rows too. In memory only */
         this.showHidden = false;
+        /** The explanations opened from their labels (see {@link noteToggle}). In memory only */
+        this.openNotes = new Set();
         /** Silenced listings (see the module note) of {@link silencedOwner}: id string → entry */
         this.silenced = new Map();
         /** Whose silences are in memory; null until loaded or set */
@@ -619,6 +657,11 @@ class OverbidPanel {
                     },
                     onToggleHidden: () => {
                         this.showHidden = !this.showHidden;
+                        this.panel?.render();
+                    },
+                    openNotes: this.openNotes,
+                    onToggleNote: (id) => {
+                        if (!this.openNotes.delete(id)) this.openNotes.add(id);
                         this.panel?.render();
                     },
                 });
@@ -1279,6 +1322,7 @@ class OverbidPanel {
         this.silencedLoadedFor = null;
         this.touchedKeys = new Set();
         this.showHidden = false;
+        this.openNotes.clear();
         this.dismissed.clear();
         this.wasOpen = false;
         this.manual = false;

@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### A shorter overbid table
+
+- The explanations above the list are now behind a small ⓘ, so the items fit in a small panel. Press or hover it to read them.
+
 ### Enhancement Tracker keeps runs apart
 
 - Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.
