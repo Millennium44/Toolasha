@@ -779,6 +779,40 @@ describe('the in-progress record', () => {
         expect(tracker.hibernationDetected).toBe(true);
     });
 
+    test('a record from another queued action of the same dungeon is thrown away', async () => {
+        // Saved on a T1 run; the party restarted the dungeon at T2, whose first
+        // run is battle 42 again, and this tab reloads on a later wave of it
+        game.actions = [{ id: 902, actionHrid: DEN, difficultyTier: 2, isDone: false }];
+        mockStorage.storeFor('settings').set(`${IN_PROGRESS}_market123`, {
+            battleId: 42,
+            actionId: 901,
+            dungeonHrid: DEN,
+            tier: 1,
+            currentWave: 3,
+            startTime: Date.now() - 4 * 60_000,
+            lastUpdateTime: Date.now() - 60_000,
+        });
+
+        expect(await tracker.restoreInProgressRun(42, 5)).toBe(false);
+        expect(tracker.isTracking).toBe(false);
+        expect(stored()).toBeUndefined();
+    });
+
+    test('a record from the action still running restores', async () => {
+        game.actions = [{ id: 901, actionHrid: DEN, difficultyTier: 1, isDone: false }];
+        mockStorage.storeFor('settings').set(`${IN_PROGRESS}_market123`, {
+            battleId: 42,
+            actionId: 901,
+            dungeonHrid: DEN,
+            tier: 1,
+            currentWave: 3,
+            lastUpdateTime: Date.now(),
+        });
+
+        expect(await tracker.restoreInProgressRun(42, 5)).toBe(true);
+        expect(tracker.currentRun.tier).toBe(1);
+    });
+
     test('a record for a different battle is thrown away', async () => {
         game.actions = [{ actionHrid: DEN, isDone: false }];
         mockStorage.storeFor('settings').set(`${IN_PROGRESS}_market123`, {
