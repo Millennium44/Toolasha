@@ -940,17 +940,25 @@ class QuickInputButtons {
 
                     // Update summary when collapsed
                     if (speedSummaryDiv) {
+                        // The rate beside the total comes from the same figures as the total
+                        const rates = currentRates();
+                        const perHour = Math.round(
+                            calculateEffectiveActionsPerHour(
+                                calculateActionsPerHour(rates.actionTime),
+                                rates.efficiencyMultiplier
+                            )
+                        );
                         const inputValue = numberInput.value;
                         if (inputValue === '∞') {
                             const bounded = unlimitedTimeText();
-                            speedSummaryDiv.textContent = `${actionsPerHourWithEfficiency}/hr | Total time: ${bounded || '∞'}`;
+                            speedSummaryDiv.textContent = `${perHour}/hr | Total time: ${bounded || '∞'}`;
                         } else {
                             const queueCount = parseInt(inputValue) || 0;
                             if (queueCount > 0) {
                                 const totalSeconds = computeTotalSeconds(queueCount);
-                                speedSummaryDiv.textContent = `${actionsPerHourWithEfficiency}/hr | Total time: ${timeReadable(totalSeconds)}`;
+                                speedSummaryDiv.textContent = `${perHour}/hr | Total time: ${timeReadable(totalSeconds)}`;
                             } else {
-                                speedSummaryDiv.textContent = `${actionsPerHourWithEfficiency}/hr | Total time: 0s`;
+                                speedSummaryDiv.textContent = `${perHour}/hr | Total time: 0s`;
                             }
                         }
                     }
@@ -1119,6 +1127,8 @@ class QuickInputButtons {
      * @private
      */
     _readRates(actionDetails, gameData) {
+        // A profit section awaiting its figures may hold a simulation of its own; it goes back after
+        const armed = dataManager.scrollSimulationByActionType?.[actionDetails.type];
         dataManager.setScrollSimulation(actionDetails.type, getChosenScrolls(actionDetails.type));
         try {
             const { actionTime, totalEfficiency, efficiencyBreakdown } = this.calculateActionMetrics(
@@ -1137,7 +1147,8 @@ class QuickInputButtons {
                 levelContext: this._buildLevelContext(actionDetails, gameData),
             };
         } finally {
-            dataManager.clearScrollSimulation(actionDetails.type);
+            if (armed) dataManager.setScrollSimulation(actionDetails.type, armed);
+            else dataManager.clearScrollSimulation(actionDetails.type);
         }
     }
 

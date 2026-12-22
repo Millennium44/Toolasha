@@ -40,8 +40,14 @@ vi.mock('../../core/data-manager.js', () => ({
         isTaskAction: () => false,
         isBuffBeingSimulated: () => false,
         getCommunityBuffLevel: () => 0,
-        setScrollSimulation: () => {},
-        clearScrollSimulation: () => {},
+        scrollSimulationByActionType: {},
+        setScrollSimulation(type, buffs) {
+            if (buffs?.size > 0) this.scrollSimulationByActionType[type] = buffs;
+            else delete this.scrollSimulationByActionType[type];
+        },
+        clearScrollSimulation(type) {
+            delete this.scrollSimulationByActionType[type];
+        },
         characterData: {},
         on: () => () => {},
         off: () => {},
@@ -193,7 +199,7 @@ describe('figures are read at the press', () => {
         input.value = '180';
         input.dispatchEvent(new Event('input', { bubbles: true }));
 
-        expect(panel.textContent).toContain('Total time: 1h');
+        expect(panel.textContent).toContain('180/hr | Total time: 1h');
     });
 
     test('a target level counts the XP gained since the panel was drawn', () => {
@@ -215,6 +221,19 @@ describe('figures are read at the press', () => {
 
         expect(input.value).toBe('3');
         expect(panel.textContent).toContain('Invalid level');
+    });
+});
+
+describe('a press while a profit section is still working out its figures', () => {
+    test('leaves the scroll simulation it armed in place', async () => {
+        const dataManager = (await import('../../core/data-manager.js')).default;
+        const { panel } = open();
+        const armed = new Set(['/buff_types/action_speed']);
+        dataManager.setScrollSimulation('/action_types/woodcutting', armed);
+
+        button(panel, '1h').click();
+
+        expect(dataManager.scrollSimulationByActionType['/action_types/woodcutting']).toBe(armed);
     });
 });
 
