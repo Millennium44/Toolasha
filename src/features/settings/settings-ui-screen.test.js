@@ -175,3 +175,39 @@ describe('gear rows after a bulk write turns auto-detect off', () => {
         expect(config.settingsMap.enhanceSim_autoDetect.isTrue).toBe(false);
     });
 });
+
+describe('custom price overrides editor', () => {
+    async function openEditor() {
+        const panel = await openPanel();
+        panel.querySelector('.toolasha-custom-price-edit-btn').click();
+        await vi.waitFor(() => expect(document.querySelector('.toolasha-cpo-close-btn')).not.toBeNull());
+        return document.querySelector('.toolasha-cpo-close-btn').parentElement.parentElement;
+    }
+
+    test('a negative price is put back, not saved', async () => {
+        mocks.overrides = { '/items/cheese:0': { buy: 10 } };
+        const editor = await openEditor();
+        const [buy] = editor.querySelectorAll('input[placeholder="--"]');
+
+        change(buy, '-5');
+        expect(buy.value).toBe('10');
+        buttonNamed('Save', editor).click();
+
+        await vi.waitFor(() => expect(editor.isConnected).toBe(false));
+        expect(mocks.overrides['/items/cheese:0'].buy).toBe(10);
+    });
+
+    test('text the box cannot read does not clear the price', async () => {
+        mocks.overrides = { '/items/cheese:0': { buy: 10 } };
+        const editor = await openEditor();
+        const [buy] = editor.querySelectorAll('input[placeholder="--"]');
+        // What a browser reports for "1,5" in a number box
+        Object.defineProperty(buy, 'validity', { value: { badInput: true } });
+
+        change(buy, '');
+        buttonNamed('Save', editor).click();
+
+        await vi.waitFor(() => expect(editor.isConnected).toBe(false));
+        expect(mocks.overrides['/items/cheese:0'].buy).toBe(10);
+    });
+});

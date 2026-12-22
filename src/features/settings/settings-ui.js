@@ -4699,6 +4699,11 @@ class SettingsUI {
                 `;
                 buyInput.addEventListener('change', () => {
                     const val = buyInput.value.trim();
+                    // Text the box cannot read ("1,5") reads as empty, which would clear the price
+                    if (buyInput.validity?.badInput || Number(val) < 0) {
+                        buyInput.value = workingOverrides[key].buy ?? '';
+                        return;
+                    }
                     if (val === '') {
                         delete workingOverrides[key].buy;
                     } else {
@@ -4729,6 +4734,10 @@ class SettingsUI {
                 `;
                 sellInput.addEventListener('change', () => {
                     const val = sellInput.value.trim();
+                    if (sellInput.validity?.badInput || Number(val) < 0) {
+                        sellInput.value = workingOverrides[key].sell ?? '';
+                        return;
+                    }
                     if (val === '') {
                         delete workingOverrides[key].sell;
                     } else {
@@ -4788,7 +4797,7 @@ class SettingsUI {
                 }
             }
 
-            const enhLevel = parseInt(enhInput.value) || 0;
+            const enhLevel = Math.min(20, Math.max(0, parseInt(enhInput.value) || 0));
             const key = `${selection.itemHrid}:${enhLevel}`;
 
             if (!workingOverrides[key]) {
