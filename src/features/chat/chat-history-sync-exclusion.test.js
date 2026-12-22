@@ -157,7 +157,7 @@ describe('chat history never reaches a sync payload', () => {
         expect(Object.keys(state.written.settings || {})).not.toContain(HISTORY_KEY);
         expect(JSON.stringify(state.written)).not.toContain('someone else');
         // The rest of the payload still landed (the map differs from this device's, so it is written)
-        expect(state.written.settings.script_settingsMap).toContain('chatHistoryExtender');
+        expect(state.written.settings.script_settingsMap).toEqual({ chatHistoryExtender: true });
     });
 
     test('a manual backup file leaves it out as well', async () => {
@@ -248,7 +248,7 @@ describe('a settings file cannot plant someone else’s chat history', () => {
 
         expect(Object.keys(state.written.settings || {})).not.toContain(HISTORY_KEY);
         expect(JSON.stringify(state.written)).not.toContain(WHISPER);
-        expect(state.written.settings.script_settingsMap).toContain('chatHistoryExtender');
+        expect(state.written.settings.script_settingsMap).toEqual({ chatHistoryExtender: true });
         expect(result.imported).toBe(1);
     });
 

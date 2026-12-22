@@ -112,7 +112,7 @@ export function normalizeHexColor(text) {
  * @returns {string}
  */
 function escapeAttribute(value) {
-    return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    return String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;');
 }
 
 /**
