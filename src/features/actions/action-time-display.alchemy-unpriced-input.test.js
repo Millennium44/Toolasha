@@ -235,3 +235,31 @@ describe('the action bar for a coinify with an unpriced input', () => {
         expect(actionTimeDisplay.profitElement.innerHTML).toBe('');
     });
 });
+
+describe('a running action on an enhanced item', () => {
+    test('is found from a header that carries the level, so the queue total and clocks include it', async () => {
+        game.itemDetailMap[BOTTOMS].name = "Enhancer's Bottoms";
+        game.currentActions = [alchemyAction(1, COINIFY, BOTTOMS, 10, 12), alchemyAction(2, DECOMPOSE, QUIVER, 4, 20)];
+        const header = document.createElement('div');
+        header.className = 'Header_actionName__x';
+        header.textContent = "Coinify: Enhancer's Bottoms +12 (10)";
+        document.body.appendChild(header);
+        const menu = queueMenu(['Decompose: Chimerical Quiver (R) +20']);
+        menu.querySelector('[class*="QueuedActions_text__"]').textContent = '#2Decompose: Chimerical Quiver (R) +20';
+
+        actionTimeDisplay.injectQueueTimes(menu);
+        await flush();
+
+        // Running: 10 attempts x 10s. Queued: 4 x 10s. 100 + 40 = 140s.
+        expect(document.querySelector('#mwi-queue-total-time').textContent).toContain('Total time: 2m 20s');
+    });
+
+    test('is not taken for the same item at another level', () => {
+        game.itemDetailMap[BOTTOMS].name = "Enhancer's Bottoms";
+        const actions = [alchemyAction(1, COINIFY, BOTTOMS, 10, 12)];
+
+        const text = (level) => `Coinify: Enhancer's Bottoms +${level}`;
+        expect(actionTimeDisplay.matchCurrentActionFromText(actions, text(12))?.id).toBe(1);
+        expect(actionTimeDisplay.matchCurrentActionFromText(actions, text(11))).toBeUndefined();
+    });
+});
