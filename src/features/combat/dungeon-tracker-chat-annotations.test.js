@@ -2059,3 +2059,45 @@ describe('the gap between runs, and the fallbacks that close it', () => {
         expect(labels()).toEqual(cleanLabels);
     });
 });
+
+describe('two key counts that are not one run', () => {
+    const stats = () => annotations.cumulativeStatsByDungeon['Alice::Chimerical Den'];
+
+    beforeEach(() => {
+        game.currentRun = { dungeonName: 'Chimerical Den' };
+    });
+
+    test('a gap longer than any run takes is not labelled, numbered or averaged', async () => {
+        const idle = message('[08/04 01:00:00 AM]', 'Key counts: [Alice - 12]');
+        const real = message('[08/04 07:00:00 AM]', 'Key counts: [Alice - 11]');
+        message('[08/04 07:05:00 AM]', 'Key counts: [Alice - 10]');
+
+        await annotations.annotateAllMessages();
+
+        expect(labelOn(idle)).toBeNull();
+        expect(labelOn(real)).toBe('[Run #1: 5m 0s]');
+        expect(stats()).toMatchObject({ runCount: 1, totalTime: 5 * 60_000 });
+    });
+
+    test('a later line stamped earlier (clock set back) is not a day-long run, on this pass or the next', async () => {
+        const before = message('[08/04 01:50:00 AM]', 'Key counts: [Alice - 12]');
+        message('[08/04 01:05:00 AM]', 'Key counts: [Alice - 11]');
+        message('[08/04 01:20:00 AM]', 'Key counts: [Alice - 10]');
+
+        await annotations.annotateAllMessages();
+        message('[08/04 02:10:00 AM]', 'Key counts: [Alice - 9]');
+        await annotations.annotateAllMessages();
+
+        expect(labelOn(before)).toBeNull();
+        expect(stats().slowestTime).toBeLessThanOrEqual(3 * 60 * 60_000);
+    });
+
+    test('a run of exactly the longest plausible length is kept', async () => {
+        const first = message('[08/04 01:00:00 AM]', 'Key counts: [Alice - 12]');
+        message('[08/04 04:00:00 AM]', 'Key counts: [Alice - 11]');
+
+        await annotations.annotateAllMessages();
+
+        expect(labelOn(first)).toBe('[Run #1: 180m 0s]');
+    });
+});

@@ -16,6 +16,7 @@ import {
     DUNGEON_PARTY_FAILED_RE,
 } from '../../utils/game-text.js';
 import { RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
+import { MAX_PLAUSIBLE_RUN_MS } from './dungeon-tracker-run-import.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { gameDigitsSource } from '../../utils/number-parser.js';
@@ -25,6 +26,21 @@ import { runInBackground } from '../../utils/background-work.js';
 
 // Waits before each re-read of a run history storage would not give up (then it stops until the next chat pass)
 const HISTORY_RETRY_DELAYS_MS = [2000, 8000, 30000];
+
+/**
+ * The run length between two "Key counts" stamps, under the rule the chat backfill applies: two key
+ * counts further apart than any run takes are two runs' boundaries. A negative gap is taken as a
+ * midnight rollover first, so lines out of order (or a clock set back an hour) are refused too.
+ *
+ * @param {Date} start - The earlier line's stamp
+ * @param {Date} end - The later line's stamp
+ * @returns {number|null} Milliseconds, or null when this is no run
+ */
+function runDurationBetween(start, end) {
+    let duration = end - start;
+    if (duration < 0) duration += 24 * 60 * 60 * 1000;
+    return duration > MAX_PLAUSIBLE_RUN_MS ? null : duration;
+}
 
 class DungeonTrackerChatAnnotations {
     constructor() {
@@ -552,6 +568,8 @@ class DungeonTrackerChatAnnotations {
                 }
             }
             if (!pnext || pnext.type !== 'key') continue;
+            const pDuration = runDurationBetween(pe.timestamp, pnext.timestamp);
+            if (pDuration === null) continue; // no run, so it holds no number slot
 
             const pDungeonName = this.getDungeonNameWithFallback(events, pi);
             const pTeamKey = dungeonTrackerStorage.getTeamKey(pe.team);
@@ -560,8 +578,6 @@ class DungeonTrackerChatAnnotations {
             const pTs = pe.timestamp.getTime();
             chatRunsByStatsKey[pStatsKey].push(pTs);
 
-            let pDuration = pnext.timestamp - pe.timestamp;
-            if (pDuration < 0) pDuration += 24 * 60 * 60 * 1000; // Midnight rollover
             if (!chatRunDurations[pStatsKey]) chatRunDurations[pStatsKey] = new Map();
             chatRunDurations[pStatsKey].set(pTs, pDuration);
         }
@@ -690,9 +706,12 @@ class DungeonTrackerChatAnnotations {
 
             if (next?.type === 'key') {
                 // Calculate duration between consecutive key counts
-                diff = next.timestamp - e.timestamp;
-                if (diff < 0) {
-                    diff += 24 * 60 * 60 * 1000; // Handle midnight rollover
+                diff = runDurationBetween(e.timestamp, next.timestamp);
+                if (diff === null) {
+                    // Settled: left unmarked, a later pass would pair it with a key count past the
+                    // ones already labelled and could make a run of that
+                    e.msg.dataset.processed = '1';
+                    continue;
                 }
 
                 label = this.formatTime(diff);
