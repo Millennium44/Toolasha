@@ -57,11 +57,27 @@ class OutputTotals {
             this.dataTimer = setTimeout(() => {
                 for (const input of this.observedInputs.keys()) {
                     const panel = input.isConnected ? input.closest(PANEL_SELECTOR) : null;
-                    if (panel) this.updateOutputTotals(panel, input);
+                    if (panel) this.redrawInPlace(panel, input);
                 }
             }, DATA_DEBOUNCE_MS);
         };
         DATA_EVENTS.forEach((event) => dataManager.on(event, this.dataHandler));
+    }
+
+    /**
+     * Redraw the totals without moving the page. They are removed, the panel is measured without them, and they
+     * go back in: a dialog scrolled near its end would be pulled up by their height on every finished action.
+     * @param {HTMLElement} panel - The action detail panel element
+     * @param {HTMLInputElement} input - The action count input
+     */
+    redrawInPlace(panel, input) {
+        const { minHeight } = panel.style;
+        panel.style.minHeight = `${panel.offsetHeight}px`;
+        try {
+            this.updateOutputTotals(panel, input);
+        } finally {
+            panel.style.minHeight = minHeight;
+        }
     }
 
     /**

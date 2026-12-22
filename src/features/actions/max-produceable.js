@@ -1187,6 +1187,12 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
                 this.expPerHourSettingHandler = null;
             }
 
+            // Tiles this module hid for negative profit come back (a tile the filter hides stays hidden)
+            for (const panel of this.actionElements.keys()) {
+                delete panel.dataset.mwiProfitHidden;
+                if (panel.style.display === 'none' && !actionFilter.isFilterHidden(panel)) panel.style.display = '';
+            }
+
             // Clear all DOM references
             this.clearAllReferences();
 

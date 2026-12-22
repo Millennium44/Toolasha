@@ -56,4 +56,26 @@ describe('output totals on an open panel follow data events', () => {
         outputTotals.disable();
         expect(world.handlers[event]).toHaveLength(0);
     });
+
+    test('the panel keeps its height while the totals are out of it, so the dialog does not scroll', () => {
+        vi.useFakeTimers();
+        const panel = openPanel();
+        Object.defineProperty(panel, 'offsetHeight', { value: 480 });
+        outputTotals.initialize();
+        const held = [];
+        const process = outputTotals.processDropContainer;
+        outputTotals.processDropContainer = function (...args) {
+            held.push([panel.querySelector('.mwi-output-total'), panel.style.minHeight]);
+            return process.apply(this, args);
+        };
+        try {
+            emit('items_updated');
+            vi.advanceTimersByTime(300);
+        } finally {
+            outputTotals.processDropContainer = process;
+        }
+        expect(held).toEqual([[null, '480px']]);
+        expect(panel.style.minHeight).toBe('');
+        expect(panel.querySelector('.mwi-output-total').innerText).toBe('15.0');
+    });
 });

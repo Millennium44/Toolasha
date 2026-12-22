@@ -232,4 +232,15 @@ describe('a tile hidden for negative profit', () => {
         expect(panel.style.display).toBe('');
         expect(panel.dataset.mwiProfitHidden).toBeUndefined();
     });
+
+    test('comes back, unmarked, when the display stops', async () => {
+        game.settings.actionPanel_hideNegativeProfit = true;
+        game.profit = () => ({ profitPerHour: -100, hasMissingPrices: false });
+        const { panel } = await renderTile();
+        expect(panel.style.display).toBe('none');
+
+        maxProduceable.disable();
+        expect(panel.style.display).toBe('');
+        expect(panel.dataset.mwiProfitHidden).toBeUndefined();
+    });
 });
