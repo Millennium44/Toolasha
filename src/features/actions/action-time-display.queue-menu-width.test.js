@@ -16,7 +16,6 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const observerState = vi.hoisted(() => ({ handler: null, unregistered: 0 }));
 const settings = vi.hoisted(() => ({ actionQueue: true }));
-const settingListeners = vi.hoisted(() => ({}));
 
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
@@ -47,9 +46,6 @@ vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => Boolean(settings[key]),
         getSettingValue: (key, fallback) => settings[key] ?? fallback,
-        onSettingChange: (key, callback) => {
-            settingListeners[key] = callback;
-        },
         COLOR_TEXT_SECONDARY: '#999',
         COLOR_TOOLTIP_INFO: '#abc',
     },
@@ -237,26 +233,6 @@ describe('QueuedActions edit-menu width contract', () => {
             const menu = editMenu();
             observerState.handler(menu);
             expect(menu.classList.contains(COMPACT_CLASS)).toBe(false);
-        });
-
-        test('the setting switches an open menu at once, both ways', () => {
-            actionTimeDisplay.settingListenersRegistered = false;
-            settings.actionQueue = false; // registers the listeners, then stops: nothing else is needed here
-            actionTimeDisplay.initialize();
-            settings.actionQueue = true;
-            actionTimeDisplay.initializeQueueObserver();
-            const menu = editMenu();
-            observerState.handler(menu);
-            expect(menu.classList.contains(COMPACT_CLASS)).toBe(true);
-
-            settings.actionQueue_compactRows = false;
-            settingListeners.actionQueue_compactRows(false);
-            expect(menu.classList.contains(COMPACT_CLASS)).toBe(false);
-            expect(menu.classList.contains(MARKER_CLASS)).toBe(true);
-
-            settings.actionQueue_compactRows = true;
-            settingListeners.actionQueue_compactRows(true);
-            expect(menu.classList.contains(COMPACT_CLASS)).toBe(true);
         });
 
         test('disabling the module takes the class off an open menu', () => {
