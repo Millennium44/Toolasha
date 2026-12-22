@@ -1031,7 +1031,12 @@ class NetworthHistoryChart {
         const nowMs = Date.now();
         // Hours between two instants; the span a rate covers must be the span its numerator covers
         const hoursBetween = (fromT, toT) => (toT - fromT) / 3_600_000;
-        const spanText = (hours) => `Since the first reading in this range, ${hours.toFixed(1)} h ago`;
+        // A custom range whose To date has passed ends at its own last reading, not at the live figure
+        const endsNow = this.currentRange !== 'custom' || !this.customRange?.to || !(this.currentCustomTo < nowMs);
+        const spanText = (hours) =>
+            endsNow
+                ? `Since the first reading in this range, ${hours.toFixed(1)} h ago`
+                : `From the first to the last reading in this range, ${hours.toFixed(1)} h`;
 
         // Range label for the change stat
         const rangeLabelMap = { '24h': '24H', '7d': '7D', '30d': '30D', all: 'All', custom: 'Range' };
@@ -1046,16 +1051,17 @@ class NetworthHistoryChart {
                 : last.total;
             // The change runs from the first reading to the live figure (now), or to the last reading when
             // there is no live figure, so the rate divides by that same span, not first-to-last-reading
-            const totalHours = hoursBetween(first.t, liveData ? nowMs : last.t);
+            const endTotal = endsNow ? currentTotal : last.total;
+            const totalHours = hoursBetween(first.t, endsNow && liveData ? nowMs : last.t);
 
             // Steps that setting changes caused after the first point are left out of growth; the line and the
             // All-Time High stay as recorded
             const steps = stepsAfter(networthHistory.getHistory(), first.t, last.t);
-            const rangeChange = currentTotal - first.total - steps.step;
+            const rangeChange = endTotal - first.total - steps.step;
             const rangePercent = first.total > 0 ? (rangeChange / first.total) * 100 : 0;
 
-            const ratePerHour = totalHours > 0 ? (currentTotal - first.total - steps.step) / totalHours : 0;
-            const pending = networthHistory.pendingChanges?.() || [];
+            const ratePerHour = totalHours > 0 ? rangeChange / totalHours : 0;
+            const pending = endsNow ? networthHistory.pendingChanges?.() || [] : [];
             const noteText = [
                 growthNote(steps, networthFormatter),
                 pending.length > 0
@@ -1114,15 +1120,16 @@ class NetworthHistoryChart {
         if (this.categoryVisibility.showNonExcluded && hasNonExclStats) {
             const liveNE = this.networthFeature?.currentData?.totalNetworth;
             const currentNE = liveNE ?? last.nonExcluded ?? last.total;
-            const neHours = hoursBetween(first.t, liveNE != null ? nowMs : last.t);
+            const endNE = endsNow ? currentNE : (last.nonExcluded ?? last.total);
+            const neHours = hoursBetween(first.t, endsNow && liveNE != null ? nowMs : last.t);
             const firstNE = first.nonExcluded ?? first.total;
             const neSteps = stepsAfter(networthHistory.getHistory(), first.t, last.t).stepCounted;
-            const neRate = neHours > 0 ? (currentNE - firstNE - neSteps) / neHours : 0;
+            const neRate = neHours > 0 ? (endNE - firstNE - neSteps) / neHours : 0;
 
             let neStatHtml = `<span style="color: #a78bfa;">Non-Excl</span>: <strong style="color: #a78bfa;">${networthFormatter(Math.round(currentNE))}</strong>`;
 
             if (filtered.length >= 2) {
-                const neChange = currentNE - firstNE - neSteps;
+                const neChange = endNE - firstNE - neSteps;
                 const neChangeColor = neChange >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
                 const neChangeSign = neChange >= 0 ? '+' : '';
                 neStatHtml += ` <span style="font-size: 11px; color: #aaa;">(${neChangeSign}<span style="color: ${neChangeColor};">${networthFormatter(Math.round(neChange))}</span> ${rangeLabel})</span>`;
