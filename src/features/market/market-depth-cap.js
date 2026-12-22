@@ -185,7 +185,7 @@ class MarketDepthCap {
         // otherwise a "Sell depth: 4,000 actions" computed for the chest you
         // were just looking at stays on screen, now captioned by a different
         // item's order book.
-        const forget = () => buttonContainer.querySelector('.mwi-depth-cap')?.remove();
+        const forget = () => this.drawnLine(buttonContainer)?.remove();
 
         const itemHrid = this.getCurrentItemHrid();
         if (!itemHrid) {
@@ -226,9 +226,16 @@ class MarketDepthCap {
         this.renderDepthCap(buttonContainer, result, bids[0]?.price);
     }
 
+    /**
+     * @param {HTMLElement} buttonContainer - The new-listing button row
+     * @returns {Element|null} The line drawn under that row, if any
+     */
+    drawnLine(buttonContainer) {
+        return buttonContainer.parentElement?.querySelector(':scope > .mwi-depth-cap') ?? null;
+    }
+
     renderDepthCap(buttonContainer, result, bestBidPrice) {
-        const existing = buttonContainer.querySelector('.mwi-depth-cap');
-        if (existing) existing.remove();
+        this.drawnLine(buttonContainer)?.remove();
 
         // Nothing to say when there is no threshold, or when the best bid clears it but the book
         // is too thin to absorb one action (no "below break-even" claim to make there)
@@ -238,7 +245,11 @@ class MarketDepthCap {
         const el = document.createElement('div');
         el.classList.add('mwi-depth-cap');
         el.style.fontSize = '0.95rem';
-        el.style.textAlign = 'center';
+        // The row's middle is under the item icon and its right side under the price history table, so the
+        // line has its own row below the buttons and keeps to the left of the icon, wrapping as it needs
+        el.style.textAlign = 'left';
+        el.style.maxWidth = '45%';
+        el.style.marginTop = '4px';
 
         if (result.nstar <= 0) {
             // Muted note rather than silence, so "this drop cannot recoup its cost share here" reads
@@ -261,7 +272,8 @@ class MarketDepthCap {
                 'may hit that floor and queue with a delay before this estimate suggests.';
         }
 
-        buttonContainer.insertBefore(el, buttonContainer.lastChild);
+        // Outside the row, so neither button moves
+        buttonContainer.insertAdjacentElement('afterend', el);
     }
 
     /**
