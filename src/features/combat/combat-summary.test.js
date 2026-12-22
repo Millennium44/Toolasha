@@ -47,6 +47,11 @@ vi.mock('../../core/data-manager.js', () => ({
         getItemDetails: (hrid) => (hrid.endsWith('_chest') ? { isOpenable: true } : {}),
     },
 }));
+vi.mock('../market/expected-value-calculator.js', () => ({
+    default: {
+        getContainerCounts: (hrid) => ({ missingCount: hrid === '/items/partial_chest' ? 2 : 0, estimatedCount: 0 }),
+    },
+}));
 vi.mock('../combat-stats/combat-stats-calculator.js', () => ({
     // Combat Stats' own per-drop valuation: a chest is worth its expected value
     valueOfLoot: (loot) => {
@@ -168,6 +173,22 @@ describe('combat summary', () => {
         });
 
         expect(text('mwi-combat-revenue')).toBe('Total revenue: 700 / 680 (3 drops unpriced, not fully counted)');
+    });
+
+    test('a chest valued without some of its contents is marked', async () => {
+        buildBattlePanel('Combat Duration: 1h 0m 0s | Battles: 11 | Deaths: 0');
+
+        await game.wsHandlers.battle_unit_fetched({
+            unit: {
+                totalLootMap: {
+                    a: { itemHrid: '/items/partial_chest', count: 3 },
+                    b: { itemHrid: '/items/purple_chest', count: 1 },
+                },
+                totalSkillExperienceMap: {},
+            },
+        });
+
+        expect(text('mwi-combat-revenue')).toBe('Total revenue: 4.00K / 4.00K (1 drop unpriced, not fully counted)');
     });
 
     test('battle count in the header excludes the battle in progress', async () => {
