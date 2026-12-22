@@ -633,6 +633,17 @@ class DungeonTracker {
             return false;
         }
 
+        // The same dungeon under another queued action is another run (restarted, or
+        // queued at another tier): a party numbers its battles from 1 again, so
+        // the battle id above cannot tell the two apart. Only a record past wave 1
+        // is judged: its id was confirmed by a later `new_battle`, while the one
+        // stamped at the start can be the displaced action's (a restart's battle
+        // arriving before `actions_updated`, or one kept as a resend)
+        if (saved.currentWave > 1 && saved.actionId != null && running.id != null && saved.actionId !== running.id) {
+            await this.clearInProgressRun();
+            return false;
+        }
+
         // Restore state
         this.isTracking = true;
         this.restoredMidRun = true;
@@ -2077,6 +2088,12 @@ class DungeonTracker {
                 running.difficultyTier !== this.currentRun.tier
             ) {
                 this.currentRun.tier = running.difficultyTier;
+            }
+
+            // The same for the queued action the run belongs to: the stamp taken at
+            // the start may be the one this run displaced
+            if (running?.id != null && this.currentRun && running.actionHrid === this.currentRun.dungeonHrid) {
+                this.currentRun.actionId = running.id;
             }
 
             // Update battleId in case user logged out and back in (new battle instance)

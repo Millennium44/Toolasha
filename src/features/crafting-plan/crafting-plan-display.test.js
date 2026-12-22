@@ -138,8 +138,17 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
     },
     resolveDetailPanel: () => ({ actionHrid: panels.resolvedActionHrid }),
 }));
+vi.mock('../../utils/action-context.js', () => ({
+    resolveActionContext: () => ({ equipment: state.skillGear, drinks: [] }),
+}));
 vi.mock('../../utils/action-calculator.js', () => ({
-    calculateActionStats: (action) => ({ actionTime: action.actionTime || 0, totalEfficiency: 0 }),
+    calculateActionStats: (action, options) => {
+        // Twice as slow without the community buff, four times in the wrong gear
+        const slow = state.checkSetup
+            ? (options.includeCommunityBuff ? 1 : 2) * (options.equipment === state.skillGear ? 1 : 4)
+            : 1;
+        return { actionTime: (action.actionTime || 0) * slow, totalEfficiency: 0 };
+    },
 }));
 vi.mock('../../utils/efficiency.js', () => ({ calculateEfficiencyMultiplier: () => 1 }));
 // This suite's concern is the reservation ledger and the guided walk, not the
@@ -2039,6 +2048,17 @@ describe('savings vs buying', () => {
         expect(text).toContain('Craft it yourself7,000');
         expect(text).toContain('You save3,000 (30.0%)');
         expect(text).toContain('Per hour of crafting900.0K/hr');
+    });
+
+    test('craft time uses the community buff and the gear the skill equips', () => {
+        state.checkSetup = true;
+        state.skillGear = new Map();
+        state.plan = craftPlan();
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+        // Both the savings row and the crafting step: 2 actions x 6s
+        expect(savingsText(section)).toContain('Per hour of crafting900.0K/hr');
+        expect(section.textContent).toContain('(12s');
+        state.checkSetup = false;
     });
 
     test('a loss is labelled as one', () => {

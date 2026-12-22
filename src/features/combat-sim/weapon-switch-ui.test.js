@@ -624,6 +624,31 @@ describe('a failure while building kits', () => {
 });
 
 describe('a run the panel has moved on from, or cannot draw', () => {
+    test('one failing sim stops the other lanes, so no kit still queued is run', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        runs.impl = async () => {
+            throw new Error('worker died');
+        };
+        panel.open('player1');
+        press('[data-switch-mode="rank"]');
+        press('[data-switch-run="rank"]');
+        await flush();
+        expect(mount.querySelector('[data-switch-status]').textContent).toBe('Simulation error: worker died');
+        // runSwitchSims' lanes read this signal before taking the next kit
+        expect(runs.calls[0].signal.aborted).toBe(true);
+        errors.mockRestore();
+    });
+
+    test('the run length line reads the hours of the zones chosen', () => {
+        panel._getContext = (hrid) => ({ ...context(hrid), hours: 300, sweepHours: 150 });
+        panel.open('player1');
+        expect(text()).toContain('Each kit runs 300 simulated hours');
+        const zones = mount.querySelector('[data-switch-zones]');
+        zones.value = 'all';
+        zones.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(text()).toContain('Each kit runs 150 simulated hours');
+    });
+
     test('a result that throws while drawing says so and the run buttons come back', async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         runs.impl = async () => ({

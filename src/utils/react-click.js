@@ -61,12 +61,16 @@ export function reactClickHandlerFor(element, maxHops = 4) {
  * @param {Object} [options]
  * @param {boolean} [options.reactFirst=false] - Call the React handler before trying
  *   `element.click()` (for elements known to ignore synthetic clicks)
+ * @param {boolean} [options.ownHandlerOnly=false] - For a press that spends or sells: call only the
+ *   element's own `onClick` (never an ancestor's) and never fall back to `element.click()`, so one call is
+ *   at most one press. A handler that throws may already have sent its request, so it still reports
+ *   'react'; 'none' means nothing at all was pressed.
  * @returns {'react'|'dom'|'none'} How the click was delivered
  */
-export function clickThroughReact(element, { reactFirst = false } = {}) {
+export function clickThroughReact(element, { reactFirst = false, ownHandlerOnly = false } = {}) {
     if (!element) return 'none';
     const viaReact = () => {
-        const handler = reactClickHandlerFor(element);
+        const handler = reactClickHandlerFor(element, ownHandlerOnly ? 0 : undefined);
         if (!handler) return false;
         try {
             // Shaped like a real React SyntheticEvent as far as game handlers
@@ -91,9 +95,10 @@ export function clickThroughReact(element, { reactFirst = false } = {}) {
             return true;
         } catch (error) {
             console.error('[ReactClick] React click handler threw:', error);
-            return false;
+            return ownHandlerOnly;
         }
     };
+    if (ownHandlerOnly) return viaReact() ? 'react' : 'none';
     if (reactFirst && viaReact()) return 'react';
     if (typeof element.click === 'function') {
         element.click();

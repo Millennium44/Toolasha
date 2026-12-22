@@ -4,10 +4,14 @@
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
+import { modalEnhancementLevel } from '../../utils/market-modal.js';
+import { modalItemHrid } from '../../utils/marketplace-autofill.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { listingAutoFillStrategy } from '../../utils/pricing-side-select.js';
+import { GAME } from '../../utils/selectors.js';
 import { tradableRangeFrom, clampToRange } from '../../utils/tradable-range.js';
 
 /**
@@ -58,6 +62,57 @@ function priceRowControls(row) {
         min: buttonOf(ordered[centerIndex - 2]),
         max: buttonOf(ordered[centerIndex + 2]),
     };
+}
+
+/** The most rows the game sends per side of a book */
+const BOOK_ROWS = 20;
+
+/**
+ * The level the form is set to. An unenhanceable item's form has no level field; the page's badge (none, so +0) is
+ * the fallback.
+ * @param {HTMLElement} modal - Modal container element
+ * @returns {number}
+ */
+function formEnhancementLevel(modal) {
+    const level = modalEnhancementLevel(modal);
+    if (level !== null) return level;
+    const current = document.querySelector(GAME.MARKETPLACE_CURRENT_ITEM);
+    const badge = current?.querySelector('[class*="Item_enhancementLevel"]');
+    return parseInt(badge?.textContent.match(/\+(\d+)/)?.[1] ?? '0', 10);
+}
+
+/**
+ * Whether every order at the best price on the form's side of the book is the player's own active listing, so
+ * stepping past it would only outbid or undercut themselves. Decided by listing id, never by price. False whenever
+ * that cannot be told: no book for this item and level, or a full window of rows at the best price (more, unseen
+ * orders may share it).
+ * @param {HTMLElement} modal - Modal container element
+ * @param {boolean} isSell - Sell form (asks) rather than buy form (bids)
+ * @returns {boolean}
+ */
+function bestOrderIsOwn(modal, isSell) {
+    const books = dataManager.getLastOrderBooks?.()?.marketItemOrderBooks;
+    const itemHrid = modalItemHrid(modal);
+    if (!books || !itemHrid || books.itemHrid !== itemHrid) return false;
+
+    const book = books.orderBooks?.[formEnhancementLevel(modal)];
+    const rows = (isSell ? book?.asks : book?.bids) || [];
+    const best = rows[0]?.price;
+    if (!(best > 0)) return false;
+    if (rows.length >= BOOK_ROWS && rows[BOOK_ROWS - 1]?.price === best) return false;
+
+    // Filled and cancelled listings stay in the list while they hold something to claim
+    const own = new Set(
+        (dataManager.getMarketListings?.() || [])
+            .filter(
+                (listing) =>
+                    listing.status === '/market_listing_status/active' &&
+                    Boolean(listing.isSell) === isSell &&
+                    listing.orderQuantity > (listing.filledQuantity || 0)
+            )
+            .map((listing) => listing.id)
+    );
+    return rows.filter((row) => row.price === best).every((row) => own.has(row.listingId));
 }
 
 class AutoFillPrice {
@@ -274,6 +329,9 @@ class AutoFillPrice {
         if (!controls) {
             return;
         }
+
+        // Already first in line with your own listing: the filled price stays
+        if (bestOrderIsOwn(modal, isSellOrder)) return;
 
         if (isBuyOrder) {
             const buyStrategy = listingAutoFillStrategy('buy');

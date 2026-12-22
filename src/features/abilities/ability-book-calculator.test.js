@@ -538,3 +538,16 @@ describe('an item that is not an ability book', () => {
         expect(essences.querySelector('.tillLevel')).toBeNull();
     });
 });
+
+describe('switching the feature off with a dictionary open', () => {
+    test('takes the calculator out of it', async () => {
+        const el = panel();
+        document.body.appendChild(el);
+        await abilityBookCalculator.injectCalculator(el, { level: 1, xp: 0 }, 500, '/items/poke');
+        expect(el.querySelector('.tillLevel')).not.toBeNull();
+
+        abilityBookCalculator.disable();
+
+        expect(el.querySelector('.tillLevel')).toBeNull();
+    });
+});

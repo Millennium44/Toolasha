@@ -22,6 +22,7 @@
 import dataManager from '../../core/data-manager.js';
 import { computeBestCraftingPlan, getArtisanBonus } from './crafting-plan-calculator.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
+import { resolveActionContext } from '../../utils/action-context.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
 
 /**
@@ -78,9 +79,10 @@ function secondsPerUnitFor(actionHrid, action, outputCount, cache) {
         const gameData = dataManager.getInitClientData();
         const stats = calculateActionStats(action, {
             skills: dataManager.getSkills(),
-            equipment: dataManager.getEquipment(),
+            equipment: resolveActionContext(action.type).equipment,
             itemDetailMap: gameData?.itemDetailMap,
             actionHrid,
+            includeCommunityBuff: true,
         });
         const efficiency = calculateEfficiencyMultiplier(stats?.totalEfficiency);
         if (Number.isFinite(stats?.actionTime) && efficiency > 0 && outputCount > 0) {
