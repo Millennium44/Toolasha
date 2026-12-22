@@ -184,3 +184,15 @@ describe('the production panel prices the queued upgrade stack', () => {
         expect(await levelPassed(PLAIN)).toBe(0);
     });
 });
+
+describe('the production panel level advantage', () => {
+    test('a tea-boosted fractional level advantage is shown to two decimals', async () => {
+        calculateProductionProfitMock.mockResolvedValue({ ...profitData(), levelEfficiency: 55.61300000000001 });
+        const panel = document.createElement('div');
+        document.body.appendChild(panel);
+        await displayProductionProfit(panel, PLAIN, '.drop-table');
+        expect(panel.textContent).toContain('+55.61% Level advantage');
+        calculateProductionProfitMock.mockReset();
+        document.body.innerHTML = '';
+    });
+});
