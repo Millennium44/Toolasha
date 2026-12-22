@@ -8,6 +8,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 import { getSettingDefinition } from '../../core/settings-schema.js';
 
 const game = vi.hoisted(() => ({
@@ -201,5 +202,46 @@ describe('settings schema backs the milestone alert', () => {
         expect(definition.type).toBe('checkbox');
         expect(definition.default).toBe(false);
         expect(definition.help).toMatch(/milestone/i);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+    };
+
+    beforeEach(async () => {
+        learn();
+        game.settings = { [MASTER_SETTING]: true };
+        game.characterName = 'Benny';
+        game.notified = [];
+        skillLevelUpAlerts.disable();
+        await skillLevelUpAlerts.initialize();
+    });
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a milestone broadcast now is announced', () => {
+        send(levelUp({ t: at(0) }));
+
+        expect(game.notified).toHaveLength(1);
+    });
+
+    test('a milestone from an hour before the page loaded is not', () => {
+        send(levelUp({ t: at(-3_600_000) }));
+
+        expect(game.notified).toHaveLength(0);
     });
 });

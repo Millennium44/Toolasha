@@ -12,6 +12,7 @@
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 
 const game = vi.hoisted(() => ({
     settings: {},
@@ -553,5 +554,47 @@ describe('with the Guild Trials feature these alerts depend on switched off', ()
         guildTrialAlerts.notePayout({ guildPoints: 500 });
         guildTrialAlerts.noteTrialStatus({ phase: 'completed' });
         expect(game.sent.length).toBeGreaterThanOrEqual(2);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+    };
+
+    beforeEach(() => {
+        learn();
+        guildTrialAlerts.initialized = false;
+        guildTrialAlerts.reset();
+        guildTrialAlerts.initialize();
+        game.sent = [];
+    });
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    const line = (ms) => ({ message: { m: 'The guild trials have begun!', isSystemMessage: true, t: at(ms) } });
+
+    test('the start line sent now is announced', () => {
+        game.wsHandlers.chat_message_received(line(0));
+
+        expect(game.sent).toHaveLength(1);
+    });
+
+    test('a replayed start line from an hour ago is not', () => {
+        game.wsHandlers.chat_message_received(line(-3_600_000));
+
+        expect(game.sent).toHaveLength(0);
     });
 });
