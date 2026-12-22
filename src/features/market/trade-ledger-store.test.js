@@ -9,7 +9,7 @@
  * and the single key must be split once and folded back in if it reappears.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const storageMock = vi.hoisted(() => {
     const stores = new Map();
@@ -319,6 +319,71 @@ describe('a listing placed and partly filled inside one event', () => {
         tradeLedgerStore.handleMarketUpdate({ endMarketListings: [listing(9, 0)], myMarketListings: [other] });
 
         expect(tradeLedgerStore.getRecords()).toEqual([]);
+    });
+});
+
+describe('fills of one listing read in the same millisecond', () => {
+    /** One market event through the store's own subscription, the clock standing still */
+    const event = (...changed) =>
+        dataManagerMock._emit('market_listings_updated', { endMarketListings: changed, myMarketListings: changed });
+    const stored = () => recordKeys().flatMap((key) => LEDGER().get(key));
+    const start = async () => {
+        dataManagerMock.characterData = {};
+        dataManagerMock.listings = [listing(3, 0), listing(4, 0)];
+        await tradeLedgerStore.initialize();
+        await awaitSaves();
+    };
+    const settle = async () => {
+        await tradeLedgerStore._flushUnsaved();
+        await awaitSaves();
+    };
+    afterEach(() => tradeLedgerStore.disable());
+
+    test('three equal fills in one tick are three stored rows, and survive a reload', async () => {
+        await start();
+        await event(listing(3, 1), listing(4, 1));
+        await event(listing(3, 2));
+        await event(listing(3, 3));
+        await settle();
+
+        const units = (records, id) => records.filter((r) => r.listingId === id).map((r) => [r.t, r.quantity]);
+        const three = [
+            [DAY3, 1],
+            [DAY3 + 1, 1],
+            [DAY3 + 2, 1],
+        ];
+        expect(units(stored(), 3)).toEqual(three);
+        // Another listing at the same instant is told apart by its id and keeps its time
+        expect(units(stored(), 4)).toEqual([[DAY3, 1]]);
+
+        tradeLedgerStore.disable();
+        tradeLedgerStore.records = [];
+        await tradeLedgerStore.load();
+        expect(units(tradeLedgerStore.getRecords(), 3)).toEqual(three);
+    });
+
+    test('a later fill that finishes the listing is kept beside an equal one', async () => {
+        await start();
+        await event(listing(3, 2));
+        await event(listing(3, 4, { status: '/market_listing_status/filled' }));
+        // The finished listing sent again is not another fill
+        await event(listing(3, 4, { status: '/market_listing_status/filled' }));
+        await settle();
+
+        expect(stored().map((r) => r.quantity)).toEqual([2, 2]);
+    });
+
+    test('equal fills whose first write has not landed are both written once storage answers', async () => {
+        await start();
+        storageMock.unavailable = true;
+        await event(listing(3, 1));
+        await event(listing(3, 2));
+        await settle();
+        expect(stored()).toEqual([]);
+
+        storageMock.unavailable = false;
+        await settle();
+        expect(stored().map((r) => r.t)).toEqual([DAY3, DAY3 + 1]);
     });
 });
 

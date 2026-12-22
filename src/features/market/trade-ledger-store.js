@@ -150,15 +150,36 @@ export async function withTimeout(promise, timeoutMs, fallback) {
  * The identity of a fill record, for folding two copies of the ledger together.
  *
  * Fills carry no id of their own: one is "listing N moved by Q units at time
- * T", and that triple is what tells two records apart. The wire sends one
- * object per changed listing per event, so the same listing cannot fill twice
- * at the same millisecond; two records agreeing on all three are the same
+ * T", and that triple is what tells two records apart. {@link spaceFills}
+ * keeps it true: two fills of one listing read in the same millisecond are
+ * given different times, so two records agreeing on all three are the same
  * fill seen twice (by two tabs, or before and after a failed read).
  * @param {Object} record - Fill record
  * @returns {string} `listingId|t|quantity`
  */
 export function fillKey(record) {
     return `${record.listingId}|${record.t}|${record.quantity}`;
+}
+
+/**
+ * New fills with no time their own listing has already used, each moved on by a millisecond until it is free.
+ *
+ * The data manager hands market events over on a timer, and a hidden tab's timers run together about once a
+ * second, so two fills of one listing are often read in the same millisecond. Under one {@link fillKey} the next
+ * write would fold them into one, and the baseline has already moved past the lost one.
+ * @param {Array<Object>} fills - Fills just detected, at most one per listing (not modified)
+ * @param {Array<Object>} held - Rows already recorded, in memory or still being written
+ * @returns {Array<Object>} The fills to record
+ */
+function spaceFills(fills, held) {
+    const ids = new Set(fills.map((row) => String(row.listingId)));
+    const taken = new Set();
+    for (const row of held) if (row && ids.has(String(row.listingId))) taken.add(trimStamp(row));
+    return fills.map((row) => {
+        let spaced = row;
+        while (taken.has(trimStamp(spaced))) spaced = { ...spaced, t: spaced.t + 1 };
+        return spaced;
+    });
 }
 
 /**
@@ -1625,8 +1646,10 @@ class TradeLedgerStore {
         const owner = departing || ledgerCharId();
 
         const previous = this.states;
-        const { fills, states, changed } = detectFills(previous, batch, { snapshot, changedIds });
+        const { fills: found, states, changed } = detectFills(previous, batch, { snapshot, changedIds });
         this.states = states;
+        const unsaved = [...(this._unsavedFills.get(owner)?.values() || [])].map((entry) => entry.row);
+        const fills = found.length > 0 ? spaceFills(found, [...this.records, ...unsaved]) : found;
 
         let dirty = null;
         if (fills.length > 0) {
