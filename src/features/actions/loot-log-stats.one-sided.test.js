@@ -213,7 +213,7 @@ describe('the other readers of a one-sided drop', () => {
         game.actions = { '/actions/x': { dropTable: [{ itemHrid: SPEAR, dropRate: 1, minCount: 1, maxCount: 1 }] } };
         const second = document.createElement('div');
         stats.injectTotalValue(second, { ...entry, actionHrid: '/actions/x' });
-        expect(second.textContent).toMatch(/Expected: ≥ 0\/8\.5B \(/);
+        expect(second.textContent).toMatch(/Expected main drops: ≥ 0\/8\.5B \(/);
     });
 
     test('a stored entry drawn below the log is marked the same way', () => {
@@ -248,5 +248,26 @@ describe('the other readers of a one-sided drop', () => {
         expect(stats.priceExpectedDrop('/items/token', 3)).toMatchObject({ ask: 0, bid: 14_400, minimumAsk: true });
         stats.calculateInputCost = () => ({ askCost: 0, bidCost: 0, inputs: [] });
         expect(stats.calculateProfit({ ...entry, drops })).toMatchObject({ askProfit: 0, minimumAsk: true });
+    });
+});
+
+describe('the percentage of expected', () => {
+    test('leaves essence drops out, since the expectation has none', () => {
+        game.items['/items/essence'] = { name: 'Essence', isTradable: true };
+        game.prices['/items/essence::0'] = { ask: 1000, bid: 900 };
+        game.actions = {
+            '/actions/x': {
+                dropTable: [{ itemHrid: LOG, dropRate: 1, minCount: 1, maxCount: 1 }],
+                essenceDropTable: [{ itemHrid: '/items/essence', dropRate: 0.1, minCount: 1, maxCount: 1 }],
+            },
+        };
+        stats.gatheringQuantityFor = () => 0;
+        const second = document.createElement('div');
+        stats.injectTotalValue(second, {
+            ...entry,
+            actionHrid: '/actions/x',
+            drops: { [LOG]: 10, '/items/essence': 3 },
+        });
+        expect(second.textContent).toContain('(+0.0% of expected)');
     });
 });

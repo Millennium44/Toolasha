@@ -1391,3 +1391,55 @@ describe('frames from a replaced socket and out-of-order leaderboard frames', ()
         expect(guildXPTracker.leaderboardXPHistory.Rival.map((s) => s.xp)).toEqual([2000]);
     });
 });
+
+describe('a rate that has too little behind it', () => {
+    const member = { guildID: 'g1', guildExperience: 0 };
+    const guildAt = (experience) => ({ id: 'g1', name: 'Milky', level: 5, experience, createdAt: '2026-01-01' });
+    const login = (experience) => ({
+        currentTimestamp: new Date().toISOString(),
+        guild: guildAt(experience),
+        guildCharacterMap: { 1: member },
+        guildSharableCharacterMap: { 1: { name: 'Ada' } },
+    });
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+        storageMock.store.clear();
+        storageMock.unavailable = false;
+        guildXPTracker.disable();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    test('two readings seconds apart give no time to level', async () => {
+        await guildXPTracker._onCharacterInit(login(100));
+        vi.setSystemTime(new Date('2026-01-01T00:00:03Z'));
+        await guildXPTracker._onGuildUpdated({ guild: guildAt(110) });
+
+        expect(guildXPTracker.getTimeToLevel('Milky')).toBeNull();
+        // The tile still has a figure (10 XP in 3 s), and the span it needs to be labeled with
+        expect(guildXPTracker.getGuildStats('Milky')).toMatchObject({
+            lastHourXPH: 12000,
+            hourSpanMs: 3000,
+            daySpanMs: 3000,
+        });
+    });
+
+    test('a quarter hour of readings does, and a burst inside it does not take the rate over', async () => {
+        await guildXPTracker._onCharacterInit(login(100));
+        vi.setSystemTime(new Date('2026-01-01T00:20:00Z'));
+        await guildXPTracker._onGuildUpdated({ guild: guildAt(104) });
+        vi.setSystemTime(new Date('2026-01-01T00:20:03Z'));
+        await guildXPTracker._onGuildUpdated({ guild: guildAt(106) });
+
+        // 6 XP in 1203 s, and 132 is the next threshold above 106
+        expect(guildXPTracker.getTimeToLevel('Milky')).toBeCloseTo((26 / 6) * 1203 * 1000, 0);
+    });
+
+    test('a single reading states that no rate was measured', () => {
+        expect(calcStats([{ t: Date.now(), xp: 5 }])).toMatchObject({ lastSpanMs: 0, daySpanMs: 0 });
+    });
+});

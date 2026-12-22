@@ -24,6 +24,9 @@ let unregisterObserver = null;
 let unregisterReady = null;
 let unregisterSetting = null;
 let refreshTimer = null;
+let panelObserver = null;
+/** The panel `panelObserver` is attached to */
+let watchedPanel = null;
 let wsHook = null;
 const dataHandlers = [];
 
@@ -58,6 +61,7 @@ export function annotate() {
         return;
     }
     const selected = document.querySelector(SELECTED_SELECTOR);
+    if (selected) watchPanel(selected);
     const metadata = selected?.querySelector(METADATA_SELECTOR);
     if (!metadata) return;
 
@@ -93,6 +97,19 @@ export function annotate() {
     metadata.appendChild(marker);
 }
 
+/**
+ * Selecting another loadout keeps the panel and rewrites the name's text, which adds no node for the class
+ * watcher to see.
+ * @param {Element} panel - The selected loadout panel
+ */
+function watchPanel(panel) {
+    if (panel === watchedPanel || !unregisterObserver || typeof MutationObserver === 'undefined') return;
+    panelObserver?.disconnect();
+    watchedPanel = panel;
+    panelObserver = new MutationObserver(() => scheduleRefresh());
+    panelObserver.observe(panel, { subtree: true, childList: true, characterData: true });
+}
+
 function scheduleRefresh() {
     if (refreshTimer) clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
@@ -116,6 +133,9 @@ function cleanup() {
         clearTimeout(refreshTimer);
         refreshTimer = null;
     }
+    panelObserver?.disconnect();
+    panelObserver = null;
+    watchedPanel = null;
     removeMarkers();
 }
 

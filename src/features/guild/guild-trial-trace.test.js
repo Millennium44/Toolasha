@@ -17,8 +17,11 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import storage from '../../core/storage.js';
 
 const bus = vi.hoisted(() => new Map());
+/** When a message the hook held back arrived; null for one delivered as it comes */
+const late = vi.hoisted(() => ({ at: null }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
+        messageTime: () => late.at ?? Date.now(),
         on: (type, fn) => {
             if (!bus.has(type)) bus.set(type, new Set());
             bus.get(type).add(fn);
@@ -168,6 +171,14 @@ describe('capture', () => {
         expect(event.at).toEqual(expect.any(Number));
         // Raw, not thinned: the payload is the record
         expect(event.payload).toEqual({ battleId: 1, tier: 1, players: [{ character: { name: 'Ada' } }] });
+    });
+
+    test('an event held back during a login keeps the time it arrived', async () => {
+        const arrived = Date.now() - 5000;
+        late.at = arrived;
+        emit('new_guild_battle', { battleId: 1, tier: 1 });
+        late.at = null;
+        expect((await tracedEvents())[0].at).toBe(arrived);
     });
 
     test('every message in the trial family is kept, in arrival order', async () => {

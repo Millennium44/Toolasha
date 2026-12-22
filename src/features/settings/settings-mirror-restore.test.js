@@ -122,7 +122,9 @@ describe('maybeOffer', () => {
         await settingsMirrorRestore.maybeOffer('char1', 'Hero');
 
         await vi.waitFor(() => expect(settingsStorageMock.importSettings).toHaveBeenCalledTimes(1));
-        const [payloadJson] = settingsStorageMock.importSettings.mock.calls[0];
+        const [payloadJson, options] = settingsStorageMock.importSettings.mock.calls[0];
+        // The mirror is this player's own copy, so a token in it is restored
+        expect(options).toEqual({ ownData: true });
         const payload = JSON.parse(payloadJson);
         expect(payload).toEqual({ script_settingsMap_char1: mirroredMap });
 

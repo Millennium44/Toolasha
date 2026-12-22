@@ -30,6 +30,7 @@ import {
     COMBINED_COUNTS_FONT_FULL,
     COMBINED_COUNTS_FONT_COMPACT,
 } from './market-volume-stats.js';
+import { serverNow } from '../../core/server-clock.js';
 
 /**
  * How long order-book messages are gathered before the display is redrawn.
@@ -309,7 +310,7 @@ class QueueLengthEstimator {
             // All 20 visible listings are at the same price - estimate total queue
             const firstTimestamp = new Date(listings[0].createdTimestamp).getTime();
             const lastTimestamp = new Date(listings[19].createdTimestamp).getTime();
-            const now = Date.now();
+            const now = serverNow();
 
             const timeSpan = lastTimestamp - firstTimestamp;
             const timeSinceNow = now - lastTimestamp;

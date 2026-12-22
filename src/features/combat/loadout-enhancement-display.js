@@ -40,6 +40,7 @@ function annotateLoadout() {
 
     const selectedLoadout = document.querySelector('[class*="LoadoutsPanel_selectedLoadout"]');
     if (!selectedLoadout) return;
+    watchIcons(selectedLoadout);
 
     const equipDiv = selectedLoadout.querySelector('[class*="LoadoutsPanel_equipment"]');
     if (!equipDiv) return;
@@ -98,6 +99,23 @@ function annotateLoadout() {
         `;
         itemDiv.appendChild(overlay);
     }
+}
+
+/** The panel `iconObserver` is attached to */
+let watchedPanel = null;
+let iconObserver = null;
+
+/**
+ * Selecting another loadout keeps the panel's equipment tiles and rewrites their icons, which adds no node
+ * for the class watcher to see.
+ * @param {Element} panel - The selected loadout panel
+ */
+function watchIcons(panel) {
+    if (panel === watchedPanel || !unregisterHandler || typeof MutationObserver === 'undefined') return;
+    iconObserver?.disconnect();
+    watchedPanel = panel;
+    iconObserver = new MutationObserver(() => scheduleRefresh());
+    iconObserver.observe(panel, { subtree: true, attributes: true, attributeFilter: ['href', 'xlink:href'] });
 }
 
 /**
@@ -227,6 +245,9 @@ function cleanup() {
         clearTimeout(refreshTimer);
         refreshTimer = null;
     }
+    iconObserver?.disconnect();
+    iconObserver = null;
+    watchedPanel = null;
     removeOverlays();
 }
 

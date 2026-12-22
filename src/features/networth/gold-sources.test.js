@@ -1,5 +1,6 @@
 /* global process */
-import { describe, test, expect, afterEach } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
+import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 import {
     attributeGoldSources,
     alchemySessionNet,
@@ -22,6 +23,7 @@ import {
     windowStart,
     SOURCE_META,
     DEFAULT_SESSION_CAP,
+    combatConsumablesByDay,
 } from './gold-sources.js';
 import {
     createSession,
@@ -1696,6 +1698,51 @@ describe('skilling drinks', () => {
         expect(result.totals.sources.skillingDrinks).toBe(-36_000);
         expect(result.totals.sources.consumables).toBe(0);
         expect(result.totals.sources.dungeonKeys).toBe(0);
+    });
+});
+
+describe('an archived run beside live stamps on a device whose clock is wrong', () => {
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test.each([
+        [0, 'learned'],
+        [3_600_000, 'learned'],
+        [-3_600_000, 'learned'],
+        [3_600_000, 'not yet learned'],
+        [3_600_000, 'learned when recorded, not since the reload'],
+    ])('100 units eaten are counted once (skew %i, offset %s)', (skew, offset) => {
+        const server = Date.parse('2026-08-05T10:00:00.000Z');
+        const RUN = 2 * 3_600_000;
+        vi.useFakeTimers();
+        vi.setSystemTime(server + RUN + skew);
+        resetServerClock();
+        if (offset === 'learned') learnServerClock(server + RUN);
+        // As the collector writes it: last seen on the device clock, and the length as far as it knew it
+        const durationSeconds = (offset === 'not yet learned' ? RUN + skew : RUN) / 1000;
+
+        const { byDay } = combatConsumablesByDay({
+            liveDays: [
+                {
+                    combatConsumables: {
+                        stretches: [{ from: server + skew, to: server + RUN + skew, used: { '/items/donut': 100 } }],
+                    },
+                },
+            ],
+            sessions: [
+                {
+                    combatStartTime: new Date(server).toISOString(),
+                    durationSeconds,
+                    timestamp: server + RUN + skew,
+                    players: [{ name: 'me', consumables: [{ itemHrid: '/items/donut', consumed: 100 }] }],
+                },
+            ],
+            price: () => 1,
+        });
+
+        expect([...byDay.values()].reduce((sum, value) => sum + value, 0)).toBeCloseTo(100, 6);
     });
 });
 

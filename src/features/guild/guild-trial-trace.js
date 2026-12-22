@@ -564,11 +564,12 @@ class GuildTrialTrace {
     _onMessage(type, data) {
         try {
             if (!this._enabled()) return;
+            const at = webSocketHook.messageTime?.() ?? Date.now();
             if (!this._restored) {
                 // The restore has not settled: hold the message with its real
                 // arrival time so replaying it cannot start a trace the restore
                 // is about to adopt over
-                this._queue.push({ type, data, at: Date.now() });
+                this._queue.push({ type, data, at });
                 const dropped = this._enforceQueueCap();
                 if (this._manifestUnknown) this._retryProbe();
                 // The hold is full and still overflowing: the restore in flight
@@ -577,7 +578,7 @@ class GuildTrialTrace {
                 else if (dropped) this._abandonRestore();
                 return;
             }
-            this._record(type, data, Date.now());
+            this._record(type, data, at);
         } catch (error) {
             console.error('[GuildTrialTrace] Recording a trial message failed:', error);
         }

@@ -65,7 +65,7 @@ import recorder, {
     attemptsFromRecordingFile,
 } from './labyrinth-fight-recorder.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
-import { noteServerStamp, resetServerClock } from '../../core/server-clock.js';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 import { replayBuildIdFor, replayBuildKey, legacyReplayBuildKey } from './labyrinth-replay-inputs.js';
 
 /**
@@ -1177,7 +1177,7 @@ describe('a Reset made here, against a stored pool carrying a far-future clear e
         vi.setSystemTime(T0);
         resetServerClock();
         // The device knows the server's clock, so a far-future epoch can be told from a recent one
-        noteServerStamp(T0, T0);
+        learnServerClock(T0, T0);
         const pool = Array.from({ length: 150 }, (_, i) => ({
             ...attempt(),
             recordId: `old-${i}`,

@@ -31,7 +31,7 @@ import combatSimUI from '../combat-sim/combat-sim-ui.js';
 import { buildPlayerDTOFromProfile } from '../combat-sim/combat-sim-adapter.js';
 import { terminateWorkerPool } from '../../utils/enhancement-worker-manager.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { formatProfileAge } from '../../utils/shared-profile-status.js';
+import { formatProfileAge, sharedProfileStatus } from '../../utils/shared-profile-status.js';
 import { resolveLoadoutTalismans, slottedCombatTalismansForSim } from '../../utils/talisman-bonuses.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
@@ -627,7 +627,7 @@ class CombatScore {
             </div>
 
             <div style="cursor: pointer; font-weight: bold; margin-top: 12px; margin-bottom: 8px; color: ${config.COLOR_PROFIT}; ${!config.getSetting('combatScore') ? 'display: none;' : ''}" id="mwi-skiller-score-toggle">
-                + Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}
+                + Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}${equipmentHiddenText}
             </div>
             <div id="mwi-skiller-score-details" style="display: none; margin-left: 10px; color: ${config.COLOR_TEXT_PRIMARY};">
                 <div style="cursor: pointer; margin-bottom: 4px;" id="mwi-skiller-equipment-toggle">
@@ -959,7 +959,7 @@ class CombatScore {
                 skillerScoreDetails.style.display = isCollapsed ? 'block' : 'none';
                 skillerScoreToggle.textContent =
                     (isCollapsed ? '- ' : '+ ') +
-                    `Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}`;
+                    `Skiller Score: ${scoreData.skillerIncomplete ? '≥ ' : ''}${numberFormatter(scoreData.skillerTotal.toFixed(1))}${equipmentHiddenText}`;
             });
         }
 
@@ -1606,6 +1606,24 @@ class CombatScore {
     }
 
     /**
+     * The status for a copied export. Another player's profile that shows no equipment (hidden, or none worn)
+     * exports them with empty slots, so the status says so instead of reading like a complete build.
+     * @param {number|null} profileId - Profile being viewed, or null for the viewer's own character
+     * @returns {Promise<string>}
+     */
+    async copiedStatus(profileId) {
+        const plain = '✓ Copied';
+        if (!profileId || String(profileId) === String(dataManager.getCurrentCharacterId())) return plain;
+        try {
+            const profile = (await getProfileList()).find((entry) => String(entry.characterID) === String(profileId));
+            return profile && sharedProfileStatus(profile).gearless ? '✓ Copied, no gear' : plain;
+        } catch (error) {
+            console.error('[Combat Score] Could not check the exported profile for gear:', error);
+            return plain;
+        }
+    }
+
+    /**
      * Build the clipboard-ready export string for the plain (non-loadout) export, in the given format.
      * @param {string} format - One of SIM_EXPORT_FORMATS
      * @param {number|null} currentProfileId - Profile being viewed, or null for the viewer's own character
@@ -2027,7 +2045,8 @@ class CombatScore {
             }
 
             await navigator.clipboard.writeText(exportString);
-            this.showButtonStatus(button, '✓ Copied', config.COLOR_PROFIT, originalText, originalBg);
+            const status = await this.copiedStatus(currentProfileId);
+            this.showButtonStatus(button, status, config.COLOR_PROFIT, originalText, originalBg);
         } catch (error) {
             console.error('[Combat Score] Combat Sim export failed:', error);
             this.showButtonStatus(button, '✗ Failed', config.COLOR_LOSS, originalText, originalBg);
@@ -2088,7 +2107,8 @@ class CombatScore {
             const exportString = JSON.stringify(exportData);
             await navigator.clipboard.writeText(exportString);
 
-            this.showButtonStatus(button, '✓ Copied', config.COLOR_PROFIT, originalText, originalBg);
+            const status = await this.copiedStatus(currentProfileId);
+            this.showButtonStatus(button, status, config.COLOR_PROFIT, originalText, originalBg);
         } catch (error) {
             console.error('[Combat Score] Milkonomy export failed:', error);
             this.showButtonStatus(button, '✗ Failed', config.COLOR_LOSS, originalText, originalBg);
