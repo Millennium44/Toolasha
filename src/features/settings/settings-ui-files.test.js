@@ -152,3 +152,20 @@ describe('the GitHub token and passphrase in a settings file', () => {
         expect(message).not.toContain('skipped');
     });
 });
+
+describe('a file whose settings map is not a map', () => {
+    test.each([
+        ['null', OWN, null],
+        ['a list', OWN, []],
+        ['text', OWN, 'oops'],
+        ['a number', SHARED, 5],
+    ])('%s is refused whole, with nothing written', async (_name, key, value) => {
+        const before = { [OWN]: choice(), [SHARED]: secrets() };
+        for (const [stored, map] of Object.entries(before)) mocks.store.set(stored, map);
+
+        const message = await importFile(JSON.stringify({ toolasha_custom: 1, [key]: value }));
+
+        expect(message).toContain('Failed to import');
+        expect(Object.fromEntries(mocks.store)).toEqual(before);
+    });
+});

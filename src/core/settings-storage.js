@@ -2557,6 +2557,16 @@ class SettingsStorage {
             /** Keys this import actually wrote, handed to reconcileKeyMigrationState below */
             const importedKeys = [];
 
+            // A settings map this import would write that is not a map (a damaged or hand-edited file) refuses
+            // the whole file before anything is written: stored, it would replace every setting under that key
+            const writtenMaps = [this.storageKey, SHARED_SETTINGS_KEY];
+            if (currentCharId) writtenMaps.push(`${this.storageKey}_${currentCharId}`);
+            const unusable = writtenMaps.find((key) => Object.hasOwn(data, key) && !parseMap(data[key]));
+            if (unusable) {
+                console.error(`[Settings Storage] Import refused: ${unusable} in the file is not a settings map`);
+                return null;
+            }
+
             const knownCharacters = new Set((await this.getKnownCharacters()).map((character) => character.id));
             if (data[this.knownCharactersKey]) {
                 for (const character of this._normalizeKnownCharacters(data[this.knownCharactersKey])) {
