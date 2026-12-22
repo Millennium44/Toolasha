@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 import { getSettingDefinition } from '../../core/settings-schema.js';
 
 const game = vi.hoisted(() => ({
@@ -360,5 +361,55 @@ describe('settings schema backs every buff toggle the feature reads', () => {
         expect(lead.min).toBe(5);
         expect(lead.max).toBe(120);
         expect(lead.help).toMatch(/actual expiry/i);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+    };
+
+    beforeEach(async () => {
+        learn();
+        game.settings = { [MASTER_SETTING]: true, [LEAD_MINUTES_SETTING]: 15 };
+        game.characterData = { communityBuffs: [] };
+        game.notified = [];
+        game.notifyResult = { fired: true, channels: ['toast'] };
+        communityBuffAlerts.disable();
+        await communityBuffAlerts.initialize();
+    });
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    const soon = (minutes) => ({
+        hrid: EXPERIENCE,
+        startTime: at(-5 * 3_600_000),
+        expireTime: at(minutes * 60_000),
+        isDone: false,
+    });
+
+    test('a buff with 10 minutes left is announced as 10 minutes', () => {
+        game.wsHandlers.community_buffs_updated({ communityBuffs: [soon(10)] });
+
+        expect(game.notified).toHaveLength(1);
+        expect(game.notified[0].message).toContain('10m');
+    });
+
+    test('a buff with hours left is not announced', () => {
+        game.wsHandlers.community_buffs_updated({ communityBuffs: [soon(175)] });
+
+        expect(game.notified).toHaveLength(0);
     });
 });
