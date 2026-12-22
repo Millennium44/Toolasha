@@ -1173,6 +1173,12 @@ class ActionFilter {
      * Clear filter and reset state
      */
     clearFilter() {
+        // Text still waiting out the debounce belongs to the box being cleared
+        if (this.filterTimeout) {
+            this.timerRegistry.cancelTimeout(this.filterTimeout);
+            this.filterTimeout = null;
+        }
+
         // Clear input value
         if (this.filterInput) {
             this.filterInput.value = '';

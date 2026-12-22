@@ -141,6 +141,27 @@ describe('ActionFilter stale filterValue must not leak into non-filterable pages
         expect(tileB.style.display).not.toBe('none');
     });
 
+    it('text still in the debounce when another skill opens does not hide its tiles', () => {
+        vi.useFakeTimers();
+        try {
+            mocks.titleCallback(makeTitle());
+            const input = document.getElementById('mwi-action-filter');
+            input.value = 'zzz';
+            input.dispatchEvent(new Event('input'));
+
+            document.body.innerHTML = '';
+            mocks.titleCallback(makeTitle());
+            const tile = makeTile('Cow');
+            actionFilter.registerPanel(tile, 'Cow');
+            vi.advanceTimersByTime(1000);
+
+            expect(actionFilter.filterValue).toBe('');
+            expect(tile.style.display).not.toBe('none');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('a live filter on the same page still applies normally (no regression to in-page filtering)', () => {
         const title = makeTitle();
         mocks.titleCallback(title);
