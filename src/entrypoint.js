@@ -1266,7 +1266,7 @@ function registerFeatures() {
             category: 'Inventory',
             module: Market.transmuteDots,
             async: false,
-            setting: 'inventory_transmuteDots',
+            setting: ['inventory_transmuteDots', 'inventory_craftDots'],
             liveStop: true,
         },
         {

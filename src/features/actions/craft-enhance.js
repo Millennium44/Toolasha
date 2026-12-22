@@ -324,11 +324,11 @@ function benchDigest(params) {
  * @param {Object} args - The run's inputs
  * @returns {string}
  */
-export function craftEnhanceFingerprint({ targetLevel, ownedMode, params, priceStamp, heldDigest = '' }) {
+export function craftEnhanceFingerprint({ targetLevel, ownedMode, params, priceStamp, priceVersion, heldDigest = '' }) {
     return [
         // Artisan rounding moves every craft cost, so a change of the setting is a different ranking
         getArtisanMaterialMode(),
-        stateFingerprint(priceStamp),
+        stateFingerprint(priceStamp, priceVersion),
         dataManager.getCurrentCharacterId?.() ?? '',
         targetLevel,
         ownedMode,

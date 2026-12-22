@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Orange dot where crafting or enhancing beats selling
+
+A new setting, off by default, marks +0 inventory items that pay more per hour crafted into something, or enhanced to +5 or +7, than sold, after your gold rate. When alchemy also wins, the one dot takes the better one's color and the hover lists both.
+
+### Inventory dots sit below the price
+
+The dot no longer covers the K, M or B of the stack price.
+
+### Craft routes price a spare copy at its real price
+
+"Instead of selling" craft routes that protect an enhancement with a spare copy now charge that copy's market price, not the cost to craft it.
+
 ### Character select remembers that you turned activity status off
 
 "Character select: Show activity status" is now one setting for all your characters. Opening a character that still had it on used to bring it back; if any character has it off, it stays off. It also no longer shows for the first minute when a page opens on character select.
