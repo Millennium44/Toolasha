@@ -224,6 +224,8 @@ class CombatStatsDataCollector {
 
         // Consumable tracking state for current player (persisted to storage like MCS)
         this.consumableTracker = createSelfTracker(null);
+        // itemHrid → the count its last counted event carried; read only within 100ms of that event
+        this._lastEventCounts = new Map();
 
         // Party member consumable tracking (MCS-style)
         this.partyConsumableTrackers = {}; // { playerName: tracker }
@@ -985,6 +987,7 @@ class CombatStatsDataCollector {
      */
     _resetTrackersInMemory() {
         this.consumableTracker = createSelfTracker(Date.now());
+        this._lastEventCounts.clear();
         this.partyConsumableTrackers = {};
         this.partyConsumableSnapshots = {};
         this.partyLastKnownConsumables = {};
@@ -1017,12 +1020,18 @@ class CombatStatsDataCollector {
             const now = Date.now();
 
             // Deduplicate: skip if we already processed this item within 100ms
-            // (game sometimes sends duplicate events)
+            // (game sometimes sends duplicate events). The time is ours, not the use's: after a
+            // stalled page several uses arrive together, each with its own remaining count
             const lastEventTime = this.consumableTracker.lastEventByItem[itemHrid] || 0;
-            if (now - lastEventTime < 100) {
+            const eventCount = data.consumable.count;
+            const lastCount = this._lastEventCounts.get(itemHrid);
+            const anotherUse =
+                typeof eventCount === 'number' && typeof lastCount === 'number' && eventCount !== lastCount;
+            if (now - lastEventTime < 100 && !anotherUse) {
                 return; // Skip duplicate event
             }
             this.consumableTracker.lastEventByItem[itemHrid] = now;
+            this._lastEventCounts.set(itemHrid, eventCount);
             this.noteBattleTraffic(now);
 
             // A snapshot that arrived ahead of this use's event has already credited

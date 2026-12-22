@@ -252,6 +252,24 @@ describe('a normal tick', () => {
         expect(self().excludedMs).toBe(0);
     });
 
+    test('uses delivered together after a stall are each counted, and a repeated event is not', async () => {
+        await collector.initialize();
+        const send = async (type, message) => {
+            for (const handler of world.handlers[type] || []) await handler(message);
+        };
+        await send('new_battle', battle({ self: [slot(GUMMY, 1000), slot(COFFEE, 50)] }));
+        vi.advanceTimersByTime(5 * SECOND);
+        for (const count of [999, 998, 998, 997]) {
+            await send('battle_consumable_ability_updated', used(GUMMY, count));
+        }
+        await send('battle_consumable_ability_updated', used(COFFEE, 49));
+        await send('new_battle', battle({ battleId: 2, self: [slot(GUMMY, 997), slot(COFFEE, 49)] }));
+
+        expect(self().actualConsumed[GUMMY]).toBe(3);
+        expect(self().actualConsumed[COFFEE]).toBe(1);
+        expect(self().inventoryAmount[GUMMY]).toBe(997);
+    });
+
     test('a single event lost on a short gap is recovered from the snapshot', async () => {
         await collector.onNewBattle(battle({ self: [slot(GUMMY, 1000)] }));
         vi.advanceTimersByTime(15 * SECOND);
