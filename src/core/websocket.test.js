@@ -387,6 +387,64 @@ describe('content-hash deduplication', () => {
         expect(handler).toHaveBeenCalledTimes(1);
     });
 
+    // Shape captured on the test server, 2026-12-22: the rows carry the zero timestamp, so two openings that pay
+    // the same are byte-identical. Ten Labyrinth Refinement Chests opened 2.6 s apart reached Toolasha as four.
+    const row = (itemHrid, count) => ({
+        id: 0,
+        characterID: 30404,
+        itemLocationHrid: '/item_locations/inventory',
+        itemHrid,
+        enhancementLevel: 0,
+        count,
+        offlineCount: 0,
+        hash: '',
+        createdAt: '0001-01-01T00:00:00Z',
+        updatedAt: '0001-01-01T00:00:00Z',
+    });
+    const opening = (...counts) =>
+        msg('loot_opened', {
+            openedItem: { ...row('/items/labyrinth_refinement_chest', 1), id: 5316932 },
+            gainedItems: counts.map((count) => row('/items/labyrinth_refinement_shard', count)),
+        });
+
+    test('chests opened one after another that pay the same are each counted', () => {
+        vi.useFakeTimers();
+        try {
+            const handler = vi.fn();
+            webSocketHook.on('loot_opened', handler);
+            for (let i = 0; i < 4; i++) {
+                webSocketHook.processMessage(opening(1));
+                webSocketHook.processMessage(opening(1)); // the same frame through the second path
+                vi.advanceTimersByTime(2600);
+            }
+            expect(handler).toHaveBeenCalledTimes(4);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('two chests handled at once that differ only in the middle are both counted', () => {
+        const handler = vi.fn();
+        webSocketHook.on('loot_opened', handler);
+        webSocketHook.processMessage(opening(1, 5));
+        webSocketHook.processMessage(opening(2, 5));
+        expect(handler).toHaveBeenCalledTimes(2);
+    });
+
+    test('a clock set back does not hold a repeat off until it catches up', () => {
+        vi.useFakeTimers({ now: 1_000_000 });
+        try {
+            const handler = vi.fn();
+            webSocketHook.on('loot_opened', handler);
+            webSocketHook.processMessage(opening(1));
+            vi.setSystemTime(400_000);
+            webSocketHook.processMessage(opening(1));
+            expect(handler).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     test('community_buffs_updated repeats with identical openings are processed every time', () => {
         // Two donations to the same buff differ only past the 100-char hash
         // window (expireTime/level) — the type must skip the content hash

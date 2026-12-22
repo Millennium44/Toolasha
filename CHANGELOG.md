@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Every chest you open is counted
+
+- Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.
+
 ### Action tiles and materials follow changes
 
 - Tile profit and sorting update when market prices change, including after Refresh Prices.
