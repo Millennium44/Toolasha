@@ -24,6 +24,7 @@ const SPECIAL_ABILITIES = {
     elementalThorns: 'Elemental Thorns',
     retaliation: 'Retaliation',
     lifesteal: 'Life Steal',
+    parry: 'Parry',
 };
 
 /**

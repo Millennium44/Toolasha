@@ -66,18 +66,19 @@ function unit(hrid, isPlayer, { stats = {}, hp = 1e6, maxHp = 1e6, accuracy = 1e
 
 /**
  * One auto attack through the engine's own swing.
- * @returns {{hits: Object, gained: Array}} Damage by target, and the healing recorded
+ * @returns {{hits: Object, gained: Array, timeline: Array}} Damage by target, the healing recorded, and the wipe log
  */
-function swing(players, enemies, source, { rules = true } = {}) {
+function swing(players, enemies, source, { rules = true, isDungeon = false } = {}) {
     setGameData({ dragonPlanetRules: rules });
     seedSimRng(20261222);
     const hits = {};
     const gained = [];
+    const timeline = [];
     const sim = Object.assign(Object.create(CombatSimulator.prototype), {
         players,
         enemies,
         simulationTime: 1e9,
-        zone: { isDungeon: false },
+        zone: { isDungeon, encountersKilled: 1 },
         eventQueue: { clearEventsForUnit: () => {}, getByTypeAndSource: () => null, addEvent: () => {} },
         simResult: {
             addAttack: (from, to, ability, damage) => (hits[to.hrid] = damage),
@@ -85,13 +86,15 @@ function swing(players, enemies, source, { rules = true } = {}) {
             addManapointsGained: () => {},
         },
     });
+    sim.addToWipeLogs = (log) => timeline.push([log.ability, log.beforeHp, log.afterHp]);
+    sim.addToWipeSupport = sim.addToWipeLogs;
     sim._finalizeDeath = () => {};
     sim._applyExpose = () => {};
     sim._applyFortify = () => {};
     sim.addNextAttackEvent = () => {};
     sim.checkEncounterEnd = () => {};
     sim.processAutoAttackEvent(new AutoAttackEvent(sim.simulationTime, source));
-    return { hits, gained };
+    return { hits, gained, timeline };
 }
 
 afterEach(() => {
@@ -190,6 +193,17 @@ describe('Parry heals the ally lowest by health fraction for 100', () => {
         const players = party([960, 1000, 1]);
         const [monster] = enemies(1);
         expect(swing(players, [monster], monster).gained).toEqual([['p0', 'parry', 40]]);
+    });
+
+    test('a dungeon wipe log lists the thorns of the counter before the heal, each at the HP it left', () => {
+        const [parrier] = party([800, 1000, 1]);
+        const monster = unit('m0', false, { stats: { physicalThorns: 1 } });
+        const { timeline } = swing([parrier], [monster], monster, { isDungeon: true });
+        const [thorns, heal] = timeline;
+        expect(thorns[0]).toBe('physicalThorns');
+        expect(thorns[1]).toBe(800);
+        expect(heal).toEqual(['parry', thorns[2], thorns[2] + 100]);
+        expect(parrier.combatDetails.currentHitpoints).toBe(heal[2]);
     });
 
     test('the dead are not healed, and a full party records nothing', () => {

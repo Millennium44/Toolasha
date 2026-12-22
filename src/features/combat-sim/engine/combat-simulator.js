@@ -1269,7 +1269,6 @@ class CombatSimulator {
             // Nobody left for a chain to carry on to: the only enemy alive, or the last one in line
             const lastEnemy = !parryTarget && !aliveTargets.some((unit) => isAlive(unit) && !attackedTargets.has(unit));
             const attackResult = this._processAttack(source, target, null, lastEnemy ? { lastEnemy } : null);
-            if (parryTarget) this._processParryHeal(parryTarget);
             if (this.zone.isDungeon && target.isPlayer && attackResult.didHit && attackResult.damageDone > 0) {
                 const log = this.generateCombatLog(source, 'autoAttack', target, attackResult);
                 this.addToWipeLogs(log);
@@ -1380,6 +1379,8 @@ class CombatSimulator {
                 this.addToWipeLogs(shiftLoggedHp(log, source.hrid, -lifeStealHealed));
             }
             if (lifeStealHealed > 0) this.recordHealLog(source, 'lifesteal', source, lifeStealHealed);
+            // After the counter's reflected hits, so the wipe timeline above logs them at the HP they left
+            if (parryTarget) this._processParryHeal(parryTarget);
 
             if (targetWasAlive && target.combatDetails.currentHitpoints === 0) {
                 this.eventQueue.clearEventsForUnit(target);
@@ -2522,7 +2523,6 @@ class CombatSimulator {
                 const tempSource = parryTarget;
 
                 const attackResult = this._processAttack(tempSource, tempTarget, null);
-                this._processParryHeal(tempSource);
 
                 this.simResult.addAttack(
                     tempSource,
@@ -2536,6 +2536,7 @@ class CombatSimulator {
                     this.simResult.addHitpointsGained(tempSource, 'lifesteal', attackResult.lifeStealHeal);
                     this.recordHealLog(tempSource, 'lifesteal', tempSource, attackResult.lifeStealHeal);
                 }
+                this._processParryHeal(tempSource);
 
                 if (attackResult.manaLeechMana > 0) {
                     this.simResult.addManapointsGained(tempSource, 'manaLeech', attackResult.manaLeechMana);
