@@ -459,11 +459,13 @@ export function getDetectedGearSettings() {
     result.enhanceSim_communityBuff = { enabled: true, level: communityLevel };
 
     // Achievement
-    const achievementBonus = dataManager.getAchievementBuffRatioBoost(
-        '/action_types/enhancing',
-        '/buff_types/enhancing_success'
-    );
-    result.enhanceSim_achievement = achievementBonus > 0;
+    // The one toggle governs every achievement buff, so any of them turns it on: most characters hold
+    // the wisdom and rare find tiers long before the enhancing success one
+    result.enhanceSim_achievement =
+        dataManager.getAchievementBuffRatioBoost('/action_types/enhancing', '/buff_types/enhancing_success') > 0 ||
+        ['wisdom', 'rare_find', 'action_speed'].some(
+            (buff) => dataManager.getAchievementBuffFlatBoost('/action_types/enhancing', `/buff_types/${buff}`) > 0
+        );
 
     // Tea detection
     const teaMap = {

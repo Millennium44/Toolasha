@@ -183,6 +183,24 @@ describe('getEnhancingParams with auto-detect off', () => {
     });
 });
 
+describe('the manual achievement toggle follows any achievement buff', () => {
+    test('a wisdom tier alone counts, without the enhancing success one', () => {
+        character.settings = { enhanceSim_autoDetect: false, ...SHIPPED };
+        character.achievementSuccessRatio = 0;
+        character.achievementFlat = { '/buff_types/wisdom': 0.02 };
+        resetDetectedSettingsCache();
+        try {
+            const params = getEnhancingParams();
+
+            expect(params.achievementWisdomBonus).toBeCloseTo(2, 9);
+            expect(params.achievementSuccessBonus).toBe(0);
+        } finally {
+            character.achievementFlat = {};
+            resetDetectedSettingsCache();
+        }
+    });
+});
+
 describe('getEnhancingParams with auto-detect on', () => {
     test('detection is used and reports no overrides', () => {
         character.settings = { enhanceSim_autoDetect: true, ...SHIPPED };
