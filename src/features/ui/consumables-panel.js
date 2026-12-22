@@ -2439,15 +2439,16 @@ class ConsumablesPanel {
     /**
      * What would show that a press bought something, read before the press goes out.
      * @param {Object} step - The walk step
+     * @param {number|null} [quantity] - What the form submits, when the player may have edited it
      * @returns {Object} The watch
      */
-    _newBuyWatch(step) {
+    _newBuyWatch(step, quantity = null) {
         const own = (dataManager.getMarketListings?.() || []).filter((row) => row?.itemHrid === step.itemHrid);
         return {
             itemHrid: step.itemHrid,
             characterId: step.characterId,
             kind: step.kind || step.mode,
-            count: step.count,
+            count: quantity ?? step.count,
             knownIds: new Set(own.map((row) => row.id)),
             lastHeld: heldInInventory(dataManager.getInventory?.(), step.itemHrid),
             sentAt: Date.now(),
@@ -2836,9 +2837,9 @@ class ConsumablesPanel {
      */
     _watchNativeBuyConfirm(step) {
         step.nativeStop?.();
-        const markSent = () => {
+        const markSent = (modal) => {
             // Read before the game's own handler runs: this listener is on the capture phase
-            step.watch = this._newBuyWatch(step);
+            step.watch = this._newBuyWatch(step, modalQuantity(modal));
             step.pressed = true;
             step.phase = 'sent';
             step.note = '';
@@ -2856,14 +2857,14 @@ class ConsumablesPanel {
             if (this._buyStep !== step || step.pressed) return;
             const modal = event.target?.closest?.(MODAL_SELECTOR);
             if (!modal) return;
-            if (submitsHere(modal, event.target.closest('button'))) markSent();
+            if (submitsHere(modal, event.target.closest('button'))) markSent(modal);
         };
         // Enter inside the form submits it just as the button does
         const onKey = (event) => {
             if (event.key !== 'Enter' || event.mwiPriceCommit || this._buyStep !== step || step.pressed) return;
             const modal = event.target?.closest?.(MODAL_SELECTOR);
             if (!modal) return;
-            if (submitsHere(modal, findBuyConfirmButton(modal))) markSent();
+            if (submitsHere(modal, findBuyConfirmButton(modal))) markSent(modal);
         };
         document.addEventListener('click', onClick, true);
         document.addEventListener('keydown', onKey, true);

@@ -897,6 +897,22 @@ describe('nothing counts as bought until the game shows it', () => {
         expect(toasts()).toContain('Only 2 of 5 Peach Gummy were bought.');
     });
 
+    test.each(['click', 'Enter'])('an amount the player edited is the amount watched (%s)', async (how) => {
+        await startWalk();
+        const input = document.querySelector('.MarketplacePanel_quantityInputs__y input');
+        input.value = '2';
+        if (how === 'click') confirmButton().click();
+        else input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(consumablesPanel._buyStep.watch.count).toBe(2);
+        holds(PEACH, 2);
+        expect(consumablesPanel._buyStep.watch.rose).toBe(true);
+        document.querySelector('[class*="Modal_modal"]')?.remove();
+        await tick(400);
+        answer(buyRow(PEACH, 2, { filledQuantity: 2, status: '/market_listing_status/filled' }));
+        expect(toasts()).not.toContain('were bought');
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+    });
+
     test('a partial fill answered late says how much', async () => {
         await startWalk();
         await pressAndClose();
