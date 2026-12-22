@@ -8,15 +8,16 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ registrations: [], inventory: [], details: {}, byName: {} }));
+const state = vi.hoisted(() => ({ registrations: [], inventory: [], details: {}, items: {}, byName: {} }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         on: vi.fn(),
         off: vi.fn(),
         getInventory: () => state.inventory,
+        getCurrentCharacterGameMode: () => 'standard',
         getActionDetails: (hrid) => state.details[hrid] ?? null,
-        getInitClientData: () => ({ actionDetailMap: state.details, itemDetailMap: {} }),
+        getInitClientData: () => ({ actionDetailMap: state.details, itemDetailMap: state.items }),
     },
 }));
 vi.mock('../../core/config.js', () => ({
@@ -59,6 +60,17 @@ vi.mock('./item-requirement-warnings.js', () => ({
     cleanupItemRequirementWarnings: vi.fn(),
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getEnhancingParams: vi.fn() }));
+vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => ({ ask: 10, bid: 9 }) } }));
+vi.mock('../../utils/material-calculator.js', () => ({
+    calculateMaterialRequirements: (hrid, n) => [
+        { itemHrid: hrid, itemName: `Cloth for ${hrid}`, required: n, have: 0, missing: n, isTradeable: true },
+    ],
+}));
+vi.mock('../../utils/inventory-reservations.js', () => ({
+    onReservationsChanged: () => () => {},
+    reserve: vi.fn(async () => true),
+    release: vi.fn(async () => true),
+}));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ calculateEnhancementPath: vi.fn() }));
 
 const { displayProductionProfit } = await import('./profit-display.js');
@@ -66,6 +78,7 @@ const { initActionPanelObserver, disablePanelObserver } = await import('./panel-
 const { onActionPanelsRefresh, onDetailPanel } = await import('../../utils/action-panel-helper.js');
 const inventoryCountDisplay = (await import('./inventory-count-display.js')).default;
 const outputTotals = (await import('./output-totals.js')).default;
+const budgetCalculator = (await import('./budget-calculator.js')).default;
 
 const HAT = '/actions/tailoring/radiant_hat';
 const HOOD = '/actions/tailoring/umbral_hood';
@@ -78,6 +91,7 @@ function openPanel(title) {
         <div class="SkillActionDetail_regularComponent__3oCgr"><div class="SkillActionDetail_skillActionDetail__1jHU4">
             <div class="SkillActionDetail_info__x"><div class="SkillActionDetail_name__3erHV">${title}</div></div>
             <div class="SkillActionDetail_expGain__F5xHu">5</div>
+            <div class="SkillActionDetail_itemRequirements__3SPnA"></div>
             <div class="SkillActionDetail_maxActionCountInput__y"><input value="10"></div>
             <div class="SkillActionDetail_dropTable__3ViVp"><div class="SkillActionDetail_outputItems__w">
                 <div class="SkillActionDetail_drop__v"><div>1.5</div><div>Item</div></div></div></div>
@@ -107,6 +121,7 @@ beforeEach(() => {
         },
     ];
     state.byName = { 'Radiant Hat': HAT, 'Umbral Hood': HOOD };
+    state.items = { '/items/cloth': { isTradable: true } };
     state.details = Object.fromEntries(
         [HAT, HOOD].map((hrid) => [
             hrid,
@@ -124,6 +139,7 @@ afterEach(() => {
     disablePanelObserver();
     inventoryCountDisplay.cleanup();
     outputTotals.disable();
+    budgetCalculator.disable();
     document.body.innerHTML = '';
 });
 
@@ -169,6 +185,29 @@ describe('a mounted panel the game switches to another action', () => {
         expect(modal.querySelector('.mwi-inv-count-detail')).toBeNull();
         await switchTo(name, 'Umbral Hood');
         expect(modal.querySelectorAll('.mwi-inv-count-detail')).toHaveLength(1);
+    });
+
+    test('the last budget breakdown is not offered under another recipe', async () => {
+        for (const hrid of [HAT, HOOD]) state.details[hrid].inputItems = [{ itemHrid: '/items/cloth', count: 1 }];
+        budgetCalculator.initialize();
+        const { modal, name } = openPanel('Radiant Hat');
+        const widget = modal.querySelector('#mwi-budget-calculator');
+        const details = widget.querySelector('[title="View last breakdown"]');
+        widget.querySelector('input').value = '1000';
+        widget.querySelector('button').click();
+        document.getElementById('mwi-budget-modal-overlay').remove();
+        expect(details.style.display).toBe('');
+
+        await switchTo(name, 'Umbral Hood');
+        expect(details.style.display).toBe('none');
+        details.click();
+        expect(document.getElementById('mwi-budget-modal-overlay')).toBeNull();
+
+        // The new recipe's own breakdown is offered as before
+        widget.querySelector('button').click();
+        document.getElementById('mwi-budget-modal-overlay').remove();
+        details.click();
+        expect(document.getElementById('mwi-budget-modal-overlay').textContent).toContain(`Cloth for ${HOOD}`);
     });
 
     test('output totals are redrawn without a second set of input listeners', async () => {
