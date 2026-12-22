@@ -232,6 +232,23 @@ describe('the pop-out chart, when the teardown lands inside its run read', () =>
         expect(chart.modalChartInstance).toBe(null);
     });
 
+    test('popping out twice leaves one ESC listener, and ESC closes the live pop-out', async () => {
+        const chart = ui.chart;
+        const add = vi.spyOn(document, 'addEventListener');
+        const remove = vi.spyOn(document, 'removeEventListener');
+
+        chart.createPopoutModal();
+        chart.createPopoutModal();
+        const keydowns = (spy) => spy.mock.calls.filter(([type]) => type === 'keydown').length;
+        expect(keydowns(add) - keydowns(remove)).toBe(1);
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(document.getElementById('mwi-dt-chart-modal')).toBe(null);
+        expect(keydowns(add) - keydowns(remove)).toBe(0);
+        add.mockRestore();
+        remove.mockRestore();
+    });
+
     test('an open pop-out comes down with the panel', async () => {
         const chart = ui.chart;
         chart.createPopoutModal();
