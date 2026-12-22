@@ -1,0 +1,177 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * The rendered settings tab, driven by its own controls, over the real config, schema and settings storage.
+ */
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ store: new Map(), overrides: {}, linkListeners: new Set(), detected: {} }));
+
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: async (key, _store, fallback = null) => (mocks.store.has(key) ? mocks.store.get(key) : fallback),
+        getJSON: async (key, _store, fallback = null) => (mocks.store.has(key) ? mocks.store.get(key) : fallback),
+        parseJSON: (raw, _key, fallback) => {
+            if (raw == null) return fallback;
+            return typeof raw === 'string' ? JSON.parse(raw) : raw;
+        },
+        set: async (key, value) => {
+            mocks.store.set(key, value);
+            return true;
+        },
+        setJSON: async (key, value) => {
+            mocks.store.set(key, structuredClone(value));
+            return true;
+        },
+        setMany: async (entries) => {
+            for (const [key, value] of Object.entries(entries)) mocks.store.set(key, structuredClone(value));
+            return true;
+        },
+        update: async (key, mutate) => {
+            const next = mutate(mocks.store.get(key), mocks.store.has(key));
+            if (next !== undefined) mocks.store.set(key, next);
+            return { written: next !== undefined, value: mocks.store.get(key) };
+        },
+        tryGet: async (key) =>
+            mocks.store.has(key) ? { found: true, value: mocks.store.get(key) } : { found: false, value: null },
+        tryGetAllKeys: async () => [...mocks.store.keys()],
+        delete: async (key) => {
+            mocks.store.delete(key);
+            return true;
+        },
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => 'alice',
+        getCurrentCharacterName: () => 'Alice',
+        getCurrentCharacterGameMode: () => 'standard',
+        getInitClientData: () => ({ itemDetailMap: { '/items/cheese': { name: 'Cheese' } } }),
+        getItemDetails: () => null,
+        on: vi.fn(),
+        off: vi.fn(),
+    },
+}));
+vi.mock('../sync/sync-manager.js', () => ({
+    default: {
+        initialize: async () => {},
+        describeStatus: async () => 'Not linked.',
+        gistLinkState: async () => ({ gistId: null, server: 'test' }),
+        onLinkChange: (listener) => {
+            mocks.linkListeners.add(listener);
+            return () => mocks.linkListeners.delete(listener);
+        },
+    },
+    getSyncTrace: () => [],
+    unlinkRewritesKey: () => false,
+}));
+vi.mock('./custom-price-overrides.js', () => ({
+    getCustomPriceVersion: () => 0,
+    getCustomPriceOverrides: () => mocks.overrides,
+    getCustomPriceOverridesAsync: async () => mocks.overrides,
+    setCustomPriceOverride: async (hrid, level, buy, sell) => {
+        const entry = {};
+        if (buy !== null) entry.buy = buy;
+        if (sell !== null) entry.sell = sell;
+        if (Object.keys(entry).length === 0) delete mocks.overrides[`${hrid}:${level}`];
+        else mocks.overrides[`${hrid}:${level}`] = entry;
+    },
+    removeCustomPriceOverride: async (hrid, level) => {
+        delete mocks.overrides[`${hrid}:${level}`];
+    },
+    initCustomPriceOverrides: async () => {},
+}));
+vi.mock('../../utils/enhancement-config.js', () => ({
+    getDetectedGearSettings: () => mocks.detected,
+    getEnhancingParams: () => ({}),
+}));
+
+import config from '../../core/config.js';
+import { settingsGroups } from '../../core/settings-schema.js';
+import settingsStorage from '../../core/settings-storage.js';
+import settingsUI, { SEARCH_DEBOUNCE_MS } from './settings-ui.js';
+
+const OWN = 'script_settingsMap_alice';
+const COW = 'script_settingsMap_bob';
+
+const gear = Object.entries(settingsGroups.enhancementSimulator.settings).find(([, def]) => def.type === 'enhanceGear');
+
+/** The game's settings panel, then the Toolasha tab put into it the way the watcher does */
+async function openPanel() {
+    // The panel reads storage, so a value set just before has to have landed
+    await settingsStorage.whenSaved();
+    document.body.innerHTML =
+        '<div class="SettingsPanel_tabsComponentContainer_x"><div class="MuiTabs-flexContainer"></div>' +
+        '<div class="TabsComponent_tabPanelsContainer_x"></div></div>';
+    await settingsUI.injectSettingsTab();
+    return document.getElementById('toolasha-settings');
+}
+
+const buttonNamed = (text, root = document) =>
+    [...root.querySelectorAll('button')].find((el) => el.textContent.trim() === text);
+
+function change(input, value) {
+    input.value = value;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+beforeEach(async () => {
+    mocks.store.clear();
+    mocks.overrides = {};
+    settingsUI.collapsedGroups = new Set();
+    settingsUI.panelStateReady = null;
+    vi.stubGlobal('confirm', () => true);
+    vi.stubGlobal('alert', vi.fn());
+    await config.loadSettings();
+});
+
+afterEach(() => {
+    settingsUI.cleanupDOM();
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+});
+
+describe('an enhancing gear level', () => {
+    test.each([
+        ['99', 20],
+        ['-3', 0],
+    ])('typed as %s is saved and shown within the box limits', async (typed, saved) => {
+        const [id] = gear;
+        await openPanel();
+        const level = document.getElementById(`${id}_level`);
+
+        change(level, typed);
+
+        await vi.waitFor(() => expect(config.settingsMap[id].value.level).toBe(saved));
+        expect(level.value).toBe(String(saved));
+    });
+
+    test('emptied keeps the stored level instead of saving +0', async () => {
+        const [id] = gear;
+        config.setSettingValue(id, { ...config.settingsMap[id].value, level: 7 });
+        await openPanel();
+        const level = document.getElementById(`${id}_level`);
+
+        change(level, '');
+
+        await vi.waitFor(() => expect(level.value).toBe('7'));
+        expect(config.settingsMap[id].value.level).toBe(7);
+    });
+});
+
+describe('gear rows after a bulk write turns auto-detect off', () => {
+    test('All Off puts the stored values back on screen', async () => {
+        config.setSetting('enhanceSim_autoDetect', true);
+        const [id] = gear;
+        mocks.detected = { [id]: { enabled: true, level: 14 } };
+        config.setSettingValue(id, { ...config.settingsMap[id].value, level: 3 });
+        const panel = await openPanel();
+        const level = document.getElementById(`${id}_level`);
+        expect(level.value).toBe('14');
+
+        buttonNamed('All Off', panel).click();
+
+        await vi.waitFor(() => expect(level.value).toBe('3'));
+        expect(config.settingsMap.enhanceSim_autoDetect.isTrue).toBe(false);
+    });
+});

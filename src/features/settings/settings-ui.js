@@ -1905,6 +1905,7 @@ class SettingsUI {
         if (!confirmed) return;
 
         const owner = captureBulkOwner();
+        const autoDetected = this._enhanceSimAutoDetectOn();
         const applied = await applyPresets(presetIds, owner, { record: false });
         // Applied for a character that is no longer on screen: applyPreset wrote nothing, so say nothing
         if (!isBulkOwnerCurrent(owner)) return;
@@ -1927,6 +1928,7 @@ class SettingsUI {
         // A preset is a one-shot and a mode is not: whichever modes were on
         // before are still on, and the chips have to keep saying so
         this._refreshModeChips();
+        this._followEnhanceSimAutoDetect(autoDetected);
         this.applyDisabledByState();
         this.applySettingsFilter();
         this._setRestoreVisible(true);
@@ -3034,7 +3036,15 @@ class SettingsUI {
             // row's default never had would flag the row as changed forever
             const value = { enabled: enabledEl?.checked ?? true };
             if (tierEl?.value) value.tier = tierEl.value;
-            value.level = parseInt(levelEl?.value, 10) || 0;
+            // The box's min and max do not bind a typed value, and an emptied box is not a choice of +0
+            const typedLevel = parseInt(levelEl?.value, 10);
+            const keptLevel = this.currentSettings[settingId]?.value?.level ?? 0;
+            value.level = clampToInputRange(
+                Number.isFinite(typedLevel) ? typedLevel : keptLevel,
+                levelEl?.min,
+                levelEl?.max
+            );
+            if (levelEl) levelEl.value = String(value.level);
 
             // Update disabled state on sub-inputs
             const container = enabledEl?.parentElement;
@@ -3670,6 +3680,7 @@ class SettingsUI {
         // The character may have changed while the snapshot saved; its switches are not ours to turn off
         if (!isBulkOwnerCurrent(owner)) return;
 
+        const autoDetected = this._enhanceSimAutoDetectOn();
         const off = {};
         for (const id of Object.keys(snapshot)) off[id] = false;
         writeCheckboxValues(off);
@@ -3680,6 +3691,7 @@ class SettingsUI {
         this._reapplyModes();
         this._syncAllCheckboxInputs();
         this._refreshModeChips();
+        this._followEnhanceSimAutoDetect(autoDetected);
         this.applyDisabledByState();
         this.applySettingsFilter();
         this._setRestoreVisible(true, restoreBtn);
@@ -3696,6 +3708,7 @@ class SettingsUI {
         const snapshot = await loadBulkSnapshot(owner);
         if (!snapshot || !isBulkOwnerCurrent(owner)) return;
 
+        const autoDetected = this._enhanceSimAutoDetectOn();
         writeCheckboxValues(snapshot);
         for (const [id, value] of Object.entries(snapshot)) {
             if (this.currentSettings[id]) this.currentSettings[id].isTrue = value;
@@ -3706,9 +3719,28 @@ class SettingsUI {
         this._syncAllCheckboxInputs();
         // Restore undoes the last bulk write, which never included a mode
         this._refreshModeChips();
+        this._followEnhanceSimAutoDetect(autoDetected);
         this.applyDisabledByState();
         this.applySettingsFilter();
         this._setRestoreVisible(false, restoreBtn);
+    }
+
+    /** @returns {boolean} Whether the enhancement simulator is showing detected gear */
+    _enhanceSimAutoDetectOn() {
+        return Boolean(this.config.settingsMap.enhanceSim_autoDetect?.isTrue);
+    }
+
+    /**
+     * After a bulk write, swap the gear rows between detected and stored values if it moved auto-detect. Left
+     * showing detected gear with auto-detect off, the next edit of a row saved what was on screen.
+     * @param {boolean} wasOn - Auto-detect before the write
+     */
+    _followEnhanceSimAutoDetect(wasOn) {
+        const on = this._enhanceSimAutoDetectOn();
+        if (on === wasOn) return;
+        if (on) this.populateEnhanceSimFromDetection();
+        else this.restoreEnhanceSimSavedValues();
+        this.updateEnhanceSimSummary();
     }
 
     /**
