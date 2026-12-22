@@ -30,6 +30,14 @@ vi.mock('../../core/config.js', () => ({
         }),
     },
 }));
+// What the game has sent: the last order-book push and the character's own listings
+const game = vi.hoisted(() => ({ books: null, listings: [] }));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getLastOrderBooks: () => game.books,
+        getMarketListings: () => [...game.listings],
+    },
+}));
 vi.mock('../../core/dom-observer.js', () => ({
     default: {
         onClass: () => {
@@ -42,6 +50,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 
 import config from '../../core/config.js';
+import { buildOrderBooksUpdated, buildPlacedListing } from '../../__fixtures__/wire/market.js';
 import autoFillPrice, { tradableRangeFrom, clampToRange } from './auto-fill-price.js';
 
 describe('reading the tradable range off the modal', () => {
@@ -653,5 +662,203 @@ describe('toggling fillMarketOrderPrice mid-session', () => {
 
         settingListeners.get('fillMarketOrderPrice')(false);
         expect(domObserverCalls.unregistered).toBe(unregisteredBefore + 1);
+    });
+});
+
+describe('the best order is your own listing', () => {
+    const ITEM = '/items/cheese';
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        autoFillPrice.processedModals = new WeakSet();
+        config.getSettingValue.mockImplementation((key, fallback) => {
+            if (key === 'market_autoFillSellStrategy') return 'undercut';
+            if (key === 'market_autoFillBuyStrategy') return 'outbid';
+            return fallback;
+        });
+    });
+
+    afterEach(() => {
+        autoFillPrice.timerRegistry.clearAll();
+        vi.useRealTimers();
+        config.getSettingValue.mockImplementation((_key, fallback) => fallback);
+        game.books = null;
+        game.listings = [];
+        document.body.innerHTML = '';
+    });
+
+    const row = (listingId, price, quantity = 5) => ({ listingId, price, quantity });
+    const own = (id, overrides = {}) =>
+        buildPlacedListing({ id, itemHrid: ITEM, price: 724, orderQuantity: 91007, filledQuantity: 3, ...overrides });
+
+    /** Send a book with the given asks and bids per enhancement level */
+    const sendBook = (levels, itemHrid = ITEM) => {
+        game.books = buildOrderBooksUpdated({
+            marketItemOrderBooks: {
+                itemHrid,
+                orderBooks: levels.map((level) => ({ asks: [], bids: [], ...level })),
+            },
+        });
+    };
+
+    /**
+     * Open a listing form the way the observer hands it over, and report which step buttons were pressed.
+     * @param {'buy'|'sell'} side
+     * @param {Object} [options]
+     * @param {number|null} [options.level] - The form's Enhancement Level field, null for none
+     */
+    const openForm = (side, { level = null } = {}) => {
+        const { modal, clicks } = orderModalWithPriceRow({
+            header: side === 'sell' ? 'Sell Listing' : 'Buy Listing',
+            price: '724',
+        });
+        const levelField =
+            level === null
+                ? ''
+                : `<div><div>Enhancement Level</div><div><input type="text" value="${level}"></div></div>`;
+        modal.insertAdjacentHTML(
+            'afterbegin',
+            `<div class="Item_itemContainer__x"><svg><use href="/static/media/items_sprite.svg#cheese"></use></svg></div>
+            ${levelField}
+            <div>Best ${side === 'sell' ? 'Sell' : 'Buy'} Offer:
+                <span class="MarketplacePanel_bestPrice__1qP2x">724</span></div>`
+        );
+
+        autoFillPrice.handleOrderModal(modal);
+        vi.advanceTimersByTime(200);
+        return clicks;
+    };
+
+    const SIDES = [
+        ['sell', 'asks', true, '-', 960],
+        ['buy', 'bids', false, '+', 500],
+    ];
+
+    describe.each(SIDES)('%s listing', (side, key, isSell, step, nextPrice) => {
+        const mine = (id, overrides = {}) => own(id, { isSell, ...overrides });
+
+        test('own order alone at the best price is matched', () => {
+            sendBook([{ [key]: [row(590115, 724, 91004), row(960001, nextPrice)] }]);
+            game.listings = [mine(590115)];
+            expect(openForm(side)).toEqual([]);
+        });
+
+        test('several own orders at the best price are all matched', () => {
+            sendBook([{ [key]: [row(1, 724), row(2, 724), row(3, 724)] }]);
+            game.listings = [mine(1), mine(2), mine(3)];
+            expect(openForm(side)).toEqual([]);
+        });
+
+        test('another player at the same price still gets stepped past', () => {
+            sendBook([{ [key]: [row(1, 724), row(2, 724)] }]);
+            game.listings = [mine(1)];
+            expect(openForm(side)).toEqual([step]);
+        });
+
+        test('own listing second best keeps the step', () => {
+            sendBook([{ [key]: [row(2, 724), row(1, nextPrice)] }]);
+            game.listings = [mine(1, { price: nextPrice })];
+            expect(openForm(side)).toEqual([step]);
+        });
+
+        test('own listing at another enhancement level does not count', () => {
+            sendBook([{ [key]: [row(1, 724)] }, {}, {}, {}, {}, { [key]: [row(2, 724)] }]);
+            game.listings = [mine(1)];
+            expect(openForm(side, { level: 5 })).toEqual([step]);
+        });
+
+        test("the form's level is read, not level 0", () => {
+            sendBook([{ [key]: [row(2, 724)] }, {}, {}, {}, {}, { [key]: [row(1, 724)] }]);
+            game.listings = [mine(1, { enhancementLevel: 5 })];
+            expect(openForm(side, { level: 5 })).toEqual([]);
+        });
+
+        test.each([
+            ['at the badge level is matched', 5, []],
+            ['only at +0 keeps the step', 0, [step]],
+        ])('with no level field on the form, own best %s', (_name, ownLevel, expected) => {
+            document.body.innerHTML =
+                '<div class="MarketplacePanel_currentItem__x"><div class="Item_enhancementLevel__x">+5</div></div>';
+            const levels = [{ [key]: [row(2, 724)] }, {}, {}, {}, {}, { [key]: [row(3, 724)] }];
+            levels[ownLevel] = { [key]: [row(1, 724)] };
+            sendBook(levels);
+            game.listings = [mine(1, { enhancementLevel: ownLevel })];
+            expect(openForm(side)).toEqual(expected);
+        });
+
+        test.each([
+            ['cancelled with a refund still to claim', { status: '/market_listing_status/cancelled' }],
+            ['filled and uncollected', { status: '/market_listing_status/filled', filledQuantity: 91007 }],
+        ])('an own listing that is %s does not count', (_name, overrides) => {
+            sendBook([{ [key]: [row(1, 724)] }]);
+            game.listings = [mine(1, overrides)];
+            expect(openForm(side)).toEqual([step]);
+        });
+
+        test('a book for another item keeps the step', () => {
+            sendBook([{ [key]: [row(1, 724)] }], '/items/milk');
+            game.listings = [mine(1)];
+            expect(openForm(side)).toEqual([step]);
+        });
+
+        test('no book keeps the step', () => {
+            game.listings = [mine(1)];
+            expect(openForm(side)).toEqual([step]);
+        });
+
+        test('an empty side keeps the step', () => {
+            game.listings = [mine(1)];
+            sendBook([{}]);
+            expect(openForm(side)).toEqual([step]);
+        });
+
+        test('a row without an id at the best price keeps the step', () => {
+            game.listings = [mine(1)];
+            sendBook([{ [key]: [row(1, 724), { price: 724, quantity: 2 }] }]);
+            expect(openForm(side)).toEqual([step]);
+        });
+
+        test('a full window of own rows at the best price may hide others, so the step stays', () => {
+            const rows = Array.from({ length: 20 }, (_, index) => row(index + 1, 724));
+            sendBook([{ [key]: rows }]);
+            game.listings = rows.map(({ listingId }) => mine(listingId));
+            expect(openForm(side)).toEqual([step]);
+        });
+    });
+
+    test("buy undercut leaves your own best bid's price too", () => {
+        config.getSettingValue.mockImplementation((key) =>
+            key === 'market_autoFillBuyStrategy' ? 'undercut' : 'match'
+        );
+        sendBook([{ bids: [row(1, 724)] }]);
+        game.listings = [own(1, { isSell: false })];
+        expect(openForm('buy')).toEqual([]);
+    });
+
+    test('follow on Patient \u22121 matches your own best ask', () => {
+        const values = {
+            market_autoFillSellStrategy: 'follow',
+            profitCalc_pricingMode: 'optimistic',
+            profitCalc_patientTickSell: true,
+        };
+        config.getSettingValue.mockImplementation((key, fallback) => values[key] ?? fallback);
+        sendBook([{ asks: [row(1, 724)] }]);
+        game.listings = [own(1)];
+        expect(openForm('sell')).toEqual([]);
+
+        game.listings = [];
+        autoFillPrice.processedModals = new WeakSet();
+        document.body.innerHTML = '';
+        expect(openForm('sell')).toEqual(['-']);
+    });
+
+    test('with auto-fill off (Iron Cow locks it) no form is watched at all', () => {
+        config.getSetting.mockReturnValue(false);
+        const registered = domObserverCalls.registered;
+        expect(autoFillPrice.isInitialized).toBe(false);
+        autoFillPrice.initialize();
+        expect(autoFillPrice.isInitialized).toBe(false);
+        expect(domObserverCalls.registered).toBe(registered);
+        config.getSetting.mockReturnValue(true);
     });
 });
