@@ -22,6 +22,13 @@ const storageMock = vi.hoisted(() => {
             else store.set(key, next);
             return true;
         }),
+        // One transaction over several keys, as the real one: nothing lands between its read and its write
+        updateMany: async (_storeName, keys, mutate) => {
+            const read = (key) => (store.has(key) ? structuredClone(store.get(key)) : undefined);
+            const entries = mutate(Object.fromEntries(keys.map((key) => [key, read(key)])));
+            for (const [key, value] of Object.entries(entries || {})) store.set(key, structuredClone(value));
+            return { written: Object.keys(entries || {}) };
+        },
         getMany: vi.fn(async (keys) => new Map(keys.map((key) => [key, store.has(key) ? store.get(key) : null]))),
         delete: vi.fn(async (key) => {
             store.delete(key);

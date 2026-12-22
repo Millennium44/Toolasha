@@ -162,6 +162,22 @@ describe('displayQueueLength (trade-stats overlay off — original, unlabeled la
         vi.useRealTimers();
     });
 
+    test('a device clock behind the server never reads the queue shorter than the orders on screen', () => {
+        const container = buttonContainer();
+        const last = new Date('2026-01-01T10:00:00Z').getTime();
+        vi.useFakeTimers();
+        // Five minutes behind the newest listing, on a book that filled its 20 rows in one minute
+        vi.setSystemTime(last - 5 * 60 * 1000);
+        const listings = Array.from({ length: 20 }, (_, i) =>
+            askListing(100, 1, new Date(last - 60_000 + (60_000 * i) / 19).toISOString())
+        );
+
+        queueLengthEstimator.displayQueueLength(container, listings, true);
+
+        expect(container.querySelector('.mwi-queue-length-ask').textContent).toMatch(/^20( |$)/);
+        vi.useRealTimers();
+    });
+
     test('20 listings where the 20th differs in price from the 1st is not treated as saturated', () => {
         const container = buttonContainer();
         const listings = Array.from({ length: 20 }, (_, i) => askListing(100 + i, 1, '2026-01-01T00:00:00Z'));

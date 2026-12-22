@@ -292,6 +292,8 @@ class DOMObserver {
                 continue;
             }
             for (const match of matched) {
+                // Its own callback may have unregistered it (a one-shot): no further matches
+                if (handler.dead) break;
                 this._run(handler, handler.onMatch, match, mutation);
             }
         }

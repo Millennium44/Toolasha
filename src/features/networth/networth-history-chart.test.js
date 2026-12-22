@@ -595,6 +595,73 @@ describe('the rate divides by the span its change covers', () => {
     });
 });
 
+describe('which ranges measure to the live net worth', () => {
+    const HOUR = 3_600_000;
+    const NOW = new Date(2026, 10, 28, 12).getTime();
+    const statsText = () => document.getElementById('mwi-nw-chart-stats').textContent;
+    const stat = (prefix) =>
+        [...document.querySelectorAll('#mwi-nw-chart-stats span')].find((s) => s.textContent.startsWith(prefix));
+    const point = (day, total) => ({
+        t: new Date(2026, 10, day, 12).getTime(),
+        total,
+        nonExcluded: total - 100_000_000,
+    });
+    const history = [
+        point(20, 1_000_000_000),
+        point(21, 1_100_000_000),
+        { t: NOW - HOUR, total: 1_500_000_000, nonExcluded: 1_400_000_000 },
+    ];
+
+    beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(NOW);
+        getHistory.mockReturnValue(history);
+        networthHistoryChart.networthFeature = {
+            currentData: { totalNetworth: 1_900_000_000, excluded: { total: 100_000_000 } },
+        };
+        await networthHistoryChart.openModal();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        networthHistoryChart.networthFeature = null;
+    });
+
+    const pick = (from, to) => {
+        const inputs = { 'mwi-nw-date-from': from, 'mwi-nw-date-to': to };
+        for (const [id, value] of Object.entries(inputs)) document.getElementById(id).value = value;
+        document.getElementById('mwi-nw-date-to').dispatchEvent(new Event('change'));
+    };
+
+    test('a custom range that ended in the past measures to its own last reading', () => {
+        pick('2026-11-20', '2026-11-21');
+
+        // +100M over the 24 h between the two readings, not +1,000M up to now
+        expect(stat('Last Range').textContent).toContain('+100.00M');
+        expect(stat('Rate:').textContent).toContain('+4.17M/hr');
+        expect(stat('Rate:').title).toBe('From the first to the last reading in this range, 24.0 h');
+        expect(statsText()).not.toContain('+1.00B');
+    });
+
+    test.each([
+        ['ending today', () => pick('2026-11-20', '2026-11-28')],
+        ['with no end date', () => pick('2026-11-20', '')],
+        ['of all history', () => document.querySelector('.mwi-nw-range-btn[data-range="all"]').click()],
+        ['of 30 days', () => document.querySelector('.mwi-nw-range-btn[data-range="30d"]').click()],
+    ])('a range %s still measures to the live figure', (_name, choose) => {
+        choose();
+
+        expect(statsText()).toContain('+1.00B');
+        expect(stat('Rate:').title).toContain('h ago');
+    });
+
+    test.each(['24h', '7d'])('the %s range still measures to the live figure', (range) => {
+        document.querySelector(`.mwi-nw-range-btn[data-range="${range}"]`).click();
+
+        // 24h holds only the reading an hour old; 7d reaches back to the 21st
+        expect(statsText()).toContain(range === '24h' ? '+500.00M' : '+900.00M');
+    });
+});
+
 describe('picking dates and then pressing a toggle', () => {
     /** Open the chart, pick a From date, press Connect Gaps; returns the prefs that press saved */
     async function pickDateThenToggle() {

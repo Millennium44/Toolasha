@@ -10,7 +10,8 @@ import { pricesMoved } from '../../utils/price-change.js';
 import * as houseCostCalculator from '../../utils/house-cost-calculator.js';
 import { coinFormatter, formatWithSeparator } from '../../utils/formatters.js';
 import dataManager from '../../core/data-manager.js';
-import { effectiveInventory } from '../../utils/inventory-reservations.js';
+import { effectiveInventory, heldInInventory } from '../../utils/inventory-reservations.js';
+import { unclaimedBoughtCount } from '../../utils/material-calculator.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { testerShopEnabled } from '../../utils/tester-shop.js';
@@ -207,6 +208,29 @@ function supportsHasSelector() {
  */
 const TAB_OWNER = 'house-cost';
 
+/**
+ * Units of a material this house bill can count on: the bag, plus what the player's own buy orders have bought
+ * and not yet claimed (as every other missing-materials figure counts them), less other plans' claims.
+ * @param {string} itemHrid - Material
+ * @returns {number} Units
+ */
+function heldForHouse(itemHrid) {
+    return effectiveInventory(itemHrid, 0, { held: heldInInventory(itemHrid) + unclaimedBoughtCount(itemHrid) });
+}
+
+/**
+ * Hover text for a material that is only enough counting units still waiting on the player's buy orders: the game
+ * takes materials from the bag only.
+ * @param {string} itemHrid - Material
+ * @param {number} required - Units the upgrade takes
+ * @returns {string} The note, or '' when the bag covers it or the material is short anyway
+ */
+function claimNote(itemHrid, required) {
+    if (heldForHouse(itemHrid) < required) return '';
+    const toClaim = required - heldInInventory(itemHrid);
+    return toClaim > 0 ? `${formatWithSeparator(toClaim)} to claim from your buy orders before you can upgrade` : '';
+}
+
 class HouseCostDisplay {
     constructor() {
         this.isActive = false;
@@ -286,6 +310,8 @@ class HouseCostDisplay {
         // Listen for inventory changes to refresh the cumulative display
         this._itemsUpdatedHandler = () => this._onInventoryChanged();
         dataManager.on('items_updated', this._itemsUpdatedHandler);
+        // A buy order filling moves no inventory until it is claimed, but it is stock the bill counts
+        dataManager.on('market_listings_updated', this._itemsUpdatedHandler);
 
         // Listen for house room level changes to refresh the dropdown and display
         this._houseRoomsUpdatedHandler = () => this._onHouseRoomUpdated();
@@ -685,7 +711,7 @@ class HouseCostDisplay {
             return;
         }
 
-        const inventoryCount = effectiveInventory(materialData.itemHrid, 0);
+        const inventoryCount = heldForHouse(materialData.itemHrid);
         const hasEnough = inventoryCount >= materialData.count;
         const amountNeeded = Math.max(0, materialData.count - inventoryCount);
 
@@ -708,6 +734,9 @@ class HouseCostDisplay {
             <span style="color: ${config.COLOR_ACCENT}; font-weight: bold;">= ${coinFormatter(materialData.totalValue)}</span>
             <span style="color: ${hasEnough ? '#4ade80' : '#f87171'}; margin-left: auto; text-align: right;">${coinFormatter(amountNeeded)}</span>
         `;
+
+        const note = claimNote(materialData.itemHrid, materialData.count);
+        if (note) pricingCell.title = note;
 
         // Insert immediately after the item badge
         itemContainer.after(pricingCell);
@@ -980,7 +1009,7 @@ class HouseCostDisplay {
      */
     appendMaterialRow(container, material) {
         const itemName = houseCostCalculator.getItemName(material.itemHrid);
-        const inventoryCount = effectiveInventory(material.itemHrid, 0);
+        const inventoryCount = heldForHouse(material.itemHrid);
         const hasEnough = inventoryCount >= material.count;
         const amountNeeded = Math.max(0, material.count - inventoryCount);
         const isCoin = material.itemHrid === '/items/coin';
@@ -1049,6 +1078,8 @@ class HouseCostDisplay {
         `;
         missingSpan.textContent = `Missing: ${coinFormatter(amountNeeded)}`;
         row.appendChild(missingSpan);
+        const note = claimNote(material.itemHrid, material.count);
+        if (note) row.title = note;
 
         container.appendChild(row);
     }
@@ -1064,9 +1095,8 @@ class HouseCostDisplay {
 
         // Process all materials (skip coins)
         for (const material of costData.materials) {
-            // Only count items in inventory (not equipped) with no enhancement
             // Enhanced items and equipped items cannot be used for house construction
-            const have = effectiveInventory(material.itemHrid, 0);
+            const have = heldForHouse(material.itemHrid);
             const missingAmount = Math.max(0, material.count - have);
 
             // Only include if missing > 0
@@ -1428,6 +1458,8 @@ class HouseCostDisplay {
 
         for (const tab of this.currentMaterialsTabs) {
             const itemHrid = tab.getAttribute('data-item-hrid');
+            // The "× All" control shares this list and has a badge, but no material
+            if (!itemHrid) continue;
             const material = updatedMaterials.find((m) => m.itemHrid === itemHrid);
 
             const badgeSpan = tab.querySelector('[class*="TabsComponent_badge"]');
@@ -1505,6 +1537,7 @@ class HouseCostDisplay {
         // Remove inventory listener
         if (this._itemsUpdatedHandler) {
             dataManager.off('items_updated', this._itemsUpdatedHandler);
+            dataManager.off('market_listings_updated', this._itemsUpdatedHandler);
             this._itemsUpdatedHandler = null;
         }
 

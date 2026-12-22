@@ -684,6 +684,15 @@ describe('the daily net worth calendar section', () => {
         expect(section.querySelector('.mwi-nw-calendar-grid')).toBeTruthy();
     });
 
+    test('a day holding a setting change names it and is colored by what was earned', () => {
+        const marker = { step: 5000, changes: [{ id: 'networth_x', from: false, to: true, step: 5000 }] };
+        const { section } = openCalendar([at(8, 20, 20, 1000), { ...at(8, 21, 20, 5900), marker }]);
+        const cell = section.querySelector('.mwi-nw-calendar-cell[data-day="2026-08-21"]');
+
+        expect(cell.className).toContain('mwi-nw-calendar-cell-loss');
+        expect(cell.title).toContain('Leaves out a setting change of +');
+    });
+
     test('a panel drawn without a series has no calendar at all', () => {
         expect(buildPanelBody(attribution()).querySelector('.mwi-nw-calendar-section')).toBeNull();
     });

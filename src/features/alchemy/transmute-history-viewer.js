@@ -2697,6 +2697,10 @@ class TransmuteHistoryViewer {
         }
 
         const stored = await transmuteHistoryTracker.loadStoredSessions();
+        if (transmuteHistoryTracker.storedHistoryUnreadable()) {
+            alert('Import cancelled: your stored history could not be read, so nothing was written. Try again.');
+            return;
+        }
 
         if (
             dataManager.getCurrentCharacterId() !== charIdBefore ||
@@ -2727,7 +2731,10 @@ class TransmuteHistoryViewer {
             return;
         }
 
-        const written = await transmuteHistoryTracker.importSessions(plan.merged);
+        const written = await transmuteHistoryTracker.importSessions(
+            plan.merged,
+            envelope.sessions.map((session) => session.id)
+        );
         if (!written) {
             alert('Import failed: the sessions could not be written to storage. Nothing changed.');
             return;
@@ -2738,6 +2745,14 @@ class TransmuteHistoryViewer {
         this.profitCache.clear();
         this.applyFilters();
         if (this.modal) this.renderTable();
+
+        if (written === 'partial') {
+            alert(
+                'Import only partly saved: the sessions were written, but the record of what you had deleted was not ' +
+                    'updated, so deleted sessions may disappear again on reload. Import the file again.'
+            );
+            return;
+        }
 
         alert(`Import complete: ${plan.replaced} replaced, ${plan.added} added, ${plan.unchanged} unchanged.`);
     }

@@ -1001,7 +1001,8 @@ class PopOutChat {
       messageBuffer = data.messageBuffer || {};
       nameEl.textContent = characterName ? '— ' + characterName : '';
       setBlockedCount(data.blockedCount);
-      panes.forEach(p => refreshPaneSelect(p));
+      // The panes were drawn before this arrived, with nothing to show: draw the backlog into them
+      panes.forEach(p => { refreshPaneSelect(p); refilterPane(p); });
       resetPingWatchdog();
       return;
     }

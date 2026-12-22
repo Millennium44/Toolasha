@@ -40,6 +40,7 @@ vi.mock('./decompose-history-tracker.js', () => ({
         get activeSession() {
             return trackerState.activeSession;
         },
+        storedHistoryUnreadable: () => false,
         loadStoredSessions: async () => trackerState.stored,
         loadSessions: async () => trackerState.stored,
         importSessions: async (sessions) => {

@@ -26,6 +26,8 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({ houseRoomDetailMap: game.details, itemDetailMap: game.items }),
         getCombinedData: () => game.combined,
+        getInventory: () => game.combined?.characterItems,
+        getMarketListings: () => game.listings || [],
         getCurrentCharacterId: () => game.characterId ?? 'char1',
         getCurrentCharacterGameMode: () => 'standard',
         getItemDetails: (hrid) => ({ name: hrid.split('/').pop() }),
@@ -84,7 +86,8 @@ const { housesPanel } = await import('./house-affordability.js');
 
 /** Draw the real panel render against a given inventory and read what the detail pane says */
 function detailText(items) {
-    game.combined = { characterHouseRoomMap: {}, characterItems: items };
+    const bagged = items.map((item) => ({ itemLocationHrid: '/item_locations/inventory', ...item }));
+    game.combined = { characterHouseRoomMap: {}, characterItems: bagged };
     housesPanel.gridEl = document.createElement('div');
     housesPanel.detailEl = document.createElement('div');
     housesPanel.titleEl = document.createElement('span');
@@ -149,6 +152,52 @@ describe('the Houses panel says what is still missing', () => {
         expect(text).toContain('5670 ask');
         expect(text).not.toContain('5670 ask (+');
         expect(text).toContain('5600 bid (+1 unpriced)');
+    });
+
+    test('a listed copy is not stock, and unclaimed buy-order fills are', () => {
+        game.prices = { '/items/birch_lumber': 2, '/items/mystery_goo': 10 };
+        game.listings = [{ itemHrid: '/items/mystery_goo', unclaimedItemCount: 7, isSell: false }];
+        const text = detailText([
+            { itemHrid: '/items/coin', count: 9000 },
+            { itemHrid: '/items/birch_lumber', count: 300, itemLocationHrid: '/item_locations/market_listing' },
+            { itemHrid: '/items/birch_lumber', count: 100 },
+        ]);
+        game.listings = [];
+        // 200 lumber short at 2; the goo is all bought
+        expect(text).toContain('Missing materials cost about 400');
+        expect(text).toContain('100 / 300');
+        expect(text).toContain('7 / 7');
+    });
+
+    test.each([
+        ['all in the bag', 300, 0, 'Enough birch_lumber in hand.', 'Every material is already in hand'],
+        [
+            'part unclaimed',
+            260,
+            40,
+            'Enough birch_lumber, 40 to claim from your buy orders.',
+            'Every material is ready once you claim your buy orders',
+        ],
+        [
+            'all unclaimed',
+            0,
+            300,
+            'Enough birch_lumber, 300 to claim from your buy orders.',
+            'Every material is ready once you claim your buy orders',
+        ],
+        ['still short', 100, 40, 'Short 160 birch_lumber', 'Missing materials cost about'],
+    ])('a claim is asked for where it is what makes enough: %s', (_, bag, bought, lineTitle, footer) => {
+        game.prices = { '/items/birch_lumber': 2, '/items/mystery_goo': 10 };
+        game.listings = [{ itemHrid: '/items/birch_lumber', unclaimedItemCount: bought, isSell: false }];
+        const text = detailText([
+            { itemHrid: '/items/coin', count: 9000 },
+            { itemHrid: '/items/birch_lumber', count: bag },
+            { itemHrid: '/items/mystery_goo', count: 7 },
+        ]);
+        game.listings = [];
+        const titles = [...housesPanel.detailEl.querySelectorAll('[title]')].map((el) => el.title);
+        expect(titles.filter((title) => title.startsWith(lineTitle))).toHaveLength(1);
+        expect(text).toContain(footer);
     });
 
     test('everything held says so', () => {

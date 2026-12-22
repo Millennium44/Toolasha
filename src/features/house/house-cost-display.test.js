@@ -13,6 +13,7 @@ const itemDetailMap = Object.fromEntries(MATERIALS.map((m, i) => [m.itemHrid, { 
 
 const inventoryState = vi.hoisted(() => ({
     items: [],
+    listings: [],
     reserved: new Map(),
     marketListeners: [],
     gameListeners: {},
@@ -47,6 +48,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({ itemDetailMap }),
         getInventory: () => inventoryState.items,
+        getMarketListings: () => inventoryState.listings,
         on: (event, handler) => {
             (inventoryState.gameListeners[event] ||= []).push(handler);
         },
@@ -60,16 +62,28 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../utils/inventory-reservations.js', () => ({
     onReservationsChanged: () => () => {},
-    effectiveInventory: (itemHrid, enhancementLevel = 0) => {
-        const held = inventoryState.items
+    heldInInventory: (itemHrid, enhancementLevel = 0) =>
+        inventoryState.items
             .filter(
                 (item) =>
                     item.itemHrid === itemHrid &&
                     item.itemLocationHrid === '/item_locations/inventory' &&
                     (item.enhancementLevel || 0) === enhancementLevel
             )
-            .reduce((sum, item) => sum + item.count, 0);
-        return Math.max(0, held - (inventoryState.reserved.get(`${itemHrid}:${enhancementLevel}`) || 0));
+            .reduce((sum, item) => sum + item.count, 0),
+    effectiveInventory: (itemHrid, enhancementLevel = 0, { held } = {}) => {
+        // As the real one: a caller that passes no count of its own gets the bag's
+        const owned =
+            held ??
+            inventoryState.items
+                .filter(
+                    (item) =>
+                        item.itemHrid === itemHrid &&
+                        item.itemLocationHrid === '/item_locations/inventory' &&
+                        (item.enhancementLevel || 0) === enhancementLevel
+                )
+                .reduce((sum, item) => sum + item.count, 0);
+        return Math.max(0, owned - (inventoryState.reserved.get(`${itemHrid}:${enhancementLevel}`) || 0));
     },
 }));
 
@@ -119,6 +133,7 @@ function deferred() {
 beforeEach(() => {
     document.body.innerHTML = '';
     inventoryState.items = [];
+    inventoryState.listings = [];
     inventoryState.reserved = new Map();
     inventoryState.marketListeners = [];
     inventoryState.gameListeners = {};
@@ -883,5 +898,98 @@ describe('pricing setting listeners', () => {
         } finally {
             houseCostDisplay.disable();
         }
+    });
+});
+
+describe('materials a buy order has bought but not claimed', () => {
+    const openModal = async () => {
+        houseCostDisplay.disable();
+        houseCostDisplay.initialize();
+        const modal = document.createElement('div');
+        const costs = document.createElement('div');
+        costs.className = 'HousePanel_costs__test';
+        modal.appendChild(costs);
+        document.body.appendChild(modal);
+        await houseCostDisplay.addCostColumn(costs, '/house_rooms/mystical_study', modal);
+        return modal;
+    };
+    const listing = (itemHrid, unclaimedItemCount, isSell = false) => ({ itemHrid, unclaimedItemCount, isSell });
+    const fire = async () => {
+        for (const handler of inventoryState.gameListeners.market_listings_updated || []) await handler({});
+    };
+    const tabFor = (itemHrid) => {
+        const tab = document.createElement('button');
+        tab.setAttribute('data-item-hrid', itemHrid);
+        tab.innerHTML = '<span class="TabsComponent_badge__x"></span>';
+        return tab;
+    };
+
+    afterEach(() => {
+        houseCostDisplay.currentMaterialsTabs.length = 0;
+        houseCostDisplay.disable();
+    });
+
+    test('a fill counts as held in the open modal and on its tab as soon as the order fills', async () => {
+        inventoryState.items = [
+            { itemHrid: '/items/mat_0', itemLocationHrid: '/item_locations/inventory', count: 100 },
+        ];
+        const modal = await openModal();
+        const tab = tabFor('/items/mat_0');
+        houseCostDisplay.currentMaterialsTabs.push(tab);
+        expect(modal.textContent).toContain('Missing: 900');
+
+        // Two buy orders for the material, and a sell order that says nothing about stock
+        inventoryState.listings = [
+            listing('/items/mat_0', 250),
+            listing('/items/mat_0', 150),
+            listing('/items/mat_0', 999, true),
+        ];
+        await fire();
+
+        expect(modal.textContent).toContain('500 / 1,000');
+        expect(modal.textContent).toContain('Missing: 500');
+        expect(tab.getAttribute('data-missing-quantity')).toBe('500');
+    });
+
+    test('the × All control is skipped and the open modal still redraws', async () => {
+        const modal = await openModal();
+        const clearAll = document.createElement('button');
+        clearAll.innerHTML = '<span class="TabsComponent_badge__x">× All</span>';
+        houseCostDisplay.currentMaterialsTabs.push(clearAll);
+        inventoryState.items = [
+            { itemHrid: '/items/mat_0', itemLocationHrid: '/item_locations/inventory', count: 1000 },
+        ];
+
+        await houseCostDisplay._itemsUpdatedHandler();
+
+        expect(clearAll.textContent).toBe('× All');
+        expect(modal.textContent).toContain('Missing: 0');
+    });
+
+    test.each([
+        ['all in the bag', 1000, 0, 0, ''],
+        ['part unclaimed', 960, 40, 0, '40 to claim from your buy orders before you can upgrade'],
+        ['all unclaimed', 0, 1000, 0, '1,000 to claim from your buy orders before you can upgrade'],
+        ['still short', 100, 400, 500, ''],
+    ])('the hover asks for a claim only when it makes the material enough: %s', async (_, bag, bought, short, note) => {
+        inventoryState.items = [
+            { itemHrid: '/items/mat_0', itemLocationHrid: '/item_locations/inventory', count: bag },
+        ];
+        inventoryState.listings = [listing('/items/mat_0', bought)];
+        const modal = await openModal();
+        const row = [...modal.querySelectorAll('span')].find((span) => span.textContent === 'Mat 0').parentElement;
+
+        expect(row.textContent).toContain(`Missing: ${short}`);
+        expect(row.title).toBe(note);
+
+        const badge = document.createElement('span');
+        document.createElement('div').appendChild(badge);
+        houseCostDisplay.addPricingCell(null, badge, {
+            itemHrid: '/items/mat_0',
+            count: 1000,
+            marketPrice: 10,
+            totalValue: 10_000,
+        });
+        expect(badge.nextElementSibling.title).toBe(note);
     });
 });

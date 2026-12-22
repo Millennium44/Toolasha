@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Restored alchemy sessions with two tabs open
+
+- A session you restore from a backup file in one tab is no longer lost when another open tab, where you had deleted it, records its next session.
+- Importing a file no longer brings back a large batch of sessions you had deleted.
+
+### Imported alchemy sessions stay
+
+- Alchemy sessions imported from a backup file after you had deleted or cleared them vanished on the next read. They stay now.
+
+### House upgrades count filled buy orders
+
+- House costs and Missing Mats no longer ask you to buy materials your buy orders have filled but you have not claimed yet.
+- They say how much is still to claim before you can upgrade.
+- The Houses panel no longer counts a listed or worn item as one you can spend.
+
+### Net worth dates and calendar
+
+- A date range that ends in the past shows the change and rate for those dates only, not up to today.
+- The calendar no longer counts a setting change as money earned or lost.
+
+### Pop-out chat opens with its messages
+
+- The pop-out chat window shows earlier messages when it opens. Its panes were empty until someone spoke.
+
 ### Every chest you open is counted
 
 - Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.

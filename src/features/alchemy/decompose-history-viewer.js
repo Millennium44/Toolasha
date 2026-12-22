@@ -2358,6 +2358,10 @@ class DecomposeHistoryViewer {
         }
 
         const stored = await decomposeHistoryTracker.loadStoredSessions();
+        if (decomposeHistoryTracker.storedHistoryUnreadable()) {
+            alert('Import cancelled: your stored history could not be read, so nothing was written. Try again.');
+            return;
+        }
 
         if (
             dataManager.getCurrentCharacterId() !== charIdBefore ||
@@ -2388,7 +2392,10 @@ class DecomposeHistoryViewer {
             return;
         }
 
-        const written = await decomposeHistoryTracker.importSessions(plan.merged);
+        const written = await decomposeHistoryTracker.importSessions(
+            plan.merged,
+            envelope.sessions.map((session) => session.id)
+        );
         if (!written) {
             alert('Import failed: the sessions could not be written to storage. Nothing changed.');
             return;
@@ -2399,6 +2406,14 @@ class DecomposeHistoryViewer {
         this.profitCache.clear();
         this.applyFilters();
         if (this.modal) this.renderTable();
+
+        if (written === 'partial') {
+            alert(
+                'Import only partly saved: the sessions were written, but the record of what you had deleted was not ' +
+                    'updated, so deleted sessions may disappear again on reload. Import the file again.'
+            );
+            return;
+        }
 
         alert(`Import complete: ${plan.replaced} replaced, ${plan.added} added, ${plan.unchanged} unchanged.`);
     }
