@@ -89,6 +89,7 @@ vi.mock('../../utils/enhancement-config.js', () => ({
 import config from '../../core/config.js';
 import { settingsGroups } from '../../core/settings-schema.js';
 import settingsStorage from '../../core/settings-storage.js';
+import { IRON_COW_SETTINGS } from './iron-cow-mode.js';
 import settingsUI, { SEARCH_DEBOUNCE_MS } from './settings-ui.js';
 
 // Each test builds the whole tab from the real schema, which is slow on a loaded machine
@@ -179,6 +180,24 @@ describe('gear rows after a bulk write turns auto-detect off', () => {
     });
 });
 
+describe('detected ticks after All Off', () => {
+    test('show the stored values once auto-detect is off', async () => {
+        const ids = ['enhanceSim_achievement', 'enhanceSim_blessedTea'];
+        mocks.detected = Object.fromEntries(ids.map((id) => [id, true]));
+        config.setSetting('enhanceSim_autoDetect', true);
+        const panel = await openPanel();
+        const boxes = ids.map((id) => panel.querySelector(`[data-setting-id="${id}"] input[type="checkbox"]`));
+        expect(boxes.map((box) => box.checked)).toEqual([true, true]);
+
+        buttonNamed('All Off', panel).click();
+
+        await vi.waitFor(() => expect(config.settingsMap.enhanceSim_autoDetect.isTrue).toBe(false));
+        await vi.waitFor(() =>
+            expect(boxes.map((box) => box.checked)).toEqual(ids.map((id) => config.settingsMap[id].isTrue))
+        );
+    });
+});
+
 describe('search over a folded group', () => {
     test('a match is shown, and the fold comes back when the search is cleared', async () => {
         settingsUI.panelStateReady = Promise.resolve();
@@ -258,6 +277,25 @@ describe('the gist box listener', () => {
     });
 });
 
+describe('copying settings from another character', () => {
+    const entry = (id, isTrue) => ({ [id]: { id, isTrue } });
+
+    test.each([
+        ['an iron cow pulling from a market character', true, false],
+        ['a market character pulling from an iron cow', false, true],
+    ])('%s keeps its own mode and the held settings', async (_name, mine, theirs) => {
+        mocks.store.set(OWN, { ...entry('ironCow_enabled', mine), ...entry('itemTooltip_profit', !mine) });
+        mocks.store.set(COW, { ...entry('ironCow_enabled', theirs), ...entry('itemTooltip_profit', !theirs) });
+        await config.loadSettings();
+
+        await config.copySettingsFromCharacter('bob', IRON_COW_SETTINGS);
+        await settingsStorage.whenSaved();
+
+        expect(mocks.store.get(OWN).ironCow_enabled.isTrue).toBe(mine);
+        expect(mocks.store.get(OWN).itemTooltip_profit.isTrue).toBe(!mine);
+    });
+});
+
 describe('copying settings to another character', () => {
     async function copyToAll() {
         const panel = await openPanel();
@@ -290,13 +328,18 @@ describe('copying settings to another character', () => {
         expect(map.chatCommands.isTrue).toBe(false);
     });
 
-    test('an iron cow copying to one with the mode off still switches it on', async () => {
+    test('an iron cow source neither switches the mode on nor carries what it holds off', async () => {
         config.setSetting('ironCow_enabled', true);
-        mocks.store.set(COW, { ironCow_enabled: { id: 'ironCow_enabled', isTrue: false } });
+        config.setSetting('itemTooltip_profit', false);
+        mocks.store.set(COW, {
+            ironCow_enabled: { id: 'ironCow_enabled', isTrue: false },
+            itemTooltip_profit: { id: 'itemTooltip_profit', isTrue: true },
+        });
 
         await copyToAll();
 
-        expect(mocks.store.get(COW).ironCow_enabled.isTrue).toBe(true);
+        expect(mocks.store.get(COW).ironCow_enabled.isTrue).toBe(false);
+        expect(mocks.store.get(COW).itemTooltip_profit.isTrue).toBe(true);
         expect(mocks.store.get(OWN).ironCow_enabled.isTrue).toBe(true);
     });
 });

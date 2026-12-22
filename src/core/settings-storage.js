@@ -5,6 +5,7 @@
 
 import storage from './storage.js';
 import { settingsGroups } from './settings-schema.js';
+import { DEVICE_LOCAL_SETTING_IDS } from './device-local-settings.js';
 import { isTabConfigKey, restampRestoredTabConfig } from '../utils/restored-tab-config.js';
 import { restampRestoredRecord } from '../utils/restored-curated-records.js';
 
@@ -480,28 +481,25 @@ function withoutSecrets(value) {
 }
 
 /**
- * The switches that start sync. A file never turns them on a device with no token: sync would be on and half set up.
+ * The sync settings (the sync group). A settings file never sets any of them: files get shared, and another
+ * player's could start this device syncing, widen what it uploads, or stop a running sync.
+ * @returns {string[]} Setting ids
  */
-const SYNC_SWITCH_IDS = ['sync_enabled', 'sync_auto', 'sync_onSwitch'];
+function syncSettingIds() {
+    return Object.keys(settingsGroups.sync?.settings ?? {});
+}
 
 /**
  * An imported settings map with the listed settings taken from this device, never from the file: what is stored
- * here stays, and nothing stored here means nothing written. A map that is this player's own copy (the settings
- * mirror) is trusted, and only has the credentials it lacks filled in.
+ * here stays, and nothing stored here means nothing written.
  * @param {*} value - The map from the file (object or JSON text)
  * @param {Object|null} before - The map this device holds under the same key
- * @param {Object} rules - What to hold back
- * @param {boolean} rules.ownData - The map is this player's own copy, not a file
- * @param {boolean} rules.hasToken - This device holds a token
- * @returns {{value: *, ignoredCredentials: boolean}} The value to write, and whether a file's credentials were dropped
+ * @param {Iterable<string>} held - The settings this device keeps
+ * @returns {*} The value to write, in the form it came in
  */
-function withLocalCredentials(value, before, { ownData, hasToken }) {
+function withHeldSettings(value, before, held) {
     const map = parseMap(value);
-    if (!map) return { value, ignoredCredentials: false };
-    const secrets = secretSettingIds();
-    const held = ownData
-        ? secrets.filter((id) => valueOf(before?.[id]) && !valueOf(map[id]))
-        : [...secrets, ...(hasToken ? [] : SYNC_SWITCH_IDS)];
+    if (!map) return value;
     const next = { ...map };
     let changed = false;
     for (const id of held) {
@@ -510,9 +508,43 @@ function withLocalCredentials(value, before, { ownData, hasToken }) {
         else continue;
         changed = true;
     }
-    const ignoredCredentials = !ownData && secrets.some((id) => valueOf(map[id]));
-    if (!changed) return { value, ignoredCredentials };
-    return { value: typeof value === 'string' ? JSON.stringify(next) : next, ignoredCredentials };
+    if (!changed) return value;
+    return typeof value === 'string' ? JSON.stringify(next) : next;
+}
+
+/**
+ * A map that is this player's own copy (the settings mirror), with any credential it lacks filled from this device.
+ * @param {*} value - The mirrored map
+ * @param {Object|null} before - The map this device holds under the same key
+ * @returns {*} The value to write
+ */
+function withLocalSecrets(value, before) {
+    const map = parseMap(value);
+    if (!map) return value;
+    return withHeldSettings(
+        value,
+        before,
+        secretSettingIds().filter((id) => valueOf(before?.[id]) && !valueOf(map[id]))
+    );
+}
+
+/**
+ * Whether a file's sync settings (credentials aside, which are reported on their own) differ from this device's.
+ * The device-wide map speaks for a device; a character's own copy only where that map has no entry.
+ * @param {Array<Object|null>} fileMaps - The file's maps, the device-wide one first
+ * @param {Array<Object|null>} localMaps - This device's maps, in the same order
+ * @returns {boolean} True when the file asked for something else
+ */
+function syncSettingsDiffer(fileMaps, localMaps) {
+    const secrets = secretSettingIds();
+    return syncSettingIds()
+        .filter((id) => !secrets.includes(id))
+        .some((id) => {
+            const asked = fileMaps.find((map) => map?.[id])?.[id];
+            if (!asked) return false;
+            const held = localMaps.find((map) => map?.[id])?.[id];
+            return valueOf(asked) !== (held ? valueOf(held) : settingsGroups.sync.settings[id].default);
+        });
 }
 
 /**
@@ -2271,6 +2303,36 @@ class SettingsStorage {
     }
 
     /**
+     * A settings map as stored, and whether the read worked. A failed read is never "none stored": a writer that
+     * keeps some of what is there would drop it all.
+     * @param {string} key - The map's storage key
+     * @returns {Promise<{readable: boolean, map: Object|null}>} The map, null when none or unreadable
+     * @private
+     */
+    async _readMap(key) {
+        const probed = await storage.tryGet(key, this.storageArea);
+        if (probed === null) return { readable: false, map: null };
+        return { readable: true, map: probed.found ? parseMap(probed.value) : null };
+    }
+
+    /**
+     * The map to copy onto a character, with Iron Cow mode left as that character has it. The mode is never
+     * carried: off would unlock an iron cow's market features, on would lock a market character with no
+     * snapshot to go back to. Where either side has it on, the settings it holds off stay the target's too.
+     * @param {Object} source - The map being copied
+     * @param {Object|null} before - The target's stored map
+     * @param {Iterable<string>} modeManagedIds - The settings Iron Cow mode holds
+     * @returns {Object} The map to write
+     * @private
+     */
+    _keepIronCowMode(source, before, modeManagedIds) {
+        const sourceOn = valueOf(source.ironCow_enabled);
+        const targetOn = valueOf(before?.ironCow_enabled);
+        const held = ['ironCow_enabled', ...(sourceOn || targetOn ? modeManagedIds : [])];
+        return withHeldSettings(source, before, held);
+    }
+
+    /**
      * Sync current settings to a specified subset of characters.
      * @param {Object} settings - Current settings to copy
      * @param {string[]} targetIds - IDs to sync to (omit to sync to all others)
@@ -2300,15 +2362,10 @@ class SettingsStorage {
         for (const character of targets) {
             if (character.id === sourceId) continue;
             const characterKey = `${this.storageKey}_${character.id}`;
-            const before = await storage.getJSON(characterKey, this.storageArea, null);
-            // A copy never switches a target's Iron Cow mode off: that would unlock an iron cow's market features
-            // from a market character's map. Under it the locked settings stay as the target had them, since
-            // nothing forces them off again until they are next written
-            let map = settings;
-            if (valueOf(before?.ironCow_enabled)) {
-                map = { ...settings, ironCow_enabled: before.ironCow_enabled };
-                for (const id of modeManagedIds) if (before[id]) map[id] = before[id];
-            }
+            const { readable, map: before } = await this._readMap(characterKey);
+            // A target that cannot be read could be an iron cow: leave it rather than write over its mode
+            if (!readable) continue;
+            const map = this._keepIronCowMode(settings, before, modeManagedIds);
             let targetWritten = await this._writeMapWithStamps(characterKey, map, before, {
                 absentIsChange: true,
             });
@@ -2395,9 +2452,10 @@ class SettingsStorage {
      * same shape a normal save uses, so the caller only has to reload config.
      *
      * @param {string} sourceId - The character to copy settings from
+     * @param {Iterable<string>} [modeManagedIds] - The settings Iron Cow mode holds (see `_keepIronCowMode`)
      * @returns {Promise<boolean>} True when a map was found and written
      */
-    async copySettingsFromCharacter(sourceId) {
+    async copySettingsFromCharacter(sourceId, modeManagedIds = []) {
         if (!sourceId || !this.currentCharacterId || String(sourceId) === String(this.currentCharacterId)) {
             return false;
         }
@@ -2414,9 +2472,10 @@ class SettingsStorage {
             console.warn('[SettingsStorage] Settings not copied: the character changed while the source map loaded');
             return false;
         }
-        const before = await storage.getJSON(destinationKey, this.storageArea, null);
-        if (!(await this._writeMapWithStamps(destinationKey, sourceMap, before, { absentIsChange: true })))
-            return false;
+        const { readable, map: before } = await this._readMap(destinationKey);
+        if (!readable) return false;
+        const map = this._keepIronCowMode(sourceMap, before, modeManagedIds);
+        if (!(await this._writeMapWithStamps(destinationKey, map, before, { absentIsChange: true }))) return false;
         // The map is the source character's; the migration record left behind is
         // this character's, and it describes a map that is no longer here. A
         // source last written by a build that predates a merge would otherwise
@@ -2560,14 +2619,16 @@ class SettingsStorage {
      * never be carried to the ids that replaced them. The record is cleared for
      * exactly those maps, so the next load reconciles what was imported.
      *
-     * A file never supplies the sync credentials (the GitHub token and passphrase): settings files get shared, and
-     * another player's token would point this device's sync at their gist. This device keeps what it has, including
-     * nothing, and without a token the file does not turn sync on either.
+     * A file never sets a sync setting, the GitHub token and passphrase least of all: settings files get shared, and
+     * another player's token would point this device's sync at their gist. Nor a machine setting (thread counts and
+     * the like). This device keeps what it has of those, including nothing. The device-wide map holds only some
+     * ids, so the file's are laid over the stored one rather than replacing it.
      *
      * @param {string} jsonString - JSON string
      * @param {Object} [options] - How to read it
      * @param {boolean} [options.ownData] - The JSON is this player's own copy (the settings mirror), not a file
-     * @returns {Promise<{imported: number, skipped: number, ignoredCredentials?: boolean}>} Import result
+     * @returns {Promise<{imported: number, skipped: number, ignoredCredentials?: boolean, keptSync?: boolean}|null>}
+     *   Import result; null when nothing or only part was written
      */
     async importSettings(jsonString, { ownData = false } = {}) {
         try {
@@ -2633,13 +2694,8 @@ class SettingsStorage {
                 }
             }
 
-            // Whether this device can sync at all, read before any map is replaced
-            let hasToken = false;
-            for (const key of writtenMaps) {
-                if (valueOf((await storage.getJSON(key, this.storageArea, null))?.sync_token)) hasToken = true;
-            }
-            let ignoredCredentials = false;
-
+            // Every key this file writes, then every map behind them, all before the first write
+            const entries = [];
             for (const [key, value] of Object.entries(data)) {
                 // Excluded on the way out and just as much on the way in; see
                 // DEVICE_LOCAL_KEY_PREFIXES. Not counted as skipped — skipped is
@@ -2663,12 +2719,42 @@ class SettingsStorage {
                         continue;
                     }
                 }
+                entries.push([key, value]);
+            }
 
+            const stored = new Map();
+            const mapKeys = entries.map(([key]) => key).filter((key) => key.startsWith(this.storageKey));
+            for (const key of new Set([...writtenMaps, ...mapKeys])) {
+                const { readable, map } = await this._readMap(key);
+                if (!readable) {
+                    console.error(`[Settings Storage] Import refused: ${key} could not be read`);
+                    return null;
+                }
+                stored.set(key, map);
+            }
+
+            const held = new Set([...syncSettingIds(), ...secretSettingIds(), ...DEVICE_LOCAL_SETTING_IDS]);
+            // The device-wide map first: it speaks for the device where a character's copy says otherwise
+            const speaking = [SHARED_SETTINGS_KEY, `${this.storageKey}_${currentCharId}`, this.storageKey];
+            const fileMaps = speaking.map((key) => parseMap(data[key]));
+            const ignoredCredentials =
+                !ownData && fileMaps.some((map) => secretSettingIds().some((id) => valueOf(map?.[id])));
+            const keptSync =
+                !ownData &&
+                syncSettingsDiffer(
+                    fileMaps,
+                    speaking.map((key) => stored.get(key))
+                );
+
+            for (const [key, value] of entries) {
                 const isMap = key.startsWith(this.storageKey);
-                const before = isMap ? await storage.getJSON(key, this.storageArea, null) : null;
-                const held = isMap ? withLocalCredentials(value, before, { ownData, hasToken }) : null;
-                if (held?.ignoredCredentials) ignoredCredentials = true;
-                const incoming = held ? held.value : value;
+                const before = isMap ? stored.get(key) : null;
+                let incoming = value;
+                if (isMap && ownData) incoming = withLocalSecrets(value, before);
+                else if (isMap) {
+                    incoming = withHeldSettings(value, before, held);
+                    if (key === SHARED_SETTINGS_KEY) incoming = { ...before, ...parseMap(incoming) };
+                }
                 const written = isMap
                     ? await this._writeMapWithStamps(
                           key,
@@ -2696,7 +2782,10 @@ class SettingsStorage {
 
             await this.reconcileKeyMigrationState(importedKeys);
 
-            return ignoredCredentials ? { imported, skipped, ignoredCredentials } : { imported, skipped };
+            const result = { imported, skipped };
+            if (ignoredCredentials) result.ignoredCredentials = true;
+            if (keptSync) result.keptSync = true;
+            return result;
         } catch (error) {
             console.error('[Settings Storage] Import failed:', error);
             return null;

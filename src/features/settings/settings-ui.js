@@ -1946,7 +1946,6 @@ class SettingsUI {
         // A preset writes stored values even for settings the mode locks;
         // re-force them so Iron Cow wins immediately, not on its next apply
         this._reapplyModes();
-        this._syncAllCheckboxInputs();
         // A preset is a one-shot and a mode is not: whichever modes were on
         // before are still on, and the chips have to keep saying so
         this._refreshModeChips();
@@ -3348,10 +3347,9 @@ class SettingsUI {
      * Same mechanics as the all-characters copy — same dialog, same per-character
      * checkboxes, the same whole-settings-map write — narrowed to the ids whose
      * *recorded* game mode says iron cow. A character whose mode was never
-     * recorded is skipped and named rather than guessed at, and copying onto an
-     * iron cow composes with Iron Cow Mode exactly as a manual edit does: the
-     * values land, and that character's own force-disable pass owns them from
-     * the next time its mode is applied.
+     * recorded is skipped and named rather than guessed at. The copy never moves
+     * Iron Cow Mode itself, and where either side has it on, the target keeps its
+     * own values for the settings the mode holds off.
      */
     async handleSyncIronCow() {
         const others = await this._otherKnownCharacters();
@@ -3672,7 +3670,10 @@ class SettingsUI {
                         `Settings imported successfully (${result.imported} keys imported` +
                         (result.skipped > 0 ? `, ${result.skipped} skipped from other characters` : '') +
                         '). Please refresh the page.' +
-                        (result.ignoredCredentials ? ' The GitHub token and passphrase in the file were ignored.' : '');
+                        (result.ignoredCredentials
+                            ? ' The GitHub token and passphrase in the file were ignored.'
+                            : '') +
+                        (result.keptSync ? ' Sync settings were left as they are.' : '');
                     alert(msg);
                     window.location.reload();
                 } else {
@@ -3715,7 +3716,6 @@ class SettingsUI {
         }
 
         this._reapplyModes();
-        this._syncAllCheckboxInputs();
         this._refreshModeChips();
         this._followEnhanceSimAutoDetect(autoDetected);
         this.applyDisabledByState();
@@ -3742,7 +3742,6 @@ class SettingsUI {
         await clearBulkSnapshot(owner);
 
         this._reapplyModes();
-        this._syncAllCheckboxInputs();
         // Restore undoes the last bulk write, which never included a mode
         this._refreshModeChips();
         this._followEnhanceSimAutoDetect(autoDetected);
@@ -3757,16 +3756,17 @@ class SettingsUI {
     }
 
     /**
-     * After a bulk write, swap the gear rows between detected and stored values if it moved auto-detect. Left
-     * showing detected gear with auto-detect off, the next edit of a row saved what was on screen.
+     * After a bulk write, redraw the checkboxes, and the gear rows between stored and detected values. Stored
+     * values go back first, so the redraw lands on them, and detection is laid over the result: the other order
+     * showed a detected tick while the setting was stored off.
      * @param {boolean} wasOn - Auto-detect before the write
      */
     _followEnhanceSimAutoDetect(wasOn) {
         const on = this._enhanceSimAutoDetectOn();
-        if (on === wasOn) return;
+        if (wasOn) this.restoreEnhanceSimSavedValues();
+        this._syncAllCheckboxInputs();
         if (on) this.populateEnhanceSimFromDetection();
-        else this.restoreEnhanceSimSavedValues();
-        this.updateEnhanceSimSummary();
+        if (on || wasOn) this.updateEnhanceSimSummary();
     }
 
     /**

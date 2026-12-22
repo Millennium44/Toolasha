@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/core/device-local-settings.js',
+        // Settings import (core) and the sync payload (ui) both skip these ids
+        'A constant list of setting ids; no module state to share.',
+    ],
+    [
         'src/utils/self-use-alchemy.js',
         // The item tooltips and the Lookup tab (market) and the Best Items self-use box (actions) value a run with it
         'Pure arithmetic over a calculator result and the price readers handed to it; no module state to share.',

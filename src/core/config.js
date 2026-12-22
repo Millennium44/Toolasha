@@ -1666,14 +1666,14 @@ class Config {
      * @param {string} sourceId - The character to copy from
      * @returns {Promise<{success: boolean, error?: string}>}
      */
-    async copySettingsFromCharacter(sourceId) {
+    async copySettingsFromCharacter(sourceId, modeManagedIds) {
         try {
             const characterId = dataManager.getCurrentCharacterId();
             if (!characterId) {
                 return { success: false, error: 'No character ID available' };
             }
             settingsStorage.setCharacterId(characterId, dataManager.getCurrentCharacterName());
-            const copied = await settingsStorage.copySettingsFromCharacter(sourceId);
+            const copied = await settingsStorage.copySettingsFromCharacter(sourceId, modeManagedIds);
             if (copied) {
                 await this.loadSettings();
                 this.applyColorSettings();

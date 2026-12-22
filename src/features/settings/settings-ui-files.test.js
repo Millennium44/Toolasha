@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({ store: new Map() }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback = null) => (mocks.store.has(key) ? mocks.store.get(key) : fallback),
-        getJSON: async (key, _store, fallback = null) => (mocks.store.has(key) ? mocks.store.get(key) : fallback),
+        // As the real store: a failed read answers the fallback, the same as an absent key
+        getJSON: async (key, _store, fallback = null) =>
+            mocks.store.has(key) && mocks.unreadable !== key ? mocks.store.get(key) : fallback,
         parseJSON: (raw, _key, fallback) => {
             if (raw == null) return fallback;
             return typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -27,8 +29,11 @@ vi.mock('../../core/storage.js', () => ({
             for (const [key, value] of Object.entries(entries)) mocks.store.set(key, value);
             return true;
         },
-        tryGet: async (key) =>
-            mocks.store.has(key) ? { found: true, value: mocks.store.get(key) } : { found: false, value: null },
+        tryGet: async (key) => {
+            // As the real store: null is a failed read, never "absent"
+            if (mocks.unreadable === key) return null;
+            return mocks.store.has(key) ? { found: true, value: mocks.store.get(key) } : { found: false, value: null };
+        },
         tryGetAllKeys: async () => [...mocks.store.keys()],
         getAll: async () => Object.fromEntries(mocks.store),
         delete: async (key) => {
@@ -90,6 +95,7 @@ async function importFile(text) {
 
 beforeEach(() => {
     mocks.store.clear();
+    mocks.unreadable = null;
     settingsStorage.setCharacterId('alice', 'Alice');
     vi.spyOn(window.location, 'reload').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -216,5 +222,73 @@ describe('a file whose settings map is not a map', () => {
 
         expect(message).toContain('Failed to import');
         expect(Object.fromEntries(mocks.store)).toEqual(before);
+    });
+});
+
+describe('a map the import cannot read', () => {
+    test.each([SHARED, OWN])('%s refuses the whole file before anything is written', async (key) => {
+        mocks.store.set(OWN, secrets());
+        mocks.store.set(SHARED, secrets());
+        const before = Object.fromEntries(mocks.store);
+        mocks.unreadable = key;
+
+        const message = await importFile(JSON.stringify({ toolasha_custom: 1, [OWN]: choice(), [SHARED]: {} }));
+
+        expect(message).toContain('Failed to import');
+        expect(Object.fromEntries(mocks.store)).toEqual(before);
+    });
+});
+
+describe('sync and machine settings in a file', () => {
+    const entry = (id, fields) => ({ [id]: { id, ...fields } });
+    const local = () => ({
+        ...secrets(),
+        ...entry('sync_enabled', { isTrue: true }),
+        ...entry('sync_scope', { value: 'settings' }),
+        ...entry('combatSim_maxThreads', { value: 2 }),
+    });
+    const theirs = () => ({
+        ...entry('sync_enabled', { isTrue: false }),
+        ...entry('sync_scope', { value: 'everything' }),
+        ...entry('sync_auto', { isTrue: true }),
+        ...entry('sync_onSwitch', { isTrue: true }),
+        ...entry('sync_splitGist', { isTrue: true }),
+        ...entry('combatSim_maxThreads', { value: 32 }),
+        ...entry('combatSim_uncapThreads', { isTrue: true }),
+    });
+
+    test('change nothing on a device with a token, and the player is told', async () => {
+        mocks.store.set(SHARED, local());
+        mocks.store.set(OWN, choice());
+
+        const message = await importFile(JSON.stringify({ [OWN]: theirs(), [SHARED]: theirs() }));
+
+        expect(mocks.store.get(SHARED)).toEqual(local());
+        expect(mocks.store.get(OWN)).toEqual({});
+        expect(message).toContain('Sync settings were left as they are');
+    });
+
+    test('say nothing about sync when the file asks for what is already set', async () => {
+        mocks.store.set(SHARED, local());
+
+        const message = await importFile(JSON.stringify({ [SHARED]: entry('sync_scope', { value: 'settings' }) }));
+
+        expect(message).not.toContain('Sync settings');
+    });
+});
+
+describe('the device-wide map in a file', () => {
+    test('is laid over the stored one, keeping the ids the file lacks', async () => {
+        mocks.store.set(SHARED, {
+            formatting_precision: { id: 'formatting_precision', value: 1 },
+            color_profit: { id: 'color_profit', value: '#112233' },
+        });
+
+        await importFile(
+            JSON.stringify({ [SHARED]: { formatting_precision: { id: 'formatting_precision', value: 3 } } })
+        );
+
+        expect(mocks.store.get(SHARED).formatting_precision.value).toBe(3);
+        expect(mocks.store.get(SHARED).color_profit.value).toBe('#112233');
     });
 });
