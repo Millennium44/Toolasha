@@ -176,4 +176,19 @@ describe('loadout talisman marker', () => {
         expect(game.handlers.talismans_updated).toHaveLength(0);
         expect(game.ws.loadouts_updated).toHaveLength(0);
     });
+
+    test('the panel rewritten to another loadout moves the marker with the name', async () => {
+        game.loadouts = { 1: make({ talismanIdMap: { 1: 99 } }), 2: make({ name: 'Trash' }) };
+        mod.default.initialize();
+        annotate();
+        expect(marker().title).toContain('no longer exists');
+        const metadata = document.querySelector('[class*="LoadoutsPanel_metadata"]');
+        const name = [...metadata.childNodes].find((node) => node.nodeValue === 'Boss');
+        name.nodeValue = 'Trash';
+        await new Promise((r) => setTimeout(r, 300));
+        expect(marker()).toBeNull();
+        name.nodeValue = 'Boss';
+        await new Promise((r) => setTimeout(r, 300));
+        expect(marker().title).toContain('no longer exists');
+    });
 });

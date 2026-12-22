@@ -6,6 +6,28 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Loot log and chest values
+
+- The loot log's percent of expected no longer counts essence and rare-find drops as luck, and its line says so.
+- Turning loot log drop luck or enhancing cost on or off applies without a reload.
+- Chest tiles in the inventory get their value as soon as expected values finish loading.
+- The task token shop table marks a chest value that is a minimum (≥) or partly estimated (~).
+
+### Labels that follow the item shown
+
+- Level badges and the talisman warning in a loadout now follow the slot when you put another item in it.
+- Consumable runway captions no longer stay under a slot that changed item.
+- The owned count in the buy dialog follows the enhancement level you pick.
+
+### Guild XP rates from too few readings
+
+- Guild XP rates show a dash until there are two readings, and time to next level waits for 15 minutes of them.
+- A guild XP rate measured over only a few minutes now says so.
+
+### Pop-out chat filters
+
+- A custom filter ending in /g no longer hides every other matching message.
+
 ### Item Dictionary and hidden gear
 
 - Opening another item from the Item Dictionary now updates the transmute rates and the View Action button.
