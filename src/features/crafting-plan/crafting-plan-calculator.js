@@ -471,8 +471,9 @@ export function computeBestCraftingPlan(
         if (actionDetails) {
             const stats = calculateActionStats(actionDetails, {
                 skills: dataManager.getSkills(),
-                equipment: dataManager.getEquipment(),
+                equipment: resolveActionContext(actionDetails.type).equipment,
                 itemDetailMap: gameData.itemDetailMap,
+                includeCommunityBuff: true,
             });
             const effMultiplier = calculateEfficiencyMultiplier(stats.totalEfficiency);
             const timePerUnit = (stats.actionTime / effMultiplier) * actionsForOne;

@@ -11,6 +11,7 @@ import { formatLargeNumber } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { valueOfLoot } from '../combat-stats/combat-stats-calculator.js';
+import expectedValueCalculator from '../market/expected-value-calculator.js';
 
 /**
  * Whether a `battle_unit_fetched` payload is an end-of-session summary rather
@@ -130,6 +131,8 @@ class CombatSummary {
         // Calculate total revenue from loot (with null check)
         let totalPriceAsk = 0;
         let totalPriceBid = 0;
+        // Drops with no price on one side or both: the totals leave them out and say so
+        let unpricedDrops = 0;
 
         if (message.unit.totalLootMap) {
             for (const loot of Object.values(message.unit.totalLootMap)) {
@@ -145,6 +148,9 @@ class CombatSummary {
                     const { ask, bid } = valueOfLoot(loot);
                     totalPriceAsk += ask;
                     totalPriceBid += bid;
+                    // A chest with a positive value can still leave some contents out of it
+                    const partial = expectedValueCalculator.getContainerCounts(loot.itemHrid).missingCount > 0;
+                    if (itemCount > 0 && (partial || !(ask > 0 && bid > 0))) unpricedDrops += 1;
                 } else {
                     // Other items: get market price
                     const prices = ironCowBook(loot.itemHrid) ?? marketAPI.getPrice(loot.itemHrid);
@@ -152,6 +158,7 @@ class CombatSummary {
                         totalPriceAsk += prices.ask * itemCount;
                         totalPriceBid += prices.bid * itemCount;
                     }
+                    if (itemCount > 0 && (prices?.ask == null || prices?.bid == null)) unpricedDrops += 1;
                 }
             }
         } else {
@@ -170,7 +177,7 @@ class CombatSummary {
 
         // Wait for battle panel to appear and inject summary
         const tryTimes = 0;
-        this.findAndInjectSummary(message, totalPriceAsk, totalPriceBid, totalSkillsExp, tryTimes);
+        this.findAndInjectSummary(message, totalPriceAsk, totalPriceBid, totalSkillsExp, tryTimes, unpricedDrops);
     }
 
     /**
@@ -180,8 +187,9 @@ class CombatSummary {
      * @param {number} totalPriceBid - Total loot value at bid price
      * @param {number} totalSkillsExp - Total experience gained
      * @param {number} tryTimes - Retry counter
+     * @param {number} [unpricedDrops] - Kinds of drop left out of a total for want of a price
      */
-    findAndInjectSummary(message, totalPriceAsk, totalPriceBid, totalSkillsExp, tryTimes) {
+    findAndInjectSummary(message, totalPriceAsk, totalPriceBid, totalSkillsExp, tryTimes, unpricedDrops = 0) {
         tryTimes++;
 
         // Find the experience section parent
@@ -234,10 +242,14 @@ class CombatSummary {
                 }
             }
 
+            const unpricedNote = unpricedDrops
+                ? ` (${unpricedDrops} drop${unpricedDrops === 1 ? '' : 's'} unpriced, not fully counted)`
+                : '';
+
             // Total revenue (duration-independent — insert directly, not chained off optional siblings)
             elem.insertAdjacentHTML(
                 'beforeend',
-                `<div id="mwi-combat-revenue" style="color: ${textColor};">Total revenue: ${formatLargeNumber(Math.round(totalPriceAsk))} / ${formatLargeNumber(Math.round(totalPriceBid))}</div>`
+                `<div id="mwi-combat-revenue" style="color: ${textColor};">Total revenue: ${formatLargeNumber(Math.round(totalPriceAsk))} / ${formatLargeNumber(Math.round(totalPriceBid))}${unpricedNote}</div>`
             );
 
             // Per-hour revenue
@@ -313,7 +325,14 @@ class CombatSummary {
         } else if (tryTimes <= 10) {
             // Retry if element not found
             this.timerRegistry.scheduleTimeout(() => {
-                this.findAndInjectSummary(message, totalPriceAsk, totalPriceBid, totalSkillsExp, tryTimes);
+                this.findAndInjectSummary(
+                    message,
+                    totalPriceAsk,
+                    totalPriceBid,
+                    totalSkillsExp,
+                    tryTimes,
+                    unpricedDrops
+                );
             }, 200);
         } else {
             console.error('[Combat Summary] Battle panel not found after 10 tries');

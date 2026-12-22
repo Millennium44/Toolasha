@@ -435,6 +435,8 @@ class BudgetCalculator {
         // stays open. disable() has to disconnect every observer itself,
         // which means holding something it can actually iterate.
         this.panelObservers = new Set();
+        // Per panel: drops a breakdown worked out for another action
+        this.breakdownResets = new WeakMap();
     }
 
     initialize() {
@@ -459,8 +461,11 @@ class BudgetCalculator {
      * Attach to one production panel, once
      * @param {import('../../utils/action-panel-helper.js').ActionPanelContext} context
      */
-    _processPanel({ panel, actionHrid, actionDetails }) {
-        if (this.processedPanels.has(panel)) return;
+    _processPanel({ panel, actionHrid, actionDetails, reused }) {
+        if (this.processedPanels.has(panel)) {
+            if (reused) this.breakdownResets.get(panel)?.();
+            return;
+        }
         if (!actionHrid) return;
         // The game says this character cannot trade: a coin budget has nothing to buy with
         if (isIronCowCharacter()) return;
@@ -602,6 +607,14 @@ class BudgetCalculator {
             if (e.key === 'Enter') calcBtn.click();
         });
 
+        // The game reuses the open panel for another recipe: the last breakdown (and the claim
+        // reopening it would make) belongs to the previous one
+        this.breakdownResets.set(panel, () => {
+            lastResult = null;
+            lastBudget = null;
+            detailsLink.style.display = 'none';
+        });
+
         detailsLink.addEventListener('click', () => {
             if (lastResult !== null) showBreakdownModal(lastBudget, lastResult);
         });
@@ -633,6 +646,7 @@ class BudgetCalculator {
             this.panelObservers.clear();
 
             this.processedPanels = new WeakSet();
+            this.breakdownResets = new WeakMap();
             this.isInitialized = false;
         } catch (error) {
             console.error('[Budget Calculator] Disable failed part-way:', error);

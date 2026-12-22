@@ -90,12 +90,15 @@ vi.mock('../../core/websocket.js', () => ({
     },
 }));
 
+// Skill hrid -> charm experience percentage, for the tests that wear a combat charm
+const xp = vi.hoisted(() => ({ charms: {} }));
+
 vi.mock('../../utils/experience-parser.js', () => ({
-    calculateExperienceMultiplier: () => ({
+    calculateExperienceMultiplier: (skillHrid) => ({
         totalWisdom: 62.65,
-        charmExperience: 0,
-        charmBreakdown: [],
-        totalMultiplier: 1.6265,
+        charmExperience: xp.charms[skillHrid] || 0,
+        charmBreakdown: xp.charms[skillHrid] ? [{ name: 'Grandmaster Melee Charm' }] : [],
+        totalMultiplier: 1.6265 + (xp.charms[skillHrid] || 0) / 100,
     }),
 }));
 
@@ -269,6 +272,17 @@ describe('one section failing costs one section', () => {
 });
 
 describe('the figures on it', () => {
+    test('lists a skill whose charm boosts it, with its source and multiplier', () => {
+        xp.charms = { '/skills/melee': 19.6 };
+        combatLevelPanel.show();
+        expect(text()).toContain('+19.60%');
+        expect(text()).toContain('Grandmaster Melee Charm');
+        expect(text()).toContain('×1.823');
+        expect(text()).not.toContain('No charm is boosting');
+        expect(text()).not.toContain('could not be drawn');
+        xp.charms = {};
+    });
+
     test('the formula is the one the game’s own number comes from', () => {
         combatLevelPanel.show();
         expect(text()).toContain('0.1×(110+100+129+120+134)+0.5×134=126.300');
