@@ -4,7 +4,7 @@
  */
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ settings: {}, craftBase: false, prices: {}, bids: {}, craftCosts: {} }));
+const game = vi.hoisted(() => ({ settings: {}, craftBase: false, prices: {}, bids: {}, craftCosts: {}, sources: {} }));
 
 const ORE = '/items/ore';
 const SWORD = '/items/sword';
@@ -67,7 +67,7 @@ vi.mock('../../utils/market-data.js', () => ({
     getPricingMode: () => 'ask',
     getItemPriceInfo: (hrid, { enhancementLevel = 0 } = {}) => {
         const price = game.prices[`${hrid}:${enhancementLevel}`];
-        return price > 0 ? { price, source: 'book' } : { price: null, source: null };
+        return price > 0 ? { price, source: game.sources[hrid] ?? 'book' } : { price: null, source: null };
     },
     getItemPrices: (hrid, level = 0) => {
         const price = game.prices[`${hrid}:${level}`];
@@ -154,6 +154,7 @@ beforeEach(() => {
     game.prices = { [`${ORE}:0`]: 100, [`${SWORD}:0`]: 100_000, [`${SWORD}:7`]: 5_000_000, [`${BAR}:0`]: 2000 };
     game.bids = {};
     game.craftCosts = {};
+    game.sources = {};
     clearCraftSellCache();
 });
 
@@ -230,6 +231,18 @@ describe('protection whose ask reads as inflated', () => {
         expect(after.crafted).toBe(plain.cost);
         expect(after.held).toBe(held);
     });
+
+    test.each(['custom', 'value'])(
+        'one priced only by a %s price is passed over for the next real one',
+        async (source) => {
+            game.prices[`${MIRROR}:0`] = 50_000;
+            const { crafted } = await enhanceCosts(false);
+            game.prices[`${CORE}:0`] = 5_000;
+            expect((await enhanceCosts(false)).crafted).toBeLessThan(crafted);
+            game.sources[CORE] = source;
+            expect((await enhanceCosts(false)).crafted).toBe(crafted);
+        }
+    );
 
     test('the cheapest ask is spent, not the one the guard makes look cheapest', async () => {
         game.prices[`${MIRROR}:0`] = 50_000;
