@@ -47,14 +47,21 @@ vi.mock('../../utils/tea-parser.js', () => ({
 // returns is not what this suite is pinning — only that calling it does not
 // throw (the real one reaches a loadout-snapshot feature module this suite
 // never mocks).
+const SKILL_GEAR = vi.hoisted(() => new Map());
 vi.mock('../../utils/action-context.js', () => {
     const mod = {
-        resolveActionContext: () => ({ equipment: new Map(), drinks: [] }),
+        resolveActionContext: () => ({ equipment: SKILL_GEAR, drinks: [] }),
     };
     return { ...mod, resolveLoadoutContext: (actionTypeHrid) => mod.resolveActionContext(actionTypeHrid) };
 });
 
-vi.mock('../../utils/action-calculator.js', () => ({ calculateActionStats: () => game.stats }));
+vi.mock('../../utils/action-calculator.js', () => ({
+    calculateActionStats: (action, options) => {
+        // Twice as slow without the community buff, four times in the wrong gear
+        const slow = (options.includeCommunityBuff ? 1 : 2) * (options.equipment === SKILL_GEAR ? 1 : 4);
+        return { ...game.stats, actionTime: game.stats.actionTime * slow };
+    },
+}));
 
 const { describeCraft, describeCrafts, isCraftable } = await import('./craft-arbitrage-adapter.js');
 
@@ -161,6 +168,13 @@ describe('describeCraft', () => {
         const free = describeCraft(CHEESE).unitCost;
         const timed = describeCraft(CHEESE, { timeCostPerHour: 3600 }).unitCost;
         expect(timed).toBeGreaterThan(free);
+    });
+
+    test('the time cost is charged at the community buff and the skill gear', () => {
+        const free = describeCraft(CHEESE).unitCost;
+        const timed = describeCraft(CHEESE, { timeCostPerHour: 3600 }).unitCost;
+        // 10s at +100% efficiency is 5s an action, one cheese an action, 1 coin a second
+        expect(timed - free).toBeCloseTo(5, 9);
     });
 
     test('efficiency divides the time, and the yield divides it again', () => {
