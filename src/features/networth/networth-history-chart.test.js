@@ -702,3 +702,39 @@ describe('which stretches of the line are gaps', () => {
         expect(await totals([point(0, 100), point(1.5, 130)])).toEqual([100, 130]);
     });
 });
+
+describe('Guild Shrines in the point tooltip', () => {
+    /** Draw the tooltip for the last of these readings, as Chart.js would hand it over */
+    function tooltipFor(snapshots) {
+        const holder = document.createElement('div');
+        const canvas = document.createElement('canvas');
+        holder.appendChild(canvas);
+        document.body.appendChild(holder);
+        getHistory.mockReturnValue(snapshots);
+        const data = snapshots.map((s) => ({ x: s.t, y: s.total, _raw: s }));
+        const dataset = { label: 'Total Net Worth', data };
+        networthHistoryChart._renderCustomTooltip({
+            chart: { canvas },
+            tooltip: {
+                opacity: 1,
+                caretX: 0,
+                caretY: 0,
+                dataPoints: [{ dataset, raw: data.at(-1), dataIndex: data.length - 1 }],
+            },
+        });
+        return document.getElementById('mwi-nw-chart-tooltip').textContent;
+    }
+
+    test('a reading taken without shrine values shows no shrine line, not a total loss', () => {
+        const unhydrated = { ...oldSnapshot(), t: NEW_T + 3_600_000 };
+        const text = tooltipFor([newSnapshot(), unhydrated]);
+        expect(text).toContain('Abilities');
+        expect(text).not.toContain('Guild Shrines');
+    });
+
+    test('a recorded zero still shows', () => {
+        expect(tooltipFor([newSnapshot(), { ...newSnapshot(), t: NEW_T + 1, guildShrines: 0 }])).toContain(
+            'Guild Shrines: 0'
+        );
+    });
+});
