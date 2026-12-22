@@ -2280,7 +2280,17 @@ class PhiloCalculator {
             text-align: right;
         `;
 
+        const seeded = input.value;
+        const shown = td.textContent;
+        let cancelled = false;
         const commit = () => {
+            // Removing a focused input fires blur in some browsers, so Escape has to say it meant to cancel
+            if (cancelled) return;
+            // An untouched box is not an override: saving its seed would freeze the computed cost
+            if (input.value === seeded) {
+                td.textContent = shown;
+                return;
+            }
             // Read like the price boxes above ("500k", "1.5m", grouped digits); empty, unreadable or 0 clears it
             const parsed = readPriceBox(input.value);
             if (parsed === null || !(parsed > 0)) {
@@ -2295,7 +2305,10 @@ class PhiloCalculator {
         input.addEventListener('keydown', (e) => {
             e.stopPropagation(); // Escape belongs to the input, not the modal
             if (e.key === 'Enter') input.blur();
-            if (e.key === 'Escape') this.renderTable();
+            if (e.key === 'Escape') {
+                cancelled = true;
+                this.renderTable();
+            }
         });
         input.addEventListener('blur', commit);
 

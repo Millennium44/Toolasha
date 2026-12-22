@@ -77,6 +77,7 @@ import { clickThroughReact } from '../../utils/react-click.js';
 import connectionState from '../../core/connection-state.js';
 import { alchemyBeatsSelling, alchemyBeatsSellingText } from './transmute-beats-selling.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
+import { serverNow } from '../../core/server-clock.js';
 
 /**
  * Whether the game has disabled a button. The vendor press goes through the React handler, which does not
@@ -2968,7 +2969,7 @@ class BulkSellAssistant {
         let frontAskDays = 0;
         const created = asks[0]?.createdTimestamp;
         if (created) {
-            frontAskDays = Math.max(0, (Date.now() - new Date(created).getTime()) / MS_PER_DAY);
+            frontAskDays = Math.max(0, (serverNow() - new Date(created).getTime()) / MS_PER_DAY);
         }
 
         // The patient side is priced at what a listing could actually reach: a

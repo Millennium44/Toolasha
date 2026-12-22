@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     valuesEpoch: 0,
     customVersion: 0,
     popper: null,
+    evReady: true,
 }));
 
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {}, onReady: () => () => {} } }));
@@ -84,7 +85,9 @@ vi.mock('../../utils/enhancement-config.js', () => ({ getEnhancingParams: () => 
 vi.mock('../networth/networth-cache-validation.js', () => ({ validateNetworthCache: () => {} }));
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: {
-        isInitialized: true,
+        get isInitialized() {
+            return mocks.evReady;
+        },
         get generation() {
             return mocks.evGeneration;
         },
@@ -184,6 +187,7 @@ beforeEach(() => {
     mocks.evGeneration = 0;
     mocks.valuesEpoch = 0;
     mocks.customVersion = 0;
+    mocks.evReady = true;
     networthCache.clear();
 
     const inv = document.createElement('div');
@@ -515,5 +519,22 @@ describe('an enhanced tile whose count the inventory no longer matches', () => {
 
         expect(sword.dataset.askPrice).toBe('5000');
         expect(sword.dataset.bidPrice).toBe('4500');
+    });
+});
+
+describe('expected values that finish after the first pass', () => {
+    test('a chest tile priced before they were ready is priced when they are', async () => {
+        const chest = () => tiles[3];
+        mocks.evReady = false;
+        await pricedTiles();
+        expect(chest().dataset.askValue).toBe('0');
+
+        mocks.evReady = true;
+        mocks.evGeneration += 1;
+        inventoryBadgeManager.lastCalculationTime = 0;
+        inventoryBadgeManager.lastRenderTime = 0;
+        mocks.dataListeners.expected_value_initialized?.();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(chest().dataset.askValue).toBe(String(500 * 3));
     });
 });

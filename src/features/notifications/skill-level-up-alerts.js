@@ -45,6 +45,7 @@ import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
 import { skillName } from '../../utils/skill-progress.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /** Master switch; nothing below it is consulted while this is off */
 export const MASTER_SETTING = 'notifications_skillLevelUp';
@@ -119,7 +120,7 @@ class SkillLevelUpAlerts {
 
         // History the client replays on load is old; a live milestone is not
         const when = Date.parse(message.t ?? '');
-        if (Number.isFinite(when) && when < this.startedAt - REPLAY_GRACE_MS) return;
+        if (Number.isFinite(when) && localTimeOf(when) < this.startedAt - REPLAY_GRACE_MS) return;
 
         let meta;
         try {

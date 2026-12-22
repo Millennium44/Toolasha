@@ -132,6 +132,8 @@ class CombatConsumableRunway {
         this.unregister = null;
         this.unregisterReady = null;
         this.newBattleHandler = null;
+        /** @type {Map<Element, MutationObserver>} */
+        this.watchedGrids = new Map();
     }
 
     initialize() {
@@ -183,6 +185,8 @@ class CombatConsumableRunway {
             webSocketHook.off('new_battle', this.newBattleHandler);
             this.newBattleHandler = null;
         }
+        for (const observer of this.watchedGrids.values()) observer.disconnect();
+        this.watchedGrids.clear();
         if (typeof document !== 'undefined') {
             for (const caption of document.querySelectorAll(`[${CAPTION_MARK}]`)) caption.remove();
         }
@@ -199,6 +203,12 @@ class CombatConsumableRunway {
     _draw() {
         try {
             if (typeof document === 'undefined') return;
+            // Grids the game has since replaced are let go
+            for (const [grid, observer] of this.watchedGrids) {
+                if (grid.isConnected) continue;
+                observer.disconnect();
+                this.watchedGrids.delete(grid);
+            }
             const grids = document.querySelectorAll(GRID);
             if (!grids.length) return;
 
@@ -206,7 +216,14 @@ class CombatConsumableRunway {
             const warnSeconds = this._warnSeconds();
 
             for (const grid of grids) {
-                for (const cell of grid.querySelectorAll(CELL)) {
+                this._watchGrid(grid);
+                const cells = [...grid.querySelectorAll(CELL)];
+                // A slot rewritten to another item leaves a caption naming the old one, which no cell would find
+                const shown = new Set(cells.map(cellItemHrid));
+                for (const caption of grid.querySelectorAll(`[${CAPTION_MARK}]`)) {
+                    if (!shown.has(caption.getAttribute(CAPTION_MARK))) caption.remove();
+                }
+                for (const cell of cells) {
                     const itemHrid = cellItemHrid(cell);
                     // An item with no forecast gets nothing rather than somebody else's figure
                     if (!itemHrid || !runways.has(itemHrid)) {
@@ -219,6 +236,18 @@ class CombatConsumableRunway {
         } catch (error) {
             console.error('[CombatConsumableRunway] Drawing the runway captions failed:', error);
         }
+    }
+
+    /**
+     * The grid's cells are kept and their icons rewritten when a slot changes item. `new_battle` reaches us
+     * before the game has redrawn, so the rewrite itself has to ask for the draw.
+     * @param {Element} grid - One consumables grid
+     */
+    _watchGrid(grid) {
+        if (!this.isInitialized || this.watchedGrids.has(grid) || typeof MutationObserver === 'undefined') return;
+        const observer = new MutationObserver(() => this._draw());
+        observer.observe(grid, { subtree: true, attributes: true, attributeFilter: ['href', 'xlink:href'] });
+        this.watchedGrids.set(grid, observer);
     }
 
     /**

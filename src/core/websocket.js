@@ -224,6 +224,15 @@ const COMBAT_SIM_MESSAGE_TYPES = new Set(['init_character_data', 'init_client_da
 /** How many shared profiles are kept in the export list. */
 const MAX_STORED_PROFILES = 20;
 
+/**
+ * Types a hold never keeps back: the login that ends one, and the static game data, which every character
+ * shares and the login itself is read against.
+ */
+const NEVER_HELD_TYPES = new Set(['init_character_data', 'init_client_data']);
+
+/** Messages one hold keeps: many minutes of combat, so only a login that never finishes gets there */
+const MAX_HELD_MESSAGES = 5000;
+
 /** Distinct message types the per-type counter keeps (the game has about a hundred) */
 const MAX_COUNTED_TYPES = 300;
 
@@ -250,6 +259,12 @@ class WebSocketHook {
         // handler -> the call site that registered it, for the per-handler `ws:<type>:<label>` rows. Weak, so a
         // handler that is dropped takes its label with it
         this.handlerLabels = new WeakMap();
+        // Handlers registered `atArrival`, which a hold does not keep waiting
+        this.arrivalHandlers = new WeakSet();
+        /** The hold in place, `{socket, messages, overflowed}`, or null. See {@link WebSocketHook#holdMessages} */
+        this._hold = null;
+        /** While a held message is being delivered, when it arrived (ms); null otherwise */
+        this._lateArrival = null;
         this.socketEventHandlers = new Map();
         this.attachedSockets = new WeakSet();
         /**
@@ -842,64 +857,165 @@ class WebSocketHook {
                 this.saveCombatSimData(parsedMessageType, message);
             }
 
-            // Every handler is called as `handler(data, { socket })`. The second
-            // argument is what lets a stateful consumer tell the socket it is bound
-            // to from an old one that is still delivering after a character switch;
-            // handlers written as `(data) => …` simply ignore it.
-            const context = { socket };
-
-            // While the pformance panel measures, each message's arrival and the
-            // cost of our handlers for it go into the rolling stats — a stall
-            // with no Toolasha work in it but a big game message just before it
-            // points at the game's own processing (see recentEvents on stalls)
-            const dispatchStartedAt = performanceMonitor.enabled ? performance.now() : 0;
-            if (dispatchStartedAt) performanceMonitor.noteEvent(`ws:${parsedMessageType}`);
-
-            // Call registered handlers for this message type. Snapshot the array:
-            // a handler that off()s itself mid-dispatch would otherwise shift the
-            // list under the loop and skip the next handler.
-            const handlers = [...(this.messageHandlers.get(parsedMessageType) || [])];
-
-            for (const handler of handlers) {
-                const handlerStartedAt = dispatchStartedAt ? performance.now() : 0;
-                try {
-                    const result = handler(data, context);
-                    if (handlerStartedAt) this.recordHandlerTime(parsedMessageType, handler, handlerStartedAt);
-                    if (result instanceof Promise) {
-                        result.catch((error) => {
-                            console.error(`[WebSocket] Async handler error for ${parsedMessageType}:`, error);
-                        });
-                    }
-                } catch (error) {
-                    if (handlerStartedAt) this.recordHandlerTime(parsedMessageType, handler, handlerStartedAt);
-                    console.error(`[WebSocket] Handler error for ${parsedMessageType}:`, error);
-                }
+            const hold = this._holdFor(parsedMessageType, socket);
+            if (hold) {
+                this._keepForRelease(hold, data);
+                this._dispatch(data, { socket }, { atArrival: true });
+                return;
             }
-
-            // Call wildcard handlers (receive all messages)
-            const wildcardHandlers = [...(this.messageHandlers.get('*') || [])];
-            for (const handler of wildcardHandlers) {
-                const handlerStartedAt = dispatchStartedAt ? performance.now() : 0;
-                try {
-                    const result = handler(data, context);
-                    if (handlerStartedAt) this.recordHandlerTime('*', handler, handlerStartedAt);
-                    if (result instanceof Promise) {
-                        result.catch((error) => {
-                            console.error('[WebSocket] Async wildcard handler error:', error);
-                        });
-                    }
-                } catch (error) {
-                    if (handlerStartedAt) this.recordHandlerTime('*', handler, handlerStartedAt);
-                    console.error('[WebSocket] Wildcard handler error:', error);
-                }
-            }
-
-            if (dispatchStartedAt) {
-                performanceMonitor.record(`ws:${parsedMessageType}`, performance.now() - dispatchStartedAt);
-            }
+            this._dispatch(data, { socket });
         } catch (error) {
             console.error('[WebSocket] Failed to process message:', error);
         }
+    }
+
+    /**
+     * Give one parsed message to its listeners: those of its type, then the wildcards.
+     *
+     * Every handler is called as `handler(data, { socket })`. The second argument is what lets a
+     * stateful consumer tell the socket it is bound to from an old one that is still delivering after
+     * a character switch; handlers written as `(data) => …` simply ignore it. A message delivered
+     * late (see {@link holdMessages}) also carries `arrivedAt`.
+     * @param {Object} data - The parsed message
+     * @param {{socket: Object|null, arrivedAt?: number}} context - Delivery context
+     * @param {{atArrival?: boolean}} [only] - `true` for just the at-arrival listeners, `false` for all the
+     *   others, absent for everyone
+     * @private
+     */
+    _dispatch(data, context, { atArrival } = {}) {
+        const type = data.type;
+        // While the pformance panel measures, each message's arrival and the
+        // cost of our handlers for it go into the rolling stats — a stall
+        // with no Toolasha work in it but a big game message just before it
+        // points at the game's own processing (see recentEvents on stalls)
+        const dispatchStartedAt = performanceMonitor.enabled ? performance.now() : 0;
+        if (dispatchStartedAt && atArrival !== false) performanceMonitor.noteEvent(`ws:${type}`);
+
+        const outerArrival = this._lateArrival;
+        this._lateArrival = context.arrivedAt ?? null;
+        try {
+            this._callHandlers(type, type, data, context, atArrival, dispatchStartedAt);
+            this._callHandlers('*', type, data, context, atArrival, dispatchStartedAt);
+        } finally {
+            this._lateArrival = outerArrival;
+        }
+
+        // One row per message: a held one's is written when it is delivered
+        if (dispatchStartedAt && atArrival !== true) {
+            performanceMonitor.record(`ws:${type}`, performance.now() - dispatchStartedAt);
+        }
+    }
+
+    /**
+     * Run the listeners registered under one key.
+     * @param {string} key - The message type, or '*' for the wildcards
+     * @param {string} type - The message type, for the log
+     * @param {Object} data - The parsed message
+     * @param {Object} context - Delivery context
+     * @param {boolean|undefined} atArrival - Which listeners, as in {@link _dispatch}
+     * @param {number} timed - Truthy while the performance monitor is measuring
+     * @private
+     */
+    _callHandlers(key, type, data, context, atArrival, timed) {
+        // Snapshot the array: a handler that off()s itself mid-dispatch would otherwise shift the
+        // list under the loop and skip the next handler.
+        for (const handler of [...(this.messageHandlers.get(key) || [])]) {
+            if (atArrival !== undefined && this.arrivalHandlers.has(handler) !== atArrival) continue;
+            const startedAt = timed ? performance.now() : 0;
+            try {
+                const result = handler(data, context);
+                if (startedAt) this.recordHandlerTime(key, handler, startedAt);
+                if (result instanceof Promise) {
+                    result.catch((error) => {
+                        console.error(`[WebSocket] Async handler error for ${type}:`, error);
+                    });
+                }
+            } catch (error) {
+                if (startedAt) this.recordHandlerTime(key, handler, startedAt);
+                console.error(`[WebSocket] Handler error for ${type}:`, error);
+            }
+        }
+    }
+
+    /**
+     * Keep back one socket's messages until its login is installed.
+     *
+     * A login waits on storage (and, on a switch, on the departing character's teardown) before its state is
+     * in place, while its socket is already sending. Delivered at once, those messages were read against the
+     * state from before the login by every listener that asks dataManager. Held here, they reach all
+     * listeners afterwards, in the order they came. Only our own listeners wait; the game reads its frame as
+     * always. Logins themselves and the static game data are never held, and other sockets are untouched.
+     *
+     * One hold at a time: a new one drops what the last still kept, so a caller that wants those messages
+     * delivered releases the last one first. The caller must end its hold with `release()` or `drop()`; both do nothing on a hold that
+     * has ended or been replaced.
+     * @param {Object} socket - The arriving login's socket
+     * @returns {{release: () => void, drop: () => void}} `release` delivers what was kept, `drop` discards it
+     */
+    holdMessages(socket) {
+        const hold = { socket, messages: [], overflowed: false };
+        this._hold = hold;
+        return {
+            release: () => this._releaseHold(hold),
+            drop: () => {
+                if (this._hold === hold) this._hold = null;
+            },
+        };
+    }
+
+    /**
+     * The hold a message falls under, or null when it is to be delivered now.
+     * @param {string} type - Message type
+     * @param {Object|null} socket - The socket that delivered it
+     * @returns {Object|null}
+     * @private
+     */
+    _holdFor(type, socket) {
+        if (!this._hold || !socket || this._hold.socket !== socket) return null;
+        return NEVER_HELD_TYPES.has(type) ? null : this._hold;
+    }
+
+    /**
+     * Add a message to a hold, dropping the oldest past {@link MAX_HELD_MESSAGES}.
+     * @param {Object} hold - From {@link _holdFor}
+     * @param {Object} data - The parsed message
+     * @private
+     */
+    _keepForRelease(hold, data) {
+        hold.messages.push({ data, arrivedAt: Date.now() });
+        if (hold.messages.length <= MAX_HELD_MESSAGES) return;
+        hold.messages.shift();
+        if (hold.overflowed) return;
+        hold.overflowed = true;
+        console.error('[WebSocket] A login has not finished loading; its oldest waiting messages are being dropped');
+    }
+
+    /**
+     * Deliver what a hold kept. The hold stays in place until its list is empty, so a message that a listener
+     * causes to arrive meanwhile joins the end instead of overtaking the ones still waiting; a login that
+     * starts meanwhile replaces the hold, and what is left of this one is dropped with it.
+     * @param {Object} hold - The hold to end
+     * @private
+     */
+    _releaseHold(hold) {
+        while (this._hold === hold && hold.messages.length > 0) {
+            const { data, arrivedAt } = hold.messages.shift();
+            try {
+                this._dispatch(data, { socket: hold.socket, arrivedAt }, { atArrival: false });
+            } catch (error) {
+                console.error('[WebSocket] Failed to deliver a held message:', error);
+            }
+        }
+        if (this._hold === hold) this._hold = null;
+    }
+
+    /**
+     * When the message being handled arrived: now, unless it was held and is being delivered late. Only for
+     * the synchronous part of a handler; one that has the delivery context can read `context.arrivedAt`.
+     * @returns {number} Epoch milliseconds
+     */
+    messageTime() {
+        return this._lateArrival ?? Date.now();
     }
 
     /**
@@ -1426,6 +1542,7 @@ class WebSocketHook {
         }
         this.pendingBattleBridge = null;
         this.latestBattleBridge = null;
+        this._hold = null;
         this.processedMessages.clear();
     }
 
@@ -1433,8 +1550,13 @@ class WebSocketHook {
      * Register a handler for a specific message type
      * @param {string} messageType - Message type to handle (e.g., "init_character_data")
      * @param {Function} handler - Function to call when message received
+     * @param {{atArrival?: boolean}} [options] - `atArrival` for a listener that must run the moment the message
+     *   arrives, even while a login's messages are held back (see {@link holdMessages}): one paired with what
+     *   the game draws from the same frame, or that measures the arrival itself. It may then see the state from
+     *   before the login, so it must not read character state it cannot check
      */
-    on(messageType, handler) {
+    on(messageType, handler, { atArrival = false } = {}) {
+        if (atArrival) this.arrivalHandlers.add(handler);
         if (!this.messageHandlers.has(messageType)) {
             this.messageHandlers.set(messageType, []);
         }

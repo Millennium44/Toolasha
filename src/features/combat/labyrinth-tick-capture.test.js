@@ -9,8 +9,11 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 // Hoisted: the recommendation-module graph the fingerprint-spec import pulls in
 // registers websocket listeners while the imports are still being evaluated
 const bus = vi.hoisted(() => new Map());
+/** When a message the hook held back arrived; null for one delivered as it comes */
+const late = vi.hoisted(() => ({ at: null }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
+        messageTime: () => late.at ?? Date.now(),
         on: (type, fn) => {
             if (!bus.has(type)) bus.set(type, new Set());
             bus.get(type).add(fn);
@@ -173,6 +176,16 @@ describe('labyrinth tick capture', () => {
             gear.mockRestore();
             kit.mockRestore();
         }
+    });
+
+    test('a tick held back during a login is stamped with the time it arrived', () => {
+        capture.startCapture();
+        const start = Date.now();
+        late.at = start + 5000;
+        emit('battle_updated', battle);
+        late.at = null;
+        expect(capture.captureFile().ticks[0].at).toBeGreaterThanOrEqual(5000);
+        capture.stopCapture();
     });
 
     test('a disarmed capture hears nothing', () => {

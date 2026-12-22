@@ -27,7 +27,7 @@ export const SCROLL_BUFF_MINUTES = 30;
  * @param {Array<{name: string, cost: number, askPrice: number, goldPerToken: number}>} rows - Shop rows, best
  *   gold/token first; `askPrice` is the value of one whole purchase
  * @returns {{total: number, parts: Array<{name: string, purchases: number, outputCount: number, tokens: number, value: number, valueSource?: string,
- *   isPartial: boolean}>,
+ *   isPartial: boolean, isEstimated: boolean}>,
  *   unspent: number}|null} Null with nothing held or no priced row
  */
 export function heldTokensWorth(amount, rows) {
@@ -50,6 +50,7 @@ export function heldTokensWorth(amount, rows) {
             value,
             valueSource: row.valueSource,
             isPartial: Boolean(row.isPartial),
+            isEstimated: Boolean(row.isEstimated),
         });
         left -= tokens;
         total += value;

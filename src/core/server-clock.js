@@ -10,6 +10,10 @@
  *   design, and a `new_battle` replayed mid-wave carries an old `spawnTime`, which would read as a slow clock.
  * - The offset (client minus server) is the minimum of `receivedAt - stamp` over a recent window: every
  *   sample is the skew plus a non-negative trip, so the minimum converges to the skew plus the shortest trip.
+ * - A message handled late (a sleeping laptop, a frozen tab) only ever makes the device look AHEAD, so an offset
+ *   saying so past the threshold is used only once two completions agree on it, {@link AGREEMENT_MS} apart or
+ *   less in delay and twice that apart on the server. A queued burst cannot agree: its messages arrive together
+ *   and were stamped apart.
  * - The estimate is per page and never stored. Two windows are kept, so a clock fixed mid-session recovers
  *   once the old minimum has aged out.
  * - A normal device keeps exact `Date.now()`: the correction applies only past {@link CORRECTION_THRESHOLD_MS}.
@@ -23,6 +27,13 @@ export const CORRECTION_THRESHOLD_MS = 60 * 1000;
 /** How long one minimum window lasts; an estimate is the lower of the current and the previous window */
 export const WINDOW_MS = 10 * 60 * 1000;
 
+/** Two delays this close are one clock difference rather than two different waits */
+export const AGREEMENT_MS = 10 * 1000;
+
+/** The sample the next one is compared with: `{delay, stamp}` */
+let anchor = null;
+/** The delay two spaced samples agreed on, until a faster sample disproves it */
+let confirmed = null;
 let currentMin = Infinity;
 let previousMin = Infinity;
 let windowStartedAt = 0;
@@ -44,6 +55,18 @@ export function noteServerStamp(stampMs, receivedAt = Date.now()) {
     }
     const sample = receivedAt - stampMs;
     if (sample < currentMin) currentMin = sample;
+    corroborate(sample, stampMs);
+}
+
+function corroborate(delay, stampMs) {
+    if (confirmed !== null && delay < confirmed - AGREEMENT_MS) confirmed = null;
+    if (anchor === null || Math.abs(delay - anchor.delay) > AGREEMENT_MS) {
+        anchor = { delay, stamp: stampMs };
+        return;
+    }
+    if (Math.abs(stampMs - anchor.stamp) < 2 * AGREEMENT_MS) return;
+    confirmed = Math.min(delay, anchor.delay);
+    anchor = { delay, stamp: stampMs };
 }
 
 /**
@@ -73,11 +96,21 @@ export function observeMessage(type, data, receivedAt = Date.now()) {
 
 /**
  * This device's clock minus the server's, in milliseconds.
- * @returns {number|null} Null until a stamp has been seen
+ * @returns {number|null} Null while unknown: no stamp seen, or only uncorroborated ones saying the device is ahead
  */
 export function clockOffsetMs() {
     const offset = Math.min(currentMin, previousMin);
-    return Number.isFinite(offset) ? offset : null;
+    if (!Number.isFinite(offset)) return null;
+    if (offset <= CORRECTION_THRESHOLD_MS) return offset;
+    // A later or lone late message cannot raise what was agreed on
+    if (confirmed !== null && offset >= confirmed - AGREEMENT_MS) return Math.min(offset, confirmed);
+    return null;
+}
+
+/** The offset the corrections apply: zero while unknown or within the threshold */
+function appliedOffset() {
+    const offset = clockOffsetMs();
+    return offset !== null && Math.abs(offset) > CORRECTION_THRESHOLD_MS ? offset : 0;
 }
 
 /**
@@ -85,9 +118,7 @@ export function clockOffsetMs() {
  * @returns {number} Epoch milliseconds
  */
 export function serverNow() {
-    const now = Date.now();
-    const offset = clockOffsetMs();
-    return offset !== null && Math.abs(offset) > CORRECTION_THRESHOLD_MS ? now - offset : now;
+    return Date.now() - appliedOffset();
 }
 
 /**
@@ -98,7 +129,26 @@ export function serverNow() {
  * @returns {number} Epoch milliseconds on this device's clock
  */
 export function localTimeOf(serverMs) {
-    return serverMs + (Date.now() - serverNow());
+    return serverMs + appliedOffset();
+}
+
+/**
+ * The inverse of {@link localTimeOf}: a time on this device's clock, as the server's clock reads it.
+ * @param {number} localMs - Epoch milliseconds on this device's clock
+ * @returns {number} Epoch milliseconds on the server's clock
+ */
+export function serverTimeOf(localMs) {
+    return localMs - appliedOffset();
+}
+
+/**
+ * Learn an offset as two agreeing completions would (tests, and nothing else).
+ * @param {number} stampMs - The later one's server time
+ * @param {number} [receivedAt] - The client's clock when it arrived
+ */
+export function learnServerClock(stampMs, receivedAt = Date.now()) {
+    noteServerStamp(stampMs - 2 * AGREEMENT_MS, receivedAt - 2 * AGREEMENT_MS);
+    noteServerStamp(stampMs, receivedAt);
 }
 
 /** Forget everything learned (tests, and nothing else) */
@@ -106,10 +156,13 @@ export function resetServerClock() {
     currentMin = Infinity;
     previousMin = Infinity;
     windowStartedAt = 0;
+    anchor = null;
+    confirmed = null;
 }
 
 try {
-    webSocketHook.on('action_completed', (data) => observeMessage('action_completed', data));
+    // At arrival: the reading is the moment the message came in, not when a login still loading lets it through
+    webSocketHook.on('action_completed', (data) => observeMessage('action_completed', data), { atArrival: true });
 } catch (error) {
     console.warn('[ServerClock] Could not subscribe; using the local clock:', error);
 }

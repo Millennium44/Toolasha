@@ -489,6 +489,20 @@ describe('the copy button', () => {
         expect(written[0]).toContain('Build Score — Briggsy99');
     });
 
+    test('says the gear is hidden, as the panel does, so the pasted total is not read as the whole build', () => {
+        const written = [];
+        vi.spyOn(navigator.clipboard, 'writeText').mockImplementation((value) => {
+            written.push(value);
+            return Promise.resolve();
+        });
+        setScoreSource(() => scored({ equipmentHidden: true, hasEquipmentData: false }), 'Briggsy99');
+
+        buildScorePanel.show();
+        button().click();
+
+        expect(written[0]).toContain('Equipment is hidden');
+    });
+
     test('is absent before a score has been computed', () => {
         setScoreSource(() => null);
         buildScorePanel.show();

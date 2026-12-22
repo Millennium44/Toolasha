@@ -17,6 +17,8 @@
  * label can all be tested without a DOM.
  */
 
+import { localTimeOf } from '../core/server-clock.js';
+
 /** The status HRID the server puts on a listing that is still on the board */
 export const ACTIVE_STATUS = '/market_listing_status/active';
 
@@ -94,7 +96,7 @@ export function buildRow(listing, now, bestPrice) {
         // the listing itself, never dependent on whether the current book can
         // be read (that only governs `priceComparison`/`bestPrice` below).
         coinsTiedUp: quantity * (listing.price || 0),
-        ageMs: createdAt !== null ? Math.max(0, now - createdAt) : null,
+        ageMs: createdAt !== null ? Math.max(0, now - localTimeOf(createdAt)) : null,
         priceComparison: comparePriceToBook(listing.price, normalizedBestPrice),
         bestPrice: normalizedBestPrice,
     };

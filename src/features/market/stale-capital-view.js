@@ -34,6 +34,7 @@ import { registerCommand, unregisterCommand } from '../../utils/command-registry
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { itemLabel } from '../../utils/overlay-format.js';
+import { serverNow } from '../../core/server-clock.js';
 
 /** Stable key for persisting the modal's minimized state; there is no geometry to key off. */
 const PANEL_KEY = 'staleCapitalModal';
@@ -532,7 +533,7 @@ class StaleCapitalView {
             ageCell.textContent = row.ageMs !== null ? formatRelativeTime(row.ageMs) : 'unknown';
             ageCell.style.cssText = `padding: 4px 10px; color: ${GAME_COLORS.textDim};`;
             if (row.ageMs !== null) {
-                ageCell.title = `Created ${formatDateTime(new Date(Date.now() - row.ageMs))}`;
+                ageCell.title = `Created ${formatDateTime(new Date(serverNow() - row.ageMs))}`;
             }
             tr.appendChild(ageCell);
 
