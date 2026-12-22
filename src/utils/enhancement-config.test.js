@@ -7,7 +7,7 @@
  * and an edit has to survive.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const character = vi.hoisted(() => ({
     // What the player actually has: a mid-game character with none of the shipped kit
@@ -54,7 +54,7 @@ vi.mock('../core/data-manager.js', () => ({
         getSkills: () => character.skills,
         getInitClientData: () => ({ itemDetailMap: character.items }),
         getHouseRoomLevel: () => character.observatoryLevel,
-        getHouseRooms: () => new Map(),
+        getHouseRooms: () => character.houseRooms || new Map(),
         getCommunityBuffLevel: () => character.communityBuffLevel,
         getAchievementBuffFlatBoost: (_action, buff) => character.achievementFlat[buff] || 0,
         getAchievementBuffRatioBoost: () => character.achievementSuccessRatio,
@@ -198,6 +198,29 @@ describe('the manual achievement toggle follows any achievement buff', () => {
             character.achievementFlat = {};
             resetDetectedSettingsCache();
         }
+    });
+});
+
+describe('rare find on the manual bench', () => {
+    afterEach(() => {
+        delete character.houseRooms;
+        character.achievementFlat = {};
+    });
+
+    test('counts the house rooms and the achievement, as auto-detect does', () => {
+        character.settings = { enhanceSim_autoDetect: false, ...SHIPPED };
+        character.houseRooms = new Map([
+            ['/house_rooms/observatory', { level: 4 }],
+            ['/house_rooms/library', { level: 6 }],
+        ]);
+        character.achievementFlat = { '/buff_types/rare_find': 0.02 };
+
+        const manual = getEnhancingParams();
+
+        // 10 room levels at 0.2% plus 2%
+        expect(manual.rareFindBonus).toBeCloseTo(getAutoDetectedParams().rareFindBonus, 9);
+        expect(manual.houseRareFindBonus).toBeCloseTo(2, 9);
+        expect(manual.achievementRareFindBonus).toBeCloseTo(2, 9);
     });
 });
 

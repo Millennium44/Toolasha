@@ -935,15 +935,20 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     const houseSpeedBonus = houseLevel * 1.0;
     const houseSuccessBonus = houseLevel * 0.05;
 
-    // House wisdom: 0.05% per level per room (same as auto-detect)
+    // House rare find and wisdom: 0.2% and 0.05% per level per room (same as auto-detect)
     const houseRooms = dataManager.getHouseRooms();
+    let houseRareFindBonus = 0;
     let houseWisdomBonus = 0;
     for (const [_hrid, room] of houseRooms) {
         const level = room.level || 0;
         if (level >= 1) {
+            houseRareFindBonus += 0.2 * level;
             houseWisdomBonus += 0.05 * level;
         }
     }
+    const achievementRareFindBonus = achievementEnabled
+        ? dataManager.getAchievementBuffFlatBoost('/action_types/enhancing', '/buff_types/rare_find') * 100
+        : 0;
 
     // --- SCALE TEA BONUSES WITH DRINK CONCENTRATION ---
     const scaledTeaLevelBonus = teaLevelBonus > 0 ? teaLevelBonus * (1 + drinkConcentration / 100) : 0;
@@ -1009,7 +1014,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         houseLevel: houseLevel,
         toolBonus: totalToolBonus,
         speedBonus: totalSpeedBonus,
-        rareFindBonus: equipmentRareFind,
+        rareFindBonus: equipmentRareFind + houseRareFindBonus + achievementRareFindBonus,
         experienceBonus: enhancingExperienceBonus(totalExperienceBonus, wisdomExperienceBonus, skillExperienceBonus),
         wisdomExperienceBonus: wisdomExperienceBonus,
         skillExperienceBonus: skillExperienceBonus,
@@ -1028,6 +1033,8 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         detectedTeaBonus: scaledTeaLevelBonus,
         communityBuffLevel: communityBuffLevel,
         communitySpeedBonus: communitySpeedBonus,
+        houseRareFindBonus: houseRareFindBonus,
+        achievementRareFindBonus: achievementRareFindBonus,
         teaSpeedBonus: scaledTeaSpeedBonus,
         teaWisdomBonus: teaWisdomBonus,
         houseWisdomBonus: houseWisdomBonus,
