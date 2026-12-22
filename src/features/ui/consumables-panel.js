@@ -245,6 +245,8 @@ const BUY_REFUSAL_WINDOW_MS = 10000;
 const BUY_PROOF_WAIT_MS = 8000;
 /** A press that would go out later than this after the player's own click is handed back instead */
 const BUY_PRESS_MAX_LAG_MS = 100;
+/** How long after a press a rise in what is held can still be that press arriving (a listing row never expires) */
+const BUY_RISE_PROOF_MS = 60000;
 
 /**
  * How the idle plan's pins treat a value left behind by the pre-scoping build.
@@ -2208,8 +2210,21 @@ class ConsumablesPanel {
 
     _startBuyAll(queue) {
         this._buyWidgetHidden = false;
-        this._buyQueue = queue.slice();
-        this._buyClaimedIds.clear();
+        const step = this._buyStep;
+        const unanswered = (this._buyQueue || []).filter((item) => item.watch && !item.watch.proven);
+        const items = queue.map((item) => ({ ...item }));
+        const sameItem = (other) => items.find((item) => item.itemHrid === other.itemHrid && !item.watch);
+        // A press still unanswered stays watched in the new walk, and its item is not listed twice
+        for (const old of unanswered.reverse()) {
+            const match = sameItem(old);
+            if (match) items.splice(items.indexOf(match), 1);
+            items.unshift(match ? { ...match, watch: old.watch } : old);
+        }
+        // The item of the step still standing: its purchase, once shown, is this entry's too
+        const twin = step && sameItem(step);
+        if (twin) twin.twinOf = step;
+        this._buyQueue = items;
+        if (!unanswered.length && !step?.watch) this._buyClaimedIds.clear();
         this._syncBuyProofListeners();
         this._advanceBuyQueue();
     }
@@ -2223,10 +2238,17 @@ class ConsumablesPanel {
             this._syncBuyWidget();
             return;
         }
-        // Offered again after no answer: the answer may have come since
+        // Offered again after no answer: the answer may have come since, or can no longer come
         if (next.watch && this._checkBuyProof(next.watch)) {
             this._syncBuyProofListeners();
-            this._noteBoughtAfterAll(this._buyItemName(next.itemHrid));
+            this._noteBoughtAfterAll(this._buyItemName(next.itemHrid), next.watch.partial);
+            return;
+        }
+        if (next.watch && this._cannotTell(next.watch)) {
+            this._syncBuyProofListeners();
+            this._buyNote = this._cannotTellNote(this._buyItemName(next.itemHrid));
+            showToast(this._buyNote, { kind: 'warn' });
+            this._refreshBuyUi();
             return;
         }
         // Priced at open time, not at queue time — the earlier buys in the
@@ -2428,15 +2450,39 @@ class ConsumablesPanel {
             count: step.count,
             knownIds: new Set(own.map((row) => row.id)),
             lastHeld: heldInInventory(dataManager.getInventory?.(), step.itemHrid),
+            sentAt: Date.now(),
+            // The whole amount has arrived in the bag: weaker than a listing row, see `_checkBuyProof`
+            rose: false,
+            // Set once the item has been offered again
+            offered: false,
             proven: false,
             partial: '',
         };
     }
 
+    /** Whether the connection has dropped since the press, taking any answer to it along */
+    _droppedSince(watch) {
+        return connectionState.isConnected?.() === false || connectionState.lastDisconnectedAt >= watch.sentAt;
+    }
+
     /**
-     * Whether the game has shown this purchase: a buy listing that did not exist at the press, or, for an
-     * instant buy, more of the item held (which of the two a Buy Now sends is not captured; either counts).
-     * An older order filling or being cancelled is not proof.
+     * An instant buy whose answer was lost with the connection: the filled listing is not sent again, and
+     * items used meanwhile can hide what arrived. Offering it again could buy it twice.
+     */
+    _cannotTell(watch) {
+        return watch.kind === 'instant' && this._droppedSince(watch);
+    }
+
+    _cannotTellNote(name) {
+        return `Could not tell whether ${name} was bought (the connection dropped). Check your inventory.`;
+    }
+
+    /**
+     * Whether the game has shown this purchase: a buy listing that did not exist at the press (an instant
+     * buy sends a filled one, just after the inventory update). An older order filling or being cancelled is
+     * not proof. For an instant buy, the whole count arriving in the bag (any rise, after a reconnect) is
+     * kept as `rose`: it could also be loot, cooking or a collected order, so it decides only when no row
+     * has come by the deadline, or once the item has been offered again.
      * @param {Object} watch - From `_newBuyWatch`
      * @param {Array<Object>} [rows] - The listings a message carried; the current list when omitted
      * @returns {boolean}
@@ -2466,8 +2512,11 @@ class ConsumablesPanel {
         const held = heldInInventory(dataManager.getInventory?.(), watch.itemHrid);
         // Posting an order brings nothing into the bag, so a rise there proves only an instant buy.
         // Compared with the last look, not the press: a drink used meanwhile must not hide the arrival
-        if (watch.kind === 'instant' && held > watch.lastHeld) watch.proven = true;
+        const rise = held - watch.lastHeld;
+        const enough = rise >= watch.count || (rise > 0 && this._droppedSince(watch));
+        if (watch.kind === 'instant' && enough && Date.now() - watch.sentAt <= BUY_RISE_PROOF_MS) watch.rose = true;
         watch.lastHeld = held;
+        if (watch.offered && watch.rose) watch.proven = true;
         return watch.proven;
     }
 
@@ -2498,7 +2547,7 @@ class ConsumablesPanel {
         for (const item of [...(this._buyQueue || [])]) {
             if (!item.watch || !this._checkBuyProof(item.watch, rows)) continue;
             this._buyQueue.splice(this._buyQueue.indexOf(item), 1);
-            this._noteBoughtAfterAll(this._buyItemName(item.itemHrid));
+            this._noteBoughtAfterAll(this._buyItemName(item.itemHrid), item.watch.partial);
         }
         const step = this._buyStep;
         if (step?.watch && !step.watch.proven && this._checkBuyProof(step.watch, rows)) {
@@ -2509,8 +2558,8 @@ class ConsumablesPanel {
     }
 
     /** A late answer for an item that had been offered again: say so and drop the offer */
-    _noteBoughtAfterAll(name) {
-        this._buyNote = `${name} was bought after all.`;
+    _noteBoughtAfterAll(name, partial = '') {
+        this._buyNote = partial || `${name} was bought after all.`;
         showToast(this._buyNote, { kind: 'warn' });
         this._refreshBuyUi();
     }
@@ -2521,11 +2570,13 @@ class ConsumablesPanel {
         if (modal && !buyModalIdentityProblem(modal, step.itemHrid, step.name)) {
             modal.querySelector('[class*="Modal_closeButton"]')?.click();
         }
-        this._endBuyStep(step, `${step.name} was bought after all.`, true);
+        this._buyQueue = (this._buyQueue || []).filter((item) => item.twinOf !== step);
+        this._endBuyStep(step, step.watch?.partial || `${step.name} was bought after all.`, true);
     }
 
     /** The purchase was shown by the game: the step is done */
     _completeBuyStep(step) {
+        this._buyQueue = (this._buyQueue || []).filter((item) => item.twinOf !== step);
         const partial = step.watch?.partial || '';
         this._endBuyStep(step, partial, Boolean(partial));
     }
@@ -2542,7 +2593,9 @@ class ConsumablesPanel {
             return;
         }
         if (Date.now() < step.proofDeadline) return;
-        this._requeueBuy(step, `${step.name} was not bought: the game did not answer.`);
+        if (step.watch.rose) this._completeBuyStep(step);
+        else if (this._cannotTell(step.watch)) this._endBuyStep(step, this._cannotTellNote(step.name), true);
+        else this._requeueBuy(step, `${step.name}: no answer yet. Check My Listings before buying again.`);
     }
 
     /**
@@ -2550,8 +2603,13 @@ class ConsumablesPanel {
      * it again and a late answer takes it out.
      */
     _requeueBuy(step, note) {
-        this._buyQueue = this._buyQueue || [];
-        this._buyQueue.unshift({ ...step.item, watch: step.watch });
+        const queue = this._buyQueue || [];
+        // A walk started while this step stood may already list the item: one entry, the newer one
+        const listed = queue.find((item) => item.itemHrid === step.itemHrid && !item.watch);
+        if (listed) queue.splice(queue.indexOf(listed), 1);
+        step.watch.offered = true;
+        queue.unshift({ ...(listed || step.item), watch: step.watch });
+        this._buyQueue = queue;
         this._endBuyStep(step, note, true);
     }
 
@@ -2712,6 +2770,10 @@ class ConsumablesPanel {
             this._endLateBoughtStep(step);
             return;
         }
+        if (step.watch && this._cannotTell(step.watch)) {
+            this._endBuyStep(step, this._cannotTellNote(step.name), true);
+            return;
+        }
         if (!this._buyPressAllowed()) {
             this._refuseBuyConfirm(step, 'the recommended-form setting is off (or this is an Iron Cow)');
             return;
@@ -2826,7 +2888,7 @@ class ConsumablesPanel {
             const note =
                 `The game answered ${step.name} with an error (${notice.key.replace('errorNotification.', '')}). ` +
                 'Check My Listings and your inventory, and finish by hand if needed.';
-            if (this._checkBuyProof(step.watch)) this._endBuyStep(step, note, true);
+            if (this._checkBuyProof(step.watch) || step.watch.rose) this._endBuyStep(step, note, true);
             else this._requeueBuy(step, note);
         });
         step.refusalTimer = setTimeout(() => this._stopBuyRefusalWatch(step), BUY_REFUSAL_WINDOW_MS);
