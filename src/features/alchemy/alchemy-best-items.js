@@ -102,6 +102,9 @@ export const SELF_USE_SETTING = 'alchemy_bestItems_selfUse';
 /** Bound this table's rows by market volume (on unless turned off); only while volume capping is on at all */
 export const VOLUME_CAP_SETTING = 'alchemy_bestItems_volumeCap';
 
+/** The display-wide volume cap's setting (liquidity-cap.js's), which this table's cap sits under */
+const DISPLAY_CAP_SETTING = 'profitCalc_liquidityCap';
+
 /** A sort older versions had in place of that setting; a saved one is read as the setting */
 const OLD_RETRANSMUTE_SORT = 'retransmutePerHour';
 
@@ -464,6 +467,8 @@ class AlchemyBestItems {
             // Self-use re-values every Decompose and Transmute row, so every held ranking is out of date
             config.onSettingChange(SELF_USE_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(VOLUME_CAP_SETTING, () => this.handlePricingChange()),
+            // The display-wide cap bounds these rows too, and can be changed behind a folded table
+            config.onSettingChange(DISPLAY_CAP_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(RETRANSMUTE_SETTING, () => this.handleRetransmuteSettingChange()),
             config.onSettingChange(GOLD_RATE_SETTING, () => this.handleRetransmuteSettingChange()),
             // Gear only hides rows before any chain is worked out: a redraw is all it takes
@@ -1709,7 +1714,9 @@ class AlchemyBestItems {
             return (
                 'Outputs are valued as materials you keep, at what they would cost you to buy (the buy side of ' +
                 'your pricing, no market tax). Not capped by market volume.\n' +
-                `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr`
+                `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr` +
+                // Other rows' figures are volume capped; this one was never checked
+                (this.volumeCapOn() ? ' (not capped by market volume)' : '')
             );
         }
         if (item.retransmute) {
@@ -1746,7 +1753,7 @@ class AlchemyBestItems {
             case 'Profit/action':
                 return this.rowProfitPerAction(item);
             case 'XP/hr':
-                return item.xpPerHour;
+                return this.rowXpPerHour(item);
             default:
                 return null;
         }
@@ -1926,6 +1933,21 @@ class AlchemyBestItems {
      */
     rowProfitPerHour(item) {
         return this.differentChainStep(item)?.figure ?? item.profitPerHour;
+    }
+
+    /**
+     * The XP per hour the XP/hr column shows: the row's own, or, where a chain sort shows another setup's first
+     * step, that step's, so the Catalyst, Profit/hr and XP/hr cells all describe one setup.
+     * @param {Object} item - A ranking row
+     * @returns {number}
+     */
+    rowXpPerHour(item) {
+        if (this.differentChainStep(item) === null) return item.xpPerHour;
+        const top = this.chainTopFor(item.itemHrid);
+        const actionsPerHour = Number(top?.actionsPerHour);
+        if (!(actionsPerHour > 0)) return item.xpPerHour;
+        const level = dataManager.getItemDetails(item.itemHrid)?.itemLevel || 0;
+        return actionsPerHour * calcXpPerAction('decompose', level, top.successRate);
     }
 
     /**
@@ -2993,7 +3015,7 @@ class AlchemyBestItems {
 
             // XP/hr
             const xpTd = document.createElement('td');
-            xpTd.textContent = formatKMB(Math.round(item.xpPerHour));
+            xpTd.textContent = formatKMB(Math.round(this.rowXpPerHour(item)));
             xpTd.style.cssText = 'padding: 4px 8px; text-align: right; color: #93c5fd;';
             row.appendChild(xpTd);
 

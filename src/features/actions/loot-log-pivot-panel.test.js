@@ -542,6 +542,22 @@ describe('the button and the feature lifecycle', () => {
         expect(socket.handlers.loot_log_updated).toHaveLength(0);
     });
 
+    test('runs stored since the first read stay counted once the live log drops them', async () => {
+        const run = (day, actionCount) => entry({ startTime: `2026-09-0${day}T00:00:00Z`, actionCount });
+        world.history = [run(1, 10)];
+        await lootLogPivot.initialize();
+        await open();
+
+        // A second run plays and is stored, then leaves the game's own log
+        world.history = [run(2, 900), run(1, 10)];
+        socket.handlers.loot_log_updated[0]({ lootLog: [run(3, 5000)] });
+        lootLogPivotPanel.render();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(text()).toContain('5,910');
+        expect(text()).not.toContain('could not be drawn');
+    });
+
     test('a character switch does not carry the previous character’s runs over', async () => {
         world.history = [entry()];
         await lootLogPivot.initialize();

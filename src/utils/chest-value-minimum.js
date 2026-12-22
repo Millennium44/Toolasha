@@ -67,3 +67,40 @@ export function valueMark({ minimum = false, guess = false, unpricedInput = fals
     if (guess) return { prefix: GUESS_MARK, title: GUESS_TITLE };
     return { prefix: '', title: '' };
 }
+
+/**
+ * Which side of an ask/bid figure is a floor. A figure with one `minimum` flag and no per-side ones marks both.
+ * @param {{minimum?: boolean, minimumAsk?: boolean, minimumBid?: boolean}} flags
+ * @returns {{ask: boolean, bid: boolean}}
+ */
+export function sideMinimums({ minimum = false, minimumAsk, minimumBid } = {}) {
+    return { ask: Boolean(minimumAsk ?? minimum), bid: Boolean(minimumBid ?? minimum) };
+}
+
+/**
+ * An ask/bid pair as text with each side marked on its own, so a side holding everything is not shown as a floor
+ * and a side missing a price is not shown as whole. One mark leads the pair when both sides carry the same one.
+ * @param {string} askText - Formatted ask figure
+ * @param {string} bidText - Formatted bid figure
+ * @param {{minimum?: boolean, minimumAsk?: boolean, minimumBid?: boolean, guess?: boolean, unpricedAsk?: boolean,
+ *   unpricedBid?: boolean}} [flags] - As for {@link valueMark}; `unpricedAsk`/`unpricedBid` are its `unpricedInput`
+ * @param {string} [separator] - Between the two sides
+ * @returns {{text: string, title: string}} The marked pair and its tooltip ('' when both are whole)
+ */
+export function markedPair(askText, bidText, flags = {}, separator = '/') {
+    const sides = sideMinimums(flags);
+    const { guess } = flags;
+    const askMark = valueMark({ minimum: sides.ask, guess, unpricedInput: flags.unpricedAsk });
+    const bidMark = valueMark({ minimum: sides.bid, guess, unpricedInput: flags.unpricedBid });
+    const bidPrefix = askMark.prefix === bidMark.prefix ? '' : bidMark.prefix;
+    return {
+        text: `${askMark.prefix}${askText}${separator}${bidPrefix}${bidText}`,
+        // "≥ a/b" reads the same whether one side or both are floors, so the hover says which
+        title: [
+            ...new Set([askMark.title, bidMark.title].filter(Boolean)),
+            ...(sides.ask === sides.bid
+                ? []
+                : [`Only the ${sides.ask ? 'ask (first)' : 'bid (second)'} figure is short a price.`]),
+        ].join(' '),
+    };
+}

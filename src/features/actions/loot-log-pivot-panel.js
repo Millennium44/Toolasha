@@ -43,7 +43,7 @@ import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { spriteIcon, skillIcon, ROW_COLORS, shortDuration } from '../../utils/overlay-format.js';
-import { valueMark } from '../../utils/chest-value-minimum.js';
+import { markedPair } from '../../utils/chest-value-minimum.js';
 import lootLogHistory from './loot-log-history.js';
 // The class, not the default export: `loot-log-stats.js` default-exports the
 // feature descriptor the registry wants ({name, initialize, cleanup}), which has
@@ -98,6 +98,8 @@ const expanded = new Set();
 let currentEntries = [];
 let historicalEntries = [];
 let historyLoaded = false;
+/** A loot message has landed since the last read, so storage may hold runs the live log has since dropped */
+let historyStale = false;
 /** Bumped by every reset, so a history read that started before one can tell it is no longer wanted */
 let historyGeneration = 0;
 
@@ -121,6 +123,7 @@ export function resetPivotState() {
     currentEntries = [];
     historicalEntries = [];
     historyLoaded = false;
+    historyStale = false;
     historyGeneration += 1;
     // A character switch must not leave the departing character's sums behind a
     // pair of array identities the arriving character could coincidentally match
@@ -139,6 +142,7 @@ export function resetPivotState() {
 async function refreshHistory() {
     // Whose history, and which life of the panel, this read is for: a character switch or a cleanup landing in the
     // storage round trip must not have the departing character's entries stored as the arriving one's
+    historyStale = false;
     const generation = historyGeneration;
     const characterId = dataManager.getCurrentCharacterId?.() ?? null;
     try {
@@ -189,7 +193,7 @@ function skillName(skillHrid) {
  * @returns {Object}
  */
 export function buildRowView(row) {
-    const { askTotal, bidTotal, minimum, guess } = lootLogStats.calculateTotalValue(row.drops);
+    const { askTotal, bidTotal, minimum, minimumAsk, minimumBid, guess } = lootLogStats.calculateTotalValue(row.drops);
     // The per-hour gold counts only the entries that have a duration, like the hours it divides by
     const timedTotals = row.timedDrops ? lootLogStats.calculateTotalValue(row.timedDrops) : null;
     const rates = computeRowRates(row, askTotal, bidTotal, skillSortIndex, timedTotals);
@@ -210,11 +214,15 @@ export function buildRowView(row) {
         displayName: category ? `${category} — ${name}${suffix}` : `${name}${suffix}`,
         askTotal,
         bidTotal,
-        // The value, over every drop, is a floor / includes a guessed token
+        // The value, over every drop, is a floor (on either side / each side) or includes a guessed token
         minimum,
+        minimumAsk,
+        minimumBid,
         guess,
         // The same for the gold per hour, which is built from the timed entries' drops alone
         goldMinimum: (timedTotals ?? { minimum }).minimum,
+        goldMinimumAsk: (timedTotals ?? { minimumAsk }).minimumAsk,
+        goldMinimumBid: (timedTotals ?? { minimumBid }).minimumBid,
         goldGuess: (timedTotals ?? { guess }).guess,
         ...rates,
     };
@@ -376,8 +384,8 @@ function cell(text, color = '#e8ecf5') {
 function pairCell(ask, bid, flags = {}) {
     // A flagged zero is a minimum of nothing real, which is not the same as no data
     if (!ask && !bid && !flags.minimum) return cell('—', ROW_COLORS.dim);
-    const mark = valueMark(flags);
-    const td = cell(`${mark.prefix}${formatLargeNumber(ask, 1)} / ${formatLargeNumber(bid, 1)}`, ROW_COLORS.gold);
+    const mark = markedPair(formatLargeNumber(ask, 1), formatLargeNumber(bid, 1), flags, ' / ');
+    const td = cell(mark.text, ROW_COLORS.gold);
     if (mark.title) td.title = mark.title;
     return td;
 }
@@ -482,7 +490,12 @@ function drawRow(tbody, view) {
     tr.appendChild(cell(shortDuration(row.totalTimeMs / 1000)));
     tr.appendChild(xpCell(view));
     tr.appendChild(pairCell(view.askTotal, view.bidTotal, view));
-    const goldFlags = { minimum: view.goldMinimum, guess: view.goldGuess };
+    const goldFlags = {
+        minimum: view.goldMinimum,
+        minimumAsk: view.goldMinimumAsk,
+        minimumBid: view.goldMinimumBid,
+        guess: view.goldGuess,
+    };
     tr.appendChild(pairCell(view.goldPerHourAsk, view.goldPerHourBid, goldFlags));
     tbody.appendChild(tr);
 
@@ -598,10 +611,16 @@ function drawFooter(body, views) {
     const totalActions = views.reduce((sum, view) => sum + view.row.actionCount, 0);
     const ask = views.reduce((sum, view) => sum + view.askTotal, 0);
     const bid = views.reduce((sum, view) => sum + view.bidTotal, 0);
-    const totalMark = valueMark({
-        minimum: views.some((view) => view.minimum),
-        guess: views.some((view) => view.guess),
-    });
+    const totalMark = markedPair(
+        formatLargeNumber(ask, 1),
+        formatLargeNumber(bid, 1),
+        {
+            minimumAsk: views.some((view) => view.minimumAsk ?? view.minimum),
+            minimumBid: views.some((view) => view.minimumBid ?? view.minimum),
+            guess: views.some((view) => view.guess),
+        },
+        ' / '
+    );
 
     const footer = document.createElement('div');
     Object.assign(footer.style, {
@@ -618,7 +637,7 @@ function drawFooter(body, views) {
     left.textContent = `${numberFormatter(totalActions)} actions over ${shortDuration(totalMs / 1000)}`;
 
     const right = document.createElement('span');
-    right.textContent = `Total value (ask/bid): ${totalMark.prefix}${formatLargeNumber(ask, 1)} / ${formatLargeNumber(bid, 1)}`;
+    right.textContent = `Total value (ask/bid): ${totalMark.text}`;
     if (totalMark.title) right.title = totalMark.title;
     right.style.color = ROW_COLORS.gold;
 
@@ -632,7 +651,7 @@ function drawFooter(body, views) {
  * @returns {void}
  */
 export function draw(body) {
-    if (!historyLoaded) refreshHistory();
+    if (!historyLoaded || historyStale) refreshHistory();
 
     const views = visibleRows();
     drawToolbar(body, views.length);
@@ -747,6 +766,7 @@ export default {
         const onLootLog = (data) => {
             if (!data || !Array.isArray(data.lootLog)) return;
             currentEntries = data.lootLog;
+            historyStale = true;
         };
         webSocketHook.on('loot_log_updated', onLootLog);
         unregisterHandlers.push(() => webSocketHook.off('loot_log_updated', onLootLog));

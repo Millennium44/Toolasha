@@ -37,7 +37,7 @@ import {
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import lootLogHistory from './loot-log-history.js';
 import { resolveCurrencyValue, isCurrencyValueGuessed } from './loot-log-currency.js';
-import { describeChestValue, valueMark } from '../../utils/chest-value-minimum.js';
+import { describeChestValue, markedPair, sideMinimums } from '../../utils/chest-value-minimum.js';
 import { lootEntryIdentity } from './loot-log-analytics.js';
 import {
     reconstructEnhancingRun,
@@ -87,24 +87,11 @@ export const LOOT_LOG_CSV_COLUMNS = [
  * "~", the other keeps whatever minimum or guess mark the figure carries.
  * @param {number} ask - Ask-side figure
  * @param {number} bid - Bid-side figure
- * @param {{minimum?: boolean, guess?: boolean, unpricedAsk?: boolean, unpricedBid?: boolean}} profit - From `calculateProfit`
+ * @param {Object} profit - From `calculateProfit`
  * @returns {{text: string, title: string}} `ask/bid` with marks, and the tooltip
  */
 function profitPair(ask, bid, profit) {
-    const askMark = valueMark({ minimum: profit.minimum, guess: profit.guess, unpricedInput: profit.unpricedAsk });
-    const bidMark = valueMark({ minimum: profit.minimum, guess: profit.guess, unpricedInput: profit.unpricedBid });
-    const askText = formatLargeNumber(ask, 1);
-    const bidText = formatLargeNumber(bid, 1);
-    if (askMark.prefix === bidMark.prefix) {
-        return { text: `${askMark.prefix}${askText}/${bidText}`, title: askMark.title };
-    }
-    return {
-        text: `${askMark.prefix}${askText}/${bidMark.prefix}${bidText}`,
-        title: [askMark.title, bidMark.title]
-            .filter(Boolean)
-            .filter((t, i, a) => a.indexOf(t) === i)
-            .join(' '),
-    };
+    return markedPair(formatLargeNumber(ask, 1), formatLargeNumber(bid, 1), profit);
 }
 
 /**
@@ -114,6 +101,20 @@ function profitPair(ask, bid, profit) {
  */
 function enhancementLevelOf(hrid) {
     return Number(String(hrid).match(/::(\d+)$/)?.[1]) || 0;
+}
+
+/**
+ * A currency's coins per unit on each side. A side the currency rules cannot price counts 0 and is a floor; the
+ * other side's figure is not borrowed for it.
+ * @param {string} baseHrid - Item HRID without an enhancement suffix
+ * @returns {{ask: number, bid: number, minimumAsk: boolean, minimumBid: boolean}|null} Null when neither side
+ *   is priced here (the caller reads the item some other way)
+ */
+function currencySides(baseHrid) {
+    const ask = resolveCurrencyValue(baseHrid, 'ask');
+    const bid = resolveCurrencyValue(baseHrid, 'bid');
+    if (ask === null && bid === null) return null;
+    return { ask: ask ?? 0, bid: bid ?? 0, minimumAsk: ask === null, minimumBid: bid === null };
 }
 
 /**
@@ -155,7 +156,7 @@ export function buildLootLogRows(entries, { itemInfo, actionName }) {
                 quantity: count,
                 askValue: (info.askPerItem || 0) * count,
                 bidValue: (info.bidPerItem || 0) * count,
-                // A chest valued on its real-priced contents alone: the two values above are a floor
+                // Either of the two values above is a floor: a chest on its real-priced contents, or a side with no price
                 minimum: info.minimum ? 'yes' : '',
                 guess: info.guess ? 'yes' : '',
             });
@@ -193,7 +194,8 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
 
     let askTotal = 0;
     let bidTotal = 0;
-    let minimum = false;
+    let minimumAsk = false;
+    let minimumBid = false;
     let guess = false;
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
         const info = itemInfo(hrid);
@@ -201,16 +203,20 @@ export function buildLootLogSummaryText(logData, { itemInfo, actionName, profit 
         const bidItemTotal = (info.bidPerItem || 0) * count;
         askTotal += askItemTotal;
         bidTotal += bidItemTotal;
-        minimum = minimum || Boolean(info.minimum);
+        const sides = sideMinimums(info);
+        minimumAsk = minimumAsk || sides.ask;
+        minimumBid = minimumBid || sides.bid;
         guess = guess || Boolean(info.guess);
-        const itemMark = valueMark({ minimum: info.minimum, guess: info.guess }).prefix;
-        lines.push(
-            `  ${info.name} ×${numberFormatter(count)} — ${itemMark}${formatLargeNumber(askItemTotal, 1)}/${formatLargeNumber(bidItemTotal, 1)}`
-        );
+        const item = markedPair(formatLargeNumber(askItemTotal, 1), formatLargeNumber(bidItemTotal, 1), info);
+        lines.push(`  ${info.name} ×${numberFormatter(count)} — ${item.text}`);
     }
 
-    const totalMark = valueMark({ minimum, guess }).prefix;
-    lines.push(`Total: ${totalMark}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)} (ask/bid)`);
+    const total = markedPair(formatLargeNumber(askTotal, 1), formatLargeNumber(bidTotal, 1), {
+        minimumAsk,
+        minimumBid,
+        guess,
+    });
+    lines.push(`Total: ${total.text} (ask/bid)`);
     if (profit) {
         lines.push(`Profit: ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
     }
@@ -245,19 +251,24 @@ export function buildLootLogChatLine(
 
     let askTotal = 0;
     let bidTotal = 0;
-    let minimum = false;
+    let minimumAsk = false;
+    let minimumBid = false;
     let guess = false;
     const drops = [];
     for (const [hrid, count] of Object.entries(logData.drops || {})) {
         const info = itemInfo(hrid);
         const ask = (info.askPerItem || 0) * count;
+        const bid = (info.bidPerItem || 0) * count;
         askTotal += ask;
-        bidTotal += (info.bidPerItem || 0) * count;
-        minimum = minimum || Boolean(info.minimum);
+        bidTotal += bid;
+        const sides = sideMinimums(info);
+        minimumAsk = minimumAsk || sides.ask;
+        minimumBid = minimumBid || sides.bid;
         guess = guess || Boolean(info.guess);
-        drops.push({ name: info.name, count, ask });
+        // A drop only the bid prices is ranked by that, not as worth nothing
+        drops.push({ name: info.name, count, rank: ask || bid });
     }
-    drops.sort((a, b) => b.ask - a.ask || b.count - a.count);
+    drops.sort((a, b) => b.rank - a.rank || b.count - a.count);
 
     const luckPart = () => {
         if (!Number.isFinite(luckPercentile)) return null;
@@ -278,9 +289,9 @@ export function buildLootLogChatLine(
             const dropsPart = more > 0 ? (namedText ? `${namedText} +${more} more` : `+${more} more`) : namedText;
             if (dropsPart) parts.push(dropsPart);
         }
-        parts.push(
-            `total ${valueMark({ minimum, guess }).prefix}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`
-        );
+        const flags = { minimumAsk, minimumBid, guess };
+        const total = markedPair(formatLargeNumber(askTotal, 1), formatLargeNumber(bidTotal, 1), flags);
+        parts.push(`total ${total.text}`);
         if (profit) {
             parts.push(`profit ${profitPair(profit.askProfit, profit.bidProfit, profit).text}`);
         }
@@ -868,32 +879,34 @@ class LootLogStats {
     }
 
     /**
-     * Whether a market-priced drop with no price at all counts as 0, so the figure holding it is a minimum:
-     * a tradable item, an enhanced drop or a chest. An untradable plain item has no market price to miss, and
-     * a book with one side quoted is a price. The drop is remembered for {@link missingPricesMoved}.
+     * The sides on which a market-priced drop counts as 0 for want of a price, so the figure on that side is a
+     * minimum: a tradable item, an enhanced drop or a chest. An untradable plain item has no market price to miss.
+     * A price is never borrowed from the other side. The drop is remembered for {@link missingPricesMoved}.
      * @param {string} baseHrid - Item HRID without an enhancement suffix
      * @param {number} level - Enhancement level
      * @param {{ask: ?number, bid: ?number}|null} prices - From `getItemPrices`
-     * @returns {boolean}
+     * @returns {{ask: boolean, bid: boolean}}
      */
-    missingDropPrice(baseHrid, level, prices) {
-        if (prices?.ask > 0 || prices?.bid > 0) return false;
+    missingDropSides(baseHrid, level, prices) {
+        const whole = { ask: false, bid: false };
+        const sides = { ask: !(prices?.ask > 0), bid: !(prices?.bid > 0) };
+        if (!sides.ask && !sides.bid) return whole;
         const details = dataManager.getItemDetails(baseHrid);
-        const missing = level > 0 || details?.isTradable === true || Boolean(details?.isOpenable);
-        if (missing) this._missingPrices.set(`${baseHrid}::${level}`, { baseHrid, level });
-        return missing;
+        if (!(level > 0 || details?.isTradable === true || Boolean(details?.isOpenable))) return whole;
+        this._missingPrices.set(`${baseHrid}::${level}`, { baseHrid, level, sides });
+        return sides;
     }
 
     /**
-     * Whether any drop remembered as missing a price has one now. Those are forgotten; a redraw records again
-     * whatever is still missing.
+     * Whether any side remembered as missing a price has one now. Those drops are forgotten; a redraw records
+     * again whatever is still missing.
      * @returns {boolean}
      */
     missingPricesMoved() {
         let moved = false;
-        for (const [key, { baseHrid, level }] of this._missingPrices) {
+        for (const [key, { baseHrid, level, sides }] of this._missingPrices) {
             const prices = getItemPrices(baseHrid, level);
-            if (!(prices?.ask > 0 || prices?.bid > 0)) continue;
+            if (!((sides.ask && prices?.ask > 0) || (sides.bid && prices?.bid > 0))) continue;
             this._missingPrices.delete(key);
             moved = true;
         }
@@ -903,17 +916,27 @@ class LootLogStats {
     /**
      * Calculate total value of drops
      * @param {Object} drops - Drops object { [itemHrid]: count, ... }
-     * @returns {{askTotal: number, bidTotal: number, minimum: boolean, guess: boolean}} `minimum`: a chest was
-     *   valued on its real-priced contents alone, or a drop with a market price to miss counts as 0, so the totals
-     *   are a floor; `guess`: a dungeon token priced from the game's value map is counted at that price
+     * @returns {{askTotal: number, bidTotal: number, minimum: boolean, minimumAsk: boolean, minimumBid: boolean,
+     *   guess: boolean}} `minimumAsk`/`minimumBid`: that total is a floor, since a chest was valued on its
+     *   real-priced contents alone or a drop with a market price to miss counts as 0 on that side; `minimum`:
+     *   either is; `guess`: a dungeon token priced from the game's value map is counted at that price
      */
     calculateTotalValue(drops) {
         let askTotal = 0;
         let bidTotal = 0;
-        let minimum = false;
+        let minimumAsk = false;
+        let minimumBid = false;
         let guess = false;
+        const result = () => ({
+            askTotal,
+            bidTotal,
+            minimum: minimumAsk || minimumBid,
+            minimumAsk,
+            minimumBid,
+            guess,
+        });
 
-        if (!drops) return { askTotal, bidTotal, minimum, guess };
+        if (!drops) return result();
 
         for (const [hrid, count] of Object.entries(drops)) {
             // Strip enhancement level from HRID
@@ -927,11 +950,12 @@ class LootLogStats {
             }
 
             // Cowbells and tokens have no order book — value them the way the rest of Toolasha does
-            const askCurrency = resolveCurrencyValue(baseHrid, 'ask');
-            const bidCurrency = resolveCurrencyValue(baseHrid, 'bid');
-            if (askCurrency !== null || bidCurrency !== null) {
-                askTotal += (askCurrency ?? bidCurrency) * count;
-                bidTotal += (bidCurrency ?? askCurrency) * count;
+            const currency = currencySides(baseHrid);
+            if (currency) {
+                askTotal += currency.ask * count;
+                bidTotal += currency.bid * count;
+                minimumAsk = minimumAsk || currency.minimumAsk;
+                minimumBid = minimumBid || currency.minimumBid;
                 if (isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid')) guess = true;
                 continue;
             }
@@ -943,7 +967,7 @@ class LootLogStats {
             if (chest) {
                 askTotal += chest.value * count;
                 bidTotal += chest.value * count;
-                if (chest.minimum) minimum = true;
+                if (chest.minimum) minimumAsk = minimumBid = true;
                 continue;
             }
 
@@ -952,16 +976,18 @@ class LootLogStats {
             const prices = getItemPrices(baseHrid, level);
             const ask = prices?.ask || 0;
             const bid = prices?.bid || 0;
-            // A drop that counts as nothing for want of any price makes the total a floor rather than a whole
-            // figure with a 0 in it
-            if (this.missingDropPrice(baseHrid, level, prices)) minimum = true;
+            // A drop that counts as nothing for want of a price makes that side's total a floor rather than a
+            // whole figure with a 0 in it
+            const missing = this.missingDropSides(baseHrid, level, prices);
+            minimumAsk = minimumAsk || missing.ask;
+            minimumBid = minimumBid || missing.bid;
             if (!prices) continue;
 
             askTotal += ask * count;
             bidTotal += bid * count;
         }
 
-        return { askTotal, bidTotal, minimum, guess };
+        return result();
     }
 
     /**
@@ -1053,9 +1079,9 @@ class LootLogStats {
      *   included, instead of the firm figure. For a caller that compares this profit with a forecast, whose
      *   bonus-drop revenue uses the full value: a firm actual would read as a forecast that runs high
      * @returns {{askProfit: number, bidProfit: number, askRevenue: number, bidRevenue: number, askCost: number,
-     *   bidCost: number, inputs: Array<Object>, minimum: boolean, guess: boolean}|null}
-     *   Null when not computable. `minimum` and `guess` as for {@link calculateTotalValue}: the revenue side is a
-     *   floor, so the profit is too
+     *   bidCost: number, inputs: Array<Object>, minimum: boolean, minimumAsk: boolean, minimumBid: boolean,
+     *   guess: boolean}|null} Null when not computable. The `minimum` flags and `guess` as for
+     *   {@link calculateTotalValue}: that side's revenue is a floor, so its profit is too
      */
     calculateProfit(logData, options = {}) {
         if (!logData?.drops) return null;
@@ -1067,7 +1093,8 @@ class LootLogStats {
         // character never pays this tax at all — it has no market access to pay it on)
         let askRevenue = 0;
         let bidRevenue = 0;
-        let minimum = false;
+        let minimumAsk = false;
+        let minimumBid = false;
         let guess = false;
         const taxRate = isIronCowCharacter() ? 0 : MARKET_TAX;
         // The game pays qty * floor(price * 0.96): a stack of one market price is taxed unit by unit
@@ -1081,11 +1108,12 @@ class LootLogStats {
                 continue;
             }
             // Cowbell and token values are already net of tax, like container EV
-            const askCurrency = resolveCurrencyValue(baseHrid, 'ask');
-            const bidCurrency = resolveCurrencyValue(baseHrid, 'bid');
-            if (askCurrency !== null || bidCurrency !== null) {
-                askRevenue += (askCurrency ?? bidCurrency) * count;
-                bidRevenue += (bidCurrency ?? askCurrency) * count;
+            const currency = currencySides(baseHrid);
+            if (currency) {
+                askRevenue += currency.ask * count;
+                bidRevenue += currency.bid * count;
+                minimumAsk = minimumAsk || currency.minimumAsk;
+                minimumBid = minimumBid || currency.minimumBid;
                 if (isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid')) guess = true;
                 continue;
             }
@@ -1097,13 +1125,14 @@ class LootLogStats {
             if (chest) {
                 askRevenue += chest.value * count;
                 bidRevenue += chest.value * count;
-                if (chest.minimum) minimum = true;
+                if (chest.minimum) minimumAsk = minimumBid = true;
                 continue;
             }
             const priced = this.calculateTotalValue({ [hrid]: count });
             askRevenue += netOfTax(priced.askTotal, count);
             bidRevenue += netOfTax(priced.bidTotal, count);
-            if (priced.minimum) minimum = true;
+            minimumAsk = minimumAsk || priced.minimumAsk;
+            minimumBid = minimumBid || priced.minimumBid;
         }
 
         return {
@@ -1115,7 +1144,9 @@ class LootLogStats {
             askCost: inputCost.askCost,
             bidCost: inputCost.bidCost,
             inputs: inputCost.inputs,
-            minimum,
+            minimum: minimumAsk || minimumBid,
+            minimumAsk,
+            minimumBid,
             guess,
             unpricedAsk: inputCost.unpricedAsk,
             unpricedBid: inputCost.unpricedBid,
@@ -1135,8 +1166,8 @@ class LootLogStats {
      * the monster, not the action, and production has none.
      * @param {string} actionHrid - Action HRID
      * @param {number} actionCount - Number of completed actions
-     * @returns {{askExpected: number, bidExpected: number, minimum: boolean}|null} Null when unavailable; `minimum`
-     *   when a chest in the table was valued on its real-priced contents alone, or a drop's price is missing
+     * @returns {{askExpected: number, bidExpected: number, minimum: boolean, minimumAsk: boolean,
+     *   minimumBid: boolean}|null} Null when unavailable; the `minimum` flags as for {@link calculateTotalValue}
      */
     calculateExpectedRunValue(actionHrid, actionCount) {
         if (!actionHrid || !actionCount) return null;
@@ -1157,7 +1188,8 @@ class LootLogStats {
         let askExpected = 0;
         let bidExpected = 0;
         let hasAnyPrice = false;
-        let minimum = false;
+        let minimumAsk = false;
+        let minimumBid = false;
         const addPriced = (itemHrid, count) => {
             if (!(count > 0)) return;
             if (itemHrid === '/items/coin') {
@@ -1170,10 +1202,13 @@ class LootLogStats {
             if (priced) {
                 askExpected += priced.ask;
                 bidExpected += priced.bid;
-                if (priced.minimum) minimum = true;
+                minimumAsk = minimumAsk || priced.minimumAsk;
+                minimumBid = minimumBid || priced.minimumBid;
                 hasAnyPrice = true;
-            } else if (this.missingDropPrice(itemHrid, 0, null)) {
-                minimum = true;
+            } else {
+                const missing = this.missingDropSides(itemHrid, 0, null);
+                minimumAsk = minimumAsk || missing.ask;
+                minimumBid = minimumBid || missing.bid;
             }
         };
 
@@ -1212,7 +1247,7 @@ class LootLogStats {
 
         if (!hasAnyPrice) return null;
 
-        return { askExpected, bidExpected, minimum };
+        return { askExpected, bidExpected, minimum: minimumAsk || minimumBid, minimumAsk, minimumBid };
     }
 
     /**
@@ -1222,26 +1257,28 @@ class LootLogStats {
      * no lookup needed).
      * @param {string} itemHrid
      * @param {number} count
-     * @returns {{ask: number, bid: number, minimum: boolean}|null} Null when nothing prices it
+     * @returns {{ask: number, bid: number, minimumAsk: boolean, minimumBid: boolean}|null} Null when nothing
+     *   prices it
      */
     priceExpectedDrop(itemHrid, count) {
-        const askCurrency = resolveCurrencyValue(itemHrid, 'ask');
-        const bidCurrency = resolveCurrencyValue(itemHrid, 'bid');
-        if (askCurrency !== null || bidCurrency !== null) {
-            return {
-                ask: (askCurrency ?? bidCurrency) * count,
-                bid: (bidCurrency ?? askCurrency) * count,
-                minimum: false,
-            };
-        }
+        const currency = currencySides(itemHrid);
+        if (currency) return { ...currency, ask: currency.ask * count, bid: currency.bid * count };
 
         const chest = this.chestPricing(itemHrid);
-        if (chest) return { ask: chest.value * count, bid: chest.value * count, minimum: chest.minimum };
+        if (chest) {
+            const value = chest.value * count;
+            return { ask: value, bid: value, minimumAsk: chest.minimum, minimumBid: chest.minimum };
+        }
 
         const prices = getItemPrices(itemHrid, 0);
         if (!prices) return null;
-        const minimum = this.missingDropPrice(itemHrid, 0, prices);
-        return { ask: (prices.ask || 0) * count, bid: (prices.bid || 0) * count, minimum };
+        const missing = this.missingDropSides(itemHrid, 0, prices);
+        return {
+            ask: (prices.ask || 0) * count,
+            bid: (prices.bid || 0) * count,
+            minimumAsk: missing.ask,
+            minimumBid: missing.bid,
+        };
     }
 
     /**
@@ -1337,8 +1374,9 @@ class LootLogStats {
         if (!logData || !logData.drops) return;
 
         // Calculate total value
-        const { askTotal, bidTotal, minimum, guess } = this.calculateTotalValue(logData.drops);
-        const totalMark = valueMark({ minimum, guess });
+        const total = this.calculateTotalValue(logData.drops);
+        const { askTotal, bidTotal, minimum } = total;
+        const totalMark = markedPair(formatLargeNumber(askTotal, 1), formatLargeNumber(bidTotal, 1), total);
 
         // Create wrapper div
         const wrapper = document.createElement('div');
@@ -1357,7 +1395,7 @@ class LootLogStats {
             return;
         }
 
-        header.textContent = `▶ Total Value: ${totalMark.prefix}${formatLargeNumber(askTotal, 1)}/${formatLargeNumber(bidTotal, 1)}`;
+        header.textContent = `▶ Total Value: ${totalMark.text}`;
         if (totalMark.title) header.title = totalMark.title;
         header.style.cursor = 'pointer';
         wrapper.appendChild(header);
@@ -1411,7 +1449,12 @@ class LootLogStats {
 
             const expectedLine = document.createElement('div');
             expectedLine.style.cssText = 'text-align: right; font-size: 0.9em; color: #aaa;';
-            expectedLine.textContent = `Expected: ${valueMark({ minimum: expected.minimum }).prefix}${formatLargeNumber(expected.askExpected, 1)}/${formatLargeNumber(expected.bidExpected, 1)} (`;
+            const expectedPair = markedPair(
+                formatLargeNumber(expected.askExpected, 1),
+                formatLargeNumber(expected.bidExpected, 1),
+                expected
+            );
+            expectedLine.textContent = `Expected: ${expectedPair.text} (`;
 
             const ratioSpan = document.createElement('span');
             ratioSpan.style.cssText = `color: ${ratio.color}; font-weight: bold;`;
@@ -1805,7 +1848,8 @@ class LootLogStats {
         const items = [];
         for (const [hrid, count] of Object.entries(drops)) {
             const baseHrid = hrid.replace(/::\d+$/, '');
-            const { name, askPerItem, bidPerItem, minimum, guess } = this.resolveItemPricing(hrid);
+            const { name, askPerItem, bidPerItem, minimum, minimumAsk, minimumBid, guess } =
+                this.resolveItemPricing(hrid);
 
             items.push({
                 hrid: baseHrid,
@@ -1816,12 +1860,14 @@ class LootLogStats {
                 askTotal: askPerItem * count,
                 bidTotal: bidPerItem * count,
                 minimum,
+                minimumAsk,
+                minimumBid,
                 guess,
             });
         }
 
-        // Sort by ask total descending
-        items.sort((a, b) => b.askTotal - a.askTotal);
+        // Sort by ask total descending; a drop only the bid prices is ranked by that, not as worth nothing
+        items.sort((a, b) => (b.askTotal || b.bidTotal) - (a.askTotal || a.bidTotal));
 
         // Build rows
         for (const item of items) {
@@ -1868,8 +1914,12 @@ class LootLogStats {
             totalSpan.style.cssText = `color: ${config.COLOR_GOLD}; flex-shrink: 0; text-align: right;`;
 
             if (item.askTotal > 0 || item.bidTotal > 0 || item.minimum) {
-                const itemMark = valueMark({ minimum: item.minimum, guess: item.guess });
-                totalSpan.textContent = `${itemMark.prefix}${formatLargeNumber(item.askTotal, 1)}/${formatLargeNumber(item.bidTotal, 1)}`;
+                const itemMark = markedPair(
+                    formatLargeNumber(item.askTotal, 1),
+                    formatLargeNumber(item.bidTotal, 1),
+                    item
+                );
+                totalSpan.textContent = itemMark.text;
                 if (itemMark.title) totalSpan.title = itemMark.title;
             } else {
                 totalSpan.textContent = '—';
@@ -1950,31 +2000,40 @@ class LootLogStats {
      * the row on screen.
      *
      * @param {string} hrid - Item HRID, with its `::level` suffix for an enhanced drop (priced at that level)
-     * @returns {{name: string, askPerItem: number, bidPerItem: number, minimum: boolean, guess: boolean}}
-     *   `minimum`: a chest valued on its real-priced contents alone, or a price is missing (see
-     *   `missingDropPrice`); `guess`: a dungeon token priced from the game's value map
+     * @returns {{name: string, askPerItem: number, bidPerItem: number, minimum: boolean, minimumAsk: boolean,
+     *   minimumBid: boolean, guess: boolean}} `minimumAsk`/`minimumBid`: a chest valued on its real-priced
+     *   contents alone, or that side's price is missing (see `missingDropSides`); `minimum`: either;
+     *   `guess`: a dungeon token priced from the game's value map
      */
     resolveItemPricing(hrid) {
         const baseHrid = hrid.replace(/::\d+$/, '');
         const level = enhancementLevelOf(hrid);
         if (baseHrid === '/items/coin') {
-            return { name: 'Coins', askPerItem: 1, bidPerItem: 1, minimum: false, guess: false };
+            return {
+                name: 'Coins',
+                askPerItem: 1,
+                bidPerItem: 1,
+                minimum: false,
+                minimumAsk: false,
+                minimumBid: false,
+                guess: false,
+            };
         }
 
         const itemDetails = dataManager.getItemDetails(baseHrid);
         const name = itemDetails?.name || baseHrid.split('/').pop().replace(/_/g, ' ');
         let askPerItem = 0;
         let bidPerItem = 0;
-        let minimum = false;
+        let missing = { ask: false, bid: false };
         let guess = false;
         // Priced by a currency rule or by its contents: neither falls back to a market price
         let resolved = false;
 
-        const askCurrency = resolveCurrencyValue(baseHrid, 'ask');
-        const bidCurrency = resolveCurrencyValue(baseHrid, 'bid');
-        if (askCurrency !== null || bidCurrency !== null) {
-            askPerItem = askCurrency ?? bidCurrency;
-            bidPerItem = bidCurrency ?? askCurrency;
+        const currency = currencySides(baseHrid);
+        if (currency) {
+            askPerItem = currency.ask;
+            bidPerItem = currency.bid;
+            missing = { ask: currency.minimumAsk, bid: currency.minimumBid };
             guess = isCurrencyValueGuessed(baseHrid, 'ask') || isCurrencyValueGuessed(baseHrid, 'bid');
             resolved = true;
         }
@@ -1987,7 +2046,7 @@ class LootLogStats {
             if (chest) {
                 askPerItem = chest.value;
                 bidPerItem = chest.value;
-                minimum = chest.minimum;
+                missing = { ask: chest.minimum, bid: chest.minimum };
                 resolved = true;
             }
         }
@@ -2000,10 +2059,18 @@ class LootLogStats {
                 bidPerItem = prices.bid || 0;
             }
             // A missing price is not worth an exact 0
-            minimum = this.missingDropPrice(baseHrid, level, prices);
+            missing = this.missingDropSides(baseHrid, level, prices);
         }
 
-        return { name, askPerItem, bidPerItem, minimum, guess };
+        return {
+            name,
+            askPerItem,
+            bidPerItem,
+            minimum: missing.ask || missing.bid,
+            minimumAsk: missing.ask,
+            minimumBid: missing.bid,
+            guess,
+        };
     }
 
     /**
@@ -2080,8 +2147,8 @@ class LootLogStats {
         thirdDiv.appendChild(avgTimeSpan);
 
         // Calculate total value for daily output
-        const { askTotal, bidTotal, minimum, guess } = this.calculateTotalValue(logData.drops);
-        const dayMark = valueMark({ minimum, guess });
+        const total = this.calculateTotalValue(logData.drops);
+        const { askTotal, bidTotal, minimum } = total;
         const dayValueAsk = this.calculateDailyOutput(askTotal, duration);
         const dayValueBid = this.calculateDailyOutput(bidTotal, duration);
 
@@ -2097,12 +2164,12 @@ class LootLogStats {
             ? ''
             : `Extrapolated from ${Math.round(duration)}s of activity — too short to be a daily rate`;
 
-        if (dayValueAsk === 0 && dayValueBid === 0 && !minimum) {
+        // A run with no duration has no rate, flagged or not
+        if (!(duration > 0) || (dayValueAsk === 0 && dayValueBid === 0 && !minimum)) {
             dayValueSpan.textContent = 'Daily Output: —';
         } else {
-            dayValueSpan.textContent =
-                `Daily Output: ${dayMark.prefix}${formatLargeNumber(dayValueAsk, 1)}/${formatLargeNumber(dayValueBid, 1)}` +
-                rateSuffix;
+            const dayMark = markedPair(formatLargeNumber(dayValueAsk, 1), formatLargeNumber(dayValueBid, 1), total);
+            dayValueSpan.textContent = `Daily Output: ${dayMark.text}` + rateSuffix;
             const dayTitle = [dayMark.title, rateTitle].filter(Boolean).join(' ');
             if (dayTitle) dayValueSpan.title = dayTitle;
         }

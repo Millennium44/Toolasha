@@ -74,6 +74,9 @@ const BATCH_SIZE = 6;
 /** The coin item is no input anyone holds */
 const COIN_HRID = '/items/coin';
 
+/** Trainee charms, which every other charm is enhanced with */
+const TRAINEE_PREFIX = '/items/trainee_';
+
 /**
  * Per item details map: every item to the recipes that consume it.
  * @type {WeakMap<Object, Map<string, Array<Object>>>}
@@ -159,20 +162,30 @@ function bookPriced(material) {
 }
 
 /**
- * Whether an item has a real order-book buy price: not a value-map estimate, not a player's custom price, not
- * missing. The enhancement run's inputs are bought at it, so a run resting on anything else is no route.
+ * An item's real order-book buy price, or null: a value-map estimate, a player's custom price and a missing book
+ * are none of them a price it can be bought at.
+ * @param {string} itemHrid - The item
+ * @returns {number|null}
+ */
+function bookBuyPrice(itemHrid) {
+    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
+    return info.price > 0 && info.source === 'book' ? info.price : null;
+}
+
+/**
+ * Whether an item has a real order-book buy price. The enhancement run's inputs are bought at it, so a run resting
+ * on anything else is no route.
  * @param {string} itemHrid - The item
  * @returns {boolean}
  */
 function bookBuyable(itemHrid) {
-    const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
-    return info.price > 0 && info.source === 'book';
+    return bookBuyPrice(itemHrid) !== null;
 }
 
 /**
- * Keeps an enhancement quote only when everything it buys has a real book price: every material but coins, the
- * protection item the plan spends and the enhancing drinks the run takes. The quote itself accepts estimated and
- * custom prices without saying so.
+ * Keeps an enhancement quote only when everything it buys has a real book price: every material but coins and
+ * trainee charms (a fixed shop price), the protection item the plan spends and the enhancing drinks the run takes.
+ * The quote itself accepts estimated and custom prices without saying so.
  * @param {Object|null} quote - From enhanceWithDrinks
  * @param {string} productHrid - The item being enhanced
  * @param {Object} gameData - The game's `initClientData`
@@ -182,7 +195,9 @@ function bookBuyable(itemHrid) {
 function realBookQuote(quote, productHrid, gameData, drinks) {
     if (!quote) return null;
     for (const cost of gameData.itemDetailMap?.[productHrid]?.enhancementCosts || []) {
-        if (cost.itemHrid !== COIN_HRID && !bookBuyable(cost.itemHrid)) return null;
+        // Trainee charms are never listed: the game's shop sells them at the fixed price the quote charges
+        if (cost.itemHrid === COIN_HRID || cost.itemHrid.startsWith(TRAINEE_PREFIX)) continue;
+        if (!bookBuyable(cost.itemHrid)) return null;
     }
     if (quote.protectFrom > 0 && quote.protectionItemHrid && !bookBuyable(quote.protectionItemHrid)) return null;
     if (quote.seconds > 0) {
@@ -429,14 +444,16 @@ function enhanceQuoter(gameData, memo) {
                 bench = { params, drinkCost: enhancingDrinkCost(params) };
             }
             const { params, drinkCost } = bench;
-            // A copy spent as protection is one bought on the book, never the base-item craft rule's figure
-            const own = getItemPriceInfo(productHrid, { context: 'profit', side: 'buy', marketQuote: true });
-            const selfCopyPrice = own.source === 'book' && own.price > 0 ? own.price : null;
             memo.enhance.set(
                 mapKey,
                 realBookQuote(
                     enhanceWithDrinks(
-                        quoteDirectEnhancement(productHrid, 0, level, gameData, { params, selfCopyPrice }),
+                        // Protection is bought on the book: the shared rule would take a craft cost, or read an ask
+                        // far above its bid as inflated and answer less than anyone sells at
+                        quoteDirectEnhancement(productHrid, 0, level, gameData, {
+                            params,
+                            protectionPriceOf: bookBuyPrice,
+                        }),
                         drinkCost
                     ),
                     productHrid,

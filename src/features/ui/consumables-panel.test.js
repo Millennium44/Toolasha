@@ -1350,6 +1350,45 @@ describe('the readiness card is not stale', () => {
         expect(after.stopsFirst).toMatchObject({ source: 'keys', known: 0, partial: 1 });
     });
 
+    test('food changing behind a key that runs out first invalidates the memo', () => {
+        partyAtTheDoor(2);
+        const withKey = (foodSeconds) => {
+            const [me] = players(foodSeconds);
+            me.forecasts.push({
+                itemHrid: KEY,
+                name: 'Chimerical Entry Key',
+                isKey: true,
+                rateKnown: true,
+                secondsLeft: 60,
+            });
+            return [me];
+        };
+        const before = consumablesPanel._readinessModel(withKey(600));
+        expect(before.members.find((row) => row.isSelf).secondsLeft).toBe(600);
+
+        const after = consumablesPanel._readinessModel(withKey(9000));
+
+        expect(after.members.find((row) => row.isSelf).secondsLeft).toBe(9000);
+    });
+
+    test('changing your own gear invalidates the memo, so the lint is read again', () => {
+        partyAtTheDoor();
+        const before = consumablesPanel._readinessModel(players(9000));
+
+        // Two pieces of the same base at different levels: the level is part of what changed
+        game.equipment = new Map([
+            ['/item_locations/main_hand', { itemHrid: '/items/sword', enhancementLevel: 3 }],
+            ['/item_locations/off_hand', { itemHrid: '/items/shield', enhancementLevel: 0 }],
+        ]);
+        const equipped = consumablesPanel._readinessModel(players(9000));
+        game.equipment.get('/item_locations/main_hand').enhancementLevel = 5;
+        const enhanced = consumablesPanel._readinessModel(players(9000));
+
+        expect(equipped).not.toBe(before);
+        expect(enhanced).not.toBe(equipped);
+        expect(consumablesPanel._readinessModel(players(9000))).toBe(enhanced);
+    });
+
     test('nothing moving still reuses the model', () => {
         partyAtTheDoor();
         const first = consumablesPanel._readinessModel(players(9000));
@@ -2426,9 +2465,12 @@ describe('folded header status line', () => {
         expect(render).not.toHaveBeenCalled();
     });
 
-    test('says All stocked when no section has a run-out, and nothing when never drawn', () => {
-        consumablesPanel._runOutSections = [];
-        expect(consumablesPanel._minimizedSummary()).toBe('All stocked');
+    test('a fold with nothing measured says nothing, not that the stock is enough', () => {
+        consumablesPanel._tab = 'labyrinth';
+        consumablesPanel._render({ force: true });
+        consumablesPanel.minimizeCtl.setCollapsed(true);
+        expect(line().style.display).toBe('none');
+        expect(line().textContent).toBe('');
         consumablesPanel._runOutSections = null;
         expect(consumablesPanel._minimizedSummary()).toBeNull();
     });

@@ -10,6 +10,38 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A pin, exclusion or saved list changed twice around a lost storage connection now keeps the last change, and an overlay change made while storage is unreachable is saved once it is back.
 
+### Dropping an item on a deleted tab keeps it
+
+If sync removed a custom tab while you were dragging an item onto it, the item was taken off its own tab too. It now stays where it was.
+
+### Loot figures mark the side with no price
+
+When a drop has a bid but no ask (or the other way round), only the side missing the price is marked as a minimum (≥), instead of counting the drop as 0 without saying so. Loot & XP Analytics also keeps counting runs after they leave the game's loot log.
+
+### Craft routes price protection at what it costs to buy
+
+- Craft routes and the orange dot no longer promise a gain based on protection nobody sells that cheaply.
+- They now cover enhancing charms, with trainee charms at their shop price.
+- The hovers show fractional amounts instead of "uses 0".
+
+### Sell depth line no longer hidden
+
+The sell depth line sits under the listing buttons, clear of the item icon.
+
+### Best Items and Lookup agree with themselves
+
+- In the chain sorts, XP/hr matches the catalyst and setup the row shows.
+- Changing the volume cap setting updates an open or folded table.
+- The Lookup's best-route line shows the same run count as its table row.
+
+### Item tooltip marks unpriced materials
+
+The materials table no longer shows an unpriced upgrade item as free, and marks incomplete totals with ≥.
+
+### Dungeon readiness follows your food and gear
+
+The readiness card updates when food is restocked behind a key shortage or you change your gear, and a folded Consumables panel no longer says "All stocked" when it has nothing to measure.
+
 ### Orange dot where crafting or enhancing beats selling
 
 A new setting, off by default, marks +0 inventory items that pay more per hour crafted into something, or enhanced to +5 or +7, than sold, after your gold rate. When alchemy also wins, the one dot takes the better one's color and the hover lists both.

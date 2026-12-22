@@ -736,3 +736,23 @@ describe('price moves', () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 });
+
+describe('the units a fractional craft is said to use', () => {
+    // Artisan: one craft takes 0.887 ore on average
+    const thinCraft = () => {
+        world.recipes[0].action.inputItems = [{ itemHrid: ORE, count: 1 }];
+        world.profits[BLADE_ACTION] = profitOf(BLADE_ACTION, [line(ORE, 0.887, 120, { baseAmount: 1 })]);
+    };
+
+    test.each([
+        [1, /Your 1: \+[\d.K]+ over selling them$/m],
+        [490, /Your 490: \+[\d.K]+ over selling (them|the 489 used)$/m],
+    ])('a stack of %d never reads as 0 used', async (held, text) => {
+        thinCraft();
+        world.inventory = [stack(ORE, held)];
+        const ore = tile(ORE);
+        await start(ore);
+        expect(dotOf(ore).title).toMatch(text);
+        expect(dotOf(ore).title).not.toContain('the 0 used');
+    });
+});

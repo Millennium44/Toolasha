@@ -229,10 +229,10 @@ function craftHeldLine({ route }, held) {
         const bought = Math.ceil(perCraft - used - 1e-9);
         return `${yours}: ${gain} over selling them (buying ${bought.toLocaleString('en-US')} more)`;
     }
-    // Artisan makes the units per craft fractional; the count is a floor
-    const whole = Math.floor(used + 1e-9);
-    if (whole >= held) return `${yours}: ${gain} over selling them`;
-    return `${yours}: ${gain} over selling the ${whole.toLocaleString('en-US')} used`;
+    // Artisan makes the units per craft fractional (0.887 ore a craft): the nearest whole unit, never 0
+    const shown = Math.max(1, Math.round(used));
+    if (shown >= held) return `${yours}: ${gain} over selling them`;
+    return `${yours}: ${gain} over selling the ${shown.toLocaleString('en-US')} used`;
 }
 
 /** What the figure's sale rests on: a bid's size where one is known, or that it takes a sell listing */

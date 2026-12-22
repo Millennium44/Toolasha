@@ -301,6 +301,10 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getProductionCost: () => 0,
+    getProductionCostDetailed: (hrid, mode) => ({
+        cost: planState.craft?.[hrid]?.[mode] ?? 0,
+        partial: Boolean(planState.craft?.[hrid]?.partial),
+    }),
 }));
 vi.mock('../enhancement/enhancement-params-source.js', () => ({ enhancementParamsFor: () => null }));
 vi.mock('../actions/gathering-profit.js', () => ({
@@ -3448,6 +3452,57 @@ describe('buildDetailedProfitDisplay materials table quotes', () => {
     });
 });
 
+describe('buildDetailedProfitDisplay upgrade item with no quote', () => {
+    const profitData = {
+        itemHrid: '/items/gadget',
+        outputAmount: 1,
+        materialCosts: [
+            { itemHrid: '/items/old_gadget', itemName: 'Old Gadget', amount: 1, isUpgradeItem: true },
+            { itemHrid: '/items/alloy', itemName: 'Alloy', amount: 3 },
+        ],
+    };
+    const render = () => tooltipPrices.buildDetailedProfitDisplay(profitData, false);
+    const totalRow = (html) => html.match(/Total<\/td>.*?<\/tr>/s)[0];
+
+    beforeEach(() => {
+        settings.subMaterials = false;
+    });
+    afterEach(() => {
+        planState.prices = {};
+        planState.craft = null;
+    });
+
+    test('a craft cost with an unpriced input is a floor on the row and the Total', () => {
+        planState.prices = { '/items/alloy': { ask: 100, bid: 90 } };
+        planState.craft = { '/items/old_gadget': { ask: 500, bid: 400, partial: true } };
+
+        const html = render();
+
+        expect(html).toMatch(/Craft Old Gadget<\/td>.*?>≥ 500<\/td>.*?>≥ 400<\/td>/s);
+        expect(totalRow(html)).toContain('≥ 800');
+        expect(totalRow(html)).toContain('≥ 670');
+    });
+
+    test('reads "-" and makes the Total a floor, not a free upgrade item', () => {
+        planState.prices = { '/items/alloy': { ask: 100, bid: 90 } };
+
+        const html = render();
+
+        expect(html).toMatch(/Buy Old Gadget<\/td>.*?>-<\/td>.*?>-<\/td>/s);
+        expect(totalRow(html)).toContain('≥ 300');
+        expect(totalRow(html)).toContain('≥ 270');
+    });
+
+    test('a quoted upgrade item carries no mark', () => {
+        planState.prices = { '/items/alloy': { ask: 100, bid: 90 }, '/items/old_gadget': { ask: 500, bid: 400 } };
+
+        const html = render();
+
+        expect(totalRow(html)).not.toContain('≥');
+        expect(totalRow(html)).toContain('800');
+    });
+});
+
 describe('refined cape transmute line', () => {
     const CAPE = '/items/gatherer_cape_refined';
     // The calculator's transmute result for a refined cape valued by its stones: 100 shards at 1,000
@@ -3911,6 +3966,18 @@ describe('the craft routes under "Instead of selling"', () => {
             '• Craft Cheese Sword: +20/unit (119/unit vs 99 after tax)',
         ]);
         expect(el.querySelector('[title]').getAttribute('title')).toContain('other inputs 50');
+    });
+
+    test.each([
+        ['one unit crushed into 15', 1 / 15, 'uses 0.0667 Cheese per item'],
+        ['Artisan off an input of 8', 7.2, 'uses 7.2 Cheese per item'],
+        ['a whole count', 2, 'uses 2 Cheese per item'],
+        ['a large count', 1234, 'uses 1.2K Cheese per item'],
+    ])('the hover says how many held units an item uses: %s', (_name, heldUnitsPerProduct, text) => {
+        const html = tooltipPrices.buildCraftInsteadOfSellingHTML('/items/cheese', [
+            craftRoute({ heldUnitsPerProduct }),
+        ]);
+        expect(html).toContain(text);
     });
 
     test('lines go inside an existing selling section, under its heading', async () => {

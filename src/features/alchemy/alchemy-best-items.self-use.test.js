@@ -418,6 +418,7 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
         limit ? `<span title="${limit.note} — ${limit.detail}">${compact ? 'vol-capped' : limit.note}</span>` : '',
 }));
 
+const { default: config } = await import('../../core/config.js');
 const { default: bestItems } = await import('./alchemy-best-items.js');
 
 /**
@@ -459,6 +460,7 @@ beforeEach(() => {
     settings.values.alchemyBestItems_prefillLevelFilter = false;
     settings.values.alchemy_bestItems_retransmute = false;
     experience.totalMultiplier = 1;
+    liquidity.enabled = true;
     liquidity.throttleByItem = {};
     liquidity.calls = [];
     liquidity.hang = false;
@@ -650,6 +652,31 @@ describe('the Self-use materials box', () => {
         expect(settings.values[SELF_USE]).toBe(false);
         expect(profitCell('Hood').textContent).toBe(formatKMB(99_000));
         expect(profitCell('Hood').title).toBe('');
+    });
+
+    test('turning the display-wide volume cap off re-ranks the open table', async () => {
+        fixture();
+        liquidity.throttleByItem = { '/items/leather': 0.5 };
+        await open('decompose');
+        expect(profitCell('Hood').textContent).toContain('vol-capped');
+
+        liquidity.enabled = false;
+        config.setSettingValue('profitCalc_liquidityCap', false);
+        await settle();
+        expect(profitCell('Hood').textContent).toBe(formatKMB(99_000));
+    });
+
+    test('the selling figure in the hover says it is not volume capped while the other rows are', async () => {
+        fixture();
+        liquidity.enabled = true;
+        await open('decompose');
+        tick(true);
+        await settle();
+        expect(profitCell('Hood').title).toContain('/hr (not capped by market volume)');
+
+        liquidity.enabled = false;
+        bestItems.renderTable();
+        expect(profitCell('Hood').title).not.toContain('(not capped');
     });
 
     test('an output with a sell price but no buy price is flagged unpriced and left out of the figure', async () => {

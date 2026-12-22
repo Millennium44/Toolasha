@@ -1208,11 +1208,15 @@ class ConsumablesPanel {
             (this._profiles || []).map((entry) => entry?.characterID ?? '?').join(','),
             // What the member rows are a function of: who was measured, and how
             // long their soonest-empty slot has left, rounded to a minute so a
-            // rate that wobbles in the last decimal does not rebuild the card
+            // rate that wobbles in the last decimal does not rebuild the card.
+            // Keys are left out as the rows leave them out, or a key running out
+            // first would hide every change to the food behind it
             (players || [])
-                .map((player) => `${player?.name}=${burnStamp(player?.forecasts)}`)
+                .map((player) => `${player?.name}=${burnStamp(this._supplyForecasts(player?.forecasts, keyHrid))}`)
                 .sort()
                 .join(','),
+            // Your own gear, abilities and level are read live by the lint and your row
+            this._selfKitStamp(),
             keysHeld,
             chest ? `${chest.held}/${chest.ratio === null ? '-' : chest.ratio.toFixed(3)}` : '',
             `${keyCost?.pricingMode ?? '?'}:${keyCost?.basis ?? '?'}:` +
@@ -1266,12 +1270,7 @@ class ConsumablesPanel {
                 name,
                 isSelf,
                 combatLevel: level,
-                // Entry keys have their own exact one-per-clear inventory
-                // coverage above. Their measured chest rate is only used for
-                // the consumables table and must not make known food unread.
-                // No key row is a supply here: this dungeon's keys are the card's own key line, and a row
-                // for another dungeon's key (the last battle was fought there) spends nothing in this one
-                forecasts: seen?.forecasts?.filter((entry) => entry.itemHrid !== keyHrid && !entry.isKey) || null,
+                forecasts: this._supplyForecasts(seen?.forecasts, keyHrid),
                 runSeconds: runLength?.seconds ?? null,
                 measuredFrom: seen ? 'last measured battle' : null,
                 keysHeld: keyHrid ? heldKeys : null,
@@ -1323,6 +1322,36 @@ class ConsumablesPanel {
 
         this._readinessMemo = { signature, model };
         return model;
+    }
+
+    /**
+     * A member's food and drinks: the forecasts the readiness card rates them by.
+     *
+     * Entry keys have their own exact one-per-clear inventory coverage on the card. Their measured chest rate is
+     * only used for the consumables table and must not make known food unread. No key row is a supply here: this
+     * dungeon's keys are the card's own key line, and a row for another dungeon's key (the last battle was fought
+     * there) spends nothing in this one.
+     *
+     * @param {Array<Object>|null|undefined} forecasts - A measured member's rows
+     * @param {string|null} keyHrid - This dungeon's entry key
+     * @returns {Array<Object>|null}
+     */
+    _supplyForecasts(forecasts, keyHrid) {
+        return forecasts?.filter((entry) => entry.itemHrid !== keyHrid && !entry.isKey) || null;
+    }
+
+    /**
+     * Your equipment, abilities and combat level as one string, for the readiness memo.
+     * @returns {string}
+     */
+    _selfKitStamp() {
+        const gear = [...(dataManager.getEquipment?.()?.values?.() || [])].map(
+            (item) => `${item?.itemHrid}+${item?.enhancementLevel || 0}`
+        );
+        const abilities = (dataManager.getEquippedAbilities?.() || []).map(
+            (ability) => `${ability?.abilityHrid}@${ability?.level || 1}`
+        );
+        return `${gear.sort().join(',')}/${abilities.sort().join(',')}/${this._combatLevelOf(dataManager.getSkills?.())}`;
     }
 
     /**
@@ -2884,7 +2913,9 @@ class ConsumablesPanel {
     }
 
     /**
-     * The folded header's line: the shortest "runs out in" of the last drawn sections, or "All stocked".
+     * The folded header's line: the shortest "runs out in" of the last drawn sections, or nothing when none
+     * has one. No run-out means nothing was measured (an unfought fight, a frozen skill, the Labyrinth tab, which
+     * counts runs rather than time), not that the stock is enough.
      * @returns {string|null}
      * @private
      */
@@ -2896,7 +2927,7 @@ class ConsumablesPanel {
             const left = Math.max(0, section.secondsLeft - (Date.now() - section.at) / 1000);
             if (!soonest || left < soonest.left) soonest = { left, name: section.name };
         }
-        if (!soonest) return 'All stocked';
+        if (!soonest) return null;
         const what = soonest.name ? `${soonest.name} runs out` : 'Runs out';
         return `${what} in ${shortDuration(soonest.left)}`;
     }

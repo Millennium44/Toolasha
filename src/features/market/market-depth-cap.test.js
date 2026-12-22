@@ -223,9 +223,48 @@ describe('the widget under the button belongs to the item on screen', () => {
         };
     };
 
+    test('the line sits in its own row under the buttons, clear of the icon, and one line at a time', () => {
+        const { buttons, cleanup } = panel('cheese');
+        try {
+            const [sell, buy] = buttons.children;
+            const result = { nstar: 0, cumulativeQuantity: 0, thresholdPrice: 500, hitBookEnd: false };
+            marketDepthCap.renderDepthCap(buttons, result, 10);
+            marketDepthCap.renderDepthCap(buttons, { ...result, nstar: 100 }, 1000);
+
+            expect([...buttons.children]).toEqual([sell, buy]);
+            const lines = document.querySelectorAll('.mwi-depth-cap');
+            expect(lines).toHaveLength(1);
+            expect(lines[0].previousElementSibling).toBe(buttons);
+            expect(lines[0].style.maxWidth).toBe('45%');
+            expect(lines[0].style.textAlign).toBe('left');
+        } finally {
+            cleanup();
+        }
+    });
+
+    test('a row the game replaced or removed does not leave its line behind', () => {
+        const { buttons, cleanup } = panel('cheese');
+        try {
+            const result = { nstar: 100, cumulativeQuantity: 100, thresholdPrice: 1, hitBookEnd: false };
+            marketDepthCap.renderDepthCap(buttons, result, 1000);
+            const replacement = buttons.cloneNode(true);
+            buttons.replaceWith(replacement);
+            bridge.context = null;
+            marketDepthCap.processOrderBook();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
+
+            marketDepthCap.renderDepthCap(replacement, result, 1000);
+            replacement.remove();
+            marketDepthCap.processOrderBook();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
+        } finally {
+            cleanup();
+        }
+    });
+
     test('switched on with the book already open: the figure is drawn from the data manager, with no new push', () => {
         vi.useFakeTimers();
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = { costPerAction: 100, items: [{ itemHrid: '/items/cheese', quantityPerAction: 1 }] };
             dataManager.getLastOrderBooks.mockReturnValue({
@@ -236,7 +275,7 @@ describe('the widget under the button belongs to the item on screen', () => {
             });
             marketDepthCap.initialize();
             vi.advanceTimersByTime(100);
-            expect(buttons.querySelector('.mwi-depth-cap').textContent).toContain('900');
+            expect(document.querySelector('.mwi-depth-cap').textContent).toContain('900');
         } finally {
             dataManager.getLastOrderBooks.mockReturnValue(null);
             marketDepthCap.disable();
@@ -247,12 +286,12 @@ describe('the widget under the button belongs to the item on screen', () => {
 
     test('switched on with no push ever seen: nothing is drawn', () => {
         vi.useFakeTimers();
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = { costPerAction: 100, items: [{ itemHrid: '/items/cheese', quantityPerAction: 1 }] };
             marketDepthCap.initialize();
             vi.advanceTimersByTime(100);
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
         } finally {
             marketDepthCap.disable();
             cleanup();
@@ -261,7 +300,7 @@ describe('the widget under the button belongs to the item on screen', () => {
     });
 
     test('moving to an item the run does not produce takes the last figure down', () => {
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = {
                 costPerAction: 100,
@@ -272,21 +311,21 @@ describe('the widget under the button belongs to the item on screen', () => {
                 '/items/milk': { data: { orderBooks: [{ bids: [{ price: 50, quantity: 10 }] }] } },
             };
             marketDepthCap.processOrderBook();
-            expect(buttons.querySelector('.mwi-depth-cap').textContent).toContain('900');
+            expect(document.querySelector('.mwi-depth-cap').textContent).toContain('900');
 
             // Milk is not one of the run's outputs, so there is nothing to say
             // about it — and the button row is the same element.
             showItem('milk');
             marketDepthCap.repaint();
 
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
         } finally {
             cleanup();
         }
     });
 
     test('an enhancement level with no resting bids clears rather than keeps the level below', () => {
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = {
                 costPerAction: 100,
@@ -298,19 +337,19 @@ describe('the widget under the button belongs to the item on screen', () => {
                 },
             };
             marketDepthCap.processOrderBook();
-            expect(buttons.querySelector('.mwi-depth-cap').textContent).toContain('900');
+            expect(document.querySelector('.mwi-depth-cap').textContent).toContain('900');
 
             document.querySelector('[class*="MarketplacePanel_currentItem"]').innerHTML =
                 '<svg><use href="#cheese"></use></svg><div class="Item_enhancementLevel__a">+1</div>';
             marketDepthCap.repaint();
 
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
         } finally {
             cleanup();
         }
     });
     test('a +10 enhancing result only prices the +10 book, switching levels on the reused row', () => {
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         const showLevel = (level) => {
             document.querySelector('[class*="MarketplacePanel_currentItem"]').innerHTML =
                 '<svg><use href="#cheese"></use></svg>' +
@@ -330,20 +369,20 @@ describe('the widget under the button belongs to the item on screen', () => {
             marketDepthCap.orderBooksCache = { '/items/cheese': { data: { orderBooks: levels } } };
 
             showLevel(0);
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
             showLevel(10);
-            expect(buttons.querySelector('.mwi-depth-cap').textContent).toContain('7');
+            expect(document.querySelector('.mwi-depth-cap').textContent).toContain('7');
             showLevel(20);
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
             showLevel(0);
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
         } finally {
             cleanup();
         }
     });
 
     test('a +0 chest or transmute drop prices the +0 book and not an enhanced one', () => {
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = {
                 costPerAction: 100,
@@ -353,12 +392,12 @@ describe('the widget under the button belongs to the item on screen', () => {
             levels[5] = { bids: [{ price: 1000, quantity: 33 }] };
             marketDepthCap.orderBooksCache = { '/items/cheese': { data: { orderBooks: levels } } };
             marketDepthCap.processOrderBook();
-            expect(buttons.querySelector('.mwi-depth-cap').textContent).toContain('900');
+            expect(document.querySelector('.mwi-depth-cap').textContent).toContain('900');
 
             document.querySelector('[class*="MarketplacePanel_currentItem"]').innerHTML =
                 '<svg><use href="#cheese"></use></svg><div class="Item_enhancementLevel__a">+5</div>';
             marketDepthCap.repaint();
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
         } finally {
             cleanup();
         }
@@ -366,7 +405,7 @@ describe('the widget under the button belongs to the item on screen', () => {
 
     test('a repaint after a character switch to a setting-off character draws nothing; setting on still draws', async () => {
         const { default: config } = await import('../../core/config.js');
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             const books = { '/items/cheese': { data: { orderBooks: [{ bids: [{ price: 1000, quantity: 900 }] }] } } };
             bridge.context = { costPerAction: 100, items: [{ itemHrid: '/items/cheese', quantityPerAction: 1 }] };
@@ -375,7 +414,7 @@ describe('the widget under the button belongs to the item on screen', () => {
             marketDepthCap.initialize();
             marketDepthCap.orderBooksCache = { ...books };
             marketDepthCap.processOrderBook();
-            expect(buttons.querySelector('.mwi-depth-cap')).not.toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).not.toBeNull();
 
             // ...the switch tears it down, and B has the setting off
             marketDepthCap.disable();
@@ -384,11 +423,11 @@ describe('the widget under the button belongs to the item on screen', () => {
             marketDepthCap.initialize();
             marketDepthCap.orderBooksCache = { ...books }; // even with a book somehow retained
             marketDepthCap.repaint();
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
 
             config.getSetting.mockImplementation(() => true);
             marketDepthCap.repaint();
-            expect(buttons.querySelector('.mwi-depth-cap')).not.toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).not.toBeNull();
         } finally {
             config.getSetting.mockImplementation(() => true);
             marketDepthCap.disable();
@@ -397,7 +436,7 @@ describe('the widget under the button belongs to the item on screen', () => {
     });
 
     test('charges a drop its costShare, not the whole action cost, when the context carries one', () => {
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = {
                 costPerAction: 999999, // would fail every bid if it were used
@@ -408,15 +447,15 @@ describe('the widget under the button belongs to the item on screen', () => {
             };
             marketDepthCap.processOrderBook();
 
-            expect(buttons.querySelector('.mwi-depth-cap').textContent).toContain('10');
-            expect(buttons.querySelector('.mwi-depth-cap').textContent).not.toContain('not applicable');
+            expect(document.querySelector('.mwi-depth-cap').textContent).toContain('10');
+            expect(document.querySelector('.mwi-depth-cap').textContent).not.toContain('not applicable');
         } finally {
             cleanup();
         }
     });
 
     test('says "not applicable" instead of nothing when the best bid is below break-even', () => {
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = {
                 costPerAction: 100,
@@ -427,7 +466,7 @@ describe('the widget under the button belongs to the item on screen', () => {
             };
             marketDepthCap.processOrderBook();
 
-            const label = buttons.querySelector('.mwi-depth-cap');
+            const label = document.querySelector('.mwi-depth-cap');
             expect(label.textContent).toContain('not applicable');
             expect(label.textContent).toContain('1,000');
             expect(label.style.fontStyle).toBe('italic');
@@ -437,7 +476,7 @@ describe('the widget under the button belongs to the item on screen', () => {
     });
 
     test('stays silent, with no false break-even claim, when the best bid clears cost but the book is too thin', () => {
-        const { buttons, cleanup } = panel('cheese');
+        const { cleanup } = panel('cheese');
         try {
             bridge.context = {
                 costPerAction: 100,
@@ -448,7 +487,7 @@ describe('the widget under the button belongs to the item on screen', () => {
             };
             marketDepthCap.processOrderBook();
 
-            expect(buttons.querySelector('.mwi-depth-cap')).toBeNull();
+            expect(document.querySelector('.mwi-depth-cap')).toBeNull();
         } finally {
             cleanup();
         }

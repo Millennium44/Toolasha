@@ -926,6 +926,17 @@ export class AlchemyLookupPanel {
     }
 
     /**
+     * A route's runs as the table and the line above it state them: the source's own, which is what Set up fills in,
+     * with a note where other outputs are transmuted again after them.
+     * @param {Object} row
+     * @returns {string}
+     */
+    runsText(row) {
+        const runs = qtyText(Math.ceil((row.sourceRuns ?? row.runs) - 1e-9));
+        return `${runs} runs${this.retransmuteNote(row) ? ' + retransmutes' : ''}`;
+    }
+
+    /**
      * The one-line answer above GET IT, from the figure the ranking uses (`netSaved`).
      * @param {Object} getIt
      * @returns {string|null} Null when no real buy price or no costed source gives anything to say
@@ -950,7 +961,7 @@ export class AlchemyLookupPanel {
             (valued
                 ? `worth ${gain} more than its market value of ${price} `
                 : `saves ${gain} vs buying at ${price} `) +
-            `(${qtyText(Math.ceil(best.runs))} runs · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})`
+            `(${this.runsText(best)} · ${Number.isFinite(best.seconds) ? timeReadable(best.seconds) : 'time unknown'})`
         );
     }
 
@@ -1146,7 +1157,7 @@ export class AlchemyLookupPanel {
                 [`${approx}${bound}${money(row.effectiveCost)}`, CELL],
                 [row.netSaved === null ? '—' : `${approx}${netBound}${signed(row.netSaved)}`, CELL],
                 [
-                    `${qtyText(Math.ceil((row.sourceRuns ?? row.runs) - 1e-9))} runs${this.retransmuteNote(row) ? ' + retransmutes' : ''} · ${Number.isFinite(row.seconds) ? timeReadable(row.seconds) : 'time unknown'}`,
+                    `${this.runsText(row)} · ${Number.isFinite(row.seconds) ? timeReadable(row.seconds) : 'time unknown'}`,
                     CELL,
                 ],
                 [`${row.partlyUnpriced ? '≥' : ''}${signed(row.extrasValue)}${resale.length ? ' ⚠' : ''}`, CELL],

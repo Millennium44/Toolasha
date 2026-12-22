@@ -12,7 +12,7 @@ import { testerShopEnabled, testerGearPrice } from '../../utils/tester-shop.js';
 import { enhancementParamsFor } from '../enhancement/enhancement-params-source.js';
 // The one enhancement cost model: the shared protect-from sweep and the shared
 // pricing rules.
-import { cheapestProtectPlan } from '../../utils/enhancement-protect-sweep.js';
+import { cheapestProtectPlan, protectionCandidates } from '../../utils/enhancement-protect-sweep.js';
 import {
     getCheapestProtectionPrice,
     perAttemptMaterialCost,
@@ -60,9 +60,10 @@ export function enhancementSweepParams(itemHrid) {
  *   COMPLETE figure (no unpriced input). Given, the item's own copy competes as a protection at the cheaper of that
  *   and its market price, and the quote says how many copies were crafted. Omitted or not above 0, the copy is
  *   priced at market only, as before.
- * @param {number|null} [options.selfCopyPrice] - Given (not undefined), one more copy of this item costs exactly
- *   this as a protection, never the base-item craft rule's figure; null or 0 means it cannot be bought. For a
- *   caller that only deals in real book prices. `selfCopyCraftCost` is then ignored.
+ * @param {(itemHrid: string) => number|null} [options.protectionPriceOf] - Given, every protection (a copy of the
+ *   item, the Mirror of Protection, its listed protection items) costs exactly what this answers, never the shared
+ *   rule's craft cost or inflation-guard figure; null or 0 means it cannot be bought. For a caller that only deals in
+ *   real book prices. `selfCopyCraftCost` is then ignored.
  * @returns {{cost: number, seconds: number, xp: number, xpKnown: boolean, attempts: number, protectFrom: number,
  *   protectionItemHrid: string|null, selfCopyCrafts: number}|null} `selfCopyCrafts` is the expected number of copies
  *   the plan spends that were priced at craft cost (0 when none); null when it cannot be quoted (no recipe, a material with no price,
@@ -73,7 +74,7 @@ export function quoteDirectEnhancement(
     startLevel,
     targetLevel,
     gameData,
-    { params, selfCopyCraftCost = null, selfCopyPrice } = {}
+    { params, selfCopyCraftCost = null, protectionPriceOf = null } = {}
 ) {
     // Genuine no-op: nothing to enhance
     if (targetLevel <= startLevel) {
@@ -131,15 +132,16 @@ export function quoteDirectEnhancement(
     // item has a price — which makes every protecting strategy unpriceable, not
     // free. Quoting protection at zero made the most-protected path the cheapest
     // by construction and put it top of the rankings.
-    const atPrice = selfCopyPrice !== undefined;
-    const craftCopy = !atPrice && Number(selfCopyCraftCost) > 0 ? Number(selfCopyCraftCost) : null;
+    const craftCopy = !protectionPriceOf && Number(selfCopyCraftCost) > 0 ? Number(selfCopyCraftCost) : null;
     let protectionOptions;
     let protPartial;
-    if (atPrice) {
-        const others = getCheapestProtectionPrice(itemHrid, { includeSelf: false });
-        protectionOptions = others.price > 0 ? [{ itemHrid: others.itemHrid, price: others.price }] : [];
-        if (selfCopyPrice > 0) protectionOptions.push({ itemHrid, price: selfCopyPrice });
-        protPartial = others.partial;
+    if (protectionPriceOf) {
+        const priced = protectionCandidates({ itemHrid, itemDetails, priceOf: protectionPriceOf }).filter(
+            (candidate) => candidate.priced
+        );
+        const cheapest = priced.reduce((best, next) => (best && best.price <= next.price ? best : next), null);
+        protectionOptions = cheapest ? [{ itemHrid: cheapest.itemHrid, price: cheapest.price }] : [];
+        protPartial = false;
     } else if (craftCopy === null) {
         const { price: protPrice, itemHrid: protHrid, partial } = getCheapestProtectionPrice(itemHrid);
         protPartial = partial;
@@ -203,7 +205,7 @@ export function quoteDirectEnhancement(
 
         // The cheapest plan spends a protection whose price is a floor: the quote is a partial bill, so unknown
         // (in the crafted-copy case only the non-self option can be a floor, so a plan spending the self copy stands)
-        const spendsSelf = (atPrice || craftCopy !== null) && plan?.protectionItemHrid === itemHrid;
+        const spendsSelf = craftCopy !== null && plan?.protectionItemHrid === itemHrid;
         if (plan && protPartial && plan.protectFrom > 0 && plan.protectionItemHrid && !spendsSelf) return null;
 
         // Nothing about the run could be priced — unknown, not free
