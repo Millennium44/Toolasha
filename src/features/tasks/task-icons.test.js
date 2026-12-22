@@ -50,7 +50,11 @@ vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => 
 vi.mock('../../utils/asset-manifest.js', () => ({ default: { fetchManifest: async () => ({}) } }));
 const hiddenDungeons = vi.hoisted(() => new Set());
 vi.mock('./task-icon-filters.js', () => ({
-    default: { shouldShowDungeonBadge: (hrid) => !hiddenDungeons.has(hrid) },
+    default: {
+        initialize: () => {},
+        cleanup: () => {},
+        shouldShowDungeonBadge: (hrid) => !hiddenDungeons.has(hrid),
+    },
 }));
 
 // The name→hrid lookup lives in game data the real helper reads from a store

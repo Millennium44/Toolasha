@@ -128,7 +128,11 @@ vi.mock('../combat/combat-drop-luck.js', () => ({
 }));
 vi.mock('../combat/combat-boss-eta.js', () => ({ default: { getEtaText: () => mocks.bossEta } }));
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => true, fetch: async () => ({}), getPrice: () => null },
+    default: {
+        isLoaded: () => !mocks.marketDown,
+        fetch: async () => (mocks.marketDown ? null : {}),
+        getPrice: () => null,
+    },
 }));
 vi.mock('./combat-stats-data-collector.js', () => ({
     default: {
@@ -1041,6 +1045,21 @@ describe('the "Share combat stats to chat" palette verb', () => {
         expect(result).toBe(`filled chat (${value.length} chars)`);
     });
 
+    test('with no market data, shares nothing rather than a run priced at nothing', async () => {
+        const container = document.createElement('div');
+        container.className = 'Chat_chatInputContainer__x';
+        container.innerHTML = '<input />';
+        document.body.appendChild(container);
+        mocks.marketDown = true;
+
+        combatStatsUI.initialize();
+        const result = await command().run();
+        mocks.marketDown = false;
+
+        expect(container.querySelector('input').value).toBe('');
+        expect(result).toMatch(/market data not available/);
+    });
+
     test('with chat hidden, answers that it copied', async () => {
         vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
         combatStatsUI.initialize();
@@ -1208,5 +1227,22 @@ describe('the popup with an unpriced consumable', () => {
             el.textContent.trim().startsWith('Mystery Food')
         );
         expect(item.textContent.replace(/\s+/g, '')).toBe('MysteryFood7—0');
+    });
+});
+
+describe('a drop with no market price', () => {
+    afterEach(() => combatStatsUI.closePopup());
+
+    test('marks the income and profit figures it is missing from, on the card', async () => {
+        const run = player('LiveGuy', 1000, true);
+        // The mocked market quotes nothing, so this drop counts as 0
+        run.loot[2] = { itemHrid: '/items/rare_gem', count: 3 };
+        mocks.live = { battleId: 4, durationSeconds: 3600, players: [run] };
+
+        await combatStatsUI.showPopup();
+
+        const rows = [...popup().querySelectorAll('[title*="not fully priced"]')].map((row) => row.textContent);
+        expect(rows.map((text) => text.split(':')[0])).toEqual(['Income', 'Daily Income', 'Daily Profit']);
+        expect(rows.every((text) => text.endsWith(' *'))).toBe(true);
     });
 });

@@ -70,6 +70,9 @@ class TaskIcons {
         // Load game data from DataManager
         this.loadGameData();
 
+        // Restores this character's filters and follows the dungeon icon setting
+        taskIconFilters.initialize();
+
         // Watch for task cards being added/updated
         this.watchTaskCards();
 
@@ -840,6 +843,9 @@ class TaskIcons {
     cleanup() {
         this.observers.forEach((unregister) => unregister());
         this.observers = [];
+
+        // The filter bar and its setting listener
+        taskIconFilters.cleanup();
 
         // Remove sprite warning
         this.removeSpriteWarning();

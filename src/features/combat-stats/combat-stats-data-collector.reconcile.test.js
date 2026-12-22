@@ -405,6 +405,17 @@ describe('a new battle', () => {
         expect(self().runKey).toBe(RUN);
     });
 
+    test('a device clock a few seconds behind the server does not reset the counts early in a run', async () => {
+        // The run started "5 seconds from now" by this device's clock
+        const runStart = new Date(Date.now() + 5 * SECOND).toISOString();
+        await collector.onNewBattle(battle({ runStart, self: [slot(GUMMY, 1000)] }));
+        await collector.onConsumableUsed(used(GUMMY, 999));
+        vi.advanceTimersByTime(20 * SECOND);
+        await collector.onNewBattle(battle({ battleId: 2, runStart, self: [slot(GUMMY, 999)] }));
+
+        expect(self().actualConsumed[GUMMY]).toBe(1);
+    });
+
     test('a different run seen first after a reload starts over, whatever its battleId', async () => {
         await collector.onNewBattle(battle({ self: [slot(GUMMY, 1000)] }));
         await collector.onConsumableUsed(used(GUMMY, 999));

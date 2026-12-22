@@ -157,3 +157,27 @@ describe('collapsed panel', () => {
         expect(popup.opened).toEqual([newest]);
     });
 });
+
+describe('a redraw keeps open sections open', () => {
+    test('the guild shrines list stays open when new figures arrive', () => {
+        const withShrines = (total) => {
+            const next = data(total, 100);
+            next.fixedAssets.total = 500;
+            next.fixedAssets.guildShrines = {
+                totalCost: 500,
+                tokens: 0,
+                breakdown: [{ hrid: '/guild_buffs/wisdom', name: 'Wisdom', level: 1, cost: 500 }],
+            };
+            return next;
+        };
+        display.update(withShrines(1000));
+        for (const id of ['mwi-networth-toggle', 'mwi-fixed-assets-toggle', 'mwi-guild-shrines-toggle']) {
+            display.container.querySelector(`#${id}`).click();
+        }
+
+        display.update(withShrines(2000));
+
+        expect(display.container.querySelector('#mwi-guild-shrines-breakdown').style.display).toBe('block');
+        expect(display.container.querySelector('#mwi-guild-shrines-toggle').textContent.trim()).toMatch(/^- /);
+    });
+});

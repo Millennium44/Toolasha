@@ -183,7 +183,8 @@ export function calculateIncome(lootMap) {
  *
  * @param {Object} lootMap - totalLootMap from player data
  * @returns {Array<Object>} `{itemHrid, itemName, count, isOpenable,
- *   unitValue: {ask, bid, value}, totalValue: {ask, bid, value}}`
+ *   unitValue: {ask, bid, value}, totalValue: {ask, bid, value}, unpriced: {ask, bid}}`, where `unpriced` says a
+ *   side of the total leaves some or all of this drop out for want of a price
  */
 export function calculateIncomeItems(lootMap) {
     if (!lootMap) return [];
@@ -193,6 +194,12 @@ export function calculateIncomeItems(lootMap) {
         const itemDetails = dataManager.getItemDetails(loot.itemHrid);
         const totalValue = valueOfLoot(loot);
         const count = loot.count || 0;
+        const isDrop = count > 0 && loot.itemHrid !== '/items/coin';
+        // A chest can have a positive value and still leave unpriced contents out of it
+        const partial =
+            isDrop &&
+            itemDetails?.isOpenable &&
+            expectedValueCalculator.getContainerCounts?.(loot.itemHrid)?.missingCount > 0;
 
         items.push({
             itemHrid: loot.itemHrid,
@@ -204,6 +211,10 @@ export function calculateIncomeItems(lootMap) {
                     ? { ask: totalValue.ask / count, bid: totalValue.bid / count, value: totalValue.value / count }
                     : { ask: 0, bid: 0, value: 0 },
             totalValue,
+            unpriced: {
+                ask: Boolean(isDrop && (partial || !(totalValue.ask > 0))),
+                bid: Boolean(isDrop && (partial || !(totalValue.bid > 0))),
+            },
         });
     }
 
@@ -640,6 +651,11 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         deathsPerHour,
         lootList,
         incomeItems,
+        // How many kinds of drop each side of `income` leaves out, wholly or in part
+        unpricedDrops: {
+            ask: incomeItems.filter((item) => item.unpriced.ask).length,
+            bid: incomeItems.filter((item) => item.unpriced.bid).length,
+        },
         incomeBreakdown: incomeBreakdownData.breakdown,
         isDungeonRun: incomeBreakdownData.isDungeonRun,
         chestLuckAdjustments,

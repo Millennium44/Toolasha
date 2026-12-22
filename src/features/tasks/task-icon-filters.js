@@ -90,6 +90,8 @@ class TaskIconFilters {
             if (this.filterBar) {
                 this.filterBar.style.display = enabled ? 'flex' : 'none';
             }
+            // The cards keep the badges they were drawn with until they are redrawn
+            this.dispatchFilterChange('setting');
         };
         config.onSettingChange('taskIconsDungeons', this.settingChangeHandler);
     }

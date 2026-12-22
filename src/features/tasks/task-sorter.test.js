@@ -339,3 +339,14 @@ describe('a card whose green button is not a claim', () => {
         expect(order(list)).toEqual(['Milking - Cow', 'Foraging - Egg']);
     });
 });
+
+describe('a board already in order', () => {
+    test('is not re-appended, so no card leaves the page under a click', () => {
+        const list = board(['Milking - Cow', 'Defeat - Slashy']);
+        const append = vi.spyOn(list, 'appendChild');
+
+        taskSorter.sortTasks(true);
+
+        expect(append).not.toHaveBeenCalled();
+    });
+});

@@ -416,8 +416,11 @@ class TaskSorter {
             return;
         }
 
-        // Sort the cards
+        // Sort the cards. A board already in order is left alone: re-appending takes each card out of the
+        // DOM and back, which drops a click in progress and keeps the after-Read watch re-triggering itself
+        const before = [...taskCards];
         this._orderCards(taskCards);
+        if (taskCards.every((card, index) => card === before[index])) return;
 
         // Re-append in sorted order
         taskCards.forEach((card) => taskList.appendChild(card));
