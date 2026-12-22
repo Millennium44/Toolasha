@@ -470,6 +470,13 @@ describe('modification stamps', () => {
         expect(stampOf(nested, 'a')).toBeGreaterThanOrEqual(before);
     });
 
+    // A pull can delete the tab under a drag; the redraw waits for the drag to end
+    test('moveItem onto a tab that is gone leaves the item where it was', () => {
+        const next = moveItem(base(), 'a', 'deleted', '/items/hat');
+
+        expect(next).toEqual(base());
+    });
+
     test('moveItem stamps both the source and the target tab', () => {
         const before = Date.now();
         const next = moveItem(base(), 'a', 'b', '/items/hat');

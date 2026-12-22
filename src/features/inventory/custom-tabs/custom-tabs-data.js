@@ -1794,6 +1794,9 @@ export function moveItem(config, sourceTabId, targetTabId, itemHrid, insertIndex
     if (sourceTabId === targetTabId) return config;
     const c = clone(config);
     const now = serverNow();
+    // A target that is gone (a pull can delete it mid-drag, before the redraw) would take the item out of the source
+    // and put it nowhere
+    if (!_findNode(c.tabs, targetTabId)) return config;
     // Remove from source
     const source = _findNode(c.tabs, sourceTabId);
     // The name the source tab holds it under moves, so a belt dragged by its new name does not leave its old-name
