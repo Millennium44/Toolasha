@@ -1501,10 +1501,9 @@ class DataManager {
         // The character's talismans arrive with the init snapshot; a memo built before them is stale
         this.buffStateVersion++;
 
-        // Load personal buffs (seal buffs from Labyrinth, may be present on login)
-        if (data.personalActionTypeBuffsMap) {
-            this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap;
-        }
+        // Load personal buffs (seal buffs from Labyrinth). A login without them means none are running, which
+        // a reconnect must take as well: one that ended while disconnected sends nothing later
+        this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap || {};
 
         // Load guild buff levels and shrine/building levels
         this.characterGuildBuffMap = data.characterGuildBuffMap || {};
@@ -2022,7 +2021,8 @@ class DataManager {
             if (!this._isFromActiveSocket(context)) return;
 
             if (data.personalActionTypeBuffsMap !== undefined) {
-                this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap;
+                // Null is the game's own "none" here, and every reader indexes the map
+                this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap || {};
                 if (this.characterData) {
                     this.characterData.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap;
                 }

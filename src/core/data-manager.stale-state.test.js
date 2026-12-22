@@ -137,3 +137,30 @@ describe('a reconnect to the same character without a reload', () => {
         expect([...dataManager.getEquipment().keys()]).toEqual(['/item_locations/feet']);
     });
 });
+
+describe('personal (scroll) buffs that have ended', () => {
+    const EFFICIENCY = '/buff_types/efficiency';
+    const active = { '/action_types/milking': [{ typeHrid: EFFICIENCY, flatBoost: 0.14 }] };
+    const read = () => dataManager.getPersonalBuffFlatBoost('/action_types/milking', EFFICIENCY);
+
+    test.each([
+        ['null', { personalActionTypeBuffsMap: null }],
+        ['absent', {}],
+    ])('are gone after a reconnect whose login says %s', async (_label, login) => {
+        await dispatch('init_character_data', initial('a', { personalActionTypeBuffsMap: active }), socketA);
+        expect(read()).toBe(0.14);
+
+        await dispatch('init_character_data', initial('a', login), { id: 'A2' });
+
+        expect(read()).toBe(0);
+    });
+
+    test('read as zero, without throwing, once an update carries null', async () => {
+        await dispatch('init_character_data', initial('a', { personalActionTypeBuffsMap: active }), socketA);
+
+        dispatch('personal_buffs_updated', { personalActionTypeBuffsMap: null, characterBuffs: null }, socketA);
+
+        expect(read()).toBe(0);
+        expect(dataManager.characterData.characterBuffs).toEqual([]);
+    });
+});
