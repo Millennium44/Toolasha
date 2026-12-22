@@ -174,4 +174,16 @@ describe('a card the game reuses for another task', () => {
         tracker.updateTaskDisplay(el, new Set());
         expect(line(el).style.visibility).toBe('visible');
     });
+
+    test('takes its line with it when the tracker is switched off', () => {
+        deliver([{ id: 9, actionHrid: '/actions/milking/cow', goalCount: 100, coinRerollCount: 1 }]);
+        const el = card('Milking - Cow', 100);
+        document.body.appendChild(el);
+        tracker.updateTaskDisplay(el, new Set());
+
+        tracker.disable();
+
+        expect(line(el)).toBeNull();
+        el.remove();
+    });
 });

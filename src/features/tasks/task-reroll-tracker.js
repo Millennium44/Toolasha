@@ -368,6 +368,7 @@ class TaskRerollTracker {
         this.dataRecord.reset();
         this.historyRecord.reset();
         document.getElementById('mwi-task-action-min-height')?.remove();
+        document.querySelectorAll(TOOLASHA.REROLL_COST_DISPLAY).forEach((el) => el.remove());
         this.isInitialized = false;
     }
 
