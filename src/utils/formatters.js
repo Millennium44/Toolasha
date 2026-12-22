@@ -614,7 +614,8 @@ export function formatThreshold(num, decimals = 1) {
     const absNum = Math.abs(num);
     const sign = num < 0 ? '-' : '';
 
-    if (absNum < 10000) {
+    // Judged on the number as printed: 9,999.6 rounds to five digits, which abbreviates
+    if (Math.round(absNum) < 10000) {
         return signedMagnitude(sign, new Intl.NumberFormat().format(Math.round(absNum)));
     }
 

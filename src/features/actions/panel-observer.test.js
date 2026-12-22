@@ -494,3 +494,42 @@ describe('late-rendered enhancement protection slot', () => {
         });
     });
 });
+
+describe('buffs_updated redraws the open panel', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers();
+        initActionPanelObserver();
+    });
+
+    afterEach(() => {
+        disablePanelObserver();
+        vi.useRealTimers();
+        document.body.innerHTML = '';
+    });
+
+    test('an open production panel is priced again, once per burst', async () => {
+        const { displayProductionProfit } = await import('./profit-display.js');
+        const { getActionHridFromName } = await import('../../utils/game-lookups.js');
+        const { getOriginalText } = await import('../../utils/dom.js');
+        getOriginalText.mockReturnValue('Plank');
+        getActionHridFromName.mockReturnValue('/actions/crafting/plank');
+        dataManager.getInitClientData.mockReturnValue({
+            actionDetailMap: { '/actions/crafting/plank': { type: '/action_types/crafting' } },
+        });
+        document.body.innerHTML =
+            '<div class="Modal_modalContainer__3B80m"><div class="SkillActionDetail_regularComponent__3oCgr">' +
+            '<div class="SkillActionDetail_expGain__F5xHu"></div>' +
+            '<div class="SkillActionDetail_name__3erHV">Plank</div></div></div>';
+
+        const handlers = dataManager.on.mock.calls.filter(([event]) => event === 'buffs_updated').map((c) => c[1]);
+        expect(handlers).toHaveLength(1);
+        handlers[0]({});
+        handlers[0]({});
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(displayProductionProfit).toHaveBeenCalledTimes(1);
+
+        disablePanelObserver();
+        expect(dataManager.off).toHaveBeenCalledWith('buffs_updated', handlers[0]);
+    });
+});

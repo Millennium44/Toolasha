@@ -360,6 +360,13 @@ function marketPriceDetail(itemHrid, enhancementLevel = 0) {
             }
         }
 
+        // A token cape has no ask and no recipe: its token price is what it costs, including as the
+        // upgrade item of its refined version's recipe
+        const tokenPrice = calculateTokenBasedItemValue(itemHrid);
+        if (tokenPrice > 0) {
+            return { price: tokenPrice, partial: false };
+        }
+
         // Try shop cost as final fallback (for shop-only items)
         const shopCost = getShopCoinCost(itemHrid);
         if (shopCost > 0) {
@@ -767,7 +774,12 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
             // them depends on the strategy or the level, and a +20 piece has 210 strategies. Each price
             // walks the resolver (and the shop map), so re-pricing per strategy froze the page for
             // seconds on a heavily enhanced profile.
-            const inputs = priceEnhancementInputs(item.itemHrid, item.itemDetails, tokenValue > 0 ? tokenValue : null);
+            // A refined token cape starts from its refinement bill on the token cape, not the cape setting's base
+            const copyHrid = unrefinedBaseOf(item.itemHrid);
+            const refined = copyHrid && CAPE_ITEM_TOKEN_DATA[copyHrid] ? marketPriceDetail(item.itemHrid, 0) : null;
+            const baseOverride = tokenValue > 0 ? tokenValue : refined?.price > 0 ? refined.price : null;
+            if (refined?.price > 0 && refined.partial) itemPartial = true;
+            const inputs = priceEnhancementInputs(item.itemHrid, item.itemDetails, baseOverride);
             const basePrice = inputs.basePrice;
             const targetCosts = [basePrice ?? 0]; // level 0 = base item
             const enhancementUnpriced = !(basePrice > 0) || isMaterialBillUnpriced(inputs.materials);
@@ -792,8 +804,9 @@ async function calculateEquipmentScore(profileData, scoreType = 'combat', contex
                 // cannot drift (it starts at +3: the game will not mirror an item below +2)
                 // A refined piece is mirrored with plain copies of its unrefined base: the route is compared with
                 // the copy lineage priced in place, exactly as the tooltip and the net-worth worker do
-                const copyHrid = unrefinedBaseOf(item.itemHrid);
-                const copyPrice = copyHrid ? priceBase(copyHrid, ASK).price || 0 : 0;
+                const copyPrice = copyHrid
+                    ? calculateTokenBasedItemValue(copyHrid) || priceBase(copyHrid, ASK).price || 0
+                    : 0;
                 const copyCosts =
                     copyPrice > 0
                         ? targetCosts.map((cost, level) =>

@@ -824,6 +824,25 @@ describe("Philosopher's Mirror beside the protect-from sweep", () => {
         expect(stats.textContent).not.toContain('to +20');
     });
 
+    test('with the mirror in the slot the protected run still pays for protection', async () => {
+        state.prices['/items/philosophers_mirror'] = 1;
+        const totals = async (protection) => {
+            document.body.innerHTML = '';
+            const panel = buildPanel({ target: 6, protectFrom: 2, protection });
+            await displayEnhancementStats(panel, '/items/cheese_sword');
+            const table = [...panel.querySelectorAll('table')].find((t) => t.textContent.includes('Total Cost'));
+            const headers = [...table.querySelectorAll('th')].map((th) => th.textContent.trim());
+            const column = headers.indexOf('Total Cost');
+            return [...table.querySelectorAll('tr')]
+                .filter((row) => row.children[0].tagName === 'TD')
+                .map((row) => row.children[column].textContent.trim());
+        };
+
+        const empty = await totals(null);
+        expect(empty).toHaveLength(20);
+        expect(await totals('philosophers_mirror')).toEqual(empty);
+    });
+
     test('a Chinese client still quotes the mirror to the target, not +20', async () => {
         state.prices['/items/philosophers_mirror'] = 1;
         const panel = buildPanel({
