@@ -814,3 +814,20 @@ describe('pop-out chat window: a send never lands in another channel', () => {
         expect(enters).toHaveLength(1);
     });
 });
+
+describe('pop-out chat window: custom regex filter', () => {
+    test('a filter written with g or y flags keeps every matching message', () => {
+        const script = new PopOutChat()._buildPopoutHTML().match(/<script>([\s\S]*?)<\/script>/)[1];
+        const between = (from, to) => script.slice(script.indexOf(from), script.indexOf(to));
+        const source = between('function buildCustomRegex', 'const relay  = new BroadcastChannel');
+        const { buildCustomRegex, matchesFilter } = new Function(
+            `${source}; return { buildCustomRegex, matchesFilter };`
+        )();
+
+        for (const typed of ['/buy/g', '/buy/gi', '/buy/y']) {
+            const pane = { filterRegex: buildCustomRegex(typed) };
+            const shown = ['buy a', 'buy b', 'buy c'].map((m) => matchesFilter(pane, { m }));
+            expect(shown).toEqual([true, true, true]);
+        }
+    });
+});

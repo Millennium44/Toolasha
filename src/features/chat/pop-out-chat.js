@@ -942,7 +942,8 @@ class PopOutChat {
     if (!text) return null;
     const m = text.match(/^\\/(.+)\\/([gimsuy]*)$/);
     if (m) {
-      try { return new RegExp(m[1], m[2] || 'i'); } catch { return null; }
+      // g and y make test() resume from the last match, so every other matching message would be hidden
+      try { return new RegExp(m[1], m[2].replace(/[gy]/g, '') || 'i'); } catch { return null; }
     }
     const esc = text.replace(/[-.*+?^\x24{}()|\\\\]/g, '\\\\$&').replace(/\\[/g, '\\\\[').replace(/\\]/g, '\\\\]');
     return new RegExp(esc, 'i');
