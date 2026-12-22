@@ -249,8 +249,8 @@ describe('messages for the arriving character while the departing one is torn do
         expect(dataManager.getSkills()[0].level).toBe(11);
         expect(dataManager.characterQuests).toEqual([]);
         expect(dataManager.getMarketListings()).toHaveLength(1);
-        // Features start from the payload, so it must carry the same listings
-        expect(initialized.mock.calls[0][0].myMarketListings).toHaveLength(1);
+        // The event carries the login alone; the listing placed since reaches its listeners after it
+        expect(initialized.mock.calls[0][0].myMarketListings).toEqual([]);
         expect(initialized.mock.calls[0][0]._isCharacterSwitch).toBe(true);
 
         // And later messages are applied as they come

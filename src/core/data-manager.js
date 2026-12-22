@@ -420,7 +420,7 @@ class DataManager {
         this._activeSocketAwaitingCharacter = false;
         this._activeSocketInitGeneration = 0;
         // The hold on the arriving login's messages while its init waits for storage or for a departing
-        // character's teardown: {generation, characterId, hold}. Null when nothing is being held.
+        // character's teardown: {generation, characterId, hold, installed}. Null when nothing is being held.
         this._loginHold = null;
 
         // Event listeners
@@ -1529,16 +1529,23 @@ class DataManager {
         // Clear switching flag
         this.isCharacterSwitching = false;
 
-        // What this login's socket sent while the work above was under way
-        this._endLoginHold(ownerInitGeneration, newCharacterId);
-
         // Emit character_initialized event (trigger feature initialization)
         // Include flag to indicate if this is a character switch vs first load
         // IMPORTANT: Mutate data object instead of spreading to avoid copying MB of data
         // characterData, not `data`: a listing update replaces the object, and features read this one
         this.characterData._isCharacterSwitch = isCharacterSwitch;
         this.emit('character_initialized', this.characterData);
+
         connectionState.handleCharacterInitialized(data);
+
+        // What this login's socket sent while the work above was under way, once the listeners of that event have
+        // run: a feature resets or takes its baseline from the login there, so a message it saw before would be
+        // forgotten or counted twice. This timer is set after the one `emit` defers to, so it runs next, whether
+        // or not anybody listens. A login that starts meanwhile has already ended this hold (see _bindActiveSocket)
+        if (this._loginHold?.generation !== ownerInitGeneration) return;
+        this._loginHold.installed = true;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        this._endLoginHold(ownerInitGeneration, newCharacterId);
     }
 
     /**
@@ -2412,11 +2419,13 @@ class DataManager {
         // A newer login of the same character replaces one still loading. Its payload carries the state, but not
         // the events: a chest opened, a chat line. So what was held goes out first, to everyone, while the older
         // socket is still the active one; the newer payload then replaces whatever state it changed. For another
-        // character, or one a switch has not yet made current, the new hold below drops it instead.
+        // character, or one a switch has not yet made current, the new hold below drops it instead. A login that is
+        // installed and only waiting for its listeners always delivers: its character is the one in place.
         if (
-            this._loginHold &&
-            String(this._loginHold.characterId) === String(data.character.id) &&
-            String(this.currentCharacterId) === String(data.character.id)
+            this._loginHold?.installed ||
+            (this._loginHold &&
+                String(this._loginHold.characterId) === String(data.character.id) &&
+                String(this.currentCharacterId) === String(data.character.id))
         ) {
             this._loginHold.hold.release();
         }

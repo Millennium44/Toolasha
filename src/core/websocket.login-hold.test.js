@@ -292,6 +292,77 @@ describe('while held messages are being delivered', () => {
     });
 });
 
+describe('against the listeners of the login itself', () => {
+    /** Subscribe to a data manager event, and unsubscribe after the test */
+    const on = (event, handler) => {
+        dataManager.on(event, handler);
+        offs.push(() => dataManager.off(event, handler));
+    };
+
+    test('held messages come after character_switched and character_initialized, even if one throws', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await send('init_character_data', login('a'), { id: 'A' });
+        const seen = [];
+        on('character_switched', () => seen.push('switched'));
+        on('character_initialized', () => {
+            throw new Error('feature bug');
+        });
+        on('character_initialized', () => seen.push(['initialized', queue()]));
+        listen('actions_updated', () => seen.push(['message', queue()]));
+        on('actions_updated', () => seen.push(['event', queue()]));
+
+        const socket = { id: 'B' };
+        const { ended, release } = await switching('b', login('b', [action(1), action(2)]), socket);
+        send('actions_updated', done(1), socket);
+        release();
+        await ended;
+        await vi.waitFor(() => expect(seen).toHaveLength(4));
+        error.mockRestore();
+        expect(seen).toEqual(['switched', ['initialized', [1, 2]], ['message', [2]], ['event', [2]]]);
+        expect(webSocketHook._hold).toBeNull();
+    });
+
+    test('one that arrives while they are waited for is held with the rest', async () => {
+        const socket = { id: 'A' };
+        const seen = [];
+        listen('some_type', (data) => seen.push(data.n));
+        on('character_initialized', () => {
+            seen.push('initialized');
+            send('some_type', { n: 2 }, socket);
+        });
+        const { ended, release } = await suspended('a', [action(1)], socket);
+        send('some_type', { n: 1 }, socket);
+        release();
+        await ended;
+        expect(seen).toEqual(['initialized', 1, 2]);
+    });
+
+    test.each(['a', 'b'])('a login of %s before they have run still delivers what a held, once', async (next) => {
+        const seen = [];
+        listen('some_type', (data) => seen.push([data.n, dataManager.getCurrentCharacterId()]));
+        const socket = { id: 'A' };
+        const { release } = await suspended('a', [action(1)], socket);
+        send('some_type', { n: 1 }, socket);
+        release();
+        // Installed, with its listeners still to run
+        for (let i = 0; i < 50 && !dataManager._loginHold?.installed; i++) await Promise.resolve();
+        expect(dataManager._loginHold.installed).toBe(true);
+        expect(seen).toEqual([]);
+
+        const later = { id: 'later' };
+        const last = send('init_character_data', login(next, [action(2)]), later);
+        expect(seen).toEqual([[1, 'a']]);
+        send('some_type', { n: 2 }, later);
+        await last;
+        expect(seen).toEqual([
+            [1, 'a'],
+            [2, next],
+        ]);
+        expect(webSocketHook._hold).toBeNull();
+        expect(dataManager._loginHold).toBeNull();
+    });
+});
+
 describe('how a hold ends', () => {
     test('a second login of the same character delivers what the first held, once, before itself', async () => {
         await send('init_character_data', login('a'), { id: 'A' });
