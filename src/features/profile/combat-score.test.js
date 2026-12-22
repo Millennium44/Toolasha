@@ -654,6 +654,28 @@ describe('sim export split button', () => {
         ]);
     });
 
+    test.each([
+        ['hides their equipment', { hideWearableItems: true, wearableItemMap: {} }, '✓ Copied, no gear'],
+        [
+            'shows gear',
+            { wearableItemMap: { '/item_locations/head': { itemHrid: '/items/red_culinary_hat' } } },
+            '✓ Copied',
+        ],
+    ])('every export of a profile that %s says what was copied', async (_name, profile, status) => {
+        stub.profileList = [{ characterID: 99, characterName: 'Other', timestamp: Date.now(), profile }];
+        combatScore.showScorePanel(profileData(99), scoreData, document.createElement('div'));
+        await flush();
+
+        const sim = document.querySelector('#mwi-combat-sim-export-btn');
+        const milkonomy = document.querySelector('#mwi-milkonomy-export-btn');
+        for (const button of [sim, milkonomy]) {
+            button.click();
+            await flush();
+            expect(button.textContent).toBe(status);
+        }
+        stub.profileList = [];
+    });
+
     test('pressing an export twice before its status clears still puts the button label back', async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
