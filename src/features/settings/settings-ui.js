@@ -3668,7 +3668,7 @@ class SettingsUI {
                 if (result?.unreadable) {
                     alert(
                         'Failed to import settings: the settings saved on this device could not be read. ' +
-                            'Reload the page and try again.'
+                            'Some settings may already have been imported. Reload the page and try again.'
                     );
                 } else if (result) {
                     const msg =
