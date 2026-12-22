@@ -173,8 +173,10 @@ class SkillExperiencePercentage {
         const percentage = this.percentageFor(progressBar);
         if (percentage === null) return;
 
-        // Format with 1 decimal place (convert from percentage to decimal first)
-        const formattedPercentage = formatPercentage(percentage / 100, 1);
+        // Format with 1 decimal place (convert from percentage to decimal first). Rounded down, so a skill a few
+        // experience short of its level does not read 100.0%; the epsilon keeps float noise from costing a step
+        const shown = Math.floor(percentage * 10 + 1e-7) / 10;
+        const formattedPercentage = formatPercentage(shown / 100, 1);
 
         // Check if we already have a percentage span
         let percentageSpan = levelContainer.querySelector('.mwi-exp-percentage');
