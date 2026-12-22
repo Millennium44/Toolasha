@@ -44,12 +44,15 @@ vi.mock('../../core/websocket.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => game.characterId,
-        getItemDetails: (hrid) => (hrid === '/items/purple_chest' ? { isOpenable: true } : {}),
+        getItemDetails: (hrid) => (hrid.endsWith('_chest') ? { isOpenable: true } : {}),
     },
 }));
 vi.mock('../combat-stats/combat-stats-calculator.js', () => ({
     // Combat Stats' own per-drop valuation: a chest is worth its expected value
-    valueOfLoot: (loot) => ({ ask: loot.count * 1000, bid: loot.count * 1000, value: loot.count * 1000 }),
+    valueOfLoot: (loot) => {
+        const each = loot.itemHrid === '/items/unvalued_chest' ? 0 : 1000;
+        return { ask: loot.count * each, bid: loot.count * each, value: loot.count * each };
+    },
 }));
 
 const combatSummary = (await import('./combat-summary.js')).default;
@@ -143,6 +146,28 @@ describe('combat summary', () => {
 
         // chest 3 * 1000 plus bones 20*10 / 20*8
         expect(text('mwi-combat-revenue')).toBe('Total revenue: 3.20K / 3.16K');
+    });
+
+    test('drops missing a price on either side are counted out loud', async () => {
+        buildBattlePanel('Combat Duration: 1h 0m 0s | Battles: 11 | Deaths: 0');
+        game.prices['/items/bones'] = { ask: 10, bid: 8 };
+        game.prices['/items/one_sided'] = { ask: null, bid: 5 };
+
+        await game.wsHandlers.battle_unit_fetched({
+            unit: {
+                totalLootMap: {
+                    a: { itemHrid: '/items/coin', count: 500 },
+                    b: { itemHrid: '/items/bones', count: 20 },
+                    c: { itemHrid: '/items/one_sided', count: 4 },
+                    d: { itemHrid: '/items/no_market', count: 3 },
+                    e: { itemHrid: '/items/no_drops', count: 0 },
+                    f: { itemHrid: '/items/unvalued_chest', count: 2 },
+                },
+                totalSkillExperienceMap: {},
+            },
+        });
+
+        expect(text('mwi-combat-revenue')).toBe('Total revenue: 700 / 680 (3 drops unpriced, not fully counted)');
     });
 
     test('battle count in the header excludes the battle in progress', async () => {
