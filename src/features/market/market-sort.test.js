@@ -325,6 +325,24 @@ describe('alchemy ranking', () => {
         expect(order(container)).toEqual(['item_a', 'item_b', 'item_c', 'item_d']);
     });
 
+    test('a reset after sorting a filtered grid puts hidden tiles back too', async () => {
+        const container = buildGrid(['item_a', 'item_b', 'item_c', 'item_d']);
+        engine.answers = {
+            '/items/item_b': { transmute: priced(100, 1000) },
+            '/items/item_d': { transmute: priced(400, 1000) },
+        };
+        // The market filter hides tiles in place
+        const hidden = [...container.children].filter((_, index) => index % 2 === 0);
+        for (const tile of hidden) tile.style.display = 'none';
+
+        marketSort.sortMode = 'alchemyProfit';
+        await marketSort.sortByProfitability();
+        marketSort.resetOrder();
+        for (const tile of hidden) tile.style.display = '';
+
+        expect(order(container)).toEqual(['item_a', 'item_b', 'item_c', 'item_d']);
+    });
+
     test('picks the best-paying alchemy action for each item', async () => {
         buildGrid(['item_a']);
         engine.answers = {

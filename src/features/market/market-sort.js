@@ -598,9 +598,10 @@ class MarketSort {
         const itemDivs = Array.from(marketItemsContainer.querySelectorAll('div[class*="Item_itemContainer"]'));
         const visibleItems = itemDivs.filter((div) => div.style.display !== 'none');
 
-        // Store original order on first sort
+        // Store original order on first sort. Hidden (filtered out) tiles too: a reset has to know where
+        // they sat, or clearing the filter shows them ahead of everything the sort moved
         if (!this.hasCapturedOrder) {
-            this.originalOrder = visibleItems.map((div) => tileItemHrid(div) || '/items/');
+            this.originalOrder = itemDivs.map((div) => tileItemHrid(div) || '/items/');
             this.hasCapturedOrder = true;
         }
         this.hasSorted = true;
