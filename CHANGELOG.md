@@ -6,6 +6,21 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labels that follow the item shown
+
+- Level badges and the talisman warning in a loadout now follow the slot when you put another item in it.
+- Consumable runway captions no longer stay under a slot that changed item.
+- The owned count in the buy dialog follows the enhancement level you pick.
+
+### Guild XP rates from too few readings
+
+- Guild XP rates show a dash until there are two readings, and time to next level waits for 15 minutes of them.
+- A guild XP rate measured over only a few minutes now says so.
+
+### Pop-out chat filters
+
+- A custom filter ending in /g no longer hides every other matching message.
+
 ### The consumables walk no longer skips items
 
 On a busy page the game could ignore the walk's Buy press while the form still closed, and the walk moved on as if the item was bought. It now waits for the game to confirm each purchase; one that did not go through is said so and offered again. Bulk Sell does the same for sales.
