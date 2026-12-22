@@ -312,7 +312,9 @@ class QueueLengthEstimator {
             const now = Date.now();
 
             const timeSpan = lastTimestamp - firstTimestamp;
-            const timeSinceNow = now - lastTimestamp;
+            // Timestamps are the server's and `now` is this device's: a clock running behind would turn the
+            // wait negative and read the queue shorter than the orders already on screen
+            const timeSinceNow = Math.max(0, now - lastTimestamp);
 
             if (timeSpan > 0) {
                 // RWI formula: 1 + 19/20 * (timeSinceNow / timeSpan)
