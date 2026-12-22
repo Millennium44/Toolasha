@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Restored alchemy sessions with two tabs open
+
+- A session you restore from a backup file in one tab is no longer lost when another open tab, where you had deleted it, records its next session.
+- Importing a file no longer brings back a large batch of sessions you had deleted.
+
 ### Imported alchemy sessions stay
 
 - Alchemy sessions imported from a backup file after you had deleted or cleared them vanished on the next read. They stay now.
