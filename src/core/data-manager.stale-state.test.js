@@ -11,7 +11,7 @@ import { buildQuest } from '../__fixtures__/wire/quests-updated.js';
 import { buildSkillRow } from '../__fixtures__/wire/skills-updated.js';
 import { buildItemsUpdated } from '../__fixtures__/wire/items-updated.js';
 
-const io = vi.hoisted(() => ({ handlers: new Map(), flush: vi.fn() }));
+const io = vi.hoisted(() => ({ handlers: new Map(), flush: vi.fn(), get: vi.fn(), setJSON: vi.fn() }));
 vi.mock('./websocket.js', () => ({
     default: {
         on: (type, fn) => {
@@ -25,10 +25,10 @@ vi.mock('./websocket.js', () => ({
 }));
 vi.mock('./storage.js', () => ({
     default: {
-        get: vi.fn(async (_key, _store, fallback) => fallback),
+        get: (...args) => io.get(...args),
         set: vi.fn(async () => true),
         getJSON: vi.fn(async (_key, _store, fallback) => fallback),
-        setJSON: vi.fn(async () => true),
+        setJSON: async (...args) => io.setJSON(...args) ?? true,
         flushAll: () => io.flush(),
     },
 }));
@@ -74,6 +74,7 @@ let socketA;
 
 beforeEach(() => {
     io.flush.mockReset().mockResolvedValue(undefined);
+    io.get.mockReset().mockImplementation(async (_key, _store, fallback) => fallback);
     dataManager.eventListeners.clear();
     dataManager.currentCharacterId = null;
     dataManager.currentCharacterName = null;
@@ -313,5 +314,143 @@ describe('messages for the arriving character while the departing one is torn do
 
         dispatch('items_updated', { endCharacterItems: [itemRow('b', '/items/wine', 0, INVENTORY, 3)] }, socketB);
         expect(dataManager.getInventory().map((row) => row.count)).toEqual([3]);
+    });
+});
+
+describe('messages that arrive while a login with nobody departing waits for storage', () => {
+    const SHRINE = '/guild_shrines/force';
+    const FORCE = '/guild_buffs/force_combat';
+    const MILKING = '/action_types/milking';
+    const EFFICIENCY = '/buff_types/efficiency';
+    const GARDEN = '/house_rooms/garden';
+    const action = (id, overrides = {}) => buildCharacterAction({ id, characterID: 'a', ordinal: id, ...overrides });
+    const shrineBuff = (level) => ({ [FORCE]: { characterID: 'a', guildBuffHrid: FORCE, level } });
+    const personal = (flatBoost) => ({ [MILKING]: [{ typeHrid: EFFICIENCY, flatBoost }] });
+    const drinks = (itemHrid) => ({ [MILKING]: [{ itemHrid, isActive: true }] });
+    const garden = (level) => ({ [GARDEN]: { houseRoomHrid: GARDEN, level } });
+    const login = (overrides = {}) =>
+        initial('a', {
+            characterActions: [action(1), action(2)],
+            characterGuildBuffMap: shrineBuff(1),
+            guildBuildingLevelMap: { [SHRINE]: 4 },
+            actionTypeDrinkSlotsMap: drinks('/items/milking_tea'),
+            characterHouseRoomMap: garden(3),
+            ...overrides,
+        });
+    let releases;
+
+    /** Start a login that stays suspended on the stored action boundary until its release is called */
+    async function suspended(payload, socket) {
+        const count = releases.length;
+        io.get.mockImplementationOnce(
+            (_key, _store, fallback) => new Promise((resolve) => releases.push(() => resolve(fallback)))
+        );
+        const done = dispatch('init_character_data', payload, socket);
+        await vi.waitFor(() => expect(releases.length).toBe(count + 1));
+        return { done, release: releases[count] };
+    }
+
+    /** One of each message whose state the install used to write over */
+    function sendUpdates(socket) {
+        // A listing first: it replaces characterData, which parted it from the login payload
+        dispatch('market_listings_updated', buildListingPlaced(), socket);
+        dispatch(
+            'guild_updated',
+            { guild: { id: 1 }, guildBuildingLevelMap: { [SHRINE]: 5 }, characterGuildBuffMap: shrineBuff(2) },
+            socket
+        );
+        dispatch('personal_buffs_updated', { personalActionTypeBuffsMap: personal(0.14), characterBuffs: [] }, socket);
+        dispatch(
+            'action_type_consumable_slots_updated',
+            { actionTypeDrinkSlotsMap: drinks('/items/wisdom_tea'), actionTypeFoodSlotsMap: {} },
+            socket
+        );
+        dispatch('house_rooms_updated', { characterHouseRoomMap: garden(4), houseActionTypeBuffsMap: {} }, socket);
+        dispatch('actions_updated', { endCharacterActions: [action(1, { isDone: true }), action(3)] }, socket);
+    }
+
+    function expectUpdated() {
+        expect(dataManager.getGuildBuildingLevel(SHRINE)).toBe(5);
+        expect(dataManager.getCharacterGuildBuffLevel(FORCE)).toBe(2);
+        expect(dataManager.getPersonalBuffFlatBoost(MILKING, EFFICIENCY)).toBe(0.14);
+        expect(dataManager.getActionDrinkSlots(MILKING)[0].itemHrid).toBe('/items/wisdom_tea');
+        expect(dataManager.getHouseRoomLevel(GARDEN)).toBe(4);
+        expect(dataManager.getCurrentActions().map((row) => row.id)).toEqual([2, 3]);
+        expect(dataManager.getMarketListings()).toHaveLength(1);
+    }
+
+    beforeEach(() => {
+        releases = [];
+    });
+
+    afterEach(async () => {
+        for (const release of releases) release();
+        await dataManager._switchChain;
+    });
+
+    test('survive a first login', async () => {
+        const { done, release } = await suspended(login(), socketA);
+        sendUpdates(socketA);
+        release();
+        await done;
+        expectUpdated();
+    });
+
+    test('survive a reconnect to the same character, even if that socket closes first', async () => {
+        await dispatch('init_character_data', login(), socketA);
+        const socketA2 = { id: 'A2', readyState: 1 };
+        const { done, release } = await suspended(login(), socketA2);
+        sendUpdates(socketA2);
+        socketA2.readyState = 3;
+        release();
+        await done;
+        expectUpdated();
+    });
+
+    test('are dropped for a second login of the same character, whose payload already has them', async () => {
+        const first = await suspended(login(), socketA);
+        dispatch('actions_updated', { endCharacterActions: [action(1, { isDone: true }), action(3)] }, socketA);
+
+        // Action 3 finished in between, so the newer login lists only 2
+        const socketA2 = { id: 'A2' };
+        io.get.mockImplementationOnce(
+            (_key, _store, fallback) => new Promise((resolve) => releases.push(() => resolve(fallback)))
+        );
+        const second = dispatch('init_character_data', login({ characterActions: [action(2)] }), socketA2);
+        dispatch('actions_updated', { endCharacterActions: [action(4)] }, socketA2);
+
+        first.release();
+        await first.done;
+        await vi.waitFor(() => expect(releases.length).toBe(2));
+        releases[1]();
+        await second;
+
+        expect(dataManager.getCurrentActions().map((row) => row.id)).toEqual([2, 4]);
+    });
+
+    test('are still released when an unreadable login arrives meanwhile', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { done, release } = await suspended(login(), socketA);
+        const invalid = dispatch('init_character_data', { character: {} }, { id: 'X' });
+        sendUpdates(socketA);
+        release();
+        await done;
+        await invalid;
+        error.mockRestore();
+
+        expectUpdated();
+        dispatch('actions_updated', { endCharacterActions: [action(2, { isDone: true })] }, socketA);
+        expect(dataManager.getCurrentActions().map((row) => row.id)).toEqual([3]);
+    });
+
+    test("a reconnect still writes down the login's own shrine levels", async () => {
+        await dispatch('init_character_data', login(), socketA);
+        io.setJSON.mockClear();
+        await dispatch('init_character_data', login({ guildBuildingLevelMap: { [SHRINE]: 6 } }), { id: 'A2' });
+
+        expect(io.setJSON).toHaveBeenCalledTimes(1);
+        const [key, record] = io.setJSON.mock.calls[0];
+        expect(key).toBe('guildShrineLevels_a');
+        expect(record.guildBuildingLevelMap).toEqual({ [SHRINE]: 6 });
     });
 });

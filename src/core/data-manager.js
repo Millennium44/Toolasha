@@ -419,8 +419,8 @@ class DataManager {
         this.activeSocketCharacterId = null;
         this._activeSocketAwaitingCharacter = false;
         this._activeSocketInitGeneration = 0;
-        // Messages from the arriving character's socket, held while its init waits for the departing
-        // character's teardown: {generation, messages}. Null when nothing is being held.
+        // Messages from the arriving login's socket, held while its init waits for storage or for a departing
+        // character's teardown: {generation, departing, messages}. Null when nothing is being held.
         this._heldMessages = null;
 
         // Event listeners
@@ -1529,7 +1529,7 @@ class DataManager {
         // Clear switching flag
         this.isCharacterSwitching = false;
 
-        // What this character's socket sent while the switch above was under way
+        // What this login's socket sent while the work above was under way
         this._releaseHeldMessages(ownerInitGeneration);
 
         // Emit character_initialized event (trigger feature initialization)
@@ -1546,8 +1546,8 @@ class DataManager {
      * Listens for game data updates
      */
     setupMessageHandlers() {
-        // Registration for everything that updates the character's own state: held while that character is
-        // still arriving, and applied to its data once it is installed (see _holdForArrivingCharacter)
+        // Registration for everything that updates the character's own state: held while that character's login
+        // is still being installed, and applied to its data once it is installed (see _holdForArrivingCharacter)
         // Named webSocketHook so the handler audits, which read the source for `webSocketHook.on`, still see these.
         const character = {
             webSocketHook: {
@@ -2422,13 +2422,15 @@ class DataManager {
             this.activeSocket = context.socket;
             this.activeSocketCharacterId = data?.character?.id ?? null;
             this._activeSocketAwaitingCharacter = true;
-            // Only a switch leaves a gap before the init is handled. A newer init carries everything sent
-            // before it, so what was held for an older one is dropped.
-            const mustWait =
-                this._heldMessages !== null ||
+            // Every login suspends before it is fully installed: a switch on the teardown, and all of them on
+            // the stored action boundary. A newer init carries everything sent before it, so what was held
+            // for an older one is dropped.
+            const departing = Boolean(
+                this._heldMessages?.departing ||
                 this.isCharacterSwitching ||
-                (this.currentCharacterId && this.currentCharacterId !== data.character.id);
-            this._heldMessages = mustWait ? { generation: initGeneration, messages: [] } : null;
+                (this.currentCharacterId && this.currentCharacterId !== data.character.id)
+            );
+            this._heldMessages = { generation: initGeneration, departing, messages: [] };
             return initGeneration;
         }
 
@@ -2449,12 +2451,14 @@ class DataManager {
     }
 
     /**
-     * Hold a message that belongs to the character still arriving.
+     * Hold a message that belongs to a login still being installed.
      *
-     * Its socket is bound the moment its init arrives, but the init itself waits for the departing
+     * Its socket is bound the moment its init arrives, but on a switch the init waits for the departing
      * character's storage flush and teardown. A message landing in that gap used to be written into the
      * departing character's state and then thrown away with it, so the arriving one kept, for the rest of
      * the session, an action that had finished, a quest already claimed or an item it no longer had.
+     * A first login and a reconnect wait too, on the stored action boundary, and the older login payload
+     * was then installed over what had arrived meanwhile.
      * @param {Function} handler - The handler to run later
      * @param {Object} data - The message
      * @param {{socket?: Object}|null} [context] - Delivery context
@@ -2463,6 +2467,9 @@ class DataManager {
      */
     _holdForArrivingCharacter(handler, data, context) {
         if (!this._heldMessages || !this.activeSocket || context?.socket !== this.activeSocket) return false;
+        // The wildcard's own copy of the login: with nobody departing its shrine levels are this character's,
+        // and capturing them now is what writes them down
+        if (data?.type === 'init_character_data' && !this._heldMessages.departing) return false;
         this._heldMessages.messages.push({ handler, data, context });
         return true;
     }
@@ -2480,7 +2487,7 @@ class DataManager {
             try {
                 handler(data, context);
             } catch (error) {
-                console.error('[DataManager] A message held during a character switch failed:', error);
+                console.error('[DataManager] A message held during a login failed:', error);
             }
         }
     }
