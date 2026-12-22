@@ -621,6 +621,8 @@ describe('LootLogStats.calculateProfit container valuation', () => {
             askTotal: 350,
             bidTotal: 310,
             minimum: false,
+            minimumAsk: false,
+            minimumBid: false,
             guess: false,
         });
     });
@@ -715,7 +717,8 @@ describe('LootLogStats non-market currency valuation', () => {
         expect(stats.priceExpectedDrop('/items/labyrinth_token', 3)).toEqual({
             ask: 6_000,
             bid: 4_800,
-            minimum: false,
+            minimumAsk: false,
+            minimumBid: false,
         });
     });
 });
@@ -1447,6 +1450,8 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
             askTotal: 370,
             bidTotal: 370,
             minimum: true,
+            minimumAsk: true,
+            minimumBid: true,
             guess: false,
         });
         const profit = stats.calculateProfit({ ...entry, drops: { [chest]: 3 } });
@@ -1471,7 +1476,7 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
             minimum: true,
         });
         expect(stats.resolveItemPricing(chest)).toMatchObject({ askPerItem: 0, bidPerItem: 0, minimum: true });
-        expect(stats.priceExpectedDrop(chest, 2)).toEqual({ ask: 0, bid: 0, minimum: true });
+        expect(stats.priceExpectedDrop(chest, 2)).toEqual({ ask: 0, bid: 0, minimumAsk: true, minimumBid: true });
         expect(stats.getModelPrice(chest)).toBe(0);
     });
 
@@ -1504,6 +1509,8 @@ describe('a chest holding a guessed price is a flagged minimum in every loot log
             askTotal: 5_000,
             bidTotal: 5_000,
             minimum: false,
+            minimumAsk: false,
+            minimumBid: false,
             guess: true,
         });
         expect(stats.calculateProfit({ ...entry, drops: { '/items/chimerical_token': 5 } })).toMatchObject({
@@ -1645,13 +1652,15 @@ describe('LootLogStats marks a figure built over a missing price', () => {
         expect(stats.calculateTotalValue({ '/items/log': 2 }).minimum).toBe(false);
     });
 
-    test('a book with one side quoted is a price, so it is not marked', () => {
+    test('a book with one side quoted marks only the empty side', () => {
         dataManager.getItemDetails.mockReturnValue({ name: 'Item', isTradable: true });
         getItemPrices.mockReturnValue({ ask: 10, bid: null });
         expect(stats.calculateTotalValue({ '/items/rock': 2 })).toMatchObject({
             askTotal: 20,
             bidTotal: 0,
-            minimum: false,
+            minimum: true,
+            minimumAsk: false,
+            minimumBid: true,
         });
     });
 
