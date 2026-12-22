@@ -1036,8 +1036,10 @@ class OverlayPanel {
             landed();
         };
         try {
-            // One that failed is queued again by storage, and stays here until that lands
-            if ((await writeScoped(base, value, 'settings', false, { fold, onLanded })) !== false) landed();
+            // One that failed is queued again by storage, and stays here until that lands. `retry` does that for a
+            // merged write made with no connection too, which would otherwise wait for the next edit
+            if ((await writeScoped(base, value, 'settings', false, { fold, onLanded, retry: true })) !== false)
+                landed();
         } catch (error) {
             console.error(`[OverlayPanel] Saving ${base} failed:`, error);
         }

@@ -640,8 +640,10 @@ class Storage {
         this._askedCount = 0;
         /**
          * The `retry` writes asked for that have not landed (see `_retryEntry`). A commit to the key of one marks
-         * it `overtaken`, unless it is of a write this tab was asked for earlier. `number` is when it was asked.
-         * @type {Set<{timerKey: string, number: number, audible: boolean, overtaken: boolean, seen: ?string}>}
+         * it `overtaken`, unless it is of a write this tab was asked for earlier. `number` is when it was asked, and
+         * `replaced` that a later write of this tab stands for it (see `_replaceWaiting`).
+         * @type {Set<{timerKey: string, number: number, audible: boolean, overtaken: boolean, replaced: boolean,
+         *   seen: ?string}>}
          */
         this._retryGuards = new Set();
         this.SAVE_DEBOUNCE_DELAY = 3000; // 3 seconds
@@ -1929,14 +1931,22 @@ class Storage {
         // frozen into the bfcache the queue comes back with it and the next
         // flush writes it.
         const asked = ++this._askedCount;
+        if (!fold || options.retry === true) this._replaceWaiting(`${storeName}:${key}`, asked);
         if (this._closingForTeardown) return this._debouncedSave(key, value, storeName, fold, listeners, true, asked);
 
         const retry =
             fold && options.retry === true ? this._retryEntry(key, value, storeName, fold, listeners, asked) : null;
-        if (!this.db && !(await this._awaitConnection())) {
-            console.warn(`[Storage] Database not available, cannot save key: ${key}`);
-            if (retry) this._queueRetry(key, retry);
-            return false;
+        if (!this.db) {
+            const connected = await this._awaitConnection();
+            if (retry?.commit.guard.replaced) {
+                this._dropRetryGuard(retry.commit.guard);
+                return false;
+            }
+            if (!connected) {
+                console.warn(`[Storage] Database not available, cannot save key: ${key}`);
+                if (retry) this._queueRetry(key, retry);
+                return false;
+            }
         }
 
         // A restore can finish while this caller is waiting for a connection.
@@ -2043,6 +2053,7 @@ class Storage {
             // Listening from now on, so a commit made while this write is outstanding is heard
             audible: Boolean(this._listenForOtherTabs()?.onmessage),
             overtaken: false,
+            replaced: false,
             seen: null,
         };
         this._retryGuards.add(guard);
@@ -2098,6 +2109,22 @@ class Storage {
             if (held.timerKey !== guard.timerKey || held.number > guard.number) continue;
             if (held !== guard) held.overtaken = true;
             this._retryGuards.delete(held);
+        }
+    }
+
+    /**
+     * A write asked for now stands for every `retry` write of the key asked for earlier: a newer `retry` write
+     * carries its edits, a plain one replaces the record. An earlier one still waiting for a connection notices only
+     * up to a poll after the connection is back, when this one has already been written or queued, and would then
+     * go over it.
+     * @param {string} timerKey - `${storeName}:${key}`
+     * @param {number} asked - When this write was asked for (see `_askedCount`)
+     * @returns {void}
+     * @private
+     */
+    _replaceWaiting(timerKey, asked) {
+        for (const guard of this._retryGuards) {
+            if (guard.timerKey === timerKey && guard.number < asked) guard.replaced = true;
         }
     }
 
