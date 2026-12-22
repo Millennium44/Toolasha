@@ -213,7 +213,7 @@ describe('the other readers of a one-sided drop', () => {
         game.actions = { '/actions/x': { dropTable: [{ itemHrid: SPEAR, dropRate: 1, minCount: 1, maxCount: 1 }] } };
         const second = document.createElement('div');
         stats.injectTotalValue(second, { ...entry, actionHrid: '/actions/x' });
-        expect(second.textContent).toMatch(/Expected: ≥ 0\/8\.5B \(/);
+        expect(second.textContent).toMatch(/Expected main drops: ≥ 0\/8\.5B \(/);
     });
 
     test('a stored entry drawn below the log is marked the same way', () => {

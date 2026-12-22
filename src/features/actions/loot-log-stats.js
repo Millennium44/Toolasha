@@ -1469,7 +1469,7 @@ class LootLogStats {
                 formatLargeNumber(expected.bidExpected, 1),
                 expected
             );
-            expectedLine.textContent = `Expected: ${expectedPair.text} (`;
+            expectedLine.textContent = `Expected main drops: ${expectedPair.text} (`;
             expectedLine.title = [expectedPair.title, 'Essence and rare-find drops are left out of the comparison.']
                 .filter(Boolean)
                 .join(' ');
