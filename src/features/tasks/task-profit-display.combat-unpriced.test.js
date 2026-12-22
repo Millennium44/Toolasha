@@ -88,3 +88,21 @@ describe('combat estimate with unpriced items', () => {
         expect(line).not.toContain('1.0K');
     });
 });
+
+describe('a slow combat target', () => {
+    const figures = (kills) =>
+        taskProfitDisplay._deriveCombatEstimateFigures(
+            { deaths: { '/monsters/rat': kills }, encounters: kills * 10 },
+            '/monsters/rat',
+            10,
+            { quantity: 100, currentProgress: 0 }
+        );
+
+    test('is timed and filled from the rate the sim measured, not a whole one', () => {
+        expect(figures(24)).toMatchObject({ completionSeconds: 150000, predictedFights: 1000 });
+    });
+
+    test('below half a kill an hour is still estimated', () => {
+        expect(figures(4)).toMatchObject({ completionSeconds: 900000, predictedFights: 1000 });
+    });
+});
