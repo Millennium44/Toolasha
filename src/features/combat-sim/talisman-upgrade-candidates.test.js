@@ -336,6 +336,20 @@ describe('preparing reroll targets', () => {
         expect(out.rerolls[0]).toMatchObject({ slot: 1, orbs: 40, coins: 40_000, to: [{ hrid: FORTIFY, grade: 2 }] });
     });
 
+    test('a locked line is priced from the lock it has, and only for the record that holds it', async () => {
+        const plan = planner();
+        const records = [owned(A2, { slotIndex: 1, lockedModifierHrid: ARMOR })];
+        await prepareTalismanRerolls({
+            playerDTO: build,
+            gameData: gameData(),
+            owned: records,
+            ranking: { rows: [], capGrade: 3 },
+            solver: solver(),
+            planImprovements: plan,
+        });
+        expect(plan.mock.calls.map((call) => call[1].owned[0].lockedModifierHrid)).toEqual([ARMOR, '']);
+    });
+
     test('a scale with no market price leaves coins null and keeps the orb counts', async () => {
         for (const scale of ['itemValue', 'count']) {
             const out = await prepareTalismanRerolls({
