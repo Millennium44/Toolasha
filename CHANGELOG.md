@@ -18,6 +18,10 @@ When your own listing is already the best one, a new listing matches its price i
 
 Your combat charm and bulwark experience is now included, so time to level is shorter for anyone wearing one.
 
+### Craft cost in item tooltips
+
+With no market price on one side, the tooltip's craft cost is now per item rather than per craft. An estimated upgrade-item price in the materials table is marked ~.
+
 ### Action times for alchemy on enhanced items
 
 Time left now shows while you coinify, decompose or transmute an enhanced item, and queue totals no longer leave that action out.
