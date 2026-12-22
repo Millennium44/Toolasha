@@ -229,7 +229,7 @@ describe('SettingsStorage.importSettings known-character matching', () => {
     });
 
     test('reports failure instead of counting a refused write as imported', async () => {
-        outage.on = true;
+        refuseNextMapWrite('script_settingsMap_alice');
 
         const result = await settingsStorage.importSettings(
             JSON.stringify({ script_settingsMap_alice: { some: 'setting' } })
@@ -237,7 +237,6 @@ describe('SettingsStorage.importSettings known-character matching', () => {
 
         expect(result).toBeNull();
         expect(stored.has('json:script_settingsMap_alice')).toBe(false);
-        outage.on = false;
     });
 });
 

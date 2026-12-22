@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Settings files no longer carry your GitHub token
+
+- Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.
+- Importing now restores device-wide settings such as colors, keeping any the file lacks, and refuses a damaged file instead of replacing your settings.
+
+### Small fixes in settings
+
+- Search shows matches inside folded groups.
+- The custom price editor no longer saves negative prices, or clears one you mistyped.
+- Copying settings between characters never switches Iron Cow mode on or off.
+- Enhancing gear levels stay within 0-20, and All Off, presets and Restore show the enhancing simulator's boxes as they are saved.
+
 ### Loot log and chest values
 
 - The loot log's percent of expected no longer counts essence and rare-find drops as luck, and its line says so.
