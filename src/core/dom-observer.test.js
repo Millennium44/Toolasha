@@ -687,3 +687,27 @@ describe('getCounts', () => {
         expect(domObserver.getCounts().handlers).toBe(before);
     });
 });
+
+describe('a class handler that unregisters itself from its own callback', () => {
+    test('is not handed the remaining matches of the same container', () => {
+        const seen = [];
+        const neighbor = vi.fn();
+        const unregister = domObserver.onClass('OneShot', 'tile', (node) => {
+            seen.push(node.id);
+            unregister();
+        });
+        domObserver.onClass('Neighbor', 'tile', neighbor);
+
+        const container = document.createElement('div');
+        for (const id of ['a', 'b', 'c']) {
+            const tile = document.createElement('div');
+            tile.className = 'tile';
+            tile.id = id;
+            container.appendChild(tile);
+        }
+        domObserver.dispatch(container, {});
+
+        expect(seen).toEqual(['a']);
+        expect(neighbor).toHaveBeenCalledTimes(3);
+    });
+});
