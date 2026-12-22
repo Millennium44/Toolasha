@@ -251,6 +251,16 @@ function craftSellingTitle() {
 }
 
 /**
+ * Units of an input per finished item, which Artisan and a recipe that makes several a craft leave fractional: one
+ * gem crushed into 15 is 0.0667 a piece, not "0".
+ * @param {number} units
+ * @returns {string}
+ */
+function unitsText(units) {
+    return units < 1000 ? String(Number(units.toPrecision(3))) : formatKMB(units);
+}
+
+/**
  * What the player's buy price is called on the "Instead of buying" detail line: the book side
  * their Buy setting prices at, and "+1" when it is a patient tick.
  * @returns {string} "ask", "bid" or "bid +1"
@@ -1688,7 +1698,7 @@ class TooltipPrices {
             const product = `${nameOf(route.productHrid)}${route.level > 0 ? ` +${route.level}` : ''}`;
             const parts = [
                 `Sells for ${formatKMB(route.productSale)} after tax${route.level > 0 ? ` at +${route.level}` : ''}`,
-                `uses ${formatKMB(route.heldUnitsPerProduct)} ${nameOf(heldHrid)} per item at ${formatKMB(route.sellValue)} each (what selling it brings)`,
+                `uses ${unitsText(route.heldUnitsPerProduct)} ${nameOf(heldHrid)} per item at ${formatKMB(route.sellValue)} each (what selling it brings)`,
             ];
             if (route.boughtHeldPerProduct > 0) {
                 parts.push(`you hold ${formatKMB(Number(held?.count) || 0)}, the rest bought at your buy price`);

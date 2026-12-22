@@ -3968,6 +3968,18 @@ describe('the craft routes under "Instead of selling"', () => {
         expect(el.querySelector('[title]').getAttribute('title')).toContain('other inputs 50');
     });
 
+    test.each([
+        ['one unit crushed into 15', 1 / 15, 'uses 0.0667 Cheese per item'],
+        ['Artisan off an input of 8', 7.2, 'uses 7.2 Cheese per item'],
+        ['a whole count', 2, 'uses 2 Cheese per item'],
+        ['a large count', 1234, 'uses 1.2K Cheese per item'],
+    ])('the hover says how many held units an item uses: %s', (_name, heldUnitsPerProduct, text) => {
+        const html = tooltipPrices.buildCraftInsteadOfSellingHTML('/items/cheese', [
+            craftRoute({ heldUnitsPerProduct }),
+        ]);
+        expect(html).toContain(text);
+    });
+
     test('lines go inside an existing selling section, under its heading', async () => {
         craftState.routes = [craftRoute()];
         const root = tooltip(true);
