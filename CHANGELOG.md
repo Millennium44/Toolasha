@@ -9,7 +9,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 ### Figures keep up after reconnects and character switches
 
 - Gear you took off, or a scroll that ran out, while you were disconnected no longer counts after reconnecting.
-- Switching characters no longer misses updates the game sends during the switch, such as a finished action.
+- Updates the game sends while you log in, reconnect or switch characters are no longer lost or overwritten.
 
 ### Dropping an item on a deleted tab keeps it
 
