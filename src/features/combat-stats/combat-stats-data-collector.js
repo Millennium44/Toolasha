@@ -1113,15 +1113,19 @@ class CombatStatsDataCollector {
             // Primary: battleId decreased (went back to 1 or lower)
             // Also: a different combatStartTime is a different run, even when the page was
             // closed across the change and the new run's battleId is already past the old one's
-            // Fallback: combat duration is shorter than tracking duration (missed a reset while offline)
+            // Fallback, only while the tracked run is unknown: combat duration shorter than the tracking
+            // duration (a reset missed while offline). Never for the run already being tracked: the
+            // duration mixes the server's start with this device's clock, so a clock a few seconds
+            // behind reads every wave as shorter and would throw the counts away each time.
             const trackedRun = this.consumableTracker.runKey;
             const runChanged =
                 Boolean(trackedRun) && Boolean(data.combatStartTime) && trackedRun !== data.combatStartTime;
+            const sameRun = Boolean(trackedRun) && trackedRun === data.combatStartTime;
             const trackedSeconds = this.calcElapsedSeconds();
             const shouldResetTracking =
                 runChanged ||
                 (this.currentBattleId !== null && battleId < this.currentBattleId) ||
-                (trackedSeconds > 0 && durationSeconds < trackedSeconds);
+                (!sameRun && trackedSeconds > 0 && durationSeconds < trackedSeconds);
 
             if (shouldResetTracking) {
                 this.resetConsumableTracking();
