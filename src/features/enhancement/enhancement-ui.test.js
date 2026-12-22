@@ -310,3 +310,44 @@ describe('a disable and re-enable (a character switch)', () => {
         expect(enhancementUI.getCurrentSession().id).toBe('s3');
     });
 });
+
+describe('luck readings', () => {
+    const predictions = {
+        expectedAttempts: 40,
+        expectedAttemptsExact: 40.2,
+        expectedProtections: 3,
+        attemptsVariance: 900,
+        minAttempts: 3,
+    };
+    const finished = (overrides) =>
+        enhancementUI.generateSessionHTML(
+            sessionFixture({
+                state: 'completed',
+                targetLevel: 3,
+                currentLevel: 3,
+                attemptsPerLevel: {},
+                materialCosts: {},
+                predictions,
+                ...overrides,
+            })
+        );
+
+    test('a clean finished run is read as a percentile', () => {
+        expect(finished({})).toContain('of runs take that many or more');
+    });
+
+    test('a run with attempts missed in a gap claims no percentile', () => {
+        expect(finished({ gapAttempts: 30 })).not.toContain('of runs take that many or more');
+    });
+
+    test("a run that used Philosopher's Mirrors claims no percentile", () => {
+        expect(finished({ mirrorCount: 2, mirrorCost: 180000 })).not.toContain('of runs take that many or more');
+    });
+
+    test('no scored attempt shows no factor and no percentile', () => {
+        const html = finished({ totalAttempts: 0, totalSuccesses: 0, totalFailures: 0 });
+
+        expect(html).not.toContain('Attempt Factor');
+        expect(html).not.toContain('of runs take that many or more');
+    });
+});

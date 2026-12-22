@@ -1331,8 +1331,11 @@ class EnhancementUI {
 
             // Calculate factors (like Ultimate Tracker)
             // Use more precision for small values to avoid showing 0.00x
-            const rawAttFactor = expAtt > 0 ? leg.attempts / expAtt : null;
-            const rawProtFactor = expProt > 0 && leg.protections !== null ? leg.protections / expProt : null;
+            // No scored attempt yet is no reading: 0.000x would claim the run is far ahead
+            const scored = leg.attempts > 0;
+            const rawAttFactor = scored && expAtt > 0 ? leg.attempts / expAtt : null;
+            const rawProtFactor =
+                scored && expProt > 0 && leg.protections !== null ? leg.protections / expProt : null;
 
             // Format with appropriate precision (more decimals for small values)
             const formatFactor = (val) => {
@@ -1399,8 +1402,16 @@ class EnhancementUI {
             // a run strays that far, which is the only honest reading of one
             // draw against a heavy-tailed spread. Only for runs that reached
             // the target — a hand-stopped session is censored, not finished —
-            // and only when the prediction stored its distribution.
-            if (session.state === SessionState.COMPLETED && session.currentLevel >= session.targetLevel) {
+            // and only when the prediction stored its distribution. As calibration does, nor for a
+            // run with attempts missed in a gap (the count is short) or with Philosopher's Mirrors
+            // (the forecast knows nothing of them): both would read as luck that did not happen.
+            if (
+                session.state === SessionState.COMPLETED &&
+                session.currentLevel >= session.targetLevel &&
+                scored &&
+                getGapAttempts(session) === 0 &&
+                getMirrorUsage(session).count === 0
+            ) {
                 const tail = attemptTailProbability(predictions, leg.attempts);
                 if (tail !== null) {
                     html += `
