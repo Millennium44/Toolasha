@@ -633,6 +633,14 @@ class DungeonTracker {
             return false;
         }
 
+        // The same dungeon under another queued action is another run (restarted, or
+        // queued at another tier): a party numbers its battles from 1 again, so
+        // the battle id above cannot tell the two apart
+        if (saved.actionId != null && running.id != null && saved.actionId !== running.id) {
+            await this.clearInProgressRun();
+            return false;
+        }
+
         // Restore state
         this.isTracking = true;
         this.restoredMidRun = true;
