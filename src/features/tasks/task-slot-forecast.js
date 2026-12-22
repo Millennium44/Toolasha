@@ -35,6 +35,8 @@
  * was last told.
  */
 
+import { localTimeOf } from '../../core/server-clock.js';
+
 /** Milliseconds in an hour */
 const HOUR_MS = 3_600_000;
 
@@ -82,7 +84,8 @@ export function forecastTaskSlots({ characterInfo, activeTaskCount = 0, now = Da
 
     const slotCap = Math.floor(Number(characterInfo.taskSlotCap));
     const cooldownHours = Number(characterInfo.taskCooldownHours);
-    const lastTaskAt = Date.parse(characterInfo.lastTaskTimestamp ?? '');
+    // The server's stamp, read on this device's clock so it compares with `now`
+    const lastTaskAt = localTimeOf(Date.parse(characterInfo.lastTaskTimestamp ?? ''));
 
     // Each of the three is load-bearing, and a missing one is reported rather
     // than defaulted: a forecast built on a guessed cadence would announce a

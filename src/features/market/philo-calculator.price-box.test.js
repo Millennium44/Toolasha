@@ -121,6 +121,36 @@ describe('Cost override box', () => {
         expect(philoCalculator.saveSettings).toHaveBeenCalled();
     });
 
+    /** A row's cost cell, clicked open. */
+    function openCostBox() {
+        const td = document.createElement('td');
+        document.body.appendChild(td);
+        philoCalculator.renderCostCell(td, { itemHrid: HRID, cost: 1000.4, costSource: 'market' });
+        const shown = td.textContent;
+        td.click();
+        return { td, shown, input: td.querySelector('input') };
+    }
+
+    test('clicking a cost and clicking away again saves no override', () => {
+        const { td, shown, input } = openCostBox();
+        input.dispatchEvent(new Event('blur'));
+        expect(HRID in philoCalculator.itemCostOverrides).toBe(false);
+        expect(philoCalculator.saveSettings).not.toHaveBeenCalled();
+        expect(td.querySelector('input')).toBeNull();
+        expect(td.textContent).toBe(shown);
+    });
+
+    test('Escape saves nothing even where removing the box fires blur', () => {
+        const { input } = openCostBox();
+        // Chrome fires blur on a focused element the redraw removes; happy-dom does not
+        philoCalculator.renderTable = vi.fn(() => input.dispatchEvent(new Event('blur')));
+        input.value = '5000';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(HRID in philoCalculator.itemCostOverrides).toBe(false);
+        expect(philoCalculator.saveSettings).not.toHaveBeenCalled();
+        delete philoCalculator.renderTable;
+    });
+
     test.each([[''], ['0'], ['abc']])('typing %j clears the override', (typed) => {
         philoCalculator.itemCostOverrides = { [HRID]: 900 };
         typeCostOverride(typed);

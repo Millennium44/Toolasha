@@ -47,7 +47,7 @@ import {
     unofferedSettingIds,
     markOffered,
 } from './whats-new-core.js';
-import { pricingRowsLocked } from './iron-cow-mode.js';
+import { pricingRowsLocked, IRON_COW_SETTINGS } from './iron-cow-mode.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { openSettings } from '../ui/command-palette.js';
 import { askChoice } from '../../utils/choice-dialog.js';
@@ -917,7 +917,7 @@ class WhatsNew {
         if (!sourceId) {
             return false;
         }
-        const result = await config.copySettingsFromCharacter(sourceId);
+        const result = await config.copySettingsFromCharacter(sourceId, IRON_COW_SETTINGS);
         if (!result?.success) {
             return false;
         }

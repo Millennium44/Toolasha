@@ -82,8 +82,9 @@ vi.mock('../../core/config.js', () => ({
         getSettingValue: () => 0,
         Z_FLOATING_PANEL: 1000,
         charactersWithSettings: async () => mocks.candidates,
-        copySettingsFromCharacter: async (id) => {
+        copySettingsFromCharacter: async (id, modeManagedIds) => {
             mocks.copiedFrom = id;
+            mocks.copyHeld = modeManagedIds;
             return { success: mocks.copySucceeds };
         },
         getKnownCharacterCount: async () => mocks.knownCount,
@@ -581,6 +582,10 @@ describe('copy from another character', () => {
         await whatsNew._offerFirstRunPreset(CURRENT, true);
 
         expect(mocks.copiedFrom).toBe('main');
+
+        expect(mocks.copyHeld?.has('ironCow_enabled')).toBe(false);
+
+        expect(mocks.copyHeld?.size).toBeGreaterThan(0);
         expect(mocks.appliedPresets).toEqual([]);
         expect(whatsNew._pending.headline).toContain('Main');
     });

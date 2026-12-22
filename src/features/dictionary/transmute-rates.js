@@ -8,6 +8,7 @@ import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
 import { getItemHridFromName, getItemHridFromIconHref, getIconHref } from '../../utils/game-lookups.js';
 import { inferTransmuteTarget } from '../../utils/book-transmute.js';
+import { watchDictionaryItem } from './dictionary-item-watch.js';
 
 // The list index and the inference live with the transmuting calculator, which reads a dictionary page the same way
 export { inferTransmuteTarget };
@@ -33,6 +34,7 @@ class TransmuteRates {
         this.unregisterHandlers = [];
         this.isInitialized = false;
         this.injectTimeout = null;
+        this.stopWatching = null;
     }
 
     /**
@@ -108,6 +110,13 @@ class TransmuteRates {
             return;
         }
 
+        // Opening another item from this one rewrites the modal in place and can reuse every row, so redraw on it
+        this.stopWatching?.();
+        this.stopWatching = watchDictionaryItem(titleElem, () => this.refreshRates());
+
+        // Whatever is drawn may be another item's: it goes even when this one cannot be worked out
+        transmutedFromSection.querySelectorAll('.mwi-transmute-rate').forEach((elem) => elem.remove());
+
         const currentItemName = titleElem.textContent.trim();
         const gameData = dataManager.getInitClientData();
         if (!gameData) {
@@ -131,12 +140,6 @@ class TransmuteRates {
         }
 
         for (const [index, sourceItemElem] of sourceItems.entries()) {
-            // Remove any existing rate first (in case React re-rendered this item)
-            const existingRate = sourceItemElem.querySelector('.mwi-transmute-rate');
-            if (existingRate) {
-                existingRate.remove();
-            }
-
             const sourceItemHrid = sourceHrids[index];
 
             if (!sourceItemHrid) {
@@ -214,6 +217,9 @@ class TransmuteRates {
 
             this.unregisterHandlers.forEach((unregister) => unregister());
             this.unregisterHandlers = [];
+
+            this.stopWatching?.();
+            this.stopWatching = null;
 
             // Remove all injected rate displays
             document.querySelectorAll('.mwi-transmute-rate').forEach((elem) => elem.remove());

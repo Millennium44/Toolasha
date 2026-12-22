@@ -50,6 +50,8 @@ function showProfileWarnings(button, warnings) {
 // Skill calculator state
 let calculatorObserver = null;
 let calculatorUIElements = null;
+// Bumped by disable(), so a startup poll still waiting from before it gives up
+let generation = 0;
 
 /**
  * Initialize combat sim integration (runs on sim page only)
@@ -68,6 +70,7 @@ export function initialize() {
  * Disable combat sim integration and cleanup injected UI
  */
 export function disable() {
+    generation++;
     timerRegistry.clearAll();
 
     const container = document.getElementById(IMPORT_CONTAINER_ID);
@@ -198,20 +201,18 @@ async function importDataToSimulator(button) {
         timerRegistry.scheduleTimeout(() => {
             // Step 2: Fill import field with JSON data
             const importInput = document.querySelector('input#inputSetGroupCombatAll');
-            if (importInput) {
-                // exportObj already has JSON strings for each slot, just stringify once
-                setReactInputValue(importInput, JSON.stringify(exportObj), { focus: false });
-            } else {
-                console.error('[Toolasha Combat Sim] Import input field not found');
+            const importButton = document.querySelector('button#buttonImportSet');
+            // Without both nothing reaches the sim, and it keeps whatever build it held
+            if (!importInput || !importButton) {
+                console.error('[Toolasha Combat Sim] Import input field or button not found');
+                showImportFailed(button);
+                return;
             }
+            // exportObj already has JSON strings for each slot, just stringify once
+            setReactInputValue(importInput, JSON.stringify(exportObj), { focus: false });
 
             // Step 3: Click import button
-            const importButton = document.querySelector('button#buttonImportSet');
-            if (importButton) {
-                importButton.click();
-            } else {
-                console.error('[Toolasha Combat Sim] Import button not found');
-            }
+            importButton.click();
 
             // Step 4: Toggle dungeon mode BEFORE setting player names.
             // Toggling from 3-player to 5-player mode causes a re-render that adds
@@ -309,13 +310,21 @@ async function importDataToSimulator(button) {
         }, 100);
     } catch (error) {
         console.error('[Toolasha Combat Sim] Import failed:', error);
-        button.textContent = 'Import Failed';
-        button.style.backgroundColor = '#dc3545'; // Red
-        timerRegistry.scheduleTimeout(() => {
-            button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
-            button.style.backgroundColor = config.COLOR_ACCENT;
-        }, 3000);
+        showImportFailed(button);
     }
+}
+
+/**
+ * Say on the import button that nothing was imported, then restore it.
+ * @param {Element} button - The import button
+ */
+function showImportFailed(button) {
+    button.textContent = 'Import Failed';
+    button.style.backgroundColor = '#dc3545'; // Red
+    timerRegistry.scheduleTimeout(() => {
+        button.innerHTML = 'Import from Toollennium<span style="display:none;">Import solo/group</span>';
+        button.style.backgroundColor = config.COLOR_ACCENT;
+    }, 3000);
 }
 
 /**
@@ -358,16 +367,19 @@ function selectZone(zoneHrid, isDungeon) {
  * Initialize skill calculator - waits for results panel and sets up observer
  */
 async function initializeSkillCalculator() {
+    const started = generation;
     try {
         // Wait for sim results panel to exist
-        const resultsPanel = await waitForSimResults();
+        const resultsPanel = await waitForSimResults(started);
+        if (started !== generation) return;
         if (!resultsPanel) {
             console.warn('[Toolasha Combat Sim Calculator] Results panel not found');
             return;
         }
 
         // Wait for experience gain div to exist
-        const expDiv = await waitForExpDiv();
+        const expDiv = await waitForExpDiv(started);
+        if (started !== generation) return;
         if (!expDiv) {
             console.warn('[Toolasha Combat Sim Calculator] Experience div not found');
             return;
@@ -385,9 +397,10 @@ async function initializeSkillCalculator() {
 
 /**
  * Wait for sim results panel to appear
+ * @param {number} started - The {@link generation} the wait belongs to
  * @returns {Promise<HTMLElement|null>} Results panel element
  */
-async function waitForSimResults() {
+async function waitForSimResults(started) {
     return new Promise((resolve) => {
         let attempts = 0;
         const maxAttempts = 100; // 10 seconds
@@ -399,7 +412,7 @@ async function waitForSimResults() {
 
             if (resultsPanel) {
                 resolve(resultsPanel);
-            } else if (attempts >= maxAttempts) {
+            } else if (attempts >= maxAttempts || started !== generation) {
                 resolve(null);
             } else {
                 setTimeout(check, 100);
@@ -412,9 +425,10 @@ async function waitForSimResults() {
 
 /**
  * Wait for experience gain div to appear
+ * @param {number} started - The {@link generation} the wait belongs to
  * @returns {Promise<HTMLElement|null>} Experience div element
  */
-async function waitForExpDiv() {
+async function waitForExpDiv(started) {
     return new Promise((resolve) => {
         let attempts = 0;
         const maxAttempts = 100; // 10 seconds
@@ -425,7 +439,7 @@ async function waitForExpDiv() {
 
             if (expDiv) {
                 resolve(expDiv);
-            } else if (attempts >= maxAttempts) {
+            } else if (attempts >= maxAttempts || started !== generation) {
                 resolve(null);
             } else {
                 setTimeout(check, 100);
@@ -480,10 +494,11 @@ function setupSkillCalculatorObserver(expDiv, resultsPanel) {
             if (rows.length > 0) {
                 // Debounce to avoid multiple rapid calls
                 if (debounceTimer) {
-                    clearTimeout(debounceTimer);
+                    timerRegistry.cancelTimeout(debounceTimer);
                 }
 
-                debounceTimer = setTimeout(() => {
+                // Registered, so disable() cancels a redraw already waiting
+                debounceTimer = timerRegistry.scheduleTimeout(() => {
                     handleSimResults(resultsPanel);
                 }, 100);
             }

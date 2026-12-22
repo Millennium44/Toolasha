@@ -144,6 +144,8 @@ class InventoryBadgeManager {
         this._repriceEpoch = 0; // a forced reprice: value source, game value map, pricing settings
         this._settingsEpoch = 0; // any setting at all
         this._watchingSettings = false;
+        // A chest tile was priced while expected values were still being worked out
+        this._pricedWithoutEv = false;
     }
 
     /**
@@ -289,6 +291,15 @@ class InventoryBadgeManager {
         const onMarketValues = () => reprice('game value refresh');
         dataManager.on('market_item_values_updated', onMarketValues);
         this.unregisterHandlers.push(() => dataManager.off('market_item_values_updated', onMarketValues));
+        // The calculator can finish after the first tiles are drawn, and a chest priced meanwhile would
+        // keep no value until something else moved
+        const onExpectedValues = () => {
+            if (!this._pricedWithoutEv) return;
+            this._pricedWithoutEv = false;
+            reprice('expected values ready');
+        };
+        dataManager.on('expected_value_initialized', onExpectedValues);
+        this.unregisterHandlers.push(() => dataManager.off('expected_value_initialized', onExpectedValues));
     }
 
     /**
@@ -975,6 +986,8 @@ class InventoryBadgeManager {
                 continue;
             }
 
+            if (itemDetails?.isOpenable && !expectedValueCalculator.isInitialized) this._pricedWithoutEv = true;
+
             // Handle openable containers (chests, crates, caches) the way net worth does: the market
             // price first, per side, and the expected value (less the key cost of a dungeon chest)
             // only for a side the market cannot price. A published official value comes before both,
@@ -1331,6 +1344,7 @@ class InventoryBadgeManager {
             // inventory listeners that kept the fingerprint honest were just removed
             this._pricedTiles = new WeakMap();
             this._lastPricing = null;
+            this._pricedWithoutEv = false;
             this._itemsVersion += 1;
             this._repriceEpoch += 1;
             this._settingsEpoch += 1;

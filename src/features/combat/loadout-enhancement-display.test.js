@@ -162,3 +162,53 @@ describe('loadout enhancement display — refresh without a DOM mutation', () =>
         expect(settingListeners.loadoutEnhancementDisplay).toHaveLength(1);
     });
 });
+
+describe('loadout enhancement display — the tile is rewritten to another item', () => {
+    const XLINK = 'http://www.w3.org/1999/xlink';
+    let feature;
+
+    beforeEach(async () => {
+        vi.resetModules();
+        bus.handlers = {};
+        state.inventory = [
+            { itemHrid: '/items/sword', count: 1, enhancementLevel: 3 },
+            { itemHrid: '/items/bow', count: 4, enhancementLevel: 0 },
+            { itemHrid: '/items/bow', count: 1, enhancementLevel: 9 },
+        ];
+        document.body.innerHTML =
+            '<div class="LoadoutsPanel_selectedLoadout"><div class="LoadoutsPanel_equipment">' +
+            '<div class="item"><div><svg><use href="items_sprite.svg#sword"></use></svg></div></div>' +
+            '</div></div>';
+        ({ default: feature } = await import('./loadout-enhancement-display.js'));
+        feature.initialize();
+    });
+
+    afterEach(() => {
+        feature.cleanup();
+        document.body.innerHTML = '';
+    });
+
+    const badge = () => document.querySelector('.script_loadoutEnhLevel')?.textContent ?? null;
+    const rewrite = (item) => {
+        const use = document.querySelector('use');
+        use.setAttribute('href', `items_sprite.svg#${item}`);
+        use.setAttributeNS(XLINK, 'xlink:href', `items_sprite.svg#${item}`);
+    };
+
+    test('the badge follows the icon', async () => {
+        expect(badge()).toBe('+3');
+        rewrite('bow');
+        await wait(300);
+        expect(badge()).toBe('+9');
+        rewrite('cheese');
+        await wait(300);
+        expect(badge()).toBeNull();
+    });
+
+    test('nothing is drawn by a rewrite after cleanup', async () => {
+        feature.cleanup();
+        rewrite('bow');
+        await wait(300);
+        expect(badge()).toBeNull();
+    });
+});

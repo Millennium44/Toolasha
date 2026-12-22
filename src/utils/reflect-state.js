@@ -26,6 +26,7 @@
  */
 
 import { abilityEffects, effectForBuff } from './ability-effects.js';
+import { localTimeOf } from '../core/server-clock.js';
 
 /** The abilities whose buff reflects damage onto an attacker */
 export const REFLECT_ABILITIES = new Set(['/abilities/spike_shell', '/abilities/retribution']);
@@ -119,7 +120,7 @@ export function reflectFromBuffMap(buffMap, now, abilityDetailMap) {
         const live = Number(buff?.duration) / NANOSECONDS_PER_SECOND;
         const seconds = Number.isFinite(live) && live > 0 ? live : record.durationSeconds;
         const started = Date.parse(String(buff?.startTime ?? ''));
-        if (seconds && Number.isFinite(started) && started + seconds * 1000 <= now) continue;
+        if (seconds && Number.isFinite(started) && localTimeOf(started) + seconds * 1000 <= now) continue;
         return record.abilityHrid;
     }
     return null;

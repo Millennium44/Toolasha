@@ -15,6 +15,7 @@ import {
     getIconHref,
 } from '../../utils/game-lookups.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { watchDictionaryItem } from './dictionary-item-watch.js';
 
 /**
  * How many more of an item are still needed, from a "have" cell and a
@@ -56,6 +57,7 @@ class ViewActionButton {
         this.isInitialized = false;
         this.injectTimeout = null;
         this.fillTimeout = null;
+        this.stopWatching = null;
         this.pendingActionCount = null; // Pre-fill count for next action panel navigation
     }
 
@@ -131,7 +133,8 @@ class ViewActionButton {
             e.preventDefault();
             e.stopPropagation();
             this.pendingActionCount = this._extractRequiredCount(actionMenu, itemHrid, itemName);
-            navigateToItem(itemHrid);
+            // Nothing opened: the count box on screen belongs to the action already there
+            if (!navigateToItem(itemHrid)) return;
             this._fillActionCountAfterNavigation();
         });
 
@@ -143,6 +146,10 @@ class ViewActionButton {
      * @param {HTMLElement} titleElem - The modal title element
      */
     injectButton(titleElem) {
+        // Opening another item from this one rewrites the title in place: the button has to follow it
+        this.stopWatching?.();
+        this.stopWatching = watchDictionaryItem(titleElem, (title) => this.injectButton(title));
+
         // Remove any existing button first
         const existingButton = document.querySelector('.mwi-view-action-button');
         if (existingButton) {
@@ -353,6 +360,9 @@ class ViewActionButton {
 
         this.unregisterHandlers.forEach((unregister) => unregister());
         this.unregisterHandlers = [];
+
+        this.stopWatching?.();
+        this.stopWatching = null;
 
         // Remove all injected buttons
         document.querySelectorAll('.mwi-view-action-button').forEach((elem) => elem.remove());

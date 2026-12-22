@@ -1112,6 +1112,38 @@ describe('saved filters that match no rows', () => {
         marketHistoryViewer.searchBoxEl = marketHistoryViewer.typeFilterEl = marketHistoryViewer.statusFilterEl = null;
     });
 
+    test.each([
+        ['the search box', { searchTerm: 'items/a' }],
+        ['the Type dropdown', { typeFilter: 'sell' }],
+        ['the Status dropdown', { statusFilter: 'filled' }],
+    ])('a selection that %s only hides for now is not removed from the saved filters', (_name, transient) => {
+        marketHistoryViewer.listings = [row(1, '/items/a'), { ...row(2, '/items/b', false), status: 'canceled' }];
+        marketHistoryViewer.filters.selectedItems = ['/items/a', '/items/b'];
+        Object.assign(marketHistoryViewer, transient);
+        const names = vi.spyOn(marketHistoryViewer, 'getItemName').mockImplementation((hrid) => hrid);
+        proto.applyFilters.call(marketHistoryViewer);
+        names.mockRestore();
+
+        expect(marketHistoryViewer.filteredListings).toHaveLength(1);
+        expect(marketHistoryViewer.filters.selectedItems).toEqual(['/items/a', '/items/b']);
+        expect(marketHistoryViewer.saveFilters).not.toHaveBeenCalled();
+    });
+
+    test('the same for the last-fill date range, which is not saved either', () => {
+        marketHistoryViewer.listings = [row(1, '/items/a'), row(2, '/items/b')];
+        marketHistoryViewer.filters.selectedItems = ['/items/a', '/items/b'];
+        marketHistoryViewer.dateBasis = 'fill';
+        marketHistoryViewer.fillDateRange = { dateFrom: new Date('2026-10-01'), dateTo: null };
+        const predicate = vi.spyOn(marketHistoryViewer, 'datePredicate').mockReturnValue((listing) => listing.id === 1);
+        proto.applyFilters.call(marketHistoryViewer);
+        predicate.mockRestore();
+        marketHistoryViewer.dateBasis = 'listed';
+        marketHistoryViewer.fillDateRange = { dateFrom: null, dateTo: null };
+
+        expect(marketHistoryViewer.filteredListings).toHaveLength(1);
+        expect(marketHistoryViewer.filters.selectedItems).toEqual(['/items/a', '/items/b']);
+    });
+
     test('a selection that still has company is still cleaned up as before', () => {
         marketHistoryViewer.listings = [row(1, '/items/a'), row(2, '/items/b')];
         marketHistoryViewer.filters.selectedItems = ['/items/a', '/items/gone'];

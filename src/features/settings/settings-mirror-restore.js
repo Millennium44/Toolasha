@@ -120,8 +120,11 @@ async function handleChoice(choice, characterId, characterKey, mirrored) {
         return;
     }
 
-    const result = await settingsStorage.importSettings(JSON.stringify({ [characterKey]: mirrored }));
-    if (!result) {
+    // This player's own copy, not a file: a token it holds is theirs
+    const result = await settingsStorage.importSettings(JSON.stringify({ [characterKey]: mirrored }), {
+        ownData: true,
+    });
+    if (!result || result.unreadable) {
         console.error('[SettingsMirrorRestore] Restore import failed');
         return;
     }

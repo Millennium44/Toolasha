@@ -3,6 +3,7 @@
  */
 
 import dataManager from '../core/data-manager.js';
+import { localTimeOf } from '../core/server-clock.js';
 
 /**
  * Seconds one opened scroll's buff lasts. Opening a scroll while its buff runs adds its full
@@ -35,7 +36,7 @@ export function getScrollBuffRemainingSeconds(itemHrid, now = Date.now()) {
         if (buff?.hrid !== buffTypeHrid) continue;
         // Another character's buff (after a switch) is not this one's
         if (me != null && buff.characterID != null && String(buff.characterID) !== String(me)) continue;
-        const left = (Date.parse(buff.expiresAt) - now) / 1000;
+        const left = (localTimeOf(Date.parse(buff.expiresAt)) - now) / 1000;
         if (Number.isFinite(left) && left > best) best = left;
     }
     return best;

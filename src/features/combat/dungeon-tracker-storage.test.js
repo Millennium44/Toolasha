@@ -2446,11 +2446,11 @@ describe('a Clear History stamped by a device whose clock runs ahead (#1210)', (
     });
 
     test('a pulled epoch far ahead of the server is clamped to the server clock', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
         vi.useFakeTimers();
         vi.setSystemTime(T);
         resetServerClock();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
 
         expect(mergeClearEpochs(0, T + 2 * HOUR)).toBe(T);
         expect(mergeClearEpochs(T + 2 * HOUR, 0)).toBe(T);
@@ -2459,11 +2459,11 @@ describe('a Clear History stamped by a device whose clock runs ahead (#1210)', (
     });
 
     test('clearAllRuns stamps the server clock, not the fast local one', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(T + 2 * HOUR);
         resetServerClock();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
 
         await dungeonTrackerStorage.clearAllRuns();
 
@@ -2483,12 +2483,12 @@ describe('a far-future clear epoch from an older build keeps one clamped value (
     });
 
     test('folding it again an hour later does not walk the epoch over a run recorded between', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(T);
         resetServerClock();
         resetEpochClamps();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
         const far = T + 2 * HOUR;
 
         const first = mergeClearEpochs(0, far);
@@ -2504,11 +2504,11 @@ describe('a far-future clear epoch from an older build keeps one clamped value (
     });
 
     test('a fold before the stored clamps are read neither makes nor overwrites one', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(T);
         resetServerClock();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
         const far = T + 2 * HOUR;
         // A reload: E was clamped to T on an earlier page and that is on disk; this page has read nothing yet
         game.saved.settings = { [EPOCH_CLAMP_KEY]: { [far]: T } };
@@ -2528,11 +2528,11 @@ describe('a far-future clear epoch from an older build keeps one clamped value (
     });
 
     test('a read made before storage can answer does not count as "nothing remembered"', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(T);
         resetServerClock();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
         const far = T + 2 * HOUR;
         game.saved.settings = { [EPOCH_CLAMP_KEY]: { [far]: T } };
         resetEpochClamps({ loaded: false });

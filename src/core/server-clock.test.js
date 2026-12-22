@@ -6,6 +6,8 @@ import {
     localTimeOf,
     resetServerClock,
     noteServerStamp,
+    learnServerClock,
+    serverTimeOf,
     CORRECTION_THRESHOLD_MS,
     WINDOW_MS,
 } from './server-clock.js';
@@ -41,8 +43,10 @@ describe('server clock', () => {
     test('a device 2 hours fast learns the skew from action_completed and corrects', () => {
         vi.setSystemTime(SERVER + 2 * HOUR);
         observeMessage('action_completed', actionCompleted(SERVER - 80), Date.now());
+        vi.advanceTimersByTime(30_000);
+        observeMessage('action_completed', actionCompleted(SERVER + 30_000 - 80), Date.now());
         expect(clockOffsetMs()).toBe(2 * HOUR + 80);
-        expect(Math.abs(serverNow() - SERVER)).toBeLessThanOrEqual(80);
+        expect(Math.abs(serverNow() - SERVER - 30_000)).toBeLessThanOrEqual(80);
     });
 
     test('the shortest trip wins', () => {
@@ -50,6 +54,7 @@ describe('server clock', () => {
         const at = Date.now();
         observeMessage('action_completed', actionCompleted(at - 2 * HOUR - 119), at);
         observeMessage('action_completed', actionCompleted(at - 2 * HOUR - 3), at);
+        observeMessage('action_completed', actionCompleted(at + 30_000 - 2 * HOUR - 3), at + 30_000);
         expect(clockOffsetMs()).toBe(2 * HOUR + 3);
     });
 
@@ -72,7 +77,7 @@ describe('server clock', () => {
         noteServerStamp(SERVER - CORRECTION_THRESHOLD_MS, SERVER);
         expect(serverNow()).toBe(Date.now());
         resetServerClock();
-        noteServerStamp(SERVER - CORRECTION_THRESHOLD_MS - 1, SERVER);
+        learnServerClock(SERVER - CORRECTION_THRESHOLD_MS - 1, SERVER);
         expect(serverNow()).toBe(Date.now() - CORRECTION_THRESHOLD_MS - 1);
     });
 
@@ -111,10 +116,86 @@ describe('localTimeOf', () => {
         'puts a server stamp back on a clock %i ms out, as it read at the time',
         (skew) => {
             vi.setSystemTime(SERVER + skew);
-            noteServerStamp(SERVER, SERVER + skew);
+            learnServerClock(SERVER, SERVER + skew);
             const stamp = serverNow();
             expect(stamp).toBe(SERVER);
             expect(localTimeOf(stamp)).toBe(SERVER + skew);
         }
     );
+});
+
+describe('a message handled late is not a fast clock', () => {
+    const SLEPT = 3 * HOUR;
+    beforeEach(() => {
+        resetServerClock();
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + SLEPT);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    /** A completion the server stamped `ago` ms before this device handles it */
+    const handled = (ago) => observeMessage('action_completed', actionCompleted(Date.now() - ago), Date.now());
+    const untouched = () => {
+        expect(serverNow()).toBe(Date.now());
+        expect(localTimeOf(SERVER)).toBe(SERVER);
+    };
+
+    test('no samples at all leave the device clock alone', () => {
+        expect(clockOffsetMs()).toBeNull();
+        untouched();
+    });
+
+    test('a first sample hours old leaves the offset unknown', () => {
+        handled(SLEPT);
+        expect(clockOffsetMs()).toBeNull();
+        untouched();
+    });
+
+    test.each([3_000, 5 * 60_000])('a burst queued during a sleep does not agree with itself (%i ms actions)', (ms) => {
+        for (let ago = SLEPT; ago > SLEPT - 30 * ms; ago -= ms) {
+            handled(ago);
+            vi.advanceTimersByTime(2);
+        }
+        untouched();
+    });
+
+    test('on a correct clock a late message after the gap does not move an agreed offset', () => {
+        handled(100);
+        vi.advanceTimersByTime(30_000);
+        handled(100);
+        vi.advanceTimersByTime(2 * WINDOW_MS);
+        handled(SLEPT);
+        expect(clockOffsetMs()).toBe(100);
+        untouched();
+    });
+
+    test('a fast clock is corrected once two completions agree, long actions included', () => {
+        handled(2 * HOUR);
+        untouched();
+        vi.advanceTimersByTime(5 * 60_000);
+        handled(2 * HOUR + 200);
+        expect(clockOffsetMs()).toBe(2 * HOUR);
+        expect(serverNow()).toBe(Date.now() - 2 * HOUR);
+        expect(serverTimeOf(localTimeOf(SERVER))).toBe(SERVER);
+    });
+
+    test('a fast clock put right is followed at once', () => {
+        learnServerClock(Date.now() - 2 * HOUR);
+        vi.advanceTimersByTime(30_000);
+        handled(50);
+        untouched();
+    });
+
+    test('a slow clock is believed from one completion', () => {
+        handled(-2 * HOUR);
+        expect(serverNow()).toBe(Date.now() + 2 * HOUR);
+    });
+
+    test('localTimeOf reads the clock no more than once, so it cannot drift by a millisecond', () => {
+        learnServerClock(Date.now() - 2 * HOUR);
+        let tick = Date.now();
+        const spy = vi.spyOn(Date, 'now').mockImplementation(() => tick++);
+        expect(localTimeOf(SERVER)).toBe(SERVER + 2 * HOUR);
+        spy.mockRestore();
+    });
 });

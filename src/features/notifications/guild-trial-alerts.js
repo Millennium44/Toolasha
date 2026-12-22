@@ -39,6 +39,7 @@ import notificationService from './notification-service.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { guildXpTracker } from '../../utils/bundle-bridge.js';
 import { timeReadable } from '../../utils/formatters.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /** Master switch for the "a trial is about to start" alert */
 export const START_SETTING = 'notifications_trialStarting';
@@ -211,7 +212,7 @@ class GuildTrialAlerts {
             const when = Date.parse(message?.t ?? '');
             if (Number.isFinite(when)) {
                 // History replayed on load or on a reconnect is old; so is a line already announced
-                if (when < this.startedAt - CHAT_REPLAY_GRACE_MS) return;
+                if (localTimeOf(when) < this.startedAt - CHAT_REPLAY_GRACE_MS) return;
                 if (this.lastStartLineAt !== null && when <= this.lastStartLineAt) return;
             }
             const result = this.noteChatLine(message?.m || message?.message || '');
