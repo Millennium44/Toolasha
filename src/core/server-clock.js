@@ -109,7 +109,8 @@ export function resetServerClock() {
 }
 
 try {
-    webSocketHook.on('action_completed', (data) => observeMessage('action_completed', data));
+    // At arrival: the reading is the moment the message came in, not when a login still loading lets it through
+    webSocketHook.on('action_completed', (data) => observeMessage('action_completed', data), { atArrival: true });
 } catch (error) {
     console.warn('[ServerClock] Could not subscribe; using the local clock:', error);
 }
