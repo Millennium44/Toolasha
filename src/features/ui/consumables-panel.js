@@ -2913,7 +2913,9 @@ class ConsumablesPanel {
     }
 
     /**
-     * The folded header's line: the shortest "runs out in" of the last drawn sections, or "All stocked".
+     * The folded header's line: the shortest "runs out in" of the last drawn sections, or nothing when none
+     * has one. No run-out means nothing was measured (an unfought fight, a frozen skill, the Labyrinth tab, which
+     * counts runs rather than time), not that the stock is enough.
      * @returns {string|null}
      * @private
      */
@@ -2925,7 +2927,7 @@ class ConsumablesPanel {
             const left = Math.max(0, section.secondsLeft - (Date.now() - section.at) / 1000);
             if (!soonest || left < soonest.left) soonest = { left, name: section.name };
         }
-        if (!soonest) return 'All stocked';
+        if (!soonest) return null;
         const what = soonest.name ? `${soonest.name} runs out` : 'Runs out';
         return `${what} in ${shortDuration(soonest.left)}`;
     }
