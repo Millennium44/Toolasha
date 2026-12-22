@@ -948,8 +948,15 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     const scaledTeaSpeedBonus = teaSpeedBonus > 0 ? teaSpeedBonus * (1 + drinkConcentration / 100) : 0;
 
     // Tea wisdom bonus (Wisdom Tea/Coffee provide 12% wisdom, scales with drink concentration)
+    // The same drinks detection reads the tea and blessed tea from: the enhancing loadout's, and only those in
+    // stock or still running. The raw slots counted a Wisdom Tea that had run out
     let baseTeaWisdom = 0;
-    const drinkSlots = dataManager.getActionDrinkSlots('/action_types/enhancing');
+    let drinkSlots;
+    try {
+        drinkSlots = resolveActionContext('/action_types/enhancing').drinks;
+    } catch {
+        drinkSlots = dataManager.getActionDrinkSlots('/action_types/enhancing');
+    }
     if (drinkSlots && drinkSlots.length > 0) {
         for (const drink of drinkSlots) {
             if (!drink || !drink.itemHrid) continue;
