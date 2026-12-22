@@ -7,6 +7,8 @@ const { mockGetItemDetails, mockResolveSellSideValue, mockResolveBuySideValue, m
         mockResolveBuySideValue: vi.fn(),
         mockCalculateTaskTokenValue: vi.fn(),
     }));
+const { mockGetKeyUnitCost } = vi.hoisted(() => ({ mockGetKeyUnitCost: vi.fn() }));
+vi.mock('./key-cost.js', () => ({ getKeyUnitCost: mockGetKeyUnitCost }));
 
 // The code under test reads the live singleton through the bridge (split build); hand it the mocked module.
 vi.mock('./bundle-bridge.js', async (importOriginal) => {
@@ -420,5 +422,69 @@ describe('calculateOfflineEconomics - offline cap overrun', () => {
         expect(zeroLength.overrunValue).toBeNull();
         expect(backwards.overrunHours).toBe(0);
         expect(backwards.overrunValue).toBeNull();
+    });
+});
+
+describe('calculateOfflineEconomics: dungeon chests', () => {
+    const session = (...offlineItems) => ({
+        offlineItems,
+        currentTimestamp: NOW,
+        lastOfflineTime: EIGHT_HOURS_AGO,
+    });
+    const chest = (itemHrid, offlineCount) => ({ itemHrid, enhancementLevel: 0, offlineCount });
+
+    beforeEach(() => {
+        mockGetItemDetails.mockReset().mockReturnValue({ isTradable: false });
+        mockResolveSellSideValue.mockReset().mockReturnValue({ value: 1000, source: 'expectedValue', needsTax: false });
+        mockGetKeyUnitCost.mockReset().mockReturnValue(300);
+    });
+
+    test('a gained dungeon chest counts less its chest key, refinement chests too', () => {
+        const result = calculateOfflineEconomics(
+            session(chest('/items/chimerical_chest', 3), chest('/items/sinister_refinement_chest', 2))
+        );
+
+        expect(mockGetKeyUnitCost).toHaveBeenCalledWith('/items/chimerical_chest_key');
+        expect(mockGetKeyUnitCost).toHaveBeenCalledWith('/items/sinister_chest_key');
+        expect(result.revenue).toBe(5 * 700);
+        expect(result.lines[0]).toMatchObject({ unitValue: 700, source: 'chestLessKey' });
+    });
+
+    test('a chest whose key has no price is named unvalued, never counted with a free key', () => {
+        mockGetKeyUnitCost.mockReturnValue(null);
+
+        const result = calculateOfflineEconomics(session(chest('/items/pirate_chest', 4)));
+
+        expect(result.revenue).toBe(0);
+        expect(result.isPartial).toBe(true);
+        expect(result.unvaluedItems).toEqual([
+            { itemHrid: '/items/pirate_chest', enhancementLevel: 0, offlineCount: 4 },
+        ]);
+    });
+
+    test('a key dearer than a partly priced chest floors at zero, as net worth does', () => {
+        mockGetKeyUnitCost.mockReturnValue(5000);
+        mockResolveSellSideValue.mockReturnValue({
+            value: 1000,
+            source: 'expectedValue',
+            needsTax: false,
+            missingCount: 1,
+        });
+
+        const result = calculateOfflineEconomics(session(chest('/items/pirate_chest', 2)));
+
+        expect(result.revenue).toBe(0);
+        expect(result.partialItems).toHaveLength(1);
+    });
+
+    test('a fully priced chest worth less than its key counts the loss, and other openables pay no key', () => {
+        mockGetKeyUnitCost.mockReturnValue(1500);
+
+        const result = calculateOfflineEconomics(
+            session(chest('/items/pirate_chest', 2), chest('/items/large_treasure_chest', 1))
+        );
+
+        expect(result.revenue).toBe(2 * -500 + 1000);
+        expect(mockGetKeyUnitCost).toHaveBeenCalledTimes(1);
     });
 });

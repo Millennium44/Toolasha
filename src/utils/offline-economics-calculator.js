@@ -19,6 +19,8 @@ import dataManager from '../core/data-manager.js';
 import { expectedValueCalculator } from './bundle-bridge.js';
 import { calculateTaskTokenValue } from '../features/tasks/task-profit-calculator.js';
 import { calculatePriceAfterTax } from './profit-helpers.js';
+import { getKeyUnitCost } from './key-cost.js';
+import { DUNGEON_CHEST_CHEST_KEYS } from './dungeon-keys.js';
 import { MARKET_TAX } from './profit-constants.js';
 
 const TASK_TOKEN_HRID = '/items/task_token';
@@ -48,7 +50,20 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
             resolved.needsTax && itemDetails?.isTradable === true
                 ? calculatePriceAfterTax(resolved.value, MARKET_TAX)
                 : resolved.value;
-        return { value, source: resolved.source, partialCount: Number(resolved.missingCount) || 0 };
+        const partialCount = Number(resolved.missingCount) || 0;
+
+        // A dungeon chest still has its key to pay for, as net worth counts it. A key nothing prices
+        // leaves the chest unvalued rather than counting the key as free
+        const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
+        if (chestKeyHrid) {
+            const keyCost = getKeyUnitCost(chestKeyHrid);
+            if (!Number.isFinite(keyCost)) return null;
+            const net = value - keyCost;
+            // A floor (unpriced contents) never goes below zero: a held chest can stay shut
+            return { value: partialCount > 0 ? Math.max(0, net) : net, source: 'chestLessKey', partialCount };
+        }
+
+        return { value, source: resolved.source, partialCount };
     }
 
     const resolved = expectedValueCalculator()?.resolveBuySideValue(itemHrid, enhancementLevel);

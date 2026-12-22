@@ -150,15 +150,48 @@ export async function withTimeout(promise, timeoutMs, fallback) {
  * The identity of a fill record, for folding two copies of the ledger together.
  *
  * Fills carry no id of their own: one is "listing N moved by Q units at time
- * T", and that triple is what tells two records apart. The wire sends one
- * object per changed listing per event, so the same listing cannot fill twice
- * at the same millisecond; two records agreeing on all three are the same
+ * T", and that triple is what tells two records apart. {@link spaceFills}
+ * keeps it true: two fills of one listing read in the same millisecond are
+ * given different times, so two records agreeing on all three are the same
  * fill seen twice (by two tabs, or before and after a failed read).
  * @param {Object} record - Fill record
  * @returns {string} `listingId|t|quantity`
  */
 export function fillKey(record) {
     return `${record.listingId}|${record.t}|${record.quantity}`;
+}
+
+/**
+ * New fills with no {@link fillKey} already in use, each moved on by a millisecond until it is free. Only a fill that
+ * would collide moves: a buy moved past the sell that followed it would be matched in the wrong order.
+ *
+ * The data manager hands market events over on a timer, and a hidden tab's timers run together about once a
+ * second, so two fills of one listing are often read in the same millisecond. Under one {@link fillKey} the next
+ * write would fold them into one, and the baseline has already moved past the lost one.
+ * @param {Array<Object>} fills - Fills just detected, at most one per listing (not modified)
+ * @param {Array<Object>} held - Rows already recorded, in memory or still being written
+ * @param {{from: number, to: number}} moved - The last stretch fills were moved over, kept by the store between
+ *   events and updated here. A fill read inside it, of any listing, was seen after the moved one and is recorded
+ *   no earlier: the ledger matches buys to sells in time order
+ * @returns {Array<Object>} The fills to record
+ */
+function spaceFills(fills, held, moved) {
+    const ids = new Set(fills.map((row) => String(row.listingId)));
+    const taken = new Set();
+    // A trimmed row no longer shows the quantity it was read with, so its whole millisecond is taken
+    const trimmed = new Set();
+    for (const row of held) {
+        if (!row || !ids.has(String(row.listingId))) continue;
+        taken.add(fillKey(row));
+        if (row.trimmed) trimmed.add(trimStamp(row));
+    }
+    return fills.map((row) => {
+        let spaced = row.t >= moved.from && row.t < moved.to ? { ...row, t: moved.to } : row;
+        const from = spaced === row ? row.t : moved.from;
+        while (taken.has(fillKey(spaced)) || trimmed.has(trimStamp(spaced))) spaced = { ...spaced, t: spaced.t + 1 };
+        if (spaced !== row) Object.assign(moved, { from, to: spaced.t });
+        return spaced;
+    });
 }
 
 /**
@@ -470,6 +503,8 @@ registerSyncRetention({
 
 class TradeLedgerStore {
     constructor() {
+        /** Where the last colliding fill was moved from and to (see `spaceFills`) */
+        this._movedFills = { from: 0, to: 0 };
         this.records = [];
         this.states = {};
         this.isInitialized = false;
@@ -1625,8 +1660,10 @@ class TradeLedgerStore {
         const owner = departing || ledgerCharId();
 
         const previous = this.states;
-        const { fills, states, changed } = detectFills(previous, batch, { snapshot, changedIds });
+        const { fills: found, states, changed } = detectFills(previous, batch, { snapshot, changedIds });
         this.states = states;
+        const unsaved = [...(this._unsavedFills.get(owner)?.values() || [])].map((entry) => entry.row);
+        const fills = found.length > 0 ? spaceFills(found, [...this.records, ...unsaved], this._movedFills) : found;
 
         let dirty = null;
         if (fills.length > 0) {
@@ -1957,6 +1994,7 @@ class TradeLedgerStore {
      * Stop recording (keeps stored data)
      */
     disable() {
+        this._movedFills = { from: 0, to: 0 };
         noteTeardown(this);
         this._capsEpoch += 1;
         try {

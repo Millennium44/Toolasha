@@ -1324,7 +1324,8 @@ export function buildEnhancementTooltipHTML(enhancementData) {
                 const count = mat.totalQuantity;
                 const askPrice = mat.unitPrice;
                 const bidPrice = mat.bidPrice || mat.unitPrice;
-                totalCount += count;
+                // Coins are an amount, not items: their row shows no count and neither does the total
+                if (mat.itemHrid !== '/items/coin') totalCount += count;
                 totalAsk += askPrice * count;
                 totalBid += bidPrice * count;
                 rows.push({ name: mat.name, count, askPrice, bidPrice, isCoin: mat.itemHrid === '/items/coin' });
