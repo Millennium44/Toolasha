@@ -162,7 +162,8 @@ export function fillKey(record) {
 }
 
 /**
- * New fills with no time their own listing has already used, each moved on by a millisecond until it is free.
+ * New fills with no {@link fillKey} already in use, each moved on by a millisecond until it is free. Only a fill that
+ * would collide moves: a buy moved past the sell that followed it would be matched in the wrong order.
  *
  * The data manager hands market events over on a timer, and a hidden tab's timers run together about once a
  * second, so two fills of one listing are often read in the same millisecond. Under one {@link fillKey} the next
@@ -174,10 +175,16 @@ export function fillKey(record) {
 function spaceFills(fills, held) {
     const ids = new Set(fills.map((row) => String(row.listingId)));
     const taken = new Set();
-    for (const row of held) if (row && ids.has(String(row.listingId))) taken.add(trimStamp(row));
+    // A trimmed row no longer shows the quantity it was read with, so its whole millisecond is taken
+    const trimmed = new Set();
+    for (const row of held) {
+        if (!row || !ids.has(String(row.listingId))) continue;
+        taken.add(fillKey(row));
+        if (row.trimmed) trimmed.add(trimStamp(row));
+    }
     return fills.map((row) => {
         let spaced = row;
-        while (taken.has(trimStamp(spaced))) spaced = { ...spaced, t: spaced.t + 1 };
+        while (taken.has(fillKey(spaced)) || trimmed.has(trimStamp(spaced))) spaced = { ...spaced, t: spaced.t + 1 };
         return spaced;
     });
 }

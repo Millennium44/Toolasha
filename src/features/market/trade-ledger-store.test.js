@@ -362,6 +362,18 @@ describe('fills of one listing read in the same millisecond', () => {
         expect(units(tradeLedgerStore.getRecords(), 3)).toEqual(three);
     });
 
+    test('fills of different sizes in one tick keep the time they were read', async () => {
+        await start();
+        await event(listing(3, 1));
+        await event(listing(3, 3));
+        await settle();
+
+        expect(stored().map((r) => [r.t, r.quantity])).toEqual([
+            [DAY3, 1],
+            [DAY3, 2],
+        ]);
+    });
+
     test('a later fill that finishes the listing is kept beside an equal one', async () => {
         await start();
         await event(listing(3, 2));
