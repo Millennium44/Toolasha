@@ -388,6 +388,7 @@ class NetworthInventoryDisplay {
             'mwi-equipped-abilities-breakdown',
             'mwi-other-abilities-breakdown',
             'mwi-ability-books-breakdown',
+            'mwi-guild-shrines-breakdown',
             'mwi-excluded-details',
         ];
 
