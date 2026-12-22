@@ -62,29 +62,51 @@ class ZoneIndices {
      */
     setupSettingListener() {
         // Listen for feature toggle changes
-        config.onSettingChange('taskMapIndex', () => {
-            this.taskMapIndexEnabled = config.getSetting('taskMapIndex');
-            if (this.taskMapIndexEnabled || this.mapIndexEnabled) {
-                this.initialize();
-            } else {
-                this.disable();
-            }
-        });
-
-        config.onSettingChange('mapIndex', () => {
-            this.mapIndexEnabled = config.getSetting('mapIndex');
-            if (this.taskMapIndexEnabled || this.mapIndexEnabled) {
-                this.initialize();
-            } else {
-                this.disable();
-            }
-        });
+        config.onSettingChange('taskMapIndex', () => this.applySettings());
+        config.onSettingChange('mapIndex', () => this.applySettings());
 
         config.onSettingChange('color_accent', () => {
             if (this.isInitialized) {
                 this.refresh();
             }
         });
+    }
+
+    /**
+     * Follow the two toggles. `initialize` and `disable` cover the feature as a
+     * whole; one toggle flipped while the other stays on has to draw or remove
+     * its own labels here.
+     */
+    applySettings() {
+        const wasInitialized = this.isInitialized;
+        this.taskMapIndexEnabled = config.getSetting('taskMapIndex');
+        this.mapIndexEnabled = config.getSetting('mapIndex');
+
+        if (!this.taskMapIndexEnabled && !this.mapIndexEnabled) {
+            this.disable();
+            return;
+        }
+
+        this.initialize();
+        if (!wasInitialized) {
+            return;
+        }
+
+        if (this.taskMapIndexEnabled) {
+            // Not built when the feature started with only the map numbers on
+            if (!this.monsterZoneCache) {
+                this.buildMonsterZoneCache();
+            }
+            this.addTaskIndices();
+        } else {
+            this.clearQuestsTimers();
+            document.querySelectorAll('span.script_taskMapIndex').forEach((span) => span.remove());
+        }
+        if (this.mapIndexEnabled) {
+            this.addMapIndices();
+        } else {
+            document.querySelectorAll('span.script_mapIndex').forEach((span) => span.remove());
+        }
     }
 
     /**

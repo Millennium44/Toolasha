@@ -317,3 +317,25 @@ describe('wouldSortChange', () => {
         expect(taskSorter.wouldSortChange()).toBe(false);
     });
 });
+
+describe('a card whose green button is not a claim', () => {
+    /** Give a card the game's green button, as the reroll chooser's Pay wears it */
+    const pay = (cardEl) => {
+        const button = document.createElement('button');
+        button.className = 'Button_button__1Fe9z Button_buy__3Xyz';
+        button.textContent = 'Pay 10,000';
+        cardEl.appendChild(button);
+    };
+
+    test.each([
+        [['Milking - Cow', 'Foraging - Egg'], 1],
+        [['Foraging - Egg', 'Milking - Cow'], 0],
+    ])('sorts with the other unfinished cards, whichever order they start in: %j', (names, payIndex) => {
+        const list = board(names);
+        pay(list.children[payIndex]);
+
+        taskSorter.sortTasks(true);
+
+        expect(order(list)).toEqual(['Milking - Cow', 'Foraging - Egg']);
+    });
+});

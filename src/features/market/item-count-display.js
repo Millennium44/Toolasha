@@ -260,10 +260,11 @@ class ItemCountDisplay {
             }
 
             // Remove all injected count displays and reset opacity
-            document.querySelectorAll('.mwi-item-count, .mwi-item-count-enh').forEach((el) => el.remove());
-            document.querySelectorAll('[class*="Item_clickable"]').forEach((tile) => {
-                tile.style.opacity = '1.0';
+            // Only tiles this module counted carry its opacity; other features dim tiles of their own
+            document.querySelectorAll('.mwi-item-count').forEach((el) => {
+                if (el.parentElement) el.parentElement.style.opacity = '1.0';
             });
+            document.querySelectorAll('.mwi-item-count, .mwi-item-count-enh').forEach((el) => el.remove());
 
             this.isInitialized = false;
         } catch (error) {
