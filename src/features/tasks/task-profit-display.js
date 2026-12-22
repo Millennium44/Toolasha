@@ -603,6 +603,18 @@ function getRelativeEfficiencyGradientColor(value, minValue, maxValue, minColor,
 }
 
 /**
+ * A simulated kill rate for the card: whole from 10 up, one decimal below that.
+ *
+ * @param {number} killsPerHour - Unrounded rate
+ * @returns {string}
+ */
+function formatKillRate(killsPerHour) {
+    if (killsPerHour >= 10 || killsPerHour <= 0) return formatKMB(Math.round(killsPerHour));
+    if (killsPerHour < 0.05) return '&lt;0.1'; // goes into innerHTML
+    return String(Number(killsPerHour.toFixed(1)));
+}
+
+/**
  * TaskProfitDisplay class manages task profit UI
  */
 class TaskProfitDisplay {
@@ -2570,7 +2582,9 @@ class TaskProfitDisplay {
      */
     _deriveCombatEstimateFigures(simResult, monsterHrid, simHours, taskData) {
         const kills = simResult.deaths?.[monsterHrid] ?? 0;
-        const killsPerHour = Math.round(kills / simHours);
+        // Unrounded: a slow target at 2.4/hr rounded to 2 moves the time and the
+        // fights Go fills by a fifth, and one under 0.5 would read as never
+        const killsPerHour = kills / simHours;
         const remaining = Math.max((taskData.quantity ?? 0) - (taskData.currentProgress ?? 0), 0);
         const completionSeconds = killsPerHour > 0 ? Math.round((remaining / killsPerHour) * 3600) : null;
         const timeEstimate = completionSeconds !== null ? timeReadable(completionSeconds) : '???';
@@ -3006,7 +3020,7 @@ class TaskProfitDisplay {
         lines.push('<div style="font-weight: bold; margin-bottom: 4px;">Task Profit Breakdown</div>');
         lines.push('<div style="border-bottom: 1px solid #555; margin-bottom: 4px;"></div>');
         lines.push(
-            `<div style="margin-bottom: 2px; color: #aaa;">Monster: ${monsterName} × ${remaining.toLocaleString()} kills (${formatKMB(killsPerHour)}/hr, ${tierSuffix})</div>`
+            `<div style="margin-bottom: 2px; color: #aaa;">Monster: ${monsterName} × ${remaining.toLocaleString()} kills (${formatKillRate(killsPerHour)}/hr, ${tierSuffix})</div>`
         );
         lines.push(`<div style="margin-bottom: 4px; color: #aaa;">Loadout: ${loadoutName || 'Current Gear'}</div>`);
 
