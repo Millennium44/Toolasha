@@ -85,6 +85,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - Text typed into the action filter just before you switch skills no longer hides the next skill's actions.
 
+### Dungeon tracker after deleting a run
+
+- Deleting a run now updates the panel's Last, Avg and Runs figures and the open chart right away.
+
 ### Every chest you open is counted
 
 - Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.
