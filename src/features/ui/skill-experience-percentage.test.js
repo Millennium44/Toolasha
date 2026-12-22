@@ -110,3 +110,11 @@ describe('turning it off', () => {
         expect(document.querySelector('[data-mwi-exp-pct-max-width], [data-mwi-exp-pct-width]')).toBeNull();
     });
 });
+
+describe('a skill just short of its next level', () => {
+    test('does not read 100.0% before the level is reached', () => {
+        game.characterData.characterSkills[0].experience = 58444488;
+        feature.updateSkillPercentage(navRow('tailoring', 'Tailoring', '99.9%'));
+        expect(shown()).toBe('99.9%');
+    });
+});
