@@ -227,12 +227,14 @@ test('order books held during a login are dated when they arrived', async () => 
     vi.setSystemTime(LOGIN);
     const socket = { id: 'A' };
     const { ended, release } = await suspended('a', [action(1)], socket);
+    // Set again: waiting for the login moves the fake clock
+    vi.setSystemTime(LOGIN + 1000);
     const book = { marketItemOrderBooks: { itemHrid: '/items/wine', orderBooks: [] } };
     send('market_item_order_books_updated', book, socket);
     vi.setSystemTime(LOGIN + 9000);
     release();
     await ended;
-    expect(dataManager.getLastOrderBooksAt()).toBe(LOGIN);
+    expect(dataManager.getLastOrderBooksAt()).toBe(LOGIN + 1000);
 });
 
 describe('while held messages are being delivered', () => {
