@@ -144,9 +144,10 @@ export function idleInGapMs(session, span) {
  * Holds a tracker's messages while it reads the stored history to resume from.
  *
  * A message handled during that read opened a session of its own, with no
- * baseline and without the gap. Held messages are either covered by the
- * resumed snapshot, which already contains them, or replayed in order against
- * the baseline taken before the read.
+ * baseline and without the gap. Held messages are replayed in order against
+ * the inventory and count taken before the read, which is also where a resumed
+ * gap ends: the inventory after it mixes the action's output with anything
+ * else a held message brought, such as a collected listing.
  *
  * @returns {{close: Function, open: Function, opened: Function, isClosed: Function}} The gate
  */
@@ -160,14 +161,13 @@ export function createResumeGate() {
                 release = resolve;
             });
         },
-        /** @param {boolean} [covered] - Whether everything held so far is already counted */
-        open(covered = false) {
-            release?.(covered);
+        open() {
+            release?.();
             waiting = null;
             release = null;
         },
-        /** @returns {Promise<boolean>} Resolves with `covered` once the gate opens */
-        opened: () => waiting ?? Promise.resolve(false),
+        /** @returns {Promise<void>} Resolves once the gate opens */
+        opened: () => waiting ?? Promise.resolve(),
         isClosed: () => waiting !== null,
     };
 }

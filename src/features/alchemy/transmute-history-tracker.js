@@ -169,7 +169,7 @@ class TransmuteHistoryTracker {
      */
     abandonResume() {
         this.epoch++;
-        this.resumeGate.open(true);
+        this.resumeGate.open();
         this.resumeGate = createResumeGate();
     }
 
@@ -195,9 +195,8 @@ class TransmuteHistoryTracker {
         const epoch = this.epoch;
         // dataManager keeps a new stack's own row and changes its count in place when the next message lands
         const held = message && structuredClone(message);
-        const covered = await this.resumeGate.opened();
-        // A resumed snapshot already contains the message; the queue is read live either way
-        if (epoch !== this.epoch || !this.isInitialized || (covered && message)) return;
+        await this.resumeGate.opened();
+        if (epoch !== this.epoch || !this.isInitialized) return;
         await handle(held);
     }
 
@@ -225,16 +224,12 @@ class TransmuteHistoryTracker {
         // A message may have opened a session while the history was read
         if (this.activeSession) return true;
 
-        // Read again after the await: the pair must describe the same instant
-        const current = runningAlchemyAction(dataManager.getCurrentActions(), TRANSMUTE_ACTION_HRID);
-        if (!current || current.id !== running.id) return false;
-
         const span = readOfflineSpan(dataManager.characterData, dataManager.getOfflineHourCap?.(), inventory);
         const session = findResumableSession(
             stored,
             {
-                actionId: current.id,
-                currentCount: current.currentCount,
+                actionId: running.id,
+                currentCount: running.currentCount,
                 inputItemHrid,
                 enhancementLevel,
             },
@@ -243,8 +238,6 @@ class TransmuteHistoryTracker {
         );
         if (!session) return false;
 
-        // Everything held so far is in the snapshot read below
-        this.resumeGate.open(true);
         const idleMs = idleInGapMs(session, span);
         if (idleMs > 0) session.idleMs = (session.idleMs || 0) + idleMs;
 
@@ -257,18 +250,18 @@ class TransmuteHistoryTracker {
         this.trackedActionId = point.actionId;
         this.inputStackKnown = point.stacks.some((stack) => stack.itemHrid === inputItemHrid);
 
-        if (Number(current.currentCount) > point.currentCount) {
+        if (Number(running.currentCount) > point.currentCount) {
             // Not a message, so it has no connection to check
             await this.recordCompletion({
-                endCharacterAction: current,
-                endCharacterItems: gapRows(point, dataManager.characterItems),
+                endCharacterAction: running,
+                endCharacterItems: gapRows(point, inventory),
             });
         } else {
             session.lastActivityTime = Date.now();
             this.rebaseline({
-                actionId: current.id,
-                currentCount: current.currentCount,
-                catalystHrid: this.extractItemHrid(current.secondaryItemHash),
+                actionId: running.id,
+                currentCount: running.currentCount,
+                catalystHrid: this.extractItemHrid(running.secondaryItemHash),
             });
         }
         return true;

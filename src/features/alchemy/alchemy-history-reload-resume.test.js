@@ -440,6 +440,30 @@ describe('coinify messages that arrive while the history is being read', () => {
         expect(store.sessions[0].totalCoinsEarned).toBe(11 * COINS_PER_SUCCESS);
     });
 
+    test('coins collected from a listing during the read are not successes', async () => {
+        await loadPage(coinifyHistoryTracker);
+        await deliver(3);
+        unloadPage();
+        playBatch(0);
+
+        const finish = holdRead();
+        coinifyHistoryTracker.initialize();
+        world.coin += 600;
+        game.inventory.find((row) => row.itemHrid === COIN).count = world.coin;
+        const collected = coinifyHistoryTracker.handlers.itemsUpdated(
+            { endCharacterItems: [stack(9, COIN, world.coin)] },
+            { socket: game.socket }
+        );
+        const held = push(1);
+        finish();
+        await Promise.all([collected, held]);
+
+        expect(store.sessions).toHaveLength(1);
+        expect(store.sessions[0].totalAttempts).toBe(9);
+        expect(store.sessions[0].totalSuccesses).toBe(4);
+        expect(store.sessions[0].totalCoinsEarned).toBe(4 * COINS_PER_SUCCESS);
+    });
+
     test('are measured in full when there is nothing to resume', async () => {
         const finish = holdRead();
         coinifyHistoryTracker.initialize();
@@ -523,6 +547,36 @@ describe('transmute after a long close', () => {
         expect(open().results[GARNET].count).toBe(103);
         expect(open().results[GEM].count).toBe(52);
         expect(open().totalSuccesses).toBe(155);
+    });
+
+    test('a listing collected while the history is read is not output', async () => {
+        await startRun();
+        unloadPage();
+        play(6, 9996, 1);
+        transmuteHistoryTracker.initialize();
+        game.inventory[1].count = 401;
+        const collected = transmuteHistoryTracker.handlers.itemsUpdated(
+            { endCharacterItems: [stack(12, GARNET, 401)] },
+            { socket: game.socket }
+        );
+        await Promise.all([collected, push(9, 9994, 402)]);
+
+        expect(store.sessions).toHaveLength(1);
+        expect(open().totalAttempts).toBe(9);
+        expect(open().results[GARNET].count).toBe(2);
+    });
+
+    test('a run that leaves the front of the queue during the read keeps its gap and ends', async () => {
+        await startRun();
+        unloadPage();
+        play(6, 9996, 2);
+        transmuteHistoryTracker.initialize();
+        game.actions = [];
+        await transmuteHistoryTracker.handlers.actionsUpdated({}, { socket: game.socket });
+
+        expect(store.sessions).toHaveLength(1);
+        expect(store.sessions[0].totalAttempts).toBe(6);
+        expect(open()).toBeNull();
     });
 
     test('a listing collected before closing is not read as output', async () => {
