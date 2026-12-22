@@ -301,6 +301,10 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getProductionCost: () => 0,
+    getProductionCostDetailed: (hrid, mode) => ({
+        cost: planState.craft?.[hrid]?.[mode] ?? 0,
+        partial: Boolean(planState.craft?.[hrid]?.partial),
+    }),
 }));
 vi.mock('../enhancement/enhancement-params-source.js', () => ({ enhancementParamsFor: () => null }));
 vi.mock('../actions/gathering-profit.js', () => ({
@@ -3445,6 +3449,57 @@ describe('buildDetailedProfitDisplay materials table quotes', () => {
 
         expect(totalRow(html)).not.toContain('≥');
         expect(totalRow(html)).toContain('200');
+    });
+});
+
+describe('buildDetailedProfitDisplay upgrade item with no quote', () => {
+    const profitData = {
+        itemHrid: '/items/gadget',
+        outputAmount: 1,
+        materialCosts: [
+            { itemHrid: '/items/old_gadget', itemName: 'Old Gadget', amount: 1, isUpgradeItem: true },
+            { itemHrid: '/items/alloy', itemName: 'Alloy', amount: 3 },
+        ],
+    };
+    const render = () => tooltipPrices.buildDetailedProfitDisplay(profitData, false);
+    const totalRow = (html) => html.match(/Total<\/td>.*?<\/tr>/s)[0];
+
+    beforeEach(() => {
+        settings.subMaterials = false;
+    });
+    afterEach(() => {
+        planState.prices = {};
+        planState.craft = null;
+    });
+
+    test('a craft cost with an unpriced input is a floor on the row and the Total', () => {
+        planState.prices = { '/items/alloy': { ask: 100, bid: 90 } };
+        planState.craft = { '/items/old_gadget': { ask: 500, bid: 400, partial: true } };
+
+        const html = render();
+
+        expect(html).toMatch(/Craft Old Gadget<\/td>.*?>≥ 500<\/td>.*?>≥ 400<\/td>/s);
+        expect(totalRow(html)).toContain('≥ 800');
+        expect(totalRow(html)).toContain('≥ 670');
+    });
+
+    test('reads "-" and makes the Total a floor, not a free upgrade item', () => {
+        planState.prices = { '/items/alloy': { ask: 100, bid: 90 } };
+
+        const html = render();
+
+        expect(html).toMatch(/Buy Old Gadget<\/td>.*?>-<\/td>.*?>-<\/td>/s);
+        expect(totalRow(html)).toContain('≥ 300');
+        expect(totalRow(html)).toContain('≥ 270');
+    });
+
+    test('a quoted upgrade item carries no mark', () => {
+        planState.prices = { '/items/alloy': { ask: 100, bid: 90 }, '/items/old_gadget': { ask: 500, bid: 400 } };
+
+        const html = render();
+
+        expect(totalRow(html)).not.toContain('≥');
+        expect(totalRow(html)).toContain('800');
     });
 });
 
