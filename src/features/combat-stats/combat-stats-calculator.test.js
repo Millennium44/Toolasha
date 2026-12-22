@@ -758,3 +758,20 @@ describe('the drop list is ordered on the configured Sell side', () => {
         expect(patient.income.bid).toBe(10 * 100 + 10 * 150);
     });
 });
+
+describe('drops the income leaves out', () => {
+    test('are counted per side: no book, a one-sided book; coins and empty stacks are not', () => {
+        market.prices = { '/items/one_sided': { ask: 100, bid: null }, '/items/priced': { ask: 100, bid: 90 } };
+        const loot = {
+            1: { itemHrid: '/items/coin', count: 5000 },
+            2: { itemHrid: '/items/unlisted', count: 3 },
+            3: { itemHrid: '/items/one_sided', count: 4 },
+            4: { itemHrid: '/items/priced', count: 2 },
+            5: { itemHrid: '/items/unlisted_too', count: 0 },
+        };
+
+        const stats = calculatePlayerStats({ name: 'You', loot, deathCount: 0, consumables: [] }, 3600);
+
+        expect(stats.unpricedDrops).toEqual({ ask: 1, bid: 2 });
+    });
+});

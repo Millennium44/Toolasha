@@ -1229,3 +1229,20 @@ describe('the popup with an unpriced consumable', () => {
         expect(item.textContent.replace(/\s+/g, '')).toBe('MysteryFood7—0');
     });
 });
+
+describe('a drop with no market price', () => {
+    afterEach(() => combatStatsUI.closePopup());
+
+    test('marks the income and profit figures it is missing from, on the card', async () => {
+        const run = player('LiveGuy', 1000, true);
+        // The mocked market quotes nothing, so this drop counts as 0
+        run.loot[2] = { itemHrid: '/items/rare_gem', count: 3 };
+        mocks.live = { battleId: 4, durationSeconds: 3600, players: [run] };
+
+        await combatStatsUI.showPopup();
+
+        const rows = [...popup().querySelectorAll('[title*="not fully priced"]')].map((row) => row.textContent);
+        expect(rows.map((text) => text.split(':')[0])).toEqual(['Income', 'Daily Income', 'Daily Profit']);
+        expect(rows.every((text) => text.endsWith(' *'))).toBe(true);
+    });
+});

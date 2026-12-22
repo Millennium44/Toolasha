@@ -154,14 +154,19 @@ export function combatSessionText(
         lines.push(stats.name);
         lines.push(`  Duration: ${stats.durationFormatted || '0s'}`);
         lines.push(`  Encounters/hour: ${formatNum(stats.encountersPerHour)}`);
-        lines.push(`  Income (${priceKey}): ${formatNum(stats.income?.[priceKey])}`);
-        lines.push(`  Daily income: ${formatNum(stats.dailyIncome?.[priceKey])}/d`);
+        const unpricedDrops = stats.unpricedDrops?.[priceKey] || 0;
+        const dropNote = unpricedDrops
+            ? ` (${unpricedDrops} drop type${unpricedDrops === 1 ? '' : 's'} not fully priced)`
+            : '';
+        lines.push(`  Income (${priceKey}): ${formatNum(stats.income?.[priceKey])}${dropNote}`);
+        lines.push(`  Daily income: ${formatNum(stats.dailyIncome?.[priceKey])}/d${unpricedDrops ? ' *' : ''}`);
         const unpriced = unpricedConsumableCount(stats);
         const unpricedNote = unpriced
             ? ` (${unpriced} consumable${unpriced === 1 ? '' : 's'} unpriced, not counted)`
             : '';
         lines.push(`  Consumable costs: ${formatNum(stats.consumableCosts?.[priceKey] ?? 0)}${unpricedNote}`);
-        lines.push(`  Daily profit: ${formatNum(stats.dailyProfit?.[priceKey])}/d${unpriced ? ' *' : ''}`);
+        const profitMark = unpriced || unpricedDrops ? ' *' : '';
+        lines.push(`  Daily profit: ${formatNum(stats.dailyProfit?.[priceKey])}/d${profitMark}`);
         lines.push(`  Total EXP: ${formatNum(stats.totalExp)}`);
         lines.push(`  EXP/hour: ${formatNum(stats.expPerHour)}`);
         lines.push(`  Deaths: ${stats.deathCount ?? 0} (${(stats.deathsPerHour ?? 0).toFixed(2)}/h)`);
@@ -1346,18 +1351,26 @@ class CombatStatsUI {
               } left out of this figure.`
             : null;
 
+        // A drop with no quote on this side is missing from the income; the same rule as for consumables
+        const unpricedDrops = stats.unpricedDrops?.[priceKey] || 0;
+        const dropNote = unpricedDrops
+            ? `${unpricedDrops} drop type${unpricedDrops === 1 ? ' is' : 's are'} not fully priced, so this figure ` +
+              'leaves some value out.'
+            : null;
+        const incomeNote = [luckNote, dropNote].filter(Boolean).join('\n') || null;
+
         const statsRows = [
             { label: 'Duration', value: stats.durationFormatted || '0s' },
             { label: 'Encounters/Hour', value: formatNum(stats.encountersPerHour) },
             {
                 label: 'Income',
                 value: formatNum(stats.income[priceKey]),
-                note: luckNote,
+                note: incomeNote,
                 ...(stats.isDungeonRun && stats.incomeBreakdown?.length > 0
                     ? { expandable: true, incomeBreakdown: stats.incomeBreakdown }
                     : {}),
             },
-            { label: 'Daily Income', value: `${formatNum(stats.dailyIncome[priceKey])}/d`, note: luckNote },
+            { label: 'Daily Income', value: `${formatNum(stats.dailyIncome[priceKey])}/d`, note: incomeNote },
             {
                 label: 'Consumable Costs',
                 value: formatNumDecimals(stats.consumableCosts?.[priceKey] ?? 0),
@@ -1415,7 +1428,7 @@ class CombatStatsUI {
                 label: 'Daily Profit',
                 value: `${formatNum(stats.dailyProfit[priceKey])}/d`,
                 color: stats.dailyProfit[priceKey] >= 0 ? '#51cf66' : '#ff6b6b',
-                note: [luckNote, unpricedNote].filter(Boolean).join('\n') || null,
+                note: [incomeNote, unpricedNote].filter(Boolean).join('\n') || null,
             },
             { label: 'Total EXP', value: formatNum(stats.totalExp) },
             { label: 'EXP/hour', value: `${formatNum(stats.expPerHour)}/h` },
