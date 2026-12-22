@@ -6,6 +6,17 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Level numbers, dictionary and hidden gear
+
+- The level number on an item icon updates when the game swaps the item in that slot.
+- Opening another item from the Item Dictionary now updates the transmute rates and the View Action button.
+- A profile with hidden equipment says so on the Skiller Score and in the copied Build Score.
+
+### XP figures with a wrong clock or an empty tea
+
+- Combat XP per hour is right when your device clock is off by more than a minute.
+- Manual enhancing figures no longer count a Wisdom Tea you have run out of.
+
 ### Your last change wins after a lost storage connection
 
 A pin, exclusion or saved list changed twice around a lost storage connection now keeps the last change, and an overlay change made while storage is unreachable is saved once it is back.
