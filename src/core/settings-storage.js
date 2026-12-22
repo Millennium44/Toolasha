@@ -453,6 +453,50 @@ const TASK_CHARACTER_SCOPED_PREFIXES = ['taskProtectedHrids', 'taskAutoRerollHri
 const DEVICE_LOCAL_KEY_PREFIXES = ['toolasha_local_', 'toolasha_sync_'];
 
 /**
+ * The settings that are credentials (the GitHub token, the sync passphrase): the schema's masked fields. A
+ * settings export never carries them, and an import that lacks one keeps the one this device holds.
+ * @returns {string[]} Setting ids
+ */
+function secretSettingIds() {
+    return Object.values(settingsGroups).flatMap((group) =>
+        Object.entries(group.settings)
+            .filter(([, definition]) => definition.type === 'password')
+            .map(([id]) => id)
+    );
+}
+
+/**
+ * A stored settings map without its credentials, in the form it was stored in (object or JSON text). One that
+ * cannot be read as a map cannot be shown to be free of them, so it is left out.
+ * @param {*} value - Stored value
+ * @returns {*} The cleaned copy, or undefined to leave the key out
+ */
+function withoutSecrets(value) {
+    const map = parseMap(value);
+    if (!map) return undefined;
+    const cleaned = { ...map };
+    for (const id of secretSettingIds()) delete cleaned[id];
+    return typeof value === 'string' ? JSON.stringify(cleaned) : cleaned;
+}
+
+/**
+ * An imported settings map with this device's credentials kept wherever the file carries none: an export leaves
+ * them out, and the map is written whole.
+ * @param {*} value - The map from the file (object or JSON text)
+ * @param {Object|null} before - The map this device holds under the same key
+ * @returns {*} The value to write
+ */
+function withLocalSecrets(value, before) {
+    const map = parseMap(value);
+    if (!map || !before) return value;
+    const kept = secretSettingIds().filter((id) => valueOf(before[id]) && !valueOf(map[id]));
+    if (kept.length === 0) return value;
+    const next = { ...map };
+    for (const id of kept) next[id] = before[id];
+    return typeof value === 'string' ? JSON.stringify(next) : next;
+}
+
+/**
  * Where the settings that belong to the account rather than to a character live.
  *
  * Deliberately under the same `script_settingsMap` prefix as the per-character
@@ -2451,8 +2495,8 @@ class SettingsStorage {
 
     /**
      * Export all settings as JSON (full dump of settings store)
-     * Includes global keys and current character's keys.
-     * Excludes transient cache data.
+     * Includes global keys and every character's keys.
+     * Excludes transient cache data, and the GitHub token and sync passphrase in every settings map.
      * @returns {Promise<string>} JSON string
      */
     async exportSettings() {
@@ -2469,7 +2513,8 @@ class SettingsStorage {
 
         for (const [key, value] of Object.entries(allData)) {
             if (EXCLUDE_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
-            exported[key] = value;
+            const safe = key.startsWith(this.storageKey) ? withoutSecrets(value) : value;
+            if (safe !== undefined) exported[key] = safe;
         }
 
         return JSON.stringify(exported, null, 2);
@@ -2535,6 +2580,8 @@ class SettingsStorage {
                 if (
                     typeof localKey === 'string' &&
                     localKey.startsWith(mapPrefix) &&
+                    // The device-wide map is no character's: taken for one, the file's copy was skipped
+                    localKey !== SHARED_SETTINGS_KEY &&
                     localKey.length > mapPrefix.length
                 ) {
                     knownCharacters.add(localKey.slice(mapPrefix.length));
@@ -2567,8 +2614,15 @@ class SettingsStorage {
 
                 const isMap = key.startsWith(this.storageKey);
                 const before = isMap ? await storage.getJSON(key, this.storageArea, null) : null;
+                const incoming = isMap ? withLocalSecrets(value, before) : value;
                 const written = isMap
-                    ? await this._writeMapWithStamps(key, value, before, { absentIsChange: true }, parseMap(value))
+                    ? await this._writeMapWithStamps(
+                          key,
+                          incoming,
+                          before,
+                          { absentIsChange: true },
+                          parseMap(incoming)
+                      )
                     : (await storage.setJSON(
                           key,
                           // Restored tabs, goals, watchlist rows and layouts are newer than any deletion the gist
