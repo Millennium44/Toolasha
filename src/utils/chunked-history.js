@@ -1417,9 +1417,10 @@ class ChunkedHistory {
      * @returns {Promise<*>} The write, for callers that must await it
      * @param {Array<Object>} [restored] - Entries being put back on purpose: a deletion of one, held or only
      *   stored, is written as a restore mark
+     * @param {{map?: Object}} [report] - Given the map as written
      * @private
      */
-    _writeTombs(charId, stones, revived = this._revived, restored = null) {
+    _writeTombs(charId, stones, revived = this._revived, restored = null, report = null) {
         const key = this.tombKey(charId);
         const seen = this._seenStones.get(charId) || {};
         // An empty map is written as `{}`, never deleted: sync carries whole keys, so a deleted key is still in the
@@ -1433,12 +1434,37 @@ class ChunkedHistory {
             fold: (stored, value) => {
                 const map = this.liveSafe ? foldTombstones(stored, value, revived) : value;
                 const out = withoutClearedStones(map, stored, seen);
-                return (restored && this._stonesWithout(stonesOf(out), restored)) || out;
+                const final = (restored && this._stonesWithout(stonesOf(out), restored)) || out;
+                if (report) report.map = final;
+                return final;
             },
         });
         return Promise.resolve(write).catch((error) => {
             console.error(`[${this.label}] Writing the deletion record failed:`, error);
         });
+    }
+
+    /**
+     * Take the restore marks a restore found on disk over the deletions they overrule in memory.
+     *
+     * Another tab put those entries back after this one deleted them. While memory still holds the deletion,
+     * the next save of their chunk would take them off disk again.
+     * @param {string} charId - Whose deletions
+     * @param {{map?: Object}} report - The deletions map as written (see `_writeTombs`)
+     * @param {Object} tombs - The map in memory when the write was made
+     * @private
+     */
+    _takeStoredMarks(charId, report, tombs) {
+        if (!report.map || this._charId !== charId || this._tombs !== tombs) return;
+        for (const [id, stone] of Object.entries(stonesOf(report.map))) {
+            if (!isRestoreMark(stone) || !tombs[id] || isRestoreMark(tombs[id]) || tombs[id].at >= stone.at) continue;
+            tombs[id] = stone;
+            const held = new Set(this._entries.map((entry) => String(this._identity(entry))));
+            if (held.has(id)) continue;
+            for (const known of this._known.values()) {
+                for (const seen of known) if (String(seen) === id) known.delete(seen);
+            }
+        }
     }
 
     /**
@@ -1818,7 +1844,12 @@ class ChunkedHistory {
             const marked = this._stonesWithout(this._tombs, rows);
             if (marked) Object.assign(this._tombs, marked);
             // Marked again against the stored map inside the write: another tab's deletion is only there
-            marks = this._writeTombs(charId, this._tombs, this._revived, rows);
+            const tombs = this._tombs;
+            const stored = {};
+            marks = this._writeTombs(charId, tombs, this._revived, rows, stored).then((ok) => {
+                if (ok !== false && ok !== undefined) this._takeStoredMarks(charId, stored, tombs);
+                return ok;
+            });
             // And its chunk may have been rewritten by that tab, so an unchanged serialization proves nothing
             for (const row of rows) snapshot.delete(String(this.groupOf(row)));
         }
@@ -1891,12 +1922,12 @@ class ChunkedHistory {
             const written = { json: serialized, count: bucket.length };
             next.set(chunkId, written);
             if (owns) this._noteKnown(chunkId, bucket, previous);
-            const write = Promise.resolve(this._writeChunk(charId, chunkId, bucket, { owned: owns, written })).then(
-                (ok) => {
-                    if (ok === false) this._evictSnapshot(chunkId, serialized);
-                    return ok;
-                }
-            );
+            const write = Promise.resolve(
+                this._writeChunk(charId, chunkId, bucket, { owned: owns, written, keepStored: restoring !== null })
+            ).then((ok) => {
+                if (ok === false) this._evictSnapshot(chunkId, serialized);
+                return ok;
+            });
             write.catch((error) => {
                 console.error(`[${this.label}] Writing chunk ${chunkId} failed:`, error);
                 this._evictSnapshot(chunkId, serialized);
@@ -2152,14 +2183,16 @@ class ChunkedHistory {
      * @param {string} charId - Whose record
      * @param {string} chunkId - Which bucket
      * @param {Array<Object>} bucket - The entries to write; empty to remove the chunk
-     * @param {{owned: boolean, written: ({json: string, count: number}|null), immediate?: boolean}} options -
-     *   Whether the store holds this character's memory (a save for anyone else folds as a plain
-     *   union, and tells memory nothing), the snapshot entry this write set, if any, and whether
-     *   to write now rather than after the debounce (default: the store's own setting)
+     * @param {{owned: boolean, written: ({json: string, count: number}|null), immediate?: boolean,
+     *   keepStored?: boolean}} options - Whether the store holds this character's memory (a save for anyone
+     *   else folds as a plain union, and tells memory nothing), the snapshot entry this write set, if any,
+     *   whether to write now rather than after the debounce (default: the store's own setting), and whether
+     *   an entry let go of here stays on disk (a restore: another tab may have put it back, and the
+     *   deletions on disk, not the ones in this tab's memory, decide on the next read)
      * @returns {Promise<boolean>} The write's outcome, settled at commit
      * @private
      */
-    _writeChunk(charId, chunkId, bucket, { owned, written, immediate = this.immediate }) {
+    _writeChunk(charId, chunkId, bucket, { owned, written, immediate = this.immediate, keepStored = false }) {
         // Taken now, not when the write lands: a character switch in between
         // replaces these maps, and the fold must judge by the ones this write
         // was made under
@@ -2198,12 +2231,12 @@ class ChunkedHistory {
                     }
                     continue;
                 }
-                if (held?.has(id)) continue;
-                if (this._tombstoned(id, entry, stones)) continue;
+                const letGo = held?.has(id) || this._tombstoned(id, entry, stones);
+                if (letGo && !keepStored) continue;
                 out = out || [...value];
                 at.set(id, out.length);
                 out.push(entry);
-                adopted.push(entry);
+                if (!letGo) adopted.push(entry);
             }
             if (!out) return empty();
             const result = this._sorted(out);

@@ -204,6 +204,33 @@ describe.each([
         expect(await reloaded()).toEqual(['s_1', 's_2', 's_3']);
     });
 
+    test('a session another tab restored survives an import that does not hold it, and the saves after it', async () => {
+        await otherTab().save('char-1', all(1, 2, 3));
+        await tracker.deleteSessions(['s_2']);
+        const other = otherTab();
+        await other.load('char-1');
+        await other.save('char-1', all(1, 2, 3), { restore: ['s_2'] });
+        expect(await reloaded()).toEqual(['s_1', 's_2', 's_3']);
+
+        await importFile(all(1));
+        expect(await reloaded()).toEqual(['s_1', 's_2', 's_3']);
+
+        // This tab carries on recording into the same day
+        await tracker.importSessions([...(await tracker.loadStoredSessions()), session(20)]);
+        await flush();
+        expect(await reloaded()).toEqual(['s_1', 's_2', 's_20', 's_3']);
+    });
+
+    test('a session deleted here and in no file stays deleted after an import', async () => {
+        await otherTab().save('char-1', all(1, 2, 3));
+        await tracker.deleteSessions(['s_2']);
+
+        await importFile(all(1, 9));
+
+        expect(await reloaded()).toEqual(['s_1', 's_3', 's_9']);
+        expect((await tracker.loadStoredSessions()).map((s) => s.id).sort()).toEqual(['s_1', 's_3', 's_9']);
+    });
+
     test("a held deletion of a file's row is marked; one of a row not in the file is left", async () => {
         const store = otherTab();
         await store.save('char-1', all(1, 2, 3, 4, 5));
