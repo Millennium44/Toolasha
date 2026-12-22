@@ -561,10 +561,14 @@ class MaxProduceable {
         const isFilterHidden = actionFilter.isFilterHidden(actionPanel);
 
         if (hideNegativeProfit && resolvedProfitPerHour !== null && resolvedProfitPerHour < 0 && !isPinned) {
-            // Hide the entire action panel (unless it's pinned)
+            // Hide the entire action panel (unless it's pinned). Marked, so clearing or changing the text
+            // filter does not bring back a tile whose stat lines still show the figures from before.
+            actionPanel.dataset.mwiProfitHidden = 'true';
             actionPanel.style.display = 'none';
             return;
-        } else if (isFilterHidden) {
+        }
+        delete actionPanel.dataset.mwiProfitHidden;
+        if (isFilterHidden) {
             // Hide the panel if filter doesn't match
             actionPanel.style.display = 'none';
             return;

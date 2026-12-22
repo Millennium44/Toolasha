@@ -340,10 +340,13 @@ class GatheringStats {
         const isFilterHidden = actionFilter.isFilterHidden(actionPanel);
 
         if (hideNegativeProfit && !hasMissingPrices && profitPerHour !== null && profitPerHour < 0 && !isPinned) {
-            // Hide the entire action panel
+            // Hide the entire action panel. Marked, so the text filter does not bring it back
+            actionPanel.dataset.mwiProfitHidden = 'true';
             actionPanel.style.display = 'none';
             return;
-        } else if (isFilterHidden) {
+        }
+        delete actionPanel.dataset.mwiProfitHidden;
+        if (isFilterHidden) {
             // Hide the panel if filter doesn't match
             actionPanel.style.display = 'none';
             return;
@@ -857,6 +860,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
 
             // Tiles this module hid for negative profit come back (a tile the filter hides stays hidden)
             for (const panel of this.actionElements.keys()) {
+                delete panel.dataset.mwiProfitHidden;
                 if (panel.style.display === 'none' && !actionFilter.isFilterHidden(panel)) panel.style.display = '';
             }
 

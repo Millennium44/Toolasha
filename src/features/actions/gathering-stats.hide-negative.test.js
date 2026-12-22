@@ -61,6 +61,7 @@ describe('gathering stats with only hide negative profit on', () => {
 
         await stats.updateStats(panel);
         expect(panel.style.display).toBe('none');
+        expect(panel.dataset.mwiProfitHidden).toBe('true');
         expect(display.textContent).toBe('');
 
         await stats.disable();
