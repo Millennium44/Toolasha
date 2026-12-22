@@ -45,8 +45,15 @@ vi.mock('../../core/config.js', () => ({
         },
     },
 }));
+const market = vi.hoisted(() => ({ listeners: [] }));
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => true, fetch: async () => {}, getPrice: () => null, on: () => () => {} },
+    default: {
+        isLoaded: () => true,
+        fetch: async () => {},
+        getPrice: () => null,
+        on: (cb) => market.listeners.push(cb),
+        off: (cb) => market.listeners.splice(market.listeners.indexOf(cb), 1),
+    },
 }));
 vi.mock('./action-panel-sort.js', () => ({
     default: {
@@ -136,5 +143,27 @@ describe('the hide-negative-profit setting redraws the tiles', () => {
         maxProduceable.disable();
         expect(listeners()).toHaveLength(0);
         redraw.mockRestore();
+    });
+});
+
+describe('a market price change redraws the tiles', () => {
+    test('once per burst, and not after disable', async () => {
+        maxProduceable.disable();
+        world.gate = null;
+        vi.useFakeTimers();
+        await maxProduceable.initialize();
+        const redraw = vi.spyOn(maxProduceable, 'updateAllCounts').mockImplementation(async () => {});
+        try {
+            expect(market.listeners).toHaveLength(1);
+            market.listeners[0]({ full: true, keys: new Set() });
+            market.listeners[0]({ full: false, keys: new Set(['/items/apple:0']) });
+            vi.advanceTimersByTime(300);
+            expect(redraw).toHaveBeenCalledTimes(1);
+            maxProduceable.disable();
+            expect(market.listeners).toHaveLength(0);
+        } finally {
+            redraw.mockRestore();
+            vi.useRealTimers();
+        }
     });
 });

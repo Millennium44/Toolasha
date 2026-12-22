@@ -582,8 +582,9 @@ class NetworthHistory {
             for (const snapshot of legacy.slice(-MAX_DETAIL_SNAPSHOTS)) {
                 if (typeof snapshot?.t === 'number') entries[detailKey(snapshot.t)] = snapshot;
             }
-            await storage.putAll(STORE_NAME, entries);
-            await storage.delete(legacyKey, STORE_NAME);
+            const written = await storage.putAll(STORE_NAME, entries);
+            // A refused or partial write keeps the array, which is the only copy; a later load tries again
+            if (written === Object.keys(entries).length) await storage.delete(legacyKey, STORE_NAME);
             if (this._generation !== generation) return [];
         }
 

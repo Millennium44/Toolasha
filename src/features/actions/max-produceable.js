@@ -12,6 +12,7 @@
 import dataManager from '../../core/data-manager.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import config from '../../core/config.js';
+import { pricesMoved } from '../../utils/price-change.js';
 import marketAPI from '../../api/marketplace.js';
 import actionPanelSort from './action-panel-sort.js';
 import actionFilter from './action-filter.js';
@@ -91,6 +92,7 @@ class MaxProduceable {
         this.itemsUpdatedHandler = null;
         this.actionCompletedHandler = null;
         this.characterSwitchingHandler = null; // Handler for character switch cleanup
+        this.pricesUpdatedHandler = null; // Handler for market price changes
         this.pricingModeHandler = null; // Handler for pricing mode changes
         this.maxProduceableSettingHandler = null; // Handler for the maxProduceable toggle
         this.profitPerHourSettingHandler = null; // Handler for the profit/hr display toggle
@@ -158,6 +160,11 @@ class MaxProduceable {
         this.characterSwitchingHandler = () => {
             this.clearAllReferences();
         };
+        // A price refresh or a newly read order book changes profit/hr and the sort; share the items timer
+        this.pricesUpdatedHandler = (change) => {
+            if (pricesMoved(change)) this.itemsUpdatedHandler();
+        };
+        marketAPI.on?.(this.pricesUpdatedHandler);
 
         // Event-driven updates (no polling needed)
         dataManager.on('items_updated', this.itemsUpdatedHandler);
@@ -561,10 +568,14 @@ class MaxProduceable {
         const isFilterHidden = actionFilter.isFilterHidden(actionPanel);
 
         if (hideNegativeProfit && resolvedProfitPerHour !== null && resolvedProfitPerHour < 0 && !isPinned) {
-            // Hide the entire action panel (unless it's pinned)
+            // Hide the entire action panel (unless it's pinned). Marked, so clearing or changing the text
+            // filter does not bring back a tile whose stat lines still show the figures from before.
+            actionPanel.dataset.mwiProfitHidden = 'true';
             actionPanel.style.display = 'none';
             return;
-        } else if (isFilterHidden) {
+        }
+        delete actionPanel.dataset.mwiProfitHidden;
+        if (isFilterHidden) {
             // Hide the panel if filter doesn't match
             actionPanel.style.display = 'none';
             return;
@@ -1137,6 +1148,11 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
                 this.buffsUpdatedHandler = null;
             }
 
+            if (this.pricesUpdatedHandler) {
+                marketAPI.off?.(this.pricesUpdatedHandler);
+                this.pricesUpdatedHandler = null;
+            }
+
             if (this.characterSwitchingHandler) {
                 dataManager.off('character_switching', this.characterSwitchingHandler);
                 this.characterSwitchingHandler = null;
@@ -1169,6 +1185,12 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             if (this.expPerHourSettingHandler) {
                 config.offSettingChange('actionPanel_showExpPerHour_production', this.expPerHourSettingHandler);
                 this.expPerHourSettingHandler = null;
+            }
+
+            // Tiles this module hid for negative profit come back (a tile the filter hides stays hidden)
+            for (const panel of this.actionElements.keys()) {
+                delete panel.dataset.mwiProfitHidden;
+                if (panel.style.display === 'none' && !actionFilter.isFilterHidden(panel)) panel.style.display = '';
             }
 
             // Clear all DOM references

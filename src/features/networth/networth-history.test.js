@@ -245,6 +245,21 @@ describe('detail snapshots are stored one key each', () => {
         expect(stored.has('networthDetail_char-1')).toBe(false);
     });
 
+    test('the old array is kept when its snapshots were not all written', async () => {
+        const legacy = [
+            { t: 1, items: { a: 1 } },
+            { t: 2, items: { b: 2 } },
+            { t: 3, items: { c: 3 } },
+        ];
+        const stored = detailStore({ 'networthDetail_char-1': legacy });
+        // A refused bulk write answers with the count that landed: here none
+        storageMock.putAll.mockImplementation(async () => 0);
+
+        await networthHistory._loadDetailHistory(networthHistory._generation, 'char-1');
+
+        expect(stored.get('networthDetail_char-1')).toEqual(legacy);
+    });
+
     test('a migrated array is read together with snapshot keys a pull already landed', async () => {
         const legacy = [{ t: 1, items: { a: 1 } }];
         detailStore({
