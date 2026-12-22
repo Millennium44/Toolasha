@@ -181,4 +181,17 @@ describe('house modal watcher does not re-render on its own writes', () => {
         expect(calls - before).toBeLessThanOrEqual(2);
         expect(modalContent.querySelectorAll('.mwi-house-to-level')).toHaveLength(1);
     });
+
+    test('a room switch that rewrites the header text node in place still re-renders', async () => {
+        const { modalContent, header } = await openPanel('Dairy Barn');
+        const before = calls;
+
+        // How React updates a lone text child: the text node's value, not the element's children
+        header.firstChild.nodeValue = 'Garden';
+        await flush();
+
+        expect(calls - before).toBeGreaterThanOrEqual(1);
+        expect(calls - before).toBeLessThanOrEqual(2);
+        expect(modalContent.querySelectorAll('.mwi-house-to-level')).toHaveLength(1);
+    });
 });
