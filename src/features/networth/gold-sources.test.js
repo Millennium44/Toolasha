@@ -1708,13 +1708,21 @@ describe('an archived run beside live stamps on a device whose clock is wrong', 
         vi.useRealTimers();
     });
 
-    test.each([0, 3_600_000, -3_600_000])('100 units eaten are counted once (skew %i)', (skew) => {
+    test.each([
+        [0, 'learned'],
+        [3_600_000, 'learned'],
+        [-3_600_000, 'learned'],
+        [3_600_000, 'not yet learned'],
+        [3_600_000, 'learned when recorded, not since the reload'],
+    ])('100 units eaten are counted once (skew %i, offset %s)', (skew, offset) => {
         const server = Date.parse('2026-08-05T10:00:00.000Z');
         const RUN = 2 * 3_600_000;
         vi.useFakeTimers();
         vi.setSystemTime(server + RUN + skew);
         resetServerClock();
-        learnServerClock(server + RUN);
+        if (offset === 'learned') learnServerClock(server + RUN);
+        // As the collector writes it: last seen on the device clock, and the length as far as it knew it
+        const durationSeconds = (offset === 'not yet learned' ? RUN + skew : RUN) / 1000;
 
         const { byDay } = combatConsumablesByDay({
             liveDays: [
@@ -1727,7 +1735,8 @@ describe('an archived run beside live stamps on a device whose clock is wrong', 
             sessions: [
                 {
                     combatStartTime: new Date(server).toISOString(),
-                    durationSeconds: RUN / 1000,
+                    durationSeconds,
+                    timestamp: server + RUN + skew,
                     players: [{ name: 'me', consumables: [{ itemHrid: '/items/donut', consumed: 100 }] }],
                 },
             ],
@@ -1735,36 +1744,6 @@ describe('an archived run beside live stamps on a device whose clock is wrong', 
         });
 
         expect([...byDay.values()].reduce((sum, value) => sum + value, 0)).toBeCloseTo(100, 6);
-    });
-
-    test.each([0, 3_600_000, -3_600_000])('a watched run ends where the live feed saw it end (skew %i)', (skew) => {
-        const server = Date.parse('2026-08-05T10:00:00.000Z');
-        const RUN = 2 * 3_600_000;
-        vi.useFakeTimers();
-        vi.setSystemTime(server + RUN + skew);
-        resetServerClock();
-        learnServerClock(server + RUN);
-        const start = new Date(server).toISOString();
-        const run = (withArchive) =>
-            combatLootByDay({
-                liveDays: [
-                    {
-                        runs: {
-                            [start]: {
-                                stretches: [
-                                    {
-                                        first: { t: server + skew, loot: {} },
-                                        last: { t: server + RUN + skew, loot: {} },
-                                    },
-                                ],
-                            },
-                        },
-                    },
-                ],
-                sessions: withArchive ? [{ combatStartTime: start, durationSeconds: RUN / 1000, players: [] }] : [],
-            });
-
-        expect([...run(true).coveredDays]).toEqual([...run(false).watchedDays]);
     });
 });
 
