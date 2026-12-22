@@ -459,8 +459,7 @@ export function getDetectedGearSettings() {
     result.enhanceSim_communityBuff = { enabled: true, level: communityLevel };
 
     // Achievement
-    // The one toggle governs every achievement buff, so any of them turns it on: most characters hold
-    // the wisdom and rare find tiers long before the enhancing success one
+    // The one toggle also gates achievement wisdom, rare find and speed, so any of those turns it on
     result.enhanceSim_achievement =
         dataManager.getAchievementBuffRatioBoost('/action_types/enhancing', '/buff_types/enhancing_success') > 0 ||
         ['wisdom', 'rare_find', 'action_speed'].some(
