@@ -1,19 +1,28 @@
-/**
+/** @vitest-environment happy-dom
+ *
  * A backup file imported after the sessions it holds were deleted or cleared. The import writes them, and the
  * deletion record dropped them again on the next read while the dialog had said "Import complete".
  *
- * Worst failure pinned: history the player restored from their own file, gone on reload.
+ * Worst failure pinned: a stored session lost for good by an import. Mild: a deleted one coming back.
+ * Everything goes through the viewer's real import, over the real tracker and store.
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const storageMock = vi.hoisted(() => {
     const store = new Map();
+    /** Faults a test switches on */
+    const fault = { listing: false, tombWrite: false, gate: null };
     return {
         store,
+        fault,
         isQuotaExceeded: () => false,
         get: async (key, storeName, fallback) => (store.has(key) ? structuredClone(store.get(key)) : fallback),
         set: async (key, value, storeName, immediate, options) => {
+            if (key.includes('Tomb_')) {
+                if (fault.gate) await fault.gate;
+                if (fault.tombWrite) return false;
+            }
             const fold = options?.fold;
             const next = fold ? (fold(store.get(key), value) ?? value) : value;
             store.set(key, structuredClone(next));
@@ -25,7 +34,7 @@ const storageMock = vi.hoisted(() => {
             return true;
         },
         getAllKeys: async () => [...store.keys()],
-        tryGetAllKeys: async () => [...store.keys()],
+        tryGetAllKeys: async () => (fault.listing ? null : [...store.keys()]),
         putAll: async (storeName, entries) => {
             for (const [key, value] of Object.entries(entries)) store.set(key, structuredClone(value));
             return Object.keys(entries).length;
@@ -42,19 +51,34 @@ vi.mock('../../core/websocket.js', () => ({
     default: { on: () => {}, off: () => {}, onSocketEvent: () => {}, offSocketEvent: () => {} },
 }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getItemDetails: () => null, getCurrentCharacterId: () => 'char-1', on: () => {}, off: () => {} },
+    default: {
+        getItemDetails: () => null,
+        getCurrentCharacterId: () => 'char-1',
+        getCurrentCharacterGameMode: () => 'standard',
+        getInitClientData: () => ({ itemDetailMap: {}, actionDetailMap: {} }),
+        getSkills: () => [],
+        getEquipment: () => new Map(),
+        getActionDrinkSlots: () => [],
+        on: () => {},
+        off: () => {},
+    },
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: () => 0,
     getItemPrices: () => null,
+    getItemPriceInfo: () => ({ price: null, source: 'book', estimated: false }),
+    getPricingMode: () => 'ask',
 }));
 
 const { coinifyHistoryTracker } = await import('./coinify-history-tracker.js');
 const { transmuteHistoryTracker } = await import('./transmute-history-tracker.js');
 const { decomposeHistoryTracker } = await import('./decompose-history-tracker.js');
 const { createAlchemySessionStore } = await import('./alchemy-session-store.js');
-const { planAlchemyImportMerge } = await import('./alchemy-session-import.js');
+const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
+const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
+const { decomposeHistoryViewer } = await import('./decompose-history-viewer.js');
+const { buildAlchemyBackupEnvelope } = await import('./alchemy-session-import.js');
 const { mergeTombstones } = await import('../../utils/chunked-history.js');
 
 const AUG_4 = Date.UTC(2026, 7, 4, 9);
@@ -65,36 +89,43 @@ const session = (n) => ({
     totalSuccesses: 1,
     inputItemHrid: '/items/cheese',
     results: {},
+    lastActivityTime: AUG_4 + n * 60_000,
     trackerVersion: 99,
 });
 
+const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+
 describe.each([
-    ['coinify', coinifyHistoryTracker, 'coinifySessions'],
-    ['transmute', transmuteHistoryTracker, 'transmuteSessions'],
-    ['decompose', decomposeHistoryTracker, 'decomposeSessions'],
-])('%s: importing a backup of removed sessions', (kind, tracker, baseKey) => {
-    const file = [session(1), session(2), session(3)];
-    /** What a fresh page reads */
-    const reloaded = async () =>
-        (await createAlchemySessionStore(baseKey, 'reload').load('char-1')).map((s) => s.id).sort();
-    const importFile = async () => {
-        const plan = planAlchemyImportMerge(await tracker.loadStoredSessions(), structuredClone(file));
-        expect(await tracker.importSessions(plan.merged)).toBe(true);
-    };
+    ['coinify', coinifyHistoryTracker, coinifyHistoryViewer, 'coinifySessions'],
+    ['transmute', transmuteHistoryTracker, transmuteHistoryViewer, 'transmuteSessions'],
+    ['decompose', decomposeHistoryTracker, decomposeHistoryViewer, 'decomposeSessions'],
+])('%s: importing a backup file', (kind, tracker, viewer, baseKey) => {
+    const tombKey = `${baseKey}RecTomb_char-1`;
+    const all = (...ns) => ns.map(session);
+    /** Another tab's store over the same disk */
+    const otherTab = () => createAlchemySessionStore(baseKey, 'other');
+    const reloaded = async () => (await otherTab().load('char-1')).map((s) => s.id).sort();
+    const stones = () => storageMock.store.get(tombKey) || {};
+    const alerts = () => globalThis.alert.mock.calls.map((c) => c[0]).join('\n');
+    const importFile = (sessions) =>
+        viewer.importBackupText(JSON.stringify(buildAlchemyBackupEnvelope({ kind, characterId: 'char-1', sessions })));
 
     beforeEach(async () => {
+        Object.assign(storageMock.fault, { listing: false, tombWrite: false, gate: null });
+        // Forgets the store's memory, so each test starts unread
         await tracker.clearHistory();
         storageMock.store.clear();
         tracker.characterId = 'char-1';
-        await tracker.importSessions(structuredClone(file));
+        globalThis.confirm = vi.fn(() => true);
+        globalThis.alert = vi.fn();
     });
 
     test('after Clear, the restored sessions survive a reload and an older deletion record', async () => {
+        await otherTab().save('char-1', all(1, 2, 3));
         await tracker.clearHistory();
-        const tombKey = `${baseKey}RecTomb_char-1`;
         const cleared = structuredClone(storageMock.store.get(tombKey));
 
-        await importFile();
+        await importFile(all(1, 2, 3));
 
         expect(await reloaded()).toEqual(['s_1', 's_2', 's_3']);
         // The gist still lists the clear: folding it back must not win over the restore
@@ -103,11 +134,90 @@ describe.each([
     });
 
     test('after one delete, that session comes back and stays', async () => {
+        await otherTab().save('char-1', all(1, 2, 3));
         await tracker.deleteSessions(['s_2']);
         expect(await reloaded()).toEqual(['s_1', 's_3']);
 
-        await importFile();
+        await importFile(all(1, 2, 3));
 
         expect(await reloaded()).toEqual(['s_1', 's_2', 's_3']);
+    });
+
+    test('an unreadable history refuses the import and keeps every stored session', async () => {
+        await otherTab().save('char-1', all(1, 2, 3, 4, 5));
+        storageMock.fault.listing = true;
+        globalThis.confirm = vi.fn(() => true);
+        const load = vi.spyOn(tracker, 'loadStoredSessions');
+        load.mockImplementationOnce(async (...args) => {
+            load.mockRestore();
+            const out = await tracker.loadStoredSessions(...args);
+            // The fault is over by the time anything is written
+            storageMock.fault.listing = false;
+            return out;
+        });
+
+        await importFile(all(1, 9));
+
+        expect(alerts()).toContain('could not be read');
+        expect(globalThis.confirm).not.toHaveBeenCalled();
+        expect(await reloaded()).toEqual(['s_1', 's_2', 's_3', 's_4', 's_5']);
+        expect(stones()).toEqual({});
+    });
+
+    test('a session recorded while the import is writing is kept', async () => {
+        await otherTab().save('char-1', all(1, 2, 3));
+        await tracker.deleteSessions(['s_2']);
+        let open;
+        storageMock.fault.gate = new Promise((resolve) => (open = resolve));
+
+        const importing = importFile(all(1, 2, 3));
+        await flush();
+        const recording = tracker.importSessions([...(await tracker.loadStoredSessions()), session(20)]);
+        await flush();
+        open();
+        storageMock.fault.gate = null;
+        await Promise.all([importing, recording]);
+
+        expect(await reloaded()).toEqual(['s_1', 's_2', 's_20', 's_3']);
+    });
+
+    test('a deletion record that does not write is reported as a partial import', async () => {
+        await otherTab().save('char-1', all(1, 2, 3));
+        await tracker.deleteSessions(['s_2']);
+        storageMock.fault.tombWrite = true;
+
+        await importFile(all(1, 2, 3));
+
+        expect(alerts()).toContain('only partly saved');
+        expect(alerts()).not.toContain('Import complete');
+    });
+
+    test('a session another tab deleted is restored from the file', async () => {
+        await otherTab().save('char-1', all(1, 2, 3));
+        await tracker.loadStoredSessions();
+        const other = otherTab();
+        await other.load('char-1');
+        await other.save('char-1', all(1, 3), { deleted: all(2) });
+
+        await importFile(all(1, 2, 3));
+
+        expect(await reloaded()).toEqual(['s_1', 's_2', 's_3']);
+    });
+
+    test("a held deletion of a file's row is marked; one of a row not in the file is left", async () => {
+        const store = otherTab();
+        await store.save('char-1', all(1, 2, 3, 4, 5));
+        await store.save('char-1', all(1, 5), { deleted: all(2, 3, 4) });
+        // The deletions arrived beside rows still held: too many to apply, so they are refused
+        for (const key of storageMock.store.keys()) {
+            if (!key.includes('Tomb_')) storageMock.store.set(key, all(1, 2, 3, 4, 5));
+        }
+
+        await importFile(all(2, 9));
+
+        expect(stones().s_2.restored).toBe(true);
+        expect(stones().s_3.restored).toBeUndefined();
+        expect(stones().s_4.restored).toBeUndefined();
+        expect(await reloaded()).toContain('s_2');
     });
 });

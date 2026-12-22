@@ -1415,9 +1415,11 @@ class ChunkedHistory {
      * @param {Object} stones - The map to write
      * @param {Map<string, number>} [revived] - Stones this store removed on purpose, to keep out of the fold
      * @returns {Promise<*>} The write, for callers that must await it
+     * @param {Array<Object>} [restored] - Entries being put back on purpose: a deletion of one, held or only
+     *   stored, is written as a restore mark
      * @private
      */
-    _writeTombs(charId, stones, revived = this._revived) {
+    _writeTombs(charId, stones, revived = this._revived, restored = null) {
         const key = this.tombKey(charId);
         const seen = this._seenStones.get(charId) || {};
         // An empty map is written as `{}`, never deleted: sync carries whole keys, so a deleted key is still in the
@@ -1428,8 +1430,11 @@ class ChunkedHistory {
         // Either kind leaves out the stones another tab took off disk since this store read them
         // (`withoutClearedStones`): writing them back would hide entries the gist restored, for every device
         const write = storage.set(key, stones, this.storeName, this.immediate, {
-            fold: (stored, value) =>
-                withoutClearedStones(this.liveSafe ? foldTombstones(stored, value, revived) : value, stored, seen),
+            fold: (stored, value) => {
+                const map = this.liveSafe ? foldTombstones(stored, value, revived) : value;
+                const out = withoutClearedStones(map, stored, seen);
+                return (restored && this._stonesWithout(stonesOf(out), restored)) || out;
+            },
         });
         return Promise.resolve(write).catch((error) => {
             console.error(`[${this.label}] Writing the deletion record failed:`, error);
@@ -1748,6 +1753,9 @@ class ChunkedHistory {
      *   window sliding). Each is tombstoned whatever its position in the order, which the interior-only rule
      *   cannot promise for the oldest or newest entry or for the last one left; an entry still in the list
      *   is not touched. For a history that never prunes itself, so every removal is a deliberate one
+     * @param {Array<string>} [options.restore] - Identities a file restore puts back: their deletions become restore
+     *   marks, and no held entry is removed. Answers `false` when the history was not readable, `'partial'` when the
+     *   entries were saved but the deletion record was not
      * @param {function(boolean): void} [options.onLanded] - Called once every write this save queued
      *   (and any earlier write still in flight) has settled, with whether all of them landed. The
      *   returned promise resolves at QUEUE time for a debounced store, so it cannot say whether the
@@ -1760,6 +1768,10 @@ class ChunkedHistory {
         // The caller's list was built on a read that failed, so it never held what is stored. If the read
         // below now works, what the list lacks is history it was never handed, not a deletion
         const builtUnread = this.wasUnreadable(charId);
+        /** Identities a restore puts back; such a save never removes an entry this store holds */
+        const restoring = Array.isArray(options.restore) ? new Set(options.restore) : null;
+        // A restore planned against a read that failed was planned against nothing: refused, nothing written
+        if (restoring && builtUnread) return false;
 
         // A save before any read has nothing to diff against, and taking the
         // list as the whole truth would delete every chunk it does not mention
@@ -1795,7 +1807,26 @@ class ChunkedHistory {
 
         const handed = Array.isArray(entries) ? entries : [];
         const unseen = owns && builtUnread ? this._adoptUnseen(handed, options.deleted) : [];
-        const list = owns ? this._withAdopted(handed) : handed;
+        if (restoring && !owns) return false;
+        let list = owns ? this._withAdopted(handed) : handed;
+        let marks = null;
+        if (restoring) {
+            // All of this stays synchronous up to the writes, so no other save can land in between
+            const listed = new Set(list.map((entry) => this._identity(entry)));
+            list = [...list, ...this._entries.filter((entry) => !listed.has(this._identity(entry)))];
+            const rows = list.filter((entry) => restoring.has(this._identity(entry)));
+            const marked = this._stonesWithout(this._tombs, rows);
+            if (marked) Object.assign(this._tombs, marked);
+            // Marked again against the stored map inside the write: another tab's deletion is only there
+            marks = this._writeTombs(charId, this._tombs, this._revived, rows);
+            // And its chunk may have been rewritten by that tab, so an unchanged serialization proves nothing
+            for (const row of rows) snapshot.delete(String(this.groupOf(row)));
+        }
+        const outcome = async () => {
+            if (!marks) return true;
+            const ok = await marks;
+            return ok === false || ok === undefined ? 'partial' : true;
+        };
         const before = owns ? this._entries : [];
         if (owns) {
             this._entries = this._sorted(list);
@@ -1808,7 +1839,7 @@ class ChunkedHistory {
             );
             this._notifyLanded(options.onLanded, [legacyWrite]);
             this._handOver(charId, unseen);
-            return true;
+            return outcome();
         }
 
         const grouped = this._group(list);
@@ -1892,30 +1923,7 @@ class ChunkedHistory {
         this._handOver(charId, unseen);
 
         if (pending.length > 0) await Promise.all(pending);
-        return true;
-    }
-
-    /**
-     * A save that puts entries back on purpose (a backup file import): an entry this store does not hold has any
-     * deletion covering it replaced by a restore mark first. A plain `save` writes such a row, and the next
-     * read drops it again as deleted.
-     * @param {string} charId - Whose history
-     * @param {Array<Object>} entries - The whole history to store, as for `save`
-     * @returns {Promise<boolean>} As `save` answers
-     */
-    async saveRestoring(charId, entries) {
-        if (!charId) return false;
-        const held = new Set((await this.load(charId)).map((entry) => this._identity(entry)));
-        // Only a committed read of this character has its deletions in memory
-        if (this._loaded && this._charId === charId) {
-            const added = (entries || []).filter((entry) => !held.has(this._identity(entry)));
-            const marked = this._stonesWithout(this._tombs, added);
-            if (marked) {
-                this._tombs = marked;
-                await this._writeTombs(charId, marked);
-            }
-        }
-        return this.save(charId, entries);
+        return outcome();
     }
 
     /**

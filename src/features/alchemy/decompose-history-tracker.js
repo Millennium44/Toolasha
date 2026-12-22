@@ -798,18 +798,25 @@ class DecomposeHistoryTracker {
     }
 
     /**
+     * @returns {boolean} Whether the last read of the stored history failed, so an empty list means nothing
+     */
+    storedHistoryUnreadable() {
+        return sessionStore.wasUnreadable(this.getCharacterScope());
+    }
+
+    /**
      * Persist a merged sessions array from a JSON backup import (see
      * `alchemy-session-import.js`). The caller has already computed the merge
      * against `loadStoredSessions()`'s result, so this writes the merged array
      * whole, the same way a delete writes its kept list.
      *
      * @param {Array} sessions - The merged sessions to store
-     * @returns {Promise<boolean>} Whether the write landed
+     * @param {Array<string>} [restore] - Ids of the sessions the file holds (see `save`'s `restore`)
+     * @returns {Promise<boolean|string>} Whether the write landed; `'partial'` when only the sessions did
      */
-    async importSessions(sessions) {
+    async importSessions(sessions, restore) {
         try {
-            // Restoring: a session this device deleted or cleared would otherwise be dropped again on the next read
-            return (await sessionStore.saveRestoring(this.getCharacterScope(), sessions)) !== false;
+            return await sessionStore.save(this.getCharacterScope(), sessions, { restore });
         } catch (error) {
             console.error('[DecomposeHistoryTracker] Failed to save imported sessions:', error);
             return false;
