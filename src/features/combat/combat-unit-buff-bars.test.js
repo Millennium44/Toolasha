@@ -17,6 +17,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { observeMessage, resetServerClock } from '../../core/server-clock.js';
 
 const opts = vi.hoisted(() => ({
     enabled: true,
@@ -1090,5 +1091,36 @@ describe('lifecycle', () => {
         feature.initialize();
         expect(opts.ws.get('new_battle') || []).toHaveLength(0);
         expect(opts.handlers).toHaveLength(0);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+    };
+
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a buff cast a second ago has its own seconds left on this device', () => {
+        learn();
+        const map = { '/buff_uniques/x': { startTime: at(-1000), duration: 20e9 } };
+        const abilities = { '/abilities/x': { abilityEffects: [{ buffs: [{ uniqueHrid: '/buff_uniques/x' }] }] } };
+
+        const [effect] = readBuffMap(map, Date.now(), abilities).values();
+
+        expect(effect.expiresAt - Date.now()).toBe(19_000);
     });
 });

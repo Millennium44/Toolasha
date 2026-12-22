@@ -26,6 +26,8 @@ vi.mock('./config.js', () => ({
 
 const { observeMessage, resetServerClock } = await import('./server-clock.js');
 const { liveRunSeconds } = await import('../utils/combat-run-clock.js');
+const { getScrollBuffRemainingSeconds } = await import('../utils/scroll-buff.js');
+const { reflectFromBuffMap } = await import('../utils/reflect-state.js');
 const { forecastLabyrinthEntries } = await import('../features/notifications/labyrinth-entry-forecast.js');
 
 const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
@@ -53,6 +55,26 @@ describe.each([
     test('a combat run that started ten minutes ago has run ten minutes', () => {
         learn();
         expect(liveRunSeconds({ combatStartTime: at(-10 * MINUTE) })).toBe(600);
+    });
+
+    test('a scroll buff with half an hour left says so', () => {
+        learn();
+        game.buffs = [{ hrid: '/buff_types/wisdom', expiresAt: at(30 * MINUTE), characterID: 'me' }];
+        expect(getScrollBuffRemainingSeconds('/items/scroll_of_wisdom')).toBe(1800);
+    });
+
+    test('a reflect buff cast a second ago is still up, and one long over is not', () => {
+        learn();
+        const buff = (ms) => ({
+            '/buff_uniques/fierce_aura_reflect': { startTime: at(ms), duration: 20e9 },
+        });
+        const map = {
+            '/abilities/spike_shell': {
+                abilityEffects: [{ buffs: [{ uniqueHrid: '/buff_uniques/fierce_aura_reflect', duration: 20e9 }] }],
+            },
+        };
+        expect(reflectFromBuffMap(buff(-1000), Date.now(), map)).toBe('/abilities/spike_shell');
+        expect(reflectFromBuffMap(buff(-MINUTE), Date.now(), map)).toBeNull();
     });
 
     test('a labyrinth entry due in two hours is due in two hours', () => {

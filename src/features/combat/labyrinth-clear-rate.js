@@ -121,6 +121,7 @@ import { labyrinthCratesInForce, labyrinthRunStamp } from '../../utils/labyrinth
 import { readScopedChecked } from '../../utils/character-key.js';
 import { getLiveFloor, isLedgerRecording } from './labyrinth-live-floor.js';
 import { judgeSkip, SKIP_BEACONS_MAX_DEFAULT } from './labyrinth-skip-beacons.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /**
  * Re-exported from the modules they now live in, so importers that have always
@@ -2975,7 +2976,7 @@ class LabyrinthClearRate {
         if (typeof progress?.timeoutAt !== 'string') return null;
         const deadlineMs = Date.parse(progress.timeoutAt);
         if (!Number.isFinite(deadlineMs)) return null;
-        const remainingMs = deadlineMs - nowMs;
+        const remainingMs = localTimeOf(deadlineMs) - nowMs;
         if (remainingMs <= 0 || remainingMs > ROOM_DURATION * 1000 + ROOM_DEADLINE_SLACK_MS) return null;
         return Math.floor(remainingMs / actionTimeMs);
     }
