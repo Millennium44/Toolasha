@@ -86,7 +86,7 @@ const {
 } = await import('./combat-session-history.js');
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { entriesOf } = await import('../../utils/cleared-record.js');
-const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
 const { resetOwnClear } = await import('../../utils/cleared-record.js');
 
 const session = (start, names = ['Millennium44'], loot = {}, experience = {}) => ({
@@ -830,7 +830,7 @@ describe('a run archived against a Clear made on a device with another clock', (
     const clockAheadBy = (skew, serverMs) => {
         resetServerClock();
         vi.setSystemTime(serverMs + skew);
-        noteServerStamp(serverMs, serverMs + skew);
+        learnServerClock(serverMs, serverMs + skew);
     };
 
     test.each([
@@ -869,7 +869,7 @@ describe('a run archived against a Clear made on a device with another clock', (
         await clearSessions();
         // The server's time is learned, and a run is archived two seconds later
         vi.setSystemTime(T + 182_000);
-        noteServerStamp(T + 2_000, T + 182_000);
+        learnServerClock(T + 2_000, T + 182_000);
         await archiveSession(session('2026-08-04T23:59:00Z'));
 
         expect(starts(await loadSessions())).toEqual(['2026-08-04T23:59:00Z']);

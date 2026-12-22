@@ -20,6 +20,8 @@
  * estimator this shares its arithmetic with.
  */
 
+import { serverNow } from '../core/server-clock.js';
+
 /** The book only ever sends this many listings per side */
 const VISIBLE_LISTINGS = 20;
 
@@ -69,7 +71,7 @@ export function queueAt(listings, price) {
     // Nothing has arrived since the newest listing when it arrived a moment ago,
     // which extrapolates to exactly the visible depth — a real answer, not an
     // inapplicable one, so it still counts as estimated
-    const sinceLast = Math.max(0, Date.now() - new Date(rows[VISIBLE_LISTINGS - 1].createdTimestamp).getTime());
+    const sinceLast = Math.max(0, serverNow() - new Date(rows[VISIBLE_LISTINGS - 1].createdTimestamp).getTime());
 
     // Ranged Way Idle's formula: the window covers a known stretch of time, and
     // the rest of the queue is assumed to have arrived at the same rate

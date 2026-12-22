@@ -51,7 +51,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 const { EnhancementCalibration, mergeEnhancementRecords } = await import('./enhancement-calibration.js');
-const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
 
 /**
  * A completed session whose prediction carries its distribution.
@@ -458,7 +458,7 @@ describe('a record stamped on the server clock', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         resetServerClock();
         vi.setSystemTime(SERVER + skew);
-        noteServerStamp(SERVER, SERVER + skew);
+        learnServerClock(SERVER, SERVER + skew);
         // The session's own clock is this device's: the end it noted reads `skew` ahead of the server's
         await calibration.recordCompletion(completedSession({ endTime: SERVER + skew - 5_000 }));
 
@@ -470,7 +470,7 @@ describe('a record stamped on the server clock', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         resetServerClock();
         vi.setSystemTime(SERVER + 8_000);
-        noteServerStamp(SERVER, SERVER + 8_000);
+        learnServerClock(SERVER, SERVER + 8_000);
         await calibration.recordCompletion(completedSession({ endTime: SERVER + 3_000 }));
         await calibration.recordCompletion(completedSession({ id: 'session_2', endTime: 0 }));
 

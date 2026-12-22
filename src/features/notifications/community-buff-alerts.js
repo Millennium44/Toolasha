@@ -45,6 +45,7 @@ import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { timeReadable } from '../../utils/formatters.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /** Master switch; nothing below it is consulted while this is off */
 export const MASTER_SETTING = 'notifications_communityBuffExpiring';
@@ -252,7 +253,7 @@ class CommunityBuffAlerts {
         const expiresAt = Date.parse(buff.expireTime ?? '');
         if (!Number.isFinite(expiresAt)) return;
 
-        const msLeft = expiresAt - now;
+        const msLeft = localTimeOf(expiresAt) - now;
         // Already gone is not "about to go" — there is nothing left to save
         if (msLeft <= 0 || msLeft > leadMs) return;
 

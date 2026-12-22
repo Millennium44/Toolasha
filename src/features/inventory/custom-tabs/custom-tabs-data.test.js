@@ -1823,7 +1823,7 @@ describe('a device whose clock runs ahead (#1209)', () => {
 
     test('its move-out tombstone loses to a later re-add on a correct clock', async () => {
         const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
-        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../../core/server-clock.js');
         const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
         const base = (items) => ({
             version: 1,
@@ -1835,7 +1835,7 @@ describe('a device whose clock runs ahead (#1209)', () => {
         vi.useFakeTimers();
         vi.setSystemTime(T + 2 * HOUR);
         resetServerClock();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
         const removedOnA = removeItem(base(['/items/x']), 't', '/items/x');
 
         // Device B, on a correct clock, puts the item back 30 minutes later
@@ -1864,11 +1864,11 @@ describe('a stamp held from before the clock was corrected (#1209)', () => {
     });
 
     test('a later rename is dated after the future stamp it follows', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../../core/server-clock.js');
         vi.useFakeTimers();
         vi.setSystemTime(T + 2 * HOUR);
         resetServerClock();
-        noteServerStamp(T, Date.now());
+        learnServerClock(T, Date.now());
         const held = T + 2 * HOUR;
         const next = renameTab(config({ updatedAt: held }), 't', 'renamed');
         expect(next.tabs[0].updatedAt).toBeGreaterThan(held);
@@ -1876,7 +1876,7 @@ describe('a stamp held from before the clock was corrected (#1209)', () => {
 
     test('a re-add after a removal stamped on the uncorrected fast clock wins at the peer', async () => {
         const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
-        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../../core/server-clock.js');
         const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
         vi.useFakeTimers();
         vi.setSystemTime(T + 2 * HOUR);
@@ -1885,7 +1885,7 @@ describe('a stamp held from before the clock was corrected (#1209)', () => {
         const removed = removeItem(before, 't', '/items/x');
         // The first action_completed arrives; the clock is now known to be 2 h fast
         vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
-        noteServerStamp(T + 60 * 1000, Date.now());
+        learnServerClock(T + 60 * 1000, Date.now());
         const readded = addItem(removed, 't', '/items/x');
 
         // Dated after the removal it undoes, not level with it: a tie is settled by whichever copy a fold reads first
@@ -1896,12 +1896,12 @@ describe('a stamp held from before the clock was corrected (#1209)', () => {
 
     test('a removal after a rename stamped on the fast clock stays removed against the pre-removal copy', async () => {
         const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
-        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../../core/server-clock.js');
         const merge = mergeForKey('settings', 'char1_inventoryTabs_config').mergeForPull;
         vi.useFakeTimers();
         vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
         resetServerClock();
-        noteServerStamp(T + 60 * 1000, Date.now());
+        learnServerClock(T + 60 * 1000, Date.now());
         // Renamed before the offset was known: its updatedAt is 2 h ahead of the corrected clock
         const before = config({ updatedAt: T + 2 * HOUR, itemsUpdatedAt: 100, items: ['/items/x'] });
         const removed = removeItem(before, 't', '/items/x');
@@ -1912,11 +1912,11 @@ describe('a stamp held from before the clock was corrected (#1209)', () => {
     });
 
     test('a reorder after one stamped on the fast clock is dated after it', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../../core/server-clock.js');
         vi.useFakeTimers();
         vi.setSystemTime(T + 2 * HOUR + 60 * 1000);
         resetServerClock();
-        noteServerStamp(T + 60 * 1000, Date.now());
+        learnServerClock(T + 60 * 1000, Date.now());
         const held = T + 2 * HOUR;
         const two = {
             version: 1,

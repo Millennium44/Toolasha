@@ -176,7 +176,7 @@ import replayCheck, {
     NOISE_QUIET_PCT,
 } from './combat-replay-check.js';
 import combatRecorder from './combat-recorder.js';
-import { noteServerStamp, resetServerClock } from '../../core/server-clock.js';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 import { clearStamp, resetOwnClear } from '../../utils/cleared-record.js';
 import { resetRecordTargetCache } from './combat-record-control.js';
 import { ROW_COLORS } from '../../utils/overlay-format.js';
@@ -3902,7 +3902,7 @@ describe('stamps taken on the server clock', () => {
     const clockOut = (skew) => {
         resetServerClock();
         vi.setSystemTime(SERVER + skew);
-        noteServerStamp(SERVER, SERVER + skew);
+        learnServerClock(SERVER, SERVER + skew);
     };
 
     beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
@@ -3939,7 +3939,7 @@ describe('stamps taken on the server clock', () => {
         vi.setSystemTime(SERVER + 180_000);
         clearStamp();
         vi.setSystemTime(SERVER + 185_000);
-        noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+        learnServerClock(SERVER + 5_000, SERVER + 185_000);
         const first = historyEntry(comparison());
         const second = historyEntry(comparison());
         expect(second.at).toBeGreaterThan(first.at);

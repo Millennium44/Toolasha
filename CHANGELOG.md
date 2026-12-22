@@ -6,6 +6,15 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Timers on a device whose clock is wrong
+
+When your device clock is off by more than a minute, these are now right once an action has completed:
+
+- Combat per-hour figures, buff countdowns and the labyrinth room deadline.
+- Task and labyrinth entry timers, and community buff warnings.
+- Level-up and trial-start alerts, which a fast clock could drop.
+- Listing ages and queue estimates in the market.
+
 ### Counts filled into boxes
 
 - Time buttons and the target level calculator fill counts from your current level and speed, not those from when the panel opened.

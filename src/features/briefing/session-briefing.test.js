@@ -16,6 +16,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 /** Everything the collector reads, swapped between tests */
 const game = vi.hoisted(() => ({
@@ -1209,5 +1210,33 @@ describe('a switch landing while the listing baseline is read', () => {
         }
 
         expect(game.stored.has('sessionBriefingListings_char-1')).toBe(false);
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        learnServerClock(SERVER);
+    };
+
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a community buff ending in ten minutes is ten minutes away on this device', () => {
+        learn();
+        game.communityBuffs = [{ hrid: '/community_buff_type/experience', expireTime: at(600_000) }];
+
+        expect(collectFacts(Date.now()).buffs[0].expiresAt - Date.now()).toBe(600_000);
     });
 });

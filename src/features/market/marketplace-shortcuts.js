@@ -18,6 +18,7 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { isMobileMode } from '../../utils/mobile.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { GAME } from '../../utils/selectors.js';
+import { serverNow } from '../../core/server-clock.js';
 
 /** Press events kept inside the portaled panel so the game's click-away closer never sees them. */
 const PANEL_PRESS_EVENTS = ['touchstart', 'touchend', 'mousedown', 'mouseup', 'pointerdown', 'pointerup'];
@@ -264,7 +265,7 @@ class MarketplaceShortcuts {
                     : orderBooks[enhancementLevel];
                 const topAsk = orderBook?.asks?.[0];
                 if (topAsk?.createdTimestamp) {
-                    const ageMs = Date.now() - new Date(topAsk.createdTimestamp).getTime();
+                    const ageMs = serverNow() - new Date(topAsk.createdTimestamp).getTime();
                     if (ageMs > 0) {
                         const ageStr = formatRelativeTime(ageMs);
                         ageHtml = `<div style="font-size: 0.7em; opacity: 0.7; margin-top: 1px;">Top ask: ~${ageStr}</div>`;
