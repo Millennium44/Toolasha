@@ -10,10 +10,6 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - The net worth history keeps the reading that shows coins going into or out of a buy order, even when your total did not change.
 
-### Combat runs saved once
-
-- A combat run that carries on after a character switch appears once in saved sessions instead of twice.
-
 ### Reset Order with a filter on
 
 - Reset Order in the marketplace puts every item back in the game's order, including ones a filter was hiding when you sorted.

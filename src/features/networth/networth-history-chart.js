@@ -67,7 +67,8 @@ export const CHART_BUTTON_ID = 'mwi-networth-chart-btn';
  * figures, however many hourly readings it held. That is a flat line, not a gap. Two neighboring points
  * that differ and are more than the threshold apart cannot both have been taken by hourly readings with
  * nothing between them kept, so the readings between them are missing (Toolasha was not running).
- * The same test as the compaction decides "unchanged": the total, and the tax where both are stamped.
+ * "Unchanged" here is the total, and the tax where both are stamped. The compaction compares the category figures
+ * too, but older builds did not: history they compacted has pairs that differ only there, and those are no gap.
  * @param {{t: number, total: number, tax?: number}} previous - The earlier point
  * @param {{t: number, total: number, tax?: number}} next - The later point
  * @returns {boolean} True when the line should break between them
