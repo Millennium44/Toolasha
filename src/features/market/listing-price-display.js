@@ -378,9 +378,11 @@ class ListingPriceDisplay {
      * @param {Object} listing - Listing data
      */
     handleListing(listing) {
-        // Filter out cancelled and fully claimed listings
+        // Filter out cancelled, expired and fully claimed listings. The data manager drops an expiry at
+        // once, so keeping one here leaves the row count unmatched and the table without its columns
         if (
             listing.status === '/market_listing_status/cancelled' ||
+            listing.status === '/market_listing_status/expired' ||
             (listing.status === '/market_listing_status/filled' &&
                 listing.unclaimedItemCount === 0 &&
                 listing.unclaimedCoinCount === 0)

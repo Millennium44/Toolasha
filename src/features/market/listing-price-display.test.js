@@ -751,6 +751,14 @@ describe('a login snapshot sent again on a reconnect', () => {
         expect(held()).toEqual([1, 3]);
     });
 
+    test('an expired listing leaves with its update, as it leaves the data manager list', () => {
+        login([buildPlacedListing({ id: 1 }), buildPlacedListing({ id: 2 })]);
+        handlers.market_listings_updated({
+            endMarketListings: [buildPlacedListing({ id: 2, status: '/market_listing_status/expired' })],
+        });
+        expect(held()).toEqual([1]);
+    });
+
     test('a login of a character no longer current changes nothing', () => {
         login([buildPlacedListing({ id: 1 })]);
         login([buildPlacedListing({ id: 8 })], null, 900777);
