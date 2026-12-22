@@ -1349,3 +1349,69 @@ describe('a character switch in the middle of an attempt', () => {
         expect(state.calls.at(-1)).toEqual(['success', 5, 6, false]);
     });
 });
+
+describe('a completion from another queue action, with no queue update in between', () => {
+    test('ends the stored run where it was last seen and is not scored into it', async () => {
+        state.current = {
+            id: 'old',
+            itemHrid: '/items/enchanted_cloak_refined',
+            targetLevel: 15,
+            protectFrom: 2,
+            currentLevel: 9,
+            totalXP: 0,
+            lastUpdateTime: 5000,
+            lastAttempt: { actionId: 'a1', level: 9, currentCount: 40, timestamp: 5000 },
+        };
+
+        // Reconnected: the queue now holds another copy of the same item under a new action
+        const next = attempt(3, 7);
+        next.endCharacterAction.id = 'a2';
+        await state.handlers.action_completed(next);
+
+        expect(state.calls[0]).toEqual(['finalize', 5000]);
+        expect(state.calls[1][0]).toBe('start');
+        expect(state.calls.some(([kind]) => kind === 'success' || kind === 'failure')).toBe(false);
+    });
+});
+
+describe('a queue update after a session changed hands with no queue update', () => {
+    const row = (id, ordinal) => cachedEnhanceAction({ id, ordinal });
+    const completion = (id, level, count) => {
+        const message = attempt(level, count);
+        message.endCharacterAction.id = id;
+        return message;
+    };
+    const queueBehindB = async () => {
+        state.actions = [row('a2', 1), row('a3', 2)];
+        await state.handlers.actions_updated({ endCharacterActions: [row('a3', 2)] });
+    };
+    const trackA = async () => {
+        state.actions = [row('a1', 0)];
+        await state.handlers.actions_updated({ endCharacterActions: [row('a1', 0)] });
+        await state.handlers.action_completed(completion('a1', 5, 1));
+        trackerMock.finalizeCurrentSession.mockClear();
+    };
+
+    test('the session started for the new run is not ended mid-run', async () => {
+        await trackA();
+        // Reconnected: a2 replaced a1 and no actions_updated said so
+        await state.handlers.action_completed(completion('a2', 3, 7));
+        expect(trackerMock.finalizeCurrentSession).toHaveBeenCalledTimes(1);
+
+        await queueBehindB();
+
+        expect(trackerMock.finalizeCurrentSession).toHaveBeenCalledTimes(1);
+    });
+
+    test('nor is a session extended for the new run', async () => {
+        await trackA();
+        state.current = null;
+        trackerMock.findExtendableSession = () => 'old_session';
+        await state.handlers.action_completed(completion('a2', 6, 7));
+        trackerMock.findExtendableSession = () => null;
+
+        await queueBehindB();
+
+        expect(trackerMock.finalizeCurrentSession).not.toHaveBeenCalled();
+    });
+});

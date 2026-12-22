@@ -1755,7 +1755,7 @@ export const settingsGroups = {
                 label: 'Achievement bonus',
                 type: 'checkbox',
                 default: true,
-                help: 'Include your enhancing achievement success bonus',
+                help: 'Include your enhancing achievement bonuses (success, experience, rare find, speed)',
                 disabledBy: 'enhanceSim_autoDetect',
             },
             // --- GEAR (compact rows: checkbox + optional tier + enhancement level) ---

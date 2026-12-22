@@ -567,6 +567,12 @@ describe('formatThreshold', () => {
         expect(formatThreshold(10000, 2)).toBe('10.00K');
     });
 
+    test('a value that rounds up to five digits abbreviates like 10,000 does', () => {
+        expect(formatThreshold(9999.6, 2)).toBe('10.00K');
+        expect(formatThreshold(-9999.6, 2)).toBe('-10.00K');
+        expect(formatThreshold(9999.4, 2)).toBe('9,999');
+    });
+
     test('a small negative that rounds to zero displays as 0, not -0', () => {
         expect(formatThreshold(-0.4)).toBe('0');
     });

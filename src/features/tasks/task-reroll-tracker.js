@@ -368,6 +368,7 @@ class TaskRerollTracker {
         this.dataRecord.reset();
         this.historyRecord.reset();
         document.getElementById('mwi-task-action-min-height')?.remove();
+        document.querySelectorAll(TOOLASHA.REROLL_COST_DISPLAY).forEach((el) => el.remove());
         this.isInitialized = false;
     }
 
@@ -799,12 +800,10 @@ class TaskRerollTracker {
             }
         }
 
+        // No record for this card hides the line too: the game reuses cards, and
+        // what the node still says belongs to the task it showed before
         const taskId = this.getTaskIdFromElement(taskElement, claimedIds);
-        if (!taskId) {
-            return;
-        }
-
-        const taskData = this.taskRerollData.get(taskId);
+        const taskData = taskId ? this.taskRerollData.get(taskId) : null;
         if (!taskData) {
             displayElement.style.visibility = 'hidden';
             return;

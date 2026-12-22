@@ -120,3 +120,21 @@ describe('buffs_updated redraws the tiles', () => {
         expect(redraw).not.toHaveBeenCalled();
     });
 });
+
+describe('the hide-negative-profit setting redraws the tiles', () => {
+    test('a toggle redraws, and disable() removes the listener', async () => {
+        maxProduceable.disable();
+        world.gate = null;
+        await maxProduceable.initialize();
+        const redraw = vi.spyOn(maxProduceable, 'updateAllCounts').mockImplementation(async () => {});
+        const listeners = () => settingListeners.actionPanel_hideNegativeProfit || [];
+        expect(listeners()).toHaveLength(1);
+
+        listeners()[0](true);
+        expect(redraw).toHaveBeenCalledTimes(1);
+
+        maxProduceable.disable();
+        expect(listeners()).toHaveLength(0);
+        redraw.mockRestore();
+    });
+});
