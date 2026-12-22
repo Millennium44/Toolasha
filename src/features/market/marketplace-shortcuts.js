@@ -1086,6 +1086,7 @@ class MarketplaceShortcuts {
                     e.stopPropagation();
                     withInput((input) => {
                         const current = parseItemCount(input.value, 0);
+                        if (!(current > 0)) return;
                         setReactInputValue(input, current * 2);
                     });
                 });

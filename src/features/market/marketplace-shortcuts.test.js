@@ -394,8 +394,8 @@ describe('the ÷2 / ×2 multiplier buttons read price and quantity as comma-form
     });
 });
 
-describe('÷2 on an empty box', () => {
-    test('writes nothing, not a price of 1', () => {
+describe('÷2 and ×2 on an empty box', () => {
+    test.each(['÷2', '×2'])('%s writes nothing', (label) => {
         vi.useFakeTimers();
         try {
             const modal = document.createElement('div');
@@ -411,7 +411,7 @@ describe('÷2 on an empty box', () => {
             vi.advanceTimersByTime(100);
 
             Array.from(modal.querySelectorAll('button'))
-                .find((button) => button.textContent === '÷2')
+                .find((button) => button.textContent === label)
                 .click();
 
             expect(modal.querySelector('input').value).toBe('');
