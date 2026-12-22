@@ -697,5 +697,50 @@ describe('build score pricing rules', () => {
             expect(score.equipment).toBeCloseTo(54_000_100 / 1_000_000, 10);
             expect(score.breakdown.equipment[0].enhancementLevel).toBe(3);
         });
+
+        describe('refined', () => {
+            const REFINED = `${CAPE}_refined`;
+            const SHARD = '/items/sinister_refinement_shard';
+
+            beforeEach(() => {
+                mocks.clientData.itemDetailMap[REFINED] = {
+                    ...mocks.clientData.itemDetailMap[CAPE],
+                    name: 'Sinister Cape (R)',
+                };
+                mocks.clientData.actionDetailMap = {
+                    '/actions/tailoring/sinister_cape_refined': {
+                        inputItems: [{ itemHrid: SHARD, count: 10 }],
+                        upgradeItemHrid: CAPE,
+                        outputItems: [{ itemHrid: REFINED, count: 1 }],
+                    },
+                };
+                mocks.askPrices[SHARD] = 1_000_000;
+                // What the shared base rule answers for it: the stones alone (the cape setting on Nothing)
+                mocks.basePrices[REFINED] = 9_000_000;
+                mocks.basePrices[CAPE] = 0;
+            });
+
+            test('at +0 is the token cape plus the stones, not the stones alone', async () => {
+                const score = await calculateCombatScore(wearing(REFINED, 0));
+                // 54M cape + 10 stones x 1M x 0.9 Artisan
+                expect(score.equipment).toBeCloseTo(63, 10);
+                expect(score.incomplete).toBe(false);
+            });
+
+            test('at +3 starts from the same base, and its mirror copy is the token cape', async () => {
+                const score = await calculateCombatScore(wearing(REFINED, 3));
+                expect(score.equipment).toBeCloseTo(63_000_100 / 1_000_000, 10);
+                expect(mocks.mirrorCalls[0][3][0]).toBe(54_000_000);
+            });
+
+            test('with an unpriced stone is a floor at both levels', async () => {
+                delete mocks.askPrices[SHARD];
+                for (const level of [0, 3]) {
+                    const score = await calculateCombatScore(wearing(REFINED, level));
+                    expect(score.equipment).toBeGreaterThanOrEqual(54);
+                    expect(score.incomplete).toBe(true);
+                }
+            });
+        });
     });
 });

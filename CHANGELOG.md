@@ -11,6 +11,39 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Gear you took off, or a scroll that ran out, while you were disconnected no longer counts after reconnecting.
 - Updates the game sends while you log in, reconnect or switch characters are no longer lost or overwritten.
 
+### Enhancement Tracker keeps runs apart
+
+- Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.
+- After a character switch it opens on your latest session, not the oldest.
+- Runs with missed attempts or Philosopher's Mirrors no longer get a luck percentile.
+
+### Enhancing costs with a Philosopher's Mirror slotted
+
+The normal route the mirror is compared against now includes its protection cost, which had been left out.
+
+### Enhancing bonuses with auto-detect off
+
+Achievement experience and speed count even without the enhancing success achievement, and Rare Find includes house rooms and achievements.
+
+### Refining no longer lowers your build score
+
+The score now counts the base cape inside a refined Sinister Cape, Enchanted Cloak or Chimerical Quiver.
+
+### Expired listings match the right entry
+
+Large expired orders could mark a different listing in your history as expired. An expired listing also no longer removes the price columns from My Listings.
+
+### Combat task estimates for slow kills
+
+Time estimates and Go fills are now accurate for monsters you kill only a few times an hour.
+
+### Small fixes on action panels and task cards
+
+- An open action or enhancing panel updates when your house, community or other buffs change.
+- Hiding loss-making actions applies to production tiles right away, and the level advantage efficiency shows two decimals.
+- A reused task card no longer shows the previous task's reroll spending.
+- With the threshold number style, a value that rounds up to 10,000 shows as 10.00K.
+
 ### The consumables walk no longer skips items
 
 On a busy page the game could ignore the walk's Buy press while the form still closed, and the walk moved on as if the item was bought. It now waits for the game to confirm each purchase; one that did not go through is said so and offered again. Bulk Sell does the same for sales.
