@@ -287,3 +287,75 @@ describe('calculateExperienceMultiplier', () => {
         expect(result.breakdown.guildWisdom).toBeCloseTo(7, 6); // (0.05+0.02)*100
     });
 });
+
+describe('combat experience is a combat stat', () => {
+    // Real values from the game's item data
+    const itemDetailMap = {
+        '/items/grandmaster_melee_charm': {
+            name: 'Grandmaster Melee Charm',
+            equipmentDetail: {
+                type: '/equipment_types/charm',
+                combatStats: { focusTraining: '/skills/melee', meleeExperience: 0.08 },
+                noncombatStats: {},
+            },
+        },
+        '/items/azure_bulwark': {
+            name: 'Azure Bulwark',
+            equipmentDetail: {
+                type: '/equipment_types/two_hand',
+                combatStats: { defenseExperience: 0.02 },
+                noncombatStats: {},
+            },
+        },
+        '/items/philosophers_necklace': {
+            name: "Philosopher's Necklace",
+            equipmentDetail: {
+                type: '/equipment_types/neck',
+                combatStats: { combatExperience: 0.03 },
+                noncombatStats: { skillingExperience: 0.03 },
+            },
+        },
+    };
+
+    beforeEach(() => {
+        state.gameData = { itemDetailMap };
+        state.equipment = new Map([
+            ['/item_locations/charm', { itemHrid: '/items/grandmaster_melee_charm', enhancementLevel: 10 }],
+            ['/item_locations/neck', { itemHrid: '/items/philosophers_necklace', enhancementLevel: 0 }],
+            ['/item_locations/two_hand', { itemHrid: '/items/azure_bulwark', enhancementLevel: 0 }],
+        ]);
+    });
+
+    test('a combat charm counts for its own skill, scaled 5x per enhancement', () => {
+        const result = calculateExperienceMultiplier('/skills/melee', '/action_types/combat');
+        // 8% * (1 + 0.29 * 5) = 19.6%, plus 3% Wisdom from the necklace
+        expect(result.charmExperience).toBeCloseTo(19.6, 6);
+        expect(result.totalWisdom).toBeCloseTo(3, 6);
+        expect(result.totalMultiplier).toBeCloseTo(1.226, 6);
+        expect(result.charmBreakdown.map((entry) => entry.name)).toEqual(['Grandmaster Melee Charm']);
+    });
+
+    test('a bulwark counts for Defense only', () => {
+        expect(calculateExperienceMultiplier('/skills/defense', '/action_types/combat').charmExperience).toBeCloseTo(
+            2,
+            6
+        );
+        expect(calculateExperienceMultiplier('/skills/magic', '/action_types/combat').charmExperience).toBe(0);
+    });
+
+    test('a skilling-only experience stat is not combat Wisdom', () => {
+        state.gameData = {
+            itemDetailMap: {
+                '/items/skilling_only': {
+                    equipmentDetail: {
+                        type: '/equipment_types/neck',
+                        noncombatStats: { skillingExperience: 0.03 },
+                    },
+                },
+            },
+        };
+        state.equipment = new Map([['/item_locations/neck', { itemHrid: '/items/skilling_only' }]]);
+        expect(calculateExperienceMultiplier('/skills/melee', '/action_types/combat').totalWisdom).toBe(0);
+        expect(calculateExperienceMultiplier('/skills/milking', '/action_types/milking').totalWisdom).toBeCloseTo(3, 6);
+    });
+});

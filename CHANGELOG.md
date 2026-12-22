@@ -6,6 +6,26 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### The consumables walk no longer skips items
+
+On a busy page the game could ignore the walk's Buy press while the form still closed, and the walk moved on as if the item was bought. It now waits for the game to confirm each purchase; one that did not go through is said so and offered again. Bulk Sell does the same for sales.
+
+### Auto-fill no longer undercuts your own listing
+
+When your own listing is already the best one, a new listing matches its price instead of stepping past it, on both the sell and the buy side.
+
+### Combat Level panel counts charm experience
+
+Your combat charm and bulwark experience is now included, so time to level is shorter for anyone wearing one.
+
+### Craft cost in item tooltips
+
+With no market price on one side, the tooltip's craft cost is now per item rather than per craft. An estimated upgrade-item price in the materials table is marked ~.
+
+### Action times for alchemy on enhanced items
+
+Time left now shows while you coinify, decompose or transmute an enhanced item, and queue totals no longer leave that action out.
+
 ### Old orders no longer overwrite your last buy or sell price
 
 Collecting or cancelling an old market order after a reload could replace the newer price remembered for that item.

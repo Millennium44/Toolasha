@@ -3909,6 +3909,24 @@ class ActionTimeDisplay {
         restoreAllSizing();
     }
 
+    /**
+     * Whether an action's item hash is the item a header or queue row names. An enhanced item is
+     * named with its level ("Enhancer Bottoms +12"), which is neither part of the item's name nor of
+     * its hrid: the level is compared with the hash's own.
+     * @param {string} hash - The action's primaryItemHash
+     * @param {string} label - The item part of the header or row text
+     * @param {(name: string) => string} toHrid - The caller's name-to-hrid guess, the fallback
+     * @returns {boolean}
+     */
+    hashNamesItem(hash, label, toHrid) {
+        const { itemHrid, level } = this.parseItemHash(hash);
+        const leveled = /^(.+?)\s*\+(\d+)$/.exec(label);
+        if (leveled && Number(leveled[2]) !== level) return false;
+        const name = leveled ? leveled[1] : label;
+        if (itemHrid && dataManager.getItemDetails(itemHrid)?.name === name) return true;
+        return hash.includes(toHrid(name));
+    }
+
     matchCurrentActionFromText(currentActions, actionNameText) {
         const { actionNameFromDom, itemNameFromDom } = this.parseActionNameFromDom(actionNameText);
         const itemHridFromDom = this.buildItemHridFromName(itemNameFromDom || actionNameFromDom);
@@ -3945,12 +3963,9 @@ class ActionTimeDisplay {
             }
 
             if (itemNameFromDom && currentAction.primaryItemHash) {
-                const { itemHrid: hashItemHrid } = this.parseItemHash(currentAction.primaryItemHash);
-                if (hashItemHrid) {
-                    const hashItemDetails = dataManager.getItemDetails(hashItemHrid);
-                    if (hashItemDetails?.name === itemNameFromDom) return true;
-                }
-                return currentAction.primaryItemHash.includes(itemHridFromDom);
+                return this.hashNamesItem(currentAction.primaryItemHash, itemNameFromDom, (name) =>
+                    this.buildItemHridFromName(name)
+                );
             }
 
             return true;
@@ -5363,13 +5378,11 @@ class ActionTimeDisplay {
 
             // If there's an item name, match on primaryItemHash
             if (itemNameFromDiv && a.primaryItemHash) {
-                const { itemHrid: hashItemHrid } = this.parseItemHash(a.primaryItemHash);
-                if (hashItemHrid) {
-                    const hashItemDetails = dataManager.getItemDetails(hashItemHrid);
-                    if (hashItemDetails?.name === itemNameFromDiv) return true;
-                }
-                const itemHrid = '/items/' + itemNameFromDiv.toLowerCase().replace(/\s+/g, '_');
-                return a.primaryItemHash.includes(itemHrid);
+                return this.hashNamesItem(
+                    a.primaryItemHash,
+                    itemNameFromDiv,
+                    (name) => `/items/${name.toLowerCase().replace(/\s+/g, '_')}`
+                );
             }
 
             return true;

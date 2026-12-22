@@ -74,6 +74,7 @@ import { watchlistEntries } from '../inventory/watchlist.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import connectionState from '../../core/connection-state.js';
 import { alchemyBeatsSelling, alchemyBeatsSellingText } from './transmute-beats-selling.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 
@@ -435,6 +436,10 @@ function shownEnhancementLevel(root) {
 /** Shown beside an insta-sell whose price is above the item's tradable range maximum */
 /** How long after the sell modal closes the stack is still watched for the sale's inventory update */
 const AFTER_CLOSE_WATCH_MS = 1500;
+/** How long after a pressed confirm's form closes the bag has to fall before the sale counts as not made */
+const SALE_ANSWER_WAIT_MS = 8000;
+/** A press that would go out later than this after the player's own click is handed back instead */
+const PRESS_MAX_LAG_MS = 100;
 const ABOVE_BAND_WARNING = 'bid above the tradable range: the game may refuse it';
 
 /**
@@ -1349,6 +1354,13 @@ class BulkSellAssistant {
             };
         }
         if (this.state === 'awaiting_next') {
+            if (this._sellAgain > 0 && this._unsold) {
+                return {
+                    headline: `⚠ ${lead}${name} was not sold: the game did not answer`,
+                    detail: 'Press Sell again to offer it again, or Skip to leave it.',
+                    urgent: true,
+                };
+            }
             if (this._sellAgain > 0) {
                 return {
                     headline: `${lead}${name}: ${formatWithSeparator(this._sellAgain)} left after the sale`,
@@ -2146,17 +2158,47 @@ class BulkSellAssistant {
         this._confirmedStep = this._stepKey();
         this._watchForRefusal();
         this._rearmCloseWatch();
-        this._render();
-        // Read before the click: the label is what says this is the vendor sale
+        // Read before the press: the label is what says this is the vendor sale
         const vendorSale = !!this.decision?.vendor && !!vendorLabel(button);
-        // The vendor's Confirm Sell For handler ignores a click without isTrusted (measured on the
-        // test server, 2026-10-02), as the task reroll spend buttons do, so it is pressed through the
-        // game's React handler the way the reroll walk presses those. Still one press of ours for one
-        // sale. Market modal confirms accept a plain click.
+        // Through the game's own handler, before the strip is redrawn. The vendor's Confirm Sell For
+        // ignores a click without isTrusted (measured on the test server, 2026-10-02), and a market
+        // confirm sent by a scripted click that comes late after the player's is silently dropped. Still
+        // one press of ours for one sale.
         if (vendorSale) clickThroughReact(button, { reactFirst: true });
-        else button.click();
+        else this._pressMarketConfirmNext();
+        if (vendorSale) this._render();
         // Both routes (already armed, or armed by us) end here, so one place guards them
         if (vendorSale) this._guardSale(button);
+    }
+
+    /**
+     * The market half of {@link _pressConfirm}: after Toolasha's own click handler has returned (so a
+     * quantity just rewritten has been taken in by the game), press the live confirm, then redraw. Handed
+     * back unpressed when the form changed meanwhile, or the page was too busy to press in time.
+     */
+    _pressMarketConfirmNext() {
+        const key = this._confirmedStep;
+        const generation = this._opSeq;
+        const clickedAt = Date.now();
+        setTimeout(() => {
+            if (generation !== this._opSeq || this.state !== 'awaiting_confirm') return;
+            if (this._confirmedStep !== key || this._stepKey() !== key) return;
+            const target = this._confirmTarget();
+            let why = target.why || '';
+            if (!why && Date.now() - clickedAt > PRESS_MAX_LAG_MS) {
+                why = 'the page was too busy to send it in time, so press again';
+            }
+            const options = { reactFirst: true, ownHandlerOnly: true };
+            if (!why && clickThroughReact(target.button, options) === 'none') {
+                why = 'the game’s confirm could not be pressed, so press it yourself';
+            }
+            if (why) {
+                this._stopWatchingRefusal();
+                this._confirmedStep = null;
+                this.confirmNote = why;
+            }
+            this._render();
+        }, 0);
     }
 
     /**
@@ -3294,6 +3336,9 @@ class BulkSellAssistant {
      */
     _noteRemainder(peak) {
         const key = this._stepKey();
+        // A confirm that was pressed and leaves the stack where it was did not sell: the game closes the form
+        // even when it drops the order. A form closed unpressed is a cancel
+        const sent = this._confirmedStep === key && !this.decision?.vendor;
         const check = () => {
             if (this.state !== 'awaiting_next' || this._stepKey() !== key) return true;
             // A sale is the bag falling below its peak; what is left to sell again excludes what is kept back
@@ -3308,14 +3353,45 @@ class BulkSellAssistant {
             return true;
         };
         if (check()) return;
-        const until = Date.now() + AFTER_CLOSE_WATCH_MS;
+        const wait = sent ? SALE_ANSWER_WAIT_MS : AFTER_CLOSE_WATCH_MS;
+        let until = Date.now() + wait;
         this._afterCloseWatch = setInterval(() => {
-            if (check() || Date.now() >= until) {
+            // No answer can arrive with the game disconnected, so that time does not count against it
+            if (sent && connectionState.isConnected?.() === false) until = Date.now() + wait;
+            const answered = check();
+            if (answered || Date.now() >= until) {
+                if (!answered && sent) this._offerUnsold(peak);
                 clearInterval(this._afterCloseWatch);
                 this._afterCloseWatch = null;
                 // The watch gates the Next button; redraw so it arms again however the watch ended
                 if (this.state === 'awaiting_next') this._render();
             }
+        }, 200);
+    }
+
+    /**
+     * A pressed sale the game never showed: say so and keep this step to sell again. A sale that lands later
+     * after all withdraws the offer (and Sell again counts the bag afresh either way).
+     * @param {number} peak - The stack's highest count seen while the form was open
+     */
+    _offerUnsold(peak) {
+        const live = this._liveCount();
+        if (live <= 0) return;
+        this.current.count = live;
+        // After the count is set: the key carries it
+        const key = this._stepKey();
+        this._sellAgain = live;
+        this._unsold = true;
+        this._lateSaleWatch = setInterval(() => {
+            const gone = this.state !== 'awaiting_next' || this._stepKey() !== key;
+            if (!gone && this._rawLiveCount() >= peak) return;
+            clearInterval(this._lateSaleWatch);
+            this._lateSaleWatch = null;
+            if (gone) return;
+            this._unsold = false;
+            this._sellAgain = this._liveCount();
+            if (this._sellAgain > 0) this.current.count = this._sellAgain;
+            this._render();
         }, 200);
     }
 
@@ -3405,6 +3481,9 @@ class BulkSellAssistant {
         // The order book belongs to the step it was fetched for
         this._book = null;
         this._sellAgain = 0;
+        this._unsold = false;
+        clearInterval(this._lateSaleWatch);
+        this._lateSaleWatch = null;
         if (this._afterCloseWatch) {
             clearInterval(this._afterCloseWatch);
             this._afterCloseWatch = null;

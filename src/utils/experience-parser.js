@@ -25,12 +25,14 @@ import {
 const COMBAT_ACTION_TYPE = '/action_types/combat';
 
 /**
- * Parse equipment wisdom bonus (skillingExperience stat)
+ * Parse equipment wisdom bonus: the `skillingExperience` stat, or for combat the `combatExperience` combat stat
  * @param {Map} equipment - Character equipment map
  * @param {Object} itemDetailMap - Item details from game data
+ * @param {string} [actionTypeHrid] - Action type; skilling when omitted
  * @returns {Object} {total: number, breakdown: Array} Total wisdom and item breakdown
  */
-export function parseEquipmentWisdom(equipment, itemDetailMap) {
+export function parseEquipmentWisdom(equipment, itemDetailMap, actionTypeHrid) {
+    const combat = actionTypeHrid === COMBAT_ACTION_TYPE;
     let totalWisdom = 0;
     const breakdown = [];
 
@@ -38,10 +40,8 @@ export function parseEquipmentWisdom(equipment, itemDetailMap) {
         const itemDetails = itemDetailMap[item.itemHrid];
         if (!itemDetails?.equipmentDetail) continue;
 
-        const noncombatStats = itemDetails.equipmentDetail.noncombatStats || {};
-
-        // Get base skillingExperience
-        const baseWisdom = noncombatStats.skillingExperience || 0;
+        const { noncombatStats, combatStats } = itemDetails.equipmentDetail;
+        const baseWisdom = (combat ? combatStats?.combatExperience : noncombatStats?.skillingExperience) || 0;
         if (baseWisdom === 0) continue;
 
         const enhancementLevel = item.enhancementLevel || 0;
@@ -58,7 +58,7 @@ export function parseEquipmentWisdom(equipment, itemDetailMap) {
     }
 
     // Slotted talismans (their Skilling Experience line); empty on live and without a belt
-    const talismanWisdom = talismanStat(equipment, 'skillingExperience') * 100;
+    const talismanWisdom = combat ? 0 : talismanStat(equipment, 'skillingExperience') * 100;
     if (talismanWisdom > 0) {
         totalWisdom += talismanWisdom;
         breakdown.push({ name: 'Talismans', value: talismanWisdom, enhancementLevel: 0 });
@@ -89,10 +89,9 @@ export function parseCharmExperience(equipment, skillHrid, itemDetailMap) {
         const itemDetails = itemDetailMap[item.itemHrid];
         if (!itemDetails?.equipmentDetail) continue;
 
-        const noncombatStats = itemDetails.equipmentDetail.noncombatStats || {};
-
-        // Get base charm experience
-        const baseCharmXP = noncombatStats[statName] || 0;
+        // Skilling skills are noncombat stats; combat skills (charms, bulwarks) are combat stats
+        const { noncombatStats, combatStats } = itemDetails.equipmentDetail;
+        const baseCharmXP = noncombatStats?.[statName] || combatStats?.[statName] || 0;
         if (baseCharmXP === 0) continue;
 
         const enhancementLevel = item.enhancementLevel || 0;
@@ -286,7 +285,7 @@ export function calculateExperienceMultiplier(skillHrid, actionTypeHrid, actionC
     const drinkConcentration = equipment ? getDrinkConcentration(equipment, itemDetailMap) * 100 : 0;
 
     // Parse wisdom from all sources
-    const equipmentWisdomData = parseEquipmentWisdom(equipment, itemDetailMap);
+    const equipmentWisdomData = parseEquipmentWisdom(equipment, itemDetailMap, actionTypeHrid);
     const equipmentWisdom = equipmentWisdomData.total;
     const houseWisdom = parseHouseRoomWisdom();
     const communityWisdom = parseCommunityBuffWisdom();

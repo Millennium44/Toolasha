@@ -5,13 +5,23 @@
  * the open form is a buy form for exactly the item and quantity the step queued, and only once per step.
  *
  * Modal fixtures follow the Bulk Sell tests: the game's header, a quantity row, an icon, a confirm
- * button with no `Button_buy` class (the label is all it has), and a close button.
+ * button with no `Button_buy` class (the label is all it has), and a close button. Each confirm has a
+ * React fiber with its own `onClick`, which is how the walk presses it; a DOM click on it is the
+ * player's own press.
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ data: {} }));
-const game = vi.hoisted(() => ({ items: {}, prices: {}, mode: 'standard' }));
+const game = vi.hoisted(() => ({
+    items: {},
+    prices: {},
+    mode: 'standard',
+    listings: [],
+    inventory: [],
+    connected: true,
+    droppedAt: null,
+}));
 const settings = vi.hoisted(() => ({ values: {}, listeners: {} }));
 const bus = vi.hoisted(() => ({ characterId: 'char1', handlers: {} }));
 const notices = vi.hoisted(() => ({ handlers: [] }));
@@ -47,7 +57,8 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getItemDetails: (hrid) => game.items[hrid] || null,
         getActionDetails: () => null,
-        getInventory: () => [],
+        getInventory: () => game.inventory,
+        getMarketListings: () => game.listings,
         getEquipment: () => new Map(),
         getInitClientData: () => null,
         getCurrentActions: () => [],
@@ -58,9 +69,19 @@ vi.mock('../../core/data-manager.js', () => ({
         on: (event, handler) => {
             (bus.handlers[event] ||= []).push(handler);
         },
-        off: () => {},
+        off: (event, handler) => {
+            bus.handlers[event] = (bus.handlers[event] || []).filter((h) => h !== handler);
+        },
         emit: (event, payload) => {
             for (const handler of bus.handlers[event] || []) handler(payload);
+        },
+    },
+}));
+vi.mock('../../core/connection-state.js', () => ({
+    default: {
+        isConnected: () => game.connected,
+        get lastDisconnectedAt() {
+            return game.droppedAt;
         },
     },
 }));
@@ -92,6 +113,8 @@ vi.mock('../../utils/server-notices.js', () => ({
 const { consumablesPanel } = await import('./consumables-panel.js');
 const { _resetCaches } = await import('../../utils/panel-geometry.js');
 const { default: dataManager } = await import('../../core/data-manager.js');
+const { buildFilledBuyUncollected, buildRestingBuy, buildListingsUpdated } =
+    await import('../../__fixtures__/wire/market.js');
 
 const PEACH = '/items/peach_gummy';
 const STAR = '/items/star_fruit_gummy';
@@ -101,6 +124,9 @@ const shortfall = [
 ];
 
 let gameClicks = 0;
+/** Confirms reached by a DOM click (the player's) and through React (ours) */
+let domClicks = 0;
+let reactPresses = 0;
 let closeClicks = 0;
 let shortcuts;
 
@@ -110,6 +136,52 @@ const mainEl = () => document.querySelector('.toolasha-lab-buy-next-main');
 const mainLabel = () => mainEl()?.textContent || '';
 const inlineBtn = () => document.querySelector('.toolasha-consumables-inline-next');
 const toasts = () => document.body.textContent;
+
+/** Give a confirm button the two ways it can be pressed: its DOM listener and its React `onClick` */
+const wireConfirm = (button, seen = () => {}) => {
+    const press = () => {
+        gameClicks++;
+        seen(button.textContent);
+    };
+    button.addEventListener('click', () => {
+        domClicks++;
+        press();
+    });
+    let root = document.getElementById('root');
+    if (!root) {
+        root = document.createElement('div');
+        root.id = 'root';
+        root._reactRootContainer = { current: { child: null } };
+        document.body.appendChild(root);
+    }
+    const onClick = () => {
+        reactPresses++;
+        press();
+    };
+    const top = root._reactRootContainer.current;
+    top.child = { stateNode: button, memoizedProps: { onClick }, sibling: top.child, return: top };
+};
+
+/** The game's answer: a new buy listing, as `market_listings_updated` carries it */
+let listingId = 0;
+const buyRow = (itemHrid = PEACH, quantity = 5, extra = {}) =>
+    buildFilledBuyUncollected({
+        id: ++listingId,
+        itemHrid,
+        orderQuantity: quantity,
+        filledQuantity: quantity,
+        unclaimedItemCount: quantity,
+        ...extra,
+    });
+const answer = (...rows) => {
+    game.listings = [...game.listings, ...rows];
+    dataManager.emit('market_listings_updated', buildListingsUpdated(rows));
+};
+const closeForm = () => document.querySelector('.Modal_modalContainer__abc')?.remove();
+const holds = (itemHrid, count) => {
+    game.inventory = [{ itemHrid, count, itemLocationHrid: '/item_locations/inventory' }];
+    dataManager.emit('items_updated', {});
+};
 
 /** A buy modal as the game draws it */
 const openModal = ({
@@ -131,7 +203,7 @@ const openModal = ({
         `<div class="MarketplacePanel_quantityInputs__y"><input value="${qty}"></div>` +
         `<button class="Button_button__1Fe9z"${disabled ? ' disabled' : ''}>${label}</button>` +
         '<button class="Modal_closeButton__z">x</button>';
-    modal.querySelector('.Button_button__1Fe9z').addEventListener('click', () => gameClicks++);
+    wireConfirm(modal.querySelector('.Button_button__1Fe9z'));
     modal.querySelector('.Modal_closeButton__z').addEventListener('click', () => {
         closeClicks++;
         modal.remove();
@@ -163,6 +235,12 @@ beforeEach(async () => {
     game.items = { [PEACH]: { name: 'Peach Gummy' }, [STAR]: { name: 'Star Fruit Gummy' } };
     game.prices = { [PEACH]: { ask: 100, bid: 99 }, [STAR]: { bid: 50 } };
     gameClicks = 0;
+    domClicks = 0;
+    reactPresses = 0;
+    game.listings = [];
+    game.inventory = [];
+    game.connected = true;
+    game.droppedAt = null;
     closeClicks = 0;
     notices.handlers = [];
     bus.characterId = 'char1';
@@ -225,7 +303,8 @@ describe('the walk button alternates Next and Buy', () => {
         expect(mainEl().disabled).toBe(true);
         expect(mainLabel()).toBe('Sent…');
 
-        // The modal closing is the one thing that advances the walk
+        // The answer and the closed form advance the walk
+        answer(buyRow());
         document.querySelector('.Modal_modalContainer__abc').remove();
         await tick(200);
         expect(consumablesPanel._buyStep).toBe(null);
@@ -340,7 +419,8 @@ describe('Buy never buys without the player, or the wrong thing', () => {
         for (const handler of notices.handlers) handler({ level: 'error', key: 'errorNotification.orderNotFulfilled' });
         expect(toasts()).toContain('Check My Listings and your inventory');
         expect(consumablesPanel._buyStep).toBe(null);
-        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        // Nothing of it was seen arriving, so it is offered again
+        expect(mainLabel()).toBe('▶ Next: Peach Gummy (2 left)');
         await tick(1000);
         expect(gameClicks).toBe(1);
     });
@@ -417,8 +497,10 @@ describe('Buy never buys without the player, or the wrong thing', () => {
             '<button class="Button_button__1 Button_success__4">Post Buy Listing</button>' +
             '<button class="Modal_closeButton__z">x</button>';
         const presses = [];
-        for (const btn of modal.querySelectorAll('button'))
-            btn.addEventListener('click', () => presses.push(btn.textContent));
+        for (const btn of modal.querySelectorAll('button')) {
+            if (btn.textContent === 'Post Buy Listing') wireConfirm(btn, (text) => presses.push(text));
+            else btn.addEventListener('click', () => presses.push(btn.textContent));
+        }
         document.body.appendChild(modal);
         await tick(800);
         expect(mainLabel()).toBe('Post buy order Star Fruit Gummy ×3');
@@ -595,6 +677,7 @@ describe('every other way a step ends', () => {
         expect(inlineBtn().disabled).toBe(true);
         consumablesPanel.hide({ remember: false });
         expect(mainLabel()).toBe('Sent…');
+        answer(buyRow());
         document.querySelector('.Modal_modalContainer__abc').remove();
         await tick(200);
         expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
@@ -610,6 +693,7 @@ describe('every other way a step ends', () => {
         mainEl().click();
         await tick();
         expect(gameClicks).toBe(1);
+        answer(buyRow());
         document.querySelector('.Modal_modalContainer__abc').remove();
         await tick(200);
         expect(widget()).toBe(null);
@@ -636,5 +720,358 @@ describe('every other way a step ends', () => {
         await tick();
         expect(gameClicks).toBe(0);
         expect(consumablesPanel._buyStep).toBe(null);
+    });
+});
+
+/** Press the walk's Buy and let the game close the form, as it does whether or not it takes the order */
+const pressAndClose = async () => {
+    mainEl().click();
+    await tick();
+    closeForm();
+    await tick(200);
+};
+/** Open the form for the queue's next item and wait out the arm delay */
+const openNext = async (modal = {}) => {
+    mainEl().click();
+    await tick(400);
+    openModal(modal);
+    await tick(200);
+    await tick(600);
+};
+
+describe('the press reaches the game', () => {
+    test('a redraw taking over 100 ms cannot delay the press or turn it into a scripted click', async () => {
+        await startWalk();
+        const redraw = consumablesPanel._refreshBuyUi.bind(consumablesPanel);
+        const spy = vi.spyOn(consumablesPanel, '_refreshBuyUi').mockImplementation(() => {
+            vi.setSystemTime(Date.now() + 150);
+            redraw();
+        });
+        mainEl().click();
+        await tick();
+        expect(reactPresses).toBe(1);
+        expect(domClicks).toBe(0);
+        spy.mockRestore();
+    });
+
+    test('a page too busy to press in time hands the step back, and the next press buys', async () => {
+        await startWalk();
+        mainEl().click();
+        vi.setSystemTime(Date.now() + 150);
+        await tick();
+        expect(gameClicks).toBe(0);
+        expect(toasts()).toContain('too busy to send it in time');
+        expect(mainLabel()).toBe('Buy Peach Gummy ×5');
+        mainEl().click();
+        await tick();
+        expect(gameClicks).toBe(1);
+    });
+
+    test('a confirm with no handler of its own is left to the player', async () => {
+        await startWalk();
+        document.getElementById('root')._reactRootContainer.current.child = null;
+        mainEl().click();
+        await tick();
+        expect(gameClicks).toBe(0);
+        expect(toasts()).toContain('press it yourself');
+        expect(mainLabel()).toBe('Buy Peach Gummy ×5');
+    });
+});
+
+describe('nothing counts as bought until the game shows it', () => {
+    test('a closed form with no answer is said aloud and the item offered again', async () => {
+        await startWalk();
+        await pressAndClose();
+        expect(mainLabel()).toBe('Waiting for the game…');
+        expect(mainEl().disabled).toBe(true);
+        await tick(8200);
+        expect(toasts()).toContain('Peach Gummy: no answer yet. Check My Listings before buying again.');
+        expect(mainLabel()).toBe('▶ Next: Peach Gummy (2 left)');
+    });
+
+    test('an answer after the form closed finishes the step', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(3000);
+        answer(buyRow());
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        expect(toasts()).not.toContain('no answer yet');
+        expect(consumablesPanel._buyProofHandlers).toBe(null);
+    });
+
+    test('a late answer takes the offered-again item back out', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(8200);
+        answer(buyRow());
+        expect(toasts()).toContain('Peach Gummy was bought after all.');
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+    });
+
+    test('a late answer with the second form already open closes it unpressed', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(8200);
+        await openNext();
+        expect(mainLabel()).toBe('Buy Peach Gummy ×5');
+        answer(buyRow());
+        expect(closeClicks).toBe(1);
+        expect(consumablesPanel._buyStep).toBe(null);
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        await tick(1000);
+        expect(gameClicks).toBe(1);
+    });
+
+    test('a listing that turned up without a message is found before the item is reopened', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(8200);
+        game.listings = [buyRow()];
+        mainEl().click();
+        await tick(400);
+        expect(consumablesPanel._buyStep).toBe(null);
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        expect(shortcuts.clickInstantActionButton).toHaveBeenCalledTimes(1);
+    });
+
+    test('the second press of an unanswered item buys it, once', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(8200);
+        await openNext();
+        await pressAndClose();
+        answer(buyRow());
+        expect(gameClicks).toBe(2);
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+    });
+
+    test('one answer never proves two identical items', async () => {
+        await startWalk({ queue: [shortfall[0], shortfall[0]] });
+        await pressAndClose();
+        const row = buyRow();
+        answer(row);
+        await openNext();
+        await pressAndClose();
+        dataManager.emit('market_listings_updated', buildListingsUpdated([row]));
+        await tick(8200);
+        expect(toasts()).toContain('Peach Gummy: no answer yet');
+        expect(mainLabel()).toBe('▶ Next: Peach Gummy (1 left)');
+    });
+
+    test('the bag alone shows an instant buy once no row has come, even after one was used', async () => {
+        holds(PEACH, 10);
+        await startWalk();
+        mainEl().click();
+        await tick();
+        holds(PEACH, 9);
+        closeForm();
+        await tick(200);
+        holds(PEACH, 14);
+        expect(mainLabel()).toBe('Waiting for the game…');
+        await tick(8200);
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        expect(toasts()).not.toContain('no answer yet');
+    });
+
+    test('a smaller rise (loot, cooking) does not count a dropped instant buy as bought', async () => {
+        await startWalk();
+        await pressAndClose();
+        holds(PEACH, 2);
+        await tick(8200);
+        expect(toasts()).toContain('Peach Gummy: no answer yet');
+    });
+
+    test('a rise long after the press no longer withdraws the second offer', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(70000);
+        holds(PEACH, 50);
+        expect(mainLabel()).toBe('▶ Next: Peach Gummy (2 left)');
+    });
+
+    test('a partial fill is reported in the measured order: bag first, then the filled row', async () => {
+        await startWalk();
+        await pressAndClose();
+        holds(PEACH, 2);
+        answer(buyRow(PEACH, 5, { filledQuantity: 2 }));
+        expect(toasts()).toContain('Only 2 of 5 Peach Gummy were bought.');
+    });
+
+    test.each(['click', 'Enter'])('an amount the player edited is the amount watched (%s)', async (how) => {
+        await startWalk();
+        const input = document.querySelector('.MarketplacePanel_quantityInputs__y input');
+        input.value = '2';
+        if (how === 'click') confirmButton().click();
+        else input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(consumablesPanel._buyStep.watch.count).toBe(2);
+        holds(PEACH, 2);
+        expect(consumablesPanel._buyStep.watch.rose).toBe(true);
+        document.querySelector('[class*="Modal_modal"]')?.remove();
+        await tick(400);
+        answer(buyRow(PEACH, 2, { filledQuantity: 2, status: '/market_listing_status/filled' }));
+        expect(toasts()).not.toContain('were bought');
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+    });
+
+    test('a partial fill answered late says how much', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(8200);
+        answer(buyRow(PEACH, 5, { filledQuantity: 2 }));
+        expect(toasts()).toContain('Only 2 of 5 Peach Gummy were bought.');
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+    });
+
+    test('an instant buy whose connection dropped is not offered again', async () => {
+        holds(PEACH, 10);
+        await startWalk();
+        await pressAndClose();
+        // Reconnected with some eaten and the filled row gone
+        game.droppedAt = Date.now();
+        holds(PEACH, 8);
+        await tick(8200);
+        expect(toasts()).toContain('Could not tell whether Peach Gummy was bought');
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+    });
+
+    test('a connection that drops after the item was offered again withdraws the offer', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(8200);
+        game.droppedAt = Date.now();
+        mainEl().click();
+        await tick(400);
+        expect(toasts()).toContain('Could not tell whether Peach Gummy was bought');
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        expect(shortcuts.clickInstantActionButton).toHaveBeenCalledTimes(1);
+    });
+
+    test('a buy order is still offered again after a reconnect, its listing would be there', async () => {
+        await startWalk({
+            queue: [shortfall[1], shortfall[0]],
+            modal: { item: 'star_fruit_gummy', qty: 3, header: 'Buy Listing', label: 'Post Buy Listing' },
+        });
+        await pressAndClose();
+        game.droppedAt = Date.now();
+        await tick(8200);
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (2 left)');
+    });
+
+    test('a new walk started while waiting does not list the unanswered item twice', async () => {
+        await startWalk();
+        await pressAndClose();
+        consumablesPanel.startBuyWalk(shortfall);
+        await tick(8200);
+        expect(consumablesPanel._buyQueue.map((item) => item.itemHrid)).toEqual([PEACH, STAR]);
+    });
+
+    test('a new walk started while waiting drops its copy once the purchase shows', async () => {
+        await startWalk();
+        await pressAndClose();
+        consumablesPanel.startBuyWalk(shortfall);
+        answer(buyRow());
+        expect(consumablesPanel._buyQueue.map((item) => item.itemHrid)).toEqual([STAR]);
+    });
+
+    test('a new walk keeps watching an item already offered again', async () => {
+        await startWalk();
+        await pressAndClose();
+        await tick(8200);
+        consumablesPanel._startBuyAll([shortfall[1]]);
+        expect(consumablesPanel._buyStep.itemHrid).toBe(PEACH);
+        answer(buyRow());
+        expect(consumablesPanel._buyQueue.map((item) => item.itemHrid)).toEqual([STAR]);
+        expect(consumablesPanel._buyStep).toBe(null);
+    });
+
+    test('a buy order is not shown by the item arriving, only by its listing', async () => {
+        await startWalk({
+            queue: [shortfall[1], shortfall[0]],
+            modal: { item: 'star_fruit_gummy', qty: 3, header: 'Buy Listing', label: 'Post Buy Listing' },
+        });
+        await pressAndClose();
+        holds(STAR, 50);
+        expect(mainLabel()).toBe('Waiting for the game…');
+        answer(buildRestingBuy({ id: ++listingId, itemHrid: STAR, orderQuantity: 3 }));
+        expect(mainLabel()).toBe('▶ Next: Peach Gummy (1 left)');
+    });
+
+    test('an older order for the item filling is not proof of this one', async () => {
+        const old = buyRow(PEACH, 5, { status: '/market_listing_status/active', filledQuantity: 0 });
+        game.listings = [old];
+        await startWalk();
+        await pressAndClose();
+        dataManager.emit('market_listings_updated', buildListingsUpdated([{ ...old, filledQuantity: 5 }]));
+        await tick(8200);
+        expect(toasts()).toContain('Peach Gummy: no answer yet');
+    });
+
+    test('a partly filled instant buy is bought, and says how much', async () => {
+        await startWalk();
+        await pressAndClose();
+        answer(buyRow(PEACH, 5, { filledQuantity: 2 }));
+        expect(toasts()).toContain('Only 2 of 5 Peach Gummy were bought.');
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+    });
+
+    test("the player's own press of the game button is watched the same way", async () => {
+        await startWalk();
+        confirmButton().click();
+        closeForm();
+        await tick(200);
+        expect(mainLabel()).toBe('Waiting for the game…');
+        answer(buyRow());
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        expect(reactPresses).toBe(0);
+    });
+
+    test('time spent disconnected does not count against the answer', async () => {
+        await startWalk();
+        await pressAndClose();
+        game.connected = false;
+        await tick(20000);
+        expect(mainLabel()).toBe('Waiting for the game…');
+        game.connected = true;
+        game.listings = [buyRow()];
+        await tick(200);
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        expect(toasts()).not.toContain('no answer yet');
+    });
+
+    test('a character switch while waiting drops the walk and its listeners', async () => {
+        const listening = () => ['market_listings_updated', 'items_updated'].map((e) => bus.handlers[e]?.length || 0);
+        const before = listening();
+        await startWalk();
+        await pressAndClose();
+        expect(listening()).toEqual(before.map((n) => n + 1));
+        bus.characterId = 'char2';
+        dataManager.emit('character_switched');
+        expect(consumablesPanel._buyStep).toBe(null);
+        expect(consumablesPanel._buyQueue).toEqual([]);
+        expect(listening()).toEqual(before);
+        await tick(9000);
+        expect(toasts()).not.toContain('no answer yet');
+    });
+
+    test('Skip while waiting moves on without offering the item again', async () => {
+        await startWalk();
+        await pressAndClose();
+        document.querySelector('.toolasha-lab-buy-next-skip').click();
+        expect(mainLabel()).toBe('▶ Next: Star Fruit Gummy (1 left)');
+        await tick(9000);
+        expect(toasts()).not.toContain('no answer yet');
+    });
+
+    test('another modal in front of the buy form does not read as the form closing', async () => {
+        await startWalk();
+        const other = document.createElement('div');
+        other.className = 'Modal_modalContainer__other';
+        other.textContent = 'Welcome back';
+        document.body.prepend(other);
+        await tick(400);
+        expect(mainLabel()).toBe('Buy Peach Gummy ×5');
+        mainEl().click();
+        await tick();
+        expect(gameClicks).toBe(1);
     });
 });
