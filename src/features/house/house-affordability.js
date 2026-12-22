@@ -22,6 +22,8 @@ import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { calculateHouseBuildCost, materialUnitPrice } from '../../utils/house-cost-calculator.js';
+import { heldInInventory } from '../../utils/inventory-reservations.js';
+import { unclaimedBoughtCount } from '../../utils/material-calculator.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { rows, blank, itemIcon, skillIcon, linkToMarketplace, ROW_COLORS } from '../../utils/overlay-format.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
@@ -820,7 +822,6 @@ class HousesPanel {
         heading.style.marginBottom = '2px';
         this.detailEl.appendChild(heading);
 
-        const inventory = dataManager.getCombinedData()?.characterItems || [];
         let shortfall = 0;
         // What the missing-materials line has to own up to: a missing material with no quote is not
         // free, and missing coins are not a material to buy
@@ -853,11 +854,11 @@ class HousesPanel {
             Object.assign(name.style, { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
             label.append(icon, name);
 
+            // The bag only (not a worn or listed copy), plus what buy orders have bought and not yet claimed
             const have =
                 material.itemHrid === '/items/coin'
                     ? coins
-                    : inventory.find((item) => item.itemHrid === material.itemHrid && !item.enhancementLevel)?.count ||
-                      0;
+                    : heldInInventory(material.itemHrid) + unclaimedBoughtCount(material.itemHrid);
             const need = material.count || 0;
             const missing = Math.max(0, need - have);
 
