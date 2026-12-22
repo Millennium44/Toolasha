@@ -168,4 +168,10 @@ describe('a drop with no ask', () => {
         game.prices[`${SPEAR}::0`] = { ask: 7, bid: 7 };
         expect(stats.calculateTotalValue(DROPS)).toMatchObject({ minimum: false });
     });
+
+    test('a run with no duration shows no daily output, not a floor of zero', () => {
+        const third = document.createElement('div');
+        stats.injectTimeAndDailyOutput(third, { ...entry, endTime: entry.startTime });
+        expect(third.querySelector('.mwi-loot-log-day-value').textContent).toBe('Daily Output: —');
+    });
 });
