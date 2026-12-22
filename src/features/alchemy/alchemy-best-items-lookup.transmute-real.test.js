@@ -517,6 +517,8 @@ describe('transmute rows through the real lookup', () => {
         fakes.prices[TWILIGHT] = { ask: 120, bid: 1 };
         books.settingGold = 1;
         fakes.held = { [ABYSSAL]: 10_000 };
+        // Dear enough to buy that the route is the best, so the line above the table names it
+        fakes.prices[GOLEM] = { ask: 100_000, bid: 380 };
         await openGolem();
         const setUps = [];
         bestItems.lookupPanel.hooks.setUp = (info) => setUps.push(info);
@@ -535,6 +537,9 @@ describe('transmute rows through the real lookup', () => {
         expect(setUps).toHaveLength(1);
         expect(setUps[0]).toMatchObject({ itemHrid: ABYSSAL, runs: Math.ceil(fig.sourceRuns - 1e-9) });
         expect(transmuteRow().children[5].textContent).toMatch(/runs \+ retransmutes/);
+        // The line above the table counts the same runs the row and Set up do
+        const cell = transmuteRow().children[5].textContent.split(' \u00b7 ')[0];
+        expect(qa('[data-mwi-lookup-verdict]')[0].textContent).toContain(`(${cell} \u00b7 `);
     });
 
     describe('the route and the calculator name the same input', () => {
