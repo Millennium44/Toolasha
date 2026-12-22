@@ -419,7 +419,20 @@ class LootLogStats {
             this.unregisterHandlers.push(config.onSettingChange(key, () => this.repriceStampedRows()));
         }
 
+        // Finished rows are stamped and never redrawn on their own, so a line switched on or off is redrawn here
+        for (const key of ['lootLogDropLuck', 'lootLogEnhancingCost']) {
+            this.unregisterHandlers.push(config.onSettingChange(key, () => this.redrawRows()));
+        }
+
         this.initialized = true;
+    }
+
+    /**
+     * Take every statistics line off the rows and draw them again under the current settings.
+     */
+    redrawRows() {
+        if (config.getSetting('lootLogStats')) this.removeStatsOverlays();
+        this.repriceStampedRows();
     }
 
     /**
