@@ -2050,7 +2050,7 @@ class TooltipPrices {
                 // A material nobody prices adds nothing to the sum, so the cost is a floor
                 const costFloor = (profitData.materialCosts || []).some((material) => material?.missingPrice);
                 const costTitle = costFloor ? ' title="A material has no price, so this cost is a floor."' : '';
-                html += `<div style="font-weight: bold; color: ${config.COLOR_TOOLTIP_INFO};"${costTitle}>Cost: ${costFloor ? '≥ ' : ''}${formatKMB(profitData.totalMaterialCost)}/item</div>`;
+                html += `<div style="font-weight: bold; color: ${config.COLOR_TOOLTIP_INFO};"${costTitle}>Cost: ${costFloor ? '≥ ' : ''}${formatKMB(profitData.costPerItem)}/item</div>`;
             }
         }
 

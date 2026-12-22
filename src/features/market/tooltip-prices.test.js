@@ -3904,9 +3904,15 @@ describe('the craft PROFIT block with an unpriced part', () => {
 
     test('with no market price for the output, the compact cost is a floor when a material is unpriced', () => {
         settings.detailedProfit = false;
-        const unlisted = { ...base, itemPrice: { ask: 0, bid: 0 }, totalMaterialCost: 1200 };
+        const unlisted = { ...base, itemPrice: { ask: 0, bid: 0 }, totalMaterialCost: 1200, costPerItem: 1200 };
         expect(lineOf({ ...unlisted, ...unpricedMaterial }, 'Cost:').textContent).toBe('Cost: ≥ 1.2K/item');
         expect(lineOf({ ...unlisted, ...pricedMaterials }, 'Cost:').textContent).toBe('Cost: 1.2K/item');
+    });
+
+    test('the compact cost per item divides a craft that yields a stack (15 crushed gems)', () => {
+        settings.detailedProfit = false;
+        const stack = { ...base, itemPrice: { ask: 0, bid: 120 }, totalMaterialCost: 3000, costPerItem: 200 };
+        expect(lineOf({ ...stack, ...pricedMaterials }, 'Cost:').textContent).toBe('Cost: 200/item');
     });
 });
 
