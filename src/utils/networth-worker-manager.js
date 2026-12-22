@@ -740,8 +740,6 @@ function recipeIndexFor(actionDetailMap) {
 }
 
 export async function calculateItemValueBatch(items, priceMap, configOptions, gameData, partialOut = null) {
-    const pool = await getWorkerPool();
-
     const recipeIndex = recipeIndexFor(gameData.actionDetailMap || {});
 
     // Every hrid the worker's fallback chains can reach from this batch: the
@@ -912,6 +910,10 @@ export async function calculateItemValueBatch(items, priceMap, configOptions, ga
         minLevel: configOptions.minLevel,
         enhancementParams: configOptions.enhancementParams,
     };
+
+    // Taken only now: the resolving above yields, and a pool taken before it could be torn down meanwhile,
+    // then rebuild its workers with nothing left holding it to terminate them
+    const pool = await getWorkerPool();
 
     // Split items into chunks for parallel processing. The floor matters: a
     // twenty-item batch split across the whole pool cloned the shared context
