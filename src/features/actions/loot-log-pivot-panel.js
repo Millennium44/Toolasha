@@ -98,6 +98,8 @@ const expanded = new Set();
 let currentEntries = [];
 let historicalEntries = [];
 let historyLoaded = false;
+/** A loot message has landed since the last read, so storage may hold runs the live log has since dropped */
+let historyStale = false;
 /** Bumped by every reset, so a history read that started before one can tell it is no longer wanted */
 let historyGeneration = 0;
 
@@ -121,6 +123,7 @@ export function resetPivotState() {
     currentEntries = [];
     historicalEntries = [];
     historyLoaded = false;
+    historyStale = false;
     historyGeneration += 1;
     // A character switch must not leave the departing character's sums behind a
     // pair of array identities the arriving character could coincidentally match
@@ -139,6 +142,7 @@ export function resetPivotState() {
 async function refreshHistory() {
     // Whose history, and which life of the panel, this read is for: a character switch or a cleanup landing in the
     // storage round trip must not have the departing character's entries stored as the arriving one's
+    historyStale = false;
     const generation = historyGeneration;
     const characterId = dataManager.getCurrentCharacterId?.() ?? null;
     try {
@@ -647,7 +651,7 @@ function drawFooter(body, views) {
  * @returns {void}
  */
 export function draw(body) {
-    if (!historyLoaded) refreshHistory();
+    if (!historyLoaded || historyStale) refreshHistory();
 
     const views = visibleRows();
     drawToolbar(body, views.length);
@@ -762,6 +766,7 @@ export default {
         const onLootLog = (data) => {
             if (!data || !Array.isArray(data.lootLog)) return;
             currentEntries = data.lootLog;
+            historyStale = true;
         };
         webSocketHook.on('loot_log_updated', onLootLog);
         unregisterHandlers.push(() => webSocketHook.off('loot_log_updated', onLootLog));
