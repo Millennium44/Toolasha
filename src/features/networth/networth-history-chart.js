@@ -1507,7 +1507,8 @@ class NetworthHistoryChart {
         }
 
         // Other section (listings)
-        // Compute rounding residual from hourly snapshot total
+        // What the headline holds and no item row does: the item maps carry neither guild shrines nor excluded
+        // items, both of which are in the total, so their moves are in here with the rounding
         const history = networthHistory.getHistory();
         if (history.length >= 2) {
             let oldHourly = history[0];
@@ -1532,7 +1533,11 @@ class NetworthHistoryChart {
             const residual = last24hChange - activityTotal - marketTotal - otherTotal;
             if (Math.abs(residual) > 0) {
                 otherTotal += residual;
-                otherItems.push({ name: 'Rounding', key: '_rounding', value: residual });
+                otherItems.push({
+                    name: 'Not itemized (shrines, excluded items, rounding)',
+                    key: '_rest',
+                    value: residual,
+                });
             }
         }
 

@@ -116,3 +116,39 @@ describe('the 24h breakdown of an item held both worn and in the bag', () => {
         expect(container.textContent).toContain('No item-level changes in the last 24h');
     });
 });
+
+describe('the 24h breakdown of value no item row carries', () => {
+    test('a shrine bought in the window is not reported as rounding', () => {
+        const now = Date.now();
+        getHistory.mockReturnValue([
+            { t: now - 24 * HOUR, total: 1000 },
+            { t: now - HOUR, total: 1000 },
+        ]);
+        getDetailSnapshot.mockReturnValueOnce({
+            t: now - 24 * HOUR,
+            items: { '/items/coin:0': { count: 1000, value: 1000 } },
+        });
+        // 400 coins became a 900-value shrine level: the coins have a row, the shrine has none
+        chart.networthFeature = {
+            currentData: {
+                totalNetworth: 1500,
+                coins: 600,
+                countedCoins: 600,
+                excluded: { total: 0 },
+                currentAssets: {
+                    inventory: { breakdown: [] },
+                    equipped: { breakdown: [] },
+                    listings: { breakdown: [] },
+                },
+                fixedAssets: {
+                    houses: { breakdown: [] },
+                    abilities: { breakdown: [] },
+                    abilityBooks: { breakdown: [] },
+                },
+            },
+        };
+        const container = document.createElement('div');
+        chart.render24hBreakdown(container);
+        expect(container.textContent).toContain('Not itemized (shrines, excluded items, rounding)+900');
+    });
+});
