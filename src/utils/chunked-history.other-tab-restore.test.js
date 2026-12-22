@@ -196,3 +196,53 @@ describe.each([
         expect(await reloaded()).toEqual([1, 2, 4, 5, 6, 7, 8, 9, 10]);
     });
 });
+
+describe('a copy further along than the one deleted here', () => {
+    const run = (id, attempts) => ({ id, t: T0 + id, attempts });
+    const tab = () =>
+        createChunkedHistory({
+            storeName: 'testStore',
+            prefix: 'rRec',
+            legacyKey: (charId) => `rLegacy_${charId}`,
+            groupOf: () => 'day',
+            compare: (a, b) => a.t - b.t,
+            immediate: true,
+            label: 'R',
+            liveSafe: true,
+            identityOf: (entry) => entry.id,
+            revisionOf: (entry) => entry.attempts,
+            mergeCopies: (a, b) => (b.attempts > a.attempts ? b : a),
+        });
+    const stored = async () => (await tab().load('c1')).map((entry) => [entry.id, entry.attempts]);
+
+    let mine;
+    beforeEach(async () => {
+        storageMock.store.clear();
+        Object.assign(storageMock, { hold: null, beforeCheck: null, refuseCheck: false });
+        mine = tab();
+        const all = [run(1, 1), run(2, 1), run(3, 1), run(4, 1)];
+        await mine.save('c1', all);
+        await mine.save(
+            'c1',
+            all.filter((entry) => entry.id !== 3),
+            { deleted: [run(3, 1)] }
+        );
+        storageMock.store.set(CHUNK, [run(1, 1), run(2, 1), run(3, 8), run(4, 1)]);
+    });
+
+    test.each([
+        ['an append', undefined],
+        ['an import of something else', { restore: [5] }],
+    ])('survives %s, and the save after it', async (_name, options) => {
+        await mine.save('c1', [...(await mine.load('c1')), run(5, 1)], options);
+        await mine.save('c1', [...(await mine.load('c1')), run(6, 1)]);
+        expect(await stored()).toEqual([
+            [1, 1],
+            [2, 1],
+            [3, 8],
+            [4, 1],
+            [5, 1],
+            [6, 1],
+        ]);
+    });
+});

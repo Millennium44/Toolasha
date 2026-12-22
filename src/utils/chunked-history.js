@@ -2292,8 +2292,8 @@ class ChunkedHistory {
      * Another tab may have put such a row back on purpose (a file restore, which files a restore mark, or a gist
      * repair, which takes the deletion off), and only the stored deletions say so. The chunk and the deletions key
      * are read and the chunk rewritten in one transaction, so a mark cannot land in between, and a restore writes
-     * its mark before its rows. A row whose deletion the stored map no longer holds stays, and joins memory with
-     * what the map says of it; any other goes. An outcome that could not be had (storage busy with the key,
+     * its mark before its rows. A row no stored deletion matches (it was taken off, or the copy
+     * has moved on since) stays, and joins memory with what the map says of it; any other goes. An outcome that could not be had (storage busy with the key,
      * closing, failing) leaves the row on disk, still deleted for every read, for the next write of the chunk.
      * @param {string} charId - Whose record
      * @param {string} chunkId - Which bucket
@@ -2319,7 +2319,8 @@ class ChunkedHistory {
                 left = stored.filter((entry) => {
                     const id = this._identity(entry);
                     if (!doubted.has(id)) return true;
-                    if (this._stoneKeys(id, entry, judged).length > 0) return false;
+                    // The read's own test: a copy that has outgrown the deletion is not the one deleted
+                    if (this._matchingStone(id, entry, judged) !== undefined) return false;
                     kept.push(entry);
                     return true;
                 });
