@@ -148,6 +148,9 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
             .reduce((sum, r) => sum + r.count, 0),
 }));
 
+const link = vi.hoisted(() => ({ connected: true }));
+vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () => link.connected } }));
+
 // The vendor confirm goes through the game's React handler; here it still clicks, so the counts hold
 const reactClicks = vi.hoisted(() => ({ calls: [], noHandler: false }));
 vi.mock('../../utils/react-click.js', () => ({
@@ -1699,6 +1702,38 @@ describe('confirming from the strip', () => {
         vi.advanceTimersByTime(200);
         expect(bulkSell._sellAgain).toBe(0);
         expect(statusText()).not.toContain('was not sold');
+    });
+
+    test('a late sale withdraws the offer when the stack to offer differs from the one queued', () => {
+        const modal = openModal();
+        runAtStep0();
+        vi.advanceTimersByTime(200);
+        pressMain();
+        modal.remove();
+        // Grown since the step began: the offer is for the new count
+        game.items = [inventory('/items/cheese', 40), inventory('/items/milk', 4)];
+        vi.advanceTimersByTime(8400);
+        expect(bulkSell._sellAgain).toBe(40);
+
+        game.items = [inventory('/items/milk', 4)];
+        vi.advanceTimersByTime(200);
+        expect(statusText()).not.toContain('was not sold');
+    });
+
+    test('time spent disconnected does not count against the sale', () => {
+        const modal = openModal();
+        runAtStep0();
+        vi.advanceTimersByTime(200);
+        pressMain();
+        modal.remove();
+        link.connected = false;
+        vi.advanceTimersByTime(30000);
+        expect(statusText()).not.toContain('was not sold');
+        link.connected = true;
+        game.items = [inventory('/items/milk', 4)];
+        vi.advanceTimersByTime(200);
+        expect(statusText()).not.toContain('was not sold');
+        expect(bulkSell._sellAgain).toBe(0);
     });
 
     test('a page too busy to press in time leaves the confirm to be pressed again', () => {

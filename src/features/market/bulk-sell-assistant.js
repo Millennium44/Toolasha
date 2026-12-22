@@ -74,6 +74,7 @@ import { watchlistEntries } from '../inventory/watchlist.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { clickThroughReact } from '../../utils/react-click.js';
+import connectionState from '../../core/connection-state.js';
 import { alchemyBeatsSelling, alchemyBeatsSellingText } from './transmute-beats-selling.js';
 import { onServerNotice, SALE_REFUSAL_KEYS } from '../../utils/server-notices.js';
 
@@ -3352,8 +3353,11 @@ class BulkSellAssistant {
             return true;
         };
         if (check()) return;
-        const until = Date.now() + (sent ? SALE_ANSWER_WAIT_MS : AFTER_CLOSE_WATCH_MS);
+        const wait = sent ? SALE_ANSWER_WAIT_MS : AFTER_CLOSE_WATCH_MS;
+        let until = Date.now() + wait;
         this._afterCloseWatch = setInterval(() => {
+            // No answer can arrive with the game disconnected, so that time does not count against it
+            if (sent && connectionState.isConnected?.() === false) until = Date.now() + wait;
             const answered = check();
             if (answered || Date.now() >= until) {
                 if (!answered && sent) this._offerUnsold(peak);
@@ -3373,8 +3377,9 @@ class BulkSellAssistant {
     _offerUnsold(peak) {
         const live = this._liveCount();
         if (live <= 0) return;
-        const key = this._stepKey();
         this.current.count = live;
+        // After the count is set: the key carries it
+        const key = this._stepKey();
         this._sellAgain = live;
         this._unsold = true;
         this._lateSaleWatch = setInterval(() => {
