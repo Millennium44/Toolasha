@@ -1714,7 +1714,9 @@ class AlchemyBestItems {
             return (
                 'Outputs are valued as materials you keep, at what they would cost you to buy (the buy side of ' +
                 'your pricing, no market tax). Not capped by market volume.\n' +
-                `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr`
+                `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr` +
+                // Other rows' figures are volume capped; this one was never checked
+                (this.volumeCapOn() ? ' (not capped by market volume)' : '')
             );
         }
         if (item.retransmute) {
