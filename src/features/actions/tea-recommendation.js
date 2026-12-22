@@ -58,7 +58,8 @@ export function headlineValueText(goal, optimal) {
  * @returns {string}
  */
 function teaCostText(costData) {
-    const unpriced = costData.breakdown?.some((tea) => !(tea.unitPrice > 0));
+    // hasMissingPrices tells a missing price apart from a deliberate custom price of 0
+    const unpriced = costData.hasMissingPrices && costData.breakdown?.some((tea) => !(tea.unitPrice > 0));
     if (unpriced) return costData.total > 0 ? `≥ ${formatKMB(costData.total)}` : 'unpriced';
     return `${costData.hasMissingPrices ? '~' : ''}${formatKMB(costData.total)}`;
 }
@@ -869,9 +870,12 @@ class TeaRecommendation {
                 const cells = [
                     { text: tea.name, align: 'left' },
                     { text: tea.unitsPerHour.toFixed(1), align: 'right' },
-                    { text: tea.unitPrice > 0 ? formatKMB(tea.unitPrice) : 'no price', align: 'right' },
                     {
-                        text: tea.unitPrice > 0 ? formatKMB(tea.costPerHour) : '—',
+                        text: tea.unitPrice > 0 || !costData.hasMissingPrices ? formatKMB(tea.unitPrice) : 'no price',
+                        align: 'right',
+                    },
+                    {
+                        text: tea.unitPrice > 0 || !costData.hasMissingPrices ? formatKMB(tea.costPerHour) : '—',
                         align: 'right',
                         color: config.COLOR_GOLD,
                     },
