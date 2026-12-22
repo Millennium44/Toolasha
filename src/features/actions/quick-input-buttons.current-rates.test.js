@@ -21,13 +21,17 @@ const game = vi.hoisted(() => ({
     equipment: new Map(),
     skills: [],
     actionTime: 10,
+    inventoryThrows: false,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getActionDetails: (_hrid) => null,
         getItemDetails: (hrid) => game.itemDetails[hrid] ?? null,
-        getInventory: () => game.inventory,
+        getInventory: () => {
+            if (game.inventoryThrows) throw new Error('inventory unreadable');
+            return game.inventory;
+        },
         getInitClientData: () => ({ itemDetailMap: game.itemDetails, levelExperienceTable: LEVEL_XP }),
         getActionDrinkSlots: () => [],
         getSkills: () => game.skills,
@@ -134,6 +138,7 @@ beforeEach(() => {
     game.equipment = new Map();
     game.skills = [{ skillHrid: '/skills/woodcutting', level: 5, experience: 2500 }];
     game.actionTime = 10;
+    game.inventoryThrows = false;
     settings.actionPanel_totalTime_quickInputs = true;
     settings.actionPanel_showSpeedTime = true;
     settings.actionPanel_showLevelProgress = true;
@@ -210,5 +215,17 @@ describe('figures are read at the press', () => {
 
         expect(input.value).toBe('3');
         expect(panel.textContent).toContain('Invalid level');
+    });
+});
+
+describe('Max when the inventory cannot be read', () => {
+    test('leaves the queue box as the player had it', () => {
+        const { panel, input } = open({ inputItems: [{ itemHrid: LOG, count: 1 }] });
+        input.value = '3';
+        game.inventoryThrows = true;
+
+        button(panel, 'Max').click();
+
+        expect(input.value).toBe('3');
     });
 });

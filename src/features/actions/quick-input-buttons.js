@@ -1525,7 +1525,7 @@ class QuickInputButtons {
             return maxActions;
         } catch (error) {
             console.error('[Toolasha] Error calculating max value:', error);
-            return 10000; // Safe fallback on error
+            return 0; // Nothing is filled: any other number would be one the player never asked for
         }
     }
 
