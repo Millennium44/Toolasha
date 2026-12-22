@@ -1966,7 +1966,7 @@ describe('basket stamps once the server clock is known', () => {
         const clock = await import('../../core/server-clock.js');
         clock.resetServerClock();
         vi.setSystemTime(new Date(1_000_000_000));
-        clock.noteServerStamp(Date.now(), Date.now());
+        clock.learnServerClock(Date.now(), Date.now());
         const ui = (await import('./combat-sim-ui.js')).default;
         const save = (rec, parts, now) => ui.constructor._mergeBasketsRecord(rec, parts, now);
         const ahead = save(null, { nameA: 'Old A' }, Date.now() + 3_600_000);

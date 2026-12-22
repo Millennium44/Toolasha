@@ -7,7 +7,7 @@
  */
 
 import { describe, test, expect, vi, afterEach } from 'vitest';
-import { observeMessage, resetServerClock } from '../../core/server-clock.js';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 const dataManagerMock = vi.hoisted(() => ({
     handlers: {},
@@ -638,7 +638,7 @@ describe.each([
         vi.useFakeTimers();
         vi.setSystemTime(SERVER + skew);
         resetServerClock();
-        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+        learnServerClock(SERVER);
     };
 
     afterEach(() => {

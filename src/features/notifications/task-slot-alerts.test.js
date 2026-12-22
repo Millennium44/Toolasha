@@ -10,7 +10,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { observeMessage, resetServerClock } from '../../core/server-clock.js';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 import { getSettingDefinition } from '../../core/settings-schema.js';
 
 const game = vi.hoisted(() => ({
@@ -405,7 +405,7 @@ describe.each([
         vi.useFakeTimers();
         vi.setSystemTime(SERVER + skew);
         resetServerClock();
-        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+        learnServerClock(SERVER);
     };
 
     beforeEach(async () => {

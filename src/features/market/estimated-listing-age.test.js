@@ -9,7 +9,7 @@
 /** @vitest-environment happy-dom */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { observeMessage, resetServerClock } from '../../core/server-clock.js';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 import { buildListingPlaced, buildListingCancelled } from '../../__fixtures__/wire/market.js';
 import { _resetGameNumberSeparators } from '../../utils/number-parser.js';
 
@@ -2272,13 +2272,12 @@ describe.each([
     ['a clock 3 hours slow', -3 * 3_600_000],
 ])('server stamps on %s', (_name, skew) => {
     const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
-    const at = (ms) => new Date(SERVER + ms).toISOString();
     /** The device reads `skew` off the server, and has heard the server's time once */
     const learn = () => {
         vi.useFakeTimers();
         vi.setSystemTime(SERVER + skew);
         resetServerClock();
-        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+        learnServerClock(SERVER);
     };
 
     afterEach(() => {

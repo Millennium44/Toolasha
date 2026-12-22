@@ -50,7 +50,7 @@ import notificationService from './notification-service.js';
 import { countActiveTasks, forecastTaskSlots } from '../tasks/task-slot-forecast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { timeReadable } from '../../utils/formatters.js';
-import { serverNow } from '../../core/server-clock.js';
+import { serverTimeOf } from '../../core/server-clock.js';
 
 /** Master switch; nothing below it is consulted while this is off */
 export const MASTER_SETTING = 'notifications_taskSlotsFull';
@@ -220,7 +220,7 @@ class TaskSlotAlerts {
         // To the minute, so the same deadline re-derived on the next tick is the
         // same key rather than a second alert
         // Named by the server's instant, which a change in the learned clock offset does not move
-        const fillsAtServer = forecast.fillsAt + (serverNow() - Date.now());
+        const fillsAtServer = serverTimeOf(forecast.fillsAt);
         const key = `${EVENT_KEY_PREFIX}:${Math.round(fillsAtServer / 60_000)}`;
         if (this.announcedFillsAt === key) return null;
 

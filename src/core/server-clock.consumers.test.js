@@ -24,7 +24,7 @@ vi.mock('./config.js', () => ({
     default: { getSetting: () => true, getSettingValue: (_key, fallback) => (fallback ? 'elapsed' : fallback) },
 }));
 
-const { observeMessage, resetServerClock } = await import('./server-clock.js');
+const { resetServerClock, learnServerClock } = await import('./server-clock.js');
 const { liveRunSeconds } = await import('../utils/combat-run-clock.js');
 const { getScrollBuffRemainingSeconds } = await import('../utils/scroll-buff.js');
 const { buildRow } = await import('../utils/stale-capital.js');
@@ -53,7 +53,7 @@ describe.each([
         vi.useFakeTimers();
         vi.setSystemTime(SERVER + skew);
         resetServerClock();
-        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+        learnServerClock(SERVER);
     };
 
     test('a combat run that started ten minutes ago has run ten minutes', () => {

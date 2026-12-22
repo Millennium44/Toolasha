@@ -17,7 +17,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { observeMessage, resetServerClock } from '../../core/server-clock.js';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 const opts = vi.hoisted(() => ({
     enabled: true,
@@ -1106,7 +1106,7 @@ describe.each([
         vi.useFakeTimers();
         vi.setSystemTime(SERVER + skew);
         resetServerClock();
-        observeMessage('action_completed', { endCharacterAction: { updatedAt: at(0) } });
+        learnServerClock(SERVER);
     };
 
     afterEach(() => {

@@ -7,7 +7,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import { observeMessage, resetServerClock } from '../../core/server-clock.js';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 const game = vi.hoisted(() => ({
     settings: {},
@@ -267,7 +267,7 @@ describe('labyrinth entry alerts on a device 3 hours fast', () => {
         labyrinthEntryAlerts.check({ seed: true });
         labyrinthEntryAlerts.check();
 
-        observeMessage('action_completed', { endCharacterAction: { updatedAt: new Date(NOW).toISOString() } });
+        learnServerClock(NOW);
         labyrinthEntryAlerts.check();
 
         expect(game.notified).toHaveLength(1);

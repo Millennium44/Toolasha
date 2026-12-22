@@ -1121,13 +1121,13 @@ describe('a device whose clock runs ahead (#1227)', () => {
     });
 
     test('a layout deleted on it is stamped on the server clock, so a later save elsewhere wins', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(T);
         await saveLayout('Beta', file(['luck']));
         vi.setSystemTime(T + 2 * HOUR);
         resetServerClock();
-        noteServerStamp(T + 1000, Date.now());
+        learnServerClock(T + 1000, Date.now());
 
         await deleteLayout('Beta');
 
