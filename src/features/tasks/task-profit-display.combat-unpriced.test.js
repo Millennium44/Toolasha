@@ -39,13 +39,17 @@ const dropEntries = [{ itemHrid: '/items/cheese', name: 'Cheese', countPerHour: 
  * @param {Array<Object>} consumableEntries - Priced consumables
  * @returns {string} The first line of the rendered estimate
  */
-function render(unpriced, consumableEntries = [], { timeEstimate = '1h', completionSeconds = 3600 } = {}) {
+function render(
+    unpriced,
+    consumableEntries = [],
+    { timeEstimate = '1h', completionSeconds = 3600, killsPerHour = 100, whole = false } = {}
+) {
     const container = document.createElement('div');
     taskProfitDisplay._renderCombatEstimateResult(
         container,
         { quantity: 100, currentProgress: 0, coinReward: 1000, taskTokenReward: 0 },
         'Rat',
-        100,
+        killsPerHour,
         timeEstimate,
         completionSeconds,
         '',
@@ -60,7 +64,7 @@ function render(unpriced, consumableEntries = [], { timeEstimate = '1h', complet
         true,
         unpriced
     );
-    return container.firstElementChild.textContent;
+    return whole ? container.textContent : container.firstElementChild.textContent;
 }
 
 describe('combat estimate with unpriced items', () => {
@@ -104,5 +108,11 @@ describe('a slow combat target', () => {
 
     test('below half a kill an hour is still estimated', () => {
         expect(figures(4)).toMatchObject({ completionSeconds: 900000, predictedFights: 1000 });
+    });
+
+    test('shows its rate with a decimal, and never as zero', () => {
+        const line = (killsPerHour) => render({ drops: [], consumables: [] }, [], { killsPerHour, whole: true });
+        expect(line(2.4)).toContain('(2.4/hr');
+        expect(line(0.02)).toContain('(<0.1/hr');
     });
 });

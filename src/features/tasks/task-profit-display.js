@@ -610,6 +610,7 @@ function getRelativeEfficiencyGradientColor(value, minValue, maxValue, minColor,
  */
 function formatKillRate(killsPerHour) {
     if (killsPerHour >= 10 || killsPerHour <= 0) return formatKMB(Math.round(killsPerHour));
+    if (killsPerHour < 0.05) return '&lt;0.1'; // goes into innerHTML
     return String(Number(killsPerHour.toFixed(1)));
 }
 
