@@ -102,6 +102,9 @@ export const SELF_USE_SETTING = 'alchemy_bestItems_selfUse';
 /** Bound this table's rows by market volume (on unless turned off); only while volume capping is on at all */
 export const VOLUME_CAP_SETTING = 'alchemy_bestItems_volumeCap';
 
+/** The display-wide volume cap's setting (liquidity-cap.js's), which this table's cap sits under */
+const DISPLAY_CAP_SETTING = 'profitCalc_liquidityCap';
+
 /** A sort older versions had in place of that setting; a saved one is read as the setting */
 const OLD_RETRANSMUTE_SORT = 'retransmutePerHour';
 
@@ -464,6 +467,8 @@ class AlchemyBestItems {
             // Self-use re-values every Decompose and Transmute row, so every held ranking is out of date
             config.onSettingChange(SELF_USE_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(VOLUME_CAP_SETTING, () => this.handlePricingChange()),
+            // The display-wide cap bounds these rows too, and can be changed behind a folded table
+            config.onSettingChange(DISPLAY_CAP_SETTING, () => this.handlePricingChange()),
             config.onSettingChange(RETRANSMUTE_SETTING, () => this.handleRetransmuteSettingChange()),
             config.onSettingChange(GOLD_RATE_SETTING, () => this.handleRetransmuteSettingChange()),
             // Gear only hides rows before any chain is worked out: a redraw is all it takes
