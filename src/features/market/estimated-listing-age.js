@@ -18,6 +18,8 @@ import { showsOrderBookAge, formatListingTimestamp } from './listing-age-display
 import { readScoped } from '../../utils/character-key.js';
 import { GAME } from '../../utils/selectors.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { parseQuantityCell, quantityShownAs } from '../../utils/listing-quantity.js';
+import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 import listingArchive, { listingTime, listingRevision } from './listing-archive.js';
 import { serverNow } from '../../core/server-clock.js';
 
@@ -506,8 +508,8 @@ function matchesExpiredRow(listing, candidate) {
         (listing.enhancementLevel || 0) === (candidate.enhancementLevel || 0) &&
         listing.isSell === candidate.isSell &&
         listing.price === candidate.price &&
-        listing.orderQuantity === candidate.orderQuantity &&
-        listing.filledQuantity === candidate.filledQuantity
+        quantityShownAs(listing.orderQuantity, candidate.orderQuantity, candidate.orderSuffixMultiplier) &&
+        quantityShownAs(listing.filledQuantity, candidate.filledQuantity, candidate.filledSuffixMultiplier)
     );
 }
 
@@ -2240,6 +2242,7 @@ class EstimatedListingAge {
         }
 
         const rows = tbody.querySelectorAll('tr');
+        let idsByRow = null;
 
         for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
             const row = rows[rowIndex];
@@ -2267,12 +2270,9 @@ class EstimatedListingAge {
                 const progressDiv = allDivsInCell ? allDivsInCell[allDivsInCell.length - 1] : null;
                 const progressText = progressDiv?.textContent.trim();
 
-                const progressMatch = progressText?.match(/(\d+)\s*\/\s*(\d+)/);
-
-                if (!progressMatch) continue;
-
-                const filledQuantity = parseInt(progressMatch[1], 10);
-                const orderQuantity = parseInt(progressMatch[2], 10);
+                // Counts are grouped, and cut from 100,000 ("405K")
+                const quantities = parseQuantityCell(progressText);
+                if (!quantities) continue;
 
                 // Extract Price
                 const priceCell = allCells[3];
@@ -2305,18 +2305,30 @@ class EstimatedListingAge {
                     if (enhMatch) enhancementLevel = Number(enhMatch[1]);
                 }
 
-                // Find matching listing in our stored data (only active/unknown listings
-                // are candidates — already-resolved listings must not be re-marked)
-                const matchingListing = this.knownListings.find((listing) =>
-                    matchesExpiredRow(listing, {
-                        itemHrid,
-                        enhancementLevel,
-                        isSell,
-                        price,
-                        orderQuantity,
-                        filledQuantity,
-                    })
-                );
+                // The row's own React key names the listing; only without one is it
+                // matched by what it shows
+                idsByRow = idsByRow || listingIdsByRow(tbody);
+                const rowId = idsByRow.get(row);
+                const candidate = { itemHrid, enhancementLevel, isSell, price, ...quantities };
+
+                let matchingListing;
+                if (rowId) {
+                    matchingListing = this.knownListings.find(
+                        (listing) =>
+                            String(listing.id) === rowId &&
+                            (listing.status === 'active' || listing.status === 'unknown')
+                    );
+                } else {
+                    // Two that fit cannot be told apart, so neither is marked. An
+                    // already expired one still counts: it may be this row, seen again
+                    const fits = this.knownListings.filter((listing) =>
+                        matchesExpiredRow(
+                            listing.status === 'expired' ? { ...listing, status: 'unknown' } : listing,
+                            candidate
+                        )
+                    );
+                    matchingListing = fits.length === 1 ? fits[0] : null;
+                }
 
                 if (matchingListing && matchingListing.status !== 'expired') {
                     matchingListing.status = 'expired';

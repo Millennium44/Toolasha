@@ -12,6 +12,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 import { buildListingPlaced, buildListingCancelled } from '../../__fixtures__/wire/market.js';
 import { _resetGameNumberSeparators } from '../../utils/number-parser.js';
+import { installRowKeys, removeRowKeys } from '../../__fixtures__/react-row-keys.js';
 
 /**
  * A real little store rather than a stub returning fallbacks: the listing log
@@ -2293,5 +2294,78 @@ describe.each([
         ];
 
         expect(estimatedListingAge.estimateTimestamp(100_000)).toBe(SERVER);
+    });
+});
+
+describe('checkForExpiredListings — which listing an Expired row is', () => {
+    const known = (id, orderQuantity, extra = {}) => ({
+        id,
+        itemHrid: '/items/egg',
+        enhancementLevel: 0,
+        isSell: true,
+        price: 100,
+        orderQuantity,
+        filledQuantity: 0,
+        status: 'active',
+        ...extra,
+    });
+
+    /** @param {...string} progress - One expired row per quantity cell text */
+    function expiredRows(...progress) {
+        const container = document.createElement('div');
+        const rows = progress.map(
+            (text) => `<tr><td>Expired</td><td>Sell</td><td><div><div>${text}</div></div></td><td>100</td>
+                <td><svg><use href="sprite.svg#egg"></use></svg></td></tr>`
+        );
+        container.innerHTML = `<table><tbody>${rows.join('')}</tbody></table>`;
+        for (const use of container.querySelectorAll('use')) {
+            Object.defineProperty(use, 'href', { value: { baseVal: 'sprite.svg#egg' } });
+        }
+        return container;
+    }
+
+    const statuses = () => estimatedListingAge.knownListings.map((l) => l.status);
+
+    beforeEach(() => {
+        vi.spyOn(estimatedListingAge, 'saveHistoricalData').mockResolvedValue(undefined);
+    });
+
+    test('an abbreviated quantity does not mark the listing its digits alone spell', async () => {
+        estimatedListingAge.knownListings = [known(1, 405), known(2, 405300)];
+        await estimatedListingAge.checkForExpiredListings(expiredRows('0 / 405K'));
+        expect(statuses()).toEqual(['active', 'expired']);
+    });
+
+    test('a grouped quantity and a cut filled side are read whole', async () => {
+        estimatedListingAge.knownListings = [
+            known(1, 10),
+            known(2, 10000),
+            known(3, 405000, { filledQuantity: 138967 }),
+        ];
+        await estimatedListingAge.checkForExpiredListings(expiredRows('0 / 10,000', '138K / 405K'));
+        expect(statuses()).toEqual(['active', 'expired', 'expired']);
+    });
+
+    test('two listings the row could be are both left alone, on every pass', async () => {
+        estimatedListingAge.knownListings = [known(1, 405100), known(2, 405900), known(3, 5), known(4, 5)];
+        const container = expiredRows('0 / 405K', '0 / 5');
+        await estimatedListingAge.checkForExpiredListings(container);
+        await estimatedListingAge.checkForExpiredListings(container);
+        expect(statuses()).toEqual(['active', 'active', 'active', 'active']);
+    });
+
+    test('the row key picks between two identical listings', async () => {
+        estimatedListingAge.knownListings = [known(1, 5), known(2, 5)];
+        const container = expiredRows('0 / 5');
+        document.body.appendChild(container);
+        installRowKeys(container.querySelector('tbody'), [[container.querySelector('tr'), '2']]);
+        try {
+            await estimatedListingAge.checkForExpiredListings(container);
+            await estimatedListingAge.checkForExpiredListings(container);
+            expect(statuses()).toEqual(['active', 'expired']);
+        } finally {
+            removeRowKeys();
+            document.body.innerHTML = '';
+        }
     });
 });

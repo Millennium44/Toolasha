@@ -1259,7 +1259,7 @@ async function renderProductionProfit(panel, actionHrid, dropTableSelector, prod
     // Efficiency
     const effRows = [];
     if (profitData.levelEfficiency > 0) {
-        effRows.push(`+${profitData.levelEfficiency}% Level advantage`);
+        effRows.push(`+${profitData.levelEfficiency.toFixed(2)}% Level advantage`);
     }
     if (profitData.houseEfficiency > 0) {
         effRows.push(`+${profitData.houseEfficiency.toFixed(2)}% House room`);
