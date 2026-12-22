@@ -394,6 +394,33 @@ describe('the ÷2 / ×2 multiplier buttons read price and quantity as comma-form
     });
 });
 
+describe('÷2 on an empty box', () => {
+    test('writes nothing, not a price of 1', () => {
+        vi.useFakeTimers();
+        try {
+            const modal = document.createElement('div');
+            modal.innerHTML = `
+                <div class="MarketplacePanel_header__x">Sell Listing</div>
+                <div class="MarketplacePanel_priceInputs__x">
+                    <input value="" />
+                    <div class="MarketplacePanel_buttonContainer__a"><button class="btn">1</button></div>
+                    <div class="MarketplacePanel_buttonContainer__b"><button class="btn">Max</button></div>
+                </div>`;
+            document.body.appendChild(modal);
+            marketplaceShortcuts.injectMultiplierButtons(modal);
+            vi.advanceTimersByTime(100);
+
+            Array.from(modal.querySelectorAll('button'))
+                .find((button) => button.textContent === '÷2')
+                .click();
+
+            expect(modal.querySelector('input').value).toBe('');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
 /*
  * `findQuantityInput` used to end in `return allInputs[0]`. In a Sell Now modal
  * whose price field has been woken into a real input, the first input IS the
