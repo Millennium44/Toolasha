@@ -8,15 +8,15 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Settings files no longer carry your GitHub token
 
-- Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file never takes them either; yours stay as they are.
-- Importing now restores device-wide settings such as colors, and a damaged file is refused instead of replacing your settings.
+- Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.
+- Importing now restores device-wide settings such as colors, keeping any the file lacks, and refuses a damaged file instead of replacing your settings.
 
 ### Small fixes in settings
 
 - Search shows matches inside folded groups.
 - The custom price editor no longer saves negative prices, or clears one you mistyped.
-- Copying settings no longer switches Iron Cow mode off on an iron cow.
-- Enhancing gear levels stay within 0-20, and All Off no longer leaves detected gear on screen.
+- Copying settings between characters never switches Iron Cow mode on or off.
+- Enhancing gear levels stay within 0-20, and All Off, presets and Restore show the enhancing simulator's boxes as they are saved.
 
 ### Your last change wins after a lost storage connection
 
