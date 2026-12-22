@@ -6,6 +6,23 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Missing prices are marked, not counted as zero
+
+- Combat Statistics marks its income and profit when drops without a price are left out.
+- Tea recommendations mark a tea cost that is missing or estimating a price.
+- Sharing combat stats to chat says so when market prices could not be loaded, instead of filling in wrong figures.
+
+### Task icons and sorting
+
+- Turning dungeon task icons on or off applies at once, and your saved task filters load without Task Sorter.
+- Sorting an already sorted task board no longer moves the cards.
+
+### Small fixes to combat, enhancing and net worth
+
+- A device clock running behind no longer throws away the food and drink counted at the start of a run.
+- The Enhancing XP/hr table no longer goes back to an earlier run's results.
+- The Guild Shrines list in Net Worth stays open when the figures refresh.
+
 ### Enhancement Tracker keeps runs apart
 
 - Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.
