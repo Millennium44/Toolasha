@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Net worth history keeps coins moved into orders
+
+- The net worth history keeps the reading that shows coins going into or out of a buy order, even when your total did not change.
+
+### Reset Order with a filter on
+
+- Reset Order in the marketplace puts every item back in the game's order, including ones a filter was hiding when you sorted.
+
 ### Missing prices are marked, not counted as zero
 
 - Combat Statistics marks its income and profit when drops without a price are left out.

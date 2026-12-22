@@ -5,7 +5,7 @@ const pool = vi.hoisted(() => ({ script: null }));
 const shop = vi.hoisted(() => ({ costs: {} }));
 // What the main thread's shared input rule reads: this suite has no market feed, so the price map
 // each test hands the batch stands in for the book, and the recipes for the craft-cost walk
-const yielded = vi.hoisted(() => ({ count: 0 }));
+const yielded = vi.hoisted(() => ({ count: 0, onYield: null, pools: [] }));
 // baseOverride: a base the shared rule prices apart from its guarded price (the crafting-cost choice)
 const ctx = vi.hoisted(() => ({
     priceMap: {},
@@ -32,6 +32,7 @@ vi.mock('./game-lookups.js', () => ({ getShopCoinCost: (hrid) => shop.costs[hrid
 vi.mock('./yield-to-browser.js', () => ({
     yieldToBrowser: async () => {
         yielded.count++;
+        yielded.onYield?.();
     },
 }));
 
@@ -94,14 +95,19 @@ vi.mock('./worker-pool.js', () => {
     class FakePool {
         constructor(blob) {
             this.blob = blob;
+            this.live = false;
+            yielded.pools.push(this);
         }
         async initialize() {
+            this.live = true;
             pool.script = await this.blob.text();
         }
         getStats() {
             return { poolSize: 1, busyWorkers: 0, queuedTasks: 0 };
         }
         async executeAll(tasks) {
+            // As the real pool: a terminated one rebuilds its workers on the next batch
+            if (!this.live) await this.initialize();
             artisan.tasks.push(...tasks);
             return tasks.map((task) => {
                 const posted = [];
@@ -113,7 +119,9 @@ vi.mock('./worker-pool.js', () => {
                 return message.result;
             });
         }
-        terminate() {}
+        terminate() {
+            this.live = false;
+        }
     }
     return { default: FakePool, createIdlePoolReaper: () => ({ touch() {}, cancel() {} }) };
 });
@@ -266,6 +274,34 @@ describe('resolving the shipped input prices', () => {
             clock.mockRestore();
         }
         expect(yielded.count).toBeGreaterThan(0);
+    });
+});
+
+describe('a teardown while the input prices are being resolved', () => {
+    test('leaves no workers running that nothing can terminate', async () => {
+        terminateItemValueWorkerPool();
+        yielded.pools.length = 0;
+        let now = 0;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 20));
+        // The feature is turned off (or the character switched) during a yield
+        yielded.onYield = () => terminateItemValueWorkerPool();
+        try {
+            await runBatch(
+                [{ itemHrid: ITEM, enhancementLevel: 8, count: 1 }],
+                { [`${ITEM}:0`]: 1000, [`${ITEM}:0_ask`]: 1000, [`${ITEM}:0_bid`]: 1000 },
+                {
+                    useHighEnhancementCost: false,
+                    minLevel: 99,
+                    enhancementParams: { enhancingLevel: 60, toolBonus: 0 },
+                },
+                { itemDetailMap, actionDetailMap: {} }
+            );
+        } finally {
+            yielded.onYield = null;
+            clock.mockRestore();
+        }
+        terminateItemValueWorkerPool();
+        expect(yielded.pools.filter((made) => made.live)).toHaveLength(0);
     });
 });
 

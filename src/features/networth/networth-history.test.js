@@ -1058,3 +1058,52 @@ describe('setting-change markers on history points', () => {
         expect(networthHistory.pendingChanges(reading(true))).toEqual([]);
     });
 });
+
+describe('compaction keeps a reading whose money moved between categories', () => {
+    const reading = ({ coins, listings = 0, house = 0 }) => ({
+        totalNetworth: coins + listings + house,
+        coins,
+        currentAssets: {
+            inventory: { value: coins, breakdown: [] },
+            equipped: { value: 0, breakdown: [] },
+            listings: { value: listings, breakdown: [] },
+        },
+        fixedAssets: {
+            houses: { totalCost: house, breakdown: [] },
+            abilities: { totalCost: 0, breakdown: [] },
+            abilityBooks: { totalCost: 0, breakdown: [] },
+        },
+    });
+
+    const record = async (readings) => {
+        for (const data of readings) {
+            vi.advanceTimersByTime(HOUR);
+            networthHistory.networthFeature = { currentData: reading(data) };
+            await networthHistory.takeSnapshot();
+        }
+        return networthHistory.history.map((p) => [p.gold, p.listings, p.house]);
+    };
+
+    afterEach(() => {
+        networthHistory.networthFeature = null;
+    });
+
+    test('a buy order placed and cancelled between two equal readings stays in the history', async () => {
+        const recorded = await record([{ coins: 900 }, { coins: 100, listings: 800 }, { coins: 900 }]);
+        expect(recorded).toEqual([
+            [900, 0, 0],
+            [100, 800, 0],
+            [900, 0, 0],
+        ]);
+    });
+
+    test('a buy order left open is dated by the first reading that shows it', async () => {
+        const open = { coins: 100, listings: 800 };
+        const recorded = await record([{ coins: 900 }, open, open, open, open]);
+        expect(recorded).toEqual([
+            [900, 0, 0],
+            [100, 800, 0],
+            [100, 800, 0],
+        ]);
+    });
+});
