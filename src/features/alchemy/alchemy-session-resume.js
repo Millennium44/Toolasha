@@ -34,10 +34,143 @@
  * play from another device meanwhile. So a session is resumed only when it is
  * the tracker's latest, its last activity is recent, and the queue action is
  * the same one; anything else starts a new session as before.
+ *
+ * "Recent" counts only the time the character could have been played unseen.
+ * The login message says when the character last went offline, whichever
+ * device it was on, and what every stack changed by while it was. A longer gap
+ * is read only when that accounts for it exactly: each measured stack stood at
+ * the resume point's total when the character went offline. The stamp alone is
+ * not enough, since a tab that takes over from another device is sent the
+ * stamp of the last real absence, hours old, with empty lists (measured
+ * 2026-12-22). Without any of this, every attempt made while the game was
+ * closed for more than ten minutes was missing from the history (321 of 359 in
+ * the live check) with nothing to say so.
+ *
+ * The action must also have run throughout: a tracker drops the resume point of
+ * a session whose action leaves the front of the queue, because the same id can
+ * come back there after something else has played for hours.
  */
 
-/** A session last active longer ago than this is not resumed. */
+import { serverTimeOf } from '../../core/server-clock.js';
+
+/** A session is not resumed when the character could have been played unseen for longer than this. */
 export const MAX_RESUME_GAP_MS = 10 * 60 * 1000;
+
+/** How far before the last recorded message the offline stamp may read and still be the end of that connection. */
+const OFFLINE_STAMP_SLACK_MS = 5000;
+
+/**
+ * When the character went offline and came back, from the login message.
+ * @param {Object|null} characterData - dataManager's cached `init_character_data`
+ * @param {number|null} [offlineHourCap] - Hours the game keeps acting while offline
+ * @param {Array<Object>|null} [inventory] - The inventory as it stood at that login
+ * @returns {{offlineAt: number, loginAt: number, capMs: number, offlineItems: Array<Object>,
+ *   inventory: Array<Object>}|null} Server times and stacks, or null when the character was not offline
+ */
+export function readOfflineSpan(characterData, offlineHourCap = null, inventory = null) {
+    const offlineItems = characterData?.offlineItems;
+    // Empty after a takeover, when the stamp is that of an older absence
+    if (!Array.isArray(offlineItems) || offlineItems.length === 0) return null;
+    const offlineAt = Date.parse(characterData?.character?.lastOfflineTime);
+    const loginAt = Date.parse(characterData?.currentTimestamp);
+    if (!Number.isFinite(offlineAt) || !Number.isFinite(loginAt) || loginAt < offlineAt) return null;
+    return {
+        offlineAt,
+        loginAt,
+        capMs: offlineHourCap > 0 ? offlineHourCap * 3600 * 1000 : Infinity,
+        offlineItems,
+        inventory: Array.isArray(inventory) ? inventory : [],
+    };
+}
+
+/**
+ * Whether the measured stacks went from the resume point to this login by offline changes alone.
+ * @param {Object} point - The session's resume point
+ * @param {{offlineItems: Array<Object>, inventory: Array<Object>}} span - From `readOfflineSpan`
+ * @returns {boolean} False when anything else moved one of them
+ */
+function onlyOfflineChanges(point, span) {
+    const hrids = new Set(point.hrids || []);
+    const before = new Map((point.stacks || []).map((stack) => [stack.id, Number(stack.count)]));
+    const atOffline = new Map();
+    for (const row of span.inventory) {
+        if (hrids.has(row?.itemHrid)) atOffline.set(row.id, Number(row.count) || 0);
+    }
+    for (const row of span.offlineItems) {
+        if (!hrids.has(row?.itemHrid)) continue;
+        atOffline.set(row.id, (Number(row.count) || 0) - (Number(row.offlineCount) || 0));
+    }
+    for (const id of new Set([...before.keys(), ...atOffline.keys()])) {
+        if ((before.get(id) ?? 0) !== (atOffline.get(id) ?? 0)) return false;
+    }
+    return true;
+}
+
+/**
+ * The most of a longer gap that may be unaccounted for. Another device can put a different action in front
+ * without moving a measured stack; once a batch has landed the stacks differ and the gap is refused, so this
+ * need only outlast one action.
+ */
+const MAX_UNSEEN_MS = 60 * 1000;
+
+/**
+ * How long the character could have been played unseen since a session's last message.
+ * @param {number} lastSeen - The session's last activity, on this device's clock
+ * @param {number} now - This device's clock
+ * @param {{offlineAt: number, loginAt: number}|null} span - From `readOfflineSpan`
+ * @returns {number} Milliseconds; the whole gap when the character is not known to have been offline
+ */
+function unseenMs(lastSeen, now, span) {
+    if (!span) return now - lastSeen;
+    const seenAt = serverTimeOf(lastSeen);
+    // An older stamp than the last message is not about this gap: another device took the character over
+    if (span.offlineAt < seenAt - OFFLINE_STAMP_SLACK_MS) return now - lastSeen;
+    return Math.max(0, span.offlineAt - seenAt) + Math.max(0, serverTimeOf(now) - span.loginAt);
+}
+
+/**
+ * Time inside a resumed gap when the game had stopped acting because the offline cap was reached.
+ * @param {Object} session - The session being resumed, before its last activity is moved on
+ * @param {{offlineAt: number, loginAt: number, capMs: number}|null} span - From `readOfflineSpan`
+ * @returns {number} Milliseconds
+ */
+export function idleInGapMs(session, span) {
+    const seenAt = serverTimeOf(Number(session?.lastActivityTime));
+    if (!span || !(span.offlineAt >= seenAt - OFFLINE_STAMP_SLACK_MS)) return 0;
+    return Math.max(0, span.loginAt - span.offlineAt - span.capMs);
+}
+
+/**
+ * Holds a tracker's messages while it reads the stored history to resume from.
+ *
+ * A message handled during that read opened a session of its own, with no
+ * baseline and without the gap. Held messages are either covered by the
+ * resumed snapshot, which already contains them, or replayed in order against
+ * the baseline taken before the read.
+ *
+ * @returns {{close: Function, open: Function, opened: Function, isClosed: Function}} The gate
+ */
+export function createResumeGate() {
+    let waiting = null;
+    let release = null;
+    return {
+        close() {
+            if (waiting) return;
+            waiting = new Promise((resolve) => {
+                release = resolve;
+            });
+        },
+        /** @param {boolean} [covered] - Whether everything held so far is already counted */
+        open(covered = false) {
+            release?.(covered);
+            waiting = null;
+            release = null;
+        },
+        /** @returns {Promise<boolean>} Resolves with `covered` once the gate opens */
+        opened: () => waiting ?? Promise.resolve(false),
+        isClosed: () => waiting !== null,
+    };
+}
 
 /**
  * Where a session stands after a message: enough to measure the next one against.
@@ -70,6 +203,31 @@ export function captureResumePoint(inventory, itemHrids, actionId, currentCount,
 }
 
 /**
+ * Move a resume point onto stacks something other than the action changed (a trade, a collected listing).
+ *
+ * Otherwise the page closing before the next message leaves the change inside
+ * the gap, where it reads as the action's output.
+ *
+ * @param {Object|null} point - A resume point, changed in place
+ * @param {Array<Object>} rows - `items_updated` rows
+ * @returns {boolean} Whether anything it records moved
+ */
+export function moveResumePoint(point, rows) {
+    if (!point) return false;
+    let moved = false;
+    for (const row of rows || []) {
+        const count = Number(row?.count);
+        if (!point.hrids?.includes(row?.itemHrid) || !Number.isFinite(count)) continue;
+        const stack = point.stacks.find((held) => held.id === row.id);
+        if (stack?.count === count) continue;
+        if (stack) stack.count = count;
+        else point.stacks.push({ id: row.id, itemHrid: row.itemHrid, count });
+        moved = true;
+    }
+    return moved;
+}
+
+/**
  * The stored session a fresh page should carry on, if any.
  *
  * @param {Array<Object>} sessions - This tracker's stored sessions for the character
@@ -79,9 +237,10 @@ export function captureResumePoint(inventory, itemHrids, actionId, currentCount,
  * @param {string} running.inputItemHrid - The item in its primary slot
  * @param {number} [running.enhancementLevel] - The item's level, for coinify and decompose
  * @param {number} [now] - Clock
+ * @param {Object|null} [span] - From `readOfflineSpan`
  * @returns {Object|null} The session to resume, or null to start a new one
  */
-export function findResumableSession(sessions, running, now = Date.now()) {
+export function findResumableSession(sessions, running, now = Date.now(), span = null) {
     const list = Array.isArray(sessions) ? sessions.filter(Boolean) : [];
     if (list.length === 0 || running?.actionId === undefined || running?.actionId === null) return null;
 
@@ -96,7 +255,10 @@ export function findResumableSession(sessions, running, now = Date.now()) {
     if (!(Number(running.currentCount) >= Number(point.currentCount))) return null;
 
     const lastSeen = Number(latest.lastActivityTime ?? point.at);
-    if (!Number.isFinite(lastSeen) || now - lastSeen > MAX_RESUME_GAP_MS || now < lastSeen) return null;
+    if (!Number.isFinite(lastSeen) || now < lastSeen) return null;
+    if (now - lastSeen > MAX_RESUME_GAP_MS) {
+        if (unseenMs(lastSeen, now, span) > MAX_UNSEEN_MS || !onlyOfflineChanges(point, span)) return null;
+    }
 
     return latest;
 }
@@ -134,4 +296,13 @@ export function gapRows(point, inventory) {
     return rows;
 }
 
-export default { MAX_RESUME_GAP_MS, captureResumePoint, findResumableSession, gapRows };
+export default {
+    MAX_RESUME_GAP_MS,
+    captureResumePoint,
+    createResumeGate,
+    findResumableSession,
+    gapRows,
+    idleInGapMs,
+    moveResumePoint,
+    readOfflineSpan,
+};

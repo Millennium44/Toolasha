@@ -212,6 +212,17 @@ describe('a hand-corrected import against a sync pull', () => {
         expect(mergeSessionCopies(newer, older)).toBe(newer);
     });
 
+    test('a dropped resume point stays dropped when the other device still has it', () => {
+        const run = { id: 'transmute_1', startTime: 1, totalAttempts: 3, lastActivityTime: 5 };
+        const over = { ...run };
+        const stale = { ...run, resumePoint: { actionId: 77 } };
+        expect(mergeSessionCopies(stale, over)).toBe(over);
+        expect(mergeSessionCopies(over, stale)).toBe(over);
+        // A copy seen acting later is the run still going
+        const going = { ...stale, lastActivityTime: 6 };
+        expect(mergeSessionCopies(over, going)).toBe(going);
+    });
+
     test('equal stamps, or none, fall back to more attempts', () => {
         expect(mergeSessionCopies(copy(3, { editedAt: 5 }), copy(9, { editedAt: 5 })).totalAttempts).toBe(9);
         expect(mergeSessionCopies(copy(3), copy(9)).totalAttempts).toBe(9);

@@ -58,7 +58,9 @@ import {
     PROFIT_PER_HOUR_HEADER_TITLE,
     PROFIT_PER_HOUR_LEGEND,
     createProfitPerHourCell,
+    CSV_TIME_HEADERS,
     csvProfitPerHour,
+    csvSessionTimes,
     hoursByInput,
     sumHours,
     totalsProfitPerHour,
@@ -1727,6 +1729,7 @@ class CoinifyHistoryViewer {
             'Profit',
             'Data Note',
             'Profit/h',
+            ...CSV_TIME_HEADERS,
         ];
         this.timing = new Map();
 
@@ -1740,6 +1743,7 @@ class CoinifyHistoryViewer {
                     : '—';
             const detail = this.profitCache.get(session.id) || this.computeSessionProfit(session);
             const perHour = csvProfitPerHour(session, detail, this.getTiming(session.inputItemHrid));
+            const times = csvSessionTimes(session);
 
             return [
                 start,
@@ -1753,8 +1757,9 @@ class CoinifyHistoryViewer {
                 session.catalystOfCoinificationUsed || 0,
                 session.primeCatalystUsed || 0,
                 Math.round(detail.profit),
-                [this.buildDataNote(detail, session), perHour.note].filter(Boolean).join('; '),
+                [this.buildDataNote(detail, session), perHour.note, times.note].filter(Boolean).join('; '),
                 perHour.value,
+                ...times.values,
             ]
                 .map(escape)
                 .join(',');

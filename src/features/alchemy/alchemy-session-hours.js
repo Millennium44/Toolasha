@@ -8,7 +8,7 @@
  * that action type (divided by efficiency, since a recorded attempt counts efficiency repeats), and
  * the figure is flagged estimated because today's gear is not the gear it ran with.
  */
-import { formatKMB } from '../../utils/formatters.js';
+import { formatDateTime, formatKMB } from '../../utils/formatters.js';
 import { TODAYS_PRICE_MARK } from './alchemy-cost-record.js';
 
 /** A session shorter than this has too little time behind it for a per-hour figure to mean anything. */
@@ -25,17 +25,50 @@ export const PROFIT_PER_HOUR_HEADER_TITLE =
     'end time use attempts × today\'s action time (marked ≈). Sessions under 5 minutes show "—".';
 
 /**
+ * Recorded length of a session: first to last activity, less the time the game had stopped at the offline cap.
+ * @param {Object} session - A stored session
+ * @returns {number|null} Milliseconds, or null for a session recorded before end times were saved
+ */
+export function recordedSpanMs(session) {
+    const start = Number(session?.startTime);
+    const last = Number(session?.lastActivityTime);
+    if (session?.lastActivityTime == null || !Number.isFinite(start) || !Number.isFinite(last) || last < start) {
+        return null;
+    }
+    return Math.max(0, last - start - (Number(session.idleMs) || 0));
+}
+
+/** The CSV headers `csvSessionTimes` fills. */
+export const CSV_TIME_HEADERS = ['Session End', 'Duration (min)'];
+
+/**
+ * The CSV end time and length of a session; both empty when no end time was recorded.
+ * @param {Object} session - A stored session
+ * @returns {{values: Array<string>, note: string}} One value per `CSV_TIME_HEADERS`, and a Data Note
+ */
+export function csvSessionTimes(session) {
+    const spanMs = recordedSpanMs(session);
+    if (spanMs === null) return { values: ['', ''], note: 'no end time was recorded for this session' };
+    return {
+        values: [formatDateTime(new Date(Number(session.lastActivityTime))), (spanMs / 60000).toFixed(1)],
+        note:
+            Number(session.idleMs) > 0
+                ? `duration leaves out ${(session.idleMs / 60000).toFixed(1)} min stopped at the offline limit`
+                : '',
+    };
+}
+
+/**
  * Hours for one session.
  * @param {Object} session - A stored session
  * @param {{actionTime: number, efficiency: number}|null} timing - From `getAlchemyActionTiming`
  * @returns {{hours: number, estimated: boolean}|null} null when neither a span nor an estimate is possible
  */
 export function getSessionHours(session, timing) {
-    const start = Number(session?.startTime);
-    const last = Number(session?.lastActivityTime);
+    const spanMs = recordedSpanMs(session);
     const actionTime = timing && timing.actionTime > 0 ? timing.actionTime : 0;
-    if (Number.isFinite(start) && Number.isFinite(last) && session.lastActivityTime != null && last >= start) {
-        return { hours: ((last - start) / 1000 + actionTime) / 3600, estimated: false };
+    if (spanMs !== null) {
+        return { hours: (spanMs / 1000 + actionTime) / 3600, estimated: false };
     }
     const attempts = Number(session?.totalAttempts);
     if (actionTime > 0 && attempts > 0) {

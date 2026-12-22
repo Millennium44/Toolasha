@@ -64,7 +64,9 @@ import {
     PROFIT_PER_HOUR_HEADER_TITLE,
     PROFIT_PER_HOUR_LEGEND,
     createProfitPerHourCell,
+    CSV_TIME_HEADERS,
     csvProfitPerHour,
+    csvSessionTimes,
     hoursByInput,
     sessionProfitPerHour,
     sumHours,
@@ -2505,6 +2507,7 @@ class TransmuteHistoryViewer {
             'Profit',
             'Data Note',
             'Profit/h',
+            ...CSV_TIME_HEADERS,
         ];
         this.timing = new Map();
 
@@ -2544,7 +2547,8 @@ class TransmuteHistoryViewer {
             // A repaired, unpriced or estimated session must not leave the
             // export looking like a clean observation of the wire
             const perHour = csvProfitPerHour(session, detail, this.getTiming(session.inputItemHrid));
-            const dataNote = [this.buildDataNote(session, detail), perHour.note].filter(Boolean).join('; ');
+            const times = csvSessionTimes(session);
+            const dataNote = [this.buildDataNote(session, detail), perHour.note, times.note].filter(Boolean).join('; ');
 
             return [
                 start,
@@ -2556,6 +2560,7 @@ class TransmuteHistoryViewer {
                 Math.round(detail.profit),
                 dataNote,
                 perHour.value,
+                ...times.values,
             ]
                 .map(escape)
                 .join(',');

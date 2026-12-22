@@ -15,8 +15,15 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ items: {}, inventory: null, actions: [] }));
-const store = vi.hoisted(() => ({ sessions: [] }));
+const game = vi.hoisted(() => ({
+    items: {},
+    inventory: null,
+    actions: [],
+    login: null,
+    closed: [],
+    socket: { open: true },
+}));
+const store = vi.hoisted(() => ({ sessions: [], reading: null }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => true, getSettingValue: (_id, fallback) => fallback },
@@ -29,6 +36,12 @@ vi.mock('../../core/data-manager.js', () => ({
         getItemDetails: (hrid) => game.items[hrid] ?? null,
         getCurrentCharacterId: () => 'char-1',
         getCurrentActions: () => game.actions,
+        get characterData() {
+            return game.login;
+        },
+        getOfflineHourCap: () => 20,
+        // The real rule once a connection is bound: a message with no context is not from it
+        isFromActiveSocket: (context) => context?.socket === game.socket,
         get characterItems() {
             return game.inventory;
         },
@@ -48,7 +61,10 @@ vi.mock('../../utils/market-data.js', () => ({
 // What is on disk survives the reload; the page's objects do not
 vi.mock('./alchemy-session-store.js', () => ({
     createAlchemySessionStore: () => ({
-        load: async () => structuredClone(store.sessions),
+        load: async () => {
+            if (store.reading) await store.reading;
+            return structuredClone(store.sessions);
+        },
         save: async (_scope, sessions) => {
             store.sessions = structuredClone(sessions);
         },
@@ -139,15 +155,19 @@ function playBatch(successes) {
  */
 async function deliver(successes) {
     const rows = playBatch(successes);
-    await coinifyHistoryTracker.handleActionCompleted({
-        type: 'action_completed',
-        endCharacterAction: { ...coinifyAction(world.count), maxCount: 0 },
-        endCharacterItems: rows,
-    });
+    await coinifyHistoryTracker.handleActionCompleted(
+        {
+            type: 'action_completed',
+            endCharacterAction: { ...coinifyAction(world.count), maxCount: 0 },
+            endCharacterItems: rows,
+        },
+        { socket: game.socket }
+    );
 }
 
 /** The page goes away: nothing in memory survives. */
 function unloadPage() {
+    game.closed = structuredClone(game.inventory);
     for (const tracker of [coinifyHistoryTracker, transmuteHistoryTracker]) {
         tracker.activeSession = null;
         tracker.isInitialized = false;
@@ -182,6 +202,8 @@ beforeEach(() => {
     game.inventory = [stack(1, DONUT, world.donut), stack(9, COIN, world.coin), stack(6, PRIME, world.prime)];
     game.actions = [coinifyAction(0)];
     store.sessions = [];
+    store.reading = null;
+    game.login = null;
     unloadPage();
     coinifyHistoryTracker.characterId = 'char-1';
     transmuteHistoryTracker.characterId = 'char-1';
@@ -271,11 +293,14 @@ describe('transmute across a reload', () => {
         game.inventory[0].count = 98;
         game.inventory[1].count = 1;
         game.actions = [action(3)];
-        await transmuteHistoryTracker.handleActionCompleted({
-            type: 'action_completed',
-            endCharacterAction: action(3),
-            endCharacterItems: [stack(11, GEM, 98), stack(12, GARNET, 1)],
-        });
+        await transmuteHistoryTracker.handleActionCompleted(
+            {
+                type: 'action_completed',
+                endCharacterAction: action(3),
+                endCharacterItems: [stack(11, GEM, 98), stack(12, GARNET, 1)],
+            },
+            { socket: game.socket }
+        );
         unloadPage();
 
         // During the reload: three attempts, two garnets and one self-return
@@ -290,5 +315,354 @@ describe('transmute across a reload', () => {
         expect(session.totalSuccesses).toBe(5);
         expect(session.results[GARNET].count).toBe(3);
         expect(session.results[GEM].count).toBe(2);
+    });
+});
+
+const HOUR = 60 * 60 * 1000;
+
+/**
+ * The game was closed for a while: what the page stored is that much older, and the login message says when the
+ * character went offline and came back.
+ * @param {number} awayMs - How long ago the last message arrived
+ * @param {number} [offlineAfterMs] - How long after that message the character went offline
+ */
+function comeBackAfter(awayMs, offlineAfterMs = 4000) {
+    const now = Date.now();
+    const [session] = store.sessions;
+    session.startTime = now - awayMs - 60_000;
+    session.lastActivityTime = now - awayMs;
+    game.login = {
+        character: { lastOfflineTime: new Date(now - awayMs + offlineAfterMs).toISOString() },
+        currentTimestamp: new Date(now).toISOString(),
+        // As sent: each changed stack at its total now, with its change since going offline
+        offlineItems: game.inventory
+            .map((row) => {
+                const before = game.closed.find((held) => held.id === row.id)?.count ?? 0;
+                return { ...row, offlineCount: row.count - before };
+            })
+            .filter((row) => row.offlineCount !== 0),
+    };
+}
+
+describe('coinify after the game was closed for hours', () => {
+    /** Three attempts recorded, then the page closes and the game plays two more batches */
+    async function closeMidRun() {
+        await loadPage(coinifyHistoryTracker);
+        await deliver(3);
+        unloadPage();
+        playBatch(2);
+        playBatch(3);
+    }
+
+    test('the attempts made while it was closed are counted in the same session', async () => {
+        await closeMidRun();
+        comeBackAfter(8 * HOUR);
+        await loadPage(coinifyHistoryTracker);
+        await deliver(1);
+
+        expect(store.sessions).toHaveLength(1);
+        expect(store.sessions[0].totalAttempts).toBe(12);
+        expect(store.sessions[0].totalSuccesses).toBe(9);
+        expect(store.sessions[0].totalCoinsEarned).toBe(9 * COINS_PER_SUCCESS);
+        expect(store.sessions[0].idleMs).toBeUndefined();
+    });
+
+    test('time past the offline limit is recorded as idle', async () => {
+        await closeMidRun();
+        comeBackAfter(25 * HOUR, 0);
+        await loadPage(coinifyHistoryTracker);
+
+        expect(coinifyHistoryTracker.activeSession.totalAttempts).toBe(9);
+        expect(coinifyHistoryTracker.activeSession.idleMs).toBe(5 * HOUR);
+    });
+
+    test('a character that was online elsewhere since is not resumed', async () => {
+        await closeMidRun();
+        // Went offline three hours after this page last heard from it: played on another device until then
+        comeBackAfter(8 * HOUR, 3 * HOUR);
+        await loadPage(coinifyHistoryTracker);
+
+        expect(coinifyHistoryTracker.activeSession.totalAttempts).toBe(0);
+        expect(store.sessions[0].totalAttempts).toBe(3);
+    });
+
+    test('an offline stamp from before the session says nothing about the gap', async () => {
+        await closeMidRun();
+        comeBackAfter(8 * HOUR, -HOUR);
+        await loadPage(coinifyHistoryTracker);
+
+        expect(coinifyHistoryTracker.activeSession.totalAttempts).toBe(0);
+    });
+});
+
+describe('coinify messages that arrive while the history is being read', () => {
+    /** Deliver a batch the way the socket does: through the registered handler */
+    function push(successes) {
+        const rows = playBatch(successes);
+        return coinifyHistoryTracker.handlers.actionCompleted(
+            {
+                type: 'action_completed',
+                endCharacterAction: { ...coinifyAction(world.count), maxCount: 0 },
+                endCharacterItems: rows,
+            },
+            { socket: game.socket }
+        );
+    }
+
+    /** @returns {Function} Lets the read finish */
+    function holdRead() {
+        let finish;
+        store.reading = new Promise((resolve) => {
+            finish = resolve;
+        });
+        return () => {
+            store.reading = null;
+            finish();
+        };
+    }
+
+    test('are counted once with the gap when the session resumes', async () => {
+        await loadPage(coinifyHistoryTracker);
+        await deliver(3);
+        unloadPage();
+        playBatch(2);
+
+        const finish = holdRead();
+        coinifyHistoryTracker.initialize();
+        const held = [push(3), push(1)];
+        finish();
+        await Promise.all(held);
+        await push(2);
+
+        expect(store.sessions).toHaveLength(1);
+        expect(store.sessions[0].totalAttempts).toBe(15);
+        expect(store.sessions[0].totalSuccesses).toBe(11);
+        expect(store.sessions[0].totalCoinsEarned).toBe(11 * COINS_PER_SUCCESS);
+    });
+
+    test('are measured in full when there is nothing to resume', async () => {
+        const finish = holdRead();
+        coinifyHistoryTracker.initialize();
+        const held = [push(3), push(1)];
+        finish();
+        await Promise.all(held);
+
+        expect(store.sessions).toHaveLength(1);
+        expect(store.sessions[0].totalAttempts).toBe(6);
+        expect(store.sessions[0].totalSuccesses).toBe(4);
+        expect(store.sessions[0].primeCatalystUsed).toBe(4);
+    });
+});
+
+describe('transmute after a long close', () => {
+    const action = (currentCount, id = 77) => ({
+        id,
+        actionHrid: TRANSMUTE,
+        primaryItemHash: hash(GEM),
+        secondaryItemHash: '',
+        currentCount,
+        isDone: false,
+        ordinal: 1,
+    });
+
+    /** The inventory and queue move on to these totals */
+    function play(currentCount, gem, garnet, id = 77) {
+        game.inventory[0].count = gem;
+        game.inventory[1].count = garnet;
+        game.actions = [action(currentCount, id)];
+    }
+
+    /** The game moves on to these totals and the page hears of it */
+    function push(currentCount, gem, garnet, id = 77) {
+        play(currentCount, gem, garnet, id);
+        const [gemRow, garnetRow] = game.inventory;
+        return transmuteHistoryTracker.handlers.actionCompleted(
+            {
+                type: 'action_completed',
+                endCharacterAction: action(currentCount, id),
+                endCharacterItems: [stack(gemRow.id, GEM, gem), stack(garnetRow.id, GARNET, garnet)],
+            },
+            { socket: game.socket }
+        );
+    }
+
+    /** A run of three attempts: one garnet, one self-return, one failure */
+    async function startRun() {
+        await loadPage(transmuteHistoryTracker);
+        await push(3, 9998, 1);
+    }
+
+    /** @returns {Object} The session now open */
+    const open = () => transmuteHistoryTracker.activeSession;
+
+    beforeEach(() => {
+        game.inventory = [stack(11, GEM, 10_000), stack(12, GARNET, 0)];
+        game.actions = [action(0)];
+    });
+
+    test('a fresh run measures a message held during the read, self-returns included', async () => {
+        transmuteHistoryTracker.initialize();
+        await push(3, 9998, 1);
+
+        expect(store.sessions).toHaveLength(1);
+        expect(store.sessions[0].totalAttempts).toBe(3);
+        expect(store.sessions[0].totalSuccesses).toBe(2);
+        expect(store.sessions[0].results[GEM].count).toBe(1);
+    });
+
+    test('the closed hours and a held batch land in the stored session', async () => {
+        await startRun();
+        unloadPage();
+        // While closed: 300 attempts, 100 garnets, 50 self-returns
+        play(303, 9748, 101);
+        comeBackAfter(9 * HOUR);
+        transmuteHistoryTracker.initialize();
+        await push(306, 9746, 103);
+
+        expect(open().totalAttempts).toBe(306);
+        expect(open().results[GARNET].count).toBe(103);
+        expect(open().results[GEM].count).toBe(52);
+        expect(open().totalSuccesses).toBe(155);
+    });
+
+    test('a listing collected before closing is not read as output', async () => {
+        await startRun();
+        game.inventory[1].count = 401;
+        transmuteHistoryTracker.handlers.itemsUpdated(
+            { endCharacterItems: [stack(12, GARNET, 401)] },
+            { socket: game.socket }
+        );
+        await vi.waitFor(() => expect(store.sessions[0].resumePoint.stacks[1].count).toBe(401));
+        unloadPage();
+        play(303, 9748, 501);
+        comeBackAfter(9 * HOUR);
+        await loadPage(transmuteHistoryTracker);
+
+        expect(open().totalAttempts).toBe(303);
+        expect(open().results[GARNET].count).toBe(101);
+    });
+
+    test('stacks that moved with nobody recording it refuse the gap', async () => {
+        await startRun();
+        // Traded within the minutes before going offline, on another device
+        game.inventory[1].count = 401;
+        unloadPage();
+        play(303, 9748, 501);
+        comeBackAfter(9 * HOUR);
+        await loadPage(transmuteHistoryTracker);
+
+        expect(open().totalAttempts).toBe(0);
+        expect(store.sessions[0].totalAttempts).toBe(3);
+    });
+
+    test('minutes played elsewhere before going offline refuse the gap, though no stack moved', async () => {
+        await startRun();
+        unloadPage();
+        // Another device put a fight in front before the next batch, then closed; the transmute came back after
+        play(303, 9748, 501);
+        comeBackAfter(9 * HOUR, 5 * 60 * 1000);
+        await loadPage(transmuteHistoryTracker);
+
+        expect(open().totalAttempts).toBe(0);
+    });
+
+    test('taking over from another device, with an old stamp and empty lists, refuses the gap', async () => {
+        await startRun();
+        unloadPage();
+        play(303, 9748, 501);
+        comeBackAfter(9 * HOUR);
+        game.login.offlineItems = [];
+        await loadPage(transmuteHistoryTracker);
+
+        expect(open().totalAttempts).toBe(0);
+    });
+
+    test('a run something else was started in front of is not resumed when it comes back', async () => {
+        await startRun();
+        game.actions = [
+            { id: 90, actionHrid: '/actions/combat/fly', ordinal: 0, currentCount: 0, isDone: false },
+            { ...action(3), ordinal: 5 },
+        ];
+        await transmuteHistoryTracker.handlers.actionsUpdated();
+        unloadPage();
+        // The fight ran for hours, dropping garnets, then the transmute came back under its own id
+        play(303, 9748, 501);
+        comeBackAfter(9 * HOUR);
+        await loadPage(transmuteHistoryTracker);
+
+        expect(open().totalAttempts).toBe(0);
+        expect(store.sessions[0].results[GARNET].count).toBe(1);
+    });
+
+    test('the next queued copy drops the point of the one before it', async () => {
+        await startRun();
+        game.actions = [action(0, 78), { ...action(3), ordinal: 5 }];
+        await transmuteHistoryTracker.handlers.actionsUpdated();
+
+        expect(store.sessions[0].resumePoint).toBeUndefined();
+    });
+
+    test('a lost connection keeps the point, so the same run carries on', async () => {
+        await startRun();
+        game.closed = structuredClone(game.inventory);
+        await transmuteHistoryTracker.handlers.initCharacterData();
+        play(303, 9748, 101);
+        comeBackAfter(9 * HOUR);
+        await transmuteHistoryTracker.handlers.characterInitialized();
+
+        expect(open().totalAttempts).toBe(303);
+        expect(open().results[GARNET].count).toBe(101);
+    });
+
+    test.each([
+        ['turned off and on', () => transmuteHistoryTracker.disable()],
+        ['switched character', () => transmuteHistoryTracker.handlers.characterSwitched({ newId: 'char-2' })],
+    ])('a read still going when the tracker is %s starts nothing for the old character', async (_name, leave) => {
+        let finish;
+        store.reading = new Promise((resolve) => {
+            finish = resolve;
+        });
+        transmuteHistoryTracker.initialize();
+        const held = push(3, 9998, 1);
+        await leave();
+
+        game.inventory = [stack(511, GEM, 7000), stack(512, GARNET, 5000)];
+        game.actions = [action(50, 99)];
+        if (transmuteHistoryTracker.isInitialized) transmuteHistoryTracker.handlers.characterInitialized();
+        else transmuteHistoryTracker.initialize();
+        store.reading = null;
+        finish();
+        await held;
+        await vi.waitFor(() => expect(open()).not.toBeNull());
+        await push(53, 6997, 5001, 99);
+
+        expect(open().totalAttempts).toBe(3);
+        expect(open().results[GARNET].count).toBe(1);
+        expect(store.sessions).toHaveLength(1);
+    });
+
+    test('a held message keeps its own counts when the next one changes the stack', async () => {
+        game.inventory = [stack(11, GEM, 10_000)];
+        let finish;
+        store.reading = new Promise((resolve) => {
+            finish = resolve;
+        });
+        transmuteHistoryTracker.initialize();
+
+        // dataManager files a new stack's own row, then counts it up in place
+        const garnet = stack(12, GARNET, 1);
+        const send = (count, rows) =>
+            transmuteHistoryTracker.handlers.actionCompleted(
+                { type: 'action_completed', endCharacterAction: action(count), endCharacterItems: rows },
+                { socket: game.socket }
+            );
+        const first = send(1, [stack(11, GEM, 9999), garnet]);
+        garnet.count = 2;
+        const second = send(2, [stack(11, GEM, 9998), stack(12, GARNET, 2)]);
+        finish();
+        await Promise.all([first, second]);
+
+        expect(open().totalAttempts).toBe(2);
+        expect(open().results[GARNET].count).toBe(2);
     });
 });

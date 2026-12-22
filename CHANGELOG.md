@@ -93,6 +93,15 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - The mention list is titled with the channel's name for Trade, Beginner, Recruit, Ironcow and the language rooms, not an internal code.
 
+### Alchemy history counts time the game was closed
+
+- Transmutes, coinifies and decomposes made while the game was closed for more than ten minutes are now counted in the same session, if that run is still going when you return.
+- Results that arrive while the page is still loading are counted in full.
+
+### Alchemy history export has end time and duration
+
+The exported file has two new columns at the end: Session End and Duration (min).
+
 ### Every chest you open is counted
 
 - Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.

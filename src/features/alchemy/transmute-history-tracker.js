@@ -32,7 +32,15 @@ import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
 import { resolveBulk } from './alchemy-cost-record.js';
 import { runningAlchemyAction } from './alchemy-running-action.js';
 import { mergeReloadSplitSessions } from './alchemy-session-merge.js';
-import { captureResumePoint, findResumableSession, gapRows } from './alchemy-session-resume.js';
+import {
+    captureResumePoint,
+    createResumeGate,
+    findResumableSession,
+    gapRows,
+    idleInGapMs,
+    moveResumePoint,
+    readOfflineSpan,
+} from './alchemy-session-resume.js';
 import { ALCHEMY_TRACKER_VERSION } from './alchemy-tracker-version.js';
 import { ensureSessionsRepaired } from './transmute-session-repair.js';
 
@@ -73,10 +81,16 @@ class TransmuteHistoryTracker {
         // — counts from its own zero.
         this.trackedActionId = null;
         this.lastCurrentCount = null;
+        // Closed while the stored history is read for a session to resume
+        this.resumeGate = createResumeGate();
+        // Counts teardowns, logins and character switches; a read begun before one must not act after it
+        this.epoch = 0;
         this.handlers = {
-            actionsUpdated: () => this.handleActionsUpdated(),
-            actionCompleted: (data, context) => this.handleActionCompleted(data, context),
-            itemsUpdated: (data, context) => this.handleItemsUpdated(data, context),
+            actionsUpdated: () => this.whenResumed(() => this.handleActionsUpdated()),
+            actionCompleted: (data, context) =>
+                this.whenResumed((message) => this.handleActionCompleted(message, context), data),
+            itemsUpdated: (data, context) =>
+                this.whenResumed((message) => this.handleItemsUpdated(message, context), data),
             initCharacterData: () => this.handleReconnect(),
             characterInitialized: () => this.seedFromQueue(),
             characterSwitched: (data) => this.handleCharacterSwitched(data),
@@ -136,11 +150,55 @@ class TransmuteHistoryTracker {
      * @returns {Promise<void>}
      */
     async seedFromQueue() {
+        const epoch = this.epoch;
+        if (this.resumeGate.isClosed()) await this.resumeGate.opened();
+        if (this.activeSession || epoch !== this.epoch) return;
+        const gate = this.resumeGate;
+        gate.close();
         try {
-            if (!this.activeSession) await this.handleActionsUpdated({ allowResume: true });
+            await this.handleActionsUpdated({ allowResume: true });
         } catch (error) {
             console.error('[TransmuteHistoryTracker] Could not start a session from the queue:', error);
+        } finally {
+            gate.open();
         }
+    }
+
+    /**
+     * Abandon a read of the stored history that is still in flight, with the messages held for it.
+     */
+    abandonResume() {
+        this.epoch++;
+        this.resumeGate.open(true);
+        this.resumeGate = createResumeGate();
+    }
+
+    /**
+     * Handle a message now, or once the session it may belong to has been resumed.
+     *
+     * @param {Function} handle - Handles the message it is given, or the live queue when there is none
+     * @param {Object} [message] - The message
+     * @returns {Promise<void>|void}
+     */
+    whenResumed(handle, message) {
+        if (!this.resumeGate.isClosed()) return handle(message);
+        return this.handleHeld(handle, message);
+    }
+
+    /**
+     * Handle a message that arrived while the stored history was being read.
+     * @param {Function} handle - Handles the message
+     * @param {Object} [message] - The message
+     * @returns {Promise<void>}
+     */
+    async handleHeld(handle, message) {
+        const epoch = this.epoch;
+        // dataManager keeps a new stack's own row and changes its count in place when the next message lands
+        const held = message && structuredClone(message);
+        const covered = await this.resumeGate.opened();
+        // A resumed snapshot already contains the message; the queue is read live either way
+        if (epoch !== this.epoch || !this.isInitialized || (covered && message)) return;
+        await handle(held);
     }
 
     /**
@@ -155,11 +213,15 @@ class TransmuteHistoryTracker {
      * @param {Object} running - The queue action running when the page started
      * @param {string} inputItemHrid - Its input item
      * @param {number} [enhancementLevel] - Its input's enhancement level
-     * @returns {Promise<boolean>} True when a session is now open (resumed, or
+     * @param {Array<Object>} [inventory] - The inventory before the history was read
+     * @returns {Promise<boolean>} True when there is nothing left to start (resumed, abandoned, or
      *   opened by a message while the history was being read)
      */
-    async resumeSession(running, inputItemHrid, enhancementLevel) {
+    async resumeSession(running, inputItemHrid, enhancementLevel, inventory) {
+        const epoch = this.epoch;
         const stored = await this.loadStoredSessions();
+        // Torn down, logged in again or switched character meanwhile: this read is about something gone
+        if (epoch !== this.epoch) return true;
         // A message may have opened a session while the history was read
         if (this.activeSession) return true;
 
@@ -167,13 +229,24 @@ class TransmuteHistoryTracker {
         const current = runningAlchemyAction(dataManager.getCurrentActions(), TRANSMUTE_ACTION_HRID);
         if (!current || current.id !== running.id) return false;
 
-        const session = findResumableSession(stored, {
-            actionId: current.id,
-            currentCount: current.currentCount,
-            inputItemHrid,
-            enhancementLevel,
-        });
+        const span = readOfflineSpan(dataManager.characterData, dataManager.getOfflineHourCap?.(), inventory);
+        const session = findResumableSession(
+            stored,
+            {
+                actionId: current.id,
+                currentCount: current.currentCount,
+                inputItemHrid,
+                enhancementLevel,
+            },
+            Date.now(),
+            span
+        );
         if (!session) return false;
+
+        // Everything held so far is in the snapshot read below
+        this.resumeGate.open(true);
+        const idleMs = idleInGapMs(session, span);
+        if (idleMs > 0) session.idleMs = (session.idleMs || 0) + idleMs;
 
         const point = session.resumePoint;
         this.activeSession = session;
@@ -185,8 +258,8 @@ class TransmuteHistoryTracker {
         this.inputStackKnown = point.stacks.some((stack) => stack.itemHrid === inputItemHrid);
 
         if (Number(current.currentCount) > point.currentCount) {
-            await this.handleActionCompleted({
-                type: 'action_completed',
+            // Not a message, so it has no connection to check
+            await this.recordCompletion({
                 endCharacterAction: current,
                 endCharacterItems: gapRows(point, dataManager.characterItems),
             });
@@ -228,7 +301,9 @@ class TransmuteHistoryTracker {
      */
     handleItemsUpdated(data, context) {
         if (!this.activeSession || !isFromActiveSocket(context)) return;
-        this.itemCounts.noteEach(data?.endCharacterItems || []);
+        const rows = data?.endCharacterItems || [];
+        this.itemCounts.noteEach(rows);
+        if (moveResumePoint(this.activeSession.resumePoint, rows)) this.saveSession(this.activeSession);
     }
 
     /**
@@ -244,6 +319,7 @@ class TransmuteHistoryTracker {
      * @returns {Promise<void>}
      */
     async disable() {
+        this.abandonResume();
         dataManager.off('actions_updated', this.handlers.actionsUpdated);
         webSocketHook.off('action_completed', this.handlers.actionCompleted);
         webSocketHook.off('items_updated', this.handlers.itemsUpdated);
@@ -287,25 +363,36 @@ class TransmuteHistoryTracker {
                 currentCount: transmuteAction.currentCount,
                 catalystHrid: this.extractItemHrid(transmuteAction.secondaryItemHash),
             };
+            // Messages held while the history is read are measured from here, and the cached rows change in place
+            if (options.allowResume) baseline.inventory = dataManager.characterItems?.map((row) => ({ ...row }));
             if (!this.activeSession) {
                 // No active session — carry on the run a reload interrupted, or start one
-                if (options.allowResume && (await this.resumeSession(transmuteAction, inputItemHrid))) return;
+                if (
+                    options.allowResume &&
+                    (await this.resumeSession(transmuteAction, inputItemHrid, undefined, baseline.inventory))
+                )
+                    return;
                 if (this.activeSession) return;
                 await this.startSession(inputItemHrid, Date.now(), baseline);
             } else if (this.activeSession.inputItemHrid !== inputItemHrid) {
                 // Different item — end current session and start new one
-                await this.endSession();
+                await this.endSession({ finished: true });
                 await this.startSession(inputItemHrid, Date.now(), baseline);
             } else {
                 // Same item, same session. A different action — the next
                 // queued copy, or a restart with another catalyst or count —
                 // counts from its own currentCount, and its catalyst needs a baseline
                 this.activeSession.lastActivityTime = Date.now();
-                if (baseline.actionId !== this.trackedActionId) this.rebaseline(baseline);
+                if (baseline.actionId !== this.trackedActionId) {
+                    this.rebaseline(baseline);
+                    // The point is the last action's; its id could come back after this one has run
+                    delete this.activeSession.resumePoint;
+                    await this.saveSession(this.activeSession);
+                }
             }
         } else if (this.activeSession) {
             // No transmute action in the update — end any active session
-            await this.endSession();
+            await this.endSession({ finished: true });
         }
     }
 
@@ -314,12 +401,20 @@ class TransmuteHistoryTracker {
      * @param {Object} data - WebSocket message data
      */
     async handleActionCompleted(data, context) {
+        // A message from a connection that is no longer this character's
+        if (!isFromActiveSocket(context)) return;
+        await this.recordCompletion(data);
+    }
+
+    /**
+     * Record what a completion, or a gap read as one, did.
+     * @param {{endCharacterAction: Object, endCharacterItems: Array<Object>}} data - The action and its stacks
+     */
+    async recordCompletion(data) {
         const action = data.endCharacterAction;
         if (!action || action.actionHrid !== TRANSMUTE_ACTION_HRID) {
             return;
         }
-        // A message from a connection that is no longer this character's
-        if (!isFromActiveSocket(context)) return;
 
         const inputItemHrid = this.extractItemHrid(action.primaryItemHash);
         if (!inputItemHrid) {
@@ -570,6 +665,7 @@ class TransmuteHistoryTracker {
      * Handle reconnect — finalize any open session
      */
     async handleReconnect() {
+        this.abandonResume();
         if (this.activeSession) {
             await this.endSession();
         }
@@ -580,6 +676,7 @@ class TransmuteHistoryTracker {
      * @param {Object} data - { newId, newName }
      */
     async handleCharacterSwitched(data) {
+        this.abandonResume();
         if (this.activeSession) {
             await this.endSession();
         }
@@ -671,7 +768,8 @@ class TransmuteHistoryTracker {
         const seeded = this.seedItemCounts(
             inputItemHrid,
             dataManager.getItemDetails(inputItemHrid),
-            baseline.catalystHrid
+            baseline.catalystHrid,
+            baseline.inventory
         );
         this.seededHrids = new Set([...this.seededHrids, ...seeded]);
     }
@@ -690,11 +788,11 @@ class TransmuteHistoryTracker {
      * @param {string} inputItemHrid - Input item HRID
      * @param {Object|null} itemDetails - The input's item details
      * @param {string|null} [catalystHrid] - The catalyst in the action's slot
+     * @param {Array<Object>} [inventory] - The rows to seed from; the cached inventory by default
      * @returns {Set<string>} The items whose every stack is now in the ledger;
      *   empty when the inventory is not loaded
      */
-    seedItemCounts(inputItemHrid, itemDetails, catalystHrid = null) {
-        const inventory = dataManager.characterItems;
+    seedItemCounts(inputItemHrid, itemDetails, catalystHrid = null, inventory = dataManager.characterItems) {
         if (!Array.isArray(inventory)) return new Set();
 
         const hrids = new Set([inputItemHrid]);
@@ -709,12 +807,15 @@ class TransmuteHistoryTracker {
 
     /**
      * End the active session
+     * @param {{finished?: boolean}} [options] - `finished` when its action left the front of the queue, so that
+     *   it is not resumed; not for a lost connection, which it may outlive
      */
-    async endSession() {
+    async endSession({ finished = false } = {}) {
         const session = this.activeSession;
         if (!session) {
             return;
         }
+        if (finished) delete session.resumePoint;
 
         // Closed before the save is awaited: a session the queue starts while
         // the save is in flight must not be the one that gets closed

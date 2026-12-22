@@ -87,7 +87,9 @@ export function createAlchemySessionStore(baseKey, label) {
  * every other figure in the session grows with. A tie prefers the copy the
  * transmute repair has stamped (the repair rewrites counts without adding
  * attempts, and an unstamped copy would only be repaired again), then the one
- * seen acting later, then the first copy, which in a fold is this device's.
+ * seen acting later, then the one whose resume point was dropped (its run is
+ * over, which moves nothing else), then the first copy, which in a fold is
+ * this device's.
  *
  * @param {Object} a - One copy (this device's, in a fold)
  * @param {Object} b - The other
@@ -134,7 +136,10 @@ function keepOneCopy(a, b) {
     const attemptsB = finite(b.totalAttempts);
     if (attemptsA !== attemptsB) return attemptsB > attemptsA ? b : a;
     if (!a.repair !== !b.repair) return b.repair ? b : a;
-    return finite(b.lastActivityTime) > finite(a.lastActivityTime) ? b : a;
+    const seenA = finite(a.lastActivityTime);
+    const seenB = finite(b.lastActivityTime);
+    if (seenA !== seenB) return seenB > seenA ? b : a;
+    return a.resumePoint && !b.resumePoint ? b : a;
 }
 
 /**

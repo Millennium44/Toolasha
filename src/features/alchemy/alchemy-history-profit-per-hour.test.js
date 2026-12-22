@@ -67,6 +67,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 
+const { formatDateTime } = await import('../../utils/formatters.js');
 const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
 const { decomposeHistoryViewer } = await import('./decompose-history-viewer.js');
 const { coinifyHistoryViewer } = await import('./coinify-history-viewer.js');
@@ -329,20 +330,36 @@ describe.each(VIEWERS)('%s history: CSV', (kind, viewer) => {
         return captured;
     }
 
-    test('Profit/h is appended after Data Note; existing columns keep their places', () => {
+    test('end time and duration are appended after Profit/h; existing columns keep their places', () => {
         const s = session({ hours: 2 });
         draw(viewer, [s]);
         const [header, row] = captureCsv().split('\n');
         const headers = header.split('","').map((h) => h.replace(/"/g, ''));
-        expect(headers.at(-1)).toBe('Profit/h');
-        expect(headers.at(-2)).toBe('Data Note');
-        expect(headers.at(-3)).toBe('Profit');
-        expect(row.endsWith(`,"${Math.round(viewer.computeSessionProfit(s).profit / 2)}"`)).toBe(true);
+        expect(headers.slice(-5)).toEqual(['Profit', 'Data Note', 'Profit/h', 'Session End', 'Duration (min)']);
+        const cells = row.slice(1, -1).split('","');
+        expect(cells.at(-3)).toBe(String(Math.round(viewer.computeSessionProfit(s).profit / 2)));
+        expect(cells.at(-2)).toBe(formatDateTime(new Date(s.lastActivityTime)));
+        expect(cells.at(-1)).toBe(((s.lastActivityTime - s.startTime) / 60000).toFixed(1));
+    });
+
+    test('a session with no recorded end leaves both cells empty and says why', () => {
+        draw(viewer, [session({ lastActivityTime: undefined })]);
+        const row = captureCsv().split('\n')[1];
+        expect(row.endsWith(',"",""')).toBe(true);
+        expect(row).toContain('no end time was recorded');
+    });
+
+    test('time stopped at the offline limit is left out of the duration', () => {
+        draw(viewer, [session({ hours: 2, idleMs: 30 * 60 * 1000 })]);
+        const row = captureCsv().split('\n')[1];
+        const s = session({ hours: 2 });
+        expect(row.endsWith(`,"${((s.lastActivityTime - s.startTime) / 60000 - 30).toFixed(1)}"`)).toBe(true);
+        expect(row).toContain('30.0 min stopped at the offline limit');
     });
 
     test('a dash is an empty cell and an estimate says so in the Data Note', () => {
         draw(viewer, [session({ id: 'short', lastActivityTime: START + 1000 })]);
-        expect(captureCsv().split('\n')[1].endsWith(',""')).toBe(true);
+        expect(captureCsv().split('\n')[1].split('","').at(-3)).toBe('');
         draw(viewer, [session({ lastActivityTime: undefined, totalAttempts: 3600 })]);
         expect(captureCsv().split('\n')[1]).toContain('hours estimated');
     });
