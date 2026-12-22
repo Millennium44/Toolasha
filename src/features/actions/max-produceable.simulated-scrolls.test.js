@@ -218,3 +218,29 @@ describe('production tile with simulated scrolls', () => {
         }
     });
 });
+
+describe('a tile hidden for negative profit', () => {
+    test('is marked for the text filter, and unmarked once it pays again', async () => {
+        game.settings.actionPanel_hideNegativeProfit = true;
+        game.profit = () => ({ profitPerHour: -100, hasMissingPrices: false });
+        const { panel } = await renderTile();
+        expect(panel.style.display).toBe('none');
+        expect(panel.dataset.mwiProfitHidden).toBe('true');
+
+        game.profit = () => ({ profitPerHour: 100, hasMissingPrices: false });
+        await maxProduceable.updateCount(panel, new Map());
+        expect(panel.style.display).toBe('');
+        expect(panel.dataset.mwiProfitHidden).toBeUndefined();
+    });
+
+    test('comes back, unmarked, when the display stops', async () => {
+        game.settings.actionPanel_hideNegativeProfit = true;
+        game.profit = () => ({ profitPerHour: -100, hasMissingPrices: false });
+        const { panel } = await renderTile();
+        expect(panel.style.display).toBe('none');
+
+        maxProduceable.disable();
+        expect(panel.style.display).toBe('');
+        expect(panel.dataset.mwiProfitHidden).toBeUndefined();
+    });
+});
