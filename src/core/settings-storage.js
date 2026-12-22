@@ -2567,7 +2567,7 @@ class SettingsStorage {
      * @param {string} jsonString - JSON string
      * @param {Object} [options] - How to read it
      * @param {boolean} [options.ownData] - The JSON is this player's own copy (the settings mirror), not a file
-     * @returns {Promise<{imported: number, skipped: number, ignoredCredentials: boolean}>} Import result
+     * @returns {Promise<{imported: number, skipped: number, ignoredCredentials?: boolean}>} Import result
      */
     async importSettings(jsonString, { ownData = false } = {}) {
         try {
@@ -2696,7 +2696,7 @@ class SettingsStorage {
 
             await this.reconcileKeyMigrationState(importedKeys);
 
-            return { imported, skipped, ignoredCredentials };
+            return ignoredCredentials ? { imported, skipped, ignoredCredentials } : { imported, skipped };
         } catch (error) {
             console.error('[Settings Storage] Import failed:', error);
             return null;
