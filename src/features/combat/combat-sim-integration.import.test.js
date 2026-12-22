@@ -131,4 +131,17 @@ describe('the results panel polls', () => {
 
         expect(stub.calculator).not.toHaveBeenCalled();
     });
+
+    test('two quick result updates draw the calculator once', async () => {
+        initialize();
+        document.body.innerHTML = PANEL;
+        await tick(200);
+        const exp = document.querySelector('#simulationResultExperienceGain');
+        exp.innerHTML = '<div class="row"></div>';
+        await tick(50);
+        exp.innerHTML = '<div class="row"></div>';
+        await tick(200);
+
+        expect(stub.calculator).toHaveBeenCalledTimes(1);
+    });
 });

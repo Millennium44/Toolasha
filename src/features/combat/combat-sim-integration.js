@@ -494,7 +494,7 @@ function setupSkillCalculatorObserver(expDiv, resultsPanel) {
             if (rows.length > 0) {
                 // Debounce to avoid multiple rapid calls
                 if (debounceTimer) {
-                    clearTimeout(debounceTimer);
+                    timerRegistry.cancelTimeout(debounceTimer);
                 }
 
                 // Registered, so disable() cancels a redraw already waiting
