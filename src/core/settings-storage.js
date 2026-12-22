@@ -480,20 +480,39 @@ function withoutSecrets(value) {
 }
 
 /**
- * An imported settings map with this device's credentials kept wherever the file carries none: an export leaves
- * them out, and the map is written whole.
+ * The switches that start sync. A file never turns them on a device with no token: sync would be on and half set up.
+ */
+const SYNC_SWITCH_IDS = ['sync_enabled', 'sync_auto', 'sync_onSwitch'];
+
+/**
+ * An imported settings map with the listed settings taken from this device, never from the file: what is stored
+ * here stays, and nothing stored here means nothing written. A map that is this player's own copy (the settings
+ * mirror) is trusted, and only has the credentials it lacks filled in.
  * @param {*} value - The map from the file (object or JSON text)
  * @param {Object|null} before - The map this device holds under the same key
- * @returns {*} The value to write
+ * @param {Object} rules - What to hold back
+ * @param {boolean} rules.ownData - The map is this player's own copy, not a file
+ * @param {boolean} rules.hasToken - This device holds a token
+ * @returns {{value: *, ignoredCredentials: boolean}} The value to write, and whether a file's credentials were dropped
  */
-function withLocalSecrets(value, before) {
+function withLocalCredentials(value, before, { ownData, hasToken }) {
     const map = parseMap(value);
-    if (!map || !before) return value;
-    const kept = secretSettingIds().filter((id) => valueOf(before[id]) && !valueOf(map[id]));
-    if (kept.length === 0) return value;
+    if (!map) return { value, ignoredCredentials: false };
+    const secrets = secretSettingIds();
+    const held = ownData
+        ? secrets.filter((id) => valueOf(before?.[id]) && !valueOf(map[id]))
+        : [...secrets, ...(hasToken ? [] : SYNC_SWITCH_IDS)];
     const next = { ...map };
-    for (const id of kept) next[id] = before[id];
-    return typeof value === 'string' ? JSON.stringify(next) : next;
+    let changed = false;
+    for (const id of held) {
+        if (before?.[id] !== undefined) next[id] = before[id];
+        else if (id in next) delete next[id];
+        else continue;
+        changed = true;
+    }
+    const ignoredCredentials = !ownData && secrets.some((id) => valueOf(map[id]));
+    if (!changed) return { value, ignoredCredentials };
+    return { value: typeof value === 'string' ? JSON.stringify(next) : next, ignoredCredentials };
 }
 
 /**
@@ -2541,10 +2560,16 @@ class SettingsStorage {
      * never be carried to the ids that replaced them. The record is cleared for
      * exactly those maps, so the next load reconciles what was imported.
      *
+     * A file never supplies the sync credentials (the GitHub token and passphrase): settings files get shared, and
+     * another player's token would point this device's sync at their gist. This device keeps what it has, including
+     * nothing, and without a token the file does not turn sync on either.
+     *
      * @param {string} jsonString - JSON string
-     * @returns {Promise<{imported: number, skipped: number}>} Import result
+     * @param {Object} [options] - How to read it
+     * @param {boolean} [options.ownData] - The JSON is this player's own copy (the settings mirror), not a file
+     * @returns {Promise<{imported: number, skipped: number, ignoredCredentials: boolean}>} Import result
      */
-    async importSettings(jsonString) {
+    async importSettings(jsonString, { ownData = false } = {}) {
         try {
             const data = JSON.parse(jsonString);
             // A settings export is one flat key → value map. Anything else would
@@ -2608,6 +2633,13 @@ class SettingsStorage {
                 }
             }
 
+            // Whether this device can sync at all, read before any map is replaced
+            let hasToken = false;
+            for (const key of writtenMaps) {
+                if (valueOf((await storage.getJSON(key, this.storageArea, null))?.sync_token)) hasToken = true;
+            }
+            let ignoredCredentials = false;
+
             for (const [key, value] of Object.entries(data)) {
                 // Excluded on the way out and just as much on the way in; see
                 // DEVICE_LOCAL_KEY_PREFIXES. Not counted as skipped — skipped is
@@ -2634,7 +2666,9 @@ class SettingsStorage {
 
                 const isMap = key.startsWith(this.storageKey);
                 const before = isMap ? await storage.getJSON(key, this.storageArea, null) : null;
-                const incoming = isMap ? withLocalSecrets(value, before) : value;
+                const held = isMap ? withLocalCredentials(value, before, { ownData, hasToken }) : null;
+                if (held?.ignoredCredentials) ignoredCredentials = true;
+                const incoming = held ? held.value : value;
                 const written = isMap
                     ? await this._writeMapWithStamps(
                           key,
@@ -2662,7 +2696,7 @@ class SettingsStorage {
 
             await this.reconcileKeyMigrationState(importedKeys);
 
-            return { imported, skipped };
+            return { imported, skipped, ignoredCredentials };
         } catch (error) {
             console.error('[Settings Storage] Import failed:', error);
             return null;

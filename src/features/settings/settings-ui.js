@@ -3671,7 +3671,8 @@ class SettingsUI {
                     const msg =
                         `Settings imported successfully (${result.imported} keys imported` +
                         (result.skipped > 0 ? `, ${result.skipped} skipped from other characters` : '') +
-                        '). Please refresh the page.';
+                        '). Please refresh the page.' +
+                        (result.ignoredCredentials ? ' The GitHub token and passphrase in the file were ignored.' : '');
                     alert(msg);
                     window.location.reload();
                 } else {

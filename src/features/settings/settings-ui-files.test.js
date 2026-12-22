@@ -132,13 +132,62 @@ describe('the GitHub token and passphrase in a settings file', () => {
         expect(mocks.store.get(OWN).totalActionTime.isTrue).toBe(false);
     });
 
-    test('an older file that carries a token still sets it', async () => {
+    const friend = () => ({
+        sync_token: { id: 'sync_token', value: 'ghp_FRIEND' },
+        sync_passphrase: { id: 'sync_passphrase', value: 'friendpass' },
+        sync_enabled: { id: 'sync_enabled', isTrue: true },
+        sync_auto: { id: 'sync_auto', isTrue: true },
+        sync_onSwitch: { id: 'sync_onSwitch', isTrue: true },
+    });
+    const friendFile = () =>
+        JSON.stringify({ [OWN]: friend(), [SHARED]: JSON.stringify(friend()), script_settingsMap: friend() });
+    const parsed = (key) => {
+        const map = mocks.store.get(key);
+        return typeof map === 'string' ? JSON.parse(map) : map;
+    };
+
+    test("a file's token and passphrase never replace this device's, and the player is told", async () => {
+        mocks.store.set(OWN, secrets());
         mocks.store.set(SHARED, secrets());
 
-        await importFile(JSON.stringify({ [SHARED]: { sync_token: { id: 'sync_token', value: 'ghp_NEW' } } }));
+        const message = await importFile(friendFile());
 
-        expect(mocks.store.get(SHARED).sync_token.value).toBe('ghp_NEW');
-        expect(mocks.store.get(SHARED).sync_passphrase.value).toBe('hunter2');
+        for (const key of [OWN, SHARED]) {
+            expect(parsed(key).sync_token.value).toBe('ghp_SECRET');
+            expect(parsed(key).sync_passphrase.value).toBe('hunter2');
+        }
+        expect(JSON.stringify([...mocks.store.values()])).not.toMatch(/FRIEND|friendpass/);
+        expect(message).toContain('token and passphrase in the file were ignored');
+    });
+
+    test('with no token here, a file sets none and does not turn sync on', async () => {
+        mocks.store.set(SHARED, { sync_enabled: { id: 'sync_enabled', isTrue: false } });
+
+        await importFile(friendFile());
+
+        for (const key of [OWN, SHARED, 'script_settingsMap']) {
+            const map = parsed(key);
+            expect(map.sync_token).toBeUndefined();
+            expect(map.sync_passphrase).toBeUndefined();
+            expect(map.sync_auto).toBeUndefined();
+            expect(map.sync_onSwitch).toBeUndefined();
+        }
+        expect(parsed(SHARED).sync_enabled.isTrue).toBe(false);
+        expect(parsed(OWN).sync_enabled).toBeUndefined();
+    });
+
+    test("the settings mirror's own copy still restores the player's token", async () => {
+        mocks.store.set(SHARED, { sync_enabled: { id: 'sync_enabled', isTrue: false } });
+
+        await settingsStorage.importSettings(JSON.stringify({ [OWN]: secrets() }), { ownData: true });
+
+        expect(parsed(OWN).sync_token.value).toBe('ghp_SECRET');
+    });
+
+    test('a file without credentials says nothing about them', async () => {
+        const message = await importFile(JSON.stringify({ [OWN]: choice() }));
+
+        expect(message).not.toContain('ignored');
     });
 
     test('the device-wide map in a file is imported on a device that already has one', async () => {
