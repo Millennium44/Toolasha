@@ -15,6 +15,7 @@ import { foldXPSeriesForPull } from '../../utils/xp-series-sync.js';
 import { monthToDateFor } from './skill-checkpoints.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
+import { serverNow } from '../../core/server-clock.js';
 
 const STORE_NAME = 'xpHistory';
 const WINDOW_10M = 10 * 60 * 1000;
@@ -518,7 +519,8 @@ class XPTracker {
     _calcSessionRate(skillId) {
         const session = this.combatSession[skillId];
         if (!session || session.lastExp === session.startExp) return 0;
-        const elapsed = Date.now() - session.startTime;
+        // The start is the server's stamp; a device clock that is wrong must not stretch or shrink the fight
+        const elapsed = serverNow() - session.startTime;
         if (elapsed <= 0) return 0;
         return ((session.lastExp - session.startExp) / elapsed) * 3600000;
     }

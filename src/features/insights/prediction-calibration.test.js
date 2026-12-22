@@ -782,7 +782,7 @@ describe('a pair added without a stamp is stamped once the ledger is read (#1432
     const SERVER = 1_900_000_000_000;
 
     test('a fast-clock Clear the stored ledger carries floors it, so the load does not drop it', async () => {
-        const { noteServerStamp, resetServerClock } = await import('../../core/server-clock.js');
+        const { resetServerClock, learnServerClock } = await import('../../core/server-clock.js');
         const { resetOwnClear } = await import('../../utils/cleared-record.js');
         vi.useFakeTimers({ toFake: ['Date'] });
         try {
@@ -792,7 +792,7 @@ describe('a pair added without a stamp is stamped once the ledger is read (#1432
             const clear = SERVER + 180_000;
             game.stored[KEY] = { clearedAt: clear, entries: [] };
             vi.setSystemTime(SERVER + 185_000);
-            noteServerStamp(SERVER + 5_000, SERVER + 185_000);
+            learnServerClock(SERVER + 5_000, SERVER + 185_000);
 
             const fresh = new PredictionCalibration();
             expect(await fresh.addRecord({ id: 'combat|z|1', actionType: 'combat', predicted: 1, actual: 1 })).toBe(

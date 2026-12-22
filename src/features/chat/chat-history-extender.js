@@ -1869,9 +1869,11 @@ class ChatHistoryExtender {
         this.messageIds = new PendingMessageIds();
         this.deletedIds = new DeletedMessageIds();
         this._onChatMessageReceived = (data, context) => this._handleMessageReceived(data?.message, context);
-        webSocketHook.on('chat_message_received', this._onChatMessageReceived);
+        // Both at arrival: the game draws the line from the same frame, and its id must be queued before the node
+        // exists. During a login's load they still see the state from before it, as their own guards expect.
+        webSocketHook.on('chat_message_received', this._onChatMessageReceived, { atArrival: true });
         this._onChatMessageUpdated = (data) => this._handleMessageUpdated(data?.message);
-        webSocketHook.on('chat_message_updated', this._onChatMessageUpdated);
+        webSocketHook.on('chat_message_updated', this._onChatMessageUpdated, { atArrival: true });
         // The guild's chat lives in that guild's record; the login's copy of the
         // character does not follow a guild change, the roster does.
         this._onGuildCharacters = (data) => {

@@ -342,7 +342,7 @@ function push(type, payload, build = null) {
         if (key !== null) lastBattleKey = key;
     }
     ticks.push({
-        at: Date.now() - startedAt,
+        at: (webSocketHook.messageTime?.() ?? Date.now()) - startedAt,
         type,
         payload,
         // Tagged on the tick itself, not only in the capture-wide context: a

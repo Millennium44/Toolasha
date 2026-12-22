@@ -348,3 +348,26 @@ describe('LootLogStats: a total drawn before the prices arrived', () => {
         expect(redraw).not.toHaveBeenCalled();
     });
 });
+
+describe('LootLogStats: a statistics line switched off mid-session', () => {
+    test.each(['lootLogDropLuck', 'lootLogEnhancingCost'])('%s redraws the stamped rows', async (key) => {
+        vi.clearAllMocks();
+        document.body.innerHTML = '';
+        config.getSetting.mockImplementation((id) => id === 'lootLogStats');
+        const stats = new LootLogStats();
+        await stats.initialize();
+        document.body.innerHTML =
+            '<div class="LootLogPanel_actionLoot__32gl_" data-mwi-loot-log-stamp="x">' +
+            (key === 'lootLogDropLuck'
+                ? '<div class="mwi-loot-log-value"><div class="mwi-loot-log-luck">old line</div></div></div>'
+                : '<div class="mwi-loot-log-enhancing">old line</div></div>');
+
+        for (const [id, changed] of config.onSettingChange.mock.calls) {
+            if (id === key) changed(false);
+        }
+
+        const row = document.querySelector('.LootLogPanel_actionLoot__32gl_');
+        expect(row.textContent).not.toContain('old line');
+        stats.cleanup();
+    });
+});

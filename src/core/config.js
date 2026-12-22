@@ -1638,7 +1638,7 @@ class Config {
      * Sync current settings to all other characters
      * @returns {Promise<{success: boolean, count: number, error?: string}>} Result object
      */
-    async syncSettingsToAllCharacters(targetIds) {
+    async syncSettingsToAllCharacters(targetIds, modeManagedIds) {
         // The map in hand is not this character's settings, or holds defaults for the device-wide ones
         if (this.isSettingsReloading() || this.isHoldingSharedSettings()) {
             return { success: false, count: 0, error: 'Settings are still loading. Try again in a moment.' };
@@ -1649,7 +1649,11 @@ class Config {
                 return { success: false, count: 0, error: 'No character ID available' };
             }
             settingsStorage.setCharacterId(characterId, dataManager.getCurrentCharacterName());
-            const syncedCount = await settingsStorage.syncSettingsToAllCharacters(this.settingsMap, targetIds);
+            const syncedCount = await settingsStorage.syncSettingsToAllCharacters(
+                this.settingsMap,
+                targetIds,
+                modeManagedIds
+            );
             return { success: true, count: syncedCount };
         } catch (error) {
             console.error('[Config] Failed to sync settings:', error);
@@ -1662,14 +1666,14 @@ class Config {
      * @param {string} sourceId - The character to copy from
      * @returns {Promise<{success: boolean, error?: string}>}
      */
-    async copySettingsFromCharacter(sourceId) {
+    async copySettingsFromCharacter(sourceId, modeManagedIds) {
         try {
             const characterId = dataManager.getCurrentCharacterId();
             if (!characterId) {
                 return { success: false, error: 'No character ID available' };
             }
             settingsStorage.setCharacterId(characterId, dataManager.getCurrentCharacterName());
-            const copied = await settingsStorage.copySettingsFromCharacter(sourceId);
+            const copied = await settingsStorage.copySettingsFromCharacter(sourceId, modeManagedIds);
             if (copied) {
                 await this.loadSettings();
                 this.applyColorSettings();

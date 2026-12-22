@@ -199,6 +199,18 @@ function mergeCollectionRows(held, delta) {
     return merged;
 }
 
+/**
+ * Whether two item records are the same inventory row. The game keys its rows by `hash`
+ * (character, location, item and enhancement level); `id` stands in where a record has none.
+ * @param {Object} a - Item record
+ * @param {Object} b - Item record
+ * @returns {boolean} True when they are the same row, or when neither key can tell them apart
+ */
+function isSameItemRow(a, b) {
+    if (a.hash && b.hash) return a.hash === b.hash;
+    return a.id === undefined || b.id === undefined || a.id === b.id;
+}
+
 /** The localStorage key the game keeps its compressed client data under (`localStorageUtil.Keys.initClientData`) */
 const GAME_CLIENT_DATA_KEY = 'initClientData';
 
@@ -407,6 +419,9 @@ class DataManager {
         this.activeSocketCharacterId = null;
         this._activeSocketAwaitingCharacter = false;
         this._activeSocketInitGeneration = 0;
+        // The hold on the arriving login's messages while its init waits for storage or for a departing
+        // character's teardown: {generation, characterId, hold, installed}. Null when nothing is being held.
+        this._loginHold = null;
 
         // Event listeners
         this.eventListeners = new Map();
@@ -1476,7 +1491,9 @@ class DataManager {
         // boundary instead of discarding it; anything else falls back to a fresh one.
         await this._restoreActionUnitBoundary(newCharacterId);
 
-        // Build equipment map
+        // Build equipment map. From nothing: the login list is the whole of what is worn, and a reconnect
+        // to the same character has not been through the switch's clearing above
+        this.characterEquipment.clear();
         this.updateEquipmentMap(data.characterItems);
 
         // Build house room map
@@ -1487,10 +1504,9 @@ class DataManager {
         // The character's talismans arrive with the init snapshot; a memo built before them is stale
         this.buffStateVersion++;
 
-        // Load personal buffs (seal buffs from Labyrinth, may be present on login)
-        if (data.personalActionTypeBuffsMap) {
-            this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap;
-        }
+        // Load personal buffs (seal buffs from Labyrinth). A login without them means none are running, which
+        // a reconnect must take as well: one that ended while disconnected sends nothing later
+        this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap || {};
 
         // Load guild buff levels and shrine/building levels
         this.characterGuildBuffMap = data.characterGuildBuffMap || {};
@@ -1516,9 +1532,20 @@ class DataManager {
         // Emit character_initialized event (trigger feature initialization)
         // Include flag to indicate if this is a character switch vs first load
         // IMPORTANT: Mutate data object instead of spreading to avoid copying MB of data
-        data._isCharacterSwitch = isCharacterSwitch;
-        this.emit('character_initialized', data);
+        // characterData, not `data`: a listing update replaces the object, and features read this one
+        this.characterData._isCharacterSwitch = isCharacterSwitch;
+        this.emit('character_initialized', this.characterData);
+
         connectionState.handleCharacterInitialized(data);
+
+        // What this login's socket sent while the work above was under way, once the listeners of that event have
+        // run: a feature resets or takes its baseline from the login there, so a message it saw before would be
+        // forgotten or counted twice. This timer is set after the one `emit` defers to, so it runs next, whether
+        // or not anybody listens. A login that starts meanwhile has already ended this hold (see _bindActiveSocket)
+        if (this._loginHold?.generation !== ownerInitGeneration) return;
+        this._loginHold.installed = true;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        this._endLoginHold(ownerInitGeneration, newCharacterId);
     }
 
     /**
@@ -1597,6 +1624,8 @@ class DataManager {
                     ) {
                         this._pendingLoadoutsUpdate = null;
                     }
+                    // Nor may it go on holding this socket's messages from every listener
+                    this._endLoginHold(ownerInitGeneration, data?.character?.id);
                 });
             return this._switchChain;
         });
@@ -1796,9 +1825,8 @@ class DataManager {
         // Live servers have no talismans and never send this.
         this.webSocketHook.on('talismans_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
-            // A delta cannot be held over a character switch the way a whole map can, and the
-            // arriving character's init carries its own full list, so a delta that lands
-            // mid-switch is dropped rather than applied to the departing character.
+            // Never applied to a departing character: one that lands mid-switch is held for the
+            // arriving character (see _bindActiveSocket), and anything else is dropped here.
             if (!this.isFromInitializedCharacter(context) || !this.characterData) return;
             if (this.applyTalismanUpdates(data)) {
                 this.scheduleSimulatorSnapshotRefresh();
@@ -1827,7 +1855,7 @@ class DataManager {
             if (!this._isFromActiveSocket(context)) return;
             if (!Array.isArray(data?.monsters)) return;
             this.characterMonsters = data.monsters;
-            this.characterMonstersAt = Date.now();
+            this.characterMonstersAt = this._messageTime();
             this.emit('monsters_updated', data);
         });
 
@@ -1842,7 +1870,7 @@ class DataManager {
             this.characterCollections = Array.isArray(this.characterCollections)
                 ? mergeCollectionRows(this.characterCollections, data.collections)
                 : data.collections;
-            this.characterCollectionsAt = Date.now();
+            this.characterCollectionsAt = this._messageTime();
             this.emit('collections_updated', data);
         });
 
@@ -1920,7 +1948,7 @@ class DataManager {
         this.webSocketHook.on('market_item_order_books_updated', (data) => {
             if (data?.marketItemOrderBooks) {
                 this._lastOrderBooks = data;
-                this._lastOrderBooksAt = Date.now();
+                this._lastOrderBooksAt = this._messageTime();
             }
             this.emit('market_item_order_books_updated', data);
         });
@@ -2008,7 +2036,8 @@ class DataManager {
             if (!this._isFromActiveSocket(context)) return;
 
             if (data.personalActionTypeBuffsMap !== undefined) {
-                this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap;
+                // Null is the game's own "none" here, and every reader indexes the map
+                this.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap || {};
                 if (this.characterData) {
                     this.characterData.personalActionTypeBuffsMap = data.personalActionTypeBuffsMap;
                 }
@@ -2236,7 +2265,7 @@ class DataManager {
 
             // Store battle data (includes party consumables)
             this.battleData = data;
-            this.battleDataReceivedAt = Date.now();
+            this.battleDataReceivedAt = this._messageTime();
 
             this._notePartyFromBattle(data);
 
@@ -2273,6 +2302,10 @@ class DataManager {
         // time this sees it.
         this.webSocketHook.on('*', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
+            // A login is the one message that is never held, so on a switch this sees it while the departing
+            // character's state is still in place. That login's levels are set when it is installed.
+            const departing = this.currentCharacterId && this.currentCharacterId !== data?.character?.id;
+            if (data?.type === 'init_character_data' && departing) return;
             this.captureGuildShrineData(data);
         });
 
@@ -2383,11 +2416,30 @@ class DataManager {
         // An init rejected by _handleInitCharacterData must not replace a working connection or
         // leave it waiting forever for character data that will never be installed.
         if (!data?.character?.id || !data.character.name) return null;
+        // A newer login of the same character replaces one still loading. Its payload carries the state, but not
+        // the events: a chest opened, a chat line. So what was held goes out first, to everyone, while the older
+        // socket is still the active one; the newer payload then replaces whatever state it changed. For another
+        // character, or one a switch has not yet made current, the new hold below drops it instead. A login that is
+        // installed and only waiting for its listeners always delivers: its character is the one in place.
+        if (
+            this._loginHold?.installed ||
+            (this._loginHold &&
+                String(this._loginHold.characterId) === String(data.character.id) &&
+                String(this.currentCharacterId) === String(data.character.id))
+        ) {
+            this._loginHold.hold.release();
+        }
         const initGeneration = ++this._activeSocketInitGeneration;
         if (context?.socket) {
             this.activeSocket = context.socket;
             this.activeSocketCharacterId = data?.character?.id ?? null;
             this._activeSocketAwaitingCharacter = true;
+            // Every login suspends before it is fully installed: a switch on the teardown, and all of them on
+            // the stored action boundary. What its socket sends meanwhile used to be written into the state it
+            // was about to replace, and read against that state by every feature. The hook keeps it from all
+            // of them until _endLoginHold.
+            const hold = this.webSocketHook.holdMessages?.(context.socket);
+            this._loginHold = hold ? { generation: initGeneration, characterId: data.character.id, hold } : null;
             return initGeneration;
         }
 
@@ -2402,8 +2454,38 @@ class DataManager {
             this.activeSocket = null;
             this.activeSocketCharacterId = null;
             this._activeSocketAwaitingCharacter = false;
+            this._loginHold?.hold.drop();
+            this._loginHold = null;
         }
         return initGeneration;
+    }
+
+    /**
+     * End the hold on a login's messages (see {@link _bindActiveSocket}).
+     *
+     * Installed, or failed with that character already in place, they are delivered. Failed on a switch before
+     * the character changed, they are dropped: the state is still the departing character's.
+     * @param {number|null} generation - The init that ended; a later one's hold is left alone
+     * @param {string|number} characterId - The character that init named
+     * @private
+     */
+    _endLoginHold(generation, characterId) {
+        if (!this._loginHold || this._loginHold.generation !== generation) return;
+        const ending = this._loginHold;
+        if (String(this.currentCharacterId) === String(characterId)) ending.hold.release();
+        else ending.hold.drop();
+        // A listener may have caused another login meanwhile, whose hold this now is
+        if (this._loginHold === ending) this._loginHold = null;
+    }
+
+    /**
+     * When the message being handled arrived: now, unless it was held and is being applied late. Only for
+     * the synchronous part of a handler.
+     * @returns {number} Epoch milliseconds
+     * @private
+     */
+    _messageTime() {
+        return this.webSocketHook.messageTime?.() ?? Date.now();
     }
 
     /**
@@ -2469,7 +2551,10 @@ class DataManager {
         for (const item of items) {
             if (item.itemLocationHrid !== '/item_locations/inventory') {
                 if (item.count === 0) {
-                    this.characterEquipment.delete(item.itemLocationHrid);
+                    // A swap sends the arriving piece and the departing one as two rows, in either order: as in
+                    // the game's own handler, only the row still held in the slot empties it
+                    const held = this.characterEquipment.get(item.itemLocationHrid);
+                    if (held && isSameItemRow(held, item)) this.characterEquipment.delete(item.itemLocationHrid);
                 } else {
                     this.characterEquipment.set(item.itemLocationHrid, item);
                 }
@@ -2603,7 +2688,7 @@ class DataManager {
 
         this.characterData.partyInfo = data.partyInfo ?? null;
         // Strictly after the fight roster it may share a millisecond with: a tie would go to the older source.
-        this.partyInfoReceivedAt = Math.max(Date.now(), (this.battlePartyRoster?.updatedAt ?? 0) + 1);
+        this.partyInfoReceivedAt = Math.max(this._messageTime(), (this.battlePartyRoster?.updatedAt ?? 0) + 1);
         this.partyInfoSource = 'party';
 
         const status = data.partyInfo?.party?.status ?? null;
@@ -2896,7 +2981,7 @@ class DataManager {
         }
         if (!changed) return false;
 
-        this.guildShrineCapturedAt = Date.now();
+        this.guildShrineCapturedAt = this._messageTime();
         this.guildShrineHydrated = false;
         this.guildShrineGuildId = captured.guildId ?? this.guildShrineGuildId ?? null;
         this.persistGuildShrineLevels();
@@ -3151,7 +3236,7 @@ class DataManager {
         this.actionUnitBoundary = {
             actionId: front.id,
             currentCount: front.currentCount,
-            unitStartTime: Date.now(),
+            unitStartTime: this._messageTime(),
         };
 
         this._persistActionUnitBoundary();
@@ -3475,7 +3560,7 @@ class DataManager {
                 .join(',');
         const previous = keyOf(this.getPartyMembers().members);
 
-        this.battlePartyRoster = { members, updatedAt: Date.now() };
+        this.battlePartyRoster = { members, updatedAt: this._messageTime() };
         // Announce what readers now get, not the fight's own list: a solo fight fought while a
         // party is still forming does not change who the party is.
         const roster = this.getPartyMembers();

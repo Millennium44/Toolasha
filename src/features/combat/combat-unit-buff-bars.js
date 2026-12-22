@@ -113,6 +113,7 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { effectForBuff, effectLabel, effectSourceLabel, hridSlug } from '../../utils/ability-effects.js';
 import { GAME } from '../../utils/selectors.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /** Sub-setting: draw aura chips at all (default on) */
 const AURA_SETTING = 'combatUnitBuffBars_showAuras';
@@ -265,7 +266,7 @@ export function readBuffMap(combatBuffMap, now, abilityDetailMap) {
 
         const seconds = liveDurationSeconds(buff?.duration) ?? record.durationSeconds ?? null;
         const started = Date.parse(String(buff?.startTime ?? ''));
-        const startedAt = Number.isFinite(started) ? started : now;
+        const startedAt = Number.isFinite(started) ? localTimeOf(started) : now;
         const expiresAt = seconds === null ? null : startedAt + seconds * 1000;
         // This is what a permanent passive's zero-time start also lands in:
         // `0001-01-01T00:00:00Z` parses finite and two millennia past, so such

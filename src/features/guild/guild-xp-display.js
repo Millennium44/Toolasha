@@ -42,6 +42,8 @@ function hydrateTrialSignupsCollapsed() {
 }
 
 const CSS_PREFIX = 'mwi-guild-xp';
+/** Below this a rate is labeled with its span, and nothing is projected from it */
+const SHORT_SPAN_MS = 15 * 60 * 1000;
 
 /**
  * The Overview blocks a player can fold, each remembered on this device (panel-geometry's collapsed flag, under
@@ -468,18 +470,30 @@ class GuildXPDisplay {
             const stats = guildXPTracker.getGuildStats(guildName);
 
             // XP/h stats row
-            const rateLabel = stats.lastHourXPH > 0 ? 'Last hour XP/h' : 'Last XP/h';
+            // Fewer than two readings is no rate at all, which a 0 would state as fact. A rate over a few minutes
+            // is one or two grants scaled up, and the last pair can be days apart, so both say their span
+            const byHour = stats.lastHourXPH > 0;
+            const rateKnown = byHour || stats.lastSpanMs !== 0;
+            const rateSpanMs = byHour ? stats.hourSpanMs : stats.lastSpanMs;
+            const short = (ms) => ms > 0 && ms < SHORT_SPAN_MS;
+            const over = (ms) => ` (over ${formatTimeLeft(ms)})`;
+            const rateNote = short(rateSpanMs) || rateSpanMs > 60 * 60 * 1000 ? over(rateSpanMs) : '';
+            const rateLabel = `${byHour ? 'Last hour XP/h' : 'Last XP/h'}${rateNote}`;
+            const dayLabel = `Last day XP/h${short(stats.daySpanMs) ? over(stats.daySpanMs) : ''}`;
             rateValue = stats.lastHourXPH > 0 ? stats.lastHourXPH : stats.lastXPH;
+
+            const rateText = rateKnown ? fNum(rateValue) : '—';
+            const dayText = stats.daySpanMs !== 0 ? fNum(stats.lastDayXPH) : '—';
 
             statsHTML = `
             <div class="GuildPanel_dataBlockGroup__1d2rR ${CSS_PREFIX}">
                 <div class="GuildPanel_dataBlock__3qVhK">
-                    ${foldHeaderHTML('lastHour', rateLabel, fNum(rateValue))}
-                    <div class="GuildPanel_value__Hm2I9" data-fold-body="lastHour">${fNum(rateValue)}</div>
+                    ${foldHeaderHTML('lastHour', rateLabel, rateText)}
+                    <div class="GuildPanel_value__Hm2I9" data-fold-body="lastHour">${rateText}</div>
                 </div>
                 <div class="GuildPanel_dataBlock__3qVhK">
-                    ${foldHeaderHTML('lastDay', 'Last day XP/h', fNum(stats.lastDayXPH))}
-                    <div class="GuildPanel_value__Hm2I9" data-fold-body="lastDay">${fNum(stats.lastDayXPH)}</div>
+                    ${foldHeaderHTML('lastDay', dayLabel, dayText)}
+                    <div class="GuildPanel_value__Hm2I9" data-fold-body="lastDay">${dayText}</div>
                 </div>
             </div>`;
 
@@ -492,7 +506,8 @@ class GuildXPDisplay {
                 </div>
             </div>`;
 
-            archivesHTML = this._buildArchivesHTML(rateValue);
+            // No projection from a span too short to be a rate
+            archivesHTML = this._buildArchivesHTML(short(rateSpanMs) ? 0 : rateValue);
         }
 
         const idleHTML = this._buildIdleHTML();

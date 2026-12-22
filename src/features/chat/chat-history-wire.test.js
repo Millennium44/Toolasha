@@ -31,10 +31,12 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 
 const wsHandlers = vi.hoisted(() => ({}));
+const wsOptions = vi.hoisted(() => ({}));
 vi.mock('../../core/websocket.js', () => ({
     default: {
-        on: (event, handler) => {
+        on: (event, handler, options) => {
             wsHandlers[event] = handler;
+            wsOptions[event] = options;
         },
         off: (event, handler) => {
             if (wsHandlers[event] === handler) delete wsHandlers[event];
@@ -295,6 +297,12 @@ describe('lines no pane rendered', () => {
         expect(JSON.stringify(db.settings[guildRecordKey('g1')])).not.toContain('9100001');
         expect(JSON.stringify(db.settings)).not.toContain('whisper secret words');
         expect(JSON.stringify(db.settings)).not.toContain('9200001');
+    });
+
+    test('listens to chat lines at arrival: the game draws the node from the same frame', async () => {
+        await startSession(loginData({}));
+        expect(wsOptions.chat_message_received).toEqual({ atArrival: true });
+        expect(wsOptions.chat_message_updated).toEqual({ atArrival: true });
     });
 
     test('an older build reading the record finds only markup in tabs', async () => {

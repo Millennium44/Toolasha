@@ -15,6 +15,7 @@ import { parseItemCount } from '../../utils/number-parser.js';
 import { heldTokensWorth } from '../../utils/token-worth.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { dungeonShopOffers, ownedTokenCount } from './dungeon-shop-offers.js';
+import { GUESS_MARK, MINIMUM_MARK } from '../../utils/chest-value-minimum.js';
 import { craftEnhanceBoard } from '../../utils/bundle-bridge.js';
 
 /** The craft suggestions under a dungeon token's shop table */
@@ -445,6 +446,7 @@ class DungeonTokenTooltips {
                 let itemValue = 0;
                 let valueSource = '';
                 let isPartial = false;
+                let isEstimated = false;
 
                 // Try market price first (tradeable items like Task Crystal)
                 const sidePrice = priceOf(shopItem.itemHrid);
@@ -461,6 +463,7 @@ class DungeonTokenTooltips {
                             itemValue = evData.expectedValue;
                             valueSource = 'EV';
                             isPartial = Boolean(evData.isPartial);
+                            isEstimated = evData.estimatedCount > 0;
                         }
                     }
                 }
@@ -480,6 +483,7 @@ class DungeonTokenTooltips {
                     valueSource,
                     priceSide: side,
                     isPartial,
+                    isEstimated,
                 };
             })
             .filter(Boolean)
@@ -590,17 +594,19 @@ class DungeonTokenTooltips {
 
             // Show output count if > 1 (e.g., "×10")
             const nameDisplay = item.outputCount > 1 ? `${item.name} ×${item.outputCount}` : item.name;
-            // Show EV tag for expected-value priced items
+            // Show EV tag for expected-value priced items. A chest short some contents reads as a floor, one
+            // counting a value-map price as an estimate
+            const mark = item.isPartial ? MINIMUM_MARK : item.isEstimated ? GUESS_MARK : '';
             const valueDisplay =
                 item.valueSource === 'EV'
-                    ? `${formatShopValue(item.askPrice)} <span style="color:#888; font-size:10px;">EV</span>`
+                    ? `${mark}${formatShopValue(item.askPrice)} <span style="color:#888; font-size:10px;">EV</span>`
                     : formatShopValue(item.askPrice);
 
             html += `<tr style="${rowStyle}">`;
             html += `<td style="padding: 2px 4px;">${nameDisplay}</td>`;
             html += `<td style="text-align: right; padding: 2px 4px;">${formatKMB(item.cost)}</td>`;
             html += `<td style="text-align: right; padding: 2px 4px;">${valueDisplay}</td>`;
-            html += `<td style="text-align: right; padding: 2px 4px; font-weight: ${fontWeight};">${formatKMB(Math.floor(item.goldPerToken))}</td>`;
+            html += `<td style="text-align: right; padding: 2px 4px; font-weight: ${fontWeight};">${mark}${formatKMB(Math.floor(item.goldPerToken))}</td>`;
             html += '</tr>';
         }
 
@@ -633,13 +639,16 @@ class DungeonTokenTooltips {
         // Say what the rows actually bought are priced from: a task row can be an openable's expected value
         const evParts = held.parts.filter((part) => part.valueSource === 'EV');
         const lowerBound = evParts.some((part) => part.isPartial) ? ' (a lower bound, some drops are unpriced)' : '';
+        const estimated = evParts.some((part) => part.isEstimated)
+            ? " (an estimate, some drops are priced from the game's value map)"
+            : '';
         const tick = priceSide === 'ask' && isPatientTickOn('sell') ? ' (one tick lower)' : '';
         const marketBasis = `the ${priceSide} price${tick} before tax`;
         let basis = marketBasis;
         if (evParts.length === held.parts.length) {
-            basis = `the expected value of its contents${lowerBound}`;
+            basis = `the expected value of its contents${lowerBound}${estimated}`;
         } else if (evParts.length) {
-            basis = `${marketBasis}, and the expected value of contents for openable items${lowerBound}`;
+            basis = `${marketBasis}, and the expected value of contents for openable items${lowerBound}${estimated}`;
         }
         const title =
             `Whole shop purchases: the best row first, then what is left on the best row it can still afford. ` +
@@ -652,7 +661,7 @@ class DungeonTokenTooltips {
         const unspent = held.unspent > 0 ? ` (${formatWithSeparator(held.unspent)} unspent)` : '';
         return (
             `<div style="margin-top: 4px;" title="${title}">${isOwn ? 'Your ' : ''}${formatWithSeparator(amount)} tokens ` +
-            `≈ <strong>${formatKMB(held.total)}</strong> as ${what}${unspent}</div>`
+            `≈ <strong>${lowerBound ? MINIMUM_MARK : estimated ? GUESS_MARK : ''}${formatKMB(held.total)}</strong> as ${what}${unspent}</div>`
         );
     }
 

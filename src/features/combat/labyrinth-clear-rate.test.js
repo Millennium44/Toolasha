@@ -5,6 +5,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 import { buildLabyrinthUpdated, buildLabyrinthRoomProgress } from '../../__fixtures__/wire/labyrinth.js';
 import { SUPPLY_HRIDS } from './labyrinth-supplies.js';
@@ -11710,5 +11711,33 @@ describe('floor calculation runs room sims side by side', () => {
         expect(labyrinthClearRate.calculatedTileKeys.has('0,0')).toBe(false);
         clearTimeout(labyrinthClearRate.autoTileTimer);
         labyrinthClearRate.autoTileTimer = null;
+    });
+});
+
+describe.each([
+    ['a right clock', 0],
+    ['a clock 3 hours fast', 3 * 3_600_000],
+    ['a clock 3 hours slow', -3 * 3_600_000],
+])('server stamps on %s', (_name, skew) => {
+    const SERVER = Date.parse('2026-12-20T12:00:00.000Z');
+    const at = (ms) => new Date(SERVER + ms).toISOString();
+    /** The device reads `skew` off the server, and has heard the server's time once */
+    const learn = () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(SERVER + skew);
+        resetServerClock();
+        learnServerClock(SERVER);
+    };
+
+    afterEach(() => {
+        resetServerClock();
+        vi.useRealTimers();
+    });
+
+    test('a room with a minute on the server deadline has a minute of attempts', () => {
+        learn();
+        const progress = { timeoutAt: at(60_000) };
+
+        expect(labyrinthClearRate.attemptsLeftBeforeDeadline(progress, 5000, Date.now())).toBe(12);
     });
 });
