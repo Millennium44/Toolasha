@@ -153,6 +153,24 @@ describe('a mounted panel the game switches to another action', () => {
         expect(counts()).toEqual(['']);
     });
 
+    test('the bag count goes when the new action has no one item to count', async () => {
+        inventoryCountDisplay.initialize();
+        // A foraging zone drops several items by chance, so it has no count to show
+        const ZONE = '/actions/foraging/farmland';
+        state.byName.Farmland = ZONE;
+        state.details[ZONE] = {
+            hrid: ZONE,
+            type: '/action_types/foraging',
+            dropTable: [{ itemHrid: '/items/egg', dropRate: 0.25 }],
+        };
+        const { modal, name } = openPanel('Umbral Hood');
+        expect(modal.querySelector('.mwi-inv-count-detail').textContent).toBe('(40 in inventory)');
+        await switchTo(name, 'Farmland');
+        expect(modal.querySelector('.mwi-inv-count-detail')).toBeNull();
+        await switchTo(name, 'Umbral Hood');
+        expect(modal.querySelectorAll('.mwi-inv-count-detail')).toHaveLength(1);
+    });
+
     test('output totals are redrawn without a second set of input listeners', async () => {
         outputTotals.initialize();
         const { name } = openPanel('Radiant Hat');
