@@ -221,6 +221,20 @@ test('a held message carries the time it arrived, and the server clock is read a
     expect(times[1]).toEqual([undefined, LOGIN + 9000]);
 });
 
+test('order books held during a login are dated when they arrived', async () => {
+    const LOGIN = Date.parse('2026-12-21T10:00:00Z');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(LOGIN);
+    const socket = { id: 'A' };
+    const { ended, release } = await suspended('a', [action(1)], socket);
+    const book = { marketItemOrderBooks: { itemHrid: '/items/wine', orderBooks: [] } };
+    send('market_item_order_books_updated', book, socket);
+    vi.setSystemTime(LOGIN + 9000);
+    release();
+    await ended;
+    expect(dataManager.getLastOrderBooksAt()).toBe(LOGIN);
+});
+
 describe('while held messages are being delivered', () => {
     test('one that arrives comes after those still waiting', async () => {
         const socket = { id: 'A' };

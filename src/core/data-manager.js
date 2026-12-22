@@ -1941,7 +1941,7 @@ class DataManager {
         this.webSocketHook.on('market_item_order_books_updated', (data) => {
             if (data?.marketItemOrderBooks) {
                 this._lastOrderBooks = data;
-                this._lastOrderBooksAt = Date.now();
+                this._lastOrderBooksAt = this._messageTime();
             }
             this.emit('market_item_order_books_updated', data);
         });
