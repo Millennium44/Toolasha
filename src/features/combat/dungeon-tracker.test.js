@@ -798,6 +798,31 @@ describe('the in-progress record', () => {
         expect(stored()).toBeUndefined();
     });
 
+    test('a wave-1 record stamped with the displaced action is kept', async () => {
+        game.actions = [{ id: 902, actionHrid: DEN, difficultyTier: 1, isDone: false }];
+        mockStorage.storeFor('settings').set(`${IN_PROGRESS}_market123`, {
+            battleId: 42,
+            actionId: 901,
+            dungeonHrid: DEN,
+            tier: 1,
+            currentWave: 1,
+            lastUpdateTime: Date.now(),
+        });
+
+        expect(await tracker.restoreInProgressRun(42, 1)).toBe(true);
+    });
+
+    test('the next wave restamps the running action, so a reload keeps the run', async () => {
+        game.actions = [{ id: 902, actionHrid: DEN, difficultyTier: 0, isDone: false }];
+        beTracking({ currentWave: 1, wavesCompleted: 1 });
+        tracker.currentRun.actionId = 901;
+
+        await tracker.onNewBattle({ wave: 2, battleId: 42 });
+        await flush();
+
+        expect(stored()).toMatchObject({ currentWave: 2, actionId: 902 });
+    });
+
     test('a record from the action still running restores', async () => {
         game.actions = [{ id: 901, actionHrid: DEN, difficultyTier: 1, isDone: false }];
         mockStorage.storeFor('settings').set(`${IN_PROGRESS}_market123`, {
