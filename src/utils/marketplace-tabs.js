@@ -1107,6 +1107,9 @@ function unwatchTabAcquisition(tab) {
  * @param {number} [options.requiredCount=1] - Quantity that counts as "acquired"
  * @param {string} [options.itemName] - Display name for badge updates; falls back to
  *   the game's item name lookup, then to the HRID's last path segment
+ * @param {boolean} [options.gainsOnly=false] - `requiredCount` is a number still to buy, net of
+ *   what is held: only copies gained while the tab watches count toward it (spending copies,
+ *   such as reading held ability books, does not raise it again)
  * @param {Function} [options.onRetire] - Called with `tab` right after it is removed
  *   from the DOM because the item was acquired, or because the character switched
  *   (see `retireAllWatchesForCharacterSwitch`). Not called on manual dismiss or
@@ -1120,7 +1123,7 @@ export function watchTabForAcquisition(tab, options) {
     const noop = () => {};
     if (!tab || !options?.itemHrid) return noop;
 
-    const { itemHrid, enhancementLevel = 0, requiredCount = 1, onRetire } = options;
+    const { itemHrid, enhancementLevel = 0, requiredCount = 1, gainsOnly = false, onRetire } = options;
 
     // A watch must not outlive its character — see retireAllWatchesForCharacterSwitch.
     ensureCharacterSwitchHook();
@@ -1150,8 +1153,13 @@ export function watchTabForAcquisition(tab, options) {
         pendingRetireTimeouts.set(tab, { timeoutId, onRetire });
     };
 
+    let lastHeld = currentAcquiredCount(itemHrid, enhancementLevel);
+    let gained = 0;
     const check = () => {
-        const acquired = currentAcquiredCount(itemHrid, enhancementLevel);
+        const held = currentAcquiredCount(itemHrid, enhancementLevel);
+        gained += Math.max(0, held - lastHeld);
+        lastHeld = held;
+        const acquired = gainsOnly ? gained : held;
         if (acquired >= requiredCount) {
             retire();
         } else {

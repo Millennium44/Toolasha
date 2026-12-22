@@ -10,6 +10,7 @@ const game = vi.hoisted(() => ({ monsters: [], skipLevels: {}, players: [], char
 const settings = vi.hoisted(() => ({ autoVerify: false }));
 const sim = vi.hoisted(() => ({ cancelled: 0 }));
 const tabs = vi.hoisted(() => ({ created: [], navigations: [], container: null }));
+const watched = vi.hoisted(() => []);
 const fill = vi.hoisted(() => ({ armed: [], cleared: 0 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -159,7 +160,7 @@ vi.mock('../../utils/marketplace-tabs.js', () => ({
     ensureClearAllTabsControl: () => {},
     insertTabInOrder: (container, tab) => container.appendChild(tab),
     setupMarketplaceCleanupObserver: () => {},
-    watchTabForAcquisition: () => {},
+    watchTabForAcquisition: (_tab, options) => watched.push(options),
 }));
 
 vi.mock('../../utils/marketplace-autofill.js', () => ({
@@ -192,6 +193,22 @@ describe('budget plan tabs fill the buy box', () => {
             ring: { itemHrid: '/items/ring', enhancementLevel: 3, quantity: 1, name: 'Ring' },
         };
         combatSimUI.upgradeRowPurchase = (pick) => buys[pick.key];
+    });
+
+    test('a book row with every book held opens no tab, and a net count is watched as one', async () => {
+        watched.length = 0;
+        const buys = {
+            held: { itemHrid: '/items/held', enhancementLevel: 0, quantity: 0, quantityIsNet: true, name: 'Held' },
+            short: { itemHrid: '/items/short', enhancementLevel: 0, quantity: 40, quantityIsNet: true, name: 'Short' },
+            ring: { itemHrid: '/items/ring', enhancementLevel: 0, quantity: 1, name: 'Ring' },
+        };
+        combatSimUI.upgradeRowPurchase = (pick) => buys[pick.key];
+
+        expect(await openPlanInMarketplace([{ key: 'held' }, { key: 'short' }, { key: 'ring' }])).toBe(2);
+        expect(watched.map((options) => [options.itemHrid, options.requiredCount, options.gainsOnly])).toEqual([
+            ['/items/short', 40, true],
+            ['/items/ring', 1, false],
+        ]);
     });
 
     test('the first item is armed with its whole book stack as the market opens on it', async () => {

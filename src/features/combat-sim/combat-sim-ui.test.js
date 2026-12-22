@@ -6731,7 +6731,7 @@ describe('upgrade row handoff', () => {
         const buy = upgradeRowPurchase(
             candidate({ upgradeHrid: '/abilities/fireball', upgradeLevel: 53, type: 'ability_level' })
         );
-        expect(buy).toMatchObject({ itemHrid: '/items/fireball', enhancementLevel: 0, savable: false });
+        expect(buy).toMatchObject({ itemHrid: '/items/fireball', savable: false, quantityIsNet: true });
     });
 
     describe('a forced gear row with a copy already owned', () => {

@@ -1269,3 +1269,47 @@ describe('navigateToMarketplace tradability guard', () => {
         expect(canOpenInMarketplace('/items/mystery')).toBe(true);
     });
 });
+
+describe('watchTabForAcquisition with a count that is already net of holdings', () => {
+    afterEach(() => {
+        inventory.items = [];
+        document.body.innerHTML = '';
+    });
+
+    const books = (count) => [{ itemHrid: '/items/fireball', count }];
+    const watch = () => {
+        const tab = createMaterialTab(
+            { itemHrid: '/items/fireball', itemName: 'fireball', missing: 40, required: 40, isTradeable: true },
+            buildReferenceTab()
+        );
+        document.body.appendChild(tab);
+        watchTabForAcquisition(tab, { itemHrid: '/items/fireball', requiredCount: 40, gainsOnly: true });
+        return tab;
+    };
+    const missing = (tab) => tab.getAttribute('data-missing-quantity');
+
+    test('books already held do not shrink what is left to buy', () => {
+        inventory.items = books(60);
+        const tab = watch();
+        expect(missing(tab)).toBe('40');
+        expect(tab.textContent).not.toContain('Acquired');
+
+        inventory.items = books(70);
+        sendInventoryUpdate();
+        expect(missing(tab)).toBe('30');
+    });
+
+    test('reading held books never raises it above the count, and buying after still counts', () => {
+        inventory.items = books(60);
+        const tab = watch();
+        inventory.items = books(0);
+        sendInventoryUpdate();
+        expect(missing(tab)).toBe('40');
+        inventory.items = books(25);
+        sendInventoryUpdate();
+        expect(missing(tab)).toBe('15');
+        inventory.items = books(40);
+        sendInventoryUpdate();
+        expect(tab.textContent).toContain('Acquired');
+    });
+});

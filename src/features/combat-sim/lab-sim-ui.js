@@ -888,6 +888,9 @@ export function planPurchases(picks) {
             continue;
         }
 
+        // Every book this level needs is already held: nothing to buy, not one
+        if (buy.quantity === 0) continue;
+
         // An ability row buys a stack of books (`quantity`), which is the count the
         // tab asks for; gear is one. Two picks naming the same item need the larger
         // count, not the sum: both are the same purchase toward one level.
@@ -1049,6 +1052,7 @@ export async function openPlanInMarketplace(picks) {
             itemHrid: item.itemHrid,
             enhancementLevel: item.enhancementLevel,
             requiredCount: item.count || 1,
+            gainsOnly: Boolean(item.quantityIsNet),
             itemName: item.name,
             onRetire: () => {
                 const idx = marketPlanTabs.indexOf(tab);

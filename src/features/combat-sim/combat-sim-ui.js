@@ -3308,6 +3308,8 @@ export function upgradeRowPurchase(result) {
         enhancementLevel,
         name: enhancementLevel > 0 ? `${baseName} +${enhancementLevel}` : baseName,
         quantity: isBook ? abilityBookCount(result) : 1,
+        // A book count already leaves out the books held, so a watcher must not subtract them again
+        quantityIsNet: isBook,
         items,
         selfEnhance,
         routeMaterials,
