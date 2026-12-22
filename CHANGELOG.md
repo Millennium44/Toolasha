@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Loot log and chest values
+
+- The loot log's percent of expected no longer counts essence and rare-find drops as luck, and its line says so.
+- Turning loot log drop luck or enhancing cost on or off applies without a reload.
+- Chest tiles in the inventory get their value as soon as expected values finish loading.
+- The task token shop table marks a chest value that is a minimum (≥) or partly estimated (~).
+
 ### Labels that follow the item shown
 
 - Level badges and the talisman warning in a loadout now follow the slot when you put another item in it.
