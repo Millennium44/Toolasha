@@ -998,6 +998,10 @@ export function calendarCellTitle(cell) {
     }
     const amount = (cell.delta > 0 ? '+' : '') + networthFormatter(Math.round(cell.delta));
     let text = `${cell.day} — ${amount}`;
+    if (cell.settingChange) {
+        const step = (cell.settingChange > 0 ? '+' : '') + networthFormatter(Math.round(cell.settingChange));
+        text += `\nLeaves out a setting change of ${step}, which nobody earned or lost.`;
+    }
     if (cell.spansGap) {
         text +=
             `\nThe snapshot before this one is ${cell.gapDays} days back, so this cell holds the whole change ` +

@@ -209,3 +209,43 @@ describe('buildNetworthCalendar', () => {
         expect(calendar.cells.every((cell) => cell.delta === null)).toBe(true);
     });
 });
+
+describe('setting-change steps', () => {
+    const day = (d, h) => new Date(2026, 11, d, h).getTime();
+    /** A token switch turned on during the 3rd: +5000 nobody earned, on top of +10 earned */
+    const series = [
+        { t: day(1, 20), total: 1000 },
+        { t: day(2, 20), total: 1300 },
+        {
+            t: day(3, 10),
+            total: 6305,
+            marker: { step: 5000, changes: [{ id: 'networth_x', from: false, to: true, step: 5000 }] },
+        },
+        { t: day(3, 20), total: 6310 },
+    ];
+
+    test('a step is left out of the cell and of the best day, and carried on the cell', () => {
+        const { cells, summary } = buildNetworthCalendar(series, { now: day(3, 21), weeks: 1 });
+        const third = cells.find((cell) => cell.day === '2026-12-03');
+        expect(third.delta).toBe(10);
+        expect(third.settingChange).toBe(5000);
+        expect(summary.best).toMatchObject({ day: '2026-12-02', delta: 300 });
+    });
+
+    test('readings out of order give the same figures', () => {
+        expect(dailyDeltas([...series].reverse()).get('2026-12-03').delta).toBe(10);
+    });
+});
+
+test('a fractional step leaves no residue on later step-free days', () => {
+    const day = (d) => new Date(2026, 11, d, 20).getTime();
+    const marker = { step: 5000.7, changes: [{ id: 'networth_x', from: false, to: true, step: 5000.7 }] };
+    const deltas = dailyDeltas([
+        { t: day(1), total: 1000 },
+        { t: day(2), total: 6300, marker },
+        { t: day(3), total: 6300 },
+        { t: day(4), total: 7411 },
+    ]);
+    expect([deltas.get('2026-12-03').delta, deltas.get('2026-12-03').settingChange]).toEqual([0, 0]);
+    expect([deltas.get('2026-12-04').delta, deltas.get('2026-12-04').settingChange]).toEqual([1111, 0]);
+});

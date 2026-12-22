@@ -24,6 +24,9 @@
  *   left, and the mark is what stops the marked day being read as one day's
  *   work.
  *
+ * A setting change (a token switch turned on) moves net worth with nobody earning anything. Its recorded step
+ * is taken out of the cell, as the chart takes it out of its growth figures, and the cell's tooltip names it.
+ *
  * The arithmetic here is pure and takes the series as an argument, so the panel
  * can draw a calendar in a test with no IndexedDB.
  */
@@ -33,6 +36,8 @@ export const CALENDAR_WEEKS = 8;
 
 /** Grid weeks start on Sunday, as the game's own week does */
 const WEEK_START_DAY = 0;
+
+import { withoutSteps } from './networth-markers.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -133,19 +138,29 @@ export function dailyLocalCloses(series) {
  * Only days that have a close *and* an earlier close to subtract get an entry;
  * everything else is absent, which the grid draws as no data.
  *
- * @param {Array<Object>} series - Snapshots `{t, total}`
- * @returns {Map<string, {delta: number, gapDays: number, spansGap: boolean, samples: number, total: number}>} Deltas
+ * @param {Array<Object>} series - Snapshots `{t, total}`, any order, with their setting-change markers
+ * @returns {Map<string, {delta: number, settingChange: number, gapDays: number, spansGap: boolean, samples: number,
+ *   total: number}>} Deltas
  */
 export function dailyDeltas(series) {
     const closes = dailyLocalCloses(series);
+    const ordered = (Array.isArray(series) ? series : [])
+        .filter((point) => point && Number.isFinite(point.t) && Number.isFinite(point.total))
+        .sort((a, b) => a.t - b.t);
+    // The same closes with every setting-change step taken out; a step between two closes is their difference
+    const growth = new Map(dailyLocalCloses(withoutSteps(ordered)).map((close) => [close.day, close.total]));
     const deltas = new Map();
 
     for (let i = 1; i < closes.length; i += 1) {
         const current = closes[i];
         const previous = closes[i - 1];
         const gapDays = daysApart(previous.day, current.day);
+        const raw = current.total - previous.total;
+        // Whole coins: shifting by a fractional step leaves float residue that would name a change on a quiet day
+        const settingChange = Math.round(raw - (growth.get(current.day) - growth.get(previous.day)));
         deltas.set(current.day, {
-            delta: current.total - previous.total,
+            delta: raw - settingChange,
+            settingChange,
             gapDays,
             spansGap: Number.isFinite(gapDays) && gapDays > 1,
             samples: current.samples,
@@ -209,6 +224,7 @@ export function buildNetworthCalendar(series, { now = Date.now(), weeks = CALEND
             weekday: new Date(localDayStart(day)).getDay(),
             delta: measured ? measured.delta : null,
             gapDays: measured ? measured.gapDays : null,
+            settingChange: measured ? measured.settingChange : 0,
             spansGap: Boolean(measured?.spansGap),
             isToday: day === today,
         });
