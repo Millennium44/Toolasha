@@ -176,6 +176,27 @@ describe('gear rows after a bulk write turns auto-detect off', () => {
     });
 });
 
+describe('search over a folded group', () => {
+    test('a match is shown, and the fold comes back when the search is cleared', async () => {
+        settingsUI.panelStateReady = Promise.resolve();
+        settingsUI.collapsedGroups = new Set(['general']);
+        const panel = await openPanel();
+        const group = panel.querySelector('.toolasha-settings-group[data-group="general"]');
+        const label = group.querySelector('.toolasha-setting-label').firstChild.textContent;
+        expect(group.classList.contains('collapsed')).toBe(true);
+
+        const search = panel.querySelector('.toolasha-search-input');
+        search.value = label;
+        search.dispatchEvent(new Event('input'));
+        await new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS + 20));
+
+        expect(group.classList.contains('collapsed')).toBe(false);
+        panel.querySelector('.toolasha-search-clear').click();
+        expect(group.classList.contains('collapsed')).toBe(true);
+        expect(settingsUI.collapsedGroups.has('general')).toBe(true);
+    });
+});
+
 describe('custom price overrides editor', () => {
     async function openEditor() {
         const panel = await openPanel();
@@ -209,5 +230,27 @@ describe('custom price overrides editor', () => {
 
         await vi.waitFor(() => expect(editor.isConnected).toBe(false));
         expect(mocks.overrides['/items/cheese:0'].buy).toBe(10);
+    });
+});
+
+describe('a text setting holding a character reference', () => {
+    test('is shown as stored', async () => {
+        const id = Object.values(settingsGroups)
+            .flatMap((group) => Object.entries(group.settings))
+            .find(([, def]) => def.type === 'password')[0];
+        config.setSettingValue(id, 'a&quot;b&amp;c');
+        await openPanel();
+
+        expect(document.getElementById(id).value).toBe('a&quot;b&amp;c');
+    });
+});
+
+describe('the gist box listener', () => {
+    test('does not pile up across panel rebuilds, and goes with the panel', async () => {
+        for (let i = 0; i < 3; i++) await openPanel();
+        expect(mocks.linkListeners.size).toBe(1);
+
+        settingsUI.cleanupDOM();
+        expect(mocks.linkListeners.size).toBe(0);
     });
 });

@@ -106,6 +106,16 @@ export function normalizeHexColor(text) {
 }
 
 /**
+ * A string as a double-quoted attribute value. `&` first: left alone, stored text such as "&quot;" rendered as
+ * the character it names, and the next save kept that instead.
+ * @param {*} value
+ * @returns {string}
+ */
+function escapeAttribute(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+}
+
+/**
  * Clamp a number setting to the min/max declared on its input (empty/absent bounds are ignored).
  * @param {number} value
  * @param {string|number|null|undefined} min - The input's min attribute
@@ -420,6 +430,8 @@ class SettingsUI {
         this.closeSelfUseKeepList?.();
 
         this.unwatchPricingSideRows();
+        this._stopGistLinkListener?.();
+        this._stopGistLinkListener = null;
 
         // Clear state
         this.settingsPanel = null;
@@ -1146,7 +1158,7 @@ class SettingsUI {
                     <input type="text"
                         id="${settingId}"
                         class="toolasha-text-input"
-                        value="${String(value).replace(/"/g, '&quot;')}"
+                        value="${escapeAttribute(value)}"
                         placeholder="${settingDef.placeholder || ''}">
                 `;
                 if (!hasVars) return input;
@@ -1184,7 +1196,7 @@ class SettingsUI {
                     <input type="password"
                         id="${settingId}"
                         class="toolasha-text-input"
-                        value="${String(value).replace(/"/g, '&quot;')}"
+                        value="${escapeAttribute(value)}"
                         autocomplete="off"
                         spellcheck="false"
                         placeholder="${settingDef.placeholder || ''}">
@@ -1195,7 +1207,7 @@ class SettingsUI {
                 const value = currentSetting?.value ?? settingDef.default ?? [];
                 // Store as JSON string
                 const jsonValue = JSON.stringify(value);
-                const escapedValue = jsonValue.replace(/"/g, '&quot;');
+                const escapedValue = escapeAttribute(jsonValue);
 
                 return `
                     <input type="hidden"
@@ -1638,6 +1650,11 @@ class SettingsUI {
             });
             document.querySelectorAll('.toolasha-settings-group').forEach((group) => {
                 group.style.display = 'block';
+                // Fold again what the filter opened, unless it has been opened for good since
+                if (group.dataset.filterOpened) {
+                    delete group.dataset.filterOpened;
+                    group.classList.toggle('collapsed', this.collapsedGroups.has(group.dataset.group));
+                }
             });
             return;
         }
@@ -1670,6 +1687,11 @@ class SettingsUI {
             // its own to show, so the search points somewhere rather than nowhere
             const keep = visibleCount > 0 || (groupMatches && !changedOnly);
             group.style.display = keep ? 'block' : 'none';
+            // A match folded away is not shown. Opened without saving, so the fold comes back with the filter
+            if (visibleCount > 0 && group.classList.contains('collapsed')) {
+                group.classList.remove('collapsed');
+                group.dataset.filterOpened = 'true';
+            }
         });
     }
 
@@ -2518,6 +2540,8 @@ class SettingsUI {
         refresh();
         // A sync elsewhere can change the link (forget a gist that is gone, discover one); redraw while
         // the box is on screen, and stop listening once the panel has gone
+        // One box listens at a time: a rebuilt panel lets the old one's listener go at once
+        this._stopGistLinkListener?.();
         const stopListening = syncManager.onLinkChange(() => {
             if (!box.isConnected) {
                 stopListening();
@@ -2525,6 +2549,7 @@ class SettingsUI {
             }
             refresh();
         });
+        this._stopGistLinkListener = stopListening;
         const say = (result) => {
             note.textContent = result?.message || '';
             note.style.color = result?.ok ? '#8c8' : '#e88';
