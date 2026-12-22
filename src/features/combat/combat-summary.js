@@ -11,6 +11,7 @@ import { formatLargeNumber } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { valueOfLoot } from '../combat-stats/combat-stats-calculator.js';
+import expectedValueCalculator from '../market/expected-value-calculator.js';
 
 /**
  * Whether a `battle_unit_fetched` payload is an end-of-session summary rather
@@ -147,7 +148,9 @@ class CombatSummary {
                     const { ask, bid } = valueOfLoot(loot);
                     totalPriceAsk += ask;
                     totalPriceBid += bid;
-                    if (itemCount > 0 && !(ask > 0 && bid > 0)) unpricedDrops += 1;
+                    // A chest with a positive value can still leave some contents out of it
+                    const partial = expectedValueCalculator.getContainerCounts(loot.itemHrid).missingCount > 0;
+                    if (itemCount > 0 && (partial || !(ask > 0 && bid > 0))) unpricedDrops += 1;
                 } else {
                     // Other items: get market price
                     const prices = ironCowBook(loot.itemHrid) ?? marketAPI.getPrice(loot.itemHrid);
