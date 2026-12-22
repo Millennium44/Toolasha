@@ -639,6 +639,16 @@ describe('a run the panel has moved on from, or cannot draw', () => {
         errors.mockRestore();
     });
 
+    test('the run length line reads the hours of the zones chosen', () => {
+        panel._getContext = (hrid) => ({ ...context(hrid), hours: 300, sweepHours: 150 });
+        panel.open('player1');
+        expect(text()).toContain('Each kit runs 300 simulated hours');
+        const zones = mount.querySelector('[data-switch-zones]');
+        zones.value = 'all';
+        zones.dispatchEvent(new Event('change', { bubbles: true }));
+        expect(text()).toContain('Each kit runs 150 simulated hours');
+    });
+
     test('a result that throws while drawing says so and the run buttons come back', async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
         runs.impl = async () => ({

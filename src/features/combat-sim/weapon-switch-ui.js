@@ -747,7 +747,7 @@ export class WeaponSwitchPanel {
 
         html += `<div style="font-size:10px; color:${GAME_COLORS.textDim}; margin-top:4px;">Each kit runs ${Math.max(
             MIN_SWITCH_HOURS,
-            ctx.hours || 0
+            (this._zones === 'all' ? ctx.sweepHours : ctx.hours) || 0
         )} simulated hours (never fewer than ${MIN_SWITCH_HOURS}).</div>`;
         if (this._status)
             html += `<div data-switch-status style="margin-top:4px; font-size:11px;">${esc(this._status)}</div>`;
