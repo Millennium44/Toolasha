@@ -419,11 +419,9 @@ class DataManager {
         this.activeSocketCharacterId = null;
         this._activeSocketAwaitingCharacter = false;
         this._activeSocketInitGeneration = 0;
-        // Messages from the arriving login's socket, held while its init waits for storage or for a departing
-        // character's teardown: {generation, departing, messages}. Null when nothing is being held.
-        this._heldMessages = null;
-        // While a held message is being applied, when it arrived (ms); null otherwise. See _messageTime
-        this._replayedArrival = null;
+        // The hold on the arriving login's messages while its init waits for storage or for a departing
+        // character's teardown: {generation, hold}. Null when nothing is being held.
+        this._loginHold = null;
 
         // Event listeners
         this.eventListeners = new Map();
@@ -1532,7 +1530,7 @@ class DataManager {
         this.isCharacterSwitching = false;
 
         // What this login's socket sent while the work above was under way
-        this._releaseHeldMessages(ownerInitGeneration);
+        this._endLoginHold(ownerInitGeneration, newCharacterId);
 
         // Emit character_initialized event (trigger feature initialization)
         // Include flag to indicate if this is a character switch vs first load
@@ -1548,18 +1546,6 @@ class DataManager {
      * Listens for game data updates
      */
     setupMessageHandlers() {
-        // Registration for everything that updates the character's own state: held while that character's login
-        // is still being installed, and applied to its data once it is installed (see _holdForArrivingCharacter)
-        // Named webSocketHook so the handler audits, which read the source for `webSocketHook.on`, still see these.
-        const character = {
-            webSocketHook: {
-                on: (type, handler) =>
-                    this.webSocketHook.on(type, (data, context) => {
-                        if (!this._holdForArrivingCharacter(handler, data, context)) handler(data, context);
-                    }),
-            },
-        };
-
         // Static game data, sent when the stored copy is older than the server's
         // (the first load after a game patch). Not tied to the active socket: it
         // is the same for every character.
@@ -1613,8 +1599,6 @@ class DataManager {
                     // The flag is raised before the teardown; a throw part way
                     // through it would otherwise block feature init for good.
                     this.isCharacterSwitching = false;
-                    // Nor may it go on holding messages for a character that never landed
-                    if (this._heldMessages?.generation === ownerInitGeneration) this._heldMessages = null;
                     // A stash left over from this failed switch belongs to a characterData
                     // that never landed; applying it to whatever init succeeds next would
                     // hand that character marks that were never verified as theirs. Only
@@ -1633,12 +1617,14 @@ class DataManager {
                     ) {
                         this._pendingLoadoutsUpdate = null;
                     }
+                    // Nor may it go on holding this socket's messages from every listener
+                    this._endLoginHold(ownerInitGeneration, data?.character?.id);
                 });
             return this._switchChain;
         });
 
         // Handle actions_updated (action queue changes)
-        character.webSocketHook.on('actions_updated', (data, context) => {
+        this.webSocketHook.on('actions_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             // Merge exactly as the game client's own handler does, so the cached
@@ -1716,7 +1702,7 @@ class DataManager {
         });
 
         // Handle action_completed (action progress)
-        character.webSocketHook.on('action_completed', (data, context) => {
+        this.webSocketHook.on('action_completed', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             const action = data.endCharacterAction;
@@ -1819,7 +1805,7 @@ class DataManager {
         // labyrinth, which equips a loadout per room and restores on exit:
         // equipment tracked those swaps because items_updated was handled, and
         // abilities did not because this message was not.
-        character.webSocketHook.on('abilities_updated', (data, context) => {
+        this.webSocketHook.on('abilities_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.applyAbilityUpdates(data.endCharacterAbilities)) {
@@ -1830,10 +1816,10 @@ class DataManager {
         // talismans_updated: a delta, like abilities_updated. The game merges `endCharacterTalismans`
         // into its map by id and then removes `deletedTalismanIds` (updateCharacterTalismans).
         // Live servers have no talismans and never send this.
-        character.webSocketHook.on('talismans_updated', (data, context) => {
+        this.webSocketHook.on('talismans_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
             // Never applied to a departing character: one that lands mid-switch is held for the
-            // arriving character (character.webSocketHook), and anything else is dropped here.
+            // arriving character (see _bindActiveSocket), and anything else is dropped here.
             if (!this.isFromInitializedCharacter(context) || !this.characterData) return;
             if (this.applyTalismanUpdates(data)) {
                 this.scheduleSimulatorSnapshotRefresh();
@@ -1843,14 +1829,14 @@ class DataManager {
 
         // party_updated: the game replaces its partyInfo wholesale on every change (join, leave,
         // leader, status), so the stored copy is replaced the same way.
-        character.webSocketHook.on('party_updated', (data, context) => {
+        this.webSocketHook.on('party_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
             this.applyPartyUpdate(data);
         });
 
         // character_stats_updated: fires on gear, house, buff and level changes with the whole
         // recomputed combatUnit and noncombatStats.
-        character.webSocketHook.on('character_stats_updated', (data, context) => {
+        this.webSocketHook.on('character_stats_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
             this.applyCharacterStats(data);
         });
@@ -1858,7 +1844,7 @@ class DataManager {
         // The Bestiary, as the Achievements tab fetches it (`get_monsters`):
         // one row per monster with its defeated count. Nothing asks for it
         // here — it arrives when the tab is opened or refreshed
-        character.webSocketHook.on('monsters_updated', (data, context) => {
+        this.webSocketHook.on('monsters_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
             if (!Array.isArray(data?.monsters)) return;
             this.characterMonsters = data.monsters;
@@ -1869,7 +1855,7 @@ class DataManager {
         // The Collections log, as the Achievements tab fetches it: one row per
         // collected item with its count. An item never collected is absent
         // (count 0). Like the Bestiary, it arrives only when the tab is opened
-        character.webSocketHook.on('collections_updated', (data, context) => {
+        this.webSocketHook.on('collections_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
             if (!Array.isArray(data?.collections)) return;
             // A delta, as the game merges it: rows replace by itemHrid, new items are added. With
@@ -1882,7 +1868,7 @@ class DataManager {
         });
 
         // Handle items_updated (inventory/equipment changes)
-        character.webSocketHook.on('items_updated', (data, context) => {
+        this.webSocketHook.on('items_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (data.endCharacterItems) {
@@ -1926,7 +1912,7 @@ class DataManager {
 
         // Handle market_listings_updated (this character's own market orders — character-
         // scoped, unlike the global order books below)
-        character.webSocketHook.on('market_listings_updated', (data, context) => {
+        this.webSocketHook.on('market_listings_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (!this.characterData || !Array.isArray(data?.endMarketListings)) {
@@ -1978,7 +1964,7 @@ class DataManager {
         // the message also streams during consumption with the full map each
         // time. A partial payload here would silently strip the other skills'
         // drink costs from the profit calculators until reload.
-        character.webSocketHook.on('action_type_consumable_slots_updated', (data, context) => {
+        this.webSocketHook.on('action_type_consumable_slots_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             // Update drink slots map with new consumables
@@ -2008,7 +1994,7 @@ class DataManager {
         // real "those buffs are gone" and must be stored.
 
         // Handle consumable_buffs_updated (when buffs expire/refresh)
-        character.webSocketHook.on('consumable_buffs_updated', (data, context) => {
+        this.webSocketHook.on('consumable_buffs_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (data.consumableActionTypeBuffsMap !== undefined && this.characterData) {
@@ -2025,7 +2011,7 @@ class DataManager {
         // quietly stale as the server buff moves.
         // Server-wide buffs, the same for every character on the world — left unguarded
         // by the socket-ownership check for the same reason as the order books.
-        character.webSocketHook.on('community_buffs_updated', (data) => {
+        this.webSocketHook.on('community_buffs_updated', (data) => {
             if (this.characterData) {
                 if (Array.isArray(data.communityBuffs)) {
                     this.characterData.communityBuffs = data.communityBuffs;
@@ -2039,7 +2025,7 @@ class DataManager {
         });
 
         // Handle personal_buffs_updated (seal buffs from Labyrinth)
-        character.webSocketHook.on('personal_buffs_updated', (data, context) => {
+        this.webSocketHook.on('personal_buffs_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (data.personalActionTypeBuffsMap !== undefined) {
@@ -2058,7 +2044,7 @@ class DataManager {
         });
 
         // Handle house_rooms_updated (when user upgrades house rooms)
-        character.webSocketHook.on('house_rooms_updated', (data, context) => {
+        this.webSocketHook.on('house_rooms_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             // Update house room map with new levels. `updateHouseRoomMap` merges the
@@ -2078,7 +2064,7 @@ class DataManager {
         });
 
         // Handle achievement_buffs_updated (an achievement completing changes its action buffs)
-        character.webSocketHook.on('achievement_buffs_updated', (data, context) => {
+        this.webSocketHook.on('achievement_buffs_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (data.achievementActionTypeBuffsMap !== undefined && this.characterData) {
@@ -2090,7 +2076,7 @@ class DataManager {
         });
 
         // Handle moo_pass_buffs_updated (a subscription starting, lapsing or changing tier)
-        character.webSocketHook.on('moo_pass_buffs_updated', (data, context) => {
+        this.webSocketHook.on('moo_pass_buffs_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.characterData) {
@@ -2105,7 +2091,7 @@ class DataManager {
         });
 
         // Handle equipment_buffs_updated (every re-equip, enhancement and loadout swap)
-        character.webSocketHook.on('equipment_buffs_updated', (data, context) => {
+        this.webSocketHook.on('equipment_buffs_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.characterData) {
@@ -2124,7 +2110,7 @@ class DataManager {
         // Handle guild_buffs_updated (purchased shrine levels + the action buffs they grant).
         // The shrine *building's* unlocked cap rides on other guild traffic and is captured by
         // the shape-matched wildcard handler above, not here.
-        character.webSocketHook.on('guild_buffs_updated', (data, context) => {
+        this.webSocketHook.on('guild_buffs_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (data.guildActionTypeBuffsMap !== undefined && this.characterData) {
@@ -2144,7 +2130,7 @@ class DataManager {
         // and init swapping characterData, a guild message must not land in the previous character.
         // These handlers must register before the feature listeners that compare a frame's guild with
         // characterData.guild (guild-trials.js, guild-trial-damage.js); data-manager sets up first.
-        character.webSocketHook.on('guild_updated', (data, context) => {
+        this.webSocketHook.on('guild_updated', (data, context) => {
             if (!this.isFromInitializedCharacter(context) || !this.characterData || !data) return;
             if (data.guild !== undefined) this.characterData.guild = data.guild;
             if (data.guildWeeklyTrialSet !== undefined) {
@@ -2155,7 +2141,7 @@ class DataManager {
             }
         });
 
-        character.webSocketHook.on('guild_characters_updated', (data, context) => {
+        this.webSocketHook.on('guild_characters_updated', (data, context) => {
             if (!this.isFromInitializedCharacter(context) || !this.characterData || !data) return;
             const isMap = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
             if (isMap(data.guildCharacterMap)) this.characterData.guildCharacterMap = data.guildCharacterMap;
@@ -2173,7 +2159,7 @@ class DataManager {
         // a mid-session block or unblock, or every reader keeps judging senders by the login-time list.
         // isFromInitializedCharacter: a late update from the departing character's socket must not set the
         // arriving character's list.
-        character.webSocketHook.on('character_blocks_updated', (data, context) => {
+        this.webSocketHook.on('character_blocks_updated', (data, context) => {
             if (!this.isFromInitializedCharacter(context) || !this.characterData || !data) return;
             const map = data.blockedCharacterMap;
             if (map && typeof map === 'object' && !Array.isArray(map)) {
@@ -2182,7 +2168,7 @@ class DataManager {
         });
 
         // Handle skills_updated (when user gains skill levels)
-        character.webSocketHook.on('skills_updated', (data, context) => {
+        this.webSocketHook.on('skills_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             // The game's own handler reads `endCharacterSkills` (a partial list, merged by skillHrid) and
@@ -2210,7 +2196,7 @@ class DataManager {
         // reload. Synchronous with no await, so the socket guard is the whole character check:
         // a character swap replaces characterData and rebinds the socket before any of the
         // arriving character's messages are dispatched.
-        character.webSocketHook.on('all_combat_triggers_updated', (data, context) => {
+        this.webSocketHook.on('all_combat_triggers_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.characterData) {
@@ -2225,7 +2211,7 @@ class DataManager {
             this.emit('all_combat_triggers_updated', data);
         });
 
-        character.webSocketHook.on('combat_triggers_updated', (data, context) => {
+        this.webSocketHook.on('combat_triggers_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.characterData) {
@@ -2249,7 +2235,7 @@ class DataManager {
         // Achievements completed or progressed mid-session. An incremental set, merged by
         // achievementHrid; without it characterData.characterAchievements (achievement combat
         // buffs in the sim exports and the Sim Editor) only reflected achievements as of login.
-        character.webSocketHook.on('achievements_updated', (data, context) => {
+        this.webSocketHook.on('achievements_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.characterData && Array.isArray(data.achievements) && data.achievements.length > 0) {
@@ -2267,7 +2253,7 @@ class DataManager {
         });
 
         // Handle new_battle (combat start - for Combat Sim export on Steam)
-        character.webSocketHook.on('new_battle', (data, context) => {
+        this.webSocketHook.on('new_battle', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             // Store battle data (includes party consumables)
@@ -2307,13 +2293,17 @@ class DataManager {
         // the init handler above, and wildcards are dispatched after typed handlers,
         // so the arriving character's own init has already bound its socket by the
         // time this sees it.
-        character.webSocketHook.on('*', (data, context) => {
+        this.webSocketHook.on('*', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
+            // A login is the one message that is never held, so on a switch this sees it while the departing
+            // character's state is still in place. That login's levels are set when it is installed.
+            const departing = this.currentCharacterId && this.currentCharacterId !== data?.character?.id;
+            if (data?.type === 'init_character_data' && departing) return;
             this.captureGuildShrineData(data);
         });
 
         // Handle character_info_updated (task slot changes, cooldown timestamps, etc.)
-        character.webSocketHook.on('character_info_updated', (data, context) => {
+        this.webSocketHook.on('character_info_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.characterData && data.characterInfo) {
@@ -2323,7 +2313,7 @@ class DataManager {
         });
 
         // Handle setting_updated (labyrinth skip thresholds, crate selection, etc.)
-        character.webSocketHook.on('setting_updated', (data, context) => {
+        this.webSocketHook.on('setting_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             if (this.characterData && data.characterSetting) {
@@ -2337,7 +2327,7 @@ class DataManager {
         // without this it stayed at what login reported, so readers of the last run's torch, shroud,
         // beacon and crate tiers (the consumables panel's restock list, the run ledger's start-up read)
         // kept naming the tier from before the session's runs.
-        character.webSocketHook.on('labyrinth_updated', (data, context) => {
+        this.webSocketHook.on('labyrinth_updated', (data, context) => {
             // Not just the active socket: while a new login is still loading, characterData is the old character's
             if (!this.isFromInitializedCharacter(context)) return;
             if (!this.characterData || !data || data.labyrinth === undefined) return;
@@ -2345,7 +2335,7 @@ class DataManager {
         });
 
         // Handle quests_updated (keep characterQuests in sync mid-session)
-        character.webSocketHook.on('quests_updated', (data, context) => {
+        this.webSocketHook.on('quests_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
 
             this._mergeQuests(data.endCharacterQuests);
@@ -2425,14 +2415,12 @@ class DataManager {
             this.activeSocketCharacterId = data?.character?.id ?? null;
             this._activeSocketAwaitingCharacter = true;
             // Every login suspends before it is fully installed: a switch on the teardown, and all of them on
-            // the stored action boundary. A newer init carries everything sent before it, so what was held
-            // for an older one is dropped.
-            const departing = Boolean(
-                this._heldMessages?.departing ||
-                this.isCharacterSwitching ||
-                (this.currentCharacterId && this.currentCharacterId !== data.character.id)
-            );
-            this._heldMessages = { generation: initGeneration, departing, messages: [] };
+            // the stored action boundary. What its socket sends meanwhile used to be written into the state it
+            // was about to replace, and read against that state by every feature. The hook keeps it from all
+            // of them until _endLoginHold. A newer init carries everything sent before it, so the hook drops
+            // what was held for an older one.
+            const hold = this.webSocketHook.holdMessages?.(context.socket);
+            this._loginHold = hold ? { generation: initGeneration, hold } : null;
             return initGeneration;
         }
 
@@ -2447,54 +2435,27 @@ class DataManager {
             this.activeSocket = null;
             this.activeSocketCharacterId = null;
             this._activeSocketAwaitingCharacter = false;
-            this._heldMessages = null;
+            this._loginHold?.hold.drop();
+            this._loginHold = null;
         }
         return initGeneration;
     }
 
     /**
-     * Hold a message that belongs to a login still being installed.
+     * End the hold on a login's messages (see {@link _bindActiveSocket}).
      *
-     * Its socket is bound the moment its init arrives, but on a switch the init waits for the departing
-     * character's storage flush and teardown. A message landing in that gap used to be written into the
-     * departing character's state and then thrown away with it, so the arriving one kept, for the rest of
-     * the session, an action that had finished, a quest already claimed or an item it no longer had.
-     * A first login and a reconnect wait too, on the stored action boundary, and the older login payload
-     * was then installed over what had arrived meanwhile.
-     * @param {Function} handler - The handler to run later
-     * @param {Object} data - The message
-     * @param {{socket?: Object}|null} [context] - Delivery context
-     * @returns {boolean} True when held; the caller must not handle it now
+     * Installed, or failed with that character already in place, they are delivered. Failed on a switch before
+     * the character changed, they are dropped: the state is still the departing character's.
+     * @param {number|null} generation - The init that ended; a later one's hold is left alone
+     * @param {string|number} characterId - The character that init named
      * @private
      */
-    _holdForArrivingCharacter(handler, data, context) {
-        if (!this._heldMessages || !this.activeSocket || context?.socket !== this.activeSocket) return false;
-        // The wildcard's own copy of the login: with nobody departing its shrine levels are this character's,
-        // and capturing them now is what writes them down
-        if (data?.type === 'init_character_data' && !this._heldMessages.departing) return false;
-        this._heldMessages.messages.push({ handler, data, context, arrivedAt: Date.now() });
-        return true;
-    }
-
-    /**
-     * Apply, in the order they came, the messages held for the character just installed.
-     * @param {number|null} generation - The init that was installed; messages held for a later one stay held
-     * @private
-     */
-    _releaseHeldMessages(generation) {
-        const held = this._heldMessages;
-        if (!held || held.generation !== generation) return;
-        this._heldMessages = null;
-        for (const { handler, data, context, arrivedAt } of held.messages) {
-            this._replayedArrival = arrivedAt;
-            try {
-                handler(data, context);
-            } catch (error) {
-                console.error('[DataManager] A message held during a login failed:', error);
-            } finally {
-                this._replayedArrival = null;
-            }
-        }
+    _endLoginHold(generation, characterId) {
+        if (!this._loginHold || this._loginHold.generation !== generation) return;
+        const { hold } = this._loginHold;
+        this._loginHold = null;
+        if (String(this.currentCharacterId) === String(characterId)) hold.release();
+        else hold.drop();
     }
 
     /**
@@ -2504,7 +2465,7 @@ class DataManager {
      * @private
      */
     _messageTime() {
-        return this._replayedArrival ?? Date.now();
+        return this.webSocketHook.messageTime?.() ?? Date.now();
     }
 
     /**

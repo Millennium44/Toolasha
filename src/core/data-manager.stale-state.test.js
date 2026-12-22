@@ -11,18 +11,7 @@ import { buildQuest } from '../__fixtures__/wire/quests-updated.js';
 import { buildSkillRow } from '../__fixtures__/wire/skills-updated.js';
 import { buildItemsUpdated } from '../__fixtures__/wire/items-updated.js';
 
-const io = vi.hoisted(() => ({ handlers: new Map(), flush: vi.fn(), get: vi.fn(), setJSON: vi.fn() }));
-vi.mock('./websocket.js', () => ({
-    default: {
-        on: (type, fn) => {
-            if (!io.handlers.has(type)) io.handlers.set(type, new Set());
-            io.handlers.get(type).add(fn);
-        },
-        off: (type, fn) => io.handlers.get(type)?.delete(fn),
-        onSocketEvent: vi.fn(),
-        offSocketEvent: vi.fn(),
-    },
-}));
+const io = vi.hoisted(() => ({ flush: vi.fn(), get: vi.fn(), setJSON: vi.fn() }));
 vi.mock('./storage.js', () => ({
     default: {
         get: (...args) => io.get(...args),
@@ -34,6 +23,7 @@ vi.mock('./storage.js', () => ({
 }));
 
 import dataManager from './data-manager.js';
+import webSocketHook from './websocket.js';
 
 const MAIN_HAND = '/item_locations/main_hand';
 const INVENTORY = '/item_locations/inventory';
@@ -62,12 +52,10 @@ const initial = (id, overrides = {}) => ({
     ...overrides,
 });
 
-/** Deliver one message as the websocket hook does: typed handlers first, then the wildcard */
+/** Deliver one message through the websocket hook; the promise settles once every login so far is installed */
 const dispatch = (type, data, socket) => {
-    const message = { type, ...data };
-    const jobs = [...(io.handlers.get(type) || [])].map((handler) => handler(message, { socket }));
-    for (const handler of io.handlers.get('*') || []) handler(message, { socket });
-    return Promise.all(jobs);
+    webSocketHook.processMessage(JSON.stringify({ type, ...data }), socket);
+    return dataManager._switchChain;
 };
 
 let socketA;
@@ -86,7 +74,10 @@ beforeEach(() => {
     dataManager.activeSocket = null;
     dataManager.activeSocketCharacterId = null;
     dataManager._activeSocketAwaitingCharacter = false;
-    dataManager._heldMessages = null;
+    dataManager._loginHold = null;
+    webSocketHook._hold = null;
+    webSocketHook.processedMessages.clear();
+    webSocketHook.recentActionCompleted.clear();
     dataManager.isCharacterSwitching = false;
     dataManager.lastCharacterSwitchTime = 0;
     socketA = { id: 'A' };
