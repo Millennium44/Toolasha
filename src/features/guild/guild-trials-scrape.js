@@ -531,13 +531,15 @@ const TRIALS_ROOT_CLASSES = [
 export function findTrialsRoot(scope = typeof document === 'undefined' ? null : document) {
     if (!scope || typeof scope.querySelector !== 'function') return null;
 
+    // Every name below holds `GuildPanel`, so with no such element none of them can match. The
+    // sampler asks every five seconds with the guild page closed, and this answers it in one scan
+    const panel = scope.querySelector('[class*="GuildPanel"]');
+    if (!panel) return null;
+
     for (const className of TRIALS_ROOT_CLASSES) {
         const named = scope.querySelector(`[class*="${className}"]`);
         if (named) return named;
     }
-
-    const panel = scope.querySelector('[class*="GuildPanel"]');
-    if (!panel) return null;
 
     // A cheap existence probe, and the one place the welded `textContent` is the
     // right thing to read: whether *some* reading is on the panel does not
