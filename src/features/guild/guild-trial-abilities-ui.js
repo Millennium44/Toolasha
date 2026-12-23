@@ -1072,6 +1072,8 @@ function drawPlan(body, state, abilityDetailMap) {
     box.value = planUi.draft ?? guildTrialPlan.unsaved() ?? guildTrialPlan.text();
     // The stored plan an edit of this box is made over: what Save must not find changed
     const shownOver = guildTrialPlan.seenText();
+    // Drawn beside an open draft, the refused-over plan is one the player has now been shown
+    if (guildTrialPlan.conflict && planUi.draft !== null) planUi.base = guildTrialPlan.conflict.text ?? '';
     box.placeholder = 'Alice: Fierce Aura 200, Vampirism\n# lines starting with # are ignored';
     box.style.cssText =
         'width: 100%; box-sizing: border-box; background: rgba(0,0,0,0.35); color: #e8ecf5; ' +

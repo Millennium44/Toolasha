@@ -25,7 +25,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 /** What a sync pull stored, by key; everything else reads as absent */
-const pulledDisk = vi.hoisted(() => ({ keys: {}, refuse: false, gate: null }));
+const pulledDisk = vi.hoisted(() => ({ keys: {}, refuse: false, gate: null, commitGate: null }));
 
 // Sessions and geometry live in IndexedDB, which is not what this file is about
 vi.mock('../../core/storage.js', () => ({
@@ -41,6 +41,7 @@ vi.mock('../../core/storage.js', () => ({
             if (pulledDisk.refuse) return null;
             const next = mutate(pulledDisk.keys[key], key in pulledDisk.keys);
             if (next !== undefined) pulledDisk.keys[key] = next;
+            if (pulledDisk.commitGate) await pulledDisk.commitGate;
             return { written: next !== undefined, value: pulledDisk.keys[key] };
         },
     },
@@ -1592,6 +1593,7 @@ describe('every way Save plan can end', () => {
         pulledDisk.keys = {};
         pulledDisk.refuse = false;
         pulledDisk.gate = null;
+        pulledDisk.commitGate = null;
         guildTrialPlan.slots?.clear();
         guildTrialPlan.slot = null;
         guildTrialPlan.guildName = null;
@@ -1729,6 +1731,79 @@ describe('every way Save plan can end', () => {
         await guildTrialPlan.initialize('Cats');
         guildTrialAbilitiesPanel.render();
         expect(note()).toContain('Cara: Fierce Aura');
+    });
+
+    test('a retry that only puts another plan back does not make it this tab’s own', async () => {
+        pulledDisk.refuse = true;
+        save('Alice: Fierce Aura');
+        await settle();
+        pulledDisk.refuse = false;
+        save();
+        await settle();
+        type('Alice: Fierce Aura 200');
+        pulledDisk.keys[CATS] = theirs();
+        await vi.advanceTimersByTimeAsync(60_000);
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+    });
+
+    test('a second press while a refusal is committing is refused too', async () => {
+        let release;
+        pulledDisk.commitGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        pulledDisk.keys[CATS] = theirs();
+        save('Alice: Fierce Aura');
+        await settle();
+        save();
+        pulledDisk.commitGate = null;
+        release();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+    });
+
+    test('one press replaces the plan a background retry was refused over', async () => {
+        pulledDisk.refuse = true;
+        save('Alice: Fierce Aura');
+        await settle();
+        type('Alice: Fierce Aura 200');
+        pulledDisk.keys[CATS] = theirs();
+        pulledDisk.refuse = false;
+        await flushPersistedRecords();
+        await settle();
+        expect(note()).toContain('different plan');
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura 200');
+    });
+
+    test('saving unchanged text again makes it the newest, over a later stamp too', async () => {
+        save('Alice: Fierce Aura');
+        await settle();
+        const later = Date.now() + 60 * 60 * 1000;
+        pulledDisk.keys[CATS] = { ...pulledDisk.keys[CATS], savedAt: later };
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].savedAt).toBeGreaterThan(later);
+        expect(note()).not.toContain('Not saved');
+    });
+
+    test('a second press after the first has written and before it commits is accepted', async () => {
+        let release;
+        pulledDisk.commitGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        save('Alice: Fierce Aura');
+        await settle();
+        save('Alice: Fierce Aura 200');
+        pulledDisk.commitGate = null;
+        release();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura 200');
+        expect(note()).not.toContain('Not saved');
     });
 
     test('a second press while the first is in flight is not refused', async () => {

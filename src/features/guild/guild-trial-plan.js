@@ -701,6 +701,8 @@ class PlanSlot {
         this.seen = '';
         /** The text this tab last committed */
         this.written = null;
+        /** Records stamped here, which tells a commit of a typed plan from one putting another's back */
+        this.stamped = new Set();
         /** `{text, base, map}` of a save still to be written, or null */
         this.pending = null;
         /** Typed text that is not stored: still being written, failing, or refused */
@@ -719,13 +721,15 @@ class PlanSlot {
             immediate: true,
             label: 'GuildTrialPlan',
             onCommitted: (value) => {
-                // A refusal writes the other plan back as it was; `_fold` has already noted it
-                if (!this.conflict) {
-                    this.seen = value?.text ?? '';
-                    this.written = this.seen;
-                    if (this.pending?.text === value?.text) this.pending = null;
-                    if (this.typed === value?.text) this.typed = null;
+                const text = value?.text ?? '';
+                if (this.stamped.has(`${value?.savedAt} ${text}`)) {
+                    this.seen = this.written = text;
+                    if (this.pending?.text === text) this.pending = null;
+                    if (this.typed === text) this.typed = null;
                     this.failed = false;
+                } else if (!this.conflict) {
+                    // A stored plan put back as it was: read, but not this tab's
+                    this.seen = text;
                 }
                 onSettled();
             },
@@ -743,8 +747,9 @@ class PlanSlot {
         const pending = this.pending;
         if (!pending) return stored ?? memory;
         const there = stored?.text;
-        if (there === pending.text) return stored;
-        if (there !== undefined && there !== pending.base && there !== this.written) {
+        // The same text is stamped again, so re-saving a plan makes it the newest
+        const known = [undefined, pending.text, pending.base, this.written];
+        if (!known.includes(there)) {
             this.conflict = stored;
             this.seen = there;
             this.pending = null;
@@ -766,6 +771,7 @@ class PlanSlot {
         // Past the stored stamp when a fast-clock device wrote it: this edit was made after seeing that
         // one, and a smaller stamp would let the next pull put the old plan back
         const savedAt = Math.max(Date.now(), (Number(stored?.savedAt) || 0) + 1);
+        this.stamped.add(`${savedAt} ${text}`);
         return { text, savedAt, diff: planDiff(previous, parsePlan(text, map)) };
     }
 }
