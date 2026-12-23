@@ -442,3 +442,41 @@ describe('health a monster spends on its own ability', () => {
         expect(combatLog()).toEqual([]);
     });
 });
+
+describe('an area ability cast after a fight opened on another ability', () => {
+    test('keeps its critical hits and its misses on every monster', () => {
+        const single = { abilityEffects: [{ targetType: 'enemy' }] };
+        const area = { abilityEffects: [{ targetType: 'allEnemies' }] };
+        game.data = { abilityDetailMap: { '/abilities/poke': single, '/abilities/sweep': area } };
+        const monster = (cHP, dmgCounter, critCounter) => ({ cHP, mHP: 1000, dmgCounter, critCounter });
+        const player = (abilityHrid, atkCounter) => ({
+            0: { cHP: 500, cMP: 100, abilityHrid, atkCounter },
+            1: { cHP: 500, cMP: 100, abilityHrid: '/abilities/poke', atkCounter: 1 },
+        });
+        // Two in the party: a lone player is credited with everything whatever they are casting
+        hooks.newBattle({
+            players: { 0: { preparingAbilityHrid: '/abilities/poke' }, 1: { preparingAbilityHrid: '/abilities/poke' } },
+        });
+        battle({
+            battleId: 'b1',
+            mMap: { 0: monster(1000, 0, 0), 1: monster(1000, 0, 0), 2: monster(1000, 0, 0) },
+            pMap: player('/abilities/sweep', 1),
+        });
+        battle({
+            battleId: 'b1',
+            mMap: { 0: monster(900, 1, 1), 1: monster(850, 1, 1), 2: monster(1000, 1, 0) },
+            pMap: player('/abilities/sweep', 2),
+        });
+        game.data = {};
+
+        const hits = combatLog()
+            .filter((entry) => entry.side === 'enemy')
+            .map(({ id, amount, isCrit, isMiss }) => ({ id: Number(id), amount, isCrit, isMiss }))
+            .sort((a, b) => a.id - b.id);
+        expect(hits).toEqual([
+            { id: 0, amount: 100, isCrit: true, isMiss: false },
+            { id: 1, amount: 150, isCrit: true, isMiss: false },
+            { id: 2, amount: 0, isCrit: false, isMiss: true },
+        ]);
+    });
+});

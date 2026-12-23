@@ -183,6 +183,8 @@ function onBattleUpdated(data) {
         const attributed = attributeTick(data, attribution, {
             abilityDetailMap: dataManager.getInitClientData?.()?.abilityDetailMap,
         }).filter((hit) => !hit.isKill);
+        // After attributing, never before: what the tick states is the action being prepared for the next one
+        noteActions(attribution, data?.pMap);
         const incoming = healthDeltas(data?.pMap, allyHealth, 'ally');
         // Keeps enemy health current for the diff path even while unused
         healthDeltas(data?.mMap, enemyHealth, 'enemy');
