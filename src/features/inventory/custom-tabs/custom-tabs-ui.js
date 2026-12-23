@@ -2190,12 +2190,16 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
-     * Count total items across all tabs (recursively) for rebuild detection.
-     * @returns {number}
+     * Everything the headers were built from besides the tiles: the tabs themselves and the settings that decide
+     * who claims a tile. The headers, their totals and their order values only hold while this stays the same.
+     * @returns {string}
      */
-    _getTotalConfigItemCount() {
-        const countTab = (tab) => (tab.items?.length || 0) + (tab.children || []).reduce((s, c) => s + countTab(c), 0);
-        return (this._config?.tabs || []).reduce((s, t) => s + countTab(t), 0);
+    _headerPlan() {
+        return JSON.stringify([
+            this._config?.tabs || [],
+            config.getSetting('inventoryTabs_showUnorganized'),
+            config.getSetting('inventoryTabs_topTabPriority'),
+        ]);
     }
 
     /**
@@ -2269,13 +2273,13 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const allTiles = invContainer.querySelectorAll('[class*="Item_itemContainer"]');
         this._placedTiles = new Set();
 
-        // Force full rebuild when tile count OR config item count changed — the lightweight path
+        // Force full rebuild when the tile count or the tabs changed — the lightweight path
         // reuses stale header order values that don't have enough order-space
         // for new tiles, causing items to visually cascade into wrong sections.
-        const configItemCount = this._getTotalConfigItemCount();
+        const headerPlan = this._headerPlan();
         if (
             !needsFullRebuild &&
-            (allTiles.length !== this._lastRebuildTileCount || configItemCount !== this._lastRebuildConfigItemCount)
+            (allTiles.length !== this._lastRebuildTileCount || headerPlan !== this._lastHeaderPlan)
         ) {
             needsFullRebuild = true;
             this._removeInjectedEls();
@@ -2324,7 +2328,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             }
 
             this._lastRebuildTileCount = allTiles.length;
-            this._lastRebuildConfigItemCount = configItemCount;
+            this._lastHeaderPlan = headerPlan;
             // What the headers' totals were summed from, so a later price write can tell they are stale
             this._headerTotalsState = this._tileValueState(invContainer);
         } else {

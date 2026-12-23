@@ -188,6 +188,35 @@ describe('section header totals after the prices arrive', () => {
         expect(milk.textContent).toBe('3.00K');
     });
 
+    test('one item swapped for another in a tab moves the totals with it', async () => {
+        const { container, tiles, total } = await setup();
+        ui._config.tabs[0].items = ['/items/cheese'];
+        tiles[0].dataset.askValue = '1000';
+        tiles[1].dataset.askValue = '5000';
+        await ui._applyLayout();
+        expect(total()).toBe('1.00K');
+
+        // A loadout bound to the tab was saved with one piece replaced: as many tiles and items as before
+        ui._config.tabs[0].items = ['/items/milk'];
+        await ui._applyLayout();
+        expect(total()).toBe('5.00K');
+        badgeMock.renderAllBadges.mockImplementationOnce(async () => {
+            tiles[0].dataset.askValue = '2000';
+        });
+        await ui._refreshBadgesWhenSettled(container);
+        expect(total()).toBe('5.00K');
+    });
+
+    test('turning Unorganized off takes its header away on the next pass', async () => {
+        const { container } = await setup();
+        await ui._applyLayout();
+        expect(container.querySelector('.toolasha-ct-unorg-header')).not.toBeNull();
+        cfg.settings.inventoryTabs_showUnorganized = false;
+        await ui._applyLayout();
+        cfg.settings.inventoryTabs_showUnorganized = true;
+        expect(container.querySelector('.toolasha-ct-unorg-header')).toBeNull();
+    });
+
     test('a value-sorted view is put back in order, and a total that falls to nothing goes away', async () => {
         const { container, tiles, total } = await setup();
         sortMock.currentMode = 'ask';
