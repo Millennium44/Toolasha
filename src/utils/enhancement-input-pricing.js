@@ -43,6 +43,8 @@
  */
 
 import config from '../core/config.js';
+import dataManager from '../core/data-manager.js';
+import { getIronCowValuationMode } from './ironcow-valuation.js';
 import { getItemPrices, getPricingMode } from './market-data.js';
 import { resolveItemPrice } from './profit-helpers.js';
 import { getShopCoinCost } from './game-lookups.js';
@@ -193,7 +195,8 @@ function guardQuotes(itemHrid, options) {
 
 /**
  * A short string that changes whenever something the rule reads outside the order book changes: the
- * profit pricing mode, the net-worth mode, the base-item crafting setting, the custom prices and the game's value map. A
+ * profit pricing mode, the net-worth mode, the base-item crafting setting, the custom prices, the game's value map and (on
+ * an Iron Cow "best" valuation) the alchemy level. A
  * cache over prices built by this rule puts it in its key.
  * @returns {string}
  */
@@ -210,12 +213,23 @@ export function pricingStamp() {
     } catch {
         // A suite that mocks the value module without the counter has no map to version
     }
+    let ironCow = '';
+    try {
+        // On "best", coinifying under an item's level pays less, so an alchemy level-up moves the value
+        ironCow = getIronCowValuationMode();
+        if (ironCow === 'best') {
+            ironCow += dataManager.getSkills?.()?.find((s) => s.skillHrid === '/skills/alchemy')?.level ?? '';
+        }
+    } catch {
+        // A suite that mocks the valuation module without the mode reader is not an Iron Cow one
+    }
     const setting = (key) => config.getSettingValue?.(key) ?? '';
     return [
         setting('profitCalc_pricingMode'),
         setting('networth_pricingMode'),
         // Market / Vendor / Best replaces the book outright on an Iron Cow character
         setting('profitCalc_ironCowValuation'),
+        ironCow,
         config.isFeatureEnabled?.('enhanceSim_baseItemCraftingCost') ? 'craft' : 'buy',
         // A buy at the bid is priced one tick up when this is on, so it moves every bid-side input
         config.getSetting?.('profitCalc_patientTickBuy') === true ? 'tick' : '',
