@@ -10,7 +10,7 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const panel = vi.hoisted(() => ({ overrides: {}, loop: null, toggles: 0 }));
+const panel = vi.hoisted(() => ({ overrides: {}, loop: null, owner: 'char1', toggles: 0 }));
 const plan = vi.hoisted(() => ({ state: null }));
 
 const rows = vi.hoisted(() => ({}));
@@ -21,6 +21,8 @@ vi.mock('../../utils/overlay-rows.js', () => ({
     },
 }));
 
+vi.mock('../../core/data-manager.js', () => ({ default: { getCurrentCharacterId: () => 'char1' } }));
+
 vi.mock('./ironcow-runtime.js', () => ({
     default: {
         get overrides() {
@@ -28,6 +30,9 @@ vi.mock('./ironcow-runtime.js', () => ({
         },
         get loop() {
             return panel.loop;
+        },
+        get owner() {
+            return panel.owner;
         },
         toggle: () => {
             panel.toggles += 1;
@@ -77,6 +82,7 @@ function draw() {
 beforeEach(() => {
     panel.overrides = {};
     panel.loop = null;
+    panel.owner = 'char1';
     panel.toggles = 0;
     plan.state = character();
 });
@@ -130,6 +136,15 @@ describe('what it says', () => {
     test('adds the going rate once the loop has been costed', () => {
         panel.loop = { bells: { perWeek: 41_234 } };
         expect(draw().textContent).toBe(`Loop ready — ${formatLargeNumber(41_234)} bells/week`);
+    });
+
+    test('leaves the last character’s rate out until this character’s own loop has loaded', () => {
+        panel.loop = { bells: { perWeek: 41_234 } };
+        // disable() clears the owner on a switch; load() names the arriving character
+        panel.owner = null;
+        expect(draw().textContent).toBe('Loop ready');
+        panel.owner = 'char2';
+        expect(draw().textContent).toBe('Loop ready');
     });
 
     test('a costed loop with nothing in bells still just says the loop is ready', () => {
