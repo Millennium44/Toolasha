@@ -67,6 +67,7 @@ import {
     reflectingFor,
     reflectSummary,
 } from '../../utils/reflect-state.js';
+import { advanceFightClock, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
 import {
     createLiveSessionPersister,
     isRestorable,
@@ -229,7 +230,8 @@ let monsterHealth = {};
 let announced = false;
 
 let startedAt = 0;
-let lastTickAt = 0;
+/** What part of the time between ticks was fighting — see `utils/fight-clock.js` */
+let clock = newFightClock();
 let seconds = 0;
 let battleId = null;
 
@@ -253,9 +255,6 @@ const MIN_SECONDS = 5;
  * reading as an enormous rate.
  */
 const MIN_BATTLE_SECONDS = 1;
-
-/** A tick further from the last than this is a new session, not a long swing */
-const MAX_TICK_GAP_MS = 2000;
 
 /** @returns {boolean} */
 /** How far back the hit tape reaches, and the most hits it keeps however busy the fight */
@@ -364,7 +363,7 @@ function beginRun() {
     battleHP = {};
     manaSeries = {};
     seconds = 0;
-    lastTickAt = 0;
+    clock = newFightClock();
     startedAt = Date.now();
     sessionOrigin = startedAt;
     restoredFrom = null;
@@ -1023,6 +1022,7 @@ export default {
                 battlesSinceInit += 1;
                 if (battlesSinceInit === 1 && pendingRestore) adoptPendingRestore();
 
+                noteFightStart(clock, data);
                 noteActions(state, players);
                 noteCasts(players);
                 noteSheets(players);
@@ -1268,14 +1268,11 @@ export default {
                 noteCasts(data?.pMap);
                 noteReflectCasts(reflect, data?.pMap, now);
 
-                // Only the gap between two ticks of one run is time spent
-                // fighting; the first tick after a break contributes none
-                const gap = now - lastTickAt;
-                if (lastTickAt && gap > 0 && gap < MAX_TICK_GAP_MS) {
-                    seconds += gap / 1000;
-                    battle.seconds += gap / 1000;
-                }
-                lastTickAt = now;
+                // Time between two ticks of one fight is time spent fighting;
+                // the first tick after a break contributes none
+                const fought = advanceFightClock(clock, data, now).ms / 1000;
+                seconds += fought;
+                battle.seconds += fought;
                 persister.note();
             } catch (error) {
                 console.error('[DamageTracker] Reading a combat tick failed:', error);

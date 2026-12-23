@@ -41,6 +41,7 @@ import {
 import { recoverMonsterNames } from '../../utils/battle-panel-monsters.js';
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
 import { newLabyrinthSessionState, noteLabyrinthUpdate, labyrinthSessionKey } from '../../utils/labyrinth-session.js';
+import { advanceFightClock, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
 import {
     createLiveSessionPersister,
     isRestorable,
@@ -120,9 +121,8 @@ let announced = false;
 
 let encounters = 0;
 let startedAt = 0;
-let lastTickAt = 0;
-/** A `new_battle` arrived since the last tick, so the gap to the next one is not inside one fight */
-let battleStartedSinceTick = false;
+/** What part of the time between ticks was fighting — see `utils/fight-clock.js` */
+let clock = newFightClock();
 let seconds = 0;
 let battleId = null;
 
@@ -159,9 +159,6 @@ const MIN_SECONDS = 5;
  */
 const MIN_BATTLE_SECONDS = 1;
 
-/** A tick further from the last than this is a new session, not a long swing */
-const MAX_TICK_GAP_MS = 2000;
-
 /**
  * Forget the run and measure again from here, on purpose — the saved copy goes
  * too, so a refresh straight after cannot bring the run back.
@@ -185,8 +182,7 @@ function beginRun() {
     battleTaken = { enemies: {}, seconds: 0 };
     encounters = 0;
     seconds = 0;
-    lastTickAt = 0;
-    battleStartedSinceTick = false;
+    clock = newFightClock();
     startedAt = Date.now();
     battleSeeded = false;
     restoredFrom = null;
@@ -489,7 +485,7 @@ export default {
                 // `seedTakenState` for why leaving either in place loses hits.
                 seedTakenState(state, data);
                 battleSeeded = true;
-                battleStartedSinceTick = true;
+                noteFightStart(clock, data);
 
                 // The fight on screen is a new one, and last fight's slots
                 // were different monsters
@@ -513,9 +509,7 @@ export default {
 
                 // A new battle is a new set of units, so the counters belong to
                 // somebody else and diffing against them invents huge hits
-                let battleChanged = false;
                 if (data?.battleId !== battleId) {
-                    battleChanged = true;
                     battleId = data?.battleId;
                     // Cleared only when `new_battle` did not just seed it for
                     // exactly this battle — wiping the seed here would put the
@@ -542,9 +536,7 @@ export default {
                 // damage, so the totals, tallies and wave stats keep it, with its deaths, revives
                 // and misses; only the per-second rate leaves it out, along with its seconds —
                 // counting the damage with no seconds would inflate the rate.
-                const untimed =
-                    !!lastTickAt && !battleChanged && !battleStartedSinceTick && now - lastTickAt >= MAX_TICK_GAP_MS;
-                battleStartedSinceTick = false;
+                const { ms, untimed } = advanceFightClock(clock, data, now);
                 foldTaken(tally, events);
                 if (untimed) foldTaken(gapTally, events);
                 foldTakenByEnemy(enemyTally, events, (index) => monsters[index] || null);
@@ -575,14 +567,10 @@ export default {
                     }
                 }
 
-                // Only the gap between two ticks of one run is time spent
-                // fighting; the first tick after a break contributes none
-                const gap = now - lastTickAt;
-                if (lastTickAt && gap > 0 && gap < MAX_TICK_GAP_MS) {
-                    seconds += gap / 1000;
-                    battleTaken.seconds += gap / 1000;
-                }
-                lastTickAt = now;
+                // Time between two ticks of one fight is time spent fighting;
+                // the first tick after a break contributes none
+                seconds += ms / 1000;
+                battleTaken.seconds += ms / 1000;
                 persister.note();
             } catch (error) {
                 console.error('[DamageTakenTracker] Reading a combat tick failed:', error);

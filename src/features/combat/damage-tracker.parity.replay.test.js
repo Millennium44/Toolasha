@@ -32,6 +32,7 @@ vi.mock('../combat-stats/combat-stats-data-collector.js', () => ({
 }));
 
 const tracker = await import('./damage-tracker.js');
+const taken = await import('./damage-taken-tracker.js');
 
 const START = Date.parse('2026-09-12T00:00:00Z');
 
@@ -128,6 +129,40 @@ const fiveWithStats = {
 /** @returns {Object} One player's abilities, action → `{damage, hits}` */
 const abilitiesOf = (breakdown, index) =>
     Object.fromEntries(breakdown.players.find((row) => row.index === index).abilities.map((row) => [row.action, row]));
+
+describe('the seconds the rates divide by', () => {
+    // Counted straight off the ticks: the gaps inside a battle with a monster still
+    // alive. The meters used to add the ticks of the respawn wait and drop every
+    // pause of over two seconds, which on these runs read 68.6, 91.4, 163.1, 60.4
+    // and 45.5. Two recordings start mid-battle, before any roster is known, and
+    // may keep a little of that battle's wait
+    test.each([
+        ['combat-run', run, 63.2, 0.2],
+        ['combat-party', party, 92.9, 1.5],
+        ['combat-five', five, 144.3, 0.1],
+        ['combat-dungeon', dungeon, 59.0, 0.1],
+        ['combat-refresh', refresh, 46.7, 0.2],
+    ])('%s: dealt and taken both measure the fighting', (_name, recording, seconds, slack) => {
+        taken.default.initialize();
+        const takenTick = listeners.battle_updated;
+        const takenBattle = listeners.new_battle;
+        tracker.default.initialize();
+        const { new_battle: dealtBattle, battle_updated: dealtTick } = listeners;
+        listeners.new_battle = (data) => {
+            dealtBattle(data);
+            takenBattle(data);
+        };
+        listeners.battle_updated = (data) => {
+            dealtTick(data);
+            takenTick(data);
+        };
+
+        const dealt = replay(recording).seconds;
+        expect(Math.abs(dealt - seconds)).toBeLessThanOrEqual(slack);
+        expect(taken.takenBreakdown().seconds).toBeCloseTo(dealt, 3);
+        taken.default.cleanup();
+    });
+});
 
 describe('a tank’s Retribution', () => {
     // It answers an attack that missed the tank as well, and on those ticks the

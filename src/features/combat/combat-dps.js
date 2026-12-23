@@ -31,6 +31,7 @@ import config from '../../core/config.js';
 import webSocketHook from '../../core/websocket.js';
 import { damageBreakdown } from './damage-tracker.js';
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
+import { advanceFightClock, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
 import { rows, blank, ROW_COLORS } from '../../utils/overlay-format.js';
@@ -39,12 +40,6 @@ import { dpsPanel } from '../../utils/bundle-bridge.js';
 
 /** Accuracy in its own color, so it does not read as part of the damage figure */
 const ACCURACY_COLOR = '#ff9800';
-
-/**
- * Ticks arrive about three times a second. A gap longer than this means the
- * fight stopped rather than that it was slow, so the time is not counted.
- */
-const MAX_TICK_GAP_MS = 2000;
 
 /** Below this the average is noise — a single fight says little about a build */
 const MIN_SECONDS = 5;
@@ -62,7 +57,7 @@ class CombatDPS {
         this.damage = 0;
         this.taken = 0;
         this.seconds = 0;
-        this.lastTickAt = 0;
+        this.clock = newFightClock();
         this.monsterHp = new Map();
         this.playerHp = new Map();
         this.partySize = 1;
@@ -130,6 +125,7 @@ class CombatDPS {
             const inLabyrinth = isLabyrinthFightActive();
             if (this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth) this.reset();
             this.inLabyrinth = inLabyrinth;
+            noteFightStart(this.clock, data);
             for (const [slot, monster] of Object.entries(data?.monsters || {})) {
                 const hp = Number(
                     monster?.currentHitpoints ?? monster?.combatDetails?.currentHitpoints ?? monster?.cHP
@@ -191,7 +187,7 @@ class CombatDPS {
                     this.damage = 0;
                     this.taken = 0;
                     this.seconds = 0;
-                    this.lastTickAt = 0;
+                    this.clock.lastAt = 0;
                 }
                 this.battleId = battleId;
                 // Cleared only when nothing just seeded them: `new_battle`
@@ -219,13 +215,9 @@ class CombatDPS {
             for (const slot of Object.keys(data?.pMap || {})) this.partySlots.add(slot);
             if (this.partySlots.size > this.partySize) this.partySize = this.partySlots.size;
 
-            // Only the gap between two ticks of the same fight is time spent
-            // fighting; the first tick after a break contributes none
-            const gap = now - this.lastTickAt;
-            if (this.lastTickAt && gap > 0 && gap < MAX_TICK_GAP_MS) {
-                this.seconds += gap / 1000;
-            }
-            this.lastTickAt = now;
+            // Time between two ticks of one fight is time spent fighting; the
+            // first tick after a break contributes none
+            this.seconds += advanceFightClock(this.clock, data, now).ms / 1000;
         } catch (error) {
             console.error('[CombatDPS] Reading a combat tick failed:', error);
         }
