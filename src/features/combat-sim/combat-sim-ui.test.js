@@ -22464,7 +22464,7 @@ describe('Combat Sim item icons (#862)', () => {
             expect(rows.every((row) => row.children.length === 7)).toBe(true);
             // Seven columns are wider than a phone: each table scrolls by itself, under its heading
             const scrollers = [...results.querySelectorAll('.mwi-csim-loot-scroll')];
-            expect(scrollers).toHaveLength(3);
+            expect(scrollers).toHaveLength(4); // and Net Profit, the same seven columns
             expect(scrollers.every((el) => el.style.overflowX === 'auto')).toBe(true);
             expect(rows.every((row) => row.closest('.mwi-csim-loot-scroll'))).toBe(true);
             expect(scrollers.every((el) => el.previousElementSibling.hasAttribute('data-collapse-key'))).toBe(true);

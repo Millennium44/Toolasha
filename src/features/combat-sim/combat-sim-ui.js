@@ -847,7 +847,7 @@ const UPGRADE_RESULTS_KEY = 'combatSimUpgradeResults';
 const UPGRADE_IDLE_STATUS = 'Select a player and click Analyze.';
 
 /**
- * Around the rows of the Drops, Consumable Costs and Key Costs tables: seven columns are wider than a phone, so
+ * Around the rows of the Drops, Consumable Costs, Key Costs and Net Profit tables: seven columns are wider than a phone, so
  * each table scrolls sideways by itself instead of pushing the whole Results view off to the side.
  */
 const LOOT_SCROLL_OPEN =
@@ -11033,6 +11033,7 @@ class CombatSimUI {
         html += collapseHeaderHtml({ key: 'results-profit', title: 'Net Profit', style: headingStyle });
         const netColGold = 'flex:0; white-space:nowrap; min-width:76px; text-align:right; white-space:normal;';
         const netColNum = 'flex:0; white-space:nowrap; min-width:56px; text-align:right;';
+        html += LOOT_SCROLL_OPEN;
         // Column headers
         html += `<div style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
         html += `<span style="flex:1;"></span>`;
@@ -11056,6 +11057,7 @@ class CombatSimUI {
         html += `<span style="${netColNum}"></span>`;
         html += `<span style="color:${profitColor}; font-weight:700; ${netColGold}"${exactTitleAttr(netProfitTotal)}>${profitFloor}${totalProfitSign}${formatKMB(Math.abs(Math.round(netProfitTotal)))}</span>`;
         html += '</div>';
+        html += LOOT_SCROLL_CLOSE;
         html += '</div>';
 
         if (allMode) {
