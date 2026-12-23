@@ -298,4 +298,26 @@ describe('a Lab Sim change made before the saved record is read', () => {
         expect(store.values[own('labSimTriggerChoices')]).toMatchObject({ ...stored, open: true });
         expect(labSimUI._triggerChoices).toMatchObject({ ...stored, open: true });
     });
+
+    test('to one token level keeps the other stored levels', async () => {
+        const [a, b] = ['labyrinthAttackSpeedLevel', 'labyrinthCastSpeedLevel'];
+        store.values[own('labSimTokenBuffLevels')] = { [a]: 3, [b]: 5 };
+        build();
+        labSimUI._tokenBuffOverrides[a] = 7;
+        void labSimUI._saveTokenBuffLevels();
+        await finish();
+        expect(store.values[own('labSimTokenBuffLevels')]).toEqual({ [a]: 7, [b]: 5 });
+        expect(labSimUI._tokenBuffOverrides).toEqual({ [a]: 7, [b]: 5 });
+    });
+
+    test('to a swap queue keeps the stored queue', async () => {
+        const first = { hrid: '/items/a', level: 1 };
+        const second = { hrid: '/items/b', level: 2 };
+        store.values[own('labSimCheckedSwaps')] = { combat: [first], skilling: [] };
+        build();
+        labSimUI._queueSwap('combat', second);
+        await finish();
+        expect(store.values[own('labSimCheckedSwaps')].combat).toEqual([first, second]);
+        expect(labSimUI._checkedSwaps.combat).toEqual([first, second]);
+    });
 });

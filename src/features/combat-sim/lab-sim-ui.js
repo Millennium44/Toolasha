@@ -2393,7 +2393,8 @@ class LabSimUI {
             ],
         });
         // What the player changes while a record's first read is out (see the restore of each)
-        this._triggerBase = null;
+        this._triggerBase = this._tokenBase = this._swapsBase = null;
+        this._tokenReset = false;
         void this._restoreUpgradeSelection(startupReads);
         void this._restoreTokenBuffLevels(startupReads);
         void this._loadViewChoices(startupReads);
@@ -3856,6 +3857,7 @@ class LabSimUI {
             });
         });
         container.querySelector('#mwi-labsim-buffs-reset')?.addEventListener('click', () => {
+            if (this._tokenBase) this._tokenReset = true;
             this._tokenBuffOverrides = {};
             void this._saveTokenBuffLevels();
             this._renderBuffsSection();
@@ -3885,9 +3887,10 @@ class LabSimUI {
      * @private
      */
     async _saveTokenBuffLevels() {
-        this._tokenBuffEdits += 1;
         try {
             this._tokenBuffOverrides = sanitizeTokenLevels(this._tokenBuffOverrides);
+            // Until the record is read the map lacks the stored levels; the restore saves what the player changed
+            if (this._tokenBase) return;
             await writeScoped(TOKEN_BUFF_LEVELS_KEY, this._tokenBuffOverrides, 'settings');
         } catch (error) {
             console.error('[LabSimUI] Failed to save labyrinth token levels:', error);
@@ -3901,22 +3904,34 @@ class LabSimUI {
     async _restoreTokenBuffLevels(reads = DIRECT_READS) {
         // Captured before the first await — see `_stillSameCharacter`
         const ownerId = dataManager.getCurrentCharacterId();
-        const editsBefore = this._tokenBuffEdits;
+        const base = (this._tokenBase ||= { ...this._tokenBuffOverrides });
         let levels;
         try {
             levels = sanitizeTokenLevels(await reads.scoped(TOKEN_BUFF_LEVELS_KEY, 'settings', null));
         } catch (error) {
             console.error('[LabSimUI] Failed to restore labyrinth token levels:', error);
-            levels = {};
+            return;
         }
         // A switch mid-read must not adopt the departing character's levels
         // into the arriving character's panel: the arriving character's own
         // restore (issued by its own buildPanel()) already raced this one and
         // would otherwise be overwritten by whichever read resolves last.
         if (!this._stillSameCharacter(ownerId)) return;
-        // A level typed while the read was out is saved and on screen; the read is the older value
-        if (this._tokenBuffEdits !== editsBefore) return;
-        this._tokenBuffOverrides = levels;
+        // A level typed (or Reset) while the read was out goes on top of the stored record
+        const now = this._tokenBuffOverrides;
+        const reset = Boolean(this._tokenReset);
+        const merged = reset ? {} : levels;
+        let changed = reset;
+        for (const key of Object.keys({ ...base, ...now })) {
+            if (now[key] === base[key]) continue;
+            if (now[key] === undefined) delete merged[key];
+            else merged[key] = now[key];
+            changed = true;
+        }
+        this._tokenBuffOverrides = merged;
+        this._tokenReset = false;
+        if (this._tokenBase === base) this._tokenBase = null;
+        if (changed) void this._saveTokenBuffLevels();
         this._refreshBuffsHeaderNote();
         const body = this.panel?.querySelector('#mwi-labsim-buffs-body');
         if (body && body.style.display !== 'none') this._renderBuffsSection();
@@ -5474,6 +5489,8 @@ class LabSimUI {
      */
     async _saveCheckedSwaps() {
         this._swapEdits += 1;
+        // Until the record is read the queues lack the stored swaps; the restore saves what the player changed
+        if (this._swapsBase && !this._swapsLoaded) return;
         try {
             await writeScoped(
                 CHECKED_SWAPS_KEY,
@@ -5495,6 +5512,13 @@ class LabSimUI {
     async _restoreCheckedSwaps({ replace = false } = {}, reads = DIRECT_READS) {
         const ownerId = dataManager.getCurrentCharacterId();
         const editsBefore = this._swapEdits;
+        // Only before the first read is applied: after it, memory already holds the stored queues
+        const base = this._swapsLoaded
+            ? null
+            : (this._swapsBase ||= {
+                  combat: [...this._checkedSwaps.combat],
+                  skilling: [...this._checkedSwaps.skilling],
+              });
         let saved = null;
         try {
             saved = await reads.scoped(CHECKED_SWAPS_KEY, 'settings', null);
@@ -5503,10 +5527,10 @@ class LabSimUI {
             return;
         }
         if (!this.panel || !this._stillSameCharacter(ownerId)) return;
-        // A swap queued, removed or re-optioned while the read was out is saved and on screen; keep it
-        if (this._swapEdits !== editsBefore) {
-            // That edit's save carried the options too
-            this._swapsLoaded = true;
+        const edited = this._swapEdits !== editsBefore;
+        this._swapsBase = null;
+        // A swap queued, removed or re-optioned while a pulled queue was read is saved and on screen; keep it
+        if (edited && !base) {
             this._optionEdits = [];
             return;
         }
@@ -5530,12 +5554,29 @@ class LabSimUI {
         this._optionEdits = [];
         this._swapsLoaded = true;
         for (const kind of ['combat', 'skilling']) {
-            if (replace || !this._checkedSwaps[kind].length) this._checkedSwaps[kind] = restored[kind];
+            const now = this._checkedSwaps[kind];
+            if (!base) {
+                if (replace || !now.length) this._checkedSwaps[kind] = restored[kind];
+            } else {
+                // The stored queue, less what was removed and plus what was queued while the read was out
+                const had = new Set(base[kind].map(checkedSwapKey));
+                const has = new Set(now.map(checkedSwapKey));
+                const queue = restored[kind].filter((swap) => {
+                    const key = checkedSwapKey(swap);
+                    return !had.has(key) || has.has(key);
+                });
+                const queued = new Set(queue.map(checkedSwapKey));
+                for (const swap of now) {
+                    const key = checkedSwapKey(swap);
+                    if (!had.has(key) && !queued.has(key)) queue.push(swap);
+                }
+                this._checkedSwaps[kind] = queue.slice(0, MAX_QUEUED_SWAPS);
+            }
             this._renderSwapChips(kind);
         }
         // The sections' collapsed state came back with the options
         this._applyLabSectionStates();
-        if (toggled.length) void this._saveCheckedSwaps();
+        if (toggled.length || edited) void this._saveCheckedSwaps();
     }
 
     /**
