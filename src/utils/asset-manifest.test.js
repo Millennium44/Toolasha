@@ -19,6 +19,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     if (hadLocation) globalThis.location = originalLocation;
@@ -72,6 +73,5 @@ describe('asset manifest fetch failures', () => {
         expect(await assetManifest.getSpriteUrl('items')).toBe('/static/media/items_sprite.abc.svg');
         expect(await assetManifest.getSpriteUrl('items')).toBe('/static/media/items_sprite.abc.svg');
         expect(fetchMock).toHaveBeenCalledTimes(2);
-        vi.useRealTimers();
     });
 });
