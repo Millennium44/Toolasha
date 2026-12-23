@@ -1671,3 +1671,45 @@ describe('a second splat beside a cast by somebody with Echo', () => {
         expect(dealt[19]).toBeCloseTo(25);
     });
 });
+
+describe('a reflect wearer in a tick with others', () => {
+    const RETRIBUTION = '/abilities/retribution';
+    /** Three players known, the last swing by player 9, who is not in the tick; the monster attacks and is answered */
+    const answer = (pMap, wearers) => {
+        const state = newAttributionState();
+        state.lastSwing = '9';
+        state.monstersHP = { 0: 5000 };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        for (const index of Object.keys(pMap)) {
+            state.playersAtk[index] = 1;
+            state.playersHP[index] = 1000;
+            (state.playersDmg ||= {})[index] = 0;
+        }
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1 });
+        const mMap = { 0: { cHP: 4800, atkCounter: 2, dmgCounter: 1, critCounter: 0 } };
+        return attributeTick({ mMap, pMap }, state, {
+            reflecting: (index) => (wearers.includes(index) ? RETRIBUTION : null),
+        }).map(({ playerIndex, amount, isReflect }) => ({ playerIndex, amount, isReflect }));
+    };
+    const player = (cHP, dmgCounter) => ({ cHP, atkCounter: 1, dmgCounter });
+
+    test('keeps the reflect when the attack missed their health', () => {
+        expect(answer({ 0: player(1000, 1), 1: player(1000, 0) }, ['0'])).toEqual([
+            { playerIndex: '0', amount: 200, isReflect: true },
+        ]);
+    });
+
+    test('two struck wearers share it', () => {
+        expect(answer({ 0: player(900, 1), 1: player(900, 1), 2: player(1000, 0) }, ['0', '1'])).toEqual([
+            { playerIndex: '0', amount: 100, isReflect: true },
+            { playerIndex: '1', amount: 100, isReflect: true },
+        ]);
+    });
+
+    test('a struck wearer comes before one who only bled', () => {
+        expect(answer({ 0: player(1000, 1), 1: player(900, 0) }, ['0', '1'])).toEqual([
+            { playerIndex: '0', amount: 200, isReflect: true },
+        ]);
+    });
+});

@@ -558,9 +558,18 @@ function resolveActors(
     // resolved — a causal link rather than a statistical one, which is why it is
     // not capped by the crowd size the counter and mana rungs are. KikiMeter's
     // trial rung (30/08). Needs the caller's buff state; without it this is inert.
+    // Struck without losing health counts when a monster attacked (Retribution
+    // answers a miss), and comes before health lost with nobody striking, which is a
+    // bleed on the wearer. In a small tick several struck wearers share it; in a crowd they
+    // separate nobody
     if (reflecting && indices.length > 1) {
-        const reflectors = indices.filter((index) => hurt.has(index) && reflectOf(reflecting, index, pMap[index]));
+        const wearers = indices.filter(
+            (index) => (hurt.has(index) || (answered && struck.has(index))) && reflectOf(reflecting, index, pMap[index])
+        );
+        const hit = wearers.filter((index) => struck.has(index));
+        const reflectors = hit.length ? hit : wearers;
         if (reflectors.length === 1) return one(reflectors[0]);
+        if (reflectors.length > 1 && indices.length <= collisionThreshold) return { ...split(), actors: reflectors };
     }
 
     // A party member's parry covers the others. On four ticks of the five-player
