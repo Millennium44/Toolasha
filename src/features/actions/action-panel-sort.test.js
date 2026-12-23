@@ -104,6 +104,12 @@ describe('cachedStats and a pricing-setting change', () => {
         expect(actionPanelSort.getCachedStats('/actions/milking/cow')).toBeNull();
     });
 
+    test('so does switching Craft, which prices an upgrade item at its crafting cost', () => {
+        cacheSomething();
+        writePricingSetting('profitCalc_craftUpgradeItems');
+        expect(actionPanelSort.getCachedStats('/actions/milking/cow')).toBeNull();
+    });
+
     test('a tile figure drops the liquidity verdict the pinned page left on the same entry', () => {
         const panel = document.createElement('div');
         actionPanelSort.registerPanel(panel, '/actions/milking/cow');

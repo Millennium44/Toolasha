@@ -43,6 +43,9 @@ import {
     tileScrollMarker,
 } from './tile-scrolls.js';
 
+/** The Craft toggle: a recipe's upgrade item is priced at its crafting cost when that is cheaper */
+const CRAFT_UPGRADE_SETTING = 'profitCalc_craftUpgradeItems';
+
 /**
  * Action type constants for classification
  */
@@ -180,6 +183,7 @@ class MaxProduceable {
             ...PATIENT_TICK_SETTING_KEYS,
             IRONCOW_VALUATION_SETTING,
             SELL_TAX_SETTING,
+            CRAFT_UPGRADE_SETTING,
             'actions_artisanMaterialMode',
         ]) {
             config.onSettingChange(key, this.pricingModeHandler);
@@ -1170,6 +1174,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
                     ...PATIENT_TICK_SETTING_KEYS,
                     IRONCOW_VALUATION_SETTING,
                     SELL_TAX_SETTING,
+                    CRAFT_UPGRADE_SETTING,
                     'actions_artisanMaterialMode',
                 ]) {
                     config.offSettingChange(key, this.pricingModeHandler);
