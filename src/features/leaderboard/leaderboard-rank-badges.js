@@ -320,6 +320,7 @@ class LeaderboardRankBadges {
         this.storedFuture = false;
         this.index = new Map();
         this.spriteUrls = { skills: null, misc: null, chatIcons: null };
+        this.spritesPendingRun = null;
         this.timers = createTimerRegistry();
         this.teardown = [];
         this.unwatchSetting = null;
@@ -470,17 +471,22 @@ class LeaderboardRankBadges {
     }
 
     /**
-     * Resolve the sprite sheets once; badges drawn before they arrive are redrawn.
+     * Resolve the sprite sheets; badges drawn before they arrive are redrawn. A failed fetch answers empty,
+     * and the next badge drawn asks again (the manifest module limits retries to one a minute).
      * @param {number} runId - The run that asked
      * @returns {Promise<void>}
      */
     async loadSprites(runId) {
+        if (this.spritesPendingRun === runId) return;
+        this.spritesPendingRun = runId;
         const [skills, misc, chatIcons] = await Promise.all([
             assetManifest.getSpriteUrl('skills'),
             assetManifest.getSpriteUrl('misc'),
             assetManifest.getSpriteUrl('chatIcons'),
         ]);
         if (runId !== this.runId) return;
+        this.spritesPendingRun = null;
+        if (!skills && !misc && !chatIcons) return;
         this.spriteUrls = { skills, misc, chatIcons };
         this.decorateAll(true);
     }
@@ -799,6 +805,12 @@ class LeaderboardRankBadges {
         if (!best) {
             existing?.remove();
             return;
+        }
+        const { skills, misc, chatIcons } = this.spriteUrls;
+        if (!skills && !misc && !chatIcons) {
+            this.loadSprites(this.runId).catch((error) =>
+                console.warn('[LeaderboardRankBadges] Sprites unavailable:', error)
+            );
         }
         const marked = this.markSteam && isSteamBoardType(best.type);
         const signature = `${name}|${best.type}|${best.category}|${best.rank}|${best.at}|${marked}`;

@@ -120,15 +120,31 @@ vi.mock('../../utils/combat-zone-open.js', () => ({
     },
 }));
 
-const plannerContext = vi.hoisted(() => ({ value: null, builds: 0, onBuild: null, coins: undefined }));
+const plannerContext = vi.hoisted(() => ({
+    value: null,
+    builds: 0,
+    onBuild: null,
+    onPlan: null,
+    asked: false,
+    coins: undefined,
+}));
 vi.mock('./goal-planner-context.js', () => ({
     buildPlannerContext: async (options) => {
         plannerContext.builds += 1;
-        plannerContext.lastOptions = options;
         if (plannerContext.onBuild) return plannerContext.onBuild(options);
         return plannerContext.value;
     },
-    withHouseCosts: async (context) => context,
+    planWithVolumes: async (goalsNow, context, options) => {
+        const { planGoals } = await import('./goal-planner.js');
+        plannerContext.lastOptions = options;
+        await plannerContext.onPlan?.(options, context);
+        return { plans: planGoals(goalsNow(), context), asked: plannerContext.asked === true };
+    },
+    goalNames: {
+        itemName: (hrid) => `Name of ${hrid}`,
+        skillName: (hrid) => `Name of ${hrid}`,
+        houseRoomName: (hrid) => `Name of ${hrid}`,
+    },
     coinsHeld: () => plannerContext.coins ?? 50_000_000,
 }));
 

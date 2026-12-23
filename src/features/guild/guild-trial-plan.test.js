@@ -8,7 +8,7 @@
  * off-plan.
  */
 
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 /** The plan module's persistence reaches storage; nothing here is about that */
 const disk = vi.hoisted(() => ({ keys: {} }));
@@ -20,6 +20,11 @@ vi.mock('../../core/storage.js', () => ({
             disk.keys[key] = value;
         },
         tryGet: async (key) => ({ found: key in disk.keys, value: disk.keys[key] ?? null }),
+        update: async (key, mutate) => {
+            const next = mutate(disk.keys[key], key in disk.keys);
+            if (next !== undefined) disk.keys[key] = next;
+            return { written: next !== undefined, value: disk.keys[key] };
+        },
     },
 }));
 
@@ -289,6 +294,16 @@ describe('the plan record', () => {
 });
 
 describe('merging two devices trial plans', () => {
+    test('an edit made after pulling a fast-clock plan is not undone by the next pull', async () => {
+        const ahead = { text: 'Alice: Sweep', savedAt: Date.now() + 60 * 60 * 1000 };
+        disk.keys['guildTrialAbilityPlan_Owls'] = ahead;
+        const plan = new GuildTrialPlan();
+        await plan.initialize('Owls');
+        await plan.setText('Alice: Fierce Aura');
+
+        expect(mergePlanRecords(disk.keys['guildTrialAbilityPlan_Owls'], ahead).text).toBe('Alice: Fierce Aura');
+    });
+
     test('the plan saved later wins, in either direction', () => {
         const mine = { text: 'Alice: Fierce Aura', savedAt: 5000 };
         const theirs = { text: 'Bob: Aqua Aura', savedAt: 1000 };
@@ -322,6 +337,15 @@ describe('merging two devices trial plans', () => {
 });
 
 describe('what a save changed', () => {
+    test('unknown abilities written in another script stay apart', () => {
+        const was = parsePlan('Ana: 火球\nBob: 治疗', ABILITIES);
+        const now = parsePlan('Ana: 冰箭\nBob: 治疗', ABILITIES);
+
+        expect(was.unknownTokens).toEqual(['火球', '治疗']);
+        expect(comparePlan(was, [], ABILITIES, 'badger').summary.unknownTokens).toEqual(['火球', '治疗']);
+        expect(planDiff(was, now).changed).toEqual([{ player: 'Ana', added: ['冰箭'], removed: ['火球'], levels: [] }]);
+    });
+
     test('the first save ever reports nothing', () => {
         const diff = planDiff(null, parse('Alice: Fierce Aura'));
         expect(diff.hasPrevious).toBe(false);
@@ -528,5 +552,41 @@ describe('one absent player is reported once', () => {
         const compare = comparePlan(plan, [row('Alice', [])], ABILITIES, 'badger');
         expect(compare.notInTrial).toEqual(['SarinTesla']);
         expect(compare.summary.unknownTokens).toEqual([]);
+    });
+});
+
+describe('a plan saved elsewhere under an open tab', () => {
+    const key = 'guildTrialAbilityPlan_Hawks';
+    beforeEach(() => {
+        delete disk.keys[key];
+    });
+
+    test('is not written over, and saving again replaces it with a later stamp', async () => {
+        disk.keys[key] = { text: 'Alice: Smack', savedAt: 1000 };
+        const tab = new GuildTrialPlan();
+        await tab.initialize('Hawks');
+        const fast = { text: 'Alice: Sweep', savedAt: Date.now() + 60 * 60 * 1000 };
+        disk.keys[key] = fast;
+
+        expect(await tab.setText('Alice: Fierce Aura', ABILITIES)).toBe(false);
+        expect(disk.keys[key]).toBe(fast);
+        expect(tab.conflict).toBe(fast);
+        expect(tab.text()).toBe('Alice: Sweep');
+
+        expect(await tab.setText('Alice: Fierce Aura', ABILITIES)).toBe(true);
+        expect(tab.conflict).toBeNull();
+        expect(disk.keys[key].savedAt).toBeGreaterThan(fast.savedAt);
+        expect(mergePlanRecords(disk.keys[key], fast).text).toBe('Alice: Fierce Aura');
+    });
+
+    test('is noticed even when this tab saved after it by the clock', async () => {
+        const first = new GuildTrialPlan();
+        const second = new GuildTrialPlan();
+        await first.initialize('Hawks');
+        await second.initialize('Hawks');
+        await first.setText('Alice: Sweep');
+
+        expect(await second.setText('Alice: Smack')).toBe(false);
+        expect(disk.keys[key].text).toBe('Alice: Sweep');
     });
 });

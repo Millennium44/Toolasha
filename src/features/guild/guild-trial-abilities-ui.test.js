@@ -25,7 +25,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 /** What a sync pull stored, by key; everything else reads as absent */
-const pulledDisk = vi.hoisted(() => ({ keys: {} }));
+const pulledDisk = vi.hoisted(() => ({ keys: {}, refuse: false, gate: null, commitGate: null }));
 
 // Sessions and geometry live in IndexedDB, which is not what this file is about
 vi.mock('../../core/storage.js', () => ({
@@ -34,7 +34,16 @@ vi.mock('../../core/storage.js', () => ({
         set: async () => {},
         getJSON: async () => null,
         setJSON: async () => {},
-        tryGet: async () => ({ found: false, value: null }),
+        tryGet: async (key) => ({ found: key in pulledDisk.keys, value: pulledDisk.keys[key] ?? null }),
+        update: async (key, mutate) => {
+            if (pulledDisk.gate) await pulledDisk.gate;
+            // A failed transaction: nothing read, nothing written, nothing queued
+            if (pulledDisk.refuse) return null;
+            const next = mutate(pulledDisk.keys[key], key in pulledDisk.keys);
+            if (next !== undefined) pulledDisk.keys[key] = next;
+            if (pulledDisk.commitGate) await pulledDisk.commitGate;
+            return { written: next !== undefined, value: pulledDisk.keys[key] };
+        },
     },
 }));
 
@@ -106,6 +115,7 @@ const { resetPlanUi, resetChipUi, resetFetchNext, resetPretrialUi } = await impo
 const { guildXPTracker } = await import('./guild-xp-tracker.js');
 const { announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 const guildTrialPlan = (await import('./guild-trial-plan.js')).default;
+const { flushPersistedRecords } = await import('../../utils/persisted-record.js');
 const { REQUEST_TIMEOUT_MS } = await import('./guild-member-skills.js');
 const memberSkills = (await import('./guild-member-skills.js')).default;
 const { handleLoadoutShared, _resetViewLoadout, fetchLoadout, VIEW_LOADOUT_CONTEXT } =
@@ -1536,6 +1546,285 @@ describe('trial abilities panel', () => {
                 'Battle Info, 1m ago'
             );
         });
+    });
+});
+
+describe('every way Save plan can end', () => {
+    const CATS = 'guildTrialAbilityPlan_Cats';
+    const theirs = () => ({ text: 'Bob: Aqua Aura', savedAt: Date.now() });
+    const box = () => guildTrialAbilitiesPanel.panel.querySelector('textarea');
+    const note = () => card('Plan').textContent;
+    const settle = () => vi.advanceTimersByTimeAsync(10);
+
+    function type(value) {
+        box().value = value;
+        box().dispatchEvent(new Event('input'));
+    }
+
+    function save(value) {
+        if (value !== undefined) type(value);
+        button('Save plan').click();
+    }
+
+    /** Hold every write until the returned function is called */
+    function holdWrites() {
+        let release;
+        pulledDisk.gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        return async () => {
+            pulledDisk.gate = null;
+            release();
+            await settle();
+        };
+    }
+
+    const goTo = async (guild) => {
+        await guildTrialAbilities.setGuildName(guild);
+        await settle();
+        guildTrialAbilitiesPanel.render();
+    };
+
+    beforeEach(async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(NOW);
+        document.body.replaceChildren();
+        game.abilityDetailMap = { '/abilities/fierce_aura': aura('Fierce Aura') };
+        pulledDisk.keys = {};
+        pulledDisk.refuse = false;
+        pulledDisk.gate = null;
+        pulledDisk.commitGate = null;
+        guildTrialPlan.slots?.clear();
+        guildTrialPlan.slot = null;
+        guildTrialPlan.guildName = null;
+        resetPlanUi();
+        await feature.initialize('Cats');
+        guildTrialAbilities.setRoster(['Alice']);
+        openTrialAbilitiesPanel();
+    });
+
+    afterEach(() => {
+        feature.cleanup();
+        guildTrialAbilities.session = null;
+        guildTrialAbilities.roster = [];
+        guildTrialAbilities.guildName = null;
+        pulledDisk.keys = {};
+        guildTrialPlan.slots?.clear();
+        guildTrialPlan.slot = null;
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    test('stored: nothing is said', async () => {
+        save('Alice: Fierce Aura');
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura');
+        expect(box().value).toBe('Alice: Fierce Aura');
+        expect(note()).not.toContain('Not saved');
+    });
+
+    test('refused over another plan: both are shown, and a second press replaces it', async () => {
+        pulledDisk.keys[CATS] = theirs();
+        save('Alice: Fierce Aura');
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+        expect(note()).toContain('Bob: Aqua Aura');
+        expect(box().value).toBe('Alice: Fierce Aura');
+
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura');
+        expect(note()).not.toContain('Not saved');
+    });
+
+    test('write failed: said, kept, and landed by the next flush', async () => {
+        pulledDisk.refuse = true;
+        save('Alice: Fierce Aura');
+        await settle();
+        expect(pulledDisk.keys[CATS]).toBeUndefined();
+        expect(note()).toContain('Not saved yet');
+        expect(box().value).toBe('Alice: Fierce Aura');
+
+        pulledDisk.refuse = false;
+        await flushPersistedRecords();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura');
+        expect(note()).not.toContain('Not saved');
+    });
+
+    test('write failed: the retry timer lands it too', async () => {
+        pulledDisk.refuse = true;
+        save('Alice: Fierce Aura');
+        await settle();
+        pulledDisk.refuse = false;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura');
+    });
+
+    test('write failed, then another plan arrives: the retry does not write over it', async () => {
+        pulledDisk.refuse = true;
+        save('Alice: Fierce Aura');
+        await settle();
+        pulledDisk.keys[CATS] = theirs();
+        pulledDisk.refuse = false;
+        await flushPersistedRecords();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+        expect(box().value).toBe('Alice: Fierce Aura');
+    });
+
+    test.each([
+        ['failed', () => (pulledDisk.refuse = true), 'Not saved yet'],
+        ['refused', () => (pulledDisk.keys[CATS] = theirs()), 'different plan'],
+    ])('%s while the guild changed: said under its own guild only', async (_label, spoil, words) => {
+        const release = holdWrites();
+        save('Alice: Fierce Aura');
+        spoil();
+        await goTo('Dogs');
+        await release();
+        guildTrialAbilitiesPanel.render();
+        expect(note()).not.toContain('Not saved');
+        expect(box().value).toBe('');
+
+        await goTo('Cats');
+        expect(note()).toContain(words);
+        expect(box().value).toBe('Alice: Fierce Aura');
+    });
+
+    test('refused while the same guild was read again: still said', async () => {
+        const release = holdWrites();
+        save('Alice: Fierce Aura');
+        pulledDisk.keys[CATS] = theirs();
+        await guildTrialPlan.initialize('Cats');
+        await release();
+        expect(note()).toContain('different plan');
+        expect(box().value).toBe('Alice: Fierce Aura');
+    });
+
+    test('a draft started before another plan arrived and was read is still refused', async () => {
+        type('Alice: Fierce Aura');
+        pulledDisk.keys[CATS] = theirs();
+        await guildTrialPlan.initialize('Cats');
+        guildTrialAbilitiesPanel.render();
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+    });
+
+    test('a box drawn before another plan was read is refused too', async () => {
+        pulledDisk.keys[CATS] = theirs();
+        await guildTrialPlan.initialize('Cats');
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+    });
+
+    test('the refusal note follows a later read of the other plan', async () => {
+        pulledDisk.keys[CATS] = theirs();
+        save('Alice: Fierce Aura');
+        await settle();
+        pulledDisk.keys[CATS] = { text: 'Cara: Fierce Aura', savedAt: Date.now() + 1000 };
+        await guildTrialPlan.initialize('Cats');
+        guildTrialAbilitiesPanel.render();
+        expect(note()).toContain('Cara: Fierce Aura');
+    });
+
+    test('a retry that only puts another plan back does not make it this tab’s own', async () => {
+        pulledDisk.refuse = true;
+        save('Alice: Fierce Aura');
+        await settle();
+        pulledDisk.refuse = false;
+        save();
+        await settle();
+        type('Alice: Fierce Aura 200');
+        pulledDisk.keys[CATS] = theirs();
+        await vi.advanceTimersByTimeAsync(60_000);
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+    });
+
+    test('a second press while a refusal is committing is refused too', async () => {
+        let release;
+        pulledDisk.commitGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        pulledDisk.keys[CATS] = theirs();
+        save('Alice: Fierce Aura');
+        await settle();
+        save();
+        pulledDisk.commitGate = null;
+        release();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Bob: Aqua Aura');
+        expect(note()).toContain('different plan');
+    });
+
+    test('one press replaces the plan a background retry was refused over', async () => {
+        pulledDisk.refuse = true;
+        save('Alice: Fierce Aura');
+        await settle();
+        type('Alice: Fierce Aura 200');
+        pulledDisk.keys[CATS] = theirs();
+        pulledDisk.refuse = false;
+        await flushPersistedRecords();
+        await settle();
+        expect(note()).toContain('different plan');
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura 200');
+    });
+
+    test('saving unchanged text again makes it the newest, over a later stamp too', async () => {
+        save('Alice: Fierce Aura');
+        await settle();
+        const later = Date.now() + 60 * 60 * 1000;
+        pulledDisk.keys[CATS] = { ...pulledDisk.keys[CATS], savedAt: later };
+        save();
+        await settle();
+        expect(pulledDisk.keys[CATS].savedAt).toBeGreaterThan(later);
+        expect(note()).not.toContain('Not saved');
+    });
+
+    test('a second press after the first has written and before it commits is accepted', async () => {
+        let release;
+        pulledDisk.commitGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        save('Alice: Fierce Aura');
+        await settle();
+        save('Alice: Fierce Aura 200');
+        pulledDisk.commitGate = null;
+        release();
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura 200');
+        expect(note()).not.toContain('Not saved');
+    });
+
+    test('a second press while the first is in flight is not refused', async () => {
+        const release = holdWrites();
+        save('Alice: Fierce Aura');
+        await settle();
+        guildTrialAbilitiesPanel.render();
+        save('Alice: Fierce Aura 200');
+        await release();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura 200');
+        expect(note()).not.toContain('Not saved');
+    });
+
+    test('the same text saved again elsewhere is not a different plan', async () => {
+        save('Alice: Fierce Aura');
+        await settle();
+        pulledDisk.keys[CATS] = { ...pulledDisk.keys[CATS], savedAt: Date.now() + 5000 };
+        save('Alice: Fierce Aura 200');
+        await settle();
+        expect(pulledDisk.keys[CATS].text).toBe('Alice: Fierce Aura 200');
+        expect(note()).not.toContain('Not saved');
     });
 });
 

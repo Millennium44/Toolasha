@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
     communityBuffs: [],
     /** How many times anything asked for the alchemy action context */
     contextCalls: 0,
+    /** Who is logged in */
+    character: 'char1',
     /** marketAPI.priceVersion: moves on an order-book patch or a custom price edit, with no new fetch */
     priceVersion: 0,
 }));
@@ -59,6 +61,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getSkills: () => mocks.skills,
         getEquipment: () => new Map(),
         getBuffStateVersion: () => mocks.buffVersion,
+        getCurrentCharacterId: () => mocks.character,
         getInventory: () => mocks.inventory,
         getActionDrinkSlots: () => mocks.drinkSlots,
         get characterData() {
@@ -117,7 +120,7 @@ vi.mock('../../utils/experience-parser.js', () => ({
     calculateExperienceMultiplier: () => ({ totalMultiplier: mocks.experienceMultiplier }),
 }));
 
-const { rankAlchemyType, alchemyGoldRates, clearAlchemyRateCache, isEligible, OWN_STOCK_NOTE } =
+const { rankAlchemyType, alchemyGoldRates, alchemyGoldRatesSliced, clearAlchemyRateCache, isEligible, OWN_STOCK_NOTE } =
     await import('./alchemy-rankings.js');
 const { getAlchemyCoinCost } = await import('../../utils/alchemy-fees.js');
 const { calculatePriceAfterTax } = await import('../../utils/profit-helpers.js');
@@ -614,6 +617,58 @@ describe('alchemyGoldRates', () => {
 
         mocks.buffVersion += 1;
         expect(alchemyGoldRates({ priceStamp: 1 })[0].goldPerHour).toBeGreaterThan(first);
+    });
+
+    test('another character looks again, though everything else about them is the same', () => {
+        const first = alchemyGoldRates({ priceStamp: 1 })[0].goldPerHour;
+        mocks.itemPrices['/items/gem'] = 4000;
+        expect(alchemyGoldRates({ priceStamp: 1 })[0].goldPerHour).toBe(first);
+
+        mocks.character = 'char2';
+        expect(alchemyGoldRates({ priceStamp: 1 })[0].goldPerHour).toBeGreaterThan(first);
+        mocks.character = 'char1';
+    });
+
+    describe('handing the page its frames', () => {
+        test('gives the same rates as one go, pausing between items', async () => {
+            const inOneGo = alchemyGoldRates({ priceStamp: 1 });
+            clearAlchemyRateCache();
+            const breathe = vi.fn(async () => {});
+
+            expect(await alchemyGoldRatesSliced({ priceStamp: 1 }, breathe)).toEqual(inOneGo);
+            expect(breathe.mock.calls.length).toBeGreaterThan(1);
+            // Remembered like any other ranking: nothing left to pause between
+            breathe.mockClear();
+            expect(await alchemyGoldRatesSliced({ priceStamp: 1 }, breathe)).toEqual(inOneGo);
+            expect(breathe).not.toHaveBeenCalled();
+        });
+
+        test('a price that moves during a pause is not remembered as the old state’s answer', async () => {
+            let moved = false;
+            await alchemyGoldRatesSliced({ priceStamp: 1 }, async () => {
+                if (!moved) mocks.priceVersion += 1;
+                moved = true;
+            });
+            mocks.priceVersion -= 1;
+            const breathe = vi.fn(async () => {});
+            await alchemyGoldRatesSliced({ priceStamp: 1 }, breathe);
+            expect(breathe).toHaveBeenCalled();
+        });
+
+        test('a clear during a pause is not undone when the sweep ends', async () => {
+            await alchemyGoldRatesSliced({ priceStamp: 1 }, async () => clearAlchemyRateCache());
+            const breathe = vi.fn(async () => {});
+            await alchemyGoldRatesSliced({ priceStamp: 1 }, breathe);
+            expect(breathe).toHaveBeenCalled();
+        });
+
+        test('a pause that throws abandons the sweep', async () => {
+            await expect(
+                alchemyGoldRatesSliced({ priceStamp: 1 }, async () => {
+                    throw new Error('gone');
+                })
+            ).rejects.toThrow('gone');
+        });
     });
 
     test('the pricing mode is part of the state, so switching it looks again', () => {

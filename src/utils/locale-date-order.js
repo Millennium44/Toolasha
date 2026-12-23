@@ -170,6 +170,10 @@ export function chatStampToDate(
     let dateObj = new Date(now.getFullYear(), month - 1, day, hours, minute, sec, 0);
     if (dateObj.getTime() - now.getTime() > FUTURE_SLACK_MS) {
         dateObj = new Date(now.getFullYear() - 1, month - 1, day, hours, minute, sec, 0);
+    } else {
+        // The same slack across New Year: a slow clock still on 31 December reading a 1 January stamp
+        const nextYear = new Date(now.getFullYear() + 1, month - 1, day, hours, minute, sec, 0);
+        if (nextYear.getTime() - now.getTime() <= FUTURE_SLACK_MS) dateObj = nextYear;
     }
     return dateObj;
 }
