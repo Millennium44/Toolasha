@@ -15,6 +15,7 @@ import {
     costRoute,
     exhaustiveBest,
     searchBest,
+    sweep,
 } from './leveling-route.js';
 import { planGoal } from './goal-planner.js';
 
@@ -459,6 +460,35 @@ describe('the search against exhaustive search', () => {
         expect(result.notes.join(' ')).toContain('may not be the fastest affordable route');
         const loose = await run({ rates, gold: 30_000, target: 20 }, { frontierCap: 100_000 });
         expect(loose.bounded).toBe(false);
+    });
+});
+
+describe('the frontier sweep', () => {
+    /** Sorting everything first, with nothing dropped beforehand */
+    const plain = (labels) => {
+        const sorted = [...labels].sort((a, b) => a.hours - b.hours || a.spent - b.spent);
+        return sorted.filter((label, index) => sorted.slice(0, index).every((other) => other.spent > label.spent));
+    };
+    let seed = 7;
+    const draw = () => {
+        seed = (seed * 48271) % 2147483647;
+        return seed / 2147483647;
+    };
+
+    test.each([
+        ['spread out', () => ({ hours: draw() * 500, spent: draw() * 1e9 - 5e8 })],
+        ['a trade-off curve', () => ((h) => ({ hours: h, spent: 1e6 / h + draw() * 900 }))(1 + draw() * 99)],
+        ['many ties', () => ({ hours: Math.floor(draw() * 12), spent: Math.floor(draw() * 12) })],
+        ['one time for all', () => ({ hours: 3, spent: Math.floor(draw() * 50) })],
+        ['one outlier', () => ({ hours: draw() < 0.01 ? 1e12 : draw(), spent: draw() })],
+    ])('keeps the very same labels as sorting them all: %s', (_name, make) => {
+        for (const count of [1, 127, 128, 1500]) {
+            const labels = Array.from({ length: count }, make);
+            const kept = sweep(labels, 'hours', 'spent');
+            const expected = plain(labels);
+            expect(kept).toHaveLength(expected.length);
+            expect(kept.every((label, index) => label === expected[index])).toBe(true);
+        }
     });
 });
 

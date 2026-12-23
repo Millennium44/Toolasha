@@ -75,6 +75,12 @@ export const DEFAULT_FRONTIER_CAP = 512;
 /** Labels kept per level when held teas must be compared tea by tea (see poolMode) */
 const GENERAL_POOL_CAP = 48;
 
+/** From this many labels at a level, the clearly beaten ones are dropped before the rest are sorted */
+const PREFILTER_MIN_LABELS = 128;
+
+/** Slices of the primary axis the pre-sort filter compares */
+const PREFILTER_BUCKETS = 1024;
+
 /** The tea pool of a route that holds no recurring teas */
 const EMPTY_POOL = Object.freeze({});
 
@@ -587,14 +593,50 @@ function trim(search, frontier, cap = search.cap) {
 }
 
 /**
+ * Labels without the ones a label in an earlier slice of the primary axis already beats.
+ *
+ * Sorting every label that reached a level is most of a long search, and nearly all of them are far off the
+ * frontier. An earlier slice means a strictly smaller `first`, so a label dropped here (another has less of
+ * `first` and no more of `second`) is one {@link sweep} would have dropped, and the frontier is unchanged.
+ * @param {Array<Object>} labels - Labels
+ * @param {string} first - Primary axis
+ * @param {string} second - Secondary axis
+ * @returns {Array<Object>} The labels that may be on the frontier, in their given order (always a new array)
+ */
+function dropBeaten(labels, first, second) {
+    if (labels.length < PREFILTER_MIN_LABELS) return [...labels];
+    let low = Infinity;
+    let high = -Infinity;
+    for (const label of labels) {
+        if (label[first] < low) low = label[first];
+        if (label[first] > high) high = label[first];
+    }
+    const scale = (PREFILTER_BUCKETS - 1) / (high - low);
+    if (!(scale > 0) || !Number.isFinite(scale)) return [...labels];
+    // Least `second` in slice i, then in every slice before slice i
+    const least = new Float64Array(PREFILTER_BUCKETS).fill(Infinity);
+    for (const label of labels) {
+        const slice = Math.floor((label[first] - low) * scale);
+        if (label[second] < least[slice]) least[slice] = label[second];
+    }
+    let before = Infinity;
+    for (let slice = 0; slice < PREFILTER_BUCKETS; slice += 1) {
+        const here = least[slice];
+        least[slice] = before;
+        if (here < before) before = here;
+    }
+    return labels.filter((label) => !(least[Math.floor((label[first] - low) * scale)] <= label[second]));
+}
+
+/**
  * The cheaper-and-quicker frontier, by a sweep: labels sorted by `first`, kept while `second` keeps falling.
  * @param {Array<Object>} labels - Labels
  * @param {string} first - Primary axis
  * @param {string} second - Secondary axis
  * @returns {Array<Object>} The frontier, sorted by `first`
  */
-function sweep(labels, first, second) {
-    const sorted = [...labels].sort((a, b) => a[first] - b[first] || a[second] - b[second]);
+export function sweep(labels, first, second) {
+    const sorted = dropBeaten(labels, first, second).sort((a, b) => a[first] - b[first] || a[second] - b[second]);
     const frontier = [];
     let best = Infinity;
     for (const label of sorted) {
