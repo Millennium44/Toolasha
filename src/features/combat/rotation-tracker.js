@@ -247,6 +247,8 @@ export function startRotationTracker() {
                     state.dmgCounter = {};
                     state.critCounter = {};
                     state.playersHP = {};
+                    state.bleeds = {};
+                    state.monsterStrikesBack = {};
                 }
                 battleSeeded = false;
             }

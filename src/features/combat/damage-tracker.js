@@ -1134,6 +1134,8 @@ export default {
                         state.dmgCounter = {};
                         state.critCounter = {};
                         state.playersHP = {};
+                        state.bleeds = {};
+                        state.monsterStrikesBack = {};
                         resetHealingBaselines(healState);
                     }
 

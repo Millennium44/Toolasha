@@ -193,3 +193,160 @@ describe('three players in one fight', () => {
         expect(rows[1].entangle.damage).toBe(321 + 355);
     });
 });
+
+describe('a bleed that lands beside something else', () => {
+    const MAIM = '/abilities/maim';
+    const SMACK = '/abilities/smack';
+    const SPIKE_SHELL = '/abilities/spike_shell';
+    const strike = { effectType: '/ability_effect_types/damage', targetType: 'enemy' };
+    const abilityDetailMap = {
+        [MAIM]: { abilityEffects: [{ ...strike, damageOverTimeRatio: 1, damageOverTimeDuration: 9e9 }] },
+        [SMACK]: { abilityEffects: [strike] },
+        [SPIKE_SHELL]: { abilityEffects: [{ effectType: '/ability_effect_types/buff', targetType: 'self' }] },
+    };
+    const START = 1_000_000;
+    // The tracker tells battles apart by their id
+    let battle = 0;
+    const bleeder = { casting: MAIM, stats: {}, kit: [MAIM] };
+    const tank = { casting: null, stats: { parry: 0.08 }, kit: [SMACK] };
+    const smacker = { casting: SMACK, stats: {}, kit: [SMACK] };
+    const echoer = { casting: SMACK, stats: { echo: 0.1 }, kit: [SMACK] };
+
+    /**
+     * A party facing one monster, through the tracker's own message handlers.
+     * @param {Array<Object>} members - `{casting, stats, kit}`
+     * @param {Object} [sheet] - `{stats, kit}` of the monster
+     * @returns {Object} `state()` sends `new_battle`; `tick(ms, change)` a `battle_updated`; `rows()` is `{slot:action: damage}`
+     */
+    function fight(members, { stats = {}, kit = [] } = {}) {
+        game.data = { abilityDetailMap };
+        battle += 1;
+        const swung = members.map(() => 1);
+        const rung = members.map(() => 0);
+        const monster = { cHP: 100_000, mHP: 100_000, atkCounter: 1, dmgCounter: 0, critCounter: 0 };
+        const abilities = (hrids) => hrids.map((abilityHrid) => ({ abilityHrid }));
+        const state = (now = 0) => {
+            vi.setSystemTime(START + now);
+            monster.dmgCounter = 0;
+            listeners.new_battle({
+                players: Object.fromEntries(
+                    members.map((member, index) => [
+                        index,
+                        {
+                            name: `Player ${index}`,
+                            currentHitpoints: 1000,
+                            preparingAbilityHrid: member.casting || '',
+                            isPreparingAutoAttack: !member.casting,
+                            attackAttemptCounter: swung[index],
+                            damageSplatCounter: rung[index],
+                            combatAbilities: abilities(member.kit),
+                            combatDetails: { combatStats: member.stats },
+                        },
+                    ])
+                ),
+                monsters: {
+                    0: {
+                        name: 'Golem',
+                        currentHitpoints: monster.cHP,
+                        attackAttemptCounter: monster.atkCounter,
+                        combatAbilities: abilities(kit),
+                        combatDetails: { maxHitpoints: monster.mHP, combatStats: stats },
+                    },
+                },
+            });
+        };
+        const tick = (
+            now,
+            { swings = [], present, struck = [], attacks = 0, splats = 0, lost = 0, casting, battleId = battle }
+        ) => {
+            vi.setSystemTime(START + now);
+            swings.forEach((index) => (swung[index] += 1));
+            struck.forEach((index) => (rung[index] += 1));
+            monster.cHP -= lost;
+            monster.atkCounter += attacks;
+            monster.dmgCounter += splats;
+            const pMap = {};
+            for (const index of present) {
+                pMap[index] = { cHP: 1000, cMP: 100, atkCounter: swung[index], dmgCounter: rung[index] };
+            }
+            const preparing = casting ? { abilityHrid: casting } : { isAutoAtk: true };
+            listeners.battle_updated({ battleId, pMap, mMap: { 0: { ...monster, ...preparing } } });
+        };
+        const rows = () =>
+            Object.fromEntries(
+                tracker
+                    .damageBreakdown()
+                    .players.flatMap(({ index, abilities: dealt }) =>
+                        dealt.map(({ action, damage }) => [`${index}:${action.split('/').pop()}`, damage])
+                    )
+            );
+        state(-1000);
+        // A player's attack counter is first read off a tick
+        tick(-500, { present: members.map((_, index) => index) });
+        return { state, tick, rows };
+    }
+
+    test('a due bleed stays the bleeder’s while a thorny monster hits a tank who can parry', () => {
+        const { tick, rows } = fight([bleeder, tank], { stats: { physicalThorns: 0.1 } });
+        tick(0, { swings: [0], present: [0], splats: 1, lost: 300 });
+        tick(3000, { present: [0, 1], struck: [1], attacks: 1, splats: 1, lost: 100 });
+        expect(rows()).toEqual({ '0:maim': 300, '0:dot': 100 });
+        // With no bleed due, the thorns that rang the tank answered a parry
+        tick(4500, { present: [0, 1], struck: [1], attacks: 1, splats: 1, lost: 90 });
+        expect(rows()).toEqual({ '0:maim': 300, '0:dot': 100, '1:auto': 90 });
+    });
+
+    test('a lone parrier’s own due bleed is not a parry when a thorny monster hits them', () => {
+        const { tick, rows } = fight([{ ...bleeder, stats: { parry: 0.08 } }], { stats: { physicalThorns: 0.1 } });
+        tick(0, { swings: [0], present: [0], splats: 1, lost: 300 });
+        tick(3000, { present: [0], struck: [0], attacks: 1, splats: 1, lost: 100 });
+        expect(rows()).toEqual({ '0:maim': 300, '0:dot': 100 });
+    });
+
+    test('a monster’s Spike Shell answers nobody until it has been cast', () => {
+        const { tick, rows } = fight([bleeder, tank], { kit: [SPIKE_SHELL] });
+        const hitOnTank = { present: [0, 1], struck: [1], attacks: 1, splats: 1, lost: 90 };
+        tick(-200, { swings: [0], present: [0], splats: 1 });
+        tick(0, hitOnTank);
+        expect(rows()).toEqual({ '0:maim': 0, '0:dot': 90 });
+        tick(500, { present: [], casting: SPIKE_SHELL });
+        tick(1000, { ...hitOnTank, attacks: 0, struck: [], splats: 0, lost: 0 });
+        expect(rows()).toEqual({ '0:maim': 0, '0:dot': 90 });
+        tick(1500, { present: [], casting: SPIKE_SHELL });
+        tick(2000, { present: [], attacks: 1 });
+        tick(2500, hitOnTank);
+        expect(rows()).toEqual({ '0:maim': 0, '0:dot': 90, '1:auto': 90 });
+    });
+
+    // The hit's own message came 1.8 s late in one recording, so its bleed ticked 1.2 s after it
+    test('a bleed ticking early after a late message is not a swinger’s who has none', () => {
+        const { tick, rows } = fight([smacker, bleeder]);
+        tick(0, { swings: [1], present: [1], splats: 1, lost: 300 });
+        tick(1200, { swings: [0], present: [0, 1], splats: 2, lost: 200 });
+        expect(rows()).toEqual({ '1:maim': 300, '0:smack': 100, '1:dot': 100 });
+    });
+
+    test('nor when the battle is stated again while the bleed runs', () => {
+        const { state, tick, rows } = fight([smacker, bleeder]);
+        tick(0, { swings: [1], present: [1], splats: 1, lost: 300 });
+        state(1000);
+        tick(3000, { swings: [0], present: [0, 1], splats: 2, lost: 200 });
+        expect(rows()).toEqual({ '1:maim': 300, '0:smack': 100, '1:dot': 100 });
+    });
+
+    test('a bleed due from somebody the tick leaves out is not given to those who have none', () => {
+        const { tick, rows } = fight([smacker, tank, bleeder]);
+        tick(0, { swings: [2], present: [2], splats: 1, lost: 300 });
+        tick(3000, { swings: [0], present: [0, 1], splats: 2, lost: 200 });
+        expect(rows()).toEqual({ '2:maim': 300, '0:smack': 100, '2:dot': 100 });
+    });
+
+    test('a battle nothing announced starts with no bleed running', () => {
+        const { tick, rows } = fight([echoer, bleeder]);
+        tick(0, { swings: [1], present: [1], splats: 1, lost: 300 });
+        tick(1000, { present: [], battleId: 'unannounced' });
+        tick(3000, { swings: [0], present: [0, 1], splats: 2, lost: 200, battleId: 'unannounced' });
+        expect(rows()['1:dot']).toBeUndefined();
+        expect(rows()['0:smack']).toBe(200);
+    });
+});

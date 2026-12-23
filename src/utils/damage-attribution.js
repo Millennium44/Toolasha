@@ -306,10 +306,8 @@ export function seedMonsterAttacks(state, index, monster) {
     // A statement is a new monster: nothing is bleeding on it, and only here is its sheet given
     delete (state.bleeds ||= {})[index];
     const stats = monster?.combatDetails?.combatStats;
-    const abilities = Array.isArray(monster?.combatAbilities) ? monster.combatAbilities : [];
-    (state.monsterStrikesBack ||= {})[index] =
-        Boolean(stats && counterStatsOf(stats).strikesBack) ||
-        abilities.some((entry) => [THORNS_REFLECT, RETALIATION_REFLECT].includes(entry?.abilityHrid));
+    // A reflect in its kit strikes nobody back until it is cast, which `attributeTick` watches for
+    (state.monsterStrikesBack ||= {})[index] = Boolean(stats && counterStatsOf(stats).strikesBack);
 
     // Nothing is spent by a statement; this only notes what the monster opens with
     const casts = (state.selfPaid ||= { monsters: newSelfPaidState(), players: newSelfPaidState() }).monsters;
@@ -880,7 +878,7 @@ function swingLabel(action, abilityDetailMap) {
  * @param {Set<string>} hurt - Players who lost health this tick
  * @param {Object} [pMap] - This tick's players
  * @param {Function|Map|Set|Object} [reflecting] - The caller's reflect input
- * @param {boolean} [thorny] - Whether the monster deals damage back when struck
+ * @param {boolean} [thorny] - Whether being struck may be the monster's thorns answering a parry
  * @returns {boolean}
  */
 function couldCounter(state, struck, hurt, pMap, reflecting, thorny = false) {
@@ -1007,6 +1005,14 @@ export function attributeTick(tick, state, options) {
     const { mMap, pMap } = tick || {};
     // Read before the loop below moves the baselines on
     const casting = (state.selfPaid ||= { monsters: newSelfPaidState(), players: newSelfPaidState() });
+    // A monster whose reflect lands on this tick strikes back from the next one
+    const nowReflecting = Object.entries(mMap || {})
+        .filter(
+            ([index, monster]) =>
+                [THORNS_REFLECT, RETALIATION_REFLECT].includes(casting.monsters.casting[index]) &&
+                Number(monster?.atkCounter) > state.monstersAtk?.[index]
+        )
+        .map(([index]) => index);
     const paidBy = {
         monsters: selfPaidHealth(casting.monsters, mMap, (index) => state.monstersHP[index], options?.abilityDetailMap),
         players: selfPaidHealth(casting.players, pMap, (index) => state.playersHP?.[index], options?.abilityDetailMap),
@@ -1123,20 +1129,28 @@ export function attributeTick(tick, state, options) {
         });
     };
 
+    // Those of the players with a bleed due who are in the tick; a tick naming nobody rules nobody out
+    const dueHere = (due) => (present.length ? present.filter((index) => due.has(index)) : [...due]);
     // Real damage with no swing behind it: credited by the rungs like a hit, and
     // carrying no crit, miss or ability of its own
     // Whoever's bleed is due on the monster, else the rungs' answer among those who
     // have anything that bleeds; an unknown build is not ruled out
     const bleedersOf = (due) => {
-        const bleeding = (present.length ? present : [...due]).filter((index) => due.has(index));
-        if (bleeding.length) return bleeding.map((index) => ({ index, weight: 1 / bleeding.length }));
+        const shareOf = (indices) => indices.map((index) => ({ index, weight: 1 / indices.length }));
+        const bleeding = dueHere(due);
+        if (bleeding.length) return shareOf(bleeding);
         // With the abilities readable and no bleed due, a splat left over beside a lone swing is something that
-        // swing did (an Echo of a build never stated), not a bystander's bleed
+        // swing did, if its player may have Echo (a build never stated may): not a bystander's bleed
         const lone = swings.size === 1 && countersKnown && present.length <= collisionThreshold;
-        if (lone && tracksBleeds) return [{ index: [...swings.keys()][0], weight: 1 }];
+        const [swinger] = swings.keys();
+        const stats = state.counterStats?.[swinger];
+        const mayEcho = !stats || (stats.echo && isCast(state.actions[swinger]));
+        if (lone && tracksBleeds && mayEcho) return shareOf([swinger]);
+        // A bleed not known to be due is still somebody's: its hit was reported late, or was never seen
         if (!dotOwners.some(({ index }) => cannotBleed(state, index, abilityDetailMap))) return dotOwners;
         const able = present.filter((index) => !cannotBleed(state, index, abilityDetailMap));
-        return able.length ? able.map((index) => ({ index, weight: 1 / able.length })) : dotOwners;
+        if (able.length) return shareOf(able);
+        return due.size ? shareOf([...due]) : dotOwners;
     };
     const dotTick = (monsterIndex, amount, due) => {
         if (!(amount > 0)) return;
@@ -1228,6 +1242,7 @@ export function attributeTick(tick, state, options) {
             (hasDamageCounter && beforeDamage !== undefined && damageCount < beforeDamage)
         ) {
             delete state.bleeds?.[index];
+            delete state.monsterStrikesBack?.[index];
             continue;
         }
 
@@ -1274,11 +1289,14 @@ export function attributeTick(tick, state, options) {
         // A counter that went backwards is a different monster in the slot, and
         // says nothing about whether this one attacked
         const attackKnown = beforeAttacks !== undefined && Number.isFinite(attacks) && attacks >= beforeAttacks;
+        // A struck player who can parry was probably hit, not parrying: beside a bleed that is due, the
+        // monster's thorns are no evidence of a counter-attack
+        const thorny = state.monsterStrikesBack?.[index] && !dueHere(due).length;
         const isTick =
             countersKnown &&
             attackKnown &&
             (attacks - (spent ? 1 : 0) <= beforeAttacks ||
-                !couldCounter(state, struck, hurt, pMap, reflecting, state.monsterStrikesBack?.[index]));
+                !couldCounter(state, struck, hurt, pMap, reflecting, thorny));
         // Echo repeats a cast as a second splat on the same tick, with one rise of the
         // caster's counter for both (40 of 614 casts in the capture combat-echo.json is cut from),
         // so a rise left over beside a cast by somebody with Echo is that cast's. Anybody else in
@@ -1384,6 +1402,7 @@ export function attributeTick(tick, state, options) {
             events.push(counterEvent(owner, index, countedChange, crit));
         }
     }
+    for (const index of nowReflecting) (state.monsterStrikesBack ||= {})[index] = true;
     return events;
 }
 
