@@ -2214,6 +2214,8 @@ describe('the tier-opening message', () => {
         const serverStart = Date.parse(NEW_GUILD_BATTLE.combatStartTime);
         vi.setSystemTime(serverStart + 415);
         game.wsHandlers.new_guild_battle(NEW_GUILD_BATTLE);
+        // The fight view opened a while into the tier: what the boss lost unwatched is nobody's here
+        vi.setSystemTime(serverStart + 60_000);
         game.wsHandlers[GUILD_BATTLE_MESSAGE]({
             ...GUILD_BATTLE_TICKS[0],
             mMap: { 0: { cHP: 10_000, mHP: 429_000, dmgCounter: 5 } },
@@ -3902,6 +3904,73 @@ describe('reflect and unattributed damage on the spectated stream', () => {
             kills: 0,
             unownedKills: 0,
         });
+    });
+});
+
+describe('what the trial meter hands to attribution', () => {
+    const at = new Date('2026-11-02T22:00:10Z').getTime();
+    const bleeds = [
+        { effectType: '/ability_effect_types/damage', damageOverTimeRatio: 1, damageOverTimeDuration: 9e9 },
+    ];
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(at);
+        game.clientData = { abilityDetailMap: { '/abilities/maim': { abilityEffects: bleeds } } };
+        game.storedRoster = null;
+        guildTrialDamage.storedRoster = null;
+        guildTrialDamage.initialize();
+        guildTrialDamage.reset();
+    });
+
+    afterEach(() => {
+        guildTrialDamage.cleanup();
+        vi.useRealTimers();
+        game.clientData = {};
+    });
+
+    const tick = (seconds, pMap, mMap) => {
+        vi.setSystemTime(at + seconds * 1000);
+        game.wsHandlers[GUILD_BATTLE_MESSAGE](buildGuildBattleUpdated('opening', { pMap, mMap }));
+    };
+    const member = (atkCounter, over = {}) => ({ cHP: 2398, mHP: 2398, cMP: 2000, atkCounter, dmgCounter: 0, ...over });
+    // The opening message states 325,600 health, no splats, and one attack begun
+    const boss = (cHP, dmgCounter) => ({ 0: { cHP, mHP: 325_600, atkCounter: 1, dmgCounter, critCounter: 0 } });
+    const damageOf = (index) => guildTrialDamage.tally[index]?.damage || 0;
+
+    test('the first hit of a tier counts', () => {
+        game.wsHandlers.new_guild_battle(buildNewGuildBattle());
+        tick(1, { 0: member(1) }, {});
+        tick(2, { 0: member(2) }, boss(325_000, 1));
+
+        expect(guildTrialDamage.breakdown().team.damage).toBe(600);
+        expect(damageOf(0)).toBe(600);
+    });
+
+    test('a tier joined after hits have landed does not count them again', () => {
+        const [opening] = buildNewGuildBattle().monsters;
+        game.wsHandlers.new_guild_battle(
+            buildNewGuildBattle({ monsters: [{ ...opening, currentHitpoints: 300_000, damageSplatCounter: 40 }] })
+        );
+        tick(1, { 0: member(1) }, {});
+        tick(2, { 0: member(2) }, boss(299_400, 41));
+
+        expect(guildTrialDamage.tally[0]).toMatchObject({ damage: 600, hits: 1 });
+    });
+
+    test('a first hit after a quiet opening counts, and health lost before the view opened does not', () => {
+        game.wsHandlers.new_guild_battle(buildNewGuildBattle());
+        tick(4, { 0: member(2) }, boss(325_000, 1));
+        expect(damageOf(0)).toBe(600);
+
+        // Opened a minute in, and the first tick names no monster
+        game.wsHandlers.new_guild_battle(buildNewGuildBattle({ tier: 2, wave: 2 }));
+        tick(64, { 0: member(2) }, {});
+        tick(65, { 0: member(3) }, boss(200_000, 90));
+        // The first tier's 600 and nothing more
+        expect(guildTrialDamage.breakdown().totalDamage).toBe(600);
+        tick(66, { 0: member(4) }, boss(199_300, 91));
+        expect(guildTrialDamage.breakdown().totalDamage).toBe(1300);
     });
 });
 

@@ -106,7 +106,9 @@ import {
     foldEvents,
     foldTeam,
     newAttributionState,
+    clearBattle,
     noteActions,
+    seedBattle,
 } from '../../utils/damage-attribution.js';
 import { guildLoadoutCapture } from './guild-loadout-capture.js';
 import guildTrialAbilities from './guild-trial-abilities.js';
@@ -1042,6 +1044,8 @@ class GuildTrialDamage {
         /** True while the saved tally is being read: until it is decided, the copy on disk is the better one */
         this._liveLoading = false;
         this.state = newAttributionState();
+        /** When the opening message set the monsters' baselines, and those no tick has named since */
+        this.opened = null;
         this.support = newSupportState();
         this.tally = {};
         this.names = {};
@@ -1542,8 +1546,10 @@ class GuildTrialDamage {
             if (newFight || battleId !== this.guildBattleId || tier !== this.tier) {
                 this._newSpectatedWave(battleId, tier, now, { newFight, arriving: data.players });
                 // As the personal path does: the roster's combat stats say who
-                // can Parry or reflect, which tells a bleed from a counter-attack
-                noteActions(this.state, data.players || {});
+                // can Parry or reflect, which tells a bleed from a counter-attack, and the
+                // monsters' health is what the first hit on each is measured against
+                seedBattle(this.state, data);
+                this.opened = { at: now, unseen: new Set(Object.keys(data.monsters || {})) };
             } else if (this._isRedeal(slotIds, wave)) {
                 // The same battle and tier stated again with its slots dealt to
                 // different characters, or a new wave number. The live tally is
@@ -1551,7 +1557,8 @@ class GuildTrialDamage {
                 // occupant, so the wave so far banks under the names it was
                 // earned by before the roster below relabels those slots
                 this._newSpectatedWave(battleId, tier, now, { newFight: false, arriving: data.players });
-                noteActions(this.state, data.players || {});
+                seedBattle(this.state, data);
+                this.opened = { at: now, unseen: new Set(Object.keys(data.monsters || {})) };
             }
             if (startMs !== null && (this.fightStartMs === null || startMs < this.fightStartMs)) {
                 this.fightStartMs = startMs;
@@ -2324,6 +2331,7 @@ class GuildTrialDamage {
             // A different battle, or a different wave of the same one. Either way
             // the units on screen are not the units the baselines describe
             if (!sameWave) this._newSpectatedWave(battleId, tier, now);
+            this._dropUnwatched(data.mMap, now);
             // A stream that went quiet and is ticking again was unwatched, not
             // over; a new wave after the game's end is the next fight. Either way
             // the measurement runs again, without the silence counted as fighting
@@ -2752,6 +2760,27 @@ class GuildTrialDamage {
     }
 
     /**
+     * Make a first sighting of a monster that lost health while nobody was watching.
+     *
+     * The opening message comes with the fight view shut too, and what was lost before the view
+     * opened is nobody's in this tick. A quiet opening looks different: 4 of 125 recorded battles
+     * had no tick for 2 to 4.6 s, and then one hit, so a single splat still counts.
+     *
+     * @param {Object} mMap - The tick's monsters
+     * @param {number} now - ms since epoch
+     */
+    _dropUnwatched(mMap, now) {
+        if (!this.opened) return;
+        for (const [index, monster] of Object.entries(mMap || {})) {
+            if (!this.opened.unseen.delete(index) || now - this.opened.at <= MAX_TICK_GAP_MS) continue;
+            const splats = Number(monster?.dmgCounter) - this.state.dmgCounter[index];
+            if (splats <= 1) continue;
+            delete this.state.monstersHP[index];
+            delete this.state.dmgCounter[index];
+        }
+    }
+
+    /**
      * Drop every per-slot baseline a wave boundary invalidates.
      *
      * Every wave — a tier change included — re-deals the party's slots, and an
@@ -2772,18 +2801,13 @@ class GuildTrialDamage {
      * by someone else's stats.
      */
     _resetWaveBaselines() {
-        this.state.monstersHP = {};
-        this.state.monstersMaxHP = {};
-        this.state.dmgCounter = {};
-        this.state.critCounter = {};
+        clearBattle(this.state);
+        this.opened = null;
         this.state.playersAtk = {};
         this.state.playersMP = {};
         this.state.actions = {};
         this.state.party = {};
         this.state.lastSwing = null;
-        // Read by the reflect rung as "hurt this tick"; a re-dealt slot compared
-        // to its last occupant's health would read as struck
-        this.state.playersHP = {};
         this.reflectCasts = {};
         this.bossDebuffs = newBossDebuffState();
         this.support.lastHP = {};
@@ -4023,7 +4047,7 @@ class GuildTrialDamage {
             this._resetWaveBaselines();
 
             const players = data?.players || {};
-            noteActions(this.state, players);
+            seedBattle(this.state, data);
 
             // Rebuilt rather than merged: an index is a slot in this fight
             this.names = {};
