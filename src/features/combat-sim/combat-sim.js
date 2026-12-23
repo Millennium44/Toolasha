@@ -34,12 +34,15 @@ class CombatSim {
 
         this.isInitialized = true;
 
-        combatSimUI.buildPanel();
+        // The panel is large and most sessions never open it: it is built the first time it is asked for
+        combatSimUI.buildOnDemand = true;
+        // A panel left open comes back without a press
+        combatSimUI.reopenWhenReady(() => this.isInitialized);
 
         registerCommand({
             name: 'Combat Simulator',
             hint: 'Simulate a fight',
-            run: () => combatSimUI.toggle(),
+            run: () => this._toggle(),
         });
 
         // Watch for the combat panel appearing and inject the button
@@ -64,6 +67,12 @@ class CombatSim {
         );
     }
 
+    /** Show or hide the panel, building it on first use. */
+    _toggle() {
+        combatSimUI.buildPanel();
+        combatSimUI.toggle();
+    }
+
     /**
      * Inject the Combat Sim toggle button into a combat panel
      * @param {HTMLElement} combatPanel - The combat panel element
@@ -81,7 +90,7 @@ class CombatSim {
         }
 
         const button = createSimTabButton('Combat Sim', BUTTON_CLASS, () => {
-            combatSimUI.toggle();
+            this._toggle();
         });
 
         tabsContainer.appendChild(button);
@@ -100,6 +109,7 @@ class CombatSim {
 
             cancelSimulation();
             cancelAllZonesSimulation();
+            combatSimUI.buildOnDemand = false;
             combatSimUI.destroy();
 
             // Remove all injected buttons

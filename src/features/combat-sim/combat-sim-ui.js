@@ -13091,7 +13091,9 @@ class CombatSimUI {
      * @returns {boolean} False when the panel is not built or the item drops nowhere in combat
      */
     openSeek(itemHrid) {
-        if (!this.panel || !itemHrid) return false;
+        if (!itemHrid) return false;
+        if (this.buildOnDemand) this.buildPanel();
+        if (!this.panel) return false;
         this._populateSeekItems();
         const item = this._seekItems.find((entry) => entry.itemHrid === itemHrid);
         if (!item) return false;
@@ -13101,6 +13103,17 @@ class CombatSimUI {
         const input = this.panel.querySelector('#mwi-csim-seek-input');
         if (input) input.value = item.name;
         return true;
+    }
+
+    /**
+     * Build the panel if the page was left with it up, before anything has asked for it. The build's own
+     * `restore()` shows it.
+     * @param {() => boolean} stillWanted - False once the feature has been switched off again
+     */
+    reopenWhenReady(stillWanted) {
+        reopenIfLeftOpen(GEOMETRY_KEY, () => {
+            if (stillWanted()) this.buildPanel();
+        });
     }
 
     /**

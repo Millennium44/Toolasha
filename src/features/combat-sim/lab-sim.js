@@ -25,12 +25,21 @@ class LabSim {
 
         this.isInitialized = true;
 
-        labSimUI.buildPanel();
+        // The panel is large and most sessions never open it: it is built the first time it is asked for.
+        // Two things ask without a press on the Lab Sim button: a labyrinth tile, and a panel left open
+        this._openRequestHandler = (event) => {
+            // Once built, the panel listens for itself
+            if (labSimUI.panel) return;
+            labSimUI.buildPanel();
+            labSimUI.openPreconfigured(event.detail || {});
+        };
+        document.addEventListener('mwi-labsim-open', this._openRequestHandler);
+        labSimUI.reopenWhenReady(() => this.isInitialized);
 
         registerCommand({
             name: 'Lab Simulator',
             hint: 'Simulate a labyrinth run',
-            run: () => labSimUI.toggle(),
+            run: () => this._toggle(),
         });
 
         const unregister = domObserver.onClass('LabSimButton', 'LabyrinthPanel_tabsComponentContainer', (node) => {
@@ -61,7 +70,7 @@ class LabSim {
         if (!innerContainer) return;
 
         const button = createSimTabButton('Lab Sim', BUTTON_CLASS, () => {
-            labSimUI.toggle();
+            this._toggle();
         });
 
         innerContainer.appendChild(button);
@@ -83,6 +92,12 @@ class LabSim {
         }
     }
 
+    /** Show or hide the panel, building it on first use. */
+    _toggle() {
+        labSimUI.buildPanel();
+        labSimUI.toggle();
+    }
+
     /**
      * Whether a Lab Sim run, upgrade analysis or verification is in progress.
      * @returns {boolean} True while one is going
@@ -98,6 +113,7 @@ class LabSim {
                 unregister();
             }
             this.unregisterHandlers = [];
+            document.removeEventListener('mwi-labsim-open', this._openRequestHandler);
 
             cancelSimulation();
             labSimUI.destroy();

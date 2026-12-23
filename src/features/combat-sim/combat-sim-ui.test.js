@@ -4731,6 +4731,40 @@ describe('runs waiting for live player profiles', () => {
         expect(ui.openSeek('/items/nothing')).toBe(false);
     });
 
+    test('openSeek builds a panel nothing has opened yet, while the feature is on', () => {
+        ui.destroy();
+        expect(ui.openSeek('/items/nothing')).toBe(false);
+        expect(ui.panel).toBeNull();
+
+        ui.buildOnDemand = true;
+        try {
+            ui.openSeek('/items/nothing');
+            expect(ui.panel).not.toBeNull();
+        } finally {
+            ui.buildOnDemand = false;
+        }
+    });
+
+    test('reopenWhenReady brings back a panel left open, and nothing else', async () => {
+        ui.destroy();
+        ui.reopenWhenReady(() => true);
+        await Promise.resolve();
+        expect(ui.panel).toBeNull();
+
+        mocks.wasOpen = true;
+        try {
+            ui.reopenWhenReady(() => false);
+            await Promise.resolve();
+            expect(ui.panel).toBeNull();
+
+            ui.reopenWhenReady(() => true);
+            await Promise.resolve();
+            expect(ui.panel.style.display).toBe('flex');
+        } finally {
+            mocks.wasOpen = false;
+        }
+    });
+
     test('rapid Single Sim clicks start only one worker run', async () => {
         configureSingle();
 

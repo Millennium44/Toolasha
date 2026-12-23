@@ -629,6 +629,22 @@ describe('the Lab Sim panel remembers where it was left', () => {
         expect(ui.panel.style.display).toBe('none');
     });
 
+    test('a panel left open is built and reopened before anything asks for it', async () => {
+        geometry.wasOpen = true;
+
+        ui.reopenWhenReady(() => false);
+        await Promise.resolve();
+        expect(ui.panel).toBeNull();
+
+        const show = vi.spyOn(ui, 'show');
+        ui.reopenWhenReady(() => true);
+        await Promise.resolve();
+        expect(ui.panel.style.display).toBe('flex');
+        // Shown by the build's own restore, once
+        expect(show).toHaveBeenCalledTimes(1);
+        expect(geometry.openCalls).toEqual([]);
+    });
+
     test('but a panel left open comes back up', async () => {
         // A refresh mid-analysis used to lose the panel entirely, which is what
         // reversed the original "a simulator opens when asked" choice

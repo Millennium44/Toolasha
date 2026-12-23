@@ -13389,6 +13389,17 @@ class LabSimUI {
     }
 
     /**
+     * Build the panel if the page was left with it up, before anything has asked for it. The build's own
+     * `restore()` shows it.
+     * @param {() => boolean} stillWanted - False once the feature has been switched off again
+     */
+    reopenWhenReady(stillWanted) {
+        reopenIfLeftOpen(GEOMETRY_KEY, () => {
+            if (stillWanted()) this.buildPanel();
+        });
+    }
+
+    /**
      * Reopen if the page was left with this panel up.
      *
      * The waiting is `panel-geometry.js`'s: the answer lives in IndexedDB, which
