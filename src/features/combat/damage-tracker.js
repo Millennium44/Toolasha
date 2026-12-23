@@ -1052,6 +1052,9 @@ export default {
                     if (!adoptable) {
                         beginRun();
                         names = {};
+                        // Another run may be another difficulty, with other bars. Not in beginRun: the
+                        // panel's Reset keeps the fight on screen, whose bars are still right
+                        monsterHealth = {};
                     }
                 }
                 sessionKey = key || sessionKey;

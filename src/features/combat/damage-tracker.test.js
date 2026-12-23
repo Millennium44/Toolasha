@@ -221,6 +221,28 @@ describe('the fight on screen', () => {
         vi.useRealTimers();
     });
 
+    test('a new run at another difficulty takes its own health bars, and a reset keeps them', () => {
+        const at = (combatStartTime, maxHitpoints) =>
+            listeners.new_battle({
+                combatStartTime,
+                players: { 0: { name: 'You', isPreparingAutoAttack: true } },
+                monsters: { 0: { name: 'Eye', combatDetails: { maxHitpoints }, currentHitpoints: maxHitpoints } },
+            });
+        const bar = () => battleBreakdown().enemies['0'].maxHP;
+
+        at('2026-08-03T01:00:00Z', 7600);
+        // The same run: a weakened spawn does not lower the bar
+        at('2026-08-03T01:00:00Z', 7000);
+        expect(bar()).toBe(7600);
+
+        at('2026-08-03T02:00:00Z', 1800);
+        expect(bar()).toBe(1800);
+
+        // Same fight still on screen after the panel's Reset
+        tracker.resetDamageTracker();
+        expect(bar()).toBe(1800);
+    });
+
     test('health is seeded by the battle statement and kept current by ticks', () => {
         announce();
 

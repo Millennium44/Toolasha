@@ -11,6 +11,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Spike Shell and Retribution damage is credited to the ability, and Echo hits to the ability that echoed.
 - Health a monster pays for its own ability no longer counts as your damage (up to 11% of a fight).
 - In a party, bleeds, parry counters and reflects go to whoever dealt them.
+- "DPS based off enemy HPs" no longer reads far too high after you switch a zone to a lower difficulty.
 - The DPS graph no longer opens with a spike after the game was in the background.
 - Floating combat text shows each monster's first hit and marks reflects and bleeds.
 
