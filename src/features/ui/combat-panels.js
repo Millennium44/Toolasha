@@ -849,7 +849,7 @@ function patchChildren(parent, blocks) {
 const MIN_RATE_SECONDS = 5;
 
 /** What a counter-attack row is called; its action key is `counter:<kind>` */
-const COUNTER_LABELS = { 'counter:parry': 'Parry counters', 'counter:thorns': 'Retaliation and thorns' };
+const COUNTER_LABELS = { 'counter:parry': 'Parry counters' };
 
 /**
  * The ability rows with the counter-attacks taken out of the rows they are filed in and given rows of their
@@ -889,13 +889,9 @@ function splitCounters(abilities, counters) {
  */
 function abilityCells(ability) {
     const attempts = ability.hits + ability.misses;
-    // Thorns counters are counted by the splat too: damage that answered a blow, with no swing of one's own
-    const thorns = ability.action === 'counter:thorns';
-    const reflected =
-        thorns || (attempts === 0 && ability.damage > 0 && (ability.reflects > 0 || isReflectRow(ability)));
-    const splats = thorns ? ability.hits : ability.reflects;
+    const reflected = attempts === 0 && ability.damage > 0 && (ability.reflects > 0 || isReflectRow(ability));
     let count = wholeCount(attempts);
-    if (reflected) count = splats > 0 ? `↩ ${wholeCount(splats)}` : '—';
+    if (reflected) count = ability.reflects > 0 ? `↩ ${wholeCount(ability.reflects)}` : '—';
     return [
         { text: `• ${COUNTER_LABELS[ability.action] || actionLabel(ability.action)}` },
         { text: abilityRateText(ability), color: ROW_COLORS.good },

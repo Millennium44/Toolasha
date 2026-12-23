@@ -419,19 +419,6 @@ describe('what the panels add over their tiles', () => {
         collapseDpsRows();
     });
 
-    test('a thorns counter row counts its splats and claims no hit or crit', () => {
-        const [you] = state.breakdown.players;
-        you.abilities = [{ action: 'auto', damage: 900000, hits: 90, crits: 18, misses: 10 }];
-        you.counters = { auto: { thorns: { damage: 100000, hits: 10, crits: 4, misses: 0 } } };
-        dpsPanel.show();
-        collapseDpsRows();
-        dpsPanel.bodyEl.querySelector('[title*="per-ability"]').click();
-        const row = [...dpsPanel.bodyEl.children].find((el) => el.textContent.startsWith('• Retaliation and thorns'));
-
-        expect([...row.children].map((cell) => cell.textContent).slice(3, 7)).toEqual(['↩ 10', '—', '—', '—']);
-        collapseDpsRows();
-    });
-
     test('session time is split per player once somebody has died, and adds up', () => {
         state.breakdown = {
             ...state.breakdown,

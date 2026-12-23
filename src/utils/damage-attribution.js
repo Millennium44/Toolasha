@@ -1238,8 +1238,8 @@ export function attributeTick(tick, state, options) {
         action: swingLabel(state.actions[owner.index], abilityDetailMap),
     });
     // A parry answers with an auto-attack whatever its player was casting. `counter` marks the blows that
-    // are known to have answered an attack, so a meter can show them apart: `parry`, or `thorns` for one
-    // who cannot parry and strikes back when struck
+    // are known to be a parry's, so a meter can show them apart. A blow from one who strikes back when struck
+    // is not marked: on every recording it is as likely their own reflect ability's
     const counterEvent = (owner, monsterIndex, change, isCrit, answered) => {
         const event = swingEvent(owner, monsterIndex, change, isCrit);
         const stats = state.counterStats?.[owner.index];
@@ -1248,8 +1248,7 @@ export function attributeTick(tick, state, options) {
         const labelled = parried && isCast(event.action) ? { ...event, action: 'auto' } : event;
         if (!own || !answered) return labelled;
         if (stats?.parry) return { ...labelled, counter: 'parry' };
-        const landed = struck.has(owner.index) || hurt.has(owner.index);
-        return stats?.strikesBack && landed ? { ...labelled, counter: 'thorns' } : labelled;
+        return labelled;
     };
     // A landed hit of an ability that bleeds starts one; a second hit is a second bleed
     const noteBleed = (owner, monsterIndex, amount) => {
