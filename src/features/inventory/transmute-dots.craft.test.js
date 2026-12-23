@@ -432,7 +432,7 @@ describe('both halves', () => {
         await start(ore);
         expect(colorsOf(ore)).toEqual(colors);
         const both = [...ore.querySelectorAll('.toolasha-transmute-dot')];
-        expect(both.map((dot) => dot.style.top)).toEqual(['15px', '25px']);
+        expect(both.map((dot) => dot.style.top)).toEqual(['15px', '23px']);
         for (const dot of both) expect(dot.title).toMatch(order);
     });
 

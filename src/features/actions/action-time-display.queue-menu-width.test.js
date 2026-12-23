@@ -278,7 +278,9 @@ describe('compact rows on a phone', () => {
         const css = styleText();
 
         expect(css).toMatch(/\.mwi-queue-action-profit br \{\s*display: none;/);
-        expect(css).toMatch(/> \[class\*="QueuedActions_text__"\] \{[^}]*text-overflow: ellipsis;/);
+        // On the name's own span: the game keeps the box around it a flex row, where text-overflow does nothing
+        expect(css).toMatch(/\[class\*="QueuedActions_text__"\] > span:last-of-type \{[^}]*text-overflow: ellipsis;/);
+        expect(css).toMatch(/:has\(> \.mwi-queue-action-profit br\) > \[class\*="mwi-queue-"\] \{\s*font-size: /);
         expect(css).toMatch(/Button_warning__"\] \{[^}]*overflow: visible !important;/);
     });
 

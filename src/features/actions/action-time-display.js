@@ -320,12 +320,18 @@ const QUEUE_EDIT_MENU_CSS = `
         column-gap: 5px;
         font-size: 12px;
     }
-    /* The name gives way, ellipsized (full text in its title), so the count stays beside it on line one */
+    /* The name gives way, ellipsized (full text in its title), so the count stays beside it on line one. The game
+       lays this box out as flex (number, icon, name, loadout) with a rule ours does not outrank, so the ellipsis
+       belongs on the name's own span */
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="QueuedActions_text__"] {
-        display: block;
         flex: 1000 1 0%;
         min-width: 4em;
         max-width: max-content;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+    .${COMPACT_MENU} [class*="QueuedActions_text__"] > span:last-of-type {
+        min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -347,6 +353,16 @@ const QUEUE_EDIT_MENU_CSS = `
     }
     .${COMPACT_MENU} .mwi-queue-value-label {
         display: none;
+    }
+    /* A Coinify row carries Cash as well, the one line two that is too wide: a little tighter, so XP stays on it */
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"]:has(> .mwi-queue-action-profit br) {
+        column-gap: 4px;
+    }
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"]:has(> .mwi-queue-action-profit br) > [class*="mwi-queue-"] {
+        font-size: 9.5px !important;
+    }
+    .${COMPACT_MENU} .mwi-queue-action-profit br + span {
+        margin-left: 4px;
     }
 }
 /* The game's delete button is 18x17: a finger gets about 30px, without the button taking any more of the row */

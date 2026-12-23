@@ -318,7 +318,7 @@ function createDot(place) {
     Object.assign(dot.style, {
         position: 'absolute',
         // Below the stack price in that corner, above the count
-        top: `${15 + place * 10}px`,
+        top: `${15 + place * 8}px`,
         right: '3px',
         width: '8px',
         height: '8px',

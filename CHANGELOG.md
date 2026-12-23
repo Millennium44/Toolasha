@@ -10,6 +10,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 An inventory item worth more both crafted and through alchemy now gets both dots, the better-paying one on top. Hovering either still lists both.
 
+### Phone screens tidied up
+
+- Compact queue rows stay on two lines, long names shorten with "…", and the delete button is easier to hit.
+- Alchemy History, the Combat Sim results, the Goal Planner and the Dungeon Tracker fit the screen and keep their close buttons.
+- Close, minimize and drag buttons on Toollennium's panels are big enough for a finger.
+
+### Enhancement Tracker has a close button
+
+An × in its header hides it, and the "∑ Tracker" button on the Enhancing page brings it back.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
