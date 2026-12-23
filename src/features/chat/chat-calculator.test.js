@@ -127,6 +127,13 @@ describe('calculate', () => {
         expect(formatResult(0.00001)).toBe('0.00001');
     });
 
+    test('a zero never carries a minus sign', () => {
+        expect(calculate('0*-5')).toBe('0');
+        expect(calculate('-5*0=')).toBe('-5*0=0');
+        expect(calculate('0/-3')).toBe('0');
+        expect(formatResult(-0.00001)).toBe('-0.00001');
+    });
+
     test('a result past twelve digits keeps every digit', () => {
         expect(calculate('1234567890123-1')).toBe('1,234,567,890,122');
         expect(calculate('9007199254740990+1')).toBe('9,007,199,254,740,991');
