@@ -15,6 +15,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
+import storage from '../../core/storage.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { pruneTombstones, stampAfter, tombstoneStamp, unionTombstones } from '../../utils/deletion-tombstones.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
@@ -328,7 +329,14 @@ async function writeGoalsChecked(clean, removals = []) {
         const graves = [...(Array.isArray(held) ? held : []).filter(isGoalTombstone), ...removals];
         const stored = [...clean, ...graves];
         goalsRecord.set(mergeGoalLists(stored, stored));
-        saved = (await goalsRecord.save()) === true;
+        const saving = goalsRecord.save();
+        // The panel draws the added or removed goal only once this answers, so the queued write is sent now
+        // rather than after the three-second debounce. Still a queued write: one that fails stays in the queue
+        // for the next flush, which an immediate write would not
+        storage.flushAll?.({ countFailures: false })?.catch((error) => {
+            console.warn('[GoalPlanner] Flushing the goal list failed:', error);
+        });
+        saved = (await saving) === true;
     } catch (error) {
         console.error('[GoalPlanner] Saving goals failed:', error);
     }
