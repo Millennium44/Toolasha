@@ -109,6 +109,31 @@ describe('the fight clock', () => {
         expect(play(messages)).toBeCloseTo(2 + 2);
     });
 
+    test('a tick from a monster in the middle of a wipe does not make the wait count', () => {
+        const messages = [
+            [1000, { ...battle(1000), players: { 0: { currentHitpoints: 500 } } }],
+            [3000, { ...tick(), pMap: { 0: { cHP: 0 } } }],
+            // The 15 s respawn, cut by two monster ticks: only what is under 5 s from the death counts
+            [7000, tick()],
+            [11_000, tick()],
+            [15_000, tick()],
+            [18_000, { ...tick(), pMap: { 0: { cHP: 500 } } }],
+            [19_000, tick()],
+        ];
+        expect(play(messages)).toBeCloseTo(2 + 4 + 1);
+    });
+
+    test('a member who left the fight does not keep a wiped party alive', () => {
+        const players = { 0: { currentHitpoints: 500 }, 1: { currentHitpoints: 500 } };
+        const messages = [
+            [1000, { ...battle(1000), players }],
+            [2000, { ...tick(), pMap: { 1: { cHP: 500, leftCombat: true } } }],
+            [3000, { ...tick(), pMap: { 0: { cHP: 0, leftCombat: false } } }],
+            [12_000, tick()],
+        ];
+        expect(play(messages)).toBeCloseTo(2);
+    });
+
     test('one member down in a living party does not stop the clock', () => {
         const players = { 0: { currentHitpoints: 500 }, 1: { currentHitpoints: 500 } };
         const messages = [

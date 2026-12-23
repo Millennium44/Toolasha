@@ -14,14 +14,14 @@
  *   them arrive, and the damage is a health difference across the gap: time and
  *   damage belong together. A dropped socket ends in a fresh `new_battle`, which
  *   restates the health as well as the time, so that gap counts for neither.
- * - A long wait with the whole party down does not: a solo respawn goes 9 s without
- *   a tick.
+ * - A long wait with the whole party down does not: a solo respawn takes 15 s, 9 of
+ *   them without a tick. Members who left the fight are not waited for.
  */
 
 /** The longest gap counted; past it nothing says the same fight was still being watched */
 export const MAX_FIGHT_GAP_MS = 60_000;
 
-/** The longest gap counted while everybody in the party is dead */
+/** How long after everybody in the party died still counts, however many ticks that wait is cut into */
 export const MAX_DOWN_GAP_MS = 5000;
 
 /** The longest gap counted after every monster seen is dead, in a battle whose roster was never stated */
@@ -29,7 +29,8 @@ const MAX_UNSURE_GAP_MS = 2000;
 
 /**
  * A clock that has seen nothing yet.
- * @returns {{lastAt: number, battleId: *, announced: boolean, rosterKnown: boolean, health: Object, party: Object}}
+ * @returns {{lastAt: number, battleId: *, announced: boolean, rosterKnown: boolean, health: Object,
+ *   party: Object, downAt: number|null}}
  */
 export function newFightClock() {
     return {
@@ -44,6 +45,8 @@ export function newFightClock() {
         health: {},
         /** Player slot → its latest health */
         party: {},
+        /** When the whole party was first seen dead, null while somebody lives */
+        downAt: null,
     };
 }
 
@@ -54,14 +57,15 @@ function allDown(health) {
 }
 
 /**
- * Keep the health a message states.
+ * Keep the health a message states. Somebody who left the fight is nobody it can wait for.
  * @param {Object} health - Slot → health, mutated
  * @param {Object} units - A tick's `mMap` or `pMap`
  */
 function noteHealth(health, units) {
     for (const [slot, unit] of Object.entries(units || {})) {
         const value = Number(unit?.cHP ?? unit?.currentHitpoints);
-        if (Number.isFinite(value)) health[slot] = value;
+        if (unit?.leftCombat === true) delete health[slot];
+        else if (Number.isFinite(value)) health[slot] = value;
     }
 }
 
@@ -80,6 +84,7 @@ export function noteFightStart(clock, data, now) {
     }
     clock.party = {};
     noteHealth(clock.party, data?.players);
+    clock.downAt = allDown(clock.party) ? now : null;
     clock.lastAt = now;
 }
 
@@ -98,6 +103,7 @@ export function advanceFightClock(clock, data, now) {
     if (!sameBattle) {
         clock.health = {};
         clock.party = {};
+        clock.downAt = null;
         clock.rosterKnown = false;
     }
     clock.announced = false;
@@ -105,15 +111,16 @@ export function advanceFightClock(clock, data, now) {
 
     // Read before this tick's health goes in: the blow that ends a gap may be the last kill
     const over = allDown(clock.health);
-    const down = allDown(clock.party);
+    const waited = clock.downAt === null ? 0 : now - clock.downAt;
     noteHealth(clock.health, data?.mMap);
     noteHealth(clock.party, data?.pMap);
+    clock.downAt = allDown(clock.party) ? (clock.downAt ?? now) : null;
 
     const gap = now - clock.lastAt;
     clock.lastAt = now;
     if (!sameBattle) return { ms: 0, untimed: false };
 
-    let limit = down ? MAX_DOWN_GAP_MS : MAX_FIGHT_GAP_MS;
+    let limit = waited >= MAX_DOWN_GAP_MS ? 0 : MAX_FIGHT_GAP_MS;
     if (over) limit = clock.rosterKnown ? 0 : MAX_UNSURE_GAP_MS;
     return { ms: gap > 0 && gap < limit ? gap : 0, untimed: gap >= limit };
 }
