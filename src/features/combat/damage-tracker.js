@@ -1026,7 +1026,8 @@ export default {
                 noteActions(state, players);
                 noteCasts(players);
                 noteSheets(players);
-                noteReflectBuffs(reflect, players);
+                noteReflectCasts(reflect, players, Date.now());
+                noteReflectBuffs(reflect, players, dataManager.getInitClientData?.()?.abilityDetailMap);
                 seedHealingState(healState, players);
 
                 // Player health is the reflect rung's "hurt this tick" baseline.
@@ -1202,7 +1203,7 @@ export default {
                 // A map on this tick is what is on the unit now, so it is read
                 // before the thorns it may explain
                 const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
-                noteReflectBuffs(reflect, data?.pMap);
+                noteReflectBuffs(reflect, data?.pMap, abilityDetailMap);
                 const events = attributeTick(data, state, {
                     // A hit landing while a buff or heal is prepared is the
                     // auto-attack before it, not the buff's damage

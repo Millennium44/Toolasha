@@ -1,11 +1,10 @@
 /**
  * Which reflect is up, and which source said so.
  *
- * The buff map is the better witness and the one nobody has seen on a live
- * personal payload, so the cases worth pinning are the hand-over between the two
- * sources: a map that can be read wins, a slot with no map or game data that
- * cannot join an entry to an ability falls back to the remembered cast, and
- * every answer records which of them gave it.
+ * `new_battle` states the buff map and no tick does, so the cases worth pinning are
+ * the hand-over between the two sources: a map overrules the casts seen before it, a
+ * cast that lands after it overrules the map, a slot with no readable map has only
+ * its casts, and every answer records which of them gave it.
  */
 
 import { describe, test, expect, beforeEach } from 'vitest';
@@ -65,18 +64,18 @@ describe('the buff map', () => {
         const state = newReflectState();
         noteReflectCasts(state, { 0: { abilityHrid: SPIKE } }, NOW - 1000);
         // The map says the buff is gone although the cast was a second ago
-        noteReflectBuffs(state, { 0: { combatBuffMap: {} } });
+        noteReflectBuffs(state, { 0: { combatBuffMap: {} } }, DETAILS);
         expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
         expect(state.sources['0']).toBe('buffMap');
 
         // And says it is up although no cast was ever seen
-        noteReflectBuffs(state, { 1: { combatBuffMap: spikeBuff(1000) } });
+        noteReflectBuffs(state, { 1: { combatBuffMap: spikeBuff(1000) } }, DETAILS);
         expect(reflectingFor(state, NOW, DETAILS)('1')).toBe(SPIKE);
     });
 
     test('a tick that does not restate a unit’s map keeps the last one', () => {
         const state = newReflectState();
-        noteReflectBuffs(state, { 0: { combatBuffMap: spikeBuff(1000) } });
+        noteReflectBuffs(state, { 0: { combatBuffMap: spikeBuff(1000) } }, DETAILS);
         noteReflectBuffs(state, { 0: { cHP: 10 } });
         expect(reflectingFor(state, NOW, DETAILS)('0')).toBe(SPIKE);
     });
@@ -98,7 +97,7 @@ describe('the remembered cast', () => {
 
     test('stands in for a map the game data cannot join to an ability', () => {
         const state = newReflectState();
-        noteReflectBuffs(state, { 0: { combatBuffMap: spikeBuff(1000) } });
+        noteReflectBuffs(state, { 0: { combatBuffMap: spikeBuff(1000) } }, {});
         noteReflectCasts(state, { 0: { preparingAbilityHrid: SPIKE } }, NOW - 1000);
         expect(reflectingFor(state, NOW, {})('0')).toBe(SPIKE);
         expect(state.sources['0']).toBe('castWindow');
@@ -111,11 +110,67 @@ describe('the remembered cast', () => {
     });
 });
 
+describe('a cast that lands while the battle runs', () => {
+    const land = (state, at) => {
+        noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: SPIKE } }, at - 300);
+        noteReflectCasts(state, { 0: { atkCounter: 5, isAutoAtk: true } }, at);
+    };
+
+    test('is the newer word than the map the battle opened with', () => {
+        const state = newReflectState();
+        noteReflectBuffs(state, { 0: { combatBuffMap: spikeBuff(35_000) } }, DETAILS);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
+        land(state, NOW - 1000);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBe(SPIKE);
+        expect(state.sources['0']).toBe('castWindow');
+    });
+
+    test('starts when it lands, not when it is prepared', () => {
+        const state = newReflectState();
+        noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: SPIKE } }, NOW - 300);
+        noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: SPIKE } }, NOW - 100);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
+    });
+
+    test('lasts what the ability data says', () => {
+        const state = newReflectState();
+        const short = structuredClone(DETAILS);
+        short[SPIKE].abilityEffects[0].buffs[0].duration = 10e9;
+        land(state, NOW - 15_000);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBe(SPIKE);
+        expect(reflectingFor(state, NOW, short)('0')).toBeNull();
+    });
+
+    test('counts when the battle opened with it half cast', () => {
+        const state = newReflectState();
+        const opening = { 0: { attackAttemptCounter: 9, preparingAbilityHrid: SPIKE, combatBuffMap: {} } };
+        noteReflectCasts(state, opening, NOW - 100);
+        noteReflectBuffs(state, opening, DETAILS);
+        noteReflectCasts(state, { 0: { atkCounter: 10 } }, NOW - 50);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBe(SPIKE);
+    });
+
+    test('is dropped by the next battle’s map, which says what is really up', () => {
+        const state = newReflectState();
+        land(state, NOW - 1000);
+        noteReflectBuffs(state, { 0: { combatBuffMap: {} } }, DETAILS);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
+    });
+
+    test('another ability landing starts nothing', () => {
+        const state = newReflectState();
+        noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: SPIKE } }, NOW - 900);
+        noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: '/abilities/toughness' } }, NOW - 600);
+        noteReflectCasts(state, { 0: { atkCounter: 5 } }, NOW - 300);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
+    });
+});
+
 describe('what a console check reads', () => {
     test('reflect damage is charged to the source that answered', () => {
         const state = newReflectState();
         noteReflectCasts(state, { 0: { abilityHrid: SPIKE } }, NOW - 1000);
-        noteReflectBuffs(state, { 1: { combatBuffMap: spikeBuff(1000) } });
+        noteReflectBuffs(state, { 1: { combatBuffMap: spikeBuff(1000) } }, DETAILS);
         const reflecting = reflectingFor(state, NOW, DETAILS);
         reflecting('0');
         reflecting('1');

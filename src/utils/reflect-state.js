@@ -6,23 +6,25 @@
  * it: thorns move a monster's hit counter exactly like a swing, so only the
  * wearer's buff state tells the two apart.
  *
- * ## Two sources, and which one answered is recorded
+ * ## Two sources, the newer one answers, and which one it was is recorded
  *
- * - **The buff map.** A personal `battle_updated` can carry a unit's
- *   `combatBuffMap` — the complete list of what is on it, replacing the last one
- *   (`combat-unit-buff-bars.js` reads it the same way) — and `new_battle` states
- *   every player's. An entry joins back to its ability through
+ * - **The buff map.** `new_battle` states every player's `combatBuffMap`, the
+ *   complete list of what is on them. An entry joins back to its ability through
  *   `effectForBuff`, and a reflect entry that has not expired is the answer.
- * - **A remembered cast.** Without a map for the slot, or without game data that
- *   declares a buff for either reflect ability, a reflect is taken to be up for
- *   {@link REFLECT_WINDOW_MS} after the slot was last seen preparing one. On a
- *   57-slot trial trace the recasts land at a p90 of 32.7 s and thorns-shaped
- *   ticks up to 32.8 s after a cast; this window beat KikiMeter's same-tick
- *   marker against the game's own totals (1.164% against 1.199% error).
+ * - **A cast that landed.** A tick never restates the map: 0 of 4,591 on eight solo
+ *   recordings, so a recast in mid-battle is only visible as a cast. It lands when
+ *   the caster's attack counter rises with the reflect prepared going into the tick,
+ *   and the buff starts there: of 19 landings recorded, 14 were stated by the next map
+ *   as starting 0.03 to 0.05 s before the tick, 3 earlier (their messages came late) and
+ *   2 by none. It then lasts what the ability data says.
  *
- * The buff-map reading was never checked against a live personal payload — the
- * recorded fixtures carry no `combatBuffMap` — so every answer notes which source
- * gave it, and a caller can expose that for a live check.
+ * A map says what was on the unit when it was stated, so it overrules every cast
+ * seen before it, and a cast that landed after it is the newer word.
+ *
+ * Where a slot's attack counter is not streamed, being seen preparing a reflect
+ * stands in for the landing. {@link REFLECT_WINDOW_MS} is how long one is taken to
+ * last without a stated duration: on a 57-slot trial trace the recasts land at a p90
+ * of 32.7 s and thorns-shaped ticks up to 32.8 s after a cast.
  */
 
 import { abilityEffects, effectForBuff } from './ability-effects.js';
@@ -39,14 +41,19 @@ const NANOSECONDS_PER_SECOND = 1e9;
 
 /**
  * A fresh reflect state.
- * @returns {{buffMaps: Object, casts: Object, sources: Object, damage: {buffMap: number, castWindow: number}}}
+ * @returns {{buffMaps: Object, casts: Object, preparing: Object, attacks: Object, sources: Object,
+ *   damage: {buffMap: number, castWindow: number}}}
  */
 export function newReflectState() {
     return {
         /** Player index → the last `combatBuffMap` stated for the slot */
         buffMaps: {},
-        /** Player index → `{hrid, at}`, the last reflect seen being prepared */
+        /** Player index → `{hrid, at, landed}`, the last reflect cast since the slot's map was stated */
         casts: {},
+        /** Player index → the ability being prepared, null for anything else */
+        preparing: {},
+        /** Player index → the last attack counter seen */
+        attacks: {},
         /** Player index → `'buffMap'` or `'castWindow'`, whichever last answered for the slot */
         sources: {},
         /** Reflect damage credited, by the source that said the reflect was up */
@@ -58,24 +65,29 @@ export function newReflectState() {
  * Keep the buff maps a message states.
  *
  * A unit the message does not mention, or mentions without a map, keeps what it
- * had: a tick is a patch, not a census.
+ * had: a tick is a patch, not a census. A map this module can read replaces the
+ * casts seen before it, which is why a caller notes casts first.
  *
  * @param {Object} state - From {@link newReflectState}, mutated
  * @param {Object} units - `new_battle`'s `players` or a tick's `pMap`
+ * @param {Object} [abilityDetailMap] - Game data; without it no map can be read
  */
-export function noteReflectBuffs(state, units) {
+export function noteReflectBuffs(state, units, abilityDetailMap) {
+    const readable = buffMapReadable(abilityDetailMap);
     for (const [index, unit] of Object.entries(units || {})) {
         const map = unit?.combatBuffMap;
-        if (map && typeof map === 'object') state.buffMaps[index] = map;
+        if (!map || typeof map !== 'object') continue;
+        state.buffMaps[index] = map;
+        if (readable) delete state.casts[index];
     }
 }
 
 /**
- * Remember who is preparing a reflect.
+ * Remember whose reflect landed.
  *
- * Called after attribution, like `noteActions`: a tick naming Spike Shell says
- * it is about to be cast, and every later sighting refreshes the time, so the
- * last one lands close to the cast itself.
+ * Called after attribution, like `noteActions`: the tick a cast lands on is not
+ * yet under the reflect it applies. Call it with a `new_battle` too, before
+ * {@link noteReflectBuffs}: a battle can open with the cast half done.
  *
  * @param {Object} state - From {@link newReflectState}, mutated
  * @param {Object} units - A tick's `pMap` or `new_battle`'s `players`
@@ -83,8 +95,20 @@ export function noteReflectBuffs(state, units) {
  */
 export function noteReflectCasts(state, units, now) {
     for (const [index, unit] of Object.entries(units || {})) {
+        const attacks = Number(unit?.atkCounter ?? unit?.attackAttemptCounter);
+        const prepared = state.preparing[index];
+        if (Number.isFinite(attacks)) {
+            if (REFLECT_ABILITIES.has(prepared) && attacks > state.attacks[index]) {
+                state.casts[index] = { hrid: prepared, at: now, landed: true };
+            }
+            state.attacks[index] = attacks;
+        }
+
         const hrid = unit?.abilityHrid || unit?.preparingAbilityHrid;
-        if (REFLECT_ABILITIES.has(hrid)) state.casts[index] = { hrid, at: now };
+        if (REFLECT_ABILITIES.has(hrid) && !Number.isFinite(attacks)) state.casts[index] = { hrid, at: now };
+        // An entry naming neither an ability nor an auto-attack says nothing about what is prepared
+        if (hrid) state.preparing[index] = hrid;
+        else if (unit?.isAutoAtk || unit?.isPreparingAutoAttack) state.preparing[index] = null;
     }
 }
 
@@ -127,6 +151,21 @@ export function reflectFromBuffMap(buffMap, now, abilityDetailMap) {
 }
 
 /**
+ * Whether a remembered cast's buff is still up.
+ * @param {{hrid: string, at: number, landed: boolean}} [cast] - From `state.casts`
+ * @param {number} now - ms since epoch
+ * @param {Object} [abilityDetailMap] - Game data
+ * @returns {boolean}
+ */
+function castStillUp(cast, now, abilityDetailMap) {
+    if (!cast) return false;
+    const buffs = cast.landed ? abilityEffects(cast.hrid, abilityDetailMap)?.selfBuffs || [] : [];
+    const stated = Math.max(0, ...buffs.map((buff) => Number(buff.durationSeconds) || 0));
+    const window = stated ? stated * 1000 : REFLECT_WINDOW_MS;
+    return now >= cast.at && now - cast.at <= window;
+}
+
+/**
  * The `reflecting` callback for one tick.
  *
  * @param {Object} state - From {@link newReflectState}; `sources` is mutated
@@ -138,13 +177,15 @@ export function reflectingFor(state, now, abilityDetailMap) {
     const readable = buffMapReadable(abilityDetailMap);
     return (index) => {
         const map = state.buffMaps[index];
-        if (map && readable) {
-            state.sources[index] = 'buffMap';
-            return reflectFromBuffMap(map, now, abilityDetailMap);
-        }
-        state.sources[index] = 'castWindow';
+        const mapped = Boolean(map && readable);
         const cast = state.casts[index];
-        return cast && now - cast.at >= 0 && now - cast.at <= REFLECT_WINDOW_MS ? cast.hrid : null;
+        // Only casts newer than the map are left, so one that landed is the newer word
+        if (castStillUp(cast, now, abilityDetailMap)) {
+            state.sources[index] = 'castWindow';
+            return cast.hrid;
+        }
+        state.sources[index] = mapped ? 'buffMap' : 'castWindow';
+        return mapped ? reflectFromBuffMap(map, now, abilityDetailMap) : null;
     };
 }
 
