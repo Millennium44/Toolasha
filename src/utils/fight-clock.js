@@ -16,6 +16,13 @@
  *   restates the health as well as the time, so that gap counts for neither.
  * - A long wait with the whole party down does not: a solo respawn takes 15 s, 9 of
  *   them without a tick. Members who left the fight are not waited for.
+ * - A frozen page handles its queued messages in one burst, so their arrival times
+ *   say nothing: a battle that starts and ends inside the burst would take no time,
+ *   and past `MAX_FIGHT_GAP_MS` the whole freeze would be dropped. Once a burst is
+ *   recognized, each tick in it with somebody to fight counts as the session's
+ *   average tick instead, never more than the freeze lasted. Only what was
+ *   delivered is counted, so a lost stretch of a socket or a sleep adds nothing. A
+ *   reconnect arrives on a new socket and is never a backlog.
  */
 
 /** The longest gap counted; past it nothing says the same fight was still being watched */
@@ -24,13 +31,25 @@ export const MAX_FIGHT_GAP_MS = 60_000;
 /** How long after everybody in the party died still counts, however many ticks that wait is cut into */
 export const MAX_DOWN_GAP_MS = 5000;
 
+/** A silence this long may be a frozen page rather than a quiet fight */
+export const STALL_MIN_MS = 4000;
+
+/** Messages handled closer together than this after a silence were queued behind it */
+const BURST_GAP_MS = 100;
+
+/** How many messages must follow the silence that closely before it is called a backlog */
+const BURST_MIN_MESSAGES = 4;
+
+/** Ticks a session must have timed before their average stands in for a queued one */
+const MIN_AVERAGE_TICKS = 20;
+
 /** The longest gap counted after every monster seen is dead, in a battle whose roster was never stated */
 const MAX_UNSURE_GAP_MS = 2000;
 
 /**
  * A clock that has seen nothing yet.
  * @returns {{lastAt: number, battleId: *, announced: boolean, rosterKnown: boolean, health: Object,
- *   party: Object, downAt: number|null}}
+ *   party: Object, downAt: number|null, timedMs: number, timedTicks: number, socket: Object|null, run: Object|null}}
  */
 export function newFightClock() {
     return {
@@ -47,7 +66,47 @@ export function newFightClock() {
         party: {},
         /** When the whole party was first seen dead, null while somebody lives */
         downAt: null,
+        /** Fighting time of the ticks that had somebody to fight, and how many they were */
+        timedMs: 0,
+        timedTicks: 0,
+        /** The socket the last message came over, where the caller names it */
+        socket: null,
+        /** The messages that have followed a silence closely, null when the last one did not */
+        run: null,
     };
+}
+
+/**
+ * Note when a message arrived, and whether it belongs to a burst behind a silence.
+ * @param {Object} clock - From {@link newFightClock}, mutated
+ * @param {number} now - When it arrived, ms
+ * @param {Object} [socket] - The socket it came over
+ */
+function noteArrival(clock, now, socket) {
+    // Another socket is a reconnect: what was sent meanwhile is lost, not queued
+    const reconnected = Boolean(socket && clock.socket && socket !== clock.socket);
+    if (socket) clock.socket = socket;
+    if (reconnected) clock.run = null;
+    if (reconnected || clock.lastAt <= 0) return;
+    const gap = now - clock.lastAt;
+    if (gap >= STALL_MIN_MS) {
+        clock.run = {
+            gap,
+            at: now,
+            followers: 0,
+            ticks: 0,
+            counted: 0,
+            battle: false,
+            estimating: false,
+            // The average as it stood before the silence: the burst's own arrival gaps are not evidence
+            timedMs: clock.timedMs,
+            timedTicks: clock.timedTicks,
+        };
+    } else if (clock.run && gap >= 0 && gap < BURST_GAP_MS) {
+        clock.run.followers += 1;
+    } else {
+        clock.run = null;
+    }
 }
 
 /** @param {Object} health - Slot → health @returns {boolean} Whether somebody is known and nobody is alive */
@@ -83,8 +142,13 @@ export function monstersDown(clock) {
  * @param {Object} clock - From {@link newFightClock}, mutated
  * @param {Object} data - `new_battle` payload
  * @param {number} now - When it arrived, ms
+ * @param {Object} [socket] - The socket it came over, so a reconnect is not read as a frozen page
  */
-export function noteFightStart(clock, data, now) {
+export function noteFightStart(clock, data, now, socket) {
+    noteArrival(clock, now, socket);
+    // Not the message the silence ended on: a new battle whose ticks follow at once is one freeze or an
+    // ordinary opening, and only a later one says fights were queued
+    if (clock.run?.followers > 0) clock.run.battle = true;
     clock.announced = true;
     clock.rosterKnown = true;
     clock.health = {};
@@ -98,16 +162,71 @@ export function noteFightStart(clock, data, now) {
 }
 
 /**
+ * A tick's time, once the burst it may belong to is taken into account.
+ *
+ * A burst is called a backlog when a battle began inside it, or when its silence was past what the
+ * clock counts and it has delivered half the messages such a stretch holds. The second rule keeps a
+ * device clock stepping forward, followed by a party's ordinary flurry of ticks, from being billed.
+ * A shorter freeze within one battle is already timed by its arrival gaps.
+ *
+ * @param {Object} clock - From {@link newFightClock}, mutated
+ * @param {number} now - When the tick arrived, ms
+ * @param {number} ms - What the arrival gap counts
+ * @param {boolean} alive - Whether there was somebody to fight and somebody fighting
+ * @returns {number|null} The time to count instead, which may be negative where the silence was
+ *   already counted whole; null to count `ms`
+ */
+function backlogTime(clock, now, ms, alive) {
+    const run = clock.run;
+    if (!run) {
+        if (alive) {
+            clock.timedMs += ms;
+            clock.timedTicks += 1;
+        }
+        return null;
+    }
+
+    const before = run.counted;
+    if (alive) run.ticks += 1;
+    if (!run.estimating) {
+        run.counted += ms;
+        const backlog =
+            run.followers >= BURST_MIN_MESSAGES &&
+            run.timedTicks >= MIN_AVERAGE_TICKS &&
+            (run.battle ||
+                (run.gap >= MAX_FIGHT_GAP_MS && run.followers * run.timedMs >= (run.gap / 2) * run.timedTicks));
+        if (!backlog) {
+            if (alive) {
+                clock.timedMs += ms;
+                clock.timedTicks += 1;
+            }
+            return null;
+        }
+        run.estimating = true;
+        clock.timedMs = run.timedMs;
+        clock.timedTicks = run.timedTicks;
+    }
+
+    const average = run.timedMs / run.timedTicks;
+    const credit = Math.min(run.ticks * average, run.gap + Math.max(0, now - run.at));
+    run.counted = credit;
+    return credit - before;
+}
+
+/**
  * Advance the clock by one tick.
  *
  * @param {Object} clock - From {@link newFightClock}, mutated
  * @param {Object} data - `battle_updated` payload
  * @param {number} now - When it arrived, ms
- * @returns {{ms: number, untimed: boolean}} Fighting time since the last tick or the battle's start,
- *   and whether this tick follows an uncounted gap inside one battle, so a rate should leave its
- *   damage out too
+ * @param {Object} [socket] - The socket it came over
+ * @returns {{ms: number, untimed: boolean, stallGap: (number|undefined)}} Fighting time since the last tick or the
+ *   battle's start, and whether this tick follows an uncounted gap inside one battle, so a rate should
+ *   leave its damage out too. On the tick that recognizes a backlog, `ms` settles the whole burst (and
+ *   may be negative) and `stallGap` is the silence before it
  */
-export function advanceFightClock(clock, data, now) {
+export function advanceFightClock(clock, data, now, socket) {
+    noteArrival(clock, now, socket);
     const sameBattle = clock.announced || (clock.lastAt > 0 && data?.battleId === clock.battleId);
     if (!sameBattle) {
         clock.health = {};
@@ -120,6 +239,7 @@ export function advanceFightClock(clock, data, now) {
 
     // Read before this tick's health goes in: the blow that ends a gap may be the last kill
     const over = allDown(clock.health);
+    const fighting = !over && clock.downAt === null;
     const waited = clock.downAt === null ? 0 : now - clock.downAt;
     noteHealth(clock.health, data?.mMap);
     noteHealth(clock.party, data?.pMap);
@@ -127,9 +247,15 @@ export function advanceFightClock(clock, data, now) {
 
     const gap = now - clock.lastAt;
     clock.lastAt = now;
-    if (!sameBattle) return { ms: 0, untimed: false };
-
     let limit = waited >= MAX_DOWN_GAP_MS ? 0 : MAX_FIGHT_GAP_MS;
     if (over) limit = clock.rosterKnown ? 0 : MAX_UNSURE_GAP_MS;
-    return { ms: gap > 0 && gap < limit ? gap : 0, untimed: gap >= limit };
+    const ms = sameBattle && gap > 0 && gap < limit ? gap : 0;
+    const untimed = sameBattle && gap >= limit;
+
+    const wasEstimating = clock.run?.estimating === true;
+    const queued = backlogTime(clock, now, ms, fighting);
+    if (queued === null) return { ms, untimed };
+    const settled = { ms: queued, untimed: untimed && !fighting };
+    if (!wasEstimating) settled.stallGap = clock.run.gap;
+    return settled;
 }

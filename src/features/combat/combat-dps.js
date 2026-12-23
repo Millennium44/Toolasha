@@ -82,8 +82,8 @@ class CombatDPS {
         if (!config.getSetting('combatDps', true)) return;
         this.isInitialized = true;
 
-        this.battleHandler = (data) => this._onBattleUpdated(data);
-        this.newBattleHandler = (data) => this._onNewBattle(data);
+        this.battleHandler = (data, context) => this._onBattleUpdated(data, context?.socket);
+        this.newBattleHandler = (data, context) => this._onNewBattle(data, context?.socket);
         webSocketHook.on('battle_updated', this.battleHandler);
         webSocketHook.on('new_battle', this.newBattleHandler);
     }
@@ -121,15 +121,16 @@ class CombatDPS {
      * carry into the next room's different monsters and players.
      *
      * @param {Object} data - `new_battle` payload
+     * @param {Object} [socket] - The socket it came over
      */
-    _onNewBattle(data) {
+    _onNewBattle(data, socket) {
         try {
             // Every labyrinth room is battle 1 and so is the first zone battle after one, so the falling battle id
             // that marks a new run never comes: the change of place marks it instead
             const inLabyrinth = isLabyrinthFightActive();
             if (this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth) this.reset();
             this.inLabyrinth = inLabyrinth;
-            noteFightStart(this.clock, data, Date.now());
+            noteFightStart(this.clock, data, Date.now(), socket);
             for (const [slot, monster] of Object.entries(data?.monsters || {})) {
                 const hp = Number(
                     monster?.currentHitpoints ?? monster?.combatDetails?.currentHitpoints ?? monster?.cHP
@@ -175,8 +176,9 @@ class CombatDPS {
     /**
      * Fold one combat tick into the running totals.
      * @param {Object} data - `battle_updated` payload
+     * @param {Object} [socket] - The socket it came over
      */
-    _onBattleUpdated(data) {
+    _onBattleUpdated(data, socket) {
         try {
             const now = Date.now();
             const battleId = data?.battleId;
@@ -223,7 +225,8 @@ class CombatDPS {
             if (this.partySlots.size > this.partySize) this.partySize = this.partySlots.size;
 
             // From the battle's start to its last kill; the respawn between is no fight
-            this.seconds += advanceFightClock(this.clock, data, now).ms / 1000;
+            // Negative on the tick that recognizes a frozen page's backlog, after a count was zeroed mid-burst
+            this.seconds = Math.max(0, this.seconds + advanceFightClock(this.clock, data, now, socket).ms / 1000);
         } catch (error) {
             console.error('[CombatDPS] Reading a combat tick failed:', error);
         }

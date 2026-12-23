@@ -69,7 +69,7 @@ import {
     reflectSummary,
 } from '../../utils/reflect-state.js';
 import { advanceFightClock, monstersDown, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
-import { newTimeSplit, noteInterval } from '../../utils/time-split.js';
+import { newTimeSplit, noteInterval, retractStall } from '../../utils/time-split.js';
 import {
     createLiveSessionPersister,
     isRestorable,
@@ -1022,7 +1022,7 @@ export default {
             }
         };
 
-        onNewBattle = (data) => {
+        onNewBattle = (data, context) => {
             try {
                 announced = true;
                 const players = data?.players || {};
@@ -1071,7 +1071,7 @@ export default {
                     players,
                     roster: true,
                 });
-                noteFightStart(clock, data, Date.now());
+                noteFightStart(clock, data, Date.now(), context?.socket);
                 seedBattle(state, data);
                 noteCasts(players);
                 noteSheets(players);
@@ -1130,7 +1130,7 @@ export default {
             }
         };
 
-        onBattleUpdated = (data) => {
+        onBattleUpdated = (data, context) => {
             try {
                 const now = Date.now();
 
@@ -1303,7 +1303,8 @@ export default {
 
                 // From the battle's start to its last kill; the respawn between is no fight
                 const over = monstersDown(clock);
-                const counted = advanceFightClock(clock, data, now).ms;
+                const { ms: counted, stallGap } = advanceFightClock(clock, data, now, context?.socket);
+                if (stallGap) retractStall(timeSplit, stallGap);
                 noteInterval(timeSplit, { now, fought: counted, over, players: data?.pMap });
                 const fought = counted / 1000;
                 seconds += fought;
@@ -1313,7 +1314,7 @@ export default {
                     if (lost > 0) team.taken = (team.taken || 0) + lost;
                 }
                 team.takenSeconds = (team.takenSeconds || 0) + fought;
-                battle.seconds += fought;
+                battle.seconds = Math.max(0, battle.seconds + fought);
                 persister.note();
             } catch (error) {
                 console.error('[DamageTracker] Reading a combat tick failed:', error);

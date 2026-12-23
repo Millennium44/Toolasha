@@ -11,7 +11,7 @@
  * time comes out of whichever part the interval was, so that each player's parts still add up.
  */
 
-import { MAX_FIGHT_GAP_MS } from './fight-clock.js';
+import { MAX_FIGHT_GAP_MS, STALL_MIN_MS } from './fight-clock.js';
 
 /**
  * A split that has seen nothing yet.
@@ -25,11 +25,24 @@ export function newTimeSplit() {
         span: 0,
         /** Respawn waits, ms */
         wait: 0,
+        /** The last long silence counted as a wait, ms, taken back if it proves to be a frozen page */
+        longWait: 0,
         /** Player slot → true while dead */
         down: {},
         /** Player slot → `{inFight, inWait}`: ms dead, by the part of the session it came out of */
         players: {},
     };
+}
+
+/**
+ * Take back a long silence counted as a respawn wait, once it proves to have held fights.
+ * @param {Object} split - From {@link newTimeSplit}, mutated
+ * @param {number} gap - The silence before the backlog, ms
+ */
+export function retractStall(split, gap) {
+    if (split.longWait !== gap) return;
+    split.wait -= gap;
+    split.longWait = 0;
 }
 
 /**
@@ -55,7 +68,10 @@ export function noteInterval(split, { now, fought, over, players, roster = false
     else if (gap > 0 && gap < MAX_FIGHT_GAP_MS && (over || allDown)) part = 'inWait';
 
     if (part) {
-        if (part === 'inWait') split.wait += gap;
+        if (part === 'inWait') {
+            split.wait += gap;
+            if (gap >= STALL_MIN_MS) split.longWait = gap;
+        }
         for (const slot of known) {
             if (!split.down[slot]) continue;
             const row = (split.players[slot] ||= { inFight: 0, inWait: 0 });
