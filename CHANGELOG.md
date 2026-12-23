@@ -221,9 +221,9 @@ Enhancing XP/hr and the Dungeon Tracker open inside the screen on a phone, inste
 
 ### Alchemy history counts big drops in full
 
-- A transmute that gives many of an item, such as 800 star fragments from a Mirror of Protection, was saved as one. In a batch, failures could also count as successes.
-- Decomposing charms that list their output twice, and enhanced Enhancer's or Celestial gear, saves the right successes and essence.
-- A device on an older version can no longer mark a correct session unreliable through sync. Sessions already saved with wrong counts are not changed.
+- A transmute that gives many of an item, such as 800 star fragments from a Mirror of Protection, was saved as one. In a batch, failures could also count as successes. Inputs/Jackpot counts such a drop once.
+- Decomposing charms that list their output twice, and enhanced Enhancer's gear or a Celestial Enhancer, saves the right successes and essence.
+- A device on an older version can no longer mark a correct session unreliable through sync or an imported backup. Sessions already saved with wrong counts are not changed.
 
 ### Restored alchemy sessions stay
 
