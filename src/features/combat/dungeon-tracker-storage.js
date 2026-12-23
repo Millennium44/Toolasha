@@ -5,6 +5,7 @@
 
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
+import config from '../../core/config.js';
 import { clockOffsetMs, serverNow } from '../../core/server-clock.js';
 import { RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
@@ -1004,6 +1005,22 @@ export function currentCharacter() {
     };
 }
 
+/**
+ * The characters of this account that have been played on it, as the settings roster lists them.
+ *
+ * @returns {Promise<Array<{id: string, name: string}>|null>} Null when the roster could not be read or is empty:
+ *   a run recorded by one of the account's characters then cannot be told from a friend's
+ */
+async function accountCharacters() {
+    try {
+        const roster = await config.getKnownCharacters();
+        return Array.isArray(roster) && roster.length > 0 ? roster : null;
+    } catch (error) {
+        console.warn('[DungeonTrackerStorage] Could not read the known characters:', error);
+        return null;
+    }
+}
+
 class DungeonTrackerStorage {
     constructor() {
         this.unifiedStoreName = RUNS_STORE; // Unified storage for all runs
@@ -1822,10 +1839,12 @@ class DungeonTrackerStorage {
      * under its own identity and owner (what tombstones and other devices
      * know it by), and takes only what it lacks: a tier, dungeon or wave times.
      *
-     * Two exceptions add the run beside the stored copy: a run of the current
-     * character's whose stored copy is somebody else's, which would otherwise
-     * be missing from "This character", and two copies inside one file, which
-     * a backup gives back as it held them.
+     * Two exceptions add the run beside the stored copy: a run of any of this
+     * account's characters whose stored copy is not theirs, which would
+     * otherwise be missing from that character's "This character", and two
+     * copies inside one file, which a backup gives back as it held them.
+     * With no roster to tell the account's characters from friends, only a
+     * copy by the same recorder is matched.
      *
      * A run whose identity is currently tombstoned is left out rather than
      * revived: an import restoring a run the user deliberately deleted would
@@ -1867,6 +1886,8 @@ class DungeonTrackerStorage {
         const incoming = Array.isArray(runs) ? runs : [];
         if (incoming.length === 0) return { added: 0, alreadyPresent: 0, ok: true };
 
+        // Before the load, so nothing below awaits between reading the list and changing it
+        const roster = await accountCharacters();
         const loaded = await this._loadRuns();
         if (!loaded) {
             console.warn('[DungeonTrackerStorage] Import refused: the stored history could not be read first');
@@ -1906,14 +1927,20 @@ class DungeonTrackerStorage {
             else storedByEnd.set(key, [run]);
         }
         const asker = currentCharacter();
-        const isMine = (run) => runMatchesCharacter(run, asker.id, asker.name);
+        // Whether keeping only the stored copy would take the run out of one of the account's characters' history
+        const hidesRun = (stored, run) =>
+            roster === null
+                ? run.recordedBy == null || String(run.recordedBy) !== String(stored.recordedBy)
+                : [asker, ...roster].some(
+                      ({ id, name }) => runMatchesCharacter(run, id, name) && !runMatchesCharacter(stored, id, name)
+                  );
         const storedCopyOf = (run) => {
             const team = comparableTeam(run?.teamKey);
             if (team === null) return null;
             const slot = endSlot(run);
             for (const near of [slot, slot - 1, slot + 1]) {
                 const copy = (storedByEnd.get(`${team}|${near}`) || []).find(
-                    (stored) => isSameRunRecordedTwice(stored, run) && (isMine(stored) || !isMine(run))
+                    (stored) => isSameRunRecordedTwice(stored, run) && !hidesRun(stored, run)
                 );
                 if (copy) return copy;
             }

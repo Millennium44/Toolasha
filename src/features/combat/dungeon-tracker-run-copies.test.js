@@ -6,7 +6,14 @@
  */
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ saved: {}, settings: new Map(), ws: {}, characterId: 'me', characterName: 'Alice' }));
+const game = vi.hoisted(() => ({
+    saved: {},
+    settings: new Map(),
+    ws: {},
+    characterId: 'me',
+    characterName: 'Alice',
+    roster: [],
+}));
 
 vi.mock('../../core/storage.js', () => ({
     default: {
@@ -57,6 +64,7 @@ vi.mock('../../core/config.js', () => ({
         // Toolasha's chat timestamps on: a line is redrawn as "[08-04 10:00:05]"
         getSetting: (key) => key === 'chat_24hrTimestamps',
         getSettingValue: (_key, fallback) => fallback,
+        getKnownCharacters: async () => game.roster,
     },
 }));
 vi.mock('./dungeon-run-attempt-setting.js', () => ({ recordingAttempts: () => false }));
@@ -107,6 +115,7 @@ async function freshDevice(characterId = 'me', characterName = 'Alice') {
     game.saved = {};
     game.characterId = characterId;
     game.characterName = characterName;
+    game.roster = [{ id: 'me', name: 'Alice' }];
     document.body.innerHTML = '';
 }
 
@@ -342,6 +351,45 @@ describe('what is never taken for the same run', () => {
         await store.importRuns([chat({ recordedBy: 'friend' })]);
         expect(await store.importRuns([run({ recordedBy: 'me' })])).toEqual({ added: 1, alreadyPresent: 0, ok: true });
         expect(await store.getRunsForCharacter('mine')).toHaveLength(1);
+    });
+
+    describe('a run another character of this account recorded', () => {
+        const mine = () => chat({ recordedBy: 'me', recordedByName: 'Alice' });
+        const alts = () => run({ recordedBy: '77', recordedByName: 'Bob' });
+
+        test('is added, or that character’s own history would not show it', async () => {
+            game.roster = [
+                { id: 'me', name: 'Alice' },
+                { id: '77', name: 'Bob' },
+            ];
+            await store.importRuns([mine()]);
+            expect(await store.importRuns([alts()])).toEqual({ added: 1, alreadyPresent: 0, ok: true });
+            // Once, however often the file is imported
+            expect(await store.importRuns([alts()])).toMatchObject({ added: 0, alreadyPresent: 1 });
+            Object.assign(game, { characterId: 77, characterName: 'Bob' });
+            expect(await store.getRunsForCharacter('mine')).toHaveLength(1);
+        });
+
+        test('is added when it says who recorded it only by the names in its team', async () => {
+            game.roster = [
+                { id: 'me', name: 'Alice' },
+                { id: '77', name: 'Bob' },
+            ];
+            await store.importRuns([mine()]);
+            expect(await store.importRuns([run()])).toMatchObject({ added: 1 });
+        });
+
+        test('is added while the account’s characters are unknown, and a second copy by one recorder is not', async () => {
+            game.roster = [];
+            await store.importRuns([mine()]);
+            expect(await store.importRuns([alts()])).toMatchObject({ added: 1 });
+            expect(await store.importRuns([run({ recordedBy: 'me' })])).toMatchObject({ added: 0, alreadyPresent: 1 });
+        });
+
+        test('a friend’s copy is still not added', async () => {
+            await store.importRuns([mine()]);
+            expect(await store.importRuns([alts()])).toMatchObject({ added: 0, alreadyPresent: 1 });
+        });
     });
 
     test('a file’s own two copies of a run come back as the backup held them', async () => {
