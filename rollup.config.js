@@ -6,6 +6,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join, normalize } from 'path';
 import { sliceForkChangelog } from './scripts/changelog-slice.js';
+import captureGlobalsPlugin from './scripts/capture-globals.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -842,6 +843,7 @@ const devConfig = {
         // code can be smoke-tested in-game before a release ships it. Off by
         // default so ordinary dev builds stay readable.
         ...(process.env.MINIFY ? [terser(terserOptions(devHeader))] : []),
+        captureGlobalsPlugin(),
     ],
 };
 
@@ -961,7 +963,7 @@ const prodEntrypoint = {
     // plugins — just the same minification as the libraries. Its userscript
     // header rides in as terser's preamble so the `// ==UserScript==` block
     // stays first and intact (see terserOptions).
-    plugins: [terser(terserOptions(entrypointHeader))],
+    plugins: [terser(terserOptions(entrypointHeader)), captureGlobalsPlugin()],
 };
 
 /**
@@ -1258,6 +1260,7 @@ const prodConfig = [
                 // which the unminified sim/combat/ui bundles exceeded. The
                 // library's own banner survives on its @license line.
                 terser(terserOptions()),
+                captureGlobalsPlugin(),
             ],
         };
     }),

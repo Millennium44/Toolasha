@@ -69,6 +69,10 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 - The Cost Summary's finished item line shows what it would cost to buy, so you can see whether making it is cheaper.
 - The coin amounts in the Bulk Sell rules accept 1m, 500k and 1.5b.
 
+### Faster loading and less stutter
+
+- Toolasha looks up the browser's built-in functions once instead of on every use, which shortens the freeze while the game loads.
+
 ### Settings files no longer carry your GitHub token
 
 - Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.
