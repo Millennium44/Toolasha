@@ -31,6 +31,7 @@ const { default: pformancePanel } = await import('./pformance-panel.js');
 // The real registration API, not a stand-in: what the panel must survive is a
 // getter that throws, and it is `readCountSources` that decides what that costs.
 const { registerCountSource, readCountSources } = await import('../../utils/performance-monitor.js');
+const { getTimerRegistryCensus } = await import('../../utils/timer-registry.js');
 
 /** @returns {HTMLElement|null} The panel, if it is up */
 const onScreen = () => document.getElementById('toolasha-pformance-panel');
@@ -509,5 +510,18 @@ describe('panel delays in the panel', () => {
         window.Toolasha = { Core: { performanceMonitor: monitor } };
         pformancePanel.show();
         expect(body()).not.toContain('Panel delays');
+    });
+});
+
+describe("the panel's own refresh interval", () => {
+    test('leaves the timer count when the panel closes, however often it is opened', () => {
+        const before = getTimerRegistryCensus().intervals;
+
+        for (let i = 0; i < 3; i += 1) {
+            pformancePanel.show();
+            pformancePanel.hide();
+        }
+
+        expect(getTimerRegistryCensus().intervals).toBe(before);
     });
 });

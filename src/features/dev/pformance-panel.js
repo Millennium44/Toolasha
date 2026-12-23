@@ -672,7 +672,8 @@ class PFormancePanel {
 
     _stopUpdating() {
         if (this.updateIntervalId) {
-            clearInterval(this.updateIntervalId);
+            // Through the registry, so its count (which the leak canary shows) drops with the interval
+            this.timerRegistry.clearAll();
             this.updateIntervalId = null;
         }
     }
