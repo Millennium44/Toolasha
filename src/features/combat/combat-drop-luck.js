@@ -719,7 +719,7 @@ class CombatDropLuck {
 
         await yieldToBrowser();
         if (this._stale(context)) return null;
-        const players = await this._playerLuck();
+        const { players, party } = await this._playerLuck();
         if (this._stale(context)) return null;
         this.lastResult = {
             percentile,
@@ -728,6 +728,7 @@ class CombatDropLuck {
             battles,
             hasBonuses,
             players,
+            party,
             // The zone this reading was measured for, so a caller comparing
             // against the zone actually being fought can tell a fresh reading
             // from one left over from the last one
@@ -801,7 +802,12 @@ class CombatDropLuck {
      * costs about ten milliseconds — once per session is nothing, and once per
      * player per second is a frozen overlay.
      *
-     * @returns {Array<Object>} `{name, isCurrentPlayer, percentile}`, empty solo
+     * The party as a whole is placed too. The session percentile above is this
+     * character's own haul, so it cannot stand on the party's line.
+     *
+     * @returns {Promise<{players: Array<Object>, party: Object|null}>} `players` as
+     *   `{name, isCurrentPlayer, percentile}` and `party` as `{percentile, income,
+     *   expected}`; empty and null solo
      */
     async _playerLuck() {
         try {
@@ -809,7 +815,7 @@ class CombatDropLuck {
             // Solo, the session percentile already *is* this player's: the model
             // was built from their bonuses. A second one would be the same
             // number computed a second way.
-            if (party.players.length < 2) return [];
+            if (party.players.length < 2) return { players: [], party: null };
 
             // One distribution per party member is the multiplier that makes a
             // full party's luck the expensive half — a frame between each keeps
@@ -823,10 +829,18 @@ class CombatDropLuck {
                 });
                 await yieldToBrowser();
             }
-            return placed;
+            const { session, actualValue, expectedValue } = party.total;
+            return {
+                players: placed,
+                party: {
+                    percentile: sessionLuck(session, actualValue).percentile,
+                    income: actualValue,
+                    expected: expectedValue,
+                },
+            };
         } catch (error) {
             console.error('[CombatDropLuck] Placing each player in their own distribution failed:', error);
-            return [];
+            return { players: [], party: null };
         }
     }
 
@@ -1079,11 +1093,6 @@ registerRow({
         const result = combatDropLuck.resultFor(combatDropLuck.context);
         if (!result) return blank(container);
 
-        // The percentile as a figure, not as a sentence. "93 runs in 100 beat
-        // it" is the right explanation and the wrong tile — it wrapped to three
-        // lines and pushed the number out of sight. It is the tooltip now.
-        const { text } = describeLuck(result.percentile);
-
         const party = partyLuck(combatDropLuck.context);
         const me = ownPlayer(party.players);
         const overFor = (name) => party.players.find((player) => player.name === name)?.percent ?? null;
@@ -1105,23 +1114,22 @@ registerRow({
                 )
             );
 
-            // The party's own line: one percentile for the session, because how
-            // unusual a run was is a property of the run and there is no honest
-            // way to split it between the people who were in it — and the
-            // party's takings against the party's expectation, which is not an
+            // The party's own line: the party's whole haul among the hauls it
+            // could have had — not `result.percentile`, which is this
+            // character's own and already on their row — and the party's takings against the party's expectation, which is not an
             // average of the rows above it. An average weights somebody who
             // looted one item the same as somebody who looted a hundred.
             // Dropped when the tile has been narrowed to one player: a total of
             // one row is that row again.
             if (!onlyPlayer) {
-                const totals = [luckCell(result.percentile), overCell(party.total?.percent)];
+                const totals = [luckCell(result.party?.percentile), overCell(party.total?.percent)];
                 lines.push(
                     onlyNumbers ? totals : [{ text: 'TOTAL', color: ROW_COLORS.neutral, bold: true }, ...totals]
                 );
             }
 
             rows(container, lines, { align: true });
-            container.title = explainTile(result, text, true);
+            container.title = explainTile(result, true);
             return;
         }
 
@@ -1133,7 +1141,7 @@ registerRow({
         rows(container, [tileLine(name, true, [luckCell(result.percentile), overCell(over)], onlyNumbers)], {
             align: true,
         });
-        container.title = explainTile(result, text, false);
+        container.title = explainTile(result, false);
     },
 });
 
@@ -1145,19 +1153,26 @@ registerRow({
  * space there is.
  *
  * @param {Object} result - From `_analyse`
- * @param {string} text - The percentile in words, from `describeLuck`
  * @param {boolean} party - Whether there is more than one player in it
  * @returns {string} Tooltip
  */
-function explainTile(result, text, party) {
-    const lines = [`${formatOrdinal(result.percentile)} percentile${party ? ' for the party' : ''} — ${text}`];
+function explainTile(result, party) {
+    // The party's own figures when it is the party being explained
+    const { percentile, income, expected } = party ? result.party || {} : result;
+
+    // "93 runs in 100 beat it" is the right explanation and the wrong tile: it
+    // wrapped to three lines and pushed the number out of sight
+    const lines = [];
+    if (Number.isFinite(percentile)) {
+        lines.push(`${party ? 'The party: ' : ''}${describeLuck(percentile).text}`);
+    }
 
     // Nothing to divide by means nothing to compare against, and a tooltip
     // saying "NaN expected" is worse than one that does not mention it
-    if (result.expected > 0) {
+    if (expected > 0) {
         lines.push(
-            `${formatLargeNumber(Math.round(result.income))} of ` +
-                `${formatLargeNumber(Math.round(result.expected))} expected over ${result.battles} battles.`
+            `${formatLargeNumber(Math.round(income))} of ` +
+                `${formatLargeNumber(Math.round(expected))} expected over ${result.battles} battles.`
         );
     }
     if (party) {

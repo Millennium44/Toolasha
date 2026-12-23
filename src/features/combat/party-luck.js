@@ -143,6 +143,26 @@ function playerLuck({ player, actionDetail, monsterDetailMap, battles, difficult
 }
 
 /**
+ * The whole party's run as one session: the same battles, every member's drops.
+ *
+ * Merged per monster rather than multiplied player by player, because everybody
+ * was paid for the same kills: a wave of the rich monster is rich for all of them.
+ *
+ * @param {Array<Object>} sessions - Each member's, from `buildCombatSession` on one zone
+ * @returns {Object} A session for `sessionLuck`
+ */
+function mergeSessions(sessions) {
+    const merge = (key) => {
+        const merged = {};
+        for (const session of sessions) {
+            for (const [hrid, drops] of Object.entries(session[key])) (merged[hrid] ||= []).push(...drops);
+        }
+        return merged;
+    };
+    return { ...sessions[0], monsterDrops: merge('monsterDrops'), bossDrops: merge('bossDrops') };
+}
+
+/**
  * Every player in the party, against what each was owed.
  *
  * @param {Object|null} context - `{actionHrid, difficultyTier, battles}` as
@@ -191,7 +211,13 @@ export function partyLuck(context) {
 
     return {
         players: measured,
-        total: { actualValue, expectedValue, percent: percentOfExpected(actualValue, expectedValue) },
+        total: {
+            actualValue,
+            expectedValue,
+            percent: percentOfExpected(actualValue, expectedValue),
+            // For the caller to place, as each player's own session is
+            session: mergeSessions(measured.map((player) => player.session)),
+        },
         battles,
     };
 }

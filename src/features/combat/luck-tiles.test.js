@@ -156,6 +156,9 @@ describe('a party', () => {
             { name: 'Millennium44', isCurrentPlayer: true, percentile: 0.12 },
             { name: 'Second', isCurrentPlayer: false, percentile: 0.88 },
         ];
+        // This character's own haul, which is what the session figure is
+        combatDropLuck.lastResult.percentile = 0.12;
+        combatDropLuck.lastResult.party = { percentile: 0.347, income: 90_000_000, expected: 95_000_000 };
         game.party = {
             battles: 900,
             players: [
@@ -187,12 +190,29 @@ describe('a party', () => {
         expect(text).not.toContain('10.0%');
     });
 
-    test('the session percentile belongs to the total, not to everybody', () => {
-        // One number under two names says nothing that the single row did not:
-        // how unusual the run was is a property of the run
+    test('the total carries the party’s own percentile, not this character’s again', () => {
         const text = draw('luck');
 
         expect(text.match(/34\.7%/g)).toHaveLength(1);
+        expect(text.match(/12\.0%/g)).toHaveLength(1);
+    });
+
+    test('the hover explains the party with the party’s figures', () => {
+        const container = document.createElement('div');
+        game.rows.luck.render(container);
+
+        expect(container.title).toContain('The party: 35th percentile');
+        expect(container.title).toMatch(/90\S* of 95\S* expected/);
+    });
+
+    test('a party that could not be placed reads as unmeasured, with no figure in the hover', () => {
+        combatDropLuck.lastResult.party = null;
+        const container = document.createElement('div');
+        game.rows.luck.render(container);
+
+        expect(container.textContent).toContain('TOTAL—');
+        expect(container.title).not.toContain('percentile');
+        expect(container.title).not.toMatch(/NaN|undefined/);
     });
 
     test('only you narrows it to your row, and drops the total with it', () => {
