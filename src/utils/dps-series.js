@@ -176,43 +176,54 @@ export function seriesView(
     const begin = window === 'session' ? 0 : Math.max(0, end - RECENT_BUCKETS + 1);
 
     const seconds = series.bucketMs / 1000;
-    const read = (i) => series.buckets[i] || { damage: {}, party: 0, boss: false };
-
     const windowDamage = {};
-    for (let i = begin; i <= end; i++) {
-        for (const [key, damage] of Object.entries(read(i).damage)) {
-            windowDamage[key] = (windowDamage[key] || 0) + damage;
-        }
+    for (let i = begin; i <= Math.min(end, series.buckets.length - 1); i++) {
+        const { damage } = series.buckets[i];
+        for (const key in damage) windowDamage[key] = (windowDamage[key] || 0) + damage[key];
     }
     const keys = Object.keys(windowDamage).sort((a, b) => windowDamage[b] - windowDamage[a]);
 
-    const raw = [];
-    for (let i = begin; i <= end; i++) {
-        const lo = Math.max(0, i - Math.max(1, smooth) + 1);
-        const count = i - lo + 1;
-        let party = 0;
-        const players = {};
-        for (let j = lo; j <= i; j++) {
-            const bucket = read(j);
-            party += bucket.party;
-            for (const key of keys) players[key] = (players[key] || 0) + (bucket.damage[key] || 0);
-        }
-        for (const key of keys) players[key] = players[key] / count / seconds;
-        raw.push({ t: i * series.bucketMs, party: party / count / seconds, players, boss: read(i).boss });
+    // One flat column per line, read out of the bucket objects once: the
+    // average below visits every bucket `smooth` times, for every player
+    const reach = Math.max(1, smooth);
+    const base = Math.max(0, begin - reach + 1);
+    const partyDamage = new Float64Array(end - base + 1);
+    const playerDamage = keys.map(() => new Float64Array(end - base + 1));
+    const last = Math.min(end, series.buckets.length - 1);
+    for (let i = base; i <= last; i++) {
+        const bucket = series.buckets[i];
+        partyDamage[i - base] = bucket.party;
+        for (let k = 0; k < keys.length; k++) playerDamage[k][i - base] = bucket.damage[keys[k]] || 0;
     }
 
-    const factor = Math.max(1, Math.ceil(raw.length / Math.max(2, maxPoints)));
+    /**
+     * The trailing average of one column at one bucket, as a rate.
+     * @param {Float64Array} column - From above
+     * @param {number} i - Bucket index
+     * @returns {number}
+     */
+    const rateAt = (column, i) => {
+        const lo = Math.max(0, i - reach + 1);
+        let sum = 0;
+        for (let j = lo; j <= i; j++) sum += column[j - base];
+        return sum / (i - lo + 1) / seconds;
+    };
+
+    const total = end - begin + 1;
+    const factor = Math.max(1, Math.ceil(total / Math.max(2, maxPoints)));
     const points = [];
-    for (let i = 0; i < raw.length; i += factor) {
-        const group = raw.slice(i, i + factor);
+    for (let from = begin; from <= end; from += factor) {
+        const to = Math.min(end, from + factor - 1);
+        const meanOf = (column) => {
+            let sum = 0;
+            for (let i = from; i <= to; i++) sum += rateAt(column, i);
+            return sum / (to - from + 1);
+        };
         const players = {};
-        for (const key of keys) players[key] = group.reduce((sum, point) => sum + point.players[key], 0) / group.length;
-        points.push({
-            t: group[0].t,
-            party: group.reduce((sum, point) => sum + point.party, 0) / group.length,
-            players,
-            boss: group.some((point) => point.boss),
-        });
+        for (let k = 0; k < keys.length; k++) players[keys[k]] = meanOf(playerDamage[k]);
+        let boss = false;
+        for (let i = from; i <= Math.min(to, last); i++) boss = boss || series.buckets[i].boss;
+        points.push({ t: from * series.bucketMs, party: meanOf(partyDamage), players, boss });
     }
 
     return { startAt: series.startAt, bucketMs: series.bucketMs * factor, points, keys, names: { ...series.names } };
