@@ -108,6 +108,18 @@ vi.mock('./market-liquidity.js', () => ({
         }
         return mockBounded(rates);
     },
+    boundRates: async (rates, options) => {
+        const sweep = liquidity.sweeps?.[liquidity.calls];
+        liquidity.calls += 1;
+        for (const progress of sweep || []) options?.onProgress?.(progress);
+        if (liquidity.progress) {
+            options?.onProgress?.(liquidity.progress);
+            await liquidity.gate;
+        }
+        return mockBounded(rates).rates.map((rate) => ({ bounded: rate, marked: rate }));
+    },
+    needsVolumeLookup: () => true,
+    anyVolumeMeasured: () => liquidity.measured,
 }));
 const mockBounded = (rates) => ({
     rates: rates.map((rate) => {
@@ -194,8 +206,25 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
         excludeOwner === 'goal:mine' ? '' : `${short} short — reserved`,
 }));
 
-const { buildPlannerContext, gatheringSells, goalNames } = await import('./goal-planner-context.js');
-const { planGoal } = await import('./goal-planner.js');
+const { buildPlannerContext, planWithVolumes, gatheringSells, goalNames } = await import('./goal-planner-context.js');
+
+/** Goals that between them read the whole ranking and train both skills the fixtures sell from */
+const EVERY_READER = [
+    { type: 'gold', amount: 1e15 },
+    { type: 'skill', skillHrid: '/skills/cooking', targetLevel: 200 },
+    { type: 'skill', skillHrid: '/skills/milking', targetLevel: 200 },
+];
+
+/**
+ * A priced context whose rates have met the market's volume, as the panel's have by the time it draws.
+ * @param {Object} [options] - As {@link planWithVolumes}
+ * @returns {Promise<Object>} The context
+ */
+async function boundedContext(options) {
+    const context = await buildPlannerContext();
+    await planWithVolumes(() => EVERY_READER, context, options);
+    return context;
+}
 
 /**
  * A combat provider result with one zone.
@@ -484,7 +513,7 @@ describe('rateNotes — what the panel says about a provider', () => {
         rates.combat = combat(2_100_000);
         liquidity.measured = false;
 
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         expect(context.rateNotes.join(' ')).toContain('Market volume is not being checked');
     });
 
@@ -856,7 +885,7 @@ describe('training margins are held to what the market absorbs', () => {
         rates.production = { '/actions/cooking/stew': stew };
         liquidity.throttle['/items/stew'] = 0.25;
 
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         // 96k net proceeds, a quarter sells: 56k - 72k
         expect(cooking.goldPerHour).toBe(-16_000);
         expect(cooking.upfrontCost).toBe(0);
@@ -866,14 +895,14 @@ describe('training margins are held to what the market absorbs', () => {
         rates.production = { '/actions/cooking/stew': { ...stew, profitPerHour: -10_000 } };
         liquidity.throttle['/items/stew'] = 0.5;
 
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         expect(cooking.goldPerHour).toBe(-58_000);
     });
 
     test('a liquid output is unchanged', async () => {
         rates.production = { '/actions/cooking/stew': stew };
 
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         expect(cooking.goldPerHour).toBe(56_000);
     });
 
@@ -881,7 +910,7 @@ describe('training margins are held to what the market absorbs', () => {
         rates.production = { '/actions/cooking/stew': stew };
         liquidity.measured = false;
 
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         expect(context.xpRates('/skills/cooking')[0].goldPerHour).toBe(56_000);
         expect(context.goldRates()[0].goldPerHour).toBe(100_000);
     });
@@ -898,19 +927,19 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/milk'] = 0.1;
 
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         expect(context.xpRates('/skills/milking')[0].goldPerHour).toBe(10_000);
     });
 
     test('a capped rate carries its uncapped proceeds and hourly cap for the planner', async () => {
         rates.production = { '/actions/cooking/stew': stew };
         liquidity.throttle['/items/stew'] = 0.25;
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         expect(cooking.saleProceedsPerHour).toBe(96_000);
         expect(cooking.saleCapPerHour).toBe(24_000);
 
         liquidity.throttle = {};
-        const [open] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [open] = (await boundedContext()).xpRates('/skills/cooking');
         expect(open.saleCapPerHour).toBeUndefined();
     });
 
@@ -918,7 +947,7 @@ describe('training margins are held to what the market absorbs', () => {
         rates.production = { '/actions/cooking/stew': stew };
         liquidity.unmeasured['/items/stew'] = true;
 
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         const [quick] = context.xpRates('/skills/cooking');
         expect(quick.goldPerHour).toBe(56_000);
         expect(quick.saleUnmeasured).toBeTruthy();
@@ -940,9 +969,9 @@ describe('training margins are held to what the market absorbs', () => {
         game.levelExperienceTable = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 100_000_000];
         const goal = { type: 'skill', skillHrid: '/skills/cooking', targetLevel: 11 };
 
-        const open = planGoal(goal, await buildPlannerContext());
+        const open = (await planWithVolumes(() => [goal], await buildPlannerContext())).plans[0];
         liquidity.throttle['/items/stew'] = 0.25;
-        const thin = planGoal(goal, await buildPlannerContext());
+        const thin = (await planWithVolumes(() => [goal], await buildPlannerContext())).plans[0];
 
         const goldOf = (plan) => plan.steps.find((step) => step.kind === 'train').goldDelta;
         expect(goldOf(thin)).toBeLessThan(goldOf(open));
@@ -956,7 +985,7 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/stew'] = 0.25;
 
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         // main proceeds 100k - 4k tax = 96k, a quarter sells: 144k - 72k
         expect(cooking.goldPerHour).toBe(72_000);
     });
@@ -973,7 +1002,7 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/stew'] = 0.5;
 
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         // 1k - 40 tax = 960 net, half unsold
         expect(cooking.goldPerHour).toBe(89_520);
     });
@@ -990,7 +1019,7 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/stew'] = 0.5;
 
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         // half of the 500 net proceeds goes unsold
         expect(cooking.goldPerHour).toBe(89_750);
     });
@@ -1001,7 +1030,7 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/stew'] = 0.5;
 
-        const [cooking] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        const [cooking] = (await boundedContext()).xpRates('/skills/cooking');
         expect(cooking.goldPerHour).toBe(50_000);
     });
 
@@ -1021,7 +1050,7 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/milk'] = 0.5;
 
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         // Only milk's 20k is halved; logs and the 30k of bonus stay: 60k - 10k
         expect(context.xpRates('/skills/milking')[0].goldPerHour).toBe(50_000);
     });
@@ -1041,7 +1070,7 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/milk'] = 0.5;
 
-        const [milking] = (await buildPlannerContext()).xpRates('/skills/milking');
+        const [milking] = (await boundedContext()).xpRates('/skills/milking');
         // Logs sell freely, so a climb that speeds up sells all of them: they carry no hourly cap. Counting their
         // 10k in both figures capped them at the starting pace
         expect(milking.saleProceedsPerHour).toBe(20_000);
@@ -1070,7 +1099,7 @@ describe('training margins are held to what the market absorbs', () => {
         };
         liquidity.throttle['/items/cheese'] = 0.5;
 
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         // 150 milk (15k) sells; 50 cheese (20k) is half unsold
         expect(context.xpRates('/skills/milking')[0].goldPerHour).toBe(25_000);
     });
@@ -1317,7 +1346,7 @@ describe('route rates — every action of a skill, locked ones included', () => 
             liquidity.unmeasured['/items/stew'] = true;
             liquidity.cooldownMs = 30_000;
             const before = Date.now();
-            const context = await buildPlannerContext();
+            const context = await boundedContext();
             expect(context.volumeRetryAt).toBeGreaterThanOrEqual(before + 30_000);
             expect(context.volumeRetryAt).toBeLessThanOrEqual(Date.now() + 30_000);
         });
@@ -1326,7 +1355,7 @@ describe('route rates — every action of a skill, locked ones included', () => 
             withSale();
             liquidity.measured = false;
             liquidity.cooldownMs = 10_000;
-            const context = await buildPlannerContext();
+            const context = await boundedContext();
             expect(context.volumeRetryAt).toBeGreaterThan(Date.now());
         });
 
@@ -1334,13 +1363,13 @@ describe('route rates — every action of a skill, locked ones included', () => 
             withSale();
             liquidity.unmeasured['/items/stew'] = true;
             liquidity.cooldownMs = 0;
-            expect((await buildPlannerContext()).volumeRetryAt).toBeNull();
+            expect((await boundedContext()).volumeRetryAt).toBeNull();
         });
 
         test('a cool-down with every volume measured waits for nothing', async () => {
             withSale();
             liquidity.cooldownMs = 30_000;
-            expect((await buildPlannerContext()).volumeRetryAt).toBeNull();
+            expect((await boundedContext()).volumeRetryAt).toBeNull();
         });
 
         test('a build that ranks nothing waits for nothing', async () => {
@@ -1356,7 +1385,7 @@ describe('route rates — every action of a skill, locked ones included', () => 
                 [{ done: 1, total: 3 }, { done: 2, total: 3 }, { done: 3, total: 3 }, null],
             ];
             const heard = [];
-            await buildPlannerContext({ onProgress: (progress) => heard.push(progress) });
+            await boundedContext({ onProgress: (progress) => heard.push(progress) });
             expect(heard).toEqual([
                 { done: 1, total: 2 },
                 { done: 2, total: 2 },
@@ -1371,7 +1400,7 @@ describe('route rates — every action of a skill, locked ones included', () => 
             withSale();
             liquidity.sweeps = [[], [{ done: 1, total: 1 }, null]];
             const heard = [];
-            await buildPlannerContext({ onProgress: (progress) => heard.push(progress) });
+            await boundedContext({ onProgress: (progress) => heard.push(progress) });
             expect(heard).toEqual([{ done: 1, total: 1 }, null]);
         });
 
@@ -1379,7 +1408,7 @@ describe('route rates — every action of a skill, locked ones included', () => 
             withSale();
             liquidity.sweeps = [[], []];
             const heard = [];
-            await buildPlannerContext({ onProgress: (progress) => heard.push(progress) });
+            await boundedContext({ onProgress: (progress) => heard.push(progress) });
             expect(heard).toEqual([]);
         });
 
@@ -1387,7 +1416,7 @@ describe('route rates — every action of a skill, locked ones included', () => 
             withSale();
             vi.spyOn(console, 'error').mockImplementation(() => {});
             liquidity.sweeps = [[{ done: 1, total: 1 }, null], []];
-            const context = await buildPlannerContext({
+            const context = await boundedContext({
                 onProgress: () => {
                     throw new Error('gone');
                 },
@@ -1399,7 +1428,7 @@ describe('route rates — every action of a skill, locked ones included', () => 
         test('a pricing build hands the sweep its own callback', async () => {
             liquidity.progress = { done: 4, total: 9 };
             const heard = [];
-            await buildPlannerContext({ onProgress: (progress) => heard.push(progress) });
+            await boundedContext({ onProgress: (progress) => heard.push(progress) });
             expect(heard).toContainEqual({ done: 4, total: 9 });
         });
 

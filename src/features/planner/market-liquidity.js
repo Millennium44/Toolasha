@@ -653,40 +653,84 @@ function markUnmeasuredUnsafe(rate) {
 }
 
 /**
- * Bound every rate in a ranking, and say whether the bounding could happen at all.
+ * Whether the history source now selected has measured any item at all this session.
+ * @returns {boolean} False when nothing was checked, which the panel has to be able to say
+ */
+export function anyVolumeMeasured() {
+    const sourcePrefix = `${sourceIdOf(marketHistoryAPI().currentSource())}:${marketHistoryAPI().enabled}:`;
+    return [...cache.entries()].some(([key, entry]) => key.startsWith(sourcePrefix) && entry.known);
+}
+
+/**
+ * Whether bounding a rate would have to look a volume up, or everything it asks about is measured already.
+ * @param {Object} rate - A gold rate
+ * @returns {boolean} True when at least one item it sells (or eats) has no cached measurement
+ */
+export function needsVolumeLookup(rate) {
+    try {
+        if (rate?.itemHrid && !cachedDailyVolume(rate.itemHrid)) return true;
+        return (rate?.sells || []).some(
+            (sold) =>
+                sold?.itemHrid &&
+                sold.itemHrid !== COIN_HRID &&
+                !cachedDailyVolume(sold.itemHrid, sold.enhancementLevel || 0)
+        );
+    } catch {
+        // A rate whose fields throw is reported by the bounding itself
+        return true;
+    }
+}
+
+/**
+ * Bound some rates, each beside the version that says one of its outputs was not checked.
+ *
+ * `marked` is taken in the same pass as the bound, so the mark describes what that bound was made from. Which
+ * of the two to show depends on whether anything was measured at all ({@link anyVolumeMeasured}): with nothing
+ * measured the panel says so once, for every rate.
  *
  * @param {Array<Object>} rates - Gold rates
  * @param {Object} [options] - Options
  * @param {Function} [options.onProgress] - See {@link prefetchVolumes}. Per call, never shared, so
  *   overlapping sweeps each report to their own caller.
+ * @returns {Promise<Array<{bounded: Object, marked: Object}>>} One entry per rate, in the order given
+ */
+export async function boundRates(rates, { onProgress } = {}) {
+    const list = Array.isArray(rates) ? rates : [];
+
+    await prefetchVolumes(list, onProgress);
+
+    const results = [];
+    for (const rate of list) {
+        let bounded = rate;
+        try {
+            bounded = await applyInputNote(await applySellLimit(rate));
+        } catch (error) {
+            console.error('[MarketLiquidity] Bounding a rate failed:', error);
+        }
+        results.push({ bounded, marked: markUnmeasured(bounded) });
+    }
+    return results;
+}
+
+/**
+ * Bound every rate in a ranking, and say whether the bounding could happen at all.
+ *
+ * @param {Array<Object>} rates - Gold rates
+ * @param {Object} [options] - Options
+ * @param {Function} [options.onProgress] - See {@link prefetchVolumes}
  * @returns {Promise<{rates: Array<Object>, measured: boolean}>} The rates, best
  *   first, and whether any volume figure was available — a run where none was is
  *   a run where nothing was checked, which the panel has to be able to say
  */
 export async function applyLiquidityLimits(rates, { onProgress } = {}) {
-    const list = Array.isArray(rates) ? rates : [];
-
-    await prefetchVolumes(list, onProgress);
-
-    const bounded = [];
-    for (const rate of list) {
-        try {
-            bounded.push(await applyInputNote(await applySellLimit(rate)));
-        } catch (error) {
-            console.error('[MarketLiquidity] Bounding a rate failed:', error);
-            bounded.push(rate);
-        }
-    }
-
-    bounded.sort((a, b) => (Number(b.goldPerHour) || 0) - (Number(a.goldPerHour) || 0));
-    const sourcePrefix = `${sourceIdOf(marketHistoryAPI().currentSource())}:${marketHistoryAPI().enabled}:`;
-    const measured = [...cache.entries()].some(([key, entry]) => key.startsWith(sourcePrefix) && entry.known);
-
+    const results = await boundRates(rates, { onProgress });
     // Some volume figures landed and this rate's own output has none: it was left unbounded, which
     // is "not checked", not "checked and fine". The panel-wide note only fires when nothing at all
     // was measured, so without a mark here the rate reads exactly like one that passed the check.
-    const marked = measured ? bounded.map((rate) => markUnmeasured(rate)) : bounded;
-    return { rates: marked, measured };
+    const measured = anyVolumeMeasured();
+    const bounded = results.map((result) => (measured ? result.marked : result.bounded));
+    bounded.sort((a, b) => (Number(b.goldPerHour) || 0) - (Number(a.goldPerHour) || 0));
+    return { rates: bounded, measured };
 }
 
 export default {
@@ -703,6 +747,9 @@ export default {
     sellThrottle,
     applySellLimit,
     applyInputNote,
+    boundRates,
+    needsVolumeLookup,
+    anyVolumeMeasured,
     applyLiquidityLimits,
     resetLiquidityCache,
     volumeCooldownMs,

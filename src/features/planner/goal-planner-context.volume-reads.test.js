@@ -1,5 +1,9 @@
 /**
- * That a pricing leaves the page responsive, and never spans two characters.
+ * Which market volumes a set of goals asks for, and that asking for fewer changes nothing.
+ *
+ * Bounding every rate by what the market absorbs took one paced request per item, over two minutes of them. The
+ * plans now ask about the rates they read. The reference throughout is a context whose whole ranking was bounded,
+ * which is what every pricing used to do.
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
@@ -95,10 +99,32 @@ vi.mock('../../utils/experience-calculator.js', () => ({
     calculateMultiLevelProgress: () => ({ actionsNeeded: 1000, timeNeeded: 36_000 }),
 }));
 
-const { buildPlannerContext } = await import('./goal-planner-context.js');
+const { buildPlannerContext, planWithVolumes } = await import('./goal-planner-context.js');
 const { resetLiquidityCache } = await import('./market-liquidity.js');
 
 const PER_SKILL = 40;
+const GOLD = { id: 'gold', type: 'gold', amount: 5_000_000, createdAt: 1 };
+const MILKING = { id: 'milk', type: 'skill', skillHrid: '/skills/milking', targetLevel: 60, createdAt: 1 };
+const FORAGING = { id: 'forage', type: 'skill', skillHrid: '/skills/foraging', targetLevel: 60, createdAt: 1 };
+
+/** Every rate and every training margin bounded before any plan is made, as each pricing used to do */
+async function planWithEverythingBounded(goals) {
+    resetLiquidityCache();
+    const context = await buildPlannerContext();
+    const volumes = context._volumes;
+    volumes.noteRatesRead(0);
+    volumes.noteTrainingRead(Object.keys(game.actionDetailMap));
+    for (;;) {
+        const step = await volumes.next(() => {});
+        if (step.done) break;
+        volumes.noteRatesRead(0);
+    }
+    const { plans } = await planWithVolumes(() => goals, context);
+    return { plans: withoutClock(plans), context };
+}
+
+const withoutClock = (plans) => plans.map(({ computedAt: _computedAt, ...plan }) => plan);
+
 beforeEach(() => {
     game.character = 'char1';
     game.onProfit = null;
@@ -121,6 +147,91 @@ beforeEach(() => {
     history.onAsk = null;
     history.perDay = { default: 1_000_000 };
     resetLiquidityCache();
+});
+
+describe('the volumes a plan asks for', () => {
+    test('a coin goal asks about the top of the ranking and says what bounding all of it says', async () => {
+        // The four best-paying outputs barely trade, so what the plan uses is lower down
+        for (const item of ['milking_39', 'milking_40', 'foraging_39', 'foraging_40']) {
+            history.perDay[`/items/${item}`] = 24;
+        }
+        const context = await buildPlannerContext();
+        const { plans } = await planWithVolumes(() => [GOLD], context);
+        const asked = history.asked.length;
+
+        const reference = await planWithEverythingBounded([GOLD]);
+        expect(withoutClock(plans)).toEqual(reference.plans);
+        expect(plans[0].steps[0].details.rate.goldPerHour).toBe(19_000);
+        expect(asked).toBeLessThanOrEqual(18);
+        expect(history.asked.length - asked).toBe(2 * PER_SKILL);
+    });
+
+    test('a coin goal nothing can fill reads, and asks about, the whole ranking', async () => {
+        history.perDay = { default: 24 };
+        for (const action of Object.values(game.actionDetailMap)) action.fixture.price /= 10;
+        const context = await buildPlannerContext();
+        const goals = [{ ...GOLD, amount: 1e12 }];
+        const { plans } = await planWithVolumes(() => goals, context);
+
+        expect(new Set(history.asked).size).toBe(2 * PER_SKILL);
+        expect(withoutClock(plans)).toEqual((await planWithEverythingBounded(goals)).plans);
+    });
+
+    test('a skill goal asks about the training it lists, not about another skill', async () => {
+        history.perDay = { default: 240 };
+        const context = await buildPlannerContext();
+        const goals = [GOLD, MILKING, FORAGING];
+        const { plans } = await planWithVolumes(() => goals, context);
+
+        expect(withoutClock(plans)).toEqual((await planWithEverythingBounded(goals)).plans);
+        const [best] = context.xpRates('/skills/milking');
+        expect(best.saleCapPerHour).toBeGreaterThan(0);
+        expect(best.saleCapPerHour).toBeLessThan(best.saleProceedsPerHour);
+    });
+
+    test('a rate whose own volume is unknown is marked, as it was when everything was asked', async () => {
+        history.perDay['/items/milking_39'] = null;
+        const context = await buildPlannerContext();
+        const { plans } = await planWithVolumes(() => [GOLD], context);
+
+        expect(plans[0].steps[0].details.rate.limits.map((limit) => limit.kind)).toContain('unmeasured');
+        expect(withoutClock(plans)).toEqual((await planWithEverythingBounded([GOLD])).plans);
+    });
+
+    test('a market that answers nothing is asked about everything before the panel says so', async () => {
+        history.perDay = { default: null };
+        const context = await buildPlannerContext();
+        await planWithVolumes(() => [GOLD], context);
+
+        expect(new Set(history.asked).size).toBe(2 * PER_SKILL);
+        expect(context.rateNotes.join(' ')).toContain('Market volume is not being checked');
+    });
+
+    test('planning again on the same prices asks only about what a new goal reads', async () => {
+        const context = await buildPlannerContext();
+        await planWithVolumes(() => [GOLD], context);
+        history.asked = [];
+
+        const again = await planWithVolumes(() => [GOLD], { ...context, gold: 5 });
+        expect(history.asked).toEqual([]);
+        expect(again.asked).toBe(false);
+
+        const goals = [GOLD, { ...GOLD, id: 'big', amount: 1e9 }, FORAGING];
+        const { plans } = await planWithVolumes(() => goals, context);
+        expect(withoutClock(plans)).toEqual((await planWithEverythingBounded(goals)).plans);
+    });
+
+    test('a character change while the market is asked stops the asking and gives no plans', async () => {
+        const context = await buildPlannerContext();
+        history.onAsk = () => {
+            game.character = 'char2';
+        };
+        const planned = await planWithVolumes(() => [GOLD], context, { gone: () => game.character !== 'char1' });
+
+        expect(planned).toBeNull();
+        // One batch was already on its way; nothing followed it
+        expect(history.asked.length).toBeLessThanOrEqual(6);
+    });
 });
 
 describe('pricing gives the page its frames', () => {

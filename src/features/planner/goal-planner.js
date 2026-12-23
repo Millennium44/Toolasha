@@ -358,6 +358,28 @@ function goldRates(context, holds = null) {
     return { rates: usable, best: usable[0] || null };
 }
 
+/** How many of the ranked rates an earning or training step lists beside the one it uses */
+const ALTERNATIVES_LISTED = 5;
+
+/**
+ * Tell the context how far down the ranking an earning step read, so it knows which rates had to be exact.
+ *
+ * A step reads its legs, the alternatives it lists and any blocked method that pays at least the best one, so
+ * nothing paying less than the lowest of those can change what it says. A shortfall the ranking could not cover
+ * read all of it.
+ *
+ * @param {Object} context - The planning context
+ * @param {Array<Object>} rates - The ranked rates the step chose from
+ * @param {{legs: Array<Object>, covered: boolean}} earning - From {@link planEarnings}
+ * @param {boolean} needsCover - Whether the step has a shortfall to cover
+ */
+function noteRatesRead(context, rates, earning, needsCover) {
+    const listed = rates.slice(0, ALTERNATIVES_LISTED);
+    const whole = listed.length < ALTERNATIVES_LISTED || (needsCover && !earning.covered);
+    const read = [...listed, ...earning.legs.map((leg) => leg.rate)].map((rate) => num(rate.goldPerHour));
+    ask(context, 'noteRatesRead', [whole ? 0 : Math.min(...read)]);
+}
+
 /**
  * Whether a rate's ceiling is a stack in the bag (alchemy eats the item it is run on).
  * @param {Object} rate - A gold rate
@@ -909,6 +931,7 @@ function fundingStep(context, spend, spenderIds, holds = null) {
 
     const { best, rates } = goldRates(context, holds);
     const earning = planEarnings(rates, shortfall);
+    noteRatesRead(context, rates, earning, true);
     const warnings = [];
     if (!best) {
         warnings.push('No earning rate could be measured, so the time to raise the shortfall is unknown.');
@@ -934,7 +957,7 @@ function fundingStep(context, spend, spenderIds, holds = null) {
             rate: best || null,
             legs: earning.legs,
             covered: earning.covered,
-            alternatives: rates.slice(0, 5),
+            alternatives: rates.slice(0, ALTERNATIVES_LISTED),
             spenders: spenderIds,
             ledgerNotes: ledgerNotes(context, best),
         },
@@ -972,6 +995,7 @@ function planGoldGoal(goal, context) {
 
     const { best, rates } = goldRates(context, { goalId: goal.id });
     const earning = planEarnings(rates, shortfall);
+    noteRatesRead(context, rates, earning, !satisfied);
     const warnings = [];
     if (!satisfied && !best) {
         warnings.push('No earning rate could be measured — train a gathering or production skill first.');
@@ -999,7 +1023,7 @@ function planGoldGoal(goal, context) {
             rate: best || null,
             legs: satisfied ? [] : earning.legs,
             covered: earning.covered,
-            alternatives: rates.slice(0, 5),
+            alternatives: rates.slice(0, ALTERNATIVES_LISTED),
             ledgerNotes: satisfied ? [] : ledgerNotes(context, best),
         },
         done: satisfied,
@@ -1552,6 +1576,8 @@ function planSkillGoal(goal, context, stepId = 'train') {
 
     const rates = startableRates(ask(context, 'xpRates', [skillHrid], []) || [], level);
     const best = rates[0] || null;
+    // The order is by experience, which no market volume moves; the coin side of these is all this step reads
+    ask(context, 'noteTrainingRead', [rates.slice(0, ALTERNATIVES_LISTED).map((rate) => rate.actionHrid)]);
 
     const table = Array.isArray(context?.levelExperienceTable) ? context.levelExperienceTable : null;
     if (!best) warnings.push(`No ${label} action could be costed at this level.`);
@@ -1632,7 +1658,7 @@ function planSkillGoal(goal, context, stepId = 'train') {
             // One completion's inputs, which must be in hand before the first one can run
             upfrontCost: best && rateKnown ? Math.max(0, num(best.upfrontCost)) : 0,
             actionsNeeded,
-            alternatives: rates.slice(0, 5),
+            alternatives: rates.slice(0, ALTERNATIVES_LISTED),
         },
         progress: { current: level, target, ratio: target > 0 ? Math.min(1, level / target) : 1 },
     });

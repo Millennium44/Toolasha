@@ -128,15 +128,27 @@ vi.mock('../../utils/combat-zone-open.js', () => ({
     },
 }));
 
-const plannerContext = vi.hoisted(() => ({ value: null, builds: 0, onBuild: null, coins: undefined }));
+const plannerContext = vi.hoisted(() => ({
+    value: null,
+    builds: 0,
+    onBuild: null,
+    onPlan: null,
+    asked: false,
+    coins: undefined,
+}));
 vi.mock('./goal-planner-context.js', () => ({
     buildPlannerContext: async (options) => {
         plannerContext.builds += 1;
-        plannerContext.lastOptions = options;
         if (plannerContext.onBuild) return plannerContext.onBuild(options);
         return plannerContext.value;
     },
     withHouseCosts: async (context) => context,
+    planWithVolumes: async (goalsNow, context, options) => {
+        const { planGoals } = await import('./goal-planner.js');
+        plannerContext.lastOptions = options;
+        await plannerContext.onPlan?.(options, context);
+        return { plans: planGoals(goalsNow(), context), asked: plannerContext.asked === true };
+    },
     goalNames: {
         itemName: (hrid) => `Name of ${hrid}`,
         skillName: (hrid) => `Name of ${hrid}`,
@@ -240,6 +252,8 @@ beforeEach(() => {
     combatZone.calls = [];
     combatZone.opened = true;
     plannerContext.builds = 0;
+    plannerContext.onPlan = null;
+    plannerContext.asked = false;
     plannerContext.onBuild = null;
     store.onGet = null;
     store.data = {
@@ -909,16 +923,39 @@ describe('adding and removing a goal', () => {
     describe('while market volumes are looked up', () => {
         const statusText = () => goalPlannerPanel.statusEl.textContent;
 
+        test('the plans on screen keep the time of the prices they were made from until the new ones are ready', async () => {
+            plannerContext.value = { ...fixtureContext(), pricedAt: 1_000 };
+            goalPlannerPanel.show();
+            await goalPlannerPanel.load();
+            await goalPlannerPanel.refresh();
+            const oldContext = goalPlannerPanel.context;
+
+            const gate = Promise.withResolvers();
+            const asking = Promise.withResolvers();
+            plannerContext.value = { ...fixtureContext(), pricedAt: 2_000 };
+            plannerContext.onPlan = async () => {
+                asking.resolve();
+                await gate.promise;
+            };
+            const refreshing = goalPlannerPanel.refresh();
+            await asking.promise;
+            expect(goalPlannerPanel.pricedAt).toBe(1_000);
+            expect(goalPlannerPanel.context).toBe(oldContext);
+
+            gate.resolve();
+            await refreshing;
+            expect(goalPlannerPanel.pricedAt).toBe(2_000);
+        });
+
         test('the status line counts the lookups and goes back to normal when pricing ends', async () => {
             goalPlannerPanel.show();
             await goalPlannerPanel.load();
             const gate = Promise.withResolvers();
             const building = Promise.withResolvers();
-            plannerContext.onBuild = async ({ onProgress }) => {
+            plannerContext.onPlan = async ({ onProgress }) => {
                 onProgress({ done: 40, total: 500 });
                 building.resolve();
                 await gate.promise;
-                return plannerContext.value;
             };
 
             const refreshing = goalPlannerPanel.refresh();
@@ -953,10 +990,9 @@ describe('adding and removing a goal', () => {
             // A newer pass starts; the older pass's late report must not overwrite its status
             const gate = Promise.withResolvers();
             const building = Promise.withResolvers();
-            plannerContext.onBuild = async () => {
+            plannerContext.onPlan = async () => {
                 building.resolve();
                 await gate.promise;
-                return plannerContext.value;
             };
             const refreshing = goalPlannerPanel.refresh();
             await building.promise;
@@ -971,11 +1007,10 @@ describe('adding and removing a goal', () => {
             await goalPlannerPanel.load();
             const gate = Promise.withResolvers();
             const building = Promise.withResolvers();
-            plannerContext.onBuild = async ({ onProgress }) => {
+            plannerContext.onPlan = async ({ onProgress }) => {
                 building.resolve();
                 await gate.promise;
                 onProgress({ done: 1, total: 2 });
-                return plannerContext.value;
             };
             const refreshing = goalPlannerPanel.refresh();
             await building.promise;
@@ -1631,6 +1666,34 @@ describe('pricing again after the market-history cool-down', () => {
 
         await goalPlannerPanel.addGoal({ type: 'gold', amount: 900_000_000 });
         await goalPlannerPanel.addGoal({ type: 'gold', amount: 950_000_000 });
+        expect(vi.getTimerCount()).toBe(1);
+    });
+
+    test('a goal whose own lookups the pool refuses arms the wait, even on prices that had none', async () => {
+        goalPlannerPanel.show();
+        await goalPlannerPanel.load();
+        await goalPlannerPanel.refresh();
+        expect(vi.getTimerCount()).toBe(0);
+
+        plannerContext.asked = true;
+        plannerContext.onPlan = (_options, context) => {
+            context.volumeRetryAt = Date.now() + WAIT_MS;
+        };
+        await goalPlannerPanel.addGoal({ type: 'gold', amount: 900_000_000 });
+        expect(vi.getTimerCount()).toBe(1);
+    });
+
+    test('a goal whose lookups all succeed does not drop the wait for the ones refused before', async () => {
+        plannerContext.onBuild = () => coolingContext();
+        goalPlannerPanel.show();
+        await goalPlannerPanel.load();
+        await goalPlannerPanel.refresh();
+
+        plannerContext.asked = true;
+        plannerContext.onPlan = (_options, context) => {
+            context.volumeRetryAt = null;
+        };
+        await goalPlannerPanel.addGoal({ type: 'gold', amount: 900_000_000 });
         expect(vi.getTimerCount()).toBe(1);
     });
 

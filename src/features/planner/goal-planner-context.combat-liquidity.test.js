@@ -116,9 +116,20 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     shortfallNote: () => '',
 }));
 
-const { buildPlannerContext } = await import('./goal-planner-context.js');
+const { buildPlannerContext, planWithVolumes } = await import('./goal-planner-context.js');
 const { resetLiquidityCache } = await import('./market-liquidity.js');
 const { planGoal } = await import('./goal-planner.js');
+
+/** A priced context whose rates have met the market's volume, as the panel's have by the time it draws */
+async function boundedContext() {
+    const context = await buildPlannerContext();
+    const goals = [
+        { type: 'gold', amount: 10_000_000 },
+        { type: 'skill', skillHrid: '/skills/milking', targetLevel: 100 },
+    ];
+    await planWithVolumes(() => goals, context);
+    return context;
+}
 
 const CHARM = '/items/rare_charm';
 const NET_PER_HOUR = 10_000;
@@ -177,7 +188,7 @@ beforeEach(() => {
 
 describe('planner combat snapshot liquidity', () => {
     test('bounds net combat income and the resulting gold-goal ETA by measured drop volume', async () => {
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         const [rate] = context.goldRates();
 
         expect(history.calls).toHaveLength(1);
@@ -199,7 +210,7 @@ describe('planner combat snapshot liquidity', () => {
     test('leaves the net rate usable and reports unchecked volume when sales history is unavailable', async () => {
         history.hasVolume = false;
 
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         const [rate] = context.goldRates();
 
         expect(history.calls).toHaveLength(0);
@@ -237,7 +248,7 @@ describe('an Iron Cow never sells on the market, so no market volume bounds its 
 
     test('earning: the combat rate is the full net, and nothing is looked up or noted', async () => {
         game.gameMode = 'ironcow';
-        const context = await buildPlannerContext();
+        const context = await boundedContext();
         const [rate] = context.goldRates();
 
         expect(history.calls).toHaveLength(0);
@@ -249,14 +260,14 @@ describe('an Iron Cow never sells on the market, so no market volume bounds its 
 
     test('training: the margin keeps every unit, where a market character is capped', async () => {
         milkingOnly();
-        const market = await buildPlannerContext();
+        const market = await boundedContext();
         const [capped] = market.xpRates('/skills/milking');
         expect(capped.saleCapPerHour).toBeLessThan(5_000);
 
         resetLiquidityCache();
         history.calls = [];
         game.gameMode = 'legacy_ironcow';
-        const ironCow = await buildPlannerContext();
+        const ironCow = await boundedContext();
         const [rate] = ironCow.xpRates('/skills/milking');
         expect(history.calls).toHaveLength(0);
         expect(rate.goldPerHour).toBe(5_000);

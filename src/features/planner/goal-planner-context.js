@@ -45,7 +45,13 @@ import { calculateGatheringProfit } from '../actions/gathering-profit.js';
 import { calculateProductionProfit } from '../actions/production-profit.js';
 import { alchemyGoldRatesSliced } from '../alchemy/alchemy-rankings.js';
 import { loadCombatRates } from './combat-rates.js';
-import { applyLiquidityLimits, volumeCooldownMs } from './market-liquidity.js';
+import {
+    anyVolumeMeasured,
+    applyLiquidityLimits,
+    boundRates,
+    needsVolumeLookup,
+    volumeCooldownMs,
+} from './market-liquidity.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { computeBestCraftingPlan } from '../crafting-plan/crafting-plan-calculator.js';
 import {
@@ -63,7 +69,7 @@ import { calculatePriceAfterTax, calculateDrinksPerHour } from '../../utils/prof
 import { getPriceAgeString } from '../../utils/market-data.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { effectiveInventory, reservationsEnabled, shortfallNote } from '../../utils/inventory-reservations.js';
-import { RESERVATION_OWNER_PREFIX } from './goal-planner.js';
+import { planGoals, RESERVATION_OWNER_PREFIX } from './goal-planner.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { getDrinkConcentration, parseActionLevelBonus, parseTeaSkillLevelBonus } from '../../utils/tea-parser.js';
@@ -78,6 +84,13 @@ const ENHANCING_SKILL = '/skills/enhancing';
 const ENHANCING_XP_TARGET_LEVEL = 5;
 /** How long pricing may run before the page gets a frame */
 const PRICING_SLICE_MS = 12;
+/**
+ * How many rates are looked up on the market before the plans are read again. The history pool is asked five times a
+ * second, so a batch is a second or two: small enough that a rate the plans turn out not to need is rarely asked for.
+ */
+const VOLUME_BATCH = 6;
+/** How far a batch grows while the pool knows nothing: the history cache still holds what one batch asked */
+const VOLUME_BATCH_MAX = 48;
 /** How many held items the enhancing XP rate ranks, highest item level first */
 const ENHANCING_XP_CANDIDATES = 25;
 
@@ -674,27 +687,27 @@ function availableActions(types) {
  * craft into an eight-figure hourly income. Those rates are dropped rather than
  * quoted: an unpriceable input makes the *profit* unknown, not large.
  *
- * @returns {Promise<{rates: Array<Object>, byAction: Map<string, number>, notes: Array<string>}>}
- *   Rates best first, gold by action for the skilling rates, and anything the panel should say
- * @param {Function} [onProgress] - Told how far the volume lookups have got, see `applyLiquidityLimits`
+ * ## Nothing here has met the market's volume yet
+ *
+ * Every rate is what its output is worth, not what the book will take. {@link createVolumeBounds} applies that
+ * bound afterwards, and only to the rates the plans read: each one costs lookups on a shared pool that is asked five
+ * times a second, and bounding all of them took over two minutes.
+ *
+ * @returns {Promise<{rates: Array<Object>, ironCow: boolean, notes: Array<string>}>}
+ *   Rates in provider order, what training each action costs, and anything the panel should say
  */
-async function measureGoldRates(onProgress) {
+async function measureGoldRates() {
     const breathe = pricingBreather();
-    // Two volume sweeps run in turn (the rates, then the training margins): one count across both, so the
-    // second does not start over at zero and read as though the first never finished
-    const progress = continuousProgress(onProgress);
     // An Iron Cow never sells on the market, so how fast an output trades there bounds nothing it earns or
     // trains. Read before the first await: the rates below are this character's
     const ironCow = isIronCowCharacter();
     const rates = [];
-    const byAction = new Map();
     // Signed, and apart from `rates`: the rankings only want what pays, but training
     // an XP skill costs its margin whether that is positive, zero or negative.
     // null = the margin could not be read (no price on something it consumes).
     const trainingMargin = new Map();
     const trainingDrinkCost = new Map();
     const trainingUpfront = new Map();
-    const trainingSaleCap = new Map();
     // What each trained action sells and takes in, so its margin can be held to what the market
     // absorbs the way an earning rate is. Built beside the margin maps, applied after the sweep.
     const trainingSales = [];
@@ -727,7 +740,6 @@ async function measureGoldRates(onProgress) {
                 upfrontCost: 0,
                 sells: gatheringSells(profit),
             });
-            byAction.set(hrid, profit.profitPerHour);
         } catch (error) {
             console.error(`[GoalPlanner] Costing ${hrid} failed:`, error);
         }
@@ -769,7 +781,6 @@ async function measureGoldRates(onProgress) {
                       ]
                     : [],
             });
-            byAction.set(hrid, profit.profitPerHour);
         } catch (error) {
             console.error(`[GoalPlanner] Costing ${hrid} failed:`, error);
         }
@@ -807,55 +818,175 @@ async function measureGoldRates(onProgress) {
         notes.push('Combat could not be ranked — see the console.');
     }
 
-    // Everything above priced what a method *produces*. This is the last step
-    // between production and coins: somebody has to buy it. A rate whose output
-    // trades once a week cannot be earned at anything like its quoted pace, and
-    // ranking it first is how the planner recommended a method that cannot be run.
-    let liquidity;
-    if (ironCow) {
-        liquidity = { rates, measured: true };
-    } else {
+    return { rates, ironCow, trainingMargin, trainingDrinkCost, trainingUpfront, trainingSales, notes, combatStatus };
+}
+
+/** Said when no volume could be read for anything */
+const VOLUME_UNCHECKED_NOTE =
+    'Market volume is not being checked, so a rate here is what its output is *worth*, not what ' +
+    'you could sell. Turn on pooled market history to bound methods by how fast they actually trade.';
+
+/**
+ * The market's bound on a pricing, applied to the rates that turn out to be read.
+ *
+ * {@link measureGoldRates} prices what a method *produces*. This is the last step between production and coins:
+ * somebody has to buy it. A rate whose output trades once a week cannot be earned at anything like its quoted pace,
+ * and ranking it first is how the planner recommended a method that cannot be run. Training sells its output through
+ * the same book, so its margin gets the same bound: without it a thin-market craft trained for XP counted every unit
+ * sold at the quoted price.
+ *
+ * ## Why most rates never need asking about
+ *
+ * The bound only ever lowers a rate. A plan reads the ranking from the top down to some rate and no further, so a
+ * rate that quotes less than that one *before* its bound cannot reach what the plan reads after it. The plans are
+ * therefore made on the figures as they stand, the rates they read are bounded, and the plans are made again until
+ * everything they read is bounded: the same answer as bounding the whole list first.
+ *
+ * With no volume to be had for anything (history off, the pool refusing), "nothing is checked" is itself the answer,
+ * and it is only known once everything was asked: then the whole list is.
+ *
+ * @param {Object} measured - From {@link measureGoldRates}
+ * @returns {Object} The bounds; the planning context reads its rates from here
+ */
+function createVolumeBounds(measured) {
+    // An Iron Cow never sells on the market, so how fast an output trades there bounds nothing
+    const entries = measured.rates.map((rate) => ({
+        raw: rate,
+        bounded: null,
+        marked: null,
+        settled: measured.ironCow,
+    }));
+    const quoted = (rate) => Number(rate?.goldPerHour) || 0;
+    // The market reads top down, so the best-paying unbounded rate is always the next to ask about
+    const unsettled = () => entries.filter((entry) => !entry.settled).sort((a, b) => quoted(b.raw) - quoted(a.raw));
+    const trainingSaleCap = new Map();
+    /** Actions whose training margin is still what the output is worth */
+    const unsettledSales = new Map(
+        measured.ironCow ? [] : measured.trainingSales.map((sale) => [sale.actionHrid, sale])
+    );
+
+    let checked = measured.ironCow;
+    let batchSize = VOLUME_BATCH;
+    let ranked = null;
+    let floor = Number.POSITIVE_INFINITY;
+    const trainingRead = new Set();
+
+    /** One known volume for the pool in use, from this pricing or an earlier one, is a market being checked */
+    function noteWhetherChecked() {
+        if (checked || !anyVolumeMeasured()) return;
+        checked = true;
+        ranked = null;
+    }
+
+    /** Bound some rates, and forget the ranking they were in */
+    async function bound(batch, onProgress) {
+        let results = [];
         try {
-            liquidity = await applyLiquidityLimits(rates, { onProgress: progress.sweep });
+            results = await boundRates(
+                batch.map((entry) => entry.raw),
+                { onProgress }
+            );
         } catch (error) {
+            // Left at what the output is worth, and not asked about again on this pricing
             console.error('[GoalPlanner] Bounding rates by market volume failed:', error);
-            liquidity = { rates, measured: false };
         }
+        batch.forEach((entry, index) => Object.assign(entry, results[index], { settled: true }));
+        noteWhetherChecked();
+        ranked = null;
     }
-
-    if (!liquidity.measured) {
-        notes.push(
-            'Market volume is not being checked, so a rate here is what its output is *worth*, not what ' +
-                'you could sell. Turn on pooled market history to bound methods by how fast they actually trade.'
-        );
-    }
-
-    // Training sells its output through the same book, so its margin gets the same bound. Without
-    // it a thin-market craft trained for XP counted every unit sold at the quoted price.
-    if (!ironCow) await boundTrainingMargins(trainingSales, trainingMargin, trainingSaleCap, progress.sweep);
-    progress.finish();
-
-    liquidity.rates.sort((a, b) => b.goldPerHour - a.goldPerHour);
-
-    // Volumes the history pool would not give (it was cooling down after refusing requests) leave rates
-    // counted at full price. When that is why, the pricing is worth redoing once the pool answers again: said
-    // as the moment it does, so the panel can ask again instead of leaving the warning for a manual Refresh
-    const volumeUnmeasured =
-        !liquidity.measured ||
-        liquidity.rates.some((rate) => (rate?.limits || []).some((limit) => limit.kind === 'unmeasured')) ||
-        [...trainingSaleCap.values()].some((cap) => cap.unmeasured);
-    const cooling = volumeUnmeasured ? volumeCooldownMs() : 0;
 
     return {
-        volumeRetryAt: cooling > 0 ? Date.now() + cooling : null,
-        rates: liquidity.rates,
-        byAction,
-        trainingMargin,
-        trainingDrinkCost,
-        trainingUpfront,
         trainingSaleCap,
-        notes,
-        combatStatus,
+
+        /** @returns {Array<Object>} Every rate, best first, bounded where it has been */
+        rates() {
+            if (!ranked) {
+                ranked = entries
+                    .map((entry) => (entry.bounded ? (checked ? entry.marked : entry.bounded) : entry.raw))
+                    .sort((a, b) => quoted(b) - quoted(a));
+            }
+            return ranked;
+        },
+
+        /** Start listening for what a round of planning reads */
+        beginRound() {
+            floor = Number.POSITIVE_INFINITY;
+            trainingRead.clear();
+        },
+        noteRatesRead(lowest) {
+            floor = Math.min(floor, lowest);
+        },
+        noteTrainingRead(actionHrids) {
+            for (const actionHrid of actionHrids) trainingRead.add(actionHrid);
+        },
+
+        /**
+         * Bound the next of what the round read.
+         * @param {Function} onProgress - Told how far this batch's lookups have got
+         * @returns {Promise<{done: boolean, trained?: Array<string>}>} `done` when all of it already was; `trained`
+         *   names the actions whose training margin was just bounded
+         */
+        async next(onProgress) {
+            noteWhetherChecked();
+            const waiting = unsettled();
+            // What is measured already costs nothing, needed or not
+            const free = waiting.filter((entry) => !needsVolumeLookup(entry.raw));
+            if (free.length) {
+                await bound(free, onProgress);
+                return { done: false };
+            }
+            const read = waiting.filter((entry) => quoted(entry.raw) >= floor);
+            // Until one volume is known, whether anything is checked at all is still an open question
+            const batch = read.length ? read : checked ? [] : waiting;
+            if (batch.length) {
+                await bound(batch.slice(0, batchSize), onProgress);
+                // A market that answers nothing is going to be asked about everything: no use in small steps
+                if (!checked) batchSize = Math.min(batchSize * 2, VOLUME_BATCH_MAX);
+                return { done: false };
+            }
+            const sales = checked
+                ? [...trainingRead].map((actionHrid) => unsettledSales.get(actionHrid)).filter(Boolean)
+                : [...unsettledSales.values()];
+            if (!sales.length) return { done: true };
+            for (const sale of sales) unsettledSales.delete(sale.actionHrid);
+            await boundTrainingMargins(sales, measured.trainingMargin, trainingSaleCap, onProgress);
+            return { done: false, trained: sales.map((sale) => sale.actionHrid) };
+        },
+
+        /** @returns {Array<string>} What the panel should say about the ranking */
+        notes: () => (checked ? measured.notes : [...measured.notes, VOLUME_UNCHECKED_NOTE]),
+
+        /**
+         * When the pricing is worth redoing. Volumes the history pool would not give (it was cooling down after
+         * refusing requests) leave rates counted at full price; that is said as the moment the pool answers again, so
+         * the panel can ask again instead of leaving the warning for a manual Refresh.
+         * @returns {number|null} Epoch ms, or null when nothing waits on the pool
+         */
+        retryAt() {
+            const unmeasured =
+                !checked ||
+                entries.some((entry) => (entry.marked?.limits || []).some((limit) => limit.kind === 'unmeasured')) ||
+                [...trainingSaleCap.values()].some((cap) => cap.unmeasured);
+            const cooling = unmeasured ? volumeCooldownMs() : 0;
+            return cooling > 0 ? Date.now() + cooling : null;
+        },
+    };
+}
+
+/**
+ * What a training rate says about the market's bound on its sales.
+ * @param {{proceedsPerHour: number, capPerHour: number, unmeasured?: string}} [cap] - From {@link boundTrainingMargins}
+ * @returns {Object} Fields for the rate; none when the book does not limit it
+ */
+function saleCapFields(cap) {
+    return {
+        // Set only when the book limits the sales: goldPerHour already has the cap applied (at the
+        // starting pace), these let a climb that speeds up keep the cap at its hourly figure
+        ...(cap?.proceedsPerHour > 0
+            ? { saleProceedsPerHour: cap.proceedsPerHour, saleCapPerHour: cap.capPerHour }
+            : {}),
+        // Set when the book's volume for what it sells was not measured: its sales are at full price
+        ...(cap?.unmeasured ? { saleUnmeasured: cap.unmeasured } : {}),
     };
 }
 
@@ -910,18 +1041,7 @@ function measureXpRates(
                 drinkCostPerHour: measuredType ? (drinkCostByAction.get(hrid) ?? 0) : 0,
                 // One completion's inputs: the working capital needed to start, as the ranking carries it
                 upfrontCost: measuredType ? (upfrontByAction.get(hrid) ?? 0) : 0,
-                // Set only when the book limits the sales: goldPerHour already has the cap applied (at the
-                // starting pace), these let a climb that speeds up keep the cap at its hourly figure
-                ...(measuredType && saleCapByAction.get(hrid)?.proceedsPerHour > 0
-                    ? {
-                          saleProceedsPerHour: saleCapByAction.get(hrid).proceedsPerHour,
-                          saleCapPerHour: saleCapByAction.get(hrid).capPerHour,
-                      }
-                    : {}),
-                // Set when the book's volume for what it sells was not measured: its sales are at full price
-                ...(measuredType && saleCapByAction.get(hrid)?.unmeasured
-                    ? { saleUnmeasured: saleCapByAction.get(hrid).unmeasured }
-                    : {}),
+                ...(measuredType ? saleCapFields(saleCapByAction.get(hrid)) : {}),
                 goldKnown: !measuredType || Number.isFinite(goldByAction.get(hrid)),
             });
         } catch (error) {
@@ -1333,11 +1453,10 @@ function rescaleMaterialBill(bill, { attempts, fromAttempts, protectionCount, fr
  * @param {Object} [options] - Options
  * @param {boolean} [options.measureRates=true] - Rank every activity's income. Off for a
  *   redraw that only needs names and levels, since the ranking is the expensive part.
- * @param {Function} [options.onProgress] - Told `{done, total}` as market volumes are looked up, counted across
- *   the sweeps the pricing makes, and `null` when the lookups are over. Per call, so two builds never share it.
- * @returns {Promise<Object>} A context for `planGoal`
+ * @returns {Promise<Object>} A context for {@link planWithVolumes}, which bounds its rates by what the market
+ *   absorbs as the plans read them
  */
-export async function buildPlannerContext({ measureRates = true, onProgress } = {}) {
+export async function buildPlannerContext({ measureRates = true } = {}) {
     if (!marketAPI.isLoaded?.()) {
         try {
             await marketAPI.fetch();
@@ -1348,23 +1467,18 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
 
     const gameData = dataManager.getInitClientData();
     const measured = measureRates
-        ? await measureGoldRates(onProgress)
+        ? await measureGoldRates()
         : {
               rates: [],
-              byAction: new Map(),
+              ironCow: false,
               trainingMargin: new Map(),
               trainingDrinkCost: new Map(),
               trainingUpfront: new Map(),
-              trainingSaleCap: new Map(),
+              trainingSales: [],
               notes: [],
               combatStatus: null,
-              volumeRetryAt: null,
           };
-    const rates = measured.rates;
-    const goldByAction = measured.trainingMargin;
-    const drinkCostByAction = measured.trainingDrinkCost;
-    const upfrontByAction = measured.trainingUpfront;
-    const saleCapByAction = measured.trainingSaleCap;
+    const volumes = createVolumeBounds(measured);
 
     const acquisitions = new Map();
     const runs = new Map();
@@ -1385,11 +1499,12 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
 
         // What a rate provider wants said out loud: a combat snapshot that is
         // missing or stale is a fact about the ranking, not a silent omission
+        // Whether the market's volume is checked at all is known, and said, once plans have asked for some
         rateNotes: measured.notes,
 
         // When the history pool, which had been refusing requests, may be asked again for the volumes this pricing
         // could not measure; null when nothing is waiting on it
-        volumeRetryAt: measured.volumeRetryAt ?? null,
+        volumeRetryAt: null,
 
         // Which loadout the combat rates were judged against, and what else
         // could have been picked — the panel offers the choice when there is one
@@ -1410,16 +1525,46 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
         wornCount,
         houseLevel: (roomHrid) => dataManager.getHouseRoomLevel(roomHrid),
 
-        goldRates: () => rates,
+        goldRates: volumes.rates,
+        noteRatesRead: volumes.noteRatesRead,
+        noteTrainingRead: volumes.noteTrainingRead,
+        _volumes: volumes,
 
         xpRates: (skillHrid) => {
             if (xpCache.has(skillHrid)) return xpCache.get(skillHrid);
-            const measured =
+            const ranked =
                 skillHrid === ENHANCING_SKILL
                     ? measureEnhancingRates()
-                    : measureXpRates(skillHrid, goldByAction, drinkCostByAction, upfrontByAction, saleCapByAction);
-            xpCache.set(skillHrid, measured);
-            return measured;
+                    : measureXpRates(
+                          skillHrid,
+                          measured.trainingMargin,
+                          measured.trainingDrinkCost,
+                          measured.trainingUpfront,
+                          volumes.trainingSaleCap
+                      );
+            xpCache.set(skillHrid, ranked);
+            return ranked;
+        },
+
+        // The coin side of rates already handed out, after their margins met the market's volume. Only that side:
+        // the rest was measured at one level in one kit, and measuring it again would mix two moments
+        _repriceTraining: (actionHrids) => {
+            const moved = new Set(actionHrids);
+            for (const [skillHrid, ranked] of xpCache) {
+                if (!ranked.some((rate) => moved.has(rate.actionHrid))) continue;
+                xpCache.set(
+                    skillHrid,
+                    ranked.map((rate) =>
+                        moved.has(rate.actionHrid)
+                            ? {
+                                  ...rate,
+                                  goldPerHour: measured.trainingMargin.get(rate.actionHrid) ?? null,
+                                  ...saleCapFields(volumes.trainingSaleCap.get(rate.actionHrid)),
+                              }
+                            : rate
+                    )
+                );
+            }
         },
 
         // Every action of the skill, locked ones included, for the leveling route optimizer. Asked only
@@ -1483,6 +1628,62 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
 }
 
 /**
+ * Plan every goal, with every rate the plans read held to what the market absorbs.
+ *
+ * See {@link createVolumeBounds} for why this asks the market about a fraction of the ranking and still says what
+ * bounding all of it would. The bounds stay on the context, so planning again on the same prices asks only about what
+ * a new goal reads for the first time.
+ *
+ * @param {() => Array<Object>} goalsNow - The goals, read again each round: one can go while the market is asked
+ * @param {Object} context - From {@link buildPlannerContext}, house costs filled in; its `rateNotes` and
+ *   `volumeRetryAt` are brought up to date
+ * @param {Object} [options] - Options
+ * @param {Function} [options.onProgress] - Told `{done, total}` as volumes are looked up, one count over all the
+ *   rounds (so the total grows), and `null` when the lookups are over. Per call, never shared.
+ * @param {() => boolean} [options.gone] - Whether the plans are no longer wanted (the character changed)
+ * @returns {Promise<{plans: Array<Object>, asked: boolean}|null>} The plans, and whether the market was asked anything
+ *   for them; null when they stopped being wanted
+ */
+export async function planWithVolumes(goalsNow, context, { onProgress, gone = () => false } = {}) {
+    const volumes = context._volumes;
+    let asked = false;
+    const progress = continuousProgress((value) => {
+        if (value) asked = true;
+        if (typeof onProgress === 'function') onProgress(value);
+    });
+    try {
+        // One goal's craft tree or enhancement path is some milliseconds, and the context keeps each answer, so
+        // working them out one goal at a time leaves the rounds below with nothing long to do
+        const breathe = pricingBreather();
+        for (const goal of [...goalsNow()]) {
+            planGoals([goal], context);
+            const pause = breathe();
+            if (pause) await pause;
+            if (gone()) return null;
+        }
+        for (;;) {
+            volumes.beginRound();
+            const plans = planGoals(goalsNow(), context);
+            const step = await volumes.next(progress.sweep);
+            if (gone()) return null;
+            if (step.done) {
+                context.rateNotes = volumes.notes();
+                // A cool-down that has run out leaves what it refused unmeasured until the next pricing, so the moment
+                // it named stands
+                context.volumeRetryAt = volumes.retryAt() ?? context.volumeRetryAt ?? null;
+                return { plans, asked };
+            }
+            if (step.trained) context._repriceTraining(step.trained);
+            const pause = breathe();
+            if (pause) await pause;
+            if (gone()) return null;
+        }
+    } finally {
+        progress.finish();
+    }
+}
+
+/**
  * Price the house upgrades a set of goals needs, and fold them into a context.
  *
  * Separate from {@link buildPlannerContext} because the house calculator is
@@ -1529,6 +1730,7 @@ export async function withHouseCosts(context, goals) {
 
 export default {
     buildPlannerContext,
+    planWithVolumes,
     withHouseCosts,
     coinsHeld,
 };

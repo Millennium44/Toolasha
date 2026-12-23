@@ -57,7 +57,6 @@ import { makeDraggable, makeResizable, panelHeightCap } from '../../utils/floati
 import { restoreGeometry, saveGeometry, saveOpenState, reopenIfLeftOpen } from '../../utils/panel-geometry.js';
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import {
-    planGoals,
     ledgerViewFor,
     describeGoal,
     describeLeg,
@@ -67,7 +66,7 @@ import {
     normalizeGoal,
 } from './goal-planner.js';
 import { shortDuration } from '../../utils/overlay-format.js';
-import { buildPlannerContext, withHouseCosts, coinsHeld, goalNames } from './goal-planner-context.js';
+import { buildPlannerContext, planWithVolumes, withHouseCosts, coinsHeld, goalNames } from './goal-planner-context.js';
 import { prepareRouteInput, routeCacheKey, runRouteSearch, ROUTE_OBJECTIVES } from './leveling-route.js';
 import {
     loadGoals,
@@ -600,9 +599,10 @@ class GoalPlannerPanel {
      * Two costs, and only one of them is large. Ranking every activity the
      * character can do — `buildPlannerContext` — is a few hundred profit
      * calculations and is what the Refresh button is for. Running the goals
-     * through the planner is microseconds, and it is *all* that adding or
-     * removing a goal needs: the prices have not changed since the last
-     * pricing, so re-fetching them to answer "what does this new goal cost"
+     * through the planner is milliseconds, and it is all that adding or
+     * removing a goal needs (plus how fast the market takes what the new goal
+     * alone reads, see `planWithVolumes`): the prices have not changed since the
+     * last pricing, so re-fetching them to answer "what does this new goal cost"
      * would be spending seconds to learn nothing.
      *
      * So the priced context is kept and reused, with the two things that do
@@ -643,35 +643,44 @@ class GoalPlannerPanel {
         let pricingFailed = false;
         try {
             const pricedNow = reprice || !this.context;
+            // The memoised providers and the ranked rates ride along unchanged on
+            // a replan; only what a purchase can be measured against moves
+            const context = pricedNow
+                ? await buildPlannerContext()
+                : { ...this.context, gold: coinsHeld(), now: Date.now() };
+            if (gone()) return;
+
+            await withHouseCosts(context, this.goals);
+            if (gone()) return;
+            // Asks the market how fast things sell, for what these goals read and nothing else, so a goal added
+            // to prices already loaded can wait on a lookup or two of its own
+            const planned = await planWithVolumes(() => this.goals, context, {
+                gone,
+                // Dropped once the character changes or this pass is over; `busy` is false the moment a pass
+                // finishes, and a newer one sets its own token
+                onProgress: (progress) => {
+                    if (gone() || !this.busy || this.pricingToken !== token) return;
+                    this.pricingProgress = progress;
+                    this._status(this._busyStatus(reprice ? 'Pricing…' : 'Planning…'));
+                },
+            });
+            if (!planned || gone()) return;
+            // Taken up together, once the lookups are over: until then the plans on screen are the old prices'
+            this.context = context;
             if (pricedNow) {
-                const context = await buildPlannerContext({
-                    // Dropped once the panel is closed, the character changes, or this pass is over;
-                    // `busy` is false the moment a pass finishes, and a newer one sets its own token
-                    onProgress: (progress) => {
-                        if (gone() || !this.busy || this.pricingToken !== token) return;
-                        this.pricingProgress = progress;
-                        this._status(this._busyStatus(reprice ? 'Pricing…' : 'Planning…'));
-                    },
-                });
-                if (gone()) return;
-                this.context = context;
                 // The market snapshot's own time: a cached snapshot is not "priced just now".
                 // Falls back to now only when no market data loaded (no timestamp exists).
                 this.pricedAt = Number.isFinite(context?.pricedAt) ? context.pricedAt : Date.now();
-            } else {
-                // The memoised providers and the ranked rates ride along
-                // unchanged; only what a purchase can be measured against moves
-                this.context = { ...this.context, gold: coinsHeld(), now: Date.now() };
             }
-
-            await withHouseCosts(this.context, this.goals);
-            if (gone()) return;
-            this.plans = planGoals(this.goals, this.context);
+            this.plans = planned.plans;
             this.rateNotes = this.context.rateNotes || [];
             this.combatStatus = this.context.combatStatus || null;
-            // Only a pricing that just ran says whether the pool still owes volumes: a replan on the old prices
-            // (a goal added) carries the old moment forward and must not arm a pricing nobody asked for
-            if (pricedNow) this._scheduleVolumeRetry();
+            // Only a pass that just asked the market says whether the pool still owes volumes: a replan on the old
+            // prices that asked nothing must not arm a pricing nobody asked for, and one that found the pool
+            // answering again must not drop the pricing already waiting for the volumes it refused before
+            if (pricedNow || (planned.asked && Number.isFinite(this.context.volumeRetryAt))) {
+                this._scheduleVolumeRetry();
+            }
             // Drawn and released without waiting for the write, which sits out storage's debounce
             this._render();
             saveSnapshot(this.plans, owner, this.pricedAt);
