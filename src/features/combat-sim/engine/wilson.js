@@ -128,7 +128,8 @@ export function decideSide(successes, trials, threshold, { zAbove = Z_DECIDE_ABO
  * @param {number} [rule.maxTrials] - Always stop at this many
  * @param {number} [rule.minTrials=50] - Never stop before this many
  * @param {number} [rule.decideAgainst] - Stop once the interval excludes this
- *   proportion, for questions that only need a side rather than a figure
+ *   proportion, for questions that only need a side rather than a figure. A bar
+ *   of 1 is settled by the first loss
  * @param {number} [rule.zAbove] - Confidence for calling it above the bar
  * @param {number} [rule.zBelow] - Confidence for calling it below
  * @param {number} [rule.targetHalfWidth] - Interval half-width to reach, in
@@ -143,6 +144,8 @@ export function hasConverged(successes, trials, rule = {}) {
     if (n < Math.max(1, minTrials)) return false;
 
     const bar = Number(rule.decideAgainst);
+    // No interval excludes 100%, but one loss settles it: the rate can never get back there
+    if (bar === 1) return successes < n;
     if (Number.isFinite(bar) && bar > 0 && bar < 1) {
         return decideSide(successes, n, bar, { zAbove: rule.zAbove, zBelow: rule.zBelow }) !== null;
     }
@@ -164,7 +167,7 @@ export function isStoppingRule(rule) {
     return (
         Number(rule.targetHalfWidth) > 0 ||
         (Number.isFinite(Number(rule.maxTrials)) && Number(rule.maxTrials) > 0) ||
-        (Number.isFinite(bar) && bar > 0 && bar < 1)
+        (Number.isFinite(bar) && bar > 0 && bar <= 1)
     );
 }
 
