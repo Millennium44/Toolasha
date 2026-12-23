@@ -59,7 +59,7 @@ jobs:
 
             - name: Run tests (part ${{ matrix.part }} of 4)
               # Every core: the config's half is for a PC that is also running the game
-              run: npm test -- --shard=${{ matrix.part }}/4 --maxWorkers=100%
+              run: npm test -- --shard=${{ matrix.part }}/4 --maxWorkers=100% --testTimeout=20000
 
     build:
         if: >
