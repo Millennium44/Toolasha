@@ -4263,7 +4263,7 @@ export const settingsGroups = {
                 min: 0,
                 help:
                     'Longest the "Re-sim close calls" phase of an Upgrade analysis may run, in minutes. It is otherwise ' +
-                    'allowed as long as the first pass took (at least 30 s). 0 = no time cap: it runs until the rows ' +
+                    'allowed as long as a full first pass takes (at least 30 s). 0 = no time cap: it runs until the rows ' +
                     'separate, its round limit is reached, or you press Stop.',
             },
             combatSim_stopClearLosers: {

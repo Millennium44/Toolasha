@@ -6842,6 +6842,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         resim = await resimCloseCallRows(results, {
             firstPassMs: priorFirstPassMs + Math.max(0, now() - firstPassStartedAt),
             firstPassSims,
+            // Stopped rows shortened the first pass; the others are owed the time it would have taken without that
+            ...(stoppedCount ? { fullPassSims: candidatesWithCost.length + 1 } : {}),
             hours,
             now,
             abortSignal,
@@ -7162,7 +7164,7 @@ export function closeCallRows(rows) {
  * shared seed only cancels noise between runs of the same length) and every close row against it, then picks the
  * close calls again from the updated figures, so a row that separated drops out. It stops when nothing is close any
  * more (`separated`), after the last multiplier (`max-hours`), when the next round would not fit the time budget
- * (`time-cap`: as long as the first pass took, at least {@link RESIM_MIN_BUDGET_MS}, at most the
+ * (`time-cap`: as long as the first pass took (or would have in full, see `fullPassSims`), at least {@link RESIM_MIN_BUDGET_MS}, at most the
  * `combatSim_resimMaxMinutes` setting, default {@link RESIM_MAX_BUDGET_MS}; 0 = no time cap), or on Stop (`stopped`). A round Stop cuts short applies nothing; a finished
  * round replaces its rows in `results` (in place) and stamps each with `resim`. Rows never re-simmed are untouched.
  *
@@ -7170,6 +7172,8 @@ export function closeCallRows(rows) {
  * @param {Object} context
  * @param {number} context.firstPassMs - How long the first pass took
  * @param {number} context.firstPassSims - Sims in the first pass (baseline included)
+ * @param {number} [context.fullPassSims] - Sims the first pass would have run with nothing cut short; the time
+ *   allowed is what those would have taken, never less than the first pass took
  * @param {number} context.hours - Hours of the first pass
  * @param {Function} context.now - Clock
  * @param {Function} [context.abortSignal] - Stop
@@ -7187,10 +7191,10 @@ export async function resimCloseCallRows(results, context) {
     const pickClose = typeof context.pickClose === 'function' ? context.pickClose : closeCallRows;
     // The setting's ceiling; Infinity means no time cap (the phase then ends on separation, the round limit or Stop)
     const maxBudgetMs = typeof context.maxBudgetMs === 'number' ? context.maxBudgetMs : resimMaxBudgetMs();
-    const budgetMs =
-        maxBudgetMs === Infinity ? Infinity : Math.min(maxBudgetMs, Math.max(RESIM_MIN_BUDGET_MS, firstPassMs));
     // Wall time one first-pass sim took, given how many ran at once
     const perSimMs = firstPassSims > 0 ? firstPassMs / firstPassSims : 0;
+    const passMs = context.fullPassSims ? Math.max(firstPassMs, perSimMs * context.fullPassSims) : firstPassMs;
+    const budgetMs = maxBudgetMs === Infinity ? Infinity : Math.min(maxBudgetMs, Math.max(RESIM_MIN_BUDGET_MS, passMs));
     const startedAt = now();
     const touched = new Set();
     let rounds = 0;

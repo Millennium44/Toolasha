@@ -614,4 +614,29 @@ describe('stopping clear losers early', () => {
         // A 2× round of the close rows does not fit the 30 s floor at 23 s / 4.3125 a sim; counted as 5 sims it would
         expect(result.resim).toMatchObject({ rounds: 0, reason: 'time-cap', budgetMs: 30_000 });
     });
+
+    /** A clock that puts `total` ms on the sims run, by their hours */
+    const clocked = (total, hoursSimulated) => {
+        let clock = 0;
+        runSimulation.mockImplementation(async ({ playerDTOs, hours }) => {
+            clock += (hours * total) / hoursSimulated;
+            return simOf(hours, PROFILES[levelOf(playerDTOs)]);
+        });
+        return () => clock;
+    };
+
+    test('stopped rows do not shrink the re-sim budget: it is what the first pass would take in full', async () => {
+        // 414 h simulated in 414 s: a full 96 h sim is 96 s, and the first pass in full is baseline + 4 of them
+        const result = await run(setup({ resimCloseCalls: true }), { now: clocked(414_000, 414) });
+        expect(byLevel(result)[7].stoppedEarly).toEqual({ hours: 6 });
+        expect(result.resim.budgetMs).toBeCloseTo(480_000, 3);
+    });
+
+    test('with nothing stopped the re-sim budget is the first pass as it took, short runs or not', async () => {
+        const off = await run(setup({ resimCloseCalls: true }), {
+            now: clocked(400_000, 480),
+            stopClearLosers: false,
+        });
+        expect(off.resim.budgetMs).toBeCloseTo(400_000, 3);
+    });
 });
