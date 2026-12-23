@@ -1665,6 +1665,30 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
 }
 
 /**
+ * {@link withHouseCosts} for a list that changes while it is planned: called before each round, it prices the houses
+ * that are new since the last one. Each is tried once, so one that cannot be priced is not asked for every round.
+ *
+ * @param {Object} context - The planning context
+ * @returns {(goalsNow: () => Array<Object>) => Promise<void>} Settles once no goal on the list is untried
+ */
+function houseCostsOnce(context) {
+    const tried = new Set();
+    return async (goalsNow) => {
+        for (;;) {
+            const added = goalsNow().filter((goal) => {
+                if (goal?.type !== 'house') return false;
+                const key = `${goal.roomHrid}|${context.houseLevel(goal.roomHrid)}|${goal.targetLevel}`;
+                if (tried.has(key)) return false;
+                tried.add(key);
+                return true;
+            });
+            if (!added.length) return;
+            await withHouseCosts(context, added);
+        }
+    };
+}
+
+/**
  * Plan every goal, with every rate the plans read held to what the market absorbs.
  *
  * See {@link createVolumeBounds} for why this asks the market about a fraction of the ranking and still says what
@@ -1673,8 +1697,7 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
  * new one.
  *
  * @param {() => Array<Object>} goalsNow - The goals, read again each round: one can go while the market is asked
- * @param {Object} context - From {@link buildPlannerContext}, house costs filled in; its `rateNotes` and
- *   `volumeRetryAt` are brought up to date
+ * @param {Object} context - From {@link buildPlannerContext}; its `rateNotes` and `volumeRetryAt` are brought up to date
  * @param {Object} [options] - Options
  * @param {Function} [options.onProgress] - Told `{done, total}` as volumes are looked up, one count over all the
  *   rounds (so the total grows), and `null` when the lookups are over. Per call, never shared.
@@ -1693,6 +1716,9 @@ export async function planWithVolumes(goalsNow, context, { onProgress, gone = ()
         // One goal's craft tree or enhancement path is some milliseconds, and the context keeps each answer, so
         // working them out one goal at a time leaves the rounds below with nothing long to do
         const breathe = pricingBreather();
+        const costHouses = houseCostsOnce(context);
+        await costHouses(goalsNow);
+        if (gone()) return null;
         for (const goal of [...goalsNow()]) {
             planGoals([goal], context);
             const pause = breathe();
@@ -1705,6 +1731,9 @@ export async function planWithVolumes(goalsNow, context, { onProgress, gone = ()
                 context._repriceTraining(unbounded);
                 context.volumeRetryAt = null;
             }
+            // A house goal can be added while the market is asked, and its plan needs its cost in hand
+            await costHouses(goalsNow);
+            if (gone()) return null;
             volumes.beginRound();
             const plans = planGoals(goalsNow(), context);
             const step = await volumes.next(progress.sweep);

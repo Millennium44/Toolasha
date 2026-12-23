@@ -90,6 +90,16 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getPriceAgeString: () => 'a moment ago',
 }));
+const house = vi.hoisted(() => ({ asked: [], fail: false }));
+vi.mock('../../utils/house-cost-calculator.js', () => ({
+    initialize: async () => {},
+    calculateCumulativeCost: async (roomHrid, from, to) => {
+        house.asked.push(`${roomHrid} ${from}-${to}`);
+        if (house.fail) throw new Error('no cost');
+        return { coins: 1_000_000, materials: [], totalValue: 1_000_000 };
+    },
+    getItemName: (hrid) => hrid,
+}));
 vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({ computeBestCraftingPlan: () => null }));
 vi.mock('../../utils/experience-calculator.js', () => ({
     calculateExpPerHour: (hrid) => ({
@@ -293,6 +303,40 @@ describe('the volumes a plan asks for', () => {
         expect(planned).toBeNull();
         // One batch was already on its way; nothing followed it
         expect(history.asked.length).toBeLessThanOrEqual(6);
+    });
+});
+
+describe('a house goal that joins while the market is asked', () => {
+    const DAIRY = { id: 'h1', type: 'house', roomHrid: '/house_rooms/dairy_barn', targetLevel: 3, createdAt: 1 };
+    const GARDEN = { ...DAIRY, id: 'h2', roomHrid: '/house_rooms/garden' };
+
+    beforeEach(() => {
+        house.asked = [];
+        house.fail = false;
+    });
+
+    test('is planned with its cost, not as one that could not be read', async () => {
+        const goals = [GOLD, DAIRY];
+        history.onAsk = () => {
+            if (!goals.includes(GARDEN)) goals.push(GARDEN);
+        };
+        const { plans } = await planWithVolumes(() => goals, await buildPlannerContext());
+
+        expect(plans).toHaveLength(3);
+        expect(plans.flatMap((plan) => plan.warnings).join(' ')).not.toContain('could not be read');
+        expect(house.asked).toEqual(['/house_rooms/dairy_barn 0-3', '/house_rooms/garden 0-3']);
+        const fresh = await planWithVolumes(() => goals, await buildPlannerContext());
+        expect(withoutClock(plans)).toEqual(withoutClock(fresh.plans));
+    });
+
+    test('one that cannot be priced says so, and is not asked for again every round', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        house.fail = true;
+        const { plans } = await planWithVolumes(() => [GOLD, DAIRY], await buildPlannerContext());
+
+        expect(plans[1].warnings.join(' ')).toContain('could not be read');
+        expect(house.asked).toHaveLength(1);
+        vi.restoreAllMocks();
     });
 });
 

@@ -134,7 +134,6 @@ vi.mock('./goal-planner-context.js', () => ({
         if (plannerContext.onBuild) return plannerContext.onBuild(options);
         return plannerContext.value;
     },
-    withHouseCosts: async (context) => context,
     planWithVolumes: async (goalsNow, context, options) => {
         const { planGoals } = await import('./goal-planner.js');
         plannerContext.lastOptions = options;

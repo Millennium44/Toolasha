@@ -66,7 +66,7 @@ import {
     normalizeGoal,
 } from './goal-planner.js';
 import { shortDuration } from '../../utils/overlay-format.js';
-import { buildPlannerContext, planWithVolumes, withHouseCosts, coinsHeld, goalNames } from './goal-planner-context.js';
+import { buildPlannerContext, planWithVolumes, coinsHeld, goalNames } from './goal-planner-context.js';
 import { prepareRouteInput, routeCacheKey, runRouteSearch, ROUTE_OBJECTIVES } from './leveling-route.js';
 import {
     loadGoals,
@@ -650,8 +650,6 @@ class GoalPlannerPanel {
                 : { ...this.context, gold: coinsHeld(), now: Date.now() };
             if (gone()) return;
 
-            await withHouseCosts(context, this.goals);
-            if (gone()) return;
             // Asks the market how fast things sell, for what these goals read and nothing else, so a goal added
             // to prices already loaded can wait on a lookup or two of its own
             const planned = await planWithVolumes(() => this.goals, context, {
