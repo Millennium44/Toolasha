@@ -639,6 +639,18 @@ describe('stopping clear losers early', () => {
             stopClearLosers: false,
         });
         expect(off.resim.budgetMs).toBeCloseTo(400_000, 3);
+
+        // Every option the same as worn: four short runs, none stopped, 510 h simulated
+        let clock = 0;
+        runSimulation.mockReset();
+        runSimulation.mockImplementation(async ({ hours }) => {
+            clock += (hours * 400_000) / 510;
+            return simOf(hours, WORN);
+        });
+        const on = await run(setup({ resimCloseCalls: true }), { now: () => clock });
+        expect(on.results.some((r) => r.stoppedEarly)).toBe(false);
+        expect(runs().filter(([hours]) => hours === 6)).toHaveLength(5);
+        expect(on.resim.budgetMs).toBeCloseTo(400_000, 3);
     });
 
     test('a resumed run counts the quick runs of saved rows that then ran in full', async () => {
