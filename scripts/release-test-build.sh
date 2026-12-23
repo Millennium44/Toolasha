@@ -166,11 +166,12 @@ if [ "$released" = 1 ]; then
         die "$(cat "$keep/companion.name") is still kept from an earlier load; run restore first"
     fi
     [ "$dry" = 1 ] || git -C "$repo" fetch -q origin 2>/dev/null || note "could not fetch in $repo; using what it has"
-    from=HEAD
-    ! git -C "$repo" rev-parse -q --verify origin/main >/dev/null || from=origin/main
-    release_sha="$(git -C "$repo" log --format='%H %s' "$from" |
+    # Both, so a release commit not pushed yet counts, and so does one the local branch is behind on
+    from=(HEAD)
+    ! git -C "$repo" rev-parse -q --verify origin/main >/dev/null || from+=(origin/main)
+    release_sha="$(git -C "$repo" log --format='%H %s' "${from[@]}" |
         awk '!found && $2 == "chore:" && $3 == "release" { print $1; found = 1 }')"
-    [ -n "$release_sha" ] || die "no 'chore: release' commit on $from in $repo"
+    [ -n "$release_sha" ] || die "no 'chore: release' commit on ${from[*]} in $repo"
     note "companion release: $(git -C "$repo" log -1 --format='%h %s' "$release_sha"), dev copy $companion_name"
 fi
 
