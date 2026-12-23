@@ -180,12 +180,22 @@ export function rateRankEligible(category, rank) {
  */
 export function assignRateRanks(allStats, category) {
     const pool = [];
+    // The viewer is drawn twice when they are on the page: pinned on top and in their own place. One player takes
+    // one place, so the second copy takes the first one's instead of pushing everyone below down by one
+    const firstOf = new Map();
+    const copies = [];
     for (const s of allStats) {
         s.rateRankEligible = rateRankEligible(category, s.rank);
         s.lastXPH_rank = null;
         s.perDay_rank = null;
         s.perWeek_rank = null;
-        if (s.rateRankEligible) pool.push(s);
+        if (!s.rateRankEligible) continue;
+        if (s.name && firstOf.has(s.name)) {
+            copies.push(s);
+            continue;
+        }
+        if (s.name) firstOf.set(s.name, s);
+        pool.push(s);
     }
     const rankBy = (valueOf, field) => {
         pool.slice()
@@ -197,6 +207,12 @@ export function assignRateRanks(allStats, category) {
     rankBy((s) => Number(s.lastXPH) || 0, 'lastXPH_rank');
     rankBy((s) => Number(s.perDay?.value) || 0, 'perDay_rank');
     rankBy((s) => Number(s.perWeek?.value) || 0, 'perWeek_rank');
+    for (const copy of copies) {
+        const first = firstOf.get(copy.name);
+        copy.lastXPH_rank = first.lastXPH_rank;
+        copy.perDay_rank = first.perDay_rank;
+        copy.perWeek_rank = first.perWeek_rank;
+    }
     return allStats;
 }
 

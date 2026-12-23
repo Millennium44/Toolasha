@@ -53,6 +53,7 @@ function drawBoard(rows, personal = null) {
 
 const header = (name) => document.querySelector(`th[data-name="${name}"]`);
 const names = () => [...document.querySelectorAll('tbody tr')].map((tr) => tr.children[1].textContent);
+const cells = (row) => row.querySelectorAll('td.mwi-leaderboard-xp');
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -89,5 +90,24 @@ describe('sorting', () => {
         );
         header('XP/h').click();
         expect(names()).toEqual(['Me', 'B', 'C', 'A']);
+    });
+});
+
+describe('rate ranks', () => {
+    test('a player drawn twice, pinned and on the page, takes one place', () => {
+        drawBoard(
+            [
+                [1, 'A'],
+                [2, 'B'],
+                [3, 'C'],
+            ],
+            [2, 'B']
+        );
+        const places = [...document.querySelectorAll('tbody tr')].map((tr) => cells(tr)[0].textContent);
+        // B 300, C 200, A 100
+        expect(places[0]).toContain('\u{1F947}');
+        expect(places[2]).toContain('\u{1F947}');
+        expect(places[3]).toContain('\u{1F948}');
+        expect(places[1]).toContain('\u{1F949}');
     });
 });
