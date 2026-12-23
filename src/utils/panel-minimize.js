@@ -355,8 +355,14 @@ export function attachMinimize({
     if (hasCoarsePointer()) {
         for (const target of [button, beforeEl]) {
             // A panel that already asked for a bigger target keeps it
-            if (target && !target.style.minWidth) target.style.minWidth = TOUCH_TARGET;
-            if (target && !target.style.minHeight) target.style.minHeight = TOUCH_TARGET;
+            if (!target) continue;
+            for (const side of ['minWidth', 'minHeight']) {
+                // Only a pixel size at least as big counts: a button helper's compact min-height does not
+                const asked = target.style[side];
+                if (!(asked.endsWith('px') && parseFloat(asked) >= parseFloat(TOUCH_TARGET))) {
+                    target.style[side] = TOUCH_TARGET;
+                }
+            }
         }
     }
 

@@ -975,9 +975,22 @@ class GoalPlannerPanel {
             flex: '0 0 auto',
         });
 
-        const title = span('Goal Planner', { fontWeight: 'bold', color: COLORS.text });
+        // One line at any width: the status is what gives way, with its full text in its title
+        const title = span('Goal Planner', {
+            fontWeight: 'bold',
+            color: COLORS.text,
+            whiteSpace: 'nowrap',
+            flexShrink: '0',
+        });
 
-        this.statusEl = span('', { color: COLORS.textDim, fontSize: '11px' });
+        this.statusEl = span('', {
+            color: COLORS.textDim,
+            fontSize: '11px',
+            minWidth: '0',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+        });
 
         const spacer = document.createElement('div');
         spacer.style.flex = '1';
@@ -985,6 +998,8 @@ class GoalPlannerPanel {
         const refresh = button('Refresh', () => this.refresh());
         refresh.title = 'Re-price every plan against the market data loaded now.';
         if (hasCoarsePointer()) refresh.style.minHeight = '28px';
+        refresh.style.flexShrink = '0';
+        refresh.style.whiteSpace = 'nowrap';
 
         const close = button('✕', () => this.hide(), {
             background: 'none',
@@ -1002,7 +1017,9 @@ class GoalPlannerPanel {
      * @param {string} text - What the header's status line says
      */
     _status(text) {
-        if (this.statusEl) this.statusEl.textContent = text;
+        if (!this.statusEl) return;
+        this.statusEl.textContent = text;
+        this.statusEl.title = text;
     }
 
     /**

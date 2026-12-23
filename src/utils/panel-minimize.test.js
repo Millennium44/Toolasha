@@ -253,6 +253,15 @@ describe('attachMinimize', () => {
         vi.unstubAllGlobals();
     });
 
+    test('a close button with a smaller compact min-height is still raised for a finger', () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        const { panel, header, close, bodyEls } = buildPanel();
+        close.style.minHeight = 'calc(1.875rem - 0.375rem)';
+        attachMinimize({ panel, header, body: bodyEls[0], panelKey: 'k', beforeEl: close });
+        expect(close.style.minHeight).toBe('28px');
+        vi.unstubAllGlobals();
+    });
+
     test('destroy removes the button', () => {
         const { panel, header, close, bodyEls } = buildPanel();
         const ctl = attachMinimize({ panel, header, body: bodyEls[0], panelKey: 'k', beforeEl: close });
