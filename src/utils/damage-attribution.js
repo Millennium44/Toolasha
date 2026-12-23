@@ -296,8 +296,8 @@ const PENDING_EPSILON = 1e-6;
  *
  * The rungs, strongest first: a lone attack counter rising in a party no larger
  * than {@link COLLISION_SPLIT_THRESHOLD}, a lone player in the tick, a lone
- * mana drop in a party no larger than the same threshold, a party of one. When
- * none of them fires and more
+ * mana drop in a party no larger than the same threshold, a party of one, a lone
+ * struck reflector, a lone parrier. When none of them fires and more
  * than {@link COLLISION_SPLIT_THRESHOLD} players are present, the tick is
  * *shared* — every present player gets an equal fraction of it — and below that
  * it falls to the last swinger as it always did.
@@ -321,6 +321,8 @@ const PENDING_EPSILON = 1e-6;
  *   keyed by player index. When exactly one present player has one up and lost health this tick,
  *   they own a tick nothing above resolved, whatever the crowd size — thorns fire only when
  *   their wearer is struck, a causal link a crowd does not dilute. Omitted, nothing changes
+ * @param {boolean} [options.answered] - A monster attacked this tick and its damage counter rose:
+ *   its attack was answered. `attributeTick` works it out; see the parry rung
  * @returns {{actors: string[], shared: boolean, hurt: Set<string>, swung: Set<string>,
  *   swings: Map<string, number>, countersKnown: boolean, present: string[]}} The players the tick
  *   belongs to, whether it is divided between them, who lost health and who swung this tick, how
@@ -334,6 +336,7 @@ function resolveActors(
         collisionThreshold = COLLISION_SPLIT_THRESHOLD,
         lastSwingFallback = soloFallback,
         reflecting,
+        answered = false,
     } = {}
 ) {
     const indices = Object.keys(pMap || {});
@@ -464,6 +467,14 @@ function resolveActors(
     if (reflecting && indices.length > 1) {
         const reflectors = indices.filter((index) => hurt.has(index) && reflectOf(reflecting, index, pMap[index]));
         if (reflectors.length === 1) return one(reflectors[0]);
+    }
+
+    // A party member's parry covers the others, and its tick carries both the
+    // attack's target and the parrier, neither swinging nor struck. The one of
+    // them who can parry made the counter-attack (`new_battle` states who can).
+    if (answered && !swung.length && !struck.size && !hurt.size && indices.length <= collisionThreshold) {
+        const parriers = indices.filter((index) => state.counterStats?.[index]?.parry);
+        if (parriers.length === 1) return one(parriers[0]);
     }
 
     // A crowd nothing could separate. Splitting it equally is wrong about every
@@ -729,7 +740,16 @@ function isSingleTarget(action, abilityDetailMap) {
  */
 export function attributeTick(tick, state, options) {
     const { mMap, pMap } = tick || {};
-    const { actors, shared, hurt, struck, swung, swings, countersKnown, present } = resolveActors(pMap, state, options);
+    // Read before the loop below moves the baselines on
+    const answered = Object.entries(mMap || {}).some(
+        ([index, monster]) =>
+            Number(monster?.atkCounter) > state.monstersAtk?.[index] &&
+            Number(monster?.dmgCounter) > state.dmgCounter[index]
+    );
+    const { actors, shared, hurt, struck, swung, swings, countersKnown, present } = resolveActors(pMap, state, {
+        ...options,
+        answered,
+    });
     const abilityDetailMap = options?.abilityDetailMap;
     const reflecting = options?.reflecting;
     const emitUnattributed = options?.unattributed === true;

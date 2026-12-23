@@ -144,6 +144,18 @@ describe('a tank’s Retribution', () => {
     });
 });
 
+describe('a parry made for somebody else', () => {
+    // Four ticks carry the tank and Player Three, neither struck nor swinging, as a
+    // monster's attack is answered: 282 damage and two misses. The last swinger
+    // each time was another player, who was not in the tick at all
+    test('goes to the player who can parry', () => {
+        const rows = Object.fromEntries(replay(fiveWithStats).players.map((row) => [row.index, row.damage]));
+
+        expect(Math.round(rows[1])).toBe(5451);
+        expect(Math.round(rows[2])).toBe(11969 + 282);
+    });
+});
+
 describe('healing done', () => {
     /** Every health rise a recording shows, revives excepted, counted straight off `pMap` */
     function rises(recording) {
