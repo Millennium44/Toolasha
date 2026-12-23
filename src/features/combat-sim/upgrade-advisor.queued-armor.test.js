@@ -93,7 +93,7 @@ vi.mock('./lab-armor-candidates.js', async (importOriginal) => ({
     ...(await importOriginal()),
     generateLabArmorCandidates: () => state.armor.map((candidate) => ({ ...candidate })),
 }));
-vi.mock('../combat/labyrinth-clear-rate.js', () => ({ default: { getCombatExperienceBonus: () => 0 } }));
+vi.mock('../combat/labyrinth-clear-rate.js', () => ({ default: { combatRoomXpMultiplier: () => 1 } }));
 vi.mock('./labyrinth-level-finder.js', () => ({ findMaxLabyrinthLevel: vi.fn(), defaultThreshold: () => 0.7 }));
 vi.mock('../../utils/tester-shop.js', () => ({ testerShopEnabled: () => false, testerGearPrice: () => null }));
 vi.mock('./direct-enhancement-cost.js', () => ({

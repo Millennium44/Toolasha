@@ -171,6 +171,7 @@ vi.mock('../combat/labyrinth-clear-rate.js', () => ({
     SKIP_THRESHOLD_RANGE: 60,
     default: {
         getCombatExperienceBonus: () => 0,
+        combatRoomXpMultiplier: () => 1,
         getLabyrinthCombatBuffs: () => [],
         getCombatSkipRoomLevel: (hrid) => game.skipLevels[hrid] || 0,
         getRecommendedCombatRoomLevel: () => 0,

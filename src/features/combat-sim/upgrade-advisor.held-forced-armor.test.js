@@ -126,7 +126,7 @@ vi.mock('./combat-sim-runner.js', () => ({
     getMaxWorkers: () => 4,
     plannedWorkerCount: vi.fn(() => 1),
 }));
-vi.mock('../combat/labyrinth-clear-rate.js', () => ({ default: { getCombatExperienceBonus: () => 0 } }));
+vi.mock('../combat/labyrinth-clear-rate.js', () => ({ default: { combatRoomXpMultiplier: () => 1 } }));
 vi.mock('./labyrinth-level-finder.js', () => ({ findMaxLabyrinthLevel: vi.fn(), defaultThreshold: () => 0.7 }));
 vi.mock('../../utils/tester-shop.js', () => ({
     testerShopEnabled: () => state.tester,

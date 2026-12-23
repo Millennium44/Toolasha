@@ -135,7 +135,7 @@ vi.mock('../combat/labyrinth-clear-rate.js', () => ({
         getSkillingMetricsFromOverrides: (...args) => clearRate.impl.getSkillingMetricsFromOverrides?.(...args),
         computeSkillingClearWithParams: (...args) => clearRate.impl.computeSkillingClearWithParams?.(...args),
         computeEnhancingClearWithParams: (...args) => clearRate.impl.computeEnhancingClearWithParams?.(...args),
-        getCombatExperienceBonus: (...args) => clearRate.impl.getCombatExperienceBonus?.(...args) ?? 0,
+        combatRoomXpMultiplier: (...args) => clearRate.impl.combatRoomXpMultiplier?.(...args) ?? 1,
     },
 }));
 // The level finder is a binary search over simulations; these tests are about
@@ -9547,7 +9547,7 @@ describe('a labyrinth combat room pays its award on a win, which the sim does no
                 comExp: communityBuffs?.comExp,
             };
         });
-        clearRate.impl.getCombatExperienceBonus = vi.fn((crates, level) => 0.1 + level * 0.01);
+        clearRate.impl.combatRoomXpMultiplier = vi.fn((dto, crates, level) => 1.1 + level * 0.01);
         const result = await runLabyrinthUpgradeAnalysis(
             {
                 playerDTOs: [{ equipment: {}, abilities: [], staminaLevel: 50 }],
@@ -9582,7 +9582,7 @@ describe('a labyrinth combat room pays its award on a win, which the sim does no
     };
 
     afterEach(() => {
-        clearRate.impl.getCombatExperienceBonus = undefined;
+        clearRate.impl.combatRoomXpMultiplier = undefined;
     });
 
     test('the baseline and the community row are paid from the win rate, the crates and the buff level', async () => {
@@ -9590,11 +9590,19 @@ describe('a labyrinth combat room pays its award on a win, which the sim does no
 
         // 50% of attempts win, each worth 100 × 50 × (1 + 0.1 + 3%) at the running buff level
         expect(baseline.xpPerRoom).toBeCloseTo(0.5 * 5000 * 1.13, 6);
-        expect(clearRate.impl.getCombatExperienceBonus).toHaveBeenCalledWith(['/items/wisdom_crate'], 3);
+        expect(clearRate.impl.combatRoomXpMultiplier).toHaveBeenCalledWith(
+            expect.objectContaining({ staminaLevel: 50 }),
+            ['/items/wisdom_crate'],
+            3
+        );
         const community = results.find((r) => r.candidate.type === 'community_buff');
         expect(community.xpPerRoom).toBeCloseTo(0.5 * 5000 * 1.15, 6);
         expect(community.xpPerRoomDelta).toBeCloseTo(0.5 * 5000 * 0.02, 6);
-        expect(clearRate.impl.getCombatExperienceBonus).toHaveBeenCalledWith(['/items/wisdom_crate'], 5);
+        expect(clearRate.impl.combatRoomXpMultiplier).toHaveBeenCalledWith(
+            expect.objectContaining({ staminaLevel: 50 }),
+            ['/items/wisdom_crate'],
+            5
+        );
     });
 
     test('win-rate rows carry the XP/hr they add, so a saturated room can still be ranked on it', async () => {
@@ -9611,6 +9619,140 @@ describe('a labyrinth combat room pays its award on a win, which the sim does no
         // An Experience buff with the same fights adds only its bonus
         const community = results.find((r) => r.candidate.type === 'community_buff');
         expect(community.xpPerHourDelta).toBeCloseTo(roomXpPerHour(5000 * 1.15, 60 / 0.5, 0.5) - baseHour, 6);
+    });
+});
+
+describe('a lab upgrade that changes the experience a build earns shows it in XP/hr', () => {
+    const wisdom = (uniqueHrid, flatBoost, flatBoostLevelBonus = 0) => ({
+        uniqueHrid,
+        typeHrid: '/buff_types/wisdom',
+        ratioBoost: 0,
+        ratioBoostLevelBonus: 0,
+        flatBoost,
+        flatBoostLevelBonus,
+        startTime: '0001-01-01T00:00:00Z',
+        duration: 0,
+    });
+    const CHARM = '/equipment_types/charm';
+    const data = () => {
+        const base = buildGameData();
+        base.itemDetailMap['/items/sword'] = {
+            name: 'Sword',
+            equipmentDetail: {
+                type: MAIN_HAND,
+                combatStats: {
+                    combatStyleHrids: ['/combat_styles/slash'],
+                    damageType: '/damage_types/physical',
+                    attackInterval: 3e9,
+                    primaryTraining: '/skills/melee',
+                },
+                combatEnhancementBonuses: {},
+            },
+        };
+        // The game's scale: a fraction, so 0.05 is 5% melee experience and each +1 adds 0.1%
+        base.itemDetailMap['/items/melee_charm'] = {
+            name: 'Melee Charm',
+            equipmentDetail: {
+                type: CHARM,
+                combatStats: { focusTraining: '/skills/melee', meleeExperience: 0.05 },
+                combatEnhancementBonuses: { meleeExperience: 0.001 },
+            },
+        };
+        return {
+            ...base,
+            houseRoomDetailMap: {
+                '/house_rooms/gym': {
+                    name: 'Gym',
+                    actionBuffs: [],
+                    globalBuffs: [wisdom('/buff_uniques/house', 0.01, 0.01)],
+                },
+            },
+            combatStyleDetailMap: {
+                '/combat_styles/slash': { skillExpMap: { '/skills/attack': 1, '/skills/melee': 1 } },
+            },
+            abilityDetailMap: {},
+            enhancementLevelTotalBonusMultiplierTable: Array.from({ length: 21 }, (_, level) => level),
+            abilitySlotsLevelRequirementList: [0, 1, 1, 1, 1, 1],
+        };
+    };
+
+    afterEach(() => {
+        clearRate.impl.combatRoomXpMultiplier = undefined;
+    });
+
+    test('a charm and a house room each count at their own level, at an unchanged win rate', async () => {
+        const { buildRoomExperience, roomXpMultiplier } = await import('./room-experience.js');
+        const { roomXpPerHour } = await import('../combat/labyrinth-formulas.js');
+        const gameData = data();
+        buildGameDataPayload.mockReturnValue(gameData);
+        clearRate.impl.combatRoomXpMultiplier = (dto) => roomXpMultiplier(0.5, buildRoomExperience(dto, gameData));
+        runLabyrinthSimulation.mockResolvedValue({ labyAttemptCount: 100, encounters: 100, simulatedTime: 6000e9 });
+
+        const { baseline, results } = await runLabyrinthUpgradeAnalysis(
+            {
+                playerDTOs: [
+                    {
+                        hrid: 'player1',
+                        staminaLevel: 50,
+                        intelligenceLevel: 50,
+                        attackLevel: 50,
+                        meleeLevel: 50,
+                        defenseLevel: 50,
+                        rangedLevel: 1,
+                        magicLevel: 1,
+                        debuffOnLevelGap: 0,
+                        equipment: {
+                            [MAIN_HAND]: { hrid: '/items/sword', enhancementLevel: 0 },
+                            [CHARM]: { hrid: '/items/melee_charm', enhancementLevel: 0 },
+                        },
+                        abilities: [],
+                        food: [],
+                        drinks: [],
+                        houseRooms: { '/house_rooms/gym': 1 },
+                    },
+                ],
+                playerIndex: 0,
+                monsterHrid: '/monsters/goblin',
+                roomLevel: 100,
+                crates: [],
+                hours: 1,
+                communityBuffs: {},
+                labyrinthCombatBuffs: [],
+                upgradeMode: 'ability_swap',
+                extraCandidates: [
+                    {
+                        type: 'enhancement',
+                        slot: CHARM,
+                        currentHrid: '/items/melee_charm',
+                        currentLevel: 0,
+                        upgradeHrid: '/items/melee_charm',
+                        upgradeLevel: 10,
+                        checkedSwap: true,
+                        noPurchase: true,
+                        cost: 0,
+                        description: 'Melee Charm +10',
+                    },
+                    {
+                        type: 'house',
+                        slot: '/house_rooms/gym',
+                        roomHrid: '/house_rooms/gym',
+                        currentLevel: 1,
+                        upgradeLevel: 4,
+                        description: 'Gym 1 → 4',
+                    },
+                ],
+            },
+            null,
+            {}
+        );
+
+        const perHour = (multiplier) => roomXpPerHour(5000 * multiplier, 60, 1);
+        // 0.5 from the run and 0.01 from the room, all of it to melee at the charm's 5%
+        expect(baseline.xpPerHour).toBeCloseTo(perHour(1.51 * 1.05), 6);
+        const row = (type) => results.find((r) => r.candidate.type === type);
+        expect(row('enhancement').winRateDelta).toBe(0);
+        expect(row('enhancement').xpPerHourDelta).toBeCloseTo(perHour(1.51 * 1.06) - perHour(1.51 * 1.05), 6);
+        expect(row('house').xpPerHourDelta).toBeCloseTo(perHour(1.54 * 1.05) - perHour(1.51 * 1.05), 6);
     });
 });
 

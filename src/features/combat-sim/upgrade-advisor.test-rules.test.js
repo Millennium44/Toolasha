@@ -50,7 +50,7 @@ vi.mock('../combat/labyrinth-clear-rate.js', () => ({
         getSkillingMetricsFromOverrides: () => null,
         computeSkillingClearWithParams: () => null,
         computeEnhancingClearWithParams: () => null,
-        getCombatExperienceBonus: () => 0,
+        combatRoomXpMultiplier: () => 1,
     },
 }));
 vi.mock('./labyrinth-level-finder.js', () => ({ findMaxLabyrinthLevel: vi.fn(), defaultThreshold: () => 0.7 }));

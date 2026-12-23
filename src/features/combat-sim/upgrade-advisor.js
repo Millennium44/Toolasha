@@ -8892,9 +8892,9 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
     const baselineEncounters = baselineResult.encounters || 0;
     const baselineWinRate = baselineEncounters / baselineAttempts;
     // The labyrinth sim awards no experience of its own on a win, so the figure is the room's award
-    // (roomLevel × 50 × (1 + bonus)) per win, taken from the baseline's win rate and the bonus its crates and
-    // community level give
-    const baselineXp = labCombatXp(baselineResult, roomLevel, crates, communityBuffs?.comExp);
+    // (see `labCombatXp`) per win, taken from the baseline's win rate and what its build, crates and community
+    // level add
+    const baselineXp = labCombatXp(baselineResult, roomLevel, playerDTO, crates, communityBuffs?.comExp);
     const baselineXpPerAttempt = baselineXp.xpPerAttempt;
 
     onProgress?.({ current, total, description: `Baseline: ${(baselineWinRate * 100).toFixed(1)}%` });
@@ -8926,9 +8926,12 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
         onProgress?.({ current: progress.current, total, description: describe });
         const attempts = simResult.labyAttemptCount || 1;
         const winRate = (simResult.encounters || 0) / attempts;
-        // Its experience per hour too: the same room and bonus as the baseline's, at this candidate's win rate and
-        // fight length, so a room already won every time can still be ranked on what a faster kill pays
-        candidateXpPerHour.set(candidate, labCombatXp(simResult, roomLevel, crates, communityBuffs?.comExp).xpPerHour);
+        // Its experience per hour too: the same room as the baseline's, at this candidate's win rate, fight length and
+        // build, so a room already won every time can still be ranked on what a faster kill or a better charm pays
+        candidateXpPerHour.set(
+            candidate,
+            labCombatXp(simResult, roomLevel, playerDTO, crates, communityBuffs?.comExp).xpPerHour
+        );
         return winRate;
     };
 
@@ -9034,6 +9037,7 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
         const candidateXp = labCombatXp(
             simResult,
             roomLevel,
+            playerDTO,
             crates,
             applyCommunityBuffCandidate(communityBuffs, candidate)?.comExp
         );
@@ -9131,28 +9135,31 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
  * Experience a labyrinth combat room pays, per attempt and per hour.
  *
  * The sim itself records no experience on a win (a room pays its award on completion, not per swing), so this is
- * the room's formula applied to the sim's win rate: `roomLevel × 50 × (1 + bonus)` per win, the bonus being the
- * labyrinth upgrade, the crates' wisdom and the Experience community buff at `communityLevel`. Per *attempt*
+ * the room's formula applied to the sim's win rate: `roomLevel × 50` times `combatRoomXpMultiplier` per win, which
+ * counts the labyrinth upgrade, the crates, the Experience community buff at `communityLevel` and the simmed build's
+ * own wisdom and skill experience (house, guild, gear, charm). Per *attempt*
  * rather than per win, because an attempt is what the labyrinth charges for; per hour on the shared room
  * convention (`roomXpPerHour`), so it reads alongside the other labyrinth figures.
  *
  * @param {Object} simResult - From `runLabyrinthSimulation`
  * @param {number} roomLevel - The room's level
+ * @param {Object} playerDTO - The build the sim ran, with the candidate applied
  * @param {string[]|null} crates - The crates the sim ran with
  * @param {number|null|undefined} communityLevel - The Experience community buff level the sim ran with
  * @returns {{xpPerAttempt: number, xpPerHour: number}} Zeros when the run recorded no attempts or the room is
  *   never won
  */
-function labCombatXp(simResult, roomLevel, crates, communityLevel) {
+function labCombatXp(simResult, roomLevel, playerDTO, crates, communityLevel) {
     const attempts = simResult?.labyAttemptCount || 1;
     const winRate = (simResult?.encounters || 0) / attempts;
     if (!(winRate > 0) || !(roomLevel > 0)) return { xpPerAttempt: 0, xpPerHour: 0 };
     // A level the sim was not given is 0 in the sim, not the live buff: pass it through as a number
-    const bonus = (labyrinthClearRate() || bundledLabyrinthClearRate).getCombatExperienceBonus(
+    const multiplier = (labyrinthClearRate() || bundledLabyrinthClearRate).combatRoomXpMultiplier(
+        playerDTO,
         Array.isArray(crates) ? crates : null,
         Number(communityLevel) || 0
     );
-    const xpPerClear = roomLevel * 50 * (1 + bonus);
+    const xpPerClear = roomLevel * 50 * multiplier;
     const attemptSeconds = (simResult.simulatedTime || 0) / 1e9 / attempts;
     return {
         xpPerAttempt: winRate * xpPerClear,

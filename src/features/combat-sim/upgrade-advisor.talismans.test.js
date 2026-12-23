@@ -136,7 +136,7 @@ vi.mock('../combat/labyrinth-clear-rate.js', () => ({
         getSkillingMetricsFromOverrides: (...args) => clearRate.impl.getSkillingMetricsFromOverrides?.(...args),
         computeSkillingClearWithParams: (...args) => clearRate.impl.computeSkillingClearWithParams?.(...args),
         computeEnhancingClearWithParams: (...args) => clearRate.impl.computeEnhancingClearWithParams?.(...args),
-        getCombatExperienceBonus: (...args) => clearRate.impl.getCombatExperienceBonus?.(...args) ?? 0,
+        combatRoomXpMultiplier: (...args) => clearRate.impl.combatRoomXpMultiplier?.(...args) ?? 1,
     },
 }));
 // The level finder is a binary search over simulations; these tests are about
