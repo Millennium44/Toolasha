@@ -35,6 +35,7 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 - A hidden tile can no longer remove the 🏆 from every tile, and tiles hidden for a loss are not marked best.
 - Switching Craft On/Off reprices the tiles at once.
 - Production tiles in hidden tabs are drawn when you open the tab.
+- A tile keeps its lines while it is redrawn, and "Eff. XP/hr" no longer shows the plain XP rate for a moment.
 
 ### Market charts and listings
 
