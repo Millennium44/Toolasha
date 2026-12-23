@@ -13,6 +13,7 @@ const cfg = vi.hoisted(() => ({
     settings: { invCategoryTotals: true, inventoryTabs_showUnorganized: true },
     listeners: new Map(),
 }));
+const sortMock = vi.hoisted(() => ({ onModeChange: () => () => {}, currentMode: 'none' }));
 const badgeMock = vi.hoisted(() => ({ renderAllBadges: vi.fn(async () => {}) }));
 
 const storageMock = vi.hoisted(() => ({
@@ -54,7 +55,7 @@ vi.mock('../../../core/dom-observer.js', () => ({
         },
     },
 }));
-vi.mock('../inventory-sort.js', () => ({ default: { onModeChange: () => () => {}, currentMode: 'none' } }));
+vi.mock('../inventory-sort.js', () => ({ default: sortMock }));
 vi.mock('../inventory-badge-manager.js', () => ({
     default: {
         currentInventoryElem: null,
@@ -79,12 +80,14 @@ vi.mock('../../../utils/adoption-consent.js', () => ({
     requestAdoptionConsent: () => Promise.resolve(null),
 }));
 
-const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
+const { default: CustomTabsUI, rollupTiles } = await import('./custom-tabs-ui.js');
+const { summarizeTileValues } = await import('../inventory-unpriced.js');
 
 let ui;
 
 afterEach(() => {
     cfg.settings.invCategoryTotals = true;
+    sortMock.currentMode = 'none';
     ui?.cleanup();
     ui = null;
 });
@@ -141,10 +144,13 @@ describe('section header totals after the prices arrive', () => {
             tiles[0].dataset.askValue = '2000000';
             tiles[1].dataset.askValue = '1000000';
         });
+        const header = container.querySelector('.toolasha-ct-section-header');
         await ui._refreshBadgesWhenSettled(container);
 
-        expect(layout).toHaveBeenCalledTimes(1);
         expect(total()).toBe('3.00M');
+        // Only the figure is written: the header the player may be dragging or hovering stays
+        expect(layout).not.toHaveBeenCalled();
+        expect(container.querySelector('.toolasha-ct-section-header')).toBe(header);
     });
 
     test('redraws a total that changed when a price moved, without a collapse', async () => {
@@ -160,15 +166,16 @@ describe('section header totals after the prices arrive', () => {
         await ui._refreshBadgesWhenSettled(container);
 
         expect(total()).toBe('6.00K');
-        expect(layout).toHaveBeenCalledTimes(2);
+        expect(layout).toHaveBeenCalledTimes(1);
     });
 
     test('redraws when two tiles change by opposite amounts, leaving the overall sum alone', async () => {
-        const { container, tiles, layout } = await setup();
+        const { container, tiles, total } = await setup();
+        ui._config.tabs[0].items = ['/items/cheese'];
+        ui._config.tabs.push({ id: 'milk', name: 'Milk', open: false, items: ['/items/milk'], children: [] });
         tiles[0].dataset.askValue = '3000';
         tiles[1].dataset.askValue = '1000';
         await ui._applyLayout();
-        layout.mockClear();
 
         badgeMock.renderAllBadges.mockImplementationOnce(async () => {
             tiles[0].dataset.askValue = '1000';
@@ -176,7 +183,30 @@ describe('section header totals after the prices arrive', () => {
         });
         await ui._refreshBadgesWhenSettled(container);
 
-        expect(layout).toHaveBeenCalledTimes(1);
+        expect(total()).toBe('1.00K');
+        const milk = container.querySelector('[data-tab-id="milk"] .toolasha-ct-section-value');
+        expect(milk.textContent).toBe('3.00K');
+    });
+
+    test('a value-sorted view is put back in order, and a total that falls to nothing goes away', async () => {
+        const { container, tiles, total } = await setup();
+        sortMock.currentMode = 'ask';
+        tiles[0].dataset.askValue = '3000';
+        tiles[1].dataset.askValue = '1000';
+        await ui._applyLayout();
+        expect(Number(tiles[0].style.order)).toBeLessThan(Number(tiles[1].style.order));
+
+        badgeMock.renderAllBadges.mockImplementationOnce(async () => {
+            tiles[1].dataset.askValue = '9000';
+        });
+        await ui._refreshBadgesWhenSettled(container);
+        expect(Number(tiles[1].style.order)).toBeLessThan(Number(tiles[0].style.order));
+
+        badgeMock.renderAllBadges.mockImplementationOnce(async () => {
+            for (const tile of tiles) tile.dataset.askValue = '0';
+        });
+        await ui._refreshBadgesWhenSettled(container);
+        expect(total()).toBeNull();
     });
 
     test('a container swapped in while a render runs gets its headers checked', async () => {
@@ -274,8 +304,10 @@ describe('section totals mark unpriced items', () => {
             ['/items/cheese', [priced]],
             ['/items/rare', [unpriced]],
         ]);
-        const result = CustomTabsUI.prototype._peekTileValue.call({}, tab, map, 'askValue');
-        expect(result).toEqual({ total: 2000, unpriced: ['Rare Thing'] });
+        expect(summarizeTileValues(rollupTiles(tab, map), 'askValue')).toEqual({
+            total: 2000,
+            unpriced: ['Rare Thing'],
+        });
     });
 });
 

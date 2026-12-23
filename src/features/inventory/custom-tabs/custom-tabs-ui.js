@@ -814,6 +814,9 @@ function getSpriteBaseUrl() {
 const PANEL_PRESS_EVENTS = ['touchstart', 'touchend', 'mousedown', 'mouseup', 'pointerdown', 'pointerup'];
 
 // Color presets for tab accents
+/** Classes a drag leaves on the tile it hovers */
+const DROP_MARKERS = ['toolasha-ct-drop-before', 'toolasha-ct-drop-after'];
+
 const COLOR_PRESETS = ['#e06060', '#e0a030', '#40c060', '#40a0e0', '#a060e0', '#e060c0'];
 
 /**
@@ -829,6 +832,27 @@ const COLOR_PRESETS = ['#e06060', '#e0a030', '#40c060', '#40a0e0', '#a060e0', '#
  */
 export function tabItemCountTooltip(count) {
     return `${count} item${count === 1 ? '' : 's'} assigned to this tab`;
+}
+
+/**
+ * The tiles a collapsed tab's rolled-up total counts: its own items' and every descendant's, still in `tileMap`.
+ * Enhanced tiles are registered under both their base and +N keys, and an hrid can repeat across parent and child
+ * tabs, so each tile is listed once.
+ * @param {object} tab
+ * @param {Map<string, HTMLElement[]>} tileMap - Only read
+ * @returns {HTMLElement[]}
+ */
+export function rollupTiles(tab, tileMap) {
+    const counted = new Set();
+    const collect = (node) => {
+        for (const hrid of node.items) {
+            if (hrid === LINEBREAK_HRID) continue;
+            for (const tile of tileMap.get(resolveStoredHrid(hrid, (key) => tileMap.has(key))) || []) counted.add(tile);
+        }
+        for (const child of node.children) collect(child);
+    };
+    collect(tab);
+    return [...counted];
 }
 
 /**
@@ -890,6 +914,9 @@ export default class CustomTabsUI {
         this._tileObserver = null; // MutationObserver for instant tile visibility on React swaps
         this._observedContainer = null; // Container currently being observed by _tileObserver
         this._dragBoundTiles = new WeakSet();
+        this._placedTiles = null; // Tiles the running layout pass has shown (Set), null outside one
+        this._headerTotals = []; // What each injected header's total is summed from, see _drawHeaderTotal
+        this._headerTotalsState = null; // The tiles and values those totals were drawn from
         this._unlistenPulls = null; // Unsubscribe from sync pulls, while initialized
         this._relayoutAfterDrag = false; // A pulled config arrived mid-drag; redraw once the drag ends
         // Clicking a native collapsed-category toggle schedules a React render. Keep that
@@ -2237,14 +2264,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             return false;
         }
 
-        // Reset all tiles: remove visible class, clear inline order, and drag state
+        // Tiles are only written where they differ from what this pass wants (see _placeTile), and the ones no tab
+        // shows are cleared at the end: rewriting every tile made each loot drop restyle the whole inventory.
         const allTiles = invContainer.querySelectorAll('[class*="Item_itemContainer"]');
-        for (const tile of allTiles) {
-            tile.classList.remove('toolasha-ct-visible', 'toolasha-ct-drop-before', 'toolasha-ct-drop-after');
-            tile.style.order = '';
-            tile.draggable = false;
-            delete tile.dataset.toolashaTabId;
-        }
+        this._placedTiles = new Set();
 
         // Force full rebuild when tile count OR config item count changed — the lightweight path
         // reuses stale header order values that don't have enough order-space
@@ -2303,14 +2326,47 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             this._lastRebuildTileCount = allTiles.length;
             this._lastRebuildConfigItemCount = configItemCount;
             // What the headers' totals were summed from, so a later price write can tell they are stale
-            this._headerTotalsSignature = this._tileValueSignature(invContainer);
+            this._headerTotalsState = this._tileValueState(invContainer);
         } else {
             // Lightweight update: headers already exist, just re-apply tile order/visibility
             this._updateTileVisibility(invContainer, tileMap);
         }
 
+        for (const tile of allTiles) this._clearTile(tile, this._placedTiles.has(tile));
+        this._placedTiles = null;
+
         this._observeTiles(invContainer);
         return true;
+    }
+
+    /**
+     * Show a tile at a place in the order, for the running layout pass. Writes only what differs.
+     * @param {HTMLElement} tile
+     * @param {number} order
+     * @param {string} [tabId] - Tab id to stamp on the tile (empty string for Unorganized)
+     */
+    _placeTile(tile, order, tabId) {
+        this._placedTiles?.add(tile);
+        if (!tile.classList.contains('toolasha-ct-visible')) tile.classList.add('toolasha-ct-visible');
+        const wanted = String(order);
+        if (tile.style.order !== wanted) tile.style.order = wanted;
+        if (tabId !== undefined && tile.dataset.toolashaTabId !== tabId) tile.dataset.toolashaTabId = tabId;
+        this._setupTileDrag(tile);
+    }
+
+    /**
+     * Drop what earlier passes left on a tile: its drop markers always, and its place unless this pass gave it one.
+     * @param {HTMLElement} tile
+     * @param {boolean} placed - Whether this pass showed it
+     */
+    _clearTile(tile, placed) {
+        for (const name of placed ? DROP_MARKERS : ['toolasha-ct-visible', ...DROP_MARKERS]) {
+            if (tile.classList.contains(name)) tile.classList.remove(name);
+        }
+        if (placed) return;
+        if (tile.style.order !== '') tile.style.order = '';
+        if (tile.draggable) tile.draggable = false;
+        if (tile.dataset.toolashaTabId !== undefined) delete tile.dataset.toolashaTabId;
     }
 
     /**
@@ -2456,38 +2512,95 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
-     * Fingerprint of the values the section header totals are summed from: the sorted side's key plus
-     * every tile's ask and bid value. Headers are summed from tile datasets at layout time, and the
-     * badge render that writes those datasets runs after the layout, so a header built before it
-     * carries whatever the previous render left (zero on a first open).
+     * What the section header totals are summed from: the tiles, which item each shows, and the side and values
+     * added up. Headers are summed from tile datasets at layout time, and the badge render that writes those
+     * datasets runs after the layout, so a header built before it carries whatever the previous render left (zero
+     * on a first open).
      * @param {HTMLElement} invContainer
-     * @returns {string}
+     * @returns {{tiles: HTMLElement[], items: string, values: string}}
      */
-    _tileValueSignature(invContainer) {
-        // Per tile, not summed: two sections changing by opposite amounts leave the sums alone
-        const values = [];
-        for (const tile of invContainer.querySelectorAll('[class*="Item_itemContainer"]')) {
-            // Identity too: an item swapped for one of equal value can belong to another section
+    _tileValueState(invContainer) {
+        const tiles = [...invContainer.querySelectorAll('[class*="Item_itemContainer"]')];
+        // Identity too: an item swapped for one of equal value can belong to another section
+        const items = tiles.map((tile) => {
             const level = tile.querySelector('[class*="Item_enhancementLevel"]')?.textContent.trim() ?? '';
-            values.push(
-                `${this._tileBaseHrid(tile) ?? ''}${level},${tile.dataset.askValue ?? ''},${tile.dataset.bidValue ?? ''},${tile.dataset.expectPrice ? 'p' : ''}`
-            );
-        }
-        return `${this._sectionTotalKey() ?? 'off'}|${values.join(';')}`;
+            return `${this._tileBaseHrid(tile) ?? ''}${level}`;
+        });
+        // Per tile, not summed: two sections changing by opposite amounts leave the sums alone
+        const values = tiles.map(
+            ({ dataset }) =>
+                `${dataset.askValue ?? ''},${dataset.bidValue ?? ''},${dataset.expectPrice ? 'p' : ''}${dataset.partialValue ? 'c' : ''}`
+        );
+        return { tiles, items: items.join(';'), values: `${this._sectionTotalKey() ?? 'off'}|${values.join(';')}` };
     }
 
     /**
-     * Redraw the headers when a badge render has changed the values their totals were summed from.
+     * Correct the headers when a badge render has changed the values their totals were summed from.
      * The headers are built once per full rebuild and the lightweight pass leaves them alone, so
      * without this a total drawn before the prices arrived stays wrong until a collapse and reopen
-     * forces another rebuild. Converges: the redraw's own badge refresh finds the signature equal.
+     * forces another rebuild.
+     *
+     * With the same tiles showing the same items (a stack that grew, a price that moved) only the totals are
+     * written, and a value-sorted view is put back in order by the lightweight pass. Anything else rebuilds.
+     * Converges either way: the redraw's own badge refresh finds the state equal.
      * @param {HTMLElement} invContainer
      */
     _refreshStaleHeaderTotals(invContainer) {
-        if (!this._isActive || this._headerTotalsSignature == null || this._invContainer !== invContainer) return;
-        if (this._tileValueSignature(invContainer) === this._headerTotalsSignature) return;
-        this._removeInjectedEls();
-        this._applyLayout();
+        const drawn = this._headerTotalsState;
+        if (!this._isActive || !drawn || this._invContainer !== invContainer) return;
+        const now = this._tileValueState(invContainer);
+        const sameTiles =
+            now.items === drawn.items &&
+            now.tiles.length === drawn.tiles.length &&
+            now.tiles.every((tile, i) => tile === drawn.tiles[i]);
+        if (sameTiles && now.values === drawn.values) return;
+        const headersInPlace = this._injectedEls.length > 0 && this._injectedEls[0].parentElement === invContainer;
+        if (!sameTiles || !headersInPlace) {
+            this._removeInjectedEls();
+            this._applyLayout();
+            return;
+        }
+        this._headerTotalsState = now;
+        for (const entry of this._headerTotals) this._drawHeaderTotal(entry);
+        if (inventorySort.currentMode && inventorySort.currentMode !== 'none') this._applyLayout();
+    }
+
+    /**
+     * Write one header's total: add it, change it, or take it away when there is nothing to show.
+     * This is a summary total, not a per-item badge: it follows "Show category totals in inventory", not the badge
+     * settings, and uses the sorted side when a sort is live and ask otherwise.
+     * @param {{host: HTMLElement, tiles: HTMLElement[], rollup?: boolean, alignRight?: boolean}} entry - `rollup`: a
+     *   collapsed tab's total, whose hover only names what was left out
+     */
+    _drawHeaderTotal({ host, tiles, rollup = false, alignRight = false }) {
+        const valueKey = this._sectionTotalKey();
+        const { total, unpriced } = valueKey ? summarizeTileValues(tiles, valueKey) : { total: 0 };
+        let badge = host.querySelector(':scope > .toolasha-ct-section-value');
+        if (!(total > 0)) {
+            badge?.remove();
+            return;
+        }
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'toolasha-ct-section-value';
+            if (alignRight) badge.style.marginLeft = 'auto';
+            host.appendChild(badge);
+        }
+        const text = `${unpriced.length > 0 ? UNPRICED_MARK : ''}${formatKMB(total, 2)}`;
+        if (badge.textContent !== text) badge.textContent = text;
+        const lines = [];
+        if (!rollup) lines.push(tabValueTooltip(valueKey, tiles.length));
+        if (unpriced.length > 0) lines.push(unpricedTitle(unpriced));
+        badge.title = lines.join('\n');
+    }
+
+    /**
+     * Draw a header's total and remember what it was summed from, so it can be redrawn alone.
+     * @param {{host: HTMLElement, tiles: HTMLElement[], rollup?: boolean, alignRight?: boolean}} entry
+     */
+    _addHeaderTotal(entry) {
+        this._headerTotals.push(entry);
+        this._drawHeaderTotal(entry);
     }
 
     /**
@@ -2511,7 +2624,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const unorgHeader = invContainer.querySelector('.toolasha-ct-unorg-header');
         if (unorgHeader && this._unorgOpen) {
             const unorgOrder = parseInt(unorgHeader.style.order, 10);
-            const unorgTiles = this._collectUnassignedTileEntries(tileMap).flatMap(({ tiles }) => tiles);
+            const unorgTiles = this._sortUnorganized(this._collectUnassignedTileEntries(tileMap)).flatMap(
+                ({ tiles }) => tiles
+            );
             this._assignTileOrders(unorgTiles, unorgOrder + 1, '');
         }
     }
@@ -2543,10 +2658,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                             lbIndex++;
                         } else {
                             for (const tile of this._claimTilesForHrid(hrid, tileMap)) {
-                                tile.classList.add('toolasha-ct-visible');
-                                tile.style.order = String(currentOrder++);
-                                tile.dataset.toolashaTabId = tab.id;
-                                this._setupTileDrag(tile);
+                                this._placeTile(tile, currentOrder++, tab.id);
                             }
                         }
                     }
@@ -2608,6 +2720,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         this._nativeCategoryExpandRequests = new WeakSet();
 
         this._removeInjectedEls();
+        this._headerTotalsState = null;
 
         this._nativeAllTabClicks = 0;
 
@@ -2644,6 +2757,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             el.remove();
         }
         this._injectedEls = [];
+        this._headerTotals = [];
     }
     /**
      * Create the top bar with sort proxy buttons and tab action buttons.
@@ -3395,10 +3509,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                     } else {
                         this._allClaimedHrids?.add(hrid);
                         for (const tile of this._claimTilesForHrid(hrid, tileMap)) {
-                            tile.classList.add('toolasha-ct-visible');
-                            tile.style.order = String(orderCounter++);
-                            tile.dataset.toolashaTabId = tab.id;
-                            this._setupTileDrag(tile);
+                            this._placeTile(tile, orderCounter++, tab.id);
                             sectionTiles.push(tile);
                         }
                     }
@@ -3448,22 +3559,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 }
             }
 
-            // Sum totals across all tiles in this section. This is a summary
-            // total, not a per-item badge: it follows "Show category totals in
-            // inventory", not the badge settings, and uses the sorted side when a
-            // sort is live and ask otherwise.
-            const valueKey = this._sectionTotalKey();
-            const { total, unpriced } = valueKey ? summarizeTileValues(sectionTiles, valueKey) : { total: 0 };
-            if (valueKey && total > 0) {
-                const valueBadge = document.createElement('span');
-                valueBadge.className = 'toolasha-ct-section-value';
-                valueBadge.textContent = `${unpriced.length > 0 ? UNPRICED_MARK : ''}${formatKMB(total, 2)}`;
-                valueBadge.title = tabValueTooltip(valueKey, sectionTiles.length);
-                if (unpriced.length > 0) valueBadge.title += `\n${unpricedTitle(unpriced)}`;
-                const rightEl = header.querySelector('.toolasha-ct-section-right');
-                if (rightEl) rightEl.appendChild(valueBadge);
-                else header.appendChild(valueBadge);
-            }
+            // Sum totals across all tiles in this section
+            this._addHeaderTotal({ host: rightGroup, tiles: sectionTiles });
 
             // For sections without line breaks, sort tiles by price and assign orders now
             if (!hasLineBreaks) {
@@ -3488,18 +3585,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // Children are still hidden (parent is closed), so remove them.
 
             // Show rolled-up value on the collapsed header (own items + all descendants)
-            // Must peek BEFORE claiming tiles so values are still in the map.
-            const valueKey = this._sectionTotalKey();
-            const { total, unpriced } = valueKey ? this._peekTileValue(tab, tileMap, valueKey) : { total: 0 };
-            if (valueKey && total > 0) {
-                const valueBadge = document.createElement('span');
-                valueBadge.className = 'toolasha-ct-section-value';
-                valueBadge.textContent = `${unpriced.length > 0 ? UNPRICED_MARK : ''}${formatKMB(total, 2)}`;
-                if (unpriced.length > 0) valueBadge.title = unpricedTitle(unpriced);
-                const rightEl = header.querySelector('.toolasha-ct-section-right');
-                if (rightEl) rightEl.appendChild(valueBadge);
-                else header.appendChild(valueBadge);
-            }
+            // Must be read BEFORE claiming tiles so they are still in the map.
+            this._addHeaderTotal({ host: rightGroup, tiles: rollupTiles(tab, tileMap), rollup: true });
 
             // Consume own items so lower tabs cannot claim them (topmost-tab-wins priority)
             const plan = tabClaimPlan(tab, config.getSetting('inventoryTabs_topTabPriority'));
@@ -3531,38 +3618,6 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
-     * Recursively sum a badge value across a tab's own items and all descendant tabs,
-     * peeking at tileMap without claiming tiles.
-     * Enhanced tiles are registered under both their base and +N keys (and an hrid can
-     * repeat across parent/child tabs), so each tile is counted once via the seen set —
-     * otherwise the collapsed rollup exceeds the expanded per-section totals.
-     * @param {object} tab
-     * @param {Map} tileMap
-     * @param {string} valueKey - dataset key to sum (e.g. 'askValue', 'bidValue')
-     * @param {Set<HTMLElement>} [seen] - tiles already counted in this rollup
-     * @returns {{total: number, unpriced: string[]}} Total, and names of tiles left out for want of a price
-     */
-    _peekTileValue(tab, tileMap, valueKey, seen = new Set()) {
-        const counted = [];
-        const collect = (node) => {
-            for (const hrid of node.items) {
-                if (hrid === LINEBREAK_HRID) continue;
-                const tiles = tileMap.get(resolveStoredHrid(hrid, (key) => tileMap.has(key)));
-                if (tiles) {
-                    for (const tile of tiles) {
-                        if (seen.has(tile)) continue;
-                        seen.add(tile);
-                        counted.push(tile);
-                    }
-                }
-            }
-            for (const child of node.children) collect(child);
-        };
-        collect(tab);
-        return summarizeTileValues(counted, valueKey);
-    }
-
-    /**
      * Mark tiles as visible and assign sequential CSS order values,
      * sorting by ask/bid value if inventory sort is active.
      * @param {HTMLElement[]} tiles
@@ -3580,10 +3635,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         }
 
         for (const tile of tiles) {
-            tile.classList.add('toolasha-ct-visible');
-            tile.style.order = startOrder++;
-            if (tabId !== undefined) tile.dataset.toolashaTabId = tabId;
-            this._setupTileDrag(tile);
+            this._placeTile(tile, startOrder++, tabId);
         }
         return startOrder;
     }
@@ -3594,7 +3646,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @param {HTMLElement} tile
      */
     _setupTileDrag(tile) {
-        tile.draggable = true;
+        if (!tile.draggable) tile.draggable = true;
         if (this._dragBoundTiles.has(tile)) return;
         this._dragBoundTiles.add(tile);
 
@@ -3722,6 +3774,29 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
+     * Put the Unorganized entries in category order, then item order, as the game lists them.
+     * @param {Array<{hrid: string, tiles: HTMLElement[]}>} entries - Sorted in place
+     * @returns {Array<{hrid: string, tiles: HTMLElement[]}>} The same array
+     */
+    _sortUnorganized(entries) {
+        const initData = dataManager.getInitClientData();
+        const itemDetailMap = initData?.itemDetailMap || {};
+        const categoryDetailMap = initData?.itemCategoryDetailMap || {};
+        return entries.sort((a, b) => {
+            const baseA = a.hrid.replace(/\+\d+$/, '');
+            const baseB = b.hrid.replace(/\+\d+$/, '');
+            const detA = itemDetailMap[baseA];
+            const detB = itemDetailMap[baseB];
+            const catSortA = categoryDetailMap[detA?.categoryHrid]?.sortIndex ?? 9999;
+            const catSortB = categoryDetailMap[detB?.categoryHrid]?.sortIndex ?? 9999;
+            if (catSortA !== catSortB) return catSortA - catSortB;
+            const itemSortA = detA?.sortIndex ?? 9999;
+            const itemSortB = detB?.sortIndex ?? 9999;
+            return itemSortA - itemSortB;
+        });
+    }
+
+    /**
      * Inject the unorganized bucket header and show unassigned tiles
      * @param {HTMLElement} invContainer
      * @param {Map} tileMap - remaining tiles not placed in any tab
@@ -3737,22 +3812,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const headerEl = document.createElement('div');
         headerEl.className = 'toolasha-ct-unorg-header';
         headerEl.innerHTML = `<span>${this._unorgOpen ? '▼' : '▶'}</span> <span>Unorganized (${totalTiles})</span>`;
-        const valueKey = this._sectionTotalKey();
-        if (valueKey) {
-            const unorgTiles = remainingEntries.flatMap(({ tiles }) => tiles);
-            const { total, unpriced } = summarizeTileValues(unorgTiles, valueKey);
-            if (total > 0) {
-                const valueBadge = document.createElement('span');
-                valueBadge.className = 'toolasha-ct-section-value';
-                valueBadge.style.marginLeft = 'auto';
-                valueBadge.textContent = `${unpriced.length > 0 ? UNPRICED_MARK : ''}${formatKMB(total, 2)}`;
-                valueBadge.title = tabValueTooltip(valueKey, unorgTiles.length);
-                if (unpriced.length > 0)
-                    valueBadge.title += `
-${unpricedTitle(unpriced)}`;
-                headerEl.appendChild(valueBadge);
-            }
-        }
+        this._addHeaderTotal({
+            host: headerEl,
+            tiles: remainingEntries.flatMap(({ tiles }) => tiles),
+            alignRight: true,
+        });
         headerEl.style.order = orderCounter++;
         headerEl.addEventListener('click', () => {
             this._unorgOpen = !this._unorgOpen;
@@ -3781,23 +3845,7 @@ ${unpricedTitle(unpriced)}`;
         this._injectedEls.push(headerEl);
 
         if (this._unorgOpen) {
-            // Sort remaining entries by category sortIndex then item sortIndex
-            const initData = dataManager.getInitClientData();
-            const itemDetailMap = initData?.itemDetailMap || {};
-            const categoryDetailMap = initData?.itemCategoryDetailMap || {};
-            remainingEntries.sort((a, b) => {
-                const baseA = a.hrid.replace(/\+\d+$/, '');
-                const baseB = b.hrid.replace(/\+\d+$/, '');
-                const detA = itemDetailMap[baseA];
-                const detB = itemDetailMap[baseB];
-                const catSortA = categoryDetailMap[detA?.categoryHrid]?.sortIndex ?? 9999;
-                const catSortB = categoryDetailMap[detB?.categoryHrid]?.sortIndex ?? 9999;
-                if (catSortA !== catSortB) return catSortA - catSortB;
-                const itemSortA = detA?.sortIndex ?? 9999;
-                const itemSortB = detB?.sortIndex ?? 9999;
-                return itemSortA - itemSortB;
-            });
-            const unorgTiles = remainingEntries.flatMap(({ tiles }) => tiles);
+            const unorgTiles = this._sortUnorganized(remainingEntries).flatMap(({ tiles }) => tiles);
             orderCounter = this._assignTileOrders(unorgTiles, orderCounter, '');
         }
 

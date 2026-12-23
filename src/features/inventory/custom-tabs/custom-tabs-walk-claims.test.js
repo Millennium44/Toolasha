@@ -60,6 +60,7 @@ function renderedBy(config, topTabPriority) {
         _assignedHrids: new Set(),
         _allClaimedHrids: new Set(),
         _injectedEls: [],
+        _headerTotals: [],
         _setupTileDrag: () => {},
     });
     ui._injectAccordionHeaders(document.createElement('div'), config.tabs, 0, tileMap, 0);

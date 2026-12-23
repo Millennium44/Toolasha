@@ -6,16 +6,13 @@
  * `stackBadgeValueKey` returns null, and the header injection code guarded the
  * whole total behind `if (valueKey) { ... }` — so the section total simply
  * never appeared in those two modes. That guard is gone; both the expanded
- * section sum and the collapsed rollup (`_peekTileValue`) now key off
+ * section sum and the collapsed rollup (`rollupTiles`) now key off
  * `totalValueKey`, which always resolves to a usable dataset key ('askValue'
  * unless a live Ask/Bid sort or 'alwaysBid' says otherwise), matching how
  * inventory category totals have always behaved.
  *
- * `_peekTileValue` is exercised directly (same pattern as
- * custom-tabs-unorganized.test.js): it is pure DOM/Map math with no
- * dependency on the rest of the class, and it is the same sum-over-tiles the
- * expanded-section path inlines, so covering it here proves the mechanism
- * both call sites share.
+ * `rollupTiles` is exercised directly: it is pure DOM/Map math, and both paths
+ * sum what they collect with the same `summarizeTileValues`.
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
@@ -40,7 +37,8 @@ vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
     loadoutSnapshot: () => null,
 }));
 
-const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
+const { rollupTiles } = await import('./custom-tabs-ui.js');
+const { summarizeTileValues } = await import('../inventory-unpriced.js');
 const { totalValueKey, stackBadgeValueKey } = await import('../inventory-badge-mode.js');
 
 beforeEach(() => {
@@ -55,10 +53,10 @@ function tile(askValue, bidValue) {
     return el;
 }
 
-/** Sum a tab's tiles via the real prototype method, keyed by the current mode/sort */
+/** Sum a tab's rolled-up tiles, keyed by the current mode/sort */
 function rollup(tileMap, tab, sortMode) {
     const valueKey = totalValueKey(sortMode);
-    return CustomTabsUI.prototype._peekTileValue.call({}, tab, tileMap, valueKey).total;
+    return summarizeTileValues(rollupTiles(tab, tileMap), valueKey).total;
 }
 
 describe('collapsed section rollup across every badge mode and sort', () => {

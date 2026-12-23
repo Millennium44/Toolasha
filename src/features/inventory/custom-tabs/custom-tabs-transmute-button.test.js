@@ -196,6 +196,7 @@ describe('Queue alchemy header button', () => {
             const ui = Object.assign(Object.create(CustomTabsUI.prototype), {
                 _config: { version: 1, tabs: [tab] },
                 _injectedEls: [],
+                _headerTotals: [],
             });
             ui._injectSectionHeader(container, tab, 0, new Map(), 0);
             const header = container.querySelector('.toolasha-ct-section-header');

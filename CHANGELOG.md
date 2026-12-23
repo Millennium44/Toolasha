@@ -72,6 +72,7 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 ### Faster loading and less stutter
 
 - Toolasha looks up the browser's built-in functions once instead of on every use, which shortens the freeze while the game loads.
+- With custom inventory tabs open, a loot drop redraws only the items and totals that changed.
 
 ### Settings files no longer carry your GitHub token
 

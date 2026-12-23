@@ -1,0 +1,217 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * A layout pass writes only the tiles that differ. Every loot drop runs one, and rewriting each tile restyled the
+ * whole inventory (measured 2026-12-22: 120-190 ms a drop). The result must be what a pass from scratch gives.
+ */
+
+import { describe, test, expect, vi, afterEach } from 'vitest';
+import { buildCharacterPanel, buildNewInventory, el, tile } from './custom-tabs-inventory.fixture.js';
+
+const cfg = vi.hoisted(() => ({ settings: {} }));
+const sort = vi.hoisted(() => ({ onModeChange: () => () => {}, currentMode: 'none' }));
+const ITEMS = vi.hoisted(() => ['coin', 'cheese', 'milk', 'sword', 'shield', 'log', 'plank']);
+
+vi.mock('../../../core/storage.js', () => ({
+    default: {
+        get: async (_key, _store, fallback = null) => fallback,
+        tryGet: async () => ({ found: false, value: null }),
+        set: async () => true,
+        delete: async () => true,
+        getAllKeys: async () => [],
+    },
+}));
+vi.mock('../../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => 'char',
+        getCurrentCharacterGameMode: () => 'standard',
+        getInitClientData: () => ({
+            itemDetailMap: Object.fromEntries(
+                ITEMS.map((id, i) => [`/items/${id}`, { sortIndex: 50 - i, categoryHrid: `/c/${i % 3}` }])
+            ),
+            itemCategoryDetailMap: { '/c/0': { sortIndex: 3 }, '/c/1': { sortIndex: 1 }, '/c/2': { sortIndex: 2 } },
+        }),
+        getInventory: () => [],
+        on: () => {},
+        off: () => {},
+    },
+}));
+vi.mock('../../../core/config.js', () => ({
+    default: {
+        getSetting: (key) => cfg.settings[key] ?? false,
+        getSettingValue: (_key, fallback) => fallback,
+        onSettingChange: () => () => {},
+    },
+}));
+vi.mock('../../../core/dom-observer.js', () => ({
+    default: { onClass: () => () => {}, onReady: () => () => {} },
+}));
+vi.mock('../inventory-sort.js', () => ({ default: sort }));
+vi.mock('../inventory-badge-manager.js', () => ({
+    default: { isRendering: false, isCalculating: false, renderAllBadges: async () => {}, onRepriced: () => () => {} },
+}));
+vi.mock('../../combat/loadout-snapshot.js', () => ({
+    default: { snapshots: {}, onUpdate: vi.fn(), offUpdate: vi.fn(), updateEnhancementLevel: vi.fn() },
+}));
+vi.mock('../../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    marketUndercutAlerts: () => null,
+    marketDepthCap: () => null,
+    guildMemberSkills: () => null,
+    loadoutSnapshot: () => null,
+}));
+
+const { default: CustomTabsUI } = await import('./custom-tabs-ui.js');
+const { LINEBREAK_HRID } = await import('./custom-tabs-data.js');
+
+const uis = [];
+afterEach(() => {
+    for (const ui of uis.splice(0)) ui.cleanup();
+});
+
+/** Small repeatable generator, so a failing round can be rerun */
+function random(seed) {
+    let state = seed;
+    return () => {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return state / 2147483648;
+    };
+}
+
+/** The game's inventory holding `stacks`, each `{id, level, value}`; one tile per stack */
+function inventory(stacks) {
+    document.body.replaceChildren();
+    const { inv } = buildNewInventory(buildCharacterPanel().inventoryPanel, 'inventory_all');
+    const grid = inv.querySelector('[class*="Inventory_itemGrid"]');
+    for (const old of inv.querySelectorAll('[class*="Item_itemContainer"]')) old.remove();
+    const tiles = stacks.map(({ id, level, value }) => {
+        const node = tile(id);
+        if (level) {
+            const badge = el('div', 'Item_enhancementLevel__x');
+            badge.textContent = `+${level}`;
+            node.appendChild(badge);
+        }
+        node.dataset.askValue = String(value);
+        grid.appendChild(node);
+        return node;
+    });
+    return { inv, tiles };
+}
+
+function open(config) {
+    const ui = new CustomTabsUI();
+    uis.push(ui);
+    ui._config = config;
+    ui._configCharId = 'char';
+    ui._isActive = true;
+    return ui;
+}
+
+const drawn = (inv, tiles) => ({
+    tiles: tiles.map((t) => [
+        t.classList.contains('toolasha-ct-visible'),
+        t.style.order,
+        Boolean(t.draggable),
+        t.dataset.toolashaTabId,
+    ]),
+    headers: [...inv.querySelectorAll('.toolasha-ct-section-header, .toolasha-ct-unorg-header')].map((h) => [
+        h.style.order,
+        h.textContent,
+        [...h.querySelectorAll('.toolasha-ct-section-value')].map((v) => v.title),
+    ]),
+});
+
+/** Every attribute write on a tile while `run` is awaited */
+async function writes(tiles, run) {
+    const seen = [];
+    const observer = new MutationObserver((records) => seen.push(...records));
+    for (const t of tiles) observer.observe(t, { attributes: true });
+    await run();
+    seen.push(...observer.takeRecords());
+    observer.disconnect();
+    return seen;
+}
+
+describe('a layout pass writes only what changed', () => {
+    test('a pass with nothing new writes no tile, and one moved item touches only the tiles it moves', async () => {
+        cfg.settings = { inventoryTabs_showUnorganized: true, invCategoryTotals: true };
+        const { tiles } = inventory(ITEMS.map((id) => ({ id, level: 0, value: 100 })));
+        const tab = { id: 'a', name: 'A', open: true, items: ['/items/cheese', '/items/milk'], children: [] };
+        const ui = open({ tabs: [tab] });
+        await ui._applyLayout();
+        expect(await writes(tiles, () => ui._applyLayout())).toEqual([]);
+
+        tab.items = ['/items/milk', '/items/cheese'];
+        const touched = new Set((await writes(tiles, () => ui._applyLayout())).map((record) => record.target));
+        expect([...touched].sort()).toEqual([tiles[1], tiles[2]].sort());
+    });
+
+    test('a tile no tab shows any more is cleared, and drop markers always go', async () => {
+        cfg.settings = {};
+        const { tiles } = inventory([
+            { id: 'cheese', level: 0, value: 1 },
+            { id: 'milk', level: 0, value: 1 },
+        ]);
+        const tab = { id: 'a', name: 'A', open: true, items: ['/items/cheese', '/items/milk'], children: [] };
+        const ui = open({ tabs: [tab] });
+        await ui._applyLayout();
+        for (const t of tiles) t.classList.add('toolasha-ct-drop-before');
+        tab.items = ['/items/milk'];
+        await ui._applyLayout();
+        expect(tiles.some((t) => t.classList.contains('toolasha-ct-drop-before'))).toBe(false);
+        expect(tiles.map((t) => t.classList.contains('toolasha-ct-visible'))).toEqual([false, true]);
+        expect([tiles[0].style.order, Boolean(tiles[0].draggable), tiles[0].dataset.toolashaTabId]).toEqual([
+            '',
+            false,
+            undefined,
+        ]);
+    });
+
+    test('after values, sorts and settings move, the view equals one drawn from scratch', async () => {
+        const next = random(20261222);
+        const pick = (list) => list[Math.floor(next() * list.length)];
+        const hrid = () => `/items/${pick(ITEMS)}${next() < 0.3 ? `+${1 + Math.floor(next() * 3)}` : ''}`;
+        const makeTab = (depth) => ({
+            id: `t${Math.floor(next() * 1e9)}`,
+            name: 'T',
+            open: next() < 0.7,
+            items: Array.from({ length: Math.floor(next() * 5) }, () => (next() < 0.15 ? LINEBREAK_HRID : hrid())),
+            children: depth < 2 && next() < 0.4 ? [makeTab(depth + 1)] : [],
+        });
+        for (let round = 0; round < 60; round += 1) {
+            cfg.settings = {
+                inventoryTabs_showUnorganized: next() < 0.7,
+                inventoryTabs_topTabPriority: next() < 0.5,
+                invCategoryTotals: next() < 0.8,
+            };
+            sort.currentMode = pick(['none', 'ask']);
+            const stacks = ITEMS.flatMap((id) =>
+                [0, 1, 2]
+                    .filter(() => next() < 0.6)
+                    .map((level) => ({ id, level, value: 1 + Math.floor(next() * 9e5) }))
+            );
+            const { inv, tiles } = inventory(stacks);
+            const config = { tabs: Array.from({ length: 1 + Math.floor(next() * 3) }, () => makeTab(0)) };
+            const ui = open(config);
+            await ui._applyLayout();
+            // A drop: some stacks change value, and the badge render that follows writes it
+            for (const t of tiles) {
+                if (next() < 0.3) t.dataset.askValue = String(Math.floor(next() * 9e5));
+                if (next() < 0.1) t.dataset.expectPrice = 'Rare Thing';
+            }
+            await ui._applyLayout();
+            await ui._applyLayout();
+            const incremental = drawn(inv, tiles);
+
+            ui._removeInjectedEls();
+            for (const t of tiles) {
+                t.classList.remove('toolasha-ct-visible');
+                t.style.order = '';
+                t.draggable = false;
+                delete t.dataset.toolashaTabId;
+            }
+            await ui._applyLayout();
+            expect(incremental, `round ${round}`).toEqual(drawn(inv, tiles));
+        }
+    });
+});
