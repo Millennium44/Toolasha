@@ -230,3 +230,19 @@ describe('tiles in hidden skill tabs', () => {
         expect(draw).not.toHaveBeenCalled();
     });
 });
+
+describe('redrawing a tile that already shows its lines', () => {
+    test('changed figures are written without hiding the tile until the next frame', async () => {
+        mount([2]);
+        await maxProduceable.updateAllCounts();
+        const { displayElement } = tiles()[0];
+        expect(displayElement.style.visibility).toBe('hidden');
+        displayElement.style.visibility = '';
+
+        state.profit[hrid(0)] = 5000;
+        await maxProduceable.updateAllCounts();
+
+        expect(displayElement.textContent).toContain('5.0K');
+        expect(displayElement.style.visibility).toBe('');
+    });
+});

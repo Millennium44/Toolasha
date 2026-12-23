@@ -692,13 +692,16 @@ class MaxProduceable {
             return;
         }
         data.lastHtml = html;
+        const showing =
+            Boolean(data.displayElement.firstElementChild) && data.displayElement.style.visibility !== 'hidden';
         data.displayElement.innerHTML = html;
         if (!html) {
             data.displayElement.style.display = 'none';
             return;
         }
         data.displayElement.style.display = 'block';
-        data.displayElement.style.visibility = 'hidden';
+        // Only a first draw hides until sized: lines already showing are never blanked by a redraw
+        if (!showing) data.displayElement.style.visibility = 'hidden';
         this.fitLineFontSizes(actionPanel, data.displayElement);
     }
 
@@ -1004,11 +1007,10 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
         const rawWidth = panelWidth || fallbackWidth;
         const availableWidth = Math.max(0, rawWidth - 16);
         if (!availableWidth) {
+            // Shown unsized while waiting: four retries are a quarter of a second of blank tile otherwise
+            displayElement.style.visibility = '';
             if (retries > 0) {
                 setTimeout(() => this.fitLineFontSizes(actionPanel, displayElement, retries - 1), 60);
-            } else {
-                // Out of retries — reveal anyway so it's never permanently hidden.
-                displayElement.style.visibility = '';
             }
             return;
         }
