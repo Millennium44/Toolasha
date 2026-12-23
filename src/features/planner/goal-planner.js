@@ -255,6 +255,7 @@ export function summarize(steps) {
     let goldSpend = 0;
     let timeHours = 0;
     let timeKnown = true;
+    let costFloor = false;
     let costKnown = true;
     let stepsDone = 0;
 
@@ -266,6 +267,8 @@ export function summarize(steps) {
         if (step.goldDelta > 0) goldEarn += step.goldDelta;
         else goldSpend += -step.goldDelta;
         if (step.costKnown === false) costKnown = false;
+        // A spend with a material at vendor price is a floor, so the net is an upper bound
+        if (!step.done && step.details?.vendorPriced) costFloor = true;
         if (step.timeHours === null) timeKnown = false;
         else timeHours += step.timeHours;
     }
@@ -277,6 +280,7 @@ export function summarize(steps) {
         timeHours,
         timeKnown,
         costKnown,
+        costFloor,
         stepsDone,
         stepCount: list.length,
     };
@@ -1771,7 +1775,13 @@ function planHouseGoal(goal, context) {
                 goldDelta: -missingValue,
                 costKnown: unknownMaterials.length === 0,
                 done: shortfall.length === 0,
-                details: { roomHrid, materials: shortfall, allMaterials: materials, fullValue: materialValue },
+                details: {
+                    roomHrid,
+                    materials: shortfall,
+                    allMaterials: materials,
+                    fullValue: materialValue,
+                    vendorPriced: vendorMaterials.length > 0,
+                },
             })
         );
     }

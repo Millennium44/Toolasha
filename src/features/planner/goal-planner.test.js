@@ -2335,5 +2335,6 @@ describe('a house material counted at vendor price', () => {
 
         expect(plan.steps.find((entry) => entry.id === 'materials').description).toContain('≥ ');
         expect(plan.warnings.some((warning) => warning.includes('No market price for Goo'))).toBe(true);
+        expect(plan.totals.costFloor).toBe(true);
     });
 });

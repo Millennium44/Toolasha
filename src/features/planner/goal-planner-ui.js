@@ -1656,8 +1656,17 @@ class GoalPlannerPanel {
             fontWeight: 'bold',
         });
 
-        const { goldEarn, goldSpend, netGold, timeKnown, timeHours, costKnown, fundingBound, fundingBoundBecause } =
-            plan.totals;
+        const {
+            goldEarn,
+            goldSpend,
+            netGold,
+            timeKnown,
+            timeHours,
+            costKnown,
+            costFloor,
+            fundingBound,
+            fundingBoundBecause,
+        } = plan.totals;
         const breakdown =
             goldEarn > 0 && goldSpend > 0
                 ? ` — earn ${formatKMB(Math.round(goldEarn))}, spend ${formatKMB(Math.round(goldSpend))}`
@@ -1678,7 +1687,7 @@ class GoalPlannerPanel {
         // coins that are an upper bound, not a fact (see `fundingBound` in
         // goal-planner.js), so its net is a bound too even though nothing about
         // this goal itself failed to price.
-        const bound = costKnown === false || fundingBound;
+        const bound = costKnown === false || costFloor || fundingBound;
         const net = span(bound ? `≤${signedCoins(netGold)}` : signedCoins(netGold), {
             textAlign: 'right',
             color: bound ? COLORS.textDim : netGold >= 0 ? COLORS.good : COLORS.bad,
@@ -1690,7 +1699,10 @@ class GoalPlannerPanel {
                 : fundingBound
                   ? `Known coin change: ${signedCoins(netGold)}. ${who} has a coin cost that could not be fully ` +
                     `priced, so the free coins this goal was planned against may be overstated.`
-                  : `Net change in coins: ${signedCoins(netGold)}`;
+                  : costFloor
+                    ? `Known coin change: ${signedCoins(netGold)}. A material with no market price is counted at ` +
+                      'vendor price, so the real spend is likely higher.'
+                    : `Net change in coins: ${signedCoins(netGold)}`;
         row.appendChild(net);
 
         row.appendChild(
