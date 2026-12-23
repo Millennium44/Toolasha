@@ -75,6 +75,10 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 - With custom inventory tabs open, a loot drop that adds to a stack redraws only the items and totals that changed.
 - Chat history is much quicker to read at load and to save while you play.
 
+### Faster combat and Labyrinth simulations
+
+Simulations finish about 1.5 to 2 times faster with exactly the same results. This covers the Combat Sim, the Lab Sim and combat guild trials, and everything built on them, such as upgrade searches.
+
 ### Settings files no longer carry your GitHub token
 
 - Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.

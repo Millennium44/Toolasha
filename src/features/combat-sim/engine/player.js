@@ -1,6 +1,6 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import Ability from './ability.js';
-import CombatUnit from './combat-unit.js';
+import CombatUnit, { resetBuffedStats } from './combat-unit.js';
 import Consumable from './consumable.js';
 import Equipment from './equipment.js';
 import HouseRoom from './house-room.js';
@@ -210,19 +210,14 @@ class Player extends CombatUnit {
      * @private
      */
     _equipmentStats() {
-        const slots = Object.keys(this.equipment);
-        let signature = '';
-        for (let i = 0; i < slots.length; i++) {
-            const piece = this.equipment[slots[i]];
-            signature += piece ? `${slots[i]}=${piece.hrid}+${piece.enhancementLevel || 0};` : `${slots[i]}=;`;
-        }
-        // Talismans scale by the belt (already in the signature) and are applied only when the game data says so
-        signature += `|t=${getGameData()?.talismansEnabled ? this._talismansSignature() : ''}`;
-        if (this._equipmentStatsSignature === signature) return this._equipmentStatsCache;
+        const talismansOn = Boolean(getGameData()?.talismansEnabled);
+        if (this._equipmentStatsCache && this._wornIsUnchanged(talismansOn)) return this._equipmentStatsCache;
 
         const pieces = [];
-        for (let i = 0; i < slots.length; i++) {
-            const piece = this.equipment[slots[i]];
+        const worn = [];
+        for (const slot in this.equipment) {
+            const piece = this.equipment[slot];
+            worn.push(piece, piece?.hrid, piece?.enhancementLevel);
             if (piece) pieces.push(piece);
         }
 
@@ -246,24 +241,32 @@ class Player extends CombatUnit {
         this.talismanDamageTaken = talisman.stats.damageTaken || 0;
         this.talismanMechanics = talisman.mechanics;
 
-        this._equipmentStatsSignature = signature;
+        this._worn = worn;
+        this._wornTalismans = this.talismans;
+        this._wornTalismansOn = talismansOn;
         this._equipmentStatsCache = stats;
         return stats;
     }
 
     /**
-     * The talisman part of the equipment-stats cache key. Talismans do not change during a run, and
-     * `_equipmentStats` runs on nearly every swing, so the text is made once per talisman list: it is kept
-     * against the list it was made from, and a replaced list makes a new one.
-     * @returns {string}
+     * Whether the gear and talismans are the ones the cached stats were built from. Runs on every stat rebuild, so it
+     * compares in place instead of building a key.
+     * @param {boolean} talismansOn - Whether the game data has talismans
+     * @returns {boolean}
      * @private
      */
-    _talismansSignature() {
-        if (this._talismansSignatureFor !== this.talismans) {
-            this._talismansSignatureFor = this.talismans;
-            this._talismansSignatureText = JSON.stringify(this.talismans);
+    _wornIsUnchanged(talismansOn) {
+        if (this._wornTalismans !== this.talismans || this._wornTalismansOn !== talismansOn) return false;
+        const worn = this._worn;
+        let i = 0;
+        for (const slot in this.equipment) {
+            const piece = this.equipment[slot];
+            if (worn[i] !== piece || worn[i + 1] !== piece?.hrid || worn[i + 2] !== piece?.enhancementLevel) {
+                return false;
+            }
+            i += 3;
         }
-        return this._talismansSignatureText;
+        return i === worn.length;
     }
 
     /**
@@ -310,51 +313,46 @@ class Player extends CombatUnit {
         };
     }
 
+    /**
+     * Write everything the worn gear decides onto the combat stats.
+     * @param {Object} stats - The unit's combatStats
+     * @param {Object} equipmentStats - The gear's totals (see `_equipmentStats`)
+     * @private
+     */
+    _applyEquipment(stats, equipmentStats) {
+        const weapon = this.equipment['/equipment_types/main_hand'] || this.equipment['/equipment_types/two_hand'];
+        if (weapon) {
+            stats.combatStyleHrid = weapon.getCombatStyle();
+            stats.damageType = weapon.getDamageType();
+            this._weaponInterval = weapon.getCombatStat('attackInterval');
+            stats.primaryTraining = weapon.getPrimaryTraining();
+        } else {
+            stats.combatStyleHrid = '/combat_styles/smash';
+            stats.damageType = '/damage_types/physical';
+            this._weaponInterval = 3000000000;
+            stats.primaryTraining = '/skills/melee';
+        }
+
+        const charm = this.equipment['/equipment_types/charm'];
+        stats.focusTraining = charm ? charm.getFocusTraining() : '';
+
+        for (const stat of EQUIPMENT_STATS) stats[stat] = equipmentStats[stat];
+
+        const pouch = this.equipment['/equipment_types/pouch'];
+        stats.foodSlots = 1 + (pouch ? pouch.getCombatStat('foodSlots') : 0);
+        stats.drinkSlots = 1 + (pouch ? pouch.getCombatStat('drinkSlots') : 0);
+    }
+
     updateCombatDetails() {
-        if (this.equipment['/equipment_types/main_hand']) {
-            this.combatDetails.combatStats.combatStyleHrid =
-                this.equipment['/equipment_types/main_hand'].getCombatStyle();
-            this.combatDetails.combatStats.damageType = this.equipment['/equipment_types/main_hand'].getDamageType();
-            this.combatDetails.combatStats.attackInterval =
-                this.equipment['/equipment_types/main_hand'].getCombatStat('attackInterval');
-            this.combatDetails.combatStats.primaryTraining =
-                this.equipment['/equipment_types/main_hand'].getPrimaryTraining();
-        } else if (this.equipment['/equipment_types/two_hand']) {
-            this.combatDetails.combatStats.combatStyleHrid =
-                this.equipment['/equipment_types/two_hand'].getCombatStyle();
-            this.combatDetails.combatStats.damageType = this.equipment['/equipment_types/two_hand'].getDamageType();
-            this.combatDetails.combatStats.attackInterval =
-                this.equipment['/equipment_types/two_hand'].getCombatStat('attackInterval');
-            this.combatDetails.combatStats.primaryTraining =
-                this.equipment['/equipment_types/two_hand'].getPrimaryTraining();
-        } else {
-            this.combatDetails.combatStats.combatStyleHrid = '/combat_styles/smash';
-            this.combatDetails.combatStats.damageType = '/damage_types/physical';
-            this.combatDetails.combatStats.attackInterval = 3000000000;
-            this.combatDetails.combatStats.primaryTraining = '/skills/melee';
-        }
-
-        if (this.equipment['/equipment_types/charm']) {
-            this.combatDetails.combatStats.focusTraining = this.equipment['/equipment_types/charm'].getFocusTraining();
-        } else {
-            this.combatDetails.combatStats.focusTraining = '';
-        }
-
         const equipmentStats = this._equipmentStats();
-        for (let i = 0; i < EQUIPMENT_STATS.length; i++) {
-            const stat = EQUIPMENT_STATS[i];
-            this.combatDetails.combatStats[stat] = equipmentStats[stat];
-        }
-
-        if (this.equipment['/equipment_types/pouch']) {
-            this.combatDetails.combatStats.foodSlots =
-                1 + this.equipment['/equipment_types/pouch'].getCombatStat('foodSlots');
-            this.combatDetails.combatStats.drinkSlots =
-                1 + this.equipment['/equipment_types/pouch'].getCombatStat('drinkSlots');
+        const stats = this.combatDetails.combatStats;
+        if (this._appliedEquipmentStats !== equipmentStats) {
+            this._applyEquipment(stats, equipmentStats);
+            this._appliedEquipmentStats = equipmentStats;
         } else {
-            this.combatDetails.combatStats.foodSlots = 1;
-            this.combatDetails.combatStats.drinkSlots = 1;
+            resetBuffedStats(stats, equipmentStats);
         }
+        stats.attackInterval = this._weaponInterval;
 
         super.updateCombatDetails();
     }

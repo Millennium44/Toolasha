@@ -44,6 +44,9 @@ export function lootStateKey(dropRate, rareFind, dropQuantity) {
 /** Wipe events kept per result (the runner keeps the same number when merging) */
 export const MAX_WIPE_EVENTS = 20;
 
+/** Experience splits per result, kept off the result itself because that is posted back to the page */
+const experienceShares = new WeakMap();
+
 class SimResult {
     constructor(zone, numberOfPlayers) {
         this.deaths = {};
@@ -337,6 +340,27 @@ class SimResult {
             };
         }
 
+        const stats = unit.combatDetails.combatStats;
+        const gained = this.experienceGained[unit.hrid];
+        for (const { type, bonusKey, rate } of this._experienceShares(stats)) {
+            const skillExperience = rate * (1 + stats[bonusKey]);
+
+            gained[type] += experience * (1 + stats.combatExperience) * skillExperience * (1 + unit.debuffOnLevelGap);
+        }
+    }
+
+    /**
+     * How a player's experience splits over the skills, from its weapon and charm. The gear does not change during a
+     * run, so each split is worked out once.
+     * @param {Object} stats - The player's combatStats
+     * @returns {Array<{type: string, bonusKey: string, rate: number}>} Skills with a share, in skill order
+     * @private
+     */
+    _experienceShares({ primaryTraining, focusTraining, combatStyleHrid }) {
+        const key = `${primaryTraining}|${focusTraining}|${combatStyleHrid}`;
+        const known = experienceShares.get(this)?.get(key);
+        if (known) return known;
+
         const experienceGainedRate = {
             stamina: 0,
             intelligence: 0,
@@ -347,14 +371,11 @@ class SimResult {
             magic: 0,
         };
 
-        const primaryTraining = unit.combatDetails.combatStats.primaryTraining;
         experienceGainedRate[primaryTraining.split('/')[2]] = 0.3;
 
-        const combatStyleDetailMap = getGameData().combatStyleDetailMap;
-        const skillExpMap = combatStyleDetailMap[unit.combatDetails.combatStats.combatStyleHrid].skillExpMap;
+        const skillExpMap = getGameData().combatStyleDetailMap[combatStyleHrid].skillExpMap;
         const skillExpMapLength = Object.keys(skillExpMap).length;
 
-        const focusTraining = unit.combatDetails.combatStats.focusTraining;
         if (focusTraining && skillExpMap[focusTraining]) {
             experienceGainedRate[focusTraining.split('/')[2]] += 0.7;
         } else {
@@ -363,17 +384,12 @@ class SimResult {
             });
         }
 
-        for (const [type, rate] of Object.entries(experienceGainedRate)) {
-            if (rate <= 0) continue;
-
-            const skillExperience = rate * (1 + unit.combatDetails.combatStats[type + 'Experience']);
-
-            this.experienceGained[unit.hrid][type] +=
-                experience *
-                (1 + unit.combatDetails.combatStats.combatExperience) *
-                skillExperience *
-                (1 + unit.debuffOnLevelGap);
-        }
+        const shares = Object.entries(experienceGainedRate)
+            .filter(([, rate]) => !(rate <= 0))
+            .map(([type, rate]) => ({ type, bonusKey: type + 'Experience', rate }));
+        if (!experienceShares.has(this)) experienceShares.set(this, new Map());
+        experienceShares.get(this).set(key, shares);
+        return shares;
     }
 
     addEncounterEnd() {

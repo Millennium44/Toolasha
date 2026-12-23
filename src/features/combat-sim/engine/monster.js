@@ -1,12 +1,85 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import Ability from './ability.js';
-import CombatUnit from './combat-unit.js';
+import CombatUnit, { resetBuffedStats } from './combat-unit.js';
 import { getGameData } from './game-data.js';
 import { dragonPlanetRules } from './patch-rules.js';
 
 const LABYRINTH_BASE_ROOM_LEVEL = 100;
 
+/** Stats a monster's data leaves out when they are nothing */
+const ZEROED_STATS = [
+    'stabAccuracy',
+    'slashAccuracy',
+    'smashAccuracy',
+    'rangedAccuracy',
+    'magicAccuracy',
+    'stabDamage',
+    'slashDamage',
+    'smashDamage',
+    'rangedDamage',
+    'magicDamage',
+    'defensiveDamage',
+    'taskDamage',
+    'physicalAmplify',
+    'waterAmplify',
+    'natureAmplify',
+    'fireAmplify',
+    'healingAmplify',
+    'stabEvasion',
+    'slashEvasion',
+    'smashEvasion',
+    'rangedEvasion',
+    'magicEvasion',
+    'armor',
+    'waterResistance',
+    'natureResistance',
+    'fireResistance',
+    'maxHitpoints',
+    'maxManapoints',
+    'lifeSteal',
+    'hpRegenPer10',
+    'mpRegenPer10',
+    'physicalThorns',
+    'elementalThorns',
+    'combatDropRate',
+    'combatRareFind',
+    'combatDropQuantity',
+    'combatExperience',
+    'criticalRate',
+    'criticalDamage',
+    'armorPenetration',
+    'waterPenetration',
+    'naturePenetration',
+    'firePenetration',
+    'abilityHaste',
+    'tenacity',
+    'manaLeech',
+    'castSpeed',
+    'threat',
+    'parry',
+    'mayhem',
+    'pierce',
+    'curse',
+    'fury',
+    'weaken',
+    'ripple',
+    'bloom',
+    'blaze',
+    'attackSpeed',
+    'foodHaste',
+    'drinkConcentration',
+    'autoAttackDamage',
+    'abilityDamage',
+    'retaliation',
+];
+
+/** Unbuffed stat sheets for the game data in use */
+let sheets = { gameData: null, byKey: new Map() };
+
 class Monster extends CombatUnit {
+    /** The sheet this monster's stats hold (see `_baseSheet`) */
+    _appliedSheet = null;
+
     difficultyTier = 0;
     roomLevel = 0;
 
@@ -52,13 +125,45 @@ class Monster extends CombatUnit {
         }
     }
 
-    updateCombatDetails() {
-        const combatMonsterDetailMap = getGameData().combatMonsterDetailMap;
-        const gameMonster = combatMonsterDetailMap[this.hrid];
+    /**
+     * @param {Object} sheet - From `_baseSheet`
+     * @private
+     */
+    _applyLevels({ levels, experience }) {
+        this.staminaLevel = levels.staminaLevel;
+        this.intelligenceLevel = levels.intelligenceLevel;
+        this.attackLevel = levels.attackLevel;
+        this.meleeLevel = levels.meleeLevel;
+        this.defenseLevel = levels.defenseLevel;
+        this.rangedLevel = levels.rangedLevel;
+        this.magicLevel = levels.magicLevel;
+        this.experience = experience;
+    }
 
+    /**
+     * This monster's unbuffed stats at its tier or room level. Worked out once per kind and level: a run spawns the
+     * same few monsters thousands of times.
+     * @returns {{levels: Object, experience: number, stats: Object}}
+     * @private
+     */
+    _baseSheet() {
+        const gameData = getGameData();
+        const newRules = dragonPlanetRules();
+        if (sheets.gameData !== gameData) sheets = { gameData, byKey: new Map() };
+        const key = `${this.hrid}|${this.difficultyTier}|${this.roomLevel}|${newRules}`;
+        let sheet = sheets.byKey.get(key);
+        if (!sheet) {
+            sheet = this._buildBaseSheet(gameData.combatMonsterDetailMap[this.hrid], newRules);
+            sheets.byKey.set(key, sheet);
+        }
+        return sheet;
+    }
+
+    /** @private */
+    _buildBaseSheet(gameMonster, newRules) {
+        const details = gameMonster.combatDetails;
         // 2026-12-04 patch: stamina (and so HP) scales 0.5 per tier where the other
         // non-defense levels scale 0.25, and experience gains a quadratic term.
-        const newRules = dragonPlanetRules();
         const levelMultiplier = 1.0 + 0.25 * this.difficultyTier;
         const staminaMultiplier = newRules ? 1.0 + 0.5 * this.difficultyTier : levelMultiplier;
         const defLevelMultiplier = 1.0 + 0.15 * this.difficultyTier;
@@ -67,18 +172,16 @@ class Monster extends CombatUnit {
         // Labyrinth scaling: all levels multiply by roomLevel / 100
         const labyrinthScaleFactor = this.roomLevel > 0 ? this.roomLevel / LABYRINTH_BASE_ROOM_LEVEL : 1;
 
-        this.staminaLevel =
-            staminaMultiplier * (gameMonster.combatDetails.staminaLevel + levelBonus) * labyrinthScaleFactor;
-        this.intelligenceLevel =
-            levelMultiplier * (gameMonster.combatDetails.intelligenceLevel + levelBonus) * labyrinthScaleFactor;
-        this.attackLevel =
-            levelMultiplier * (gameMonster.combatDetails.attackLevel + levelBonus) * labyrinthScaleFactor;
-        this.meleeLevel = levelMultiplier * (gameMonster.combatDetails.meleeLevel + levelBonus) * labyrinthScaleFactor;
-        this.defenseLevel =
-            defLevelMultiplier * (gameMonster.combatDetails.defenseLevel + levelBonus) * labyrinthScaleFactor;
-        this.rangedLevel =
-            levelMultiplier * (gameMonster.combatDetails.rangedLevel + levelBonus) * labyrinthScaleFactor;
-        this.magicLevel = levelMultiplier * (gameMonster.combatDetails.magicLevel + levelBonus) * labyrinthScaleFactor;
+        const level = (name, multiplier) => multiplier * (details[name] + levelBonus) * labyrinthScaleFactor;
+        const levels = {
+            staminaLevel: level('staminaLevel', staminaMultiplier),
+            intelligenceLevel: level('intelligenceLevel', levelMultiplier),
+            attackLevel: level('attackLevel', levelMultiplier),
+            meleeLevel: level('meleeLevel', levelMultiplier),
+            defenseLevel: level('defenseLevel', defLevelMultiplier),
+            rangedLevel: level('rangedLevel', levelMultiplier),
+            magicLevel: level('magicLevel', levelMultiplier),
+        };
 
         // New: (1 + 0.6t + 0.15t(t-1)) * (xp + 5t), the client's getScaledExperience since the 2026-12-06 test
         // patch (x1.6 / 2.5 / 3.7 / 5.2 / 7 at T1-T5; the 12-04 patch had 0.5 and 0.125)
@@ -86,86 +189,33 @@ class Monster extends CombatUnit {
         const expMultiplier = newRules ? 1.0 + 0.6 * tier + 0.15 * tier * (tier - 1) : 1.0 + 0.5 * tier;
         const expBonus = 5.0 * this.difficultyTier;
 
-        this.experience = expMultiplier * (gameMonster.experience + expBonus);
+        const experience = expMultiplier * (gameMonster.experience + expBonus);
 
-        this.combatDetails.combatStats.combatStyleHrid = gameMonster.combatDetails.combatStats.combatStyleHrids[0];
-
-        for (const [key, value] of Object.entries(gameMonster.combatDetails.combatStats)) {
-            this.combatDetails.combatStats[key] = value;
+        const stats = { combatStyleHrid: details.combatStats.combatStyleHrids[0] };
+        for (const [key, value] of Object.entries(details.combatStats)) stats[key] = value;
+        for (const stat of ZEROED_STATS) {
+            if (details.combatStats[stat] == null) stats[stat] = 0;
         }
+        if (stats.attackInterval === 0) stats.attackInterval = details.attackInterval;
+        return { levels, experience, stats };
+    }
 
-        [
-            'stabAccuracy',
-            'slashAccuracy',
-            'smashAccuracy',
-            'rangedAccuracy',
-            'magicAccuracy',
-            'stabDamage',
-            'slashDamage',
-            'smashDamage',
-            'rangedDamage',
-            'magicDamage',
-            'defensiveDamage',
-            'taskDamage',
-            'physicalAmplify',
-            'waterAmplify',
-            'natureAmplify',
-            'fireAmplify',
-            'healingAmplify',
-            'stabEvasion',
-            'slashEvasion',
-            'smashEvasion',
-            'rangedEvasion',
-            'magicEvasion',
-            'armor',
-            'waterResistance',
-            'natureResistance',
-            'fireResistance',
-            'maxHitpoints',
-            'maxManapoints',
-            'lifeSteal',
-            'hpRegenPer10',
-            'mpRegenPer10',
-            'physicalThorns',
-            'elementalThorns',
-            'combatDropRate',
-            'combatRareFind',
-            'combatDropQuantity',
-            'combatExperience',
-            'criticalRate',
-            'criticalDamage',
-            'armorPenetration',
-            'waterPenetration',
-            'naturePenetration',
-            'firePenetration',
-            'abilityHaste',
-            'tenacity',
-            'manaLeech',
-            'castSpeed',
-            'threat',
-            'parry',
-            'mayhem',
-            'pierce',
-            'curse',
-            'fury',
-            'weaken',
-            'ripple',
-            'bloom',
-            'blaze',
-            'attackSpeed',
-            'foodHaste',
-            'drinkConcentration',
-            'autoAttackDamage',
-            'abilityDamage',
-            'retaliation',
-        ].forEach((stat) => {
-            if (gameMonster.combatDetails.combatStats[stat] == null) {
-                this.combatDetails.combatStats[stat] = 0;
-            }
-        });
-
-        if (this.combatDetails.combatStats.attackInterval === 0) {
-            this.combatDetails.combatStats.attackInterval = gameMonster.combatDetails.attackInterval;
+    updateCombatDetails() {
+        const sheet = this._baseSheet();
+        if (this._appliedSheet === null) {
+            // A copy of a finished sheet, rather than a blank one filled in stat by stat: every spawn does this once
+            sheet.fresh ??= { ...this.combatDetails.combatStats, ...sheet.stats };
+            this.combatDetails.combatStats = { ...sheet.fresh };
+        } else if (this._appliedSheet !== sheet) {
+            Object.assign(this.combatDetails.combatStats, sheet.stats);
+        } else {
+            const stats = this.combatDetails.combatStats;
+            resetBuffedStats(stats, sheet.stats);
+            stats.attackInterval = sheet.stats.attackInterval;
+        }
+        if (this._appliedSheet !== sheet) {
+            this._applyLevels(sheet);
+            this._appliedSheet = sheet;
         }
 
         super.updateCombatDetails();
@@ -182,10 +232,9 @@ class Monster extends CombatUnit {
             const scaleFactor = this.roomLevel / LABYRINTH_BASE_ROOM_LEVEL;
             const unscaledDefense = this.defenseLevel / scaleFactor;
             const combatStats = this.combatDetails.combatStats;
-            const buffs = this._buffIndex();
             const scaledTotal = (statKey, buffType) => {
                 const base = (0.2 * unscaledDefense + combatStats[statKey]) * scaleFactor;
-                const boost = buffs.get(buffType) || { flatBoost: 0, ratioBoost: 0 };
+                const boost = this._foldedBoost(buffType);
                 return base + boost.flatBoost + base * boost.ratioBoost;
             };
             this.combatDetails.totalArmor = scaledTotal('armor', '/buff_types/armor');
