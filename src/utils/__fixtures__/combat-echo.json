@@ -1,0 +1,2834 @@
+{
+    "format": "toolasha-combat-recording",
+    "version": 1,
+    "note": "Trimmed from the 2026-12-05 Echo capture (test server, solo, Echo 0.168 and Overkill 0.42). The capture kept no ability names: a cast is known by isAuto being unset and is written /abilities/unrecorded.",
+    "ticks": [
+        {
+            "at": 0,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 12,
+                "pMap": {
+                    "0": {
+                        "cHP": 2213,
+                        "mHP": 2873,
+                        "cMP": 2320,
+                        "atkCounter": 594,
+                        "dmgCounter": 776,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 2933,
+            "type": "new_battle",
+            "payload": {
+                "battleId": 13,
+                "players": {
+                    "0": {
+                        "name": "Player One",
+                        "currentHitpoints": 2213,
+                        "currentManapoints": 2320,
+                        "attackAttemptCounter": 595,
+                        "damageSplatCounter": 776,
+                        "combatDetails": { "combatStats": { "echo": 0.168, "overkill": 0.42 } }
+                    }
+                },
+                "monsters": {
+                    "0": {
+                        "name": "thorn dragon",
+                        "hrid": "/monsters/thorn_dragon",
+                        "currentHitpoints": 21000,
+                        "maxHitpoints": 21000,
+                        "attackAttemptCounter": 1
+                    },
+                    "1": {
+                        "name": "thorn dragon",
+                        "hrid": "/monsters/thorn_dragon",
+                        "currentHitpoints": 21000,
+                        "maxHitpoints": 21000,
+                        "attackAttemptCounter": 1
+                    },
+                    "2": {
+                        "name": "thorn dragon",
+                        "hrid": "/monsters/thorn_dragon",
+                        "currentHitpoints": 21000,
+                        "maxHitpoints": 21000,
+                        "attackAttemptCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 3308,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2209,
+                        "mHP": 2873,
+                        "cMP": 2295,
+                        "atkCounter": 596,
+                        "dmgCounter": 777,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 18931, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 1 } }
+            }
+        },
+        {
+            "at": 4290,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2344,
+                        "mHP": 2873,
+                        "cMP": 2382,
+                        "atkCounter": 596,
+                        "dmgCounter": 777,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 4851,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2382,
+                        "atkCounter": 597,
+                        "dmgCounter": 778,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 17399, "mHP": 21000, "dmgCounter": 2, "critCounter": 2, "atkCounter": 1 } }
+            }
+        },
+        {
+            "at": 6016,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2382,
+                        "atkCounter": 597,
+                        "dmgCounter": 779,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 6024,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2382,
+                        "atkCounter": 597,
+                        "dmgCounter": 780,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 17399, "mHP": 21000, "dmgCounter": 2, "critCounter": 2, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 6031,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2311,
+                        "mHP": 2873,
+                        "cMP": 2382,
+                        "atkCounter": 597,
+                        "dmgCounter": 781,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 6399,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2308,
+                        "mHP": 2873,
+                        "cMP": 2382,
+                        "atkCounter": 598,
+                        "dmgCounter": 782,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "0": { "cHP": 16571, "mHP": 21000, "dmgCounter": 3, "critCounter": 2, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 6774,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2349,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 599,
+                        "dmgCounter": 782,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 8325,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2342,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 600,
+                        "dmgCounter": 783,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 15061, "mHP": 21000, "dmgCounter": 4, "critCounter": 2, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 9099,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2342,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 600,
+                        "dmgCounter": 784,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 9108,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2342,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 600,
+                        "dmgCounter": 785,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 15061, "mHP": 21000, "dmgCounter": 4, "critCounter": 2, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 9118,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2342,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 600,
+                        "dmgCounter": 786,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 9865,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2339,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 601,
+                        "dmgCounter": 787,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 13529, "mHP": 21000, "dmgCounter": 5, "critCounter": 5, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 11413,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2335,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 602,
+                        "dmgCounter": 788,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 12259, "mHP": 21000, "dmgCounter": 6, "critCounter": 5, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 12184,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2335,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 602,
+                        "dmgCounter": 789,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 12259, "mHP": 21000, "dmgCounter": 6, "critCounter": 5, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 12193,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2335,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 602,
+                        "dmgCounter": 790,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 12206,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2335,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 602,
+                        "dmgCounter": 791,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 12962,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2329,
+                        "mHP": 2873,
+                        "cMP": 2322,
+                        "atkCounter": 603,
+                        "dmgCounter": 792,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "0": { "cHP": 11236, "mHP": 21000, "dmgCounter": 7, "critCounter": 5, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 13190,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2324,
+                        "mHP": 2873,
+                        "cMP": 2272,
+                        "atkCounter": 604,
+                        "dmgCounter": 793,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 9783, "mHP": 21000, "dmgCounter": 8, "critCounter": 5, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 13947,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2264,
+                        "mHP": 2873,
+                        "cMP": 2272,
+                        "atkCounter": 604,
+                        "dmgCounter": 794,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 9783, "mHP": 21000, "dmgCounter": 8, "critCounter": 5, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 13957,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2169,
+                        "mHP": 2873,
+                        "cMP": 2272,
+                        "atkCounter": 604,
+                        "dmgCounter": 795,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 13968,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2169,
+                        "mHP": 2873,
+                        "cMP": 2272,
+                        "atkCounter": 604,
+                        "dmgCounter": 796,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 14290,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2304,
+                        "mHP": 2873,
+                        "cMP": 2359,
+                        "atkCounter": 604,
+                        "dmgCounter": 796,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 14734,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2300,
+                        "mHP": 2873,
+                        "cMP": 2359,
+                        "atkCounter": 605,
+                        "dmgCounter": 797,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 7649, "mHP": 21000, "dmgCounter": 9, "critCounter": 9, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 16281,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2299,
+                        "mHP": 2873,
+                        "cMP": 2359,
+                        "atkCounter": 606,
+                        "dmgCounter": 798,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "0": { "cHP": 7649, "mHP": 21000, "dmgCounter": 10, "critCounter": 9, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 16527,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2285,
+                        "mHP": 2873,
+                        "cMP": 2304,
+                        "atkCounter": 607,
+                        "dmgCounter": 802,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {
+                    "0": { "cHP": 3123, "mHP": 21000, "dmgCounter": 12, "critCounter": 12, "atkCounter": 5 },
+                    "1": { "cHP": 18921, "mHP": 21000, "dmgCounter": 1, "critCounter": 0, "atkCounter": 5 },
+                    "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 5 }
+                }
+            }
+        },
+        {
+            "at": 17031,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2285,
+                        "mHP": 2873,
+                        "cMP": 2304,
+                        "atkCounter": 607,
+                        "dmgCounter": 803,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 17066,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2285,
+                        "mHP": 2873,
+                        "cMP": 2304,
+                        "atkCounter": 607,
+                        "dmgCounter": 804,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 3123, "mHP": 21000, "dmgCounter": 12, "critCounter": 12, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 17295,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "0": { "cHP": 3123, "mHP": 21000, "dmgCounter": 12, "critCounter": 12, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 18051,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2274,
+                        "mHP": 2873,
+                        "cMP": 2304,
+                        "atkCounter": 608,
+                        "dmgCounter": 805,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 1554, "mHP": 21000, "dmgCounter": 13, "critCounter": 12, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 18354,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2091,
+                        "mHP": 2873,
+                        "cMP": 2304,
+                        "atkCounter": 608,
+                        "dmgCounter": 806,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 18921, "mHP": 21000, "dmgCounter": 1, "critCounter": 0, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 18616,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "1": { "cHP": 18921, "mHP": 21000, "dmgCounter": 1, "critCounter": 0, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 18880,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2091,
+                        "mHP": 2873,
+                        "cMP": 2304,
+                        "atkCounter": 608,
+                        "dmgCounter": 807,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 18921, "mHP": 21000, "dmgCounter": 1, "critCounter": 0, "atkCounter": 8 } }
+            }
+        },
+        {
+            "at": 19599,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2085,
+                        "mHP": 2873,
+                        "cMP": 2304,
+                        "atkCounter": 609,
+                        "dmgCounter": 808,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "0": { "cHP": 0, "mHP": 21000, "dmgCounter": 14, "critCounter": 14, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 19980,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2083,
+                        "mHP": 2873,
+                        "cMP": 2279,
+                        "atkCounter": 610,
+                        "dmgCounter": 809,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 17002, "mHP": 21000, "dmgCounter": 2, "critCounter": 2, "atkCounter": 8 } }
+            }
+        },
+        {
+            "at": 20787,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2083,
+                        "mHP": 2873,
+                        "cMP": 2279,
+                        "atkCounter": 610,
+                        "dmgCounter": 809,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 21476,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1801,
+                        "mHP": 2873,
+                        "cMP": 2279,
+                        "atkCounter": 610,
+                        "dmgCounter": 810,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 21516,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1788,
+                        "mHP": 2873,
+                        "cMP": 2279,
+                        "atkCounter": 611,
+                        "dmgCounter": 811,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 15470, "mHP": 21000, "dmgCounter": 3, "critCounter": 3, "atkCounter": 8 } }
+            }
+        },
+        {
+            "at": 21700,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 8 } }
+            }
+        },
+        {
+            "at": 21965,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1788,
+                        "mHP": 2873,
+                        "cMP": 2279,
+                        "atkCounter": 611,
+                        "dmgCounter": 812,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 15470, "mHP": 21000, "dmgCounter": 3, "critCounter": 3, "atkCounter": 9 } }
+            }
+        },
+        {
+            "at": 21972,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1788,
+                        "mHP": 2873,
+                        "cMP": 2279,
+                        "atkCounter": 611,
+                        "dmgCounter": 813,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 9 } }
+            }
+        },
+        {
+            "at": 23075,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1777,
+                        "mHP": 2873,
+                        "cMP": 2279,
+                        "atkCounter": 612,
+                        "dmgCounter": 814,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "1": { "cHP": 14505, "mHP": 21000, "dmgCounter": 4, "critCounter": 3, "atkCounter": 9 } }
+            }
+        },
+        {
+            "at": 23445,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1826,
+                        "mHP": 2873,
+                        "cMP": 2219,
+                        "atkCounter": 613,
+                        "dmgCounter": 814,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 23946,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1826,
+                        "mHP": 2873,
+                        "cMP": 2219,
+                        "atkCounter": 613,
+                        "dmgCounter": 814,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 24290,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1961,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 613,
+                        "dmgCounter": 814,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 24982,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1954,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 614,
+                        "dmgCounter": 815,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 13899, "mHP": 21000, "dmgCounter": 5, "critCounter": 3, "atkCounter": 9 } }
+            }
+        },
+        {
+            "at": 25049,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1954,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 614,
+                        "dmgCounter": 816,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 13899, "mHP": 21000, "dmgCounter": 5, "critCounter": 3, "atkCounter": 10 } }
+            }
+        },
+        {
+            "at": 25058,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1907,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 614,
+                        "dmgCounter": 817,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 10 } }
+            }
+        },
+        {
+            "at": 25187,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "0": { "cHP": 0, "mHP": 21000, "dmgCounter": 14, "critCounter": 14, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 25717,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1965,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 614,
+                        "dmgCounter": 817,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 26532,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1949,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 615,
+                        "dmgCounter": 818,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 12997, "mHP": 21000, "dmgCounter": 6, "critCounter": 3, "atkCounter": 10 } }
+            }
+        },
+        {
+            "at": 28080,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1938,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 616,
+                        "dmgCounter": 819,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 11561, "mHP": 21000, "dmgCounter": 7, "critCounter": 3, "atkCounter": 10 } }
+            }
+        },
+        {
+            "at": 28133,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1938,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 616,
+                        "dmgCounter": 820,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 11 } }
+            }
+        },
+        {
+            "at": 28142,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1938,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 616,
+                        "dmgCounter": 821,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 11561, "mHP": 21000, "dmgCounter": 7, "critCounter": 3, "atkCounter": 11 } }
+            }
+        },
+        {
+            "at": 29628,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1924,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 617,
+                        "dmgCounter": 822,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 10029, "mHP": 21000, "dmgCounter": 8, "critCounter": 8, "atkCounter": 11 } }
+            }
+        },
+        {
+            "at": 30717,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1982,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 617,
+                        "dmgCounter": 822,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 31180,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1968,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 618,
+                        "dmgCounter": 823,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 9165, "mHP": 21000, "dmgCounter": 9, "critCounter": 8, "atkCounter": 11 } }
+            }
+        },
+        {
+            "at": 31231,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1968,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 618,
+                        "dmgCounter": 824,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 9165, "mHP": 21000, "dmgCounter": 9, "critCounter": 8, "atkCounter": 12 } }
+            }
+        },
+        {
+            "at": 31239,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1968,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 618,
+                        "dmgCounter": 825,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 12 } }
+            }
+        },
+        {
+            "at": 32728,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1954,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 619,
+                        "dmgCounter": 826,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 7633, "mHP": 21000, "dmgCounter": 10, "critCounter": 10, "atkCounter": 12 } }
+            }
+        },
+        {
+            "at": 32979,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1867,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 619,
+                        "dmgCounter": 827,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 7633, "mHP": 21000, "dmgCounter": 10, "critCounter": 10, "atkCounter": 13 } }
+            }
+        },
+        {
+            "at": 32988,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1773,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 619,
+                        "dmgCounter": 828,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 13 } }
+            }
+        },
+        {
+            "at": 34276,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1762,
+                        "mHP": 2873,
+                        "cMP": 2306,
+                        "atkCounter": 620,
+                        "dmgCounter": 829,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "1": { "cHP": 7317, "mHP": 21000, "dmgCounter": 11, "critCounter": 10, "atkCounter": 13 } }
+            }
+        },
+        {
+            "at": 34309,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1897,
+                        "mHP": 2873,
+                        "cMP": 2393,
+                        "atkCounter": 620,
+                        "dmgCounter": 829,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 34535,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1882,
+                        "mHP": 2873,
+                        "cMP": 2343,
+                        "atkCounter": 621,
+                        "dmgCounter": 830,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 4225, "mHP": 21000, "dmgCounter": 12, "critCounter": 12, "atkCounter": 13 } }
+            }
+        },
+        {
+            "at": 35717,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1941,
+                        "mHP": 2873,
+                        "cMP": 2343,
+                        "atkCounter": 621,
+                        "dmgCounter": 830,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 36046,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1933,
+                        "mHP": 2873,
+                        "cMP": 2343,
+                        "atkCounter": 622,
+                        "dmgCounter": 831,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "1": { "cHP": 3743, "mHP": 21000, "dmgCounter": 13, "critCounter": 12, "atkCounter": 13 } }
+            }
+        },
+        {
+            "at": 36080,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1933,
+                        "mHP": 2873,
+                        "cMP": 2343,
+                        "atkCounter": 622,
+                        "dmgCounter": 832,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "2": { "cHP": 18767, "mHP": 21000, "dmgCounter": 1, "critCounter": 1, "atkCounter": 14 } }
+            }
+        },
+        {
+            "at": 36088,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1871,
+                        "mHP": 2873,
+                        "cMP": 2343,
+                        "atkCounter": 622,
+                        "dmgCounter": 833,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "1": { "cHP": 3743, "mHP": 21000, "dmgCounter": 13, "critCounter": 12, "atkCounter": 14 } }
+            }
+        },
+        {
+            "at": 36456,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1867,
+                        "mHP": 2873,
+                        "cMP": 2318,
+                        "atkCounter": 623,
+                        "dmgCounter": 834,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 3498, "mHP": 21000, "dmgCounter": 14, "critCounter": 12, "atkCounter": 14 } }
+            }
+        },
+        {
+            "at": 37964,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1858,
+                        "mHP": 2873,
+                        "cMP": 2318,
+                        "atkCounter": 624,
+                        "dmgCounter": 835,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "1": { "cHP": 1364, "mHP": 21000, "dmgCounter": 15, "critCounter": 15, "atkCounter": 14 } }
+            }
+        },
+        {
+            "at": 38192,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1831,
+                        "mHP": 2873,
+                        "cMP": 2263,
+                        "atkCounter": 625,
+                        "dmgCounter": 838,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {
+                    "1": { "cHP": 0, "mHP": 21000, "dmgCounter": 17, "critCounter": 15, "atkCounter": 14 },
+                    "2": { "cHP": 16504, "mHP": 21000, "dmgCounter": 2, "critCounter": 2, "atkCounter": 14 }
+                }
+            }
+        },
+        {
+            "at": 39147,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1831,
+                        "mHP": 2873,
+                        "cMP": 2263,
+                        "atkCounter": 625,
+                        "dmgCounter": 839,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 16504, "mHP": 21000, "dmgCounter": 2, "critCounter": 2, "atkCounter": 15 } }
+            }
+        },
+        {
+            "at": 39734,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1823,
+                        "mHP": 2873,
+                        "cMP": 2263,
+                        "atkCounter": 626,
+                        "dmgCounter": 840,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "2": { "cHP": 15853, "mHP": 21000, "dmgCounter": 3, "critCounter": 2, "atkCounter": 15 } }
+            }
+        },
+        {
+            "at": 40110,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1924,
+                        "mHP": 2873,
+                        "cMP": 2203,
+                        "atkCounter": 627,
+                        "dmgCounter": 840,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 40720,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1982,
+                        "mHP": 2873,
+                        "cMP": 2203,
+                        "atkCounter": 627,
+                        "dmgCounter": 840,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 41651,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1973,
+                        "mHP": 2873,
+                        "cMP": 2203,
+                        "atkCounter": 628,
+                        "dmgCounter": 841,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 15495, "mHP": 21000, "dmgCounter": 4, "critCounter": 2, "atkCounter": 15 } }
+            }
+        },
+        {
+            "at": 42980,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1973,
+                        "mHP": 2873,
+                        "cMP": 2203,
+                        "atkCounter": 628,
+                        "dmgCounter": 841,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 43199,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1967,
+                        "mHP": 2873,
+                        "cMP": 2203,
+                        "atkCounter": 629,
+                        "dmgCounter": 842,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 14705, "mHP": 21000, "dmgCounter": 5, "critCounter": 2, "atkCounter": 15 } }
+            }
+        },
+        {
+            "at": 43554,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1967,
+                        "mHP": 2873,
+                        "cMP": 2203,
+                        "atkCounter": 629,
+                        "dmgCounter": 843,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 14705, "mHP": 21000, "dmgCounter": 5, "critCounter": 2, "atkCounter": 16 } }
+            }
+        },
+        {
+            "at": 43822,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 1967,
+                        "mHP": 2873,
+                        "cMP": 2203,
+                        "atkCounter": 629,
+                        "dmgCounter": 844,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 14705, "mHP": 21000, "dmgCounter": 5, "critCounter": 2, "atkCounter": 17 } }
+            }
+        },
+        {
+            "at": 44299,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2102,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 629,
+                        "dmgCounter": 844,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 44748,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2087,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 630,
+                        "dmgCounter": 845,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 13627, "mHP": 21000, "dmgCounter": 6, "critCounter": 2, "atkCounter": 17 } }
+            }
+        },
+        {
+            "at": 45719,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2145,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 630,
+                        "dmgCounter": 845,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 46297,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2131,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 631,
+                        "dmgCounter": 846,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 12095, "mHP": 21000, "dmgCounter": 7, "critCounter": 7, "atkCounter": 17 } }
+            }
+        },
+        {
+            "at": 46498,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "1": { "cHP": 0, "mHP": 21000, "dmgCounter": 17, "critCounter": 15, "atkCounter": 14 } }
+            }
+        },
+        {
+            "at": 46904,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2082,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 631,
+                        "dmgCounter": 847,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 12095, "mHP": 21000, "dmgCounter": 7, "critCounter": 7, "atkCounter": 18 } }
+            }
+        },
+        {
+            "at": 47296,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "0": { "cHP": 0, "mHP": 21000, "dmgCounter": 14, "critCounter": 14, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 47846,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2078,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 632,
+                        "dmgCounter": 848,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 10563, "mHP": 21000, "dmgCounter": 8, "critCounter": 8, "atkCounter": 18 } }
+            }
+        },
+        {
+            "at": 48617,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "1": { "cHP": 0, "mHP": 21000, "dmgCounter": 17, "critCounter": 15, "atkCounter": 14 } }
+            }
+        },
+        {
+            "at": 49404,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2066,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 633,
+                        "dmgCounter": 849,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 9031, "mHP": 21000, "dmgCounter": 9, "critCounter": 9, "atkCounter": 18 } }
+            }
+        },
+        {
+            "at": 50011,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2066,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 633,
+                        "dmgCounter": 850,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 9031, "mHP": 21000, "dmgCounter": 9, "critCounter": 9, "atkCounter": 19 } }
+            }
+        },
+        {
+            "at": 50736,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2125,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 633,
+                        "dmgCounter": 850,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 50978,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2117,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 634,
+                        "dmgCounter": 851,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 9031, "mHP": 21000, "dmgCounter": 10, "critCounter": 9, "atkCounter": 19 } }
+            }
+        },
+        {
+            "at": 51711,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "2": { "cHP": 9031, "mHP": 21000, "dmgCounter": 10, "critCounter": 9, "atkCounter": 19 } }
+            }
+        },
+        {
+            "at": 51774,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2047,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 634,
+                        "dmgCounter": 852,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 9031, "mHP": 21000, "dmgCounter": 10, "critCounter": 9, "atkCounter": 20 } }
+            }
+        },
+        {
+            "at": 52221,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {},
+                "mMap": { "2": { "cHP": 9031, "mHP": 21000, "dmgCounter": 10, "critCounter": 9, "atkCounter": 21 } }
+            }
+        },
+        {
+            "at": 55246,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2032,
+                        "mHP": 2873,
+                        "cMP": 2290,
+                        "atkCounter": 635,
+                        "dmgCounter": 853,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "2": { "cHP": 7599, "mHP": 21000, "dmgCounter": 11, "critCounter": 11, "atkCounter": 21 } }
+            }
+        },
+        {
+            "at": 55828,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2019,
+                        "mHP": 2873,
+                        "cMP": 2265,
+                        "atkCounter": 636,
+                        "dmgCounter": 854,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 6442, "mHP": 21000, "dmgCounter": 12, "critCounter": 11, "atkCounter": 21 } }
+            }
+        },
+        {
+            "at": 55839,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2154,
+                        "mHP": 2873,
+                        "cMP": 2352,
+                        "atkCounter": 636,
+                        "dmgCounter": 854,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 55852,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2149,
+                        "mHP": 2873,
+                        "cMP": 2352,
+                        "atkCounter": 637,
+                        "dmgCounter": 855,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 5060, "mHP": 21000, "dmgCounter": 13, "critCounter": 11, "atkCounter": 21 } }
+            }
+        },
+        {
+            "at": 55862,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2149,
+                        "mHP": 2873,
+                        "cMP": 2352,
+                        "atkCounter": 637,
+                        "dmgCounter": 856,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 5060, "mHP": 21000, "dmgCounter": 13, "critCounter": 11, "atkCounter": 22 } }
+            }
+        },
+        {
+            "at": 56422,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2142,
+                        "mHP": 2873,
+                        "cMP": 2352,
+                        "atkCounter": 638,
+                        "dmgCounter": 857,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "2": { "cHP": 4288, "mHP": 21000, "dmgCounter": 14, "critCounter": 11, "atkCounter": 22 } }
+            }
+        },
+        {
+            "at": 56514,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2136,
+                        "mHP": 2873,
+                        "cMP": 2302,
+                        "atkCounter": 639,
+                        "dmgCounter": 858,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "2": { "cHP": 3061, "mHP": 21000, "dmgCounter": 15, "critCounter": 11, "atkCounter": 22 } }
+            }
+        },
+        {
+            "at": 56655,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2219,
+                        "mHP": 2873,
+                        "cMP": 2242,
+                        "atkCounter": 640,
+                        "dmgCounter": 858,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 58161,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2213,
+                        "mHP": 2873,
+                        "cMP": 2242,
+                        "atkCounter": 641,
+                        "dmgCounter": 859,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 2980, "mHP": 21000, "dmgCounter": 16, "critCounter": 11, "atkCounter": 22 } }
+            }
+        },
+        {
+            "at": 58271,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2162,
+                        "mHP": 2873,
+                        "cMP": 2242,
+                        "atkCounter": 641,
+                        "dmgCounter": 860,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 2980, "mHP": 21000, "dmgCounter": 16, "critCounter": 11, "atkCounter": 23 } }
+            }
+        },
+        {
+            "at": 59715,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2157,
+                        "mHP": 2873,
+                        "cMP": 2242,
+                        "atkCounter": 642,
+                        "dmgCounter": 861,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "2": { "cHP": 846, "mHP": 21000, "dmgCounter": 17, "critCounter": 17, "atkCounter": 23 } }
+            }
+        },
+        {
+            "at": 59954,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2155,
+                        "mHP": 2873,
+                        "cMP": 2187,
+                        "atkCounter": 643,
+                        "dmgCounter": 862,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "2": { "cHP": 0, "mHP": 21000, "dmgCounter": 18, "critCounter": 17, "atkCounter": 23 } }
+            }
+        },
+        {
+            "at": 60103,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2155,
+                        "mHP": 2873,
+                        "cMP": 2187,
+                        "atkCounter": 643,
+                        "dmgCounter": 862,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 61829,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 13,
+                "pMap": {
+                    "0": {
+                        "cHP": 2155,
+                        "mHP": 2873,
+                        "cMP": 2187,
+                        "atkCounter": 643,
+                        "dmgCounter": 862,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 63116,
+            "type": "new_battle",
+            "payload": {
+                "battleId": 14,
+                "players": {
+                    "0": {
+                        "name": "Player One",
+                        "currentHitpoints": 2155,
+                        "currentManapoints": 2187,
+                        "attackAttemptCounter": 644,
+                        "damageSplatCounter": 862,
+                        "combatDetails": { "combatStats": { "echo": 0.168, "overkill": 0.42 } }
+                    }
+                },
+                "monsters": {
+                    "0": {
+                        "name": "frostfire dragon",
+                        "hrid": "/monsters/frostfire_dragon",
+                        "currentHitpoints": 20100,
+                        "maxHitpoints": 20100,
+                        "attackAttemptCounter": 1
+                    },
+                    "1": {
+                        "name": "thorn dragon",
+                        "hrid": "/monsters/thorn_dragon",
+                        "currentHitpoints": 21000,
+                        "maxHitpoints": 21000,
+                        "attackAttemptCounter": 1
+                    },
+                    "2": {
+                        "name": "sky dragon",
+                        "hrid": "/monsters/sky_dragon",
+                        "currentHitpoints": 24000,
+                        "maxHitpoints": 24000,
+                        "attackAttemptCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 64338,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2290,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 644,
+                        "dmgCounter": 862,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 64568,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2290,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 645,
+                        "dmgCounter": 862,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 17915, "mHP": 20100, "dmgCounter": 1, "critCounter": 1, "atkCounter": 1 } }
+            }
+        },
+        {
+            "at": 68377,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2271,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 645,
+                        "dmgCounter": 863,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 69049,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2237,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 645,
+                        "dmgCounter": 864,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 17915, "mHP": 20100, "dmgCounter": 1, "critCounter": 1, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 69070,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2237,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 645,
+                        "dmgCounter": 865,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 69089,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2237,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 646,
+                        "dmgCounter": 865,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 17576, "mHP": 20100, "dmgCounter": 2, "critCounter": 1, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 69105,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2237,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 647,
+                        "dmgCounter": 865,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 15795, "mHP": 20100, "dmgCounter": 3, "critCounter": 3, "atkCounter": 2 } }
+            }
+        },
+        {
+            "at": 69116,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2237,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 647,
+                        "dmgCounter": 866,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 69125,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2199,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 647,
+                        "dmgCounter": 867,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 15795, "mHP": 20100, "dmgCounter": 3, "critCounter": 3, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 69685,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2199,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 647,
+                        "dmgCounter": 868,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 69694,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2199,
+                        "mHP": 2873,
+                        "cMP": 2274,
+                        "atkCounter": 648,
+                        "dmgCounter": 868,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "0": { "cHP": 14014, "mHP": 20100, "dmgCounter": 4, "critCounter": 4, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 69886,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2199,
+                        "mHP": 2873,
+                        "cMP": 2249,
+                        "atkCounter": 649,
+                        "dmgCounter": 868,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 13019, "mHP": 20100, "dmgCounter": 6, "critCounter": 4, "atkCounter": 3 } }
+            }
+        },
+        {
+            "at": 70874,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2171,
+                        "mHP": 2873,
+                        "cMP": 2249,
+                        "atkCounter": 649,
+                        "dmgCounter": 869,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 70933,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2153,
+                        "mHP": 2873,
+                        "cMP": 2249,
+                        "atkCounter": 649,
+                        "dmgCounter": 870,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 70942,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2140,
+                        "mHP": 2873,
+                        "cMP": 2249,
+                        "atkCounter": 649,
+                        "dmgCounter": 871,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 13019, "mHP": 20100, "dmgCounter": 6, "critCounter": 4, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 71157,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2140,
+                        "mHP": 2873,
+                        "cMP": 2249,
+                        "atkCounter": 650,
+                        "dmgCounter": 871,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 11238, "mHP": 20100, "dmgCounter": 7, "critCounter": 7, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 71216,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2140,
+                        "mHP": 2873,
+                        "cMP": 2249,
+                        "atkCounter": 650,
+                        "dmgCounter": 872,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 73003,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2140,
+                        "mHP": 2873,
+                        "cMP": 2249,
+                        "atkCounter": 651,
+                        "dmgCounter": 872,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "0": { "cHP": 11238, "mHP": 20100, "dmgCounter": 8, "critCounter": 7, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 73091,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2248,
+                        "mHP": 2873,
+                        "cMP": 2189,
+                        "atkCounter": 652,
+                        "dmgCounter": 872,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 73814,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2248,
+                        "mHP": 2873,
+                        "cMP": 2189,
+                        "atkCounter": 652,
+                        "dmgCounter": 873,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 73973,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2203,
+                        "mHP": 2873,
+                        "cMP": 2189,
+                        "atkCounter": 652,
+                        "dmgCounter": 874,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 74228,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {},
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 74317,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2203,
+                        "mHP": 2873,
+                        "cMP": 2189,
+                        "atkCounter": 652,
+                        "dmgCounter": 875,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 74377,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2276,
+                        "atkCounter": 652,
+                        "dmgCounter": 875,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 74499,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2276,
+                        "atkCounter": 653,
+                        "dmgCounter": 875,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 9753, "mHP": 20100, "dmgCounter": 9, "critCounter": 7, "atkCounter": 4 } }
+            }
+        },
+        {
+            "at": 76509,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2276,
+                        "atkCounter": 653,
+                        "dmgCounter": 876,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 9753, "mHP": 20100, "dmgCounter": 9, "critCounter": 7, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 76850,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2276,
+                        "atkCounter": 654,
+                        "dmgCounter": 876,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 9188, "mHP": 20100, "dmgCounter": 10, "critCounter": 7, "atkCounter": 5 } }
+            }
+        },
+        {
+            "at": 77221,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2276,
+                        "atkCounter": 654,
+                        "dmgCounter": 877,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 8 } }
+            }
+        },
+        {
+            "at": 77318,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2276,
+                        "atkCounter": 654,
+                        "dmgCounter": 878,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 9188, "mHP": 20100, "dmgCounter": 10, "critCounter": 7, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 77328,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {},
+                "mMap": { "2": { "cHP": 24000, "mHP": 24000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 9 } }
+            }
+        },
+        {
+            "at": 77626,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2276,
+                        "atkCounter": 655,
+                        "dmgCounter": 878,
+                        "critCounter": 16,
+                        "abilityHrid": "/abilities/unrecorded"
+                    }
+                },
+                "mMap": { "0": { "cHP": 7458, "mHP": 20100, "dmgCounter": 11, "critCounter": 7, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 77921,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2338,
+                        "mHP": 2873,
+                        "cMP": 2226,
+                        "atkCounter": 656,
+                        "dmgCounter": 878,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 3640, "mHP": 20100, "dmgCounter": 13, "critCounter": 12, "atkCounter": 6 } }
+            }
+        },
+        {
+            "at": 78826,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2174,
+                        "mHP": 2873,
+                        "cMP": 2226,
+                        "atkCounter": 656,
+                        "dmgCounter": 879,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 78894,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2130,
+                        "mHP": 2873,
+                        "cMP": 2226,
+                        "atkCounter": 656,
+                        "dmgCounter": 880,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 3640, "mHP": 20100, "dmgCounter": 13, "critCounter": 12, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 78984,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2130,
+                        "mHP": 2873,
+                        "cMP": 2226,
+                        "atkCounter": 656,
+                        "dmgCounter": 881,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "1": { "cHP": 21000, "mHP": 21000, "dmgCounter": 0, "critCounter": 0, "atkCounter": 8 } }
+            }
+        },
+        {
+            "at": 79349,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2130,
+                        "mHP": 2873,
+                        "cMP": 2226,
+                        "atkCounter": 657,
+                        "dmgCounter": 881,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 3640, "mHP": 20100, "dmgCounter": 14, "critCounter": 12, "atkCounter": 7 } }
+            }
+        },
+        {
+            "at": 80741,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2117,
+                        "mHP": 2873,
+                        "cMP": 2226,
+                        "atkCounter": 657,
+                        "dmgCounter": 882,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": { "0": { "cHP": 3640, "mHP": 20100, "dmgCounter": 14, "critCounter": 12, "atkCounter": 8 } }
+            }
+        },
+        {
+            "at": 80889,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 14,
+                "pMap": {
+                    "0": {
+                        "cHP": 2117,
+                        "mHP": 2873,
+                        "cMP": 2226,
+                        "atkCounter": 657,
+                        "dmgCounter": 882,
+                        "critCounter": 16,
+                        "isAutoAtk": true
+                    }
+                },
+                "mMap": {}
+            }
+        }
+    ]
+}

@@ -10,6 +10,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import dungeon from '../../utils/__fixtures__/combat-dungeon.json';
+import echo from '../../utils/__fixtures__/combat-echo.json';
 import five from '../../utils/__fixtures__/combat-five.json';
 import party from '../../utils/__fixtures__/combat-party.json';
 import refresh from '../../utils/__fixtures__/combat-refresh.json';
@@ -188,6 +189,20 @@ describe('a parry made for somebody else', () => {
 
         expect(Math.round(rows[1])).toBe(5451);
         expect(Math.round(rows[2])).toBe(11969 + 282);
+    });
+});
+
+describe('an Echo talisman', () => {
+    // Four of the casts here ring their target twice on one swing. The capture kept no
+    // ability names, so every cast is one unnamed ability
+    test('is a second hit of the cast, not a bleed', () => {
+        const breakdown = replay(echo);
+        const rows = abilitiesOf(breakdown, '0');
+
+        expect(rows.dot).toBeUndefined();
+        expect(Math.round(rows['/abilities/unrecorded'].damage)).toBe(29286);
+        expect(rows['/abilities/unrecorded'].hits).toBe(19);
+        expect(Math.round(breakdown.team.damage)).toBe(79460);
     });
 });
 

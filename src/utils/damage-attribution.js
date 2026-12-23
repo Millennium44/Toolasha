@@ -253,13 +253,15 @@ export function noteActions(state, players) {
  * missing key is a real "cannot".
  *
  * @param {Object} stats - `combatDetails.combatStats`
- * @returns {{parry: boolean, strikesBack: boolean}} Whether they can parry, and whether
- *   being struck deals damage back (retaliation, physical or elemental thorns)
+ * @returns {{parry: boolean, echo: boolean, strikesBack: boolean}} Whether they can parry, whether
+ *   a cast of theirs can Echo (a talisman line), and whether being struck deals damage back
+ *   (retaliation, physical or elemental thorns)
  */
 function counterStatsOf(stats) {
     const positive = (key) => Number(stats?.[key]) > 0;
     return {
         parry: positive('parry'),
+        echo: positive('echo'),
         strikesBack: positive('retaliation') || positive('physicalThorns') || positive('elementalThorns'),
     };
 }
@@ -669,6 +671,11 @@ function isSingleTarget(action, abilityDetailMap) {
     );
 }
 
+/** @param {string} [action] - From `state.actions` @returns {boolean} Whether it is an ability */
+function isCast(action) {
+    return Boolean(action) && action !== 'auto' && action !== 'idle';
+}
+
 /**
  * The hits in one tick.
  *
@@ -692,6 +699,9 @@ function isSingleTarget(action, abilityDetailMap) {
  *   sim tallies `parry` and `retaliation` as swings — so they stay hits.
  * - A **damage-over-time tick** is an unpaid rise on a tick where the monster
  *   did not attack: `isDot`, never a hit, crit or miss.
+ *
+ * - An **Echo** is an unpaid rise beside a cast by a player with the Echo stat:
+ *   a second hit of that cast, not a tick.
  *
  * Pending swings last one tick. Across 31 labyrinth captures every swing that
  * dealt anything did it on the tick its attack counter rose, while 984 attack
@@ -956,7 +966,7 @@ export function attributeTick(tick, state, options) {
                 paid.push(taken);
             }
         }
-        const unpaid = rises - paid.length;
+        let unpaid = rises - paid.length;
         // A counter that went backwards is a different monster in the slot, and
         // says nothing about whether this one attacked
         const attackKnown = beforeAttacks !== undefined && Number.isFinite(attacks) && attacks >= beforeAttacks;
@@ -964,6 +974,17 @@ export function attributeTick(tick, state, options) {
             countersKnown &&
             attackKnown &&
             (attacks === beforeAttacks || !couldCounter(state, struck, hurt, pMap, reflecting));
+        // Echo repeats a cast as a second splat on the same tick, with one rise of the
+        // caster's counter for both (40 of 614 casts in the capture combat-echo.json is cut from),
+        // so a rise left over beside a cast by somebody with Echo is that cast's
+        if (isTick && unpaid && swings.size === 1 && paid.length) {
+            const { swinger } = paid[0];
+            if (state.counterStats?.[swinger]?.echo && isCast(state.actions[swinger])) {
+                const echoes = Math.min(unpaid, paid.length);
+                for (let n = 0; n < echoes; n++) paid.push(paid[n]);
+                unpaid -= echoes;
+            }
+        }
         const counted = isTick ? 0 : unpaid;
 
         const sharedOwners = paid.map((taken) => swingOwners({ swinger: taken.swinger, pool: paid[0].pool }));
