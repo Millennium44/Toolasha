@@ -279,8 +279,8 @@ const ANY_OF_GROUPS = [
         },
     },
     {
-        // Gluttonous or Guzzling Pouch
-        matches: ({ steam, text }) => /pouch/.test(steam) || /\bpouch\b/i.test(text),
+        // Gluttonous or Guzzling Pouch: two pouches named. "Tailor a Medium Pouch" is one recipe, not a set
+        matches: ({ steam, text }) => /_or_\w+_pouch$/.test(steam) || /\b\w+ or \w+ pouch\b/i.test(text),
         accepts: (hrid, item, { text }) => {
             const m = /\ban? (\w+) or (\w+) pouch\b/i.exec(text);
             const slugs = m ? [`${m[1]}_pouch`, `${m[2]}_pouch`].map((s) => s.toLowerCase()) : null;
