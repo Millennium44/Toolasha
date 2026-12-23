@@ -32,23 +32,26 @@ DPS runs from the start of each battle to the last kill, so waiting for the next
 
 ### Faster startup
 
-- The Combat Sim, Lab Sim and Settings pages are built when you first open them, so the game has less to do while it loads.
+- The Combat Sim and Lab Sim are built when you first open them, so the game has less to do while it loads.
+- The game's Settings open faster: Toollennium's rows are drawn when you first press its tab.
 - On a new character, alchemy protection and the features after it no longer start a few seconds late.
 
 ### Faster guild trial simulations
 
-Guild trials simulate several times faster with a large roster, and party zones and dungeons a little faster. Results are the same, except that a boss no longer attacks faster than the game's half-second limit.
+Guild trials simulate two to four times faster with a large roster, and party zones and dungeons a little faster. Results are the same, except that a boss no longer attacks faster than the game's half-second limit.
 
 ### Guild trial rosters
 
-- A build without some combat levels is named in the roster. It ran at level 1 without a word.
+- A pasted or captured build without some combat levels is named in the roster. It ran at level 1 without a word.
 - A guild member named like a monster or an item, such as Badger, keeps their recorded loadout.
 
 ### Alchemy profit
 
-- A tea with no price is marked instead of silently left out of the profit, and "No price" names the item at fault.
+- A tea with no price is marked instead of silently left out of the profit, and a missing market price names the item at fault.
 - The panel updates when a buff starts or ends and when you level up.
 - Retransmute on Alchemy Essence is always offered where it applies, and the lookup does less work.
+- The rare drop line shows the right base rate, and the collapsed time line follows Repeat.
+- Missing Mats no longer asks for catalysts that Conservation would keep.
 
 ### Boss countdown counts the boss fight properly
 
