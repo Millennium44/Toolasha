@@ -209,6 +209,19 @@ describe('awayDiffLines — what it refuses to say', () => {
     });
 });
 
+describe('a guild trial signup across weeks', () => {
+    const signed = { signedUp: true, trialName: 'Badger', weekStartAt: '2026-11-30T00:00:00Z' };
+    const diff = (is) =>
+        line(awayDiffLines({ snapshot: snap({ guild: signed }), liveFacts: { guild: is }, now: NOW }), 'guild');
+
+    test('a new week is not a withdrawn signup, and a withdrawal in the same week still is', () => {
+        expect(diff({ signedUp: false, trialName: null, weekStartAt: '2026-12-07T00:00:00Z' })).toBeUndefined();
+        expect(diff({ signedUp: false, trialName: null, weekStartAt: signed.weekStartAt }).value).toBe(
+            'No longer signed up'
+        );
+    });
+});
+
 describe('computeAwayDiff', () => {
     const facts = { listings: { filled: 0, undercut: 3 } };
     const live = { listings: { filled: 0, undercut: 5 } };

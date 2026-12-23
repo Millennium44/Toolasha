@@ -212,6 +212,8 @@ function enhancementDiff({ was, is }) {
 function guildDiff({ was, is }) {
     // No reading this login is not the same as no longer signed up
     if (!is || Boolean(was?.signedUp) === Boolean(is.signedUp)) return null;
+    // A signup ends with its week: a new week that is not signed up for yet withdrew nothing
+    if (!is.signedUp && was.weekStartAt && is.weekStartAt && was.weekStartAt !== is.weekStartAt) return null;
     if (is.signedUp) {
         return {
             label: 'Guild trial',
