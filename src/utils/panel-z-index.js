@@ -122,12 +122,11 @@ export function bringPanelToFront(el) {
 
     const next = maxZ + 1;
     if (next > cap) {
-        // Overflow — reassign all from base upward, put el last
+        // Overflow — reassign all from base upward in the order they are stacked now, put el last
         let i = base;
-        for (const p of panels) {
-            if (p === el || selfManaged.has(p)) continue;
-            p.style.zIndex = String(i++);
-        }
+        const others = [...panels].filter((p) => p !== el && !selfManaged.has(p));
+        others.sort((a, b) => (parseInt(a.style.zIndex) || base) - (parseInt(b.style.zIndex) || base));
+        for (const p of others) p.style.zIndex = String(i++);
         el.style.zIndex = String(i);
     } else {
         el.style.zIndex = String(next);

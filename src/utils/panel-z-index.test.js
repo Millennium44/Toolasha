@@ -139,6 +139,24 @@ describe('bringPanelToFront', () => {
 
         expect(parseInt(panel.style.zIndex, 10)).toBeLessThanOrEqual(PANEL_Z_CAP);
     });
+
+    test('running out of room keeps the other panels in the order they were stacked', () => {
+        const [first, second, clicked] = [makePanel(), makePanel(), makePanel()];
+        for (const el of [first, second, clicked]) {
+            registerFloatingPanel(el);
+            registered.push(el);
+        }
+        // The one registered first was raised last, so it covers the second
+        bringPanelToFront(second);
+        bringPanelToFront(first);
+
+        const z = (el) => parseInt(el.style.zIndex, 10);
+        for (let i = 0; i < 100; i++) {
+            bringPanelToFront(clicked);
+            expect(z(first)).toBeGreaterThan(z(second));
+            expect(z(clicked)).toBeGreaterThan(z(first));
+        }
+    });
 });
 
 describe('choice dialog vs. a raised panel', () => {
