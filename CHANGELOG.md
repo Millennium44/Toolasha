@@ -10,11 +10,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - Pricing asks for market volume only where a goal's plan depends on it. One goal takes seconds where it took over two minutes, and the plans come out the same.
 - The page stays responsive while it works, and goal cards show item names before prices load.
+- If prices or your gear change while it is pricing, it prices again, so a plan does not mix old and new figures.
 
 ### Icons, trial plans and New Year chat
 
 - Icons come back by themselves after the game's icon list fails to load once.
 - A guild trial plan you edit after syncing from a device with a fast clock no longer goes back to the old plan.
+- Saving a trial plan no longer writes over one saved in another tab that you have not seen. That plan is shown first, and your text stays in the box.
 - A chat line from January 1 is no longer dated a year early when your clock is a little slow.
 
 ### Boss countdown counts the boss fight properly
