@@ -6256,7 +6256,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
 
     // Clear losers stop after a short run (see early-stop.js). Read once, so a change mid-run changes nothing
     const shortHours = earlyStopShortHours({
-        // A caller running several analyses as one (All players, Compare zones) reads it once for all of them
+        // A caller reads it itself to hold one value over several analyses (All players), or to turn it off
+        // (Compare zones, which ranks its zones together)
         enabled: options.stopClearLosers ?? config.getSettingValue('combatSim_stopClearLosers', true) !== false,
         hours,
         precision,
@@ -6364,7 +6365,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     const baselineMetrics = computeMetrics(baselineResult, gameData, playerHrid, hours, { priceCache, saleTaxRate });
     // Quick runs only for a build that does not die (see early-stop.js), and none when nothing could be ruled out
     // against them: a running cost the baseline could not price for certain leaves every row unjudged. This run's own
-    // full baseline is always finished here, resumed runs, All players and Compare zones included. Dropped from the
+    // full baseline is always finished here, resumed runs and All players included. Dropped from the
     // plan before time left is next reported
     const quickRuns =
         anyMayStop && !(Number(baselineResult.deaths?.[playerHrid]) > 0) && !hasUncertainCost(baselineMetrics);

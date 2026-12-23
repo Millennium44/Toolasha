@@ -228,8 +228,6 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
                 estimated: obj === 'profit' && !row.costUnpriced?.length ? row.costEstimated || [] : [],
                 refuted: Boolean(row.verifyRefuted?.includes(ZONE_OBJECTIVES[obj].verifyKey)),
                 unrankedSwap: isUnrankedSwap(row),
-                // This zone's gain is from a quick run: the row was ruled out early there
-                stoppedEarly: row.stoppedEarly || null,
                 cost: row.cost,
             };
         });

@@ -4272,7 +4272,7 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: true,
                 requires: 'combatSim_sharedSeed',
-                help: 'Upgrade runs of 48 h or more, only for builds that do not die: options a quick first run shows clearly losing DPS, EXP and profit, with no more encounters, are ruled out early and marked. Off runs every option for the full hours.',
+                help: 'Single-zone upgrade runs of 48 h or more, only for builds that do not die: options a quick first run shows clearly losing DPS, EXP and profit, with no more encounters, are ruled out early and marked. Off runs every option for the full hours.',
             },
             labSim_allFightsSimBudget: {
                 id: 'labSim_allFightsSimBudget',

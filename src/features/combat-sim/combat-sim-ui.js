@@ -1121,7 +1121,6 @@ const ZONE_RUN_SETTING_KEYS = [
     'profitCalc_pricingMode',
     'upgradeAdvisor_compareRoutes',
     'combatSim_resimMaxMinutes',
-    'combatSim_stopClearLosers',
 ];
 
 /** Hover help on the Upgrade tab's Compare zones box (#547) */
@@ -15435,7 +15434,7 @@ class CombatSimUI {
                 const resim = this.panel.querySelector('#mwi-csim-upgrade-resim')?.checked
                     ? ', before any close-call re-sims'
                     : '';
-                line = `Compare zones: ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim}${this._shortRunsNote(base)} (${parts.join(', ')}).`;
+                line = `Compare zones: ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${parts.join(', ')}).`;
             } catch (error) {
                 console.error('[CombatSimUI] Counting the Compare zones simulations failed:', error);
                 line = 'Compare zones: the simulation count is not available.';
@@ -15717,9 +15716,6 @@ class CombatSimUI {
             }
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
             this._zoneRunCache = this._zoneRunCache || new Map();
-            // Read once for the whole run, so a change between players or zones changes nothing
-            const stopSetting = config.getSettingValue('combatSim_stopClearLosers', null);
-            const stopClearLosers = stopSetting !== false;
             for (const entry of entries) {
                 if (this._upgradeAborted) break;
                 const position = `${entry.index + 1}/${entries.length}`;
@@ -15732,8 +15728,6 @@ class CombatSimUI {
                     selfHrid,
                 };
                 const parts = this._zoneRunParts(zoneParams, gameData);
-                // Keyed on the value this run uses, not on one changed since it began
-                parts.settings.combatSim_stopClearLosers = stopSetting;
                 const sig = stableStringify(parts);
                 const cached = fresh ? null : this._reusableZoneRun(sig);
                 if (!cached && !fresh) entry.remeasured = this._zoneRemeasureReason(entry.key, parts);
@@ -15767,7 +15761,9 @@ class CombatSimUI {
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
                         },
-                        { abortSignal: () => this._upgradeAborted, gameData, stopClearLosers }
+                        // Never stopped early: the zones are ranked on one weighted figure, which a quick run's error
+                        // in one zone could turn into noise
+                        { abortSignal: () => this._upgradeAborted, gameData, stopClearLosers: false }
                     );
                 } catch (error) {
                     if (!current()) {

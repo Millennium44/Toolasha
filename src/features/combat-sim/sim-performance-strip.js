@@ -177,7 +177,7 @@ export function createPerformanceStrip({ includeShorten = false, includeResim = 
                 label.style.opacity = unpaired ? '0.45' : '1';
                 label.title = unpaired
                     ? 'Not used while Shared seed is off.'
-                    : 'Upgrade runs of 48 h or more: an option that clearly loses DPS, EXP and profit in a short first run stops there and is marked. Off: every option runs the full hours.';
+                    : 'Single-zone upgrade runs of 48 h or more: an option that clearly loses DPS, EXP and profit in a short first run stops there and is marked. Off: every option runs the full hours.';
             }
         }
         const effective = $('effective');

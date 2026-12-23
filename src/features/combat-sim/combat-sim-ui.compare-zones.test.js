@@ -974,6 +974,29 @@ describe('Compare zones (#547)', () => {
         expect(status()).toContain('Analysis complete for 2 zones');
     });
 
+    test('never stops an option early, whatever Stop clear losers says: the zones are ranked as one', async () => {
+        const { default: config } = await import('../../core/config.js');
+        const real = config.getSettingValue;
+        let stop = true;
+        vi.spyOn(config, 'getSettingValue').mockImplementation((key, fallback) =>
+            key === 'combatSim_stopClearLosers' ? stop : real.call(config, key, fallback)
+        );
+        ui.panel.querySelector('#mwi-csim-upgrade-hours').value = '96';
+        const passed = [];
+        mocks.onRun = (_params, _progress, options) => passed.push(options.stopClearLosers);
+        await press();
+        expect(passed).toEqual([false, false]);
+
+        // The note promises no quick runs, and the setting is no part of what a kept zone is kept under
+        ui._refreshZonesNote();
+        const note = ui.panel.querySelector('#mwi-csim-upgrade-zones-note').textContent;
+        expect(note).toContain('Alpha T0 measured already');
+        expect(note).not.toContain('quick first runs');
+        stop = false;
+        await press();
+        expect(zonesRun).toHaveLength(2);
+    });
+
     test('the # cell numbers a ranked row and says why a scroll is not ranked (#547 live)', async () => {
         mocks.upgradeResultFor = (params) => {
             zonesRun.push(`${params.zoneHrid}|${params.difficultyTier}`);

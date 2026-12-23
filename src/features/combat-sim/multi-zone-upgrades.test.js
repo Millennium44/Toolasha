@@ -55,18 +55,6 @@ describe('normalizeZoneWeights', () => {
 });
 
 describe('combineZoneUpgrades', () => {
-    it('marks the zone a row stopped early in', () => {
-        const scenarios = [
-            zone('Swamp', 50, [row('Sword', { gain: -100, extra: { stoppedEarly: { hours: 6 } } })]),
-            zone('Cave', 50, [row('Sword', { gain: -100 })]),
-        ];
-        const out = combineZoneUpgrades(scenarios, 'profit');
-        expect(out.rows[0].zones.map((z) => z.stoppedEarly)).toEqual([{ hours: 6 }, null]);
-        const html = zonesCombinedHtml({ entries: scenarios }, out, 'profit');
-        expect(html.match(/data-zone-stopped-early/g)).toHaveLength(1);
-        expect(html).toContain('Ruled out early in this zone after a 6h quick run');
-    });
-
     it('carries a partial or guessed price from any zone, a floor over a guess (#1299 review)', () => {
         const guessed = { partialCost: 'guild tokens valued at an assumed exchange rate', partialCostKind: 'assumed' };
         const floor = { partialCost: 'guild tokens not priced', partialCostKind: 'floor' };
