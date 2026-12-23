@@ -9,6 +9,8 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({ character: 'char1', actionDetailMap: {}, onProfit: null, stock: [] }));
+const market = vi.hoisted(() => ({ fetched: 12345, version: 0, factor: 1 }));
+const settings = vi.hoisted(() => ({}));
 const history = vi.hoisted(() => ({ asked: [], perDay: {}, onAsk: null, source: 'mooket2', enabled: true }));
 
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => {
@@ -17,7 +19,11 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => {
     return { ...original, marketHistoryAPI: () => api };
 });
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => false, getSettingValue: (_key, fallback) => fallback },
+    default: {
+        getSetting: () => false,
+        getSettingValue: (_key, fallback) => fallback,
+        settingsMap: settings,
+    },
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -41,7 +47,16 @@ vi.mock('../../core/storage.js', () => ({
     default: { ready: Promise.resolve(true), get: async (_key, _store, fallback = null) => fallback },
 }));
 vi.mock('../../api/marketplace.js', () => ({
-    default: { isLoaded: () => true, fetch: async () => {}, lastFetchTimestamp: 12345 },
+    default: {
+        isLoaded: () => true,
+        fetch: async () => {},
+        get lastFetchTimestamp() {
+            return market.fetched;
+        },
+        get priceVersion() {
+            return market.version;
+        },
+    },
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({
     default: { getSnapshotDrinksForSkill: () => null, getSnapshotForSkill: () => null },
@@ -50,7 +65,8 @@ vi.mock('./combat-rates.js', () => ({ loadCombatRates: async () => ({ rates: [],
 vi.mock('../actions/gathering-profit.js', () => ({
     calculateGatheringProfit: async (hrid) => {
         game.onProfit?.(hrid);
-        const { price, item, loss } = game.actionDetailMap[hrid].fixture;
+        const { item, loss, price: quoted } = game.actionDetailMap[hrid].fixture;
+        const price = quoted * market.factor;
         return {
             profitPerHour: loss ? -1 : price * 100,
             revenuePerHour: price * 100,
@@ -90,11 +106,12 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getPriceAgeString: () => 'a moment ago',
 }));
-const house = vi.hoisted(() => ({ asked: [], fail: false }));
+const house = vi.hoisted(() => ({ asked: [], fail: false, onAsk: null }));
 vi.mock('../../utils/house-cost-calculator.js', () => ({
     initialize: async () => {},
     calculateCumulativeCost: async (roomHrid, from, to) => {
         house.asked.push(`${roomHrid} ${from}-${to}`);
+        house.onAsk?.();
         if (house.fail) throw new Error('no cost');
         return { coins: 1_000_000, materials: [], totalValue: 1_000_000 };
     },
@@ -162,6 +179,8 @@ beforeEach(() => {
     game.character = 'char1';
     game.onProfit = null;
     game.stock = [];
+    Object.assign(market, { fetched: 12345, version: 0, factor: 1 });
+    delete settings.profitCalc_pricingMode;
     game.actionDetailMap = {};
     for (const skill of ['milking', 'foraging']) {
         for (let n = 1; n <= PER_SKILL; n += 1) {
@@ -423,6 +442,81 @@ describe('pricing gives the page its frames', () => {
 
         // 80 calculations of 2 ms each: about a dozen 12 ms slices, and none at all when it runs in one go
         expect(frames).toBeGreaterThan(3);
+    });
+
+    describe('when what it reads moves during a pause', () => {
+        /** Every rate over its fixture price: one number when one price was used throughout */
+        const factors = (rates) => [
+            ...new Set(
+                rates.map((rate) => rate.goldPerHour / 100 / game.actionDetailMap[rate.actionHrid].fixture.price)
+            ),
+        ];
+
+        /** Run `change` after the calculation numbered `at`, and every `every` calculations from there */
+        const during = (change, at = 7, every = Infinity) => {
+            let calls = 0;
+            game.onProfit = () => {
+                calls += 1;
+                busy(2);
+                if (calls === at || (calls > at && (calls - at) % every === 0)) setTimeout(change, 0);
+            };
+            return () => calls;
+        };
+
+        test('prices: the whole ranking is at the new ones, and stamped with their time', async () => {
+            const calls = during(() => Object.assign(market, { fetched: 99_999, version: 1, factor: 10 }));
+            const context = await buildPlannerContext();
+
+            expect(factors(context.goldRates())).toEqual([10]);
+            expect(context.pricedAt).toBe(99_999);
+            // Twice through, and no more
+            expect(calls()).toBe(4 * PER_SKILL);
+        });
+
+        test('the pricing mode: the whole ranking is under the new one', async () => {
+            during(() => {
+                settings.profitCalc_pricingMode = { value: 'optimistic' };
+                market.factor = 2;
+            });
+            expect(factors((await buildPlannerContext()).goldRates())).toEqual([2]);
+        });
+
+        test('prices that never stop moving end it after two repeats, under the older time', async () => {
+            const calls = during(
+                () => {
+                    market.fetched += 1000;
+                    market.version += 1;
+                },
+                7,
+                10
+            );
+            const context = await buildPlannerContext();
+
+            expect(calls()).toBe(3 * 2 * PER_SKILL);
+            expect(context.pricedAt).toBeLessThan(market.fetched);
+        });
+
+        test('while the goals’ own costs are worked out: the ranking is made again with them', async () => {
+            const goals = [GOLD, { id: 'h', type: 'house', roomHrid: '/house_rooms/dairy_barn', targetLevel: 3 }];
+            house.onAsk = () => {
+                house.onAsk = null;
+                Object.assign(market, { version: 1, factor: 10 });
+            };
+            const context = await buildPlannerContext({ goalsNow: () => goals });
+            expect(factors(context.goldRates())).toEqual([10]);
+        });
+
+        test('a pricing no longer wanted is not made again', async () => {
+            const calls = during(() => (market.version += 1));
+            await buildPlannerContext({ gone: () => true });
+            expect(calls()).toBe(2 * PER_SKILL);
+        });
+
+        test('a route is measured again too', async () => {
+            const context = await buildPlannerContext();
+            during(() => Object.assign(market, { version: 1, factor: 10 }));
+            expect(factors(await context.routeRates('/skills/milking'))).toEqual([10]);
+        });
     });
 
     test('a character change during a pause abandons the pricing instead of mixing two characters', async () => {

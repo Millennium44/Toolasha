@@ -919,6 +919,20 @@ describe('adding and removing a goal', () => {
         expect(plannerContext.builds).toBe(1);
     });
 
+    test('a pricing is told which goals it is for, so their costs are made from the same prices', async () => {
+        let asked = null;
+        plannerContext.onBuild = async ({ goalsNow, gone }) => {
+            asked = { goals: goalsNow().length, gone: gone() };
+            return plannerContext.value;
+        };
+        goalPlannerPanel.show();
+        await goalPlannerPanel.load();
+        await goalPlannerPanel.refresh();
+
+        expect(goalPlannerPanel.goals.length).toBeGreaterThan(0);
+        expect(asked).toEqual({ goals: goalPlannerPanel.goals.length, gone: false });
+    });
+
     describe('while market volumes are looked up', () => {
         const statusText = () => goalPlannerPanel.statusEl.textContent;
 

@@ -71,6 +71,7 @@ import { getPriceAgeString } from '../../utils/market-data.js';
 import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
 import { effectiveInventory, reservationsEnabled, shortfallNote } from '../../utils/inventory-reservations.js';
 import { planGoals, RESERVATION_OWNER_PREFIX } from './goal-planner.js';
+import { pricingInputs } from './pricing-inputs.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { getDrinkConcentration, parseActionLevelBonus, parseTeaSkillLevelBonus } from '../../utils/tea-parser.js';
@@ -85,6 +86,8 @@ const ENHANCING_SKILL = '/skills/enhancing';
 const ENHANCING_XP_TARGET_LEVEL = 5;
 /** How long pricing may run before the page gets a frame */
 const PRICING_SLICE_MS = 12;
+/** How often a pricing is made again because something it reads moved while it ran */
+const MAX_PRICING_REDOS = 2;
 /**
  * How many rates are looked up on the market before the plans are read again. The history pool is asked five times a
  * second, so a batch is a second or two: small enough that a rate the plans turn out not to need is rarely asked for.
@@ -113,6 +116,24 @@ function pricingBreather() {
         sliceStart = performance.now();
     };
     return () => (performance.now() - sliceStart > PRICING_SLICE_MS ? pause() : null);
+}
+
+/**
+ * Run a pricing, and run it again when what it reads was not the same at its end as at its start. Bounded, since
+ * prices can move faster than a pricing runs; the last one is then what there is.
+ *
+ * @param {() => Promise<*>} price - One whole pricing, reading everything afresh
+ * @param {() => boolean} [gone] - Whether the answer is no longer wanted
+ * @returns {Promise<*>} Its answer
+ */
+async function onSteadyInputs(price, gone = () => false) {
+    const owner = dataManager.getCurrentCharacterId?.() ?? null;
+    for (let redone = 0; ; redone += 1) {
+        const inputs = pricingInputs();
+        const answer = await price();
+        if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) throw new CharacterChangedError();
+        if (redone >= MAX_PRICING_REDOS || gone() || pricingInputs() === inputs) return answer;
+    }
 }
 
 /** Thrown out of a pricing whose character left while it ran */
@@ -1483,10 +1504,13 @@ function rescaleMaterialBill(bill, { attempts, fromAttempts, protectionCount, fr
  * @param {Object} [options] - Options
  * @param {boolean} [options.measureRates=true] - Rank every activity's income. Off for a
  *   redraw that only needs names and levels, since the ranking is the expensive part.
+ * @param {() => Array<Object>} [options.goalsNow] - The goals it is for: what they ask for is priced here too, so
+ *   that every figure of a pricing is made from the same prices, gear and settings
+ * @param {() => boolean} [options.gone] - Whether the pricing is no longer wanted
  * @returns {Promise<Object>} A context for {@link planWithVolumes}, which bounds its rates by what the market
  *   absorbs as the plans read them
  */
-export async function buildPlannerContext({ measureRates = true } = {}) {
+export async function buildPlannerContext({ measureRates = true, goalsNow = () => [], gone } = {}) {
     if (!marketAPI.isLoaded?.()) {
         try {
             await marketAPI.fetch();
@@ -1494,6 +1518,23 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
             console.error('[GoalPlanner] Loading market data failed:', error);
         }
     }
+
+    return onSteadyInputs(async () => {
+        const context = await priceContext(measureRates);
+        await priceGoals(goalsNow, context, gone);
+        return context;
+    }, gone);
+}
+
+/**
+ * One pricing for {@link buildPlannerContext}.
+ * @param {boolean} measureRates - Whether to rank every activity's income
+ * @returns {Promise<Object>} The context
+ */
+async function priceContext(measureRates) {
+    // Taken before anything is priced: when the prices never stop moving, the older time is the honest one
+    const pricedAt = marketAPI.lastFetchTimestamp || null;
+    const priceAge = getPriceAgeString() || 'an unknown time';
 
     const gameData = dataManager.getInitClientData();
     const measured = measureRates
@@ -1522,10 +1563,10 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
         now: Date.now(),
         // When the quotes were true (the snapshot's own time, whether fetched just now or
         // loaded from an older cache). Null when no market data loaded at all.
-        pricedAt: marketAPI.lastFetchTimestamp || null,
+        pricedAt,
         gold: coinsHeld(),
         levelExperienceTable: gameData?.levelExperienceTable || null,
-        pricingNote: `Priced against market data from ${getPriceAgeString() || 'an unknown time'}. Costs move with the book — re-price before committing.`,
+        pricingNote: `Priced against market data from ${priceAge}. Costs move with the book — re-price before committing.`,
 
         // What a rate provider wants said out loud: a combat snapshot that is
         // missing or stale is a fact about the ranking, not a silent omission
@@ -1627,7 +1668,10 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
                 };
                 const pending = (async () => {
                     try {
-                        return await measureRouteRates(skillHrid, tell);
+                        const rates = await onSteadyInputs(() => measureRouteRates(skillHrid, tell));
+                        // Measured again under another pool than the one it is filed under
+                        if (`${skillHrid}|${volumeSource()}` !== key) routeCache.delete(key);
+                        return rates;
                     } catch (error) {
                         // A failed measurement is not remembered: the next press tries again
                         routeCache.delete(key);
@@ -1689,6 +1733,29 @@ function houseCostsOnce(context) {
 }
 
 /**
+ * Work out what each goal asks the context for: its craft tree, its enhancement path, its house. That is some
+ * milliseconds a goal and the context keeps each answer, so taking them one at a time leaves the planning that
+ * follows with nothing long to do.
+ *
+ * @param {() => Array<Object>} goalsNow - The goals
+ * @param {Object} context - The planning context
+ * @param {() => boolean} [gone] - Whether the answers are no longer wanted
+ * @param {Function} [costHouses] - From {@link houseCostsOnce}
+ * @returns {Promise<void>}
+ */
+async function priceGoals(goalsNow, context, gone = () => false, costHouses = houseCostsOnce(context)) {
+    const breathe = pricingBreather();
+    await costHouses(goalsNow);
+    if (gone()) return;
+    for (const goal of [...goalsNow()]) {
+        planGoals([goal], context);
+        const pause = breathe();
+        if (pause) await pause;
+        if (gone()) return;
+    }
+}
+
+/**
  * Plan every goal, with every rate the plans read held to what the market absorbs.
  *
  * See {@link createVolumeBounds} for why this asks the market about a fraction of the ranking and still says what
@@ -1713,18 +1780,10 @@ export async function planWithVolumes(goalsNow, context, { onProgress, gone = ()
         if (typeof onProgress === 'function') onProgress(value);
     });
     try {
-        // One goal's craft tree or enhancement path is some milliseconds, and the context keeps each answer, so
-        // working them out one goal at a time leaves the rounds below with nothing long to do
         const breathe = pricingBreather();
         const costHouses = houseCostsOnce(context);
-        await costHouses(goalsNow);
+        await priceGoals(goalsNow, context, gone, costHouses);
         if (gone()) return null;
-        for (const goal of [...goalsNow()]) {
-            planGoals([goal], context);
-            const pause = breathe();
-            if (pause) await pause;
-            if (gone()) return null;
-        }
         for (;;) {
             const unbounded = volumes.followSource();
             if (unbounded) {

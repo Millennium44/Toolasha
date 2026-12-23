@@ -620,7 +620,8 @@ function* alchemyGoldRateSteps({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } = 
 
     rates.sort((a, b) => b.goldPerHour - a.goldPerHour);
     const kept = rates.slice(0, limit);
-    // Kept only when nothing it depends on moved while the sweep gave the page its frames
+    // Kept only when nothing it depends on moved while the sweep gave the page its frames. The answer is still handed
+    // back: the planner compares its own inputs over the whole pricing, this ranking included, and prices again
     if (clears === rateCacheClears && stateFingerprint(priceStamp) === fingerprint) {
         rateCache = { fingerprint, rates: kept };
     }

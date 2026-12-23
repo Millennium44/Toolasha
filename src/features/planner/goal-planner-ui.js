@@ -646,7 +646,7 @@ class GoalPlannerPanel {
             // The memoised providers and the ranked rates ride along unchanged on
             // a replan; only what a purchase can be measured against moves
             const context = pricedNow
-                ? await buildPlannerContext()
+                ? await buildPlannerContext({ goalsNow: () => this.goals, gone })
                 : { ...this.context, gold: coinsHeld(), now: Date.now() };
             if (gone()) return;
 
