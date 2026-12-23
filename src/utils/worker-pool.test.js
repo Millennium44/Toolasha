@@ -51,6 +51,13 @@ class SilentWorker {
         for (const fn of this._listeners.get('message') || []) fn({ data });
     }
 
+    /** Report an error as the real worker would: the property handler, then the listeners. */
+    fail() {
+        const event = { message: 'worker failed' };
+        this.onerror?.(event);
+        for (const fn of [...(this._listeners.get('error') || [])]) fn(event);
+    }
+
     /** How many listeners of a type are still attached. */
     listenerCount(type) {
         return this._listeners.get(type)?.size ?? 0;
@@ -169,6 +176,58 @@ describe('WorkerPool task timeouts', () => {
         const worker = created[0];
         worker.reply({ taskId: worker.posted[0].taskId, result: 'late but fine' });
         await expect(promise).resolves.toBe('late but fine');
+    });
+});
+
+describe('WorkerPool after a worker reports an error', () => {
+    beforeEach(() => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    test('the queued task goes to a fresh worker, not the one that failed', async () => {
+        const pool = new WorkerPool({}, 1);
+        await pool.initialize();
+        const first = pool.execute({ work: 1 }).catch((error) => error);
+        const queued = pool.execute({ work: 2 });
+
+        created[0].fail();
+        expect((await first).message).toBe('worker failed');
+
+        expect(created).toHaveLength(2);
+        expect(created[0].terminated).toBe(true);
+        expect(created[0].posted).toHaveLength(1);
+        created[1].reply({ taskId: created[1].posted[0].taskId, result: 'ran' });
+        await expect(queued).resolves.toBe('ran');
+    });
+
+    test('a worker that failed while idle is rebuilt before it is given a task', async () => {
+        const pool = new WorkerPool({}, 1);
+        await pool.initialize();
+        created[0].fail();
+
+        const task = pool.execute({ work: 1 });
+        expect(created[0].posted).toHaveLength(0);
+        created[1].reply({ taskId: created[1].posted[0].taskId, result: 'ran' });
+        await expect(task).resolves.toBe('ran');
+    });
+
+    test('every queued task settles when no worker can be rebuilt', async () => {
+        const pool = new WorkerPool({}, 1);
+        await pool.initialize();
+        const tasks = [1, 2, 3].map((work) => pool.execute({ work }).catch((error) => error.message));
+        vi.stubGlobal(
+            'Worker',
+            class {
+                constructor() {
+                    throw new Error('blocked');
+                }
+            }
+        );
+
+        created[0].fail();
+
+        const none = 'Worker pool has no workers available';
+        await expect(Promise.all(tasks)).resolves.toEqual(['worker failed', none, none]);
     });
 });
 

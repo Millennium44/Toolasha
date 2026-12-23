@@ -43,23 +43,9 @@ class WorkerPool {
         try {
             // Create workers
             for (let i = 0; i < this.poolSize; i++) {
-                // The object URL keeps the blob alive for the life of the
-                // document unless it is revoked; the worker holds its own
-                // reference once constructed, so revoking immediately is safe
-                // and stops one blob leaking per pool created.
-                const objectUrl = URL.createObjectURL(this.workerScript);
-                let worker;
-                try {
-                    worker = new Worker(objectUrl);
-                } finally {
-                    URL.revokeObjectURL(objectUrl);
-                }
-                built.push({
-                    id: i,
-                    worker,
-                    busy: false,
-                    currentTask: null,
-                });
+                const wrapper = { id: i, worker: null, busy: false, failed: false, currentTask: null };
+                this.startWorker(wrapper);
+                built.push(wrapper);
             }
 
             this.workers = built;
@@ -78,6 +64,49 @@ class WorkerPool {
     }
 
     /**
+     * Construct a worker into a pool slot. An error it ever reports marks the slot failed, even with
+     * no task on it: a script that never loaded reports once and then ignores every task it is sent.
+     * @param {Object} workerWrapper - The pool entry to fill
+     * @private
+     */
+    startWorker(workerWrapper) {
+        // The object URL keeps the blob alive for the life of the document
+        // unless it is revoked; the worker holds its own reference once
+        // constructed, so revoking immediately is safe and stops one blob
+        // leaking per worker created.
+        const objectUrl = URL.createObjectURL(this.workerScript);
+        let worker;
+        try {
+            worker = new Worker(objectUrl);
+        } finally {
+            URL.revokeObjectURL(objectUrl);
+        }
+        worker.onerror = () => {
+            if (workerWrapper.worker === worker) workerWrapper.failed = true;
+        };
+        workerWrapper.worker = worker;
+        workerWrapper.busy = false;
+        workerWrapper.failed = false;
+        workerWrapper.currentTask = null;
+    }
+
+    /**
+     * A free worker fit to take a task, rebuilding one that reported an error first. Rebuilt here
+     * rather than when it failed, so the task's own handlers are attached before the new worker
+     * can fail in turn. May drop a slot, so check for an empty pool after it returns nothing.
+     * @returns {Object|undefined} Pool entry, or undefined when none is free
+     * @private
+     */
+    takeFreeWorker() {
+        for (const workerWrapper of [...this.workers]) {
+            if (workerWrapper.busy) continue;
+            if (workerWrapper.failed) this.replaceWorker(workerWrapper);
+            if (this.workers.includes(workerWrapper)) return workerWrapper;
+        }
+        return undefined;
+    }
+
+    /**
      * Execute a task in the worker pool
      * @param {Object} taskData - Data to send to worker
      * @returns {Promise} Promise that resolves with worker result
@@ -86,6 +115,8 @@ class WorkerPool {
         if (!this.initialized) {
             await this.initialize();
         }
+
+        const availableWorker = this.takeFreeWorker();
 
         // replaceWorker drops a slot it cannot rebuild, so a pool can end up empty even
         // though it initialized. Queueing here would wait forever: nothing arms a
@@ -105,8 +136,6 @@ class WorkerPool {
             };
 
             // Try to assign to an available worker immediately
-            const availableWorker = this.workers.find((w) => !w.busy);
-
             if (availableWorker) {
                 this.assignTask(availableWorker, task);
             } else {
@@ -219,7 +248,7 @@ class WorkerPool {
             return;
         }
 
-        const availableWorker = this.workers.find((w) => !w.busy);
+        const availableWorker = this.takeFreeWorker();
         if (availableWorker) {
             const task = this.taskQueue.shift();
             this.assignTask(availableWorker, task);
@@ -239,14 +268,7 @@ class WorkerPool {
         }
 
         try {
-            const objectUrl = URL.createObjectURL(this.workerScript);
-            try {
-                workerWrapper.worker = new Worker(objectUrl);
-            } finally {
-                URL.revokeObjectURL(objectUrl);
-            }
-            workerWrapper.busy = false;
-            workerWrapper.currentTask = null;
+            this.startWorker(workerWrapper);
         } catch (error) {
             console.error('[WorkerPool] Failed to replace unresponsive worker:', error);
             // Drop the dead slot rather than keep a pool entry with no worker
