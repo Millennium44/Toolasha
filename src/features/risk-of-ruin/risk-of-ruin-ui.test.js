@@ -157,6 +157,7 @@ import { buildAlchemyTransmuteModel } from '../../utils/risk-of-ruin-adapters/al
 import { buildEnhancementModel } from '../../utils/risk-of-ruin-adapters/enhancement-adapter.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { reopenIfLeftOpen, clampPanelToViewport, saveGeometry, restoreGeometry } from '../../utils/panel-geometry.js';
+import { simulateRuinAsync } from '../../utils/risk-of-ruin-worker-manager.js';
 import riskOfRuinUI from './risk-of-ruin-ui.js';
 import { suggestProtectionSubstituteProxyPrice } from '../../utils/protection-substitute-lookup.js';
 import { setCustomPriceOverride } from '../settings/custom-price-overrides.js';
@@ -925,6 +926,25 @@ describe('sell-depth context ownership', () => {
         root.querySelector('#mwi-ror-target').value = '10';
         return riskOfRuinUI._compute();
     }
+
+    test.each([
+        ['100,000', 100000],
+        ['20k', 20000],
+        ['2500', 2500],
+        ['-5', 10000],
+        ['0', 10000],
+        ['lots', 10000],
+        ['', 10000],
+    ])('a trial count typed as "%s" runs %i trials', async (typed, trials) => {
+        const original = config.getSettingValue.getMockImplementation();
+        config.getSettingValue.mockImplementation((key, fallback) => (key === 'riskOfRuin_trials' ? typed : fallback));
+        try {
+            await startRun();
+        } finally {
+            config.getSettingValue.mockImplementation(original);
+        }
+        expect(simulateRuinAsync.mock.lastCall[0].trials).toBe(trials);
+    });
 
     test('teardown withdraws the context and has the widget redraw', async () => {
         await startRun();

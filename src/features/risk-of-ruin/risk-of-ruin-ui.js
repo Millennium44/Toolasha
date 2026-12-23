@@ -91,8 +91,13 @@ function getCoinBalance() {
     return coin?.count || 0;
 }
 
+/**
+ * The trial count from its free-text setting, read like the panel's gold box ("100,000", "100k").
+ * @returns {number} A whole number of at least 1; the default for anything unusable
+ */
 function getTrialCount() {
-    return parseInt(config.getSettingValue('riskOfRuin_trials')) || 10000;
+    const trials = Math.floor(parseItemCount(config.getSettingValue('riskOfRuin_trials'), 0));
+    return trials >= 1 ? trials : 10000;
 }
 
 /**
