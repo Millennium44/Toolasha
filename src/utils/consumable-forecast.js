@@ -563,7 +563,8 @@ export function buyStrategy({
  * @returns {string} e.g. `40 minutes`, `3 hours`, `2 days`
  */
 function formatWait(seconds) {
-    if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} minutes`;
-    if (seconds < 86400) return `${Math.round(seconds / 3600)} hours`;
-    return `${Math.round(seconds / 86400)} days`;
+    const units = (count, unit) => `${count} ${unit}${count === 1 ? '' : 's'}`;
+    if (seconds < 3600) return units(Math.max(1, Math.round(seconds / 60)), 'minute');
+    if (seconds < 86400) return units(Math.round(seconds / 3600), 'hour');
+    return units(Math.round(seconds / 86400), 'day');
 }

@@ -683,3 +683,14 @@ describe('own buy orders netted off the restock', () => {
         expect(withBuyOrders(empty, null)).toBe(empty);
     });
 });
+
+describe('buyStrategy wait wording', () => {
+    test('one of a unit reads in the singular', () => {
+        const why = (fillSeconds) =>
+            buyStrategy({ count: 100, ask: 100, bid: 50, secondsLeft: Infinity, fillSeconds }).reason;
+        expect(why(60)).toContain('about 1 minute.');
+        expect(why(3600)).toContain('about 1 hour.');
+        expect(why(86400)).toContain('about 1 day.');
+        expect(why(7200)).toContain('about 2 hours.');
+    });
+});
