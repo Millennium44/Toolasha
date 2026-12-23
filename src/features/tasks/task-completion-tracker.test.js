@@ -731,3 +731,21 @@ describe('the rate', () => {
         expect(storageMock.get).not.toHaveBeenCalled();
     });
 });
+
+describe('a first read that could not be made', () => {
+    test('is read again, so the rates do not silently cover this session only', async () => {
+        const now = Date.now();
+        storageMock.store.set(`taskCompletionRec_cow1_${weekChunkId(now - 60_000)}`, [
+            { questId: 7, completedAt: now - 60_000, tokens: 3, coins: 0, items: [] },
+        ]);
+        storageMock.tryGetAllKeys.mockResolvedValueOnce(null);
+        const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        tracker.forget();
+
+        await tracker.load();
+        const completions = await tracker.getCompletions();
+
+        expect(completions.map((entry) => entry.questId)).toEqual([7]);
+        spy.mockRestore();
+    });
+});

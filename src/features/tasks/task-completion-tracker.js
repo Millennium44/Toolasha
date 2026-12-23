@@ -534,7 +534,8 @@ class TaskCompletionTracker {
                 )
             );
             this.recordedIds = new Set(this.entries.map((entry) => entry.questId));
-            this._loaded = true;
+            // A read the store could not make is not this character's history: ask again next time
+            this._loaded = !this._store.wasUnreadable(charId);
 
             // A load that pruned anything owes storage the pruning (and the carried claims, once there is room)
             if (this.entries.length !== stored.length && !storage.isQuotaExceeded?.()) {
