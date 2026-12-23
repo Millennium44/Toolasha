@@ -235,6 +235,30 @@ describe('reading the official value map', () => {
         expect(mocks.calls).toBe(2);
     });
 
+    test('with no map yet, asks once per retry window and picks the first map up at the next one', () => {
+        for (let i = 0; i < 35_000; i++) refreshMarketValues(1000);
+        expect(mocks.calls).toBe(1);
+
+        mocks.payload = payload(1, { '/items/cheese': { 0: 500 } });
+        expect(refreshMarketValues(1249)).toBeNull();
+        refreshMarketValues(1250);
+        expect(mocks.calls).toBe(2);
+        expect(marketValueFor('/items/cheese')).toBe(500);
+    });
+
+    test('a failed read is retried on the same window', () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        mocks.throws = true;
+        refreshMarketValues(0);
+        refreshMarketValues(100);
+        expect(mocks.calls).toBe(1);
+
+        mocks.throws = false;
+        mocks.payload = payload(1, { '/items/cheese': { 0: 500 } });
+        refreshMarketValues(250);
+        expect(marketValueFor('/items/cheese')).toBe(500);
+    });
+
     test('swaps the map only when the version changes', () => {
         mocks.payload = payload(1, { '/items/cheese': { 0: 500 } });
         refreshMarketValues(0);

@@ -42,8 +42,16 @@ export const BAND_FACTOR = 1.1;
 /** Re-read the value map at most this often; the game util decompresses on each call. */
 const REFRESH_INTERVAL_MS = 30_000;
 
+/**
+ * How long an empty read stands before the map is asked for again. Short, so the first map is picked up
+ * at once, but one pricing pass calls this tens of thousands of times before there is one.
+ */
+const EMPTY_RETRY_MS = 250;
+
 let cache = { version: null, values: null };
 let lastRefresh = 0;
+/** When a read last found no map, or null */
+let lastEmptyRead = null;
 
 /**
  * Moves every time the value map is swapped (first load, a pushed message, a newer stored map).
@@ -80,6 +88,10 @@ let bandCache = new Map();
  */
 export function refreshMarketValues(now = Date.now()) {
     if (cache.values && now - lastRefresh < REFRESH_INTERVAL_MS) return cache.values;
+    // A clock that stepped backwards does not hold the retry off
+    if (!cache.values && lastEmptyRead !== null && now >= lastEmptyRead && now - lastEmptyRead < EMPTY_RETRY_MS) {
+        return null;
+    }
     if (typeof dataManager.getMarketItemValues !== 'function') return cache.values;
     lastRefresh = now;
     try {
@@ -94,9 +106,11 @@ export function refreshMarketValues(now = Date.now()) {
             bandCache = new Map();
             valuesEpoch += 1;
         }
+        lastEmptyRead = cache.values ? null : now;
         return cache.values;
     } catch (error) {
         console.error('[Market Values] Reading market values failed:', error);
+        lastEmptyRead = cache.values ? null : now;
         return cache.values;
     }
 }
@@ -488,4 +502,5 @@ export function _resetMarketValues() {
     bandCache = new Map();
     wireBands = new Map();
     lastRefresh = 0;
+    lastEmptyRead = null;
 }
