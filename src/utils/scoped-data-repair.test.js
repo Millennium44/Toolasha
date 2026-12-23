@@ -11,12 +11,25 @@ const mockStorage = vi.hoisted(() => {
         storeFor,
         reset() {
             stores.clear();
+            this.unreadable.clear();
+            this.refused.clear();
         },
         get: vi.fn(async (key, storeName = 'settings', defaultValue = null) => {
+            // `get` answers its default for a key it could not read
+            if (mockStorage.unreadable.has(key)) return defaultValue;
             const store = storeFor(storeName);
             return store.has(key) && store.get(key) != null ? store.get(key) : defaultValue;
         }),
+        /** Keys whose read cannot be made, and keys whose write is refused */
+        unreadable: new Set(),
+        refused: new Set(),
+        tryGet: vi.fn(async (key, storeName = 'settings') => {
+            if (mockStorage.unreadable.has(key)) return null;
+            const value = storeFor(storeName).get(key) ?? null;
+            return { found: value !== null, value };
+        }),
         set: vi.fn(async (key, value, storeName = 'settings') => {
+            if (mockStorage.refused.has(key)) return false;
             storeFor(storeName).set(key, value);
             return true;
         }),
@@ -47,6 +60,37 @@ describe('moveScopedData', () => {
         expect(mockStorage.storeFor('rerollSpending').get('taskRerollData_marketChar')).toEqual({ t1: 2 });
         expect(result.moved).toHaveLength(2);
         expect(result.skipped).toHaveLength(0);
+    });
+
+    it('keeps the source when the write is refused, and says so', async () => {
+        const settings = mockStorage.storeFor('settings');
+        settings.set('treasureTally_testChar', { chest: 5 });
+        settings.set('watchlist', ['a']);
+        mockStorage.refused.add('treasureTally_marketChar').add('watchlist_marketChar');
+
+        const moved = await moveScopedData('testChar', 'marketChar');
+        const claimed = await claimLegacyData('marketChar');
+
+        expect(settings.get('treasureTally_testChar')).toEqual({ chest: 5 });
+        expect(settings.get('watchlist')).toEqual(['a']);
+        expect(moved).toMatchObject({ moved: [], failed: ['settings:treasureTally_testChar'] });
+        expect(claimed).toMatchObject({ claimed: [], failed: ['settings:watchlist'] });
+    });
+
+    it('does not take an unreadable destination for an empty one', async () => {
+        const listings = mockStorage.storeFor('marketListings');
+        listings.set('marketListingTimestamps', [{ id: 1 }]);
+        listings.set('marketListingTimestamps_testChar', [{ id: 2 }]);
+        listings.set('marketListingTimestamps_marketChar', [{ id: 3 }]);
+        mockStorage.unreadable.add('marketListingTimestamps_marketChar');
+
+        const moved = await moveScopedData('testChar', 'marketChar');
+        const claimed = await claimLegacyData('marketChar');
+
+        expect(listings.get('marketListingTimestamps_marketChar')).toEqual([{ id: 3 }]);
+        expect(listings.get('marketListingTimestamps')).toEqual([{ id: 1 }]);
+        expect(moved.failed).toEqual(['marketListings:marketListingTimestamps_testChar']);
+        expect(claimed.failed).toEqual(['marketListings:marketListingTimestamps']);
     });
 
     it('never clobbers data the destination already owns', async () => {

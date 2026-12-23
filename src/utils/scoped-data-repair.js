@@ -81,6 +81,37 @@ export const COMPANION_BASES = {
 const MERGE_BASES = new Set(['marketListingTimestamps']);
 
 /**
+ * Read a key, saying when it could not be read.
+ *
+ * `storage.get` answers null for both "absent" and "unreadable", and an unreadable destination taken for an
+ * empty one is written over.
+ * @param {string} key - Storage key
+ * @param {string} storeName - Object store
+ * @returns {Promise<{ok: boolean, value: *}>} `ok` false when the read could not be made; `value` null when absent
+ */
+async function readKey(key, storeName) {
+    const read = await storage.tryGet(key, storeName);
+    return read ? { ok: true, value: read.found ? read.value : null } : { ok: false, value: null };
+}
+
+/**
+ * Write a value under a new key and delete the old one, only once the write has landed.
+ *
+ * `storage.set` answers false for a refused write (a full disk, a lost connection) rather than throwing, and a
+ * delete after one would remove the only copy.
+ * @param {string} fromKey - Key to delete afterwards
+ * @param {string} toKey - Key to write
+ * @param {*} value - What to write
+ * @param {string} storeName - Object store
+ * @returns {Promise<boolean>} False when nothing was written and the source was left in place
+ */
+async function relocate(fromKey, toKey, value, storeName) {
+    if ((await storage.set(toKey, value, storeName, true)) === false) return false;
+    await storage.delete(fromKey, storeName);
+    return true;
+}
+
+/**
  * Force-complete adoption: hand every bare legacy value to one character,
  * OVERWRITING that character's scoped copy.
  *
@@ -92,11 +123,13 @@ const MERGE_BASES = new Set(['marketListingTimestamps']);
  *
  * @param {string} toId - Character id that inherits every bare legacy value
  * @param {{dryRun?: boolean}} [options] - dryRun lists claims without acting
- * @returns {Promise<{claimed: string[]}>} Store-qualified keys claimed
+ * @returns {Promise<{claimed: string[], failed: string[]}>} Store-qualified keys claimed, and those left where
+ *   they were because a read or write did not work
  */
 export async function claimLegacyData(toId, options = {}) {
     const { dryRun = false } = options;
     const claimed = [];
+    const failed = [];
 
     if (!toId) {
         throw new Error('[ScopedDataRepair] claimLegacyData needs a character id');
@@ -104,32 +137,38 @@ export async function claimLegacyData(toId, options = {}) {
 
     for (const [storeName, bases] of Object.entries(ADOPTED_BASES)) {
         for (const base of bases) {
-            const bare = await storage.get(base, storeName, null);
+            const read = await readKey(base, storeName);
+            if (!read.ok) {
+                failed.push(`${storeName}:${base}`);
+                continue;
+            }
+            const bare = read.value;
             if (bare === null) continue;
 
             let value = bare;
             if (MERGE_BASES.has(base)) {
-                const scoped = await storage.get(`${base}_${toId}`, storeName, null);
-                if (Array.isArray(bare) && Array.isArray(scoped)) {
+                const scoped = await readKey(`${base}_${toId}`, storeName);
+                if (!scoped.ok) {
+                    failed.push(`${storeName}:${base}`);
+                    continue;
+                }
+                if (Array.isArray(bare) && Array.isArray(scoped.value)) {
                     const seen = new Set(bare.map((entry) => entry?.id));
-                    value = bare.concat(scoped.filter((entry) => entry && !seen.has(entry.id)));
+                    value = bare.concat(scoped.value.filter((entry) => entry && !seen.has(entry.id)));
                 }
             }
 
-            if (!dryRun) {
-                await storage.set(`${base}_${toId}`, value, storeName, true);
-                await storage.delete(base, storeName);
+            if (!dryRun && !(await relocate(base, `${base}_${toId}`, value, storeName))) {
+                failed.push(`${storeName}:${base}`);
+                continue;
             }
             claimed.push(`${storeName}:${base}`);
 
             const companion = COMPANION_BASES[storeName]?.[base];
             const bareCompanion = companion ? await storage.get(companion, storeName, null) : null;
             if (bareCompanion !== null) {
-                if (!dryRun) {
-                    await storage.set(`${companion}_${toId}`, bareCompanion, storeName, true);
-                    await storage.delete(companion, storeName);
-                }
-                claimed.push(`${storeName}:${companion}`);
+                const landed = dryRun || (await relocate(companion, `${companion}_${toId}`, bareCompanion, storeName));
+                (landed ? claimed : failed).push(`${storeName}:${companion}`);
             } else if (companion && !dryRun) {
                 // No bare tombstones came with the backup, so the destination's own stay in place and would
                 // keep hiding a restored session it had deleted. Drop only the ids the restored map holds.
@@ -146,8 +185,19 @@ export async function claimLegacyData(toId, options = {}) {
     }
 
     const verb = dryRun ? 'would claim' : 'claimed';
-    console.log(`[ScopedDataRepair] ${verb} ${claimed.length} legacy keys for ${toId}`, { claimed });
-    return { claimed };
+    console.log(`[ScopedDataRepair] ${verb} ${claimed.length} legacy keys for ${toId}${failedNote(failed)}`, {
+        claimed,
+        failed,
+    });
+    return { claimed, failed };
+}
+
+/**
+ * @param {string[]} failed - Keys that could not be read or written
+ * @returns {string} A note for the log line, empty when nothing failed
+ */
+function failedNote(failed) {
+    return failed.length ? `; ${failed.length} could not be read or written and were left in place, run it again` : '';
 }
 
 /**
@@ -160,14 +210,15 @@ export async function claimLegacyData(toId, options = {}) {
  * @param {string} fromId - Character id currently holding the data
  * @param {string} toId - Character id that should hold it
  * @param {{dryRun?: boolean}} [options] - dryRun lists moves without acting
- * @returns {Promise<{moved: string[], skipped: string[], missing: number}>}
- *   Store-qualified keys moved and skipped-for-conflict, and how many bases
- *   had nothing to move
+ * @returns {Promise<{moved: string[], skipped: string[], failed: string[], missing: number}>}
+ *   Store-qualified keys moved, skipped-for-conflict and left in place because a
+ *   read or write did not work, and how many bases had nothing to move
  */
 export async function moveScopedData(fromId, toId, options = {}) {
     const { dryRun = false } = options;
     const moved = [];
     const skipped = [];
+    const failed = [];
     let missing = 0;
 
     if (!fromId || !toId || fromId === toId) {
@@ -178,19 +229,23 @@ export async function moveScopedData(fromId, toId, options = {}) {
         for (const base of bases) {
             const fromKey = `${base}_${fromId}`;
             const toKey = `${base}_${toId}`;
-            const value = await storage.get(fromKey, storeName, null);
-            if (value === null) {
+            const { ok, value } = await readKey(fromKey, storeName);
+            if (ok && value === null) {
                 missing += 1;
                 continue;
             }
-            const existing = await storage.get(toKey, storeName, null);
-            if (existing !== null) {
+            const existing = ok ? await readKey(toKey, storeName) : null;
+            if (!existing?.ok) {
+                failed.push(`${storeName}:${fromKey}`);
+                continue;
+            }
+            if (existing.value !== null) {
                 skipped.push(`${storeName}:${fromKey}`);
                 continue;
             }
-            if (!dryRun) {
-                await storage.set(toKey, value, storeName, true);
-                await storage.delete(fromKey, storeName);
+            if (!dryRun && !(await relocate(fromKey, toKey, value, storeName))) {
+                failed.push(`${storeName}:${fromKey}`);
+                continue;
             }
             moved.push(`${storeName}:${fromKey} → ${toKey}`);
 
@@ -200,11 +255,11 @@ export async function moveScopedData(fromId, toId, options = {}) {
                 const companionTo = `${companion}_${toId}`;
                 const companionValue = await storage.get(companionFrom, storeName, null);
                 if (companionValue !== null) {
-                    if (!dryRun) {
-                        await storage.set(companionTo, companionValue, storeName, true);
-                        await storage.delete(companionFrom, storeName);
+                    if (dryRun || (await relocate(companionFrom, companionTo, companionValue, storeName))) {
+                        moved.push(`${storeName}:${companionFrom} → ${companionTo}`);
+                    } else {
+                        failed.push(`${storeName}:${companionFrom}`);
                     }
-                    moved.push(`${storeName}:${companionFrom} → ${companionTo}`);
                 }
             }
         }
@@ -213,8 +268,9 @@ export async function moveScopedData(fromId, toId, options = {}) {
     const verb = dryRun ? 'would move' : 'moved';
     console.log(
         `[ScopedDataRepair] ${verb} ${moved.length} keys from ${fromId} to ${toId}` +
-            (skipped.length ? `; skipped ${skipped.length} (destination already has data)` : ''),
-        { moved, skipped }
+            (skipped.length ? `; skipped ${skipped.length} (destination already has data)` : '') +
+            failedNote(failed),
+        { moved, skipped, failed }
     );
-    return { moved, skipped, missing };
+    return { moved, skipped, failed, missing };
 }
