@@ -149,6 +149,46 @@ describe.each([
         expectCurrent(unit);
     });
 
+    test('expiration checks drop exactly what has run out, through random overlapping casts', () => {
+        let state = 11;
+        const roll = (n) => {
+            state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+            return Math.floor((state / 2 ** 32) * n);
+        };
+        const unit = make();
+        unit.reset(0);
+        const casters = [unit, {}, {}];
+        // unique → caster → when that caster's instance ends, kept beside the unit's own books
+        const ends = new Map();
+        let furyEnd = 0;
+        let now = 0;
+        for (let step = 0; step < 400; step++) {
+            now += roll(3) * SECOND;
+            const caster = roll(3);
+            const name = ['armor', 'evasion', 'damage'][roll(3)];
+            const duration = (1 + roll(12)) * SECOND;
+            if (roll(10) === 0) {
+                unit.updateFuryBuffs(1 + roll(5), 0.02, now, duration);
+                furyEnd = now + duration;
+            } else {
+                unit.addBuff(buff(name, name, roll(3) * 0.1, roll(2), duration), now, casters[caster]);
+                if (!ends.has(name)) ends.set(name, new Map());
+                ends.get(name).set(caster, now + duration);
+            }
+            expectCurrent(unit);
+            if (roll(2)) continue;
+            unit.removeExpiredBuffs(now);
+            const at = now;
+            for (const [unique, byCaster] of ends) {
+                const live = [...byCaster.values()].filter((end) => end > at);
+                expect(unit.buffSources.get(`/buff_uniques/${unique}`)?.length ?? 0).toBe(live.length);
+                expect(Boolean(unit.combatBuffs[`/buff_uniques/${unique}`])).toBe(live.length > 0);
+            }
+            expect(Boolean(unit.combatBuffs['/buff_uniques/fury_damage'])).toBe(furyEnd > now);
+            expectCurrent(unit);
+        }
+    });
+
     test.each(BUFF_TYPES)('%s: a buff that starts, changes only its flat part, and ends', (type) => {
         const unit = make();
         unit.reset(0);

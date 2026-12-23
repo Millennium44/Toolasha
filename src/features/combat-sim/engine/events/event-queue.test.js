@@ -96,3 +96,46 @@ describe('EventQueue ordering', () => {
         expect(simultaneous.map(() => queue.getNextEvent().type)).toEqual(['first', 'second', 'third', 'fourth']);
     });
 });
+
+describe('EventQueue type + source lookups', () => {
+    const TYPES = ['attack', 'cast', 'check'];
+
+    test('answer as a scan of the queue would, through random adds, pops and clears', () => {
+        let state = 7;
+        const roll = (n) => {
+            state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+            return Math.floor((state / 2 ** 32) * n);
+        };
+        const units = [{ name: 'a' }, { name: 'b' }, { name: 'c' }];
+        const queue = new EventQueue();
+        const scan = (type, unit) =>
+            queue.minHeap.data.find((event) => event.type === type && event.source === unit) ?? null;
+        for (let step = 0; step < 4000; step++) {
+            const type = TYPES[roll(3)];
+            const unit = units[roll(3)];
+            const action = roll(20);
+            if (action < 11) queue.addEvent(makeEvent(roll(50), type, roll(6) ? unit : null, units[roll(3)]));
+            else if (action < 16) queue.getNextEvent();
+            else if (action === 16) {
+                const queued = scan(type, unit) !== null;
+                expect(queue.clearByTypeAndSource(type, unit)).toBe(queued);
+                expect(scan(type, unit)).toBeNull();
+            } else if (action === 17) queue.clearEventsOfType(type);
+            else if (action === 18) queue.clearMatching((event) => event.time > 45);
+            else if (roll(10) === 0) queue.clear();
+            else queue.clearEventsForUnit(unit);
+            for (const t of TYPES) for (const u of units) expect(queue.getByTypeAndSource(t, u)).toBe(scan(t, u));
+        }
+    });
+
+    test('lets go of a unit once its events are cleared', () => {
+        const queue = new EventQueue();
+        const dead = { name: 'dead' };
+        queue.addEvent(makeEvent(1, 'attack', dead));
+        queue.addEvent(makeEvent(2, 'cast', dead));
+        queue.clearEventsForUnit(dead);
+        expect([...queue.minHeap.bySource.values()].every((sources) => !sources.has(dead))).toBe(true);
+        queue.addEvent(makeEvent(3, 'attack', dead));
+        expect(queue.getByTypeAndSource('attack', dead)?.time).toBe(3);
+    });
+});

@@ -1,11 +1,11 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 /**
- * EventQueue — simple binary min-heap with linear scan queries.
+ * EventQueue — binary min-heap, with an index for the one lookup made on every swing.
  *
- * Optimized for the combat sim's access pattern: frequent add/remove (every tick)
- * with rare queries (a few per encounter). The heap typically holds 10-30 events,
- * making linear scans trivially fast and eliminating the overhead of maintaining
- * secondary indexes on every mutation.
+ * A party of five keeps 10-30 events queued, where a linear scan costs nothing. A guild trial keeps thousands
+ * (every aura cast queues an expiration check per ally), and asking "does this unit already have a swing or a cast
+ * queued" by scanning them was most of a sixty-player run. So the type + source lookups go through an index; the
+ * rare queries (a few per encounter) still scan.
  */
 
 /**
@@ -14,13 +14,62 @@
 class IndexedMinHeap {
     constructor() {
         this.data = [];
+        /** Event type → source unit → that unit's queued events of the type; events with no source are left out */
+        this.bySource = new Map();
     }
 
     get size() {
         return this.data.length;
     }
 
+    /**
+     * The queued events of a type from a source.
+     * @param {string} type
+     * @param {Object} source
+     * @returns {Array<Object>|undefined} The live list, in no particular order: copy it before removing any
+     */
+    ofSource(type, source) {
+        return this.bySource.get(type)?.get(source);
+    }
+
+    _index(event) {
+        if (!event.source) return;
+        let sources = this.bySource.get(event.type);
+        if (!sources) {
+            sources = new Map();
+            this.bySource.set(event.type, sources);
+        }
+        const list = sources.get(event.source);
+        if (list) {
+            event._sourceIndex = list.length;
+            list.push(event);
+        } else {
+            event._sourceIndex = 0;
+            sources.set(event.source, [event]);
+        }
+    }
+
+    _unindex(event) {
+        if (!event.source) return;
+        // An emptied list stays (until forgetSource): the same unit queues the same type again within a swing or two
+        const list = this.bySource.get(event.type).get(event.source);
+        const last = list.pop();
+        if (last !== event) {
+            list[event._sourceIndex] = last;
+            last._sourceIndex = event._sourceIndex;
+        }
+    }
+
+    /**
+     * Drop a unit's emptied lists, so a run does not hold on to every monster it killed.
+     * @param {Object} source - A unit with nothing left in the queue
+     */
+    forgetSource(source) {
+        for (const sources of this.bySource.values()) sources.delete(source);
+    }
+
     push(event) {
+        this._index(event);
         event._heapIndex = this.data.length;
         this.data.push(event);
         this._siftUp(this.data.length - 1);
@@ -36,6 +85,7 @@ class IndexedMinHeap {
             this._siftDown(0);
         }
         top._heapIndex = -1;
+        this._unindex(top);
         return top;
     }
 
@@ -44,6 +94,7 @@ class IndexedMinHeap {
         if (idx === undefined || idx < 0 || idx >= this.data.length || this.data[idx] !== event) {
             return false;
         }
+        this._unindex(event);
 
         if (idx === this.data.length - 1) {
             this.data.pop();
@@ -115,7 +166,7 @@ class IndexedMinHeap {
 }
 
 /**
- * EventQueue with O(log n) add/remove and linear scan queries.
+ * EventQueue with O(log n) add/remove, indexed type + source lookups and linear scans for the rest.
  */
 class EventQueue {
     constructor() {
@@ -171,17 +222,20 @@ class EventQueue {
     }
 
     /**
-     * Get an event matching type + source.
+     * Get an event matching type + source (a unit; events with no source are not found here).
      * @param {string} type
      * @param {Object} source
      * @returns {Object|null}
      */
     getByTypeAndSource(type, source) {
-        const data = this.minHeap.data;
-        for (let i = 0; i < data.length; i++) {
-            if (data[i].type === type && data[i].source === source) return data[i];
+        const queued = this.minHeap.ofSource(type, source);
+        if (!queued || queued.length === 0) return null;
+        // Of several, the one nearest the front of the heap array, as a scan of it would find
+        let first = queued[0];
+        for (let i = 1; i < queued.length; i++) {
+            if (queued[i]._heapIndex < first._heapIndex) first = queued[i];
         }
-        return null;
+        return first;
     }
 
     /**
@@ -191,12 +245,11 @@ class EventQueue {
      * @returns {boolean} true if any events were cleared
      */
     clearByTypeAndSource(type, source) {
-        // Snapshot matches first: removing during index iteration can skip events displaced by heap sifts
-        const matches = this.minHeap.data.filter((event) => event.type === type && event.source === source);
-        for (const event of matches) {
-            this.minHeap.remove(event);
-        }
-        return matches.length > 0;
+        const queued = this.minHeap.ofSource(type, source);
+        if (!queued || queued.length === 0) return false;
+        // Removing shortens the live list, so take the last one until it is empty
+        while (queued.length > 0) this.minHeap.remove(queued[queued.length - 1]);
+        return true;
     }
 
     /**
@@ -222,6 +275,7 @@ class EventQueue {
         for (const event of matches) {
             this.minHeap.remove(event);
         }
+        this.minHeap.forgetSource(unit);
     }
 
     /**

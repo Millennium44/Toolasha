@@ -31,7 +31,7 @@ export class GuildTrialMonster extends Monster {
         // units below itself. Stabilize flooring locally, retaining active HP/MP buffs.
         const floorPool = (value) => Math.floor(value + Number.EPSILON * Math.max(1, Math.abs(value)) * 4);
         const pool = (level, stat, ratio, type) => {
-            const boost = this.getBuffBoost(type);
+            const boost = this._foldedBoost(type);
             return floorPool(
                 (10 * (10 + level) + this.combatDetails.combatStats[stat] + boost.flatBoost) *
                     (1 + (this.combatDetails.combatStats[ratio] || 0) + boost.ratioBoost)
@@ -67,7 +67,7 @@ class TrialPlayer extends Player {
         super.updateCombatDetails();
         // Equipment haste is already folded by Player; trial-building or manual
         // haste is a separate buff, which the generic unit does not fold.
-        this.combatDetails.combatStats.abilityHaste += this.getBuffBoost('/buff_types/ability_haste').flatBoost;
+        this.combatDetails.combatStats.abilityHaste += this._foldedBoost('/buff_types/ability_haste').flatBoost;
     }
 }
 
@@ -179,8 +179,11 @@ export class GuildCombatSimulator extends CombatSimulator {
         this.startAttacks();
     }
 
+    /** Triggers outside a cast belong to food and drinks alone, and `createTrialPlayers` takes both away. */
     checkTriggers() {
-        if (!this.finished) super.checkTriggers();
+        if (this.finished || !this.players.some((player) => player.food.some(Boolean) || player.drinks.some(Boolean)))
+            return;
+        super.checkTriggers();
     }
 
     /** Net HP removed from all monsters, including defeated members of the encounter. */

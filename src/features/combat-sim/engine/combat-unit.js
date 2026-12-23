@@ -83,6 +83,8 @@ const FOLDED_BUFFS = [
     'threat',
     'retaliation',
     'tenacity',
+    // Read by the guild trial units only; elsewhere haste comes from gear
+    'ability_haste',
 ];
 const SLOT = Object.fromEntries(FOLDED_BUFFS.map((name, index) => [name, index]));
 const EXPOSED_SLOT = FOLDED_BUFFS.length;
@@ -339,6 +341,10 @@ class CombatUnit {
     // strongest applier's instance and falls back to the next strongest when
     // it expires.
     buffSources = new Map();
+    /** No instance in `buffSources` ends before this, so an expiration check earlier than it has nothing to drop */
+    _nextSourceEnd = Infinity;
+    /** The same for the buffs written straight to `combatBuffs`; -Infinity after such a write, until a check reads them */
+    _nextDirectEnd = -Infinity;
     permanentBuffs = {};
     zoneBuffs = {};
     extraBuffs = {};
@@ -646,8 +652,19 @@ class CombatUnit {
             active.push(instance);
         }
         this.buffSources.set(instance.uniqueHrid, active);
+        const end = currentTime + instance.duration;
+        // Not `end < next`: an end that is not a number counts as expired, so it must not raise the bound
+        if (!(end >= this._nextSourceEnd)) this._nextSourceEnd = end;
 
-        this.combatBuffs[instance.uniqueHrid] = this.strongestBuff(active);
+        const held = this.combatBuffs[instance.uniqueHrid];
+        const strongest = this.strongestBuff(active);
+        this.combatBuffs[instance.uniqueHrid] = strongest;
+        // The same boost still leads (an aura recast by one of several casters): the stats cannot have moved
+        const unmoved =
+            held !== undefined &&
+            held.typeHrid === strongest.typeHrid &&
+            held.ratioBoost === strongest.ratioBoost &&
+            held.flatBoost === strongest.flatBoost;
 
         // Record the peak (largest-magnitude, signed) boost the monster ever saw
         // per buff, so a blind fight can report which effects the sim produced.
@@ -663,7 +680,7 @@ class CombatUnit {
             capturedMonsterBuffs.set(instance.uniqueHrid, rec);
         }
 
-        this.refreshCombatDetails();
+        if (!unmoved || !this._statsFresh) this.refreshCombatDetails();
     }
 
     /**
@@ -730,6 +747,7 @@ class CombatUnit {
      * @param {number} duration - Buff duration (fury expire time)
      */
     updateFuryBuffs(furyAmount, furyStat, currentTime, duration) {
+        this._nextDirectEnd = -Infinity;
         if (furyAmount > 0) {
             this.combatBuffs['/buff_uniques/fury_accuracy'] = {
                 uniqueHrid: '/buff_uniques/fury_accuracy',
@@ -769,6 +787,7 @@ class CombatUnit {
      * @param {number} duration - Window length
      */
     setFortifyBuffs(stacks, value, currentTime, duration) {
+        this._nextDirectEnd = -Infinity;
         for (const type of FORTIFY_BUFF_TYPES) {
             const uniqueHrid = '/buff_uniques/talisman_fortify_' + type;
             if (stacks > 0) {
@@ -833,33 +852,49 @@ class CombatUnit {
     }
 
     removeExpiredBuffs(currentTime) {
-        for (const [uniqueHrid, sources] of this.buffSources) {
-            // Most checks find nothing to drop, so look before building a new list
-            let expired = false;
-            for (let i = 0; i < sources.length; i++) {
-                if (!(sources[i].startTime + sources[i].duration > currentTime)) {
-                    expired = true;
-                    break;
+        let dropped = false;
+        // Every application queues a check of its own, so most find nothing to drop
+        if (!(this._nextSourceEnd > currentTime)) {
+            let next = Infinity;
+            for (const [uniqueHrid, sources] of this.buffSources) {
+                // Most lists have nothing to drop, so look before building a new one
+                let expired = false;
+                for (let i = 0; i < sources.length; i++) {
+                    const end = sources[i].startTime + sources[i].duration;
+                    if (!(end > currentTime)) expired = true;
+                    else if (end < next) next = end;
+                }
+                if (!expired) continue;
+                dropped = true;
+                const active = sources.filter((b) => b.startTime + b.duration > currentTime);
+                if (active.length === 0) {
+                    this.buffSources.delete(uniqueHrid);
+                    delete this.combatBuffs[uniqueHrid];
+                } else {
+                    // Strongest source expired → fall back to the next strongest
+                    this.buffSources.set(uniqueHrid, active);
+                    this.combatBuffs[uniqueHrid] = this.strongestBuff(active);
                 }
             }
-            if (!expired) continue;
-            const active = sources.filter((b) => b.startTime + b.duration > currentTime);
-            if (active.length === 0) {
-                this.buffSources.delete(uniqueHrid);
-                delete this.combatBuffs[uniqueHrid];
-            } else {
-                // Strongest source expired → fall back to the next strongest
-                this.buffSources.set(uniqueHrid, active);
-                this.combatBuffs[uniqueHrid] = this.strongestBuff(active);
-            }
+            this._nextSourceEnd = next;
         }
 
         // Buffs written directly to combatBuffs (fury) have no source list
-        for (const key in this.combatBuffs) {
-            const buff = this.combatBuffs[key];
-            if (!this.buffSources.has(buff.uniqueHrid) && buff.startTime + buff.duration <= currentTime) {
-                delete this.combatBuffs[buff.uniqueHrid];
+        if (this._nextDirectEnd <= currentTime) {
+            let next = Infinity;
+            for (const key in this.combatBuffs) {
+                const buff = this.combatBuffs[key];
+                if (this.buffSources.has(buff.uniqueHrid)) continue;
+                const end = buff.startTime + buff.duration;
+                if (end <= currentTime) {
+                    dropped = true;
+                    delete this.combatBuffs[buff.uniqueHrid];
+                } else if (end < next) {
+                    // A permanent buff has no numeric end, and neither comparison holds for it
+                    next = end;
+                }
             }
+            this._nextDirectEnd = next;
         }
 
         // The Fury counters live beside the buff objects and must expire with them. Left at the old
@@ -875,7 +910,7 @@ class CombatUnit {
             this.fortifyExpireTime = 0;
         }
 
-        this.refreshCombatDetails();
+        if (dropped || !this._statsFresh) this.refreshCombatDetails();
     }
 
     clearBuffs() {
@@ -886,6 +921,8 @@ class CombatUnit {
         for (const key in this.permanentBuffs) buffs[key] = { ...this.permanentBuffs[key] };
         this.combatBuffs = buffs;
         this.buffSources = new Map();
+        this._nextSourceEnd = Infinity;
+        this._nextDirectEnd = -Infinity;
         this.furyAmount = 0;
         this.furyExpireTime = 0;
         this.furyExpirationEvent = null;
