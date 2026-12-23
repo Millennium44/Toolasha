@@ -43,7 +43,7 @@ import {
     noteActions,
     attributeTick,
     foldEvents,
-    seedMonsterAttacks,
+    seedBattle,
 } from '../../utils/damage-attribution.js';
 import labTickCapture from './labyrinth-tick-capture.js';
 import { accuracyReport } from './labyrinth-outcome-log.js';
@@ -1178,25 +1178,14 @@ class LabyrinthRoomLogs {
     /**
      * Seed attribution baselines from a `new_battle` snapshot, so the swings
      * between the snapshot and the first retained tick are credited instead of
-     * silently becoming the baseline. `new_battle` spells its fields long
-     * (`currentHitpoints`, sometimes under `combatDetails`) where the per-tick
-     * `battle_updated` abbreviates (`cHP`); both spellings are read.
+     * silently becoming the baseline.
      *
      * @param {Object} state - From `newAttributionState`, mutated
      * @param {Object} data - The `new_battle` payload
      */
     seedAttribution(state, data) {
         const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
-        noteActions(state, data?.players);
-        for (const [index, monster] of Object.entries(data?.monsters || {})) {
-            const details = monster?.combatDetails || {};
-            const hp = num(details.currentHitpoints ?? monster?.currentHitpoints ?? details.maxHitpoints);
-            if (hp === null) continue;
-            state.monstersHP[index] = hp;
-            state.dmgCounter[index] = num(details.dmgCounter ?? monster?.dmgCounter) ?? 0;
-            state.critCounter[index] = num(details.critCounter ?? monster?.critCounter) ?? 0;
-            seedMonsterAttacks(state, index, monster);
-        }
+        seedBattle(state, data);
         for (const [index, player] of Object.entries(data?.players || {})) {
             const details = player?.combatDetails || {};
             const atk = num(details.atkCounter ?? player?.atkCounter ?? player?.attackAttemptCounter);
@@ -1333,11 +1322,14 @@ class LabyrinthRoomLogs {
         // not only those during a damaging ability. The decoder tolerates a
         // missing unit map — a sparse tick just contributes fewer events.
         try {
-            noteActions(fight.attrState, data.pMap);
+            // No `reflecting`: a reflect stays among the damage-over-time counts, where every stored fight has it and
+            // where the replay files the sim's thorns
             const events = attributeTick({ pMap: data.pMap, mMap: data.mMap }, fight.attrState, {
                 abilityDetailMap: dataManager.getInitClientData?.()?.abilityDetailMap,
             });
             foldEvents(fight.attrTally, events, { filterNonDamaging: false });
+            // After attributing: this tick's hit was cast by what was being prepared before it
+            noteActions(fight.attrState, data.pMap);
         } catch (error) {
             console.error('[LabyrinthRoomLogs] Attributing a fight tick failed:', error);
         }

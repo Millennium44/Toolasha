@@ -89,6 +89,7 @@ vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => 
 const { groupByFloor, floorSummary, labyrinthRoomLogs, ROOM_TRAVEL_SECONDS, sessionIdentity } =
     await import('./labyrinth-room-logs.js');
 const { default: labFightRecorder } = await import('./labyrinth-fight-recorder.js');
+const { default: dataManager } = await import('../../core/data-manager.js');
 const { mergeForKey, announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');
 const { FINGERPRINT_VERSION } = await import('./labyrinth-fingerprint.js');
 
@@ -1188,6 +1189,54 @@ describe('the fight recorder path measures whole fights', () => {
         expect(attempt.outcome).toBe('death');
         expect(attempt.complete).toBe(true);
         expect(attempt.resolveReason).toBe('stale');
+    });
+
+    describe('what the opening statement and the ability being cast decide', () => {
+        const player = (over) => ({
+            currentHitpoints: 1000,
+            maxHitpoints: 1000,
+            currentManapoints: 100,
+            attackAttemptCounter: 1,
+            combatDetails: { combatStats: { echo: 0.2 } },
+            ...over,
+        });
+        const monsters = [{ currentHitpoints: 14_320, maxHitpoints: 14_320, attackAttemptCounter: 1 }];
+        const you = (cHP, atkCounter, over) => ({ cHP, mHP: 1000, cMP: 90, atkCounter, dmgCounter: 0, ...over });
+        const boss = (cHP, dmgCounter) => ({ ...m(cHP, dmgCounter), atkCounter: 1 });
+
+        afterEach(() => {
+            delete dataManager.getInitClientData;
+        });
+
+        test('an Echo counts as a hit of the cast that landed, whatever is cast next', () => {
+            labyrinthRoomLogs.onNewBattle({
+                players: [player({ preparingAbilityHrid: '/abilities/puncture' })],
+                monsters,
+            });
+            // One rise of the attack counter, two splats, and an auto-attack already on its way
+            labyrinthRoomLogs.onBattleUpdated(
+                tick({ player: you(1000, 2, { isAutoAtk: true }), monster: boss(13_320, 2) })
+            );
+            labyrinthRoomLogs.resolveFight('stale');
+
+            expect(noted.mock.calls.at(-1)[0]).toMatchObject({ playerHits: 2, playerDotTicks: 0, playerDotDamage: 0 });
+        });
+
+        test('health spent on an opening Insanity is not damage taken', () => {
+            dataManager.getInitClientData = () => ({
+                abilityDetailMap: { '/abilities/insanity': { abilityEffects: [{ spendHpRatio: 0.3 }] } },
+            });
+            labyrinthRoomLogs.onNewBattle({
+                players: [player({ preparingAbilityHrid: '/abilities/insanity' })],
+                monsters,
+            });
+            labyrinthRoomLogs.onBattleUpdated(
+                tick({ player: you(700, 2, { dmgCounter: 1 }), monster: boss(14_320, 0) })
+            );
+            labyrinthRoomLogs.resolveFight('stale');
+
+            expect(noted.mock.calls.at(-1)[0].playerDamageTaken).toBe(0);
+        });
     });
 
     test('consecutive new_battle snapshots split attempts even with an identical battleId', () => {
