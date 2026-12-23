@@ -15,6 +15,10 @@
  */
 
 import { saveCollapsed, wasCollapsed, savedSize, clampPanelToViewport } from './panel-geometry.js';
+import { hasCoarsePointer } from './mobile.js';
+
+/** Smallest side of a header button under a finger */
+const TOUCH_TARGET = '28px';
 
 /** Shown on the button when the panel is open (click to fold it away). */
 const MINIMIZE_GLYPH = '–'; // en dash
@@ -345,6 +349,15 @@ export function attachMinimize({
         beforeEl.parentNode.insertBefore(button, beforeEl);
     } else {
         header.appendChild(button);
+    }
+
+    // This button and the close button beside it were under 20px high: too small to hit with a finger
+    if (hasCoarsePointer()) {
+        for (const target of [button, beforeEl]) {
+            // A panel that already asked for a bigger target keeps it
+            if (target && !target.style.minWidth) target.style.minWidth = TOUCH_TARGET;
+            if (target && !target.style.minHeight) target.style.minHeight = TOUCH_TARGET;
+        }
     }
 
     // The status line sits just before the buttons, after the title.

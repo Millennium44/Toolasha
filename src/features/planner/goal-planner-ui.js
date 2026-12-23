@@ -80,6 +80,7 @@ import {
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { releaseMissing, reserveMany, reservationsEnabled } from '../../utils/inventory-reservations.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL, maxLevel } from '../../utils/game-maximums.js';
 
 const PANEL_ID = 'toolasha-goal-planner-panel';
@@ -983,6 +984,7 @@ class GoalPlannerPanel {
 
         const refresh = button('Refresh', () => this.refresh());
         refresh.title = 'Re-price every plan against the market data loaded now.';
+        if (hasCoarsePointer()) refresh.style.minHeight = '28px';
 
         const close = button('✕', () => this.hide(), {
             background: 'none',

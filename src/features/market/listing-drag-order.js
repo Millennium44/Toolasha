@@ -43,6 +43,9 @@ const CSS = `
     outline: none;
 }
 .mwi-listing-drag-handle:active { cursor: grabbing; }
+@media (pointer: coarse) {
+    .mwi-listing-drag-handle { min-width: 28px; min-height: 28px; }
+}
 tr.mwi-listing-dragging { opacity: 0.45; }
 tr.mwi-listing-drag-over { box-shadow: inset 0 2px rgb(158, 196, 255); }
 `;

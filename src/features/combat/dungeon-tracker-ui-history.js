@@ -31,6 +31,7 @@ import {
     summarizeAttempts,
 } from '../../utils/dungeon-run-result.js';
 import { recordingAttempts } from './dungeon-run-attempt-setting.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 
 /**
  * How many of a group's runs the list actually renders, most recent first.
@@ -743,7 +744,8 @@ class DungeonTrackerUIHistory {
 
         const buttonStyle =
             'background: none; border: 1px solid #555; color: #aaa; border-radius: 2px; ' +
-            'font-size: 9px; padding: 1px 6px; cursor: pointer;';
+            'font-size: 9px; padding: 1px 6px; cursor: pointer;' +
+            (hasCoarsePointer() ? ' min-height: 28px;' : '');
 
         const exportButton = document.createElement('button');
         exportButton.textContent = 'Export';

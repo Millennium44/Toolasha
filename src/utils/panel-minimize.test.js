@@ -239,6 +239,20 @@ describe('attachMinimize', () => {
         expect(ctl.button.nextSibling).toBe(close);
     });
 
+    test.each([
+        [true, '28px'],
+        [false, ''],
+    ])('with a coarse pointer %s, the minimize and close buttons get a minimum side of "%s"', (coarse, side) => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: coarse && query === '(pointer: coarse)' }));
+        const { panel, header, close, bodyEls } = buildPanel();
+        const ctl = attachMinimize({ panel, header, body: bodyEls[0], panelKey: 'k', beforeEl: close });
+        for (const button of [ctl.button, close]) {
+            expect(button.style.minWidth).toBe(side);
+            expect(button.style.minHeight).toBe(side);
+        }
+        vi.unstubAllGlobals();
+    });
+
     test('destroy removes the button', () => {
         const { panel, header, close, bodyEls } = buildPanel();
         const ctl = attachMinimize({ panel, header, body: bodyEls[0], panelKey: 'k', beforeEl: close });
