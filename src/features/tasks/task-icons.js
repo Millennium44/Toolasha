@@ -28,6 +28,7 @@ class TaskIcons {
 
         // Sprite URLs resolved from asset manifest
         this.manifestUrls = {};
+        this.manifestPending = false;
 
         // Cache for detected sprite URLs (avoid repeated DOM queries)
         this.cachedSpriteUrls = {
@@ -154,15 +155,7 @@ class TaskIcons {
         this.observers.push(unregisterTask);
 
         // Fetch all sprite URLs from manifest, then inject monster sprite and re-process
-        assetManifest.fetchManifest().then((urls) => {
-            this.manifestUrls = urls;
-            if (!this.cachedSpriteUrls.monsters) {
-                this.fetchAndInjectMonsterSprite(urls.monsters ? [urls.monsters] : []);
-            }
-            // Re-process now that all sprite URLs are available
-            this.clearAllProcessedMarkers();
-            this.processAllTaskCards();
-        });
+        this.loadManifest();
 
         // Watch for task rerolls via WebSocket
         const questsHandler = (data) => {
@@ -188,6 +181,26 @@ class TaskIcons {
 
         this.observers.push(() => {
             webSocketHook.off('quests_updated', questsHandler);
+        });
+    }
+
+    /**
+     * Ask for the sprite URLs and redraw with them. A failed fetch answers empty and redraws nothing; the
+     * next draw asks again, and the manifest module limits those retries to one a minute.
+     */
+    loadManifest() {
+        if (this.manifestPending) return;
+        this.manifestPending = true;
+        assetManifest.fetchManifest().then((urls) => {
+            this.manifestPending = false;
+            if (Object.keys(urls).length === 0) return;
+            this.manifestUrls = urls;
+            if (!this.cachedSpriteUrls.monsters) {
+                this.fetchAndInjectMonsterSprite(urls.monsters ? [urls.monsters] : []);
+            }
+            // Re-process now that all sprite URLs are available
+            this.clearAllProcessedMarkers();
+            this.processAllTaskCards();
         });
     }
 
@@ -283,6 +296,8 @@ class TaskIcons {
                 return;
             }
         }
+
+        if (Object.keys(this.manifestUrls).length === 0) this.loadManifest();
 
         // Check if combat sprites are loaded and show warning if needed
         this.checkAndShowSpriteWarning();

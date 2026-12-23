@@ -60,7 +60,8 @@ vi.mock('../../core/storage.js', () => ({
         getAllKeys: async (name = 'settings') => Object.keys(store[name] || {}),
     },
 }));
-vi.mock('../../utils/asset-manifest.js', () => ({ default: { fetchManifest: async () => ({}) } }));
+const manifest = vi.hoisted(() => ({ urls: {} }));
+vi.mock('../../utils/asset-manifest.js', () => ({ default: { fetchManifest: async () => manifest.urls } }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 
 const { default: taskIconFilters } = await import('./task-icon-filters.js');
@@ -231,5 +232,23 @@ describe('filter counts', () => {
         expect(taskIconFilters.currentCounts.get('chimerical_den')).toBe(1);
         expect(taskIconFilters.currentCounts.get('sinister_circus')).toBe(2);
         taskIconFilters.filterIcons.clear();
+    });
+});
+
+describe('a sprite sheet fetch that failed', () => {
+    test('the filter bar gets its pictures at a later count update', async () => {
+        taskIconFilters.manifestUrls = {};
+        const icon = taskIconFilters.createFilterIcon('battle', 'Battle', 'combat', () => false, 'misc');
+        taskIconFilters.filterIcons.set('battle', icon);
+        expect(icon.querySelector('svg')).toBeNull();
+
+        manifest.urls = { misc: '/static/misc.svg' };
+        taskIconFilters.updateCounts(document.createElement('div'));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(icon.querySelector('use').getAttribute('href')).toBe('/static/misc.svg#combat');
+        expect(icon.querySelectorAll('svg')).toHaveLength(1);
+        manifest.urls = {};
+        taskIconFilters.cleanup();
     });
 });

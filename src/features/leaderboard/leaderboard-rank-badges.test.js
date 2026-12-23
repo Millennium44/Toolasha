@@ -100,6 +100,7 @@ vi.mock('../../utils/asset-manifest.js', () => ({
     default: {
         getSpriteUrl: async (key) => {
             if (game.spriteGate) await game.spriteGate;
+            if (game.spritesDown) return null;
             return `/static/${key}.svg`;
         },
     },
@@ -144,6 +145,7 @@ describe('leaderboard rank badges', () => {
         game.classHandlers = [];
         game.requests = [];
         game.spriteGate = null;
+        game.spritesDown = false;
         game.recorded = {};
         game.pullListeners = [];
         game.response = { status: 200, text: serverBody('standard', [{ characterName: 'Alice', rank: 3 }]) };
@@ -169,6 +171,25 @@ describe('leaderboard rank badges', () => {
         expect(document.getElementById('toolasha-rank-badge-style')).toBeNull();
         // Only the setting watches exist (type, Steam, mark, prefer-standard, XP tracker), so switching can start it live
         expect(game.settingWatchers).toHaveLength(5);
+    });
+
+    test('a failed sprite fetch is asked for again by the next badge drawn', async () => {
+        game.mode = 'local';
+        game.spritesDown = true;
+        await leaderboardRankBadges.initialize();
+        const el = nameEl('Alice');
+        game.wsHandlers.leaderboard_updated({
+            leaderboardCategory: 'milking',
+            gameModeFilter: 'standard',
+            leaderboard: { rows: [{ name: 'Alice', rank: 7 }] },
+        });
+        await flush();
+        expect(el.nextElementSibling.querySelector('use')).toBeNull();
+
+        game.spritesDown = false;
+        leaderboardRankBadges.decorate(el);
+        await flush();
+        expect(el.nextElementSibling.querySelector('use')).not.toBeNull();
     });
 
     test('a reused name element that switches player gets the new player badge, or none', async () => {

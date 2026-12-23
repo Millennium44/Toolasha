@@ -42,6 +42,7 @@ class TaskIconFilters {
         this.stateLoadKey = null;
         this.isStateLoaded = false;
         this.manifestUrls = {}; // Sprite URLs from asset manifest
+        this.spritesPending = false;
         this.state = {
             battle: true,
             dungeons: {},
@@ -360,24 +361,9 @@ class TaskIconFilters {
         container.style.userSelect = 'none';
         container.title = title;
 
-        // Get sprite URL from manifest
-        const spriteUrl = this.manifestUrls[spriteType] || null;
-
-        // Create SVG icon
-        if (spriteUrl) {
-            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-            svg.setAttribute('width', '24');
-            svg.setAttribute('height', '24');
-            svg.setAttribute('viewBox', '0 0 1024 1024');
-            svg.style.display = 'block';
-            svg.style.transition = 'opacity 0.2s';
-
-            // Create use element with external sprite reference
-            const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-            use.setAttribute('href', `${spriteUrl}#${symbolId}`);
-            svg.appendChild(use);
-            container.appendChild(svg);
-        }
+        container.dataset.spriteType = spriteType;
+        container.dataset.symbolId = symbolId;
+        this.addSprite(container);
 
         // Create count badge
         const countBadge = document.createElement('span');
@@ -403,6 +389,41 @@ class TaskIconFilters {
         this.updateIconState(container, getEnabled());
 
         return container;
+    }
+
+    /**
+     * Put the sprite into a filter icon that has none, once its sheet's URL is known.
+     * @param {HTMLElement} container - A filter icon from {@link createFilterIcon}
+     */
+    addSprite(container) {
+        const spriteUrl = this.manifestUrls[container.dataset.spriteType] || null;
+        if (!spriteUrl || container.querySelector('svg')) return;
+
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('width', '24');
+        svg.setAttribute('height', '24');
+        svg.setAttribute('viewBox', '0 0 1024 1024');
+        svg.style.display = 'block';
+        svg.style.transition = 'opacity 0.2s';
+
+        // Create use element with external sprite reference
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', `${spriteUrl}#${container.dataset.symbolId}`);
+        svg.appendChild(use);
+        container.prepend(svg);
+    }
+
+    /**
+     * Ask again for sprite URLs a failed fetch left out, and fill in the icons. The manifest module limits
+     * the retries to one a minute.
+     */
+    async refreshSprites() {
+        if (this.spritesPending || Object.keys(this.manifestUrls).length > 0) return;
+        this.spritesPending = true;
+        this.manifestUrls = await assetManifest.fetchManifest();
+        this.spritesPending = false;
+        for (const container of this.filterIcons.values()) this.addSprite(container);
+        this.updateAllIconStates();
     }
 
     /**
@@ -492,6 +513,8 @@ class TaskIconFilters {
      * @param {HTMLElement} panel - Task panel container
      */
     updateCounts(panel) {
+        this.refreshSprites();
+
         // Find all task items in the panel
         const taskItems = panel.querySelectorAll(GAME.TASK_CARD);
 

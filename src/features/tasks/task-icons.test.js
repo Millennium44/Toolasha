@@ -47,7 +47,15 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
-vi.mock('../../utils/asset-manifest.js', () => ({ default: { fetchManifest: async () => ({}) } }));
+const manifest = vi.hoisted(() => ({ urls: {}, calls: 0 }));
+vi.mock('../../utils/asset-manifest.js', () => ({
+    default: {
+        fetchManifest: async () => {
+            manifest.calls += 1;
+            return manifest.urls;
+        },
+    },
+}));
 const hiddenDungeons = vi.hoisted(() => new Set());
 vi.mock('./task-icon-filters.js', () => ({
     default: {
@@ -275,5 +283,28 @@ describe('sizing the zone-boss icons', () => {
         hiddenDungeons.add('/actions/combat/b');
         expect(taskIcons.countDungeonsForMonster(MONSTER)).toBe(0);
         hiddenDungeons.clear();
+    });
+});
+
+describe('a sprite sheet fetch that failed', () => {
+    test('is asked for again at the next draw, once, and the card is redrawn', async () => {
+        taskIcons.manifestUrls = {};
+        // Already injected, so the retry does not go on to fetch the monster sheet over the network
+        taskIcons.cachedSpriteUrls.monsters = '/static/media/combat_monsters_sprite.svg';
+        manifest.urls = {};
+        manifest.calls = 0;
+        const card = cardOnBoard('Milking - Cow', ['Go', 'Reroll', '']);
+
+        taskIcons.processAllTaskCards();
+        taskIcons.processAllTaskCards();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(manifest.calls).toBe(1);
+        expect(pictureOf(card)).toBeNull();
+
+        manifest.urls = { items: ITEMS_SPRITE };
+        taskIcons.processAllTaskCards();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(pictureOf(card)).toBe(`${ITEMS_SPRITE}#milk`);
+        manifest.urls = {};
     });
 });
