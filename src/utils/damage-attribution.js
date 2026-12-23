@@ -1080,8 +1080,9 @@ export function attributeTick(tick, state, options) {
             (attacks === beforeAttacks || spent > 0 || !couldCounter(state, struck, hurt, pMap, reflecting));
         // Echo repeats a cast as a second splat on the same tick, with one rise of the
         // caster's counter for both (40 of 614 casts in the capture combat-echo.json is cut from),
-        // so a rise left over beside a cast by somebody with Echo is that cast's
-        if (isTick && unpaid && swings.size === 1 && paid.length) {
+        // so a rise left over beside a cast by somebody with Echo is that cast's. Only with
+        // the caster alone in the tick: anybody else in it may be there for their bleed
+        if (isTick && unpaid && swings.size === 1 && paid.length && present.length === 1) {
             const { swinger } = paid[0];
             if (state.counterStats?.[swinger]?.echo && isCast(state.actions[swinger])) {
                 const echoes = Math.min(unpaid, paid.length);

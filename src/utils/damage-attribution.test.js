@@ -1627,3 +1627,47 @@ describe('health spent on an ability by its own caster', () => {
         expect(events.some((event) => event.isReflect)).toBe(false);
     });
 });
+
+describe('a second splat beside a cast by somebody with Echo', () => {
+    /** One swing by player 0, who has Echo, and two splats of 500 on the monster, with `count` players in the tick */
+    const cast = (count) => {
+        const state = newAttributionState();
+        const players = {};
+        const pMap = {};
+        for (let index = 0; index < count; index++) {
+            players[index] = {
+                preparingAbilityHrid: '/abilities/smack',
+                attackAttemptCounter: 1,
+                damageSplatCounter: 0,
+                combatDetails: { combatStats: index === 0 ? { echo: 0.1 } : {} },
+            };
+            pMap[index] = { cHP: 100, atkCounter: index === 0 ? 2 : 1, dmgCounter: 0 };
+            state.playersAtk[index] = 1;
+        }
+        noteActions(state, players);
+        state.monstersHP = { 0: 5000 };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1 });
+        const mMap = { 0: { cHP: 4000, atkCounter: 1, dmgCounter: 2, critCounter: 0 } };
+        const dealt = {};
+        for (const event of attributeTick({ mMap, pMap }, state)) {
+            dealt[event.playerIndex] = (dealt[event.playerIndex] || 0) + event.amount;
+        }
+        return dealt;
+    };
+
+    test('is theirs when nobody else is in the tick', () => {
+        expect(cast(1)).toEqual({ 0: 1000 });
+    });
+
+    test('is the other player’s bleed in a tick of two', () => {
+        expect(cast(2)).toEqual({ 0: 500, 1: 500 });
+    });
+
+    test('is a bleed split between everybody in a crowd', () => {
+        const dealt = cast(20);
+        expect(dealt[0]).toBeCloseTo(525);
+        expect(dealt[19]).toBeCloseTo(25);
+    });
+});
