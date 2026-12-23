@@ -194,6 +194,12 @@ describe('mergeTally and a sync fold', () => {
         expect(mergeTally(peer, file, 'replace')).toEqual(file);
     });
 
+    test('an append leaves out the file’s own stamp for a chest not held', () => {
+        const added = mergeTally({}, { '/items/small_chest': { opened: 3, loot: {}, since: 9000 } }, 'append');
+        const elsewhere = { '/items/small_chest': { opened: 9, loot: {} } };
+        expect(mergeStoredTally(elsewhere, added)['/items/small_chest'].opened).toBe(9);
+    });
+
     test('an append keeps the stamp a reset left on the held bucket', () => {
         const held = { '/items/small_chest': { opened: 0, loot: {}, since: 9000 } };
         const merged = mergeTally(held, file, 'append');

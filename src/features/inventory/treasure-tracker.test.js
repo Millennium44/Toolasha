@@ -1188,30 +1188,143 @@ describe('the ledger survives a read that cannot be made', async () => {
         expect(stored()[CHEST].since).toBeGreaterThan(0);
     });
 
-    test('an import that adds keeps chests stored behind memory', async () => {
+    describe('an import that adds', () => {
         const OTHER = '/items/other_chest';
-        treasureTracker.tally = { [CHEST]: { opened: 4, loot: { '/items/coin': 40 } } };
-        treasureTracker.ledger.set(treasureTracker.tally);
-        // Another tab counted a chest this one has not read
-        storageMock.storeFor('settings').set(KEY, {
-            [CHEST]: { opened: 4, loot: { '/items/coin': 40 } },
-            [OTHER]: { opened: 9, loot: {} },
-        });
-        const file = { format: 'toolasha-treasure', chests: { [CHEST]: { opened: 10, loot: { '/items/coin': 100 } } } };
-        const picker = document.createElement('input');
-        Object.defineProperty(picker, 'files', { value: [{ text: async () => JSON.stringify(file) }] });
-        picker.click = () => {};
-        const create = vi.spyOn(document, 'createElement').mockReturnValueOnce(picker);
-        treasureTracker._importHistory();
-        create.mockRestore();
-        choice.answer = null;
-        picker.dispatchEvent(new Event('change'));
-        await vi.waitFor(() => expect(choice.answer).toBeTypeOf('function'));
-        choice.answer('append');
-        await vi.waitFor(() => expect(stored()[CHEST].opened).toBe(14));
+        const hold = (opened) => {
+            treasureTracker.tally = { [CHEST]: { opened, loot: { '/items/coin': opened * 10 } } };
+            treasureTracker.ledger.set(treasureTracker.tally);
+        };
+        const store = (tally) => storageMock.storeFor('settings').set(KEY, tally);
+        const settle = async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            await treasureTracker.ledger.flushed();
+        };
 
-        expect(stored()[CHEST].loot['/items/coin']).toBe(140);
-        expect(stored()[OTHER].opened).toBe(9);
+        /** Pick a file in the panel's own importer, up to its question */
+        const fromFile = async (chests) => {
+            const picker = document.createElement('input');
+            const text = async () => JSON.stringify({ format: 'toolasha-treasure', chests });
+            Object.defineProperty(picker, 'files', { value: [{ text }] });
+            picker.click = () => {};
+            const create = vi.spyOn(document, 'createElement').mockReturnValueOnce(picker);
+            choice.answer = null;
+            treasureTracker._importHistory();
+            create.mockRestore();
+            picker.dispatchEvent(new Event('change'));
+            await vi.waitFor(() => expect(choice.answer).toBeTypeOf('function'));
+        };
+        /** The same through Edible Tools' storage, one chest */
+        const fromEdible = async (chests) => {
+            const { opened, loot } = chests[CHEST];
+            const data = {
+                'Chimerical Chest': {
+                    总计开箱数量: opened,
+                    获得物品: { 'Known Thing': { 数量: loot['/items/known'] } },
+                },
+            };
+            window.localStorage.setItem(
+                'Edible_Tools',
+                JSON.stringify({ Chest_Open_Data: { 'char-1': { 开箱数据: data } } })
+            );
+            choice.answer = null;
+            treasureTracker._importEdibleTools();
+            await vi.waitFor(() => expect(choice.answer).toBeTypeOf('function'));
+        };
+        const ten = { [CHEST]: { opened: 10, loot: { '/items/known': 3 } } };
+
+        beforeEach(() => {
+            window.alert = vi.fn();
+        });
+        afterEach(() => {
+            window.localStorage.removeItem('Edible_Tools');
+            dm.characterId = 'char-1';
+            choice.answer = null;
+        });
+
+        test.each([
+            ['a file', fromFile],
+            ['Edible Tools', fromEdible],
+        ])('%s: counts onto what another tab stored, other chests kept', async (_name, ask) => {
+            hold(4);
+            store({ [CHEST]: { opened: 9, loot: { '/items/coin': 90 } }, [OTHER]: { opened: 2, loot: {} } });
+            await ask(ten);
+            choice.answer('append');
+            await settle();
+
+            expect(stored()[CHEST]).toMatchObject({ opened: 19, loot: { '/items/coin': 90, '/items/known': 3 } });
+            expect(stored()[OTHER].opened).toBe(2);
+            expect(treasureTracker.tally[CHEST].opened).toBe(19);
+        });
+
+        test.each([
+            ['a file', fromFile],
+            ['Edible Tools', fromEdible],
+        ])('%s: counts from zero after another tab reset the chest', async (_name, ask) => {
+            hold(4);
+            store({ [CHEST]: { opened: 0, loot: {}, since: 5000 } });
+            await ask(ten);
+            choice.answer('append');
+            await settle();
+            expect(stored()[CHEST]).toMatchObject({ opened: 10, since: 5000 });
+        });
+
+        test('a file’s own reset stamp does not beat a larger stored count', async () => {
+            treasureTracker.tally = {};
+            store({ [CHEST]: { opened: 9, loot: {} } });
+            await fromFile({ [CHEST]: { opened: 3, loot: {}, since: 9000 } });
+            choice.answer('append');
+            await settle();
+            expect(stored()[CHEST].opened).toBe(12);
+        });
+
+        test('a second add, and a chest opened, while the first is reading each count once', async () => {
+            hold(4);
+            store({ [CHEST]: { opened: 9, loot: { '/items/coin': 90 } } });
+            let release;
+            storageMock.delays.set(KEY, new Promise((resolve) => (release = resolve)));
+            await fromFile(ten);
+            choice.answer('append');
+            await fromFile(ten);
+            choice.answer('append');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            open(1);
+            storageMock.delays.clear();
+            release();
+            await settle();
+            await settle();
+
+            // 9 stored takes in this tab's 4 and its one opening by the larger count, then ten twice
+            expect(stored()[CHEST].opened).toBe(29);
+            expect(treasureTracker.tally[CHEST].opened).toBe(29);
+        });
+
+        test('a ledger that cannot be read refuses the import and says so', async () => {
+            hold(4);
+            store({ [CHEST]: { opened: 9, loot: {} } });
+            storageMock.unavailable = true;
+            await fromFile(ten);
+            choice.answer('append');
+            await settle();
+            expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
+            expect(treasureTracker.tally[CHEST].opened).toBe(4);
+            expect(stored()[CHEST].opened).toBe(9);
+        });
+
+        test('a character switch during the read leaves both ledgers alone', async () => {
+            hold(4);
+            store({ [CHEST]: { opened: 9, loot: {} } });
+            let release;
+            storageMock.delays.set(KEY, new Promise((resolve) => (release = resolve)));
+            await fromFile(ten);
+            choice.answer('append');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            dm.characterId = 'char-2';
+            release();
+            await settle();
+            expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('switched characters'));
+            expect(stored()[CHEST].opened).toBe(9);
+            expect(storageMock.storeFor('settings').has('treasureTally_char-2')).toBe(false);
+        });
     });
 
     test('a reset is the write that means to lose counts, and does', async () => {

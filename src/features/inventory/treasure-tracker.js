@@ -2395,13 +2395,12 @@ class TreasureTracker {
                 if (!mode) return;
                 if (!this._answerStillApplies(owner)) return;
 
-                this.tally = mergeTally(this.tally, read.tally, mode, Date.now());
+                if (!(await this._applyImport(read.tally, mode, owner))) return;
                 if (Object.keys(read.settings || {}).length) {
                     this.settings = { ...this.settings, ...read.settings };
                     this._saveSettings();
                     this._refreshToggles();
                 }
-                this._save({ replace: mode !== 'append' });
                 this._render();
             } catch (error) {
                 console.error('[TreasureTracker] Import failed:', error);
@@ -2409,6 +2408,40 @@ class TreasureTracker {
             }
         });
         input.click();
+    }
+
+    /**
+     * Put an imported ledger into the one held and save it.
+     *
+     * An add counts onto what is held, so what is held has to be the whole count first: another tab may have
+     * stored more openings, or a reset, that this one has not read. The stored ledger is folded in before the
+     * add. A ledger that cannot be read refuses the import, since a sum on a stale count is folded by the larger
+     * number later and would lose openings.
+     *
+     * The add itself runs in one step after the read, on `this.tally` as it is then, so a chest opened or a
+     * second import confirmed while the read was out is counted once.
+     *
+     * @param {Object} incoming - The imported tally
+     * @param {string} mode - `'append'` or `'replace'`
+     * @param {{generation: number, charId: string|null}} owner - Taken before the import began
+     * @returns {Promise<boolean>} Whether it was imported; the player has been told when it was not
+     */
+    async _applyImport(incoming, mode, owner) {
+        if (mode === 'append') {
+            const replaced = this._replaced;
+            this.ledger.set(this.tally);
+            const readable = await this.ledger.load();
+            if (!this._answerStillApplies(owner)) return false;
+            if (!readable) {
+                window.alert('Your saved chest history could not be read, so nothing was imported. Try again.');
+                return false;
+            }
+            // A delete or replacing import confirmed during the read is the newest word; the read predates it
+            if (replaced === this._replaced) this.tally = mergeStoredTally(this.ledger.get(), this.tally);
+        }
+        this.tally = mergeTally(this.tally, incoming, mode, Date.now());
+        this._save({ replace: mode !== 'append' });
+        return true;
     }
 
     /**
@@ -2484,8 +2517,7 @@ class TreasureTracker {
             if (!mode) return;
             if (!this._answerStillApplies(owner)) return;
 
-            this.tally = mergeTally(this.tally, tally, mode, Date.now());
-            this._save({ replace: mode !== 'append' });
+            if (!(await this._applyImport(tally, mode, owner))) return;
             this._render();
         } catch (error) {
             console.error('[TreasureTracker] Edible Tools import failed:', error);

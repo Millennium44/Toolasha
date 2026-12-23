@@ -202,7 +202,10 @@ export function mergeTally(current, incoming, mode = 'replace', now = undefined)
     for (const [chestHrid, entry] of Object.entries(incoming || {})) {
         const existing = merged[chestHrid];
         if (!existing) {
-            merged[chestHrid] = entry;
+            // Without the file's own reset stamp: these are added counts, and a stamp would let them win whole
+            // over a larger count stored elsewhere
+            merged[chestHrid] = { ...entry };
+            delete merged[chestHrid].since;
             continue;
         }
 
