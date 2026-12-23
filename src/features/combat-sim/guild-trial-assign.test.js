@@ -152,6 +152,44 @@ describe('optimizeTrialAssignment', () => {
         expect(result.members.find((m) => m.id === '5').hasRate).toBe(false);
     });
 
+    test('equal members already placed well are not told to trade places', () => {
+        const members = [MILKING, MILKING, CRAFTING, CRAFTING].map((current, i) =>
+            member(String(i), { [CRAFTING]: strong, [MILKING]: strong }, { current })
+        );
+        const result = optimizeTrialAssignment({ trials: [CRAFTING, MILKING], cap: 2, baseWork: 40000, members });
+        expect(result.moves).toEqual([]);
+        expect(result.totalPoints).toBeCloseTo(result.currentPoints, 9);
+    });
+
+    test('never recommends a sheet that scores below the current sign-ups', () => {
+        const trials = [CRAFTING, MILKING, '/guild_skilling/alchemy'];
+        let state = 7;
+        const random = () => (state = (state * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        for (let round = 0; round < 6; round++) {
+            const members = Array.from({ length: 70 }, (_, i) =>
+                member(
+                    String(i),
+                    Object.fromEntries(
+                        trials.map((hrid) => [
+                            hrid,
+                            rateInputFromLevel(60 + Math.floor(random() * 70), { efficiency: 0.6, actionSeconds: 7 }),
+                        ])
+                    ),
+                    { inCombat: random() < 0.5 }
+                )
+            );
+            const problem = { trials, cap: 20 + (round % 5), baseWork: 40000, members };
+            // What the guild signed up for: a longer search's answer from another seed
+            const signedUp = optimizeTrialAssignment({ ...problem, seed: 99, restarts: 12 });
+            const current = new Map(signedUp.members.map((m) => [m.id, m.trialHrid]));
+            const result = optimizeTrialAssignment({
+                ...problem,
+                members: members.map((m) => ({ ...m, current: current.get(m.id) })),
+            });
+            expect(result.totalPoints).toBeGreaterThanOrEqual(result.currentPoints - 1e-6);
+        }
+    });
+
     test('reports current points and the moves from the current sheet', () => {
         const result = optimizeTrialAssignment({
             trials: [CRAFTING, MILKING],
