@@ -80,7 +80,10 @@ class MarketplaceShortcuts {
         document.addEventListener('click', this.closeHandler);
 
         this.escapeHandler = (event) => {
-            if (event.key === 'Escape') this.closeAllDropdowns();
+            if (event.key !== 'Escape') return;
+            // Spent on an open dropdown: a panel behind it stays open
+            if ([...this.dropdowns].some((wrapper) => wrapper._isDropdownOpen?.())) event.preventDefault();
+            this.closeAllDropdowns();
         };
         document.addEventListener('keydown', this.escapeHandler);
     }

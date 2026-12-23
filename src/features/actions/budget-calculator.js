@@ -172,6 +172,9 @@ function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
     return { n, materials, unitMaterials, unresolvedMaterials: unresolvedForN(n + 1) };
 }
 
+/** Detaches the open breakdown's Escape listener; null while none is open */
+let dropBreakdownEscape = null;
+
 /**
  * Show the breakdown modal for a budget calculation result.
  * @param {number} budget - The budget entered
@@ -180,6 +183,7 @@ function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
 function showBreakdownModal(budget, result) {
     // Remove any existing modal
     document.getElementById('mwi-budget-modal-overlay')?.remove();
+    dropBreakdownEscape?.();
 
     const overlay = document.createElement('div');
     overlay.id = 'mwi-budget-modal-overlay';
@@ -383,8 +387,12 @@ function showBreakdownModal(budget, result) {
     };
     const close = () => {
         overlay.remove();
-        document.removeEventListener('keydown', onEsc);
+        dropBreakdownEscape?.();
         release(RESERVATION_OWNER);
+    };
+    dropBreakdownEscape = () => {
+        document.removeEventListener('keydown', onEsc);
+        dropBreakdownEscape = null;
     };
     overlay.querySelector('#mwi-budget-modal-close').addEventListener('click', close);
     overlay.addEventListener('click', (e) => {
@@ -635,6 +643,7 @@ class BudgetCalculator {
 
             document.querySelectorAll(`#${UI_ID}`).forEach((el) => el.remove());
             document.getElementById('mwi-budget-modal-overlay')?.remove();
+            dropBreakdownEscape?.();
             // The modal is gone by any of its three routes plus this one, and the
             // claim behind it goes with it every time
             release(RESERVATION_OWNER);
