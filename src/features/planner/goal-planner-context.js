@@ -866,6 +866,8 @@ function createVolumeBounds(measured) {
     );
 
     let checked = measured.ironCow;
+    /** Every rate was asked about and nothing was known: a volume the training turns up later does not unsay it */
+    let ranOut = false;
     let batchSize = VOLUME_BATCH;
     let ranked = null;
     let floor = Number.POSITIVE_INFINITY;
@@ -873,7 +875,7 @@ function createVolumeBounds(measured) {
 
     /** One known volume for the pool in use, from this pricing or an earlier one, is a market being checked */
     function noteWhetherChecked() {
-        if (checked || !anyVolumeMeasured()) return;
+        if (checked || ranOut || !anyVolumeMeasured()) return;
         checked = true;
         ranked = null;
     }
@@ -944,6 +946,7 @@ function createVolumeBounds(measured) {
                 if (!checked) batchSize = Math.min(batchSize * 2, VOLUME_BATCH_MAX);
                 return { done: false };
             }
+            ranOut = !checked;
             const sales = checked
                 ? [...trainingRead].map((actionHrid) => unsettledSales.get(actionHrid)).filter(Boolean)
                 : [...unsettledSales.values()];

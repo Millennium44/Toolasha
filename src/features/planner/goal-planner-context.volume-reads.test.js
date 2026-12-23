@@ -8,7 +8,7 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ character: 'char1', actionDetailMap: {}, onProfit: null }));
+const game = vi.hoisted(() => ({ character: 'char1', actionDetailMap: {}, onProfit: null, stock: [] }));
 const history = vi.hoisted(() => ({ asked: [], perDay: {}, onAsk: null }));
 
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => {
@@ -50,9 +50,9 @@ vi.mock('./combat-rates.js', () => ({ loadCombatRates: async () => ({ rates: [],
 vi.mock('../actions/gathering-profit.js', () => ({
     calculateGatheringProfit: async (hrid) => {
         game.onProfit?.(hrid);
-        const { price, item } = game.actionDetailMap[hrid].fixture;
+        const { price, item, loss } = game.actionDetailMap[hrid].fixture;
         return {
-            profitPerHour: price * 100,
+            profitPerHour: loss ? -1 : price * 100,
             revenuePerHour: price * 100,
             excludeSellTax: true,
             marketTax: 0,
@@ -61,7 +61,7 @@ vi.mock('../actions/gathering-profit.js', () => ({
     },
 }));
 vi.mock('../actions/production-profit.js', () => ({ calculateProductionProfit: async () => null }));
-vi.mock('../alchemy/alchemy-rankings.js', () => ({ alchemyGoldRatesSliced: async () => [] }));
+vi.mock('../alchemy/alchemy-rankings.js', () => ({ alchemyGoldRatesSliced: async () => game.stock }));
 vi.mock('../market/mooket/market-history-api.js', () => ({
     default: {
         fetchHistory: async (itemHrid) => {
@@ -100,7 +100,8 @@ vi.mock('../../utils/experience-calculator.js', () => ({
 }));
 
 const { buildPlannerContext, planWithVolumes } = await import('./goal-planner-context.js');
-const { resetLiquidityCache } = await import('./market-liquidity.js');
+const { applyLiquidityLimits, resetLiquidityCache } = await import('./market-liquidity.js');
+const { planGoals } = await import('./goal-planner.js');
 
 const PER_SKILL = 40;
 const GOLD = { id: 'gold', type: 'gold', amount: 5_000_000, createdAt: 1 };
@@ -123,11 +124,31 @@ async function planWithEverythingBounded(goals) {
     return { plans: withoutClock(plans), context };
 }
 
+/** The plans over a ranking bounded in one sweep by the market module alone, none of the planner's own bounding */
+async function planOverOneSweep(goals) {
+    resetLiquidityCache();
+    const context = await buildPlannerContext();
+    const { rates } = await applyLiquidityLimits(context.goldRates());
+    return withoutClock(planGoals(goals, { ...context, goldRates: () => rates }));
+}
+
+/** A held stack that sells for `goldPerHour` until its `gold` is gone */
+const heldStack = (name, goldPerHour, gold) => ({
+    actionHrid: '/actions/alchemy/coinify',
+    itemHrid: `/items/${name}`,
+    label: `Coinify ${name}`,
+    goldPerHour,
+    kind: 'alchemy',
+    sustainable: { gold, goldPerUnit: gold / 10, units: 10, unitLabel: name, verb: 'Coinify' },
+    sells: [{ itemHrid: `/items/${name}`, name, unitsPerHour: 100 }],
+});
+
 const withoutClock = (plans) => plans.map(({ computedAt: _computedAt, ...plan }) => plan);
 
 beforeEach(() => {
     game.character = 'char1';
     game.onProfit = null;
+    game.stock = [];
     game.actionDetailMap = {};
     for (const skill of ['milking', 'foraging']) {
         for (let n = 1; n <= PER_SKILL; n += 1) {
@@ -164,6 +185,30 @@ describe('the volumes a plan asks for', () => {
         expect(plans[0].steps[0].details.rate.goldPerHour).toBe(19_000);
         expect(asked).toBeLessThanOrEqual(18);
         expect(history.asked.length - asked).toBe(2 * PER_SKILL);
+    });
+
+    test('a listed alternative that barely trades is cut, though the method above it covers the goal', async () => {
+        // Quoted third and fourth; what replaces them in the list was quoted below them
+        for (const item of ['foraging_39', 'foraging_40', 'milking_37']) history.perDay[`/items/${item}`] = 24;
+        const { plans } = await planWithVolumes(() => [GOLD], await buildPlannerContext());
+
+        const listed = plans[0].steps[0].details.alternatives.map((rate) => rate.actionHrid);
+        expect(listed).not.toContain('/actions/foraging/39');
+        expect(withoutClock(plans)).toEqual(await planOverOneSweep([GOLD]));
+    });
+
+    test('a goal that runs through more stacks than it lists has every one of them bounded', async () => {
+        game.stock = Array.from({ length: 9 }, (_, n) => heldStack(`stack_${n}`, 100_000 - n * 1000, 200_000));
+        history.perDay['/items/stack_6'] = 24;
+        history.perDay['/items/stack_7'] = 1200;
+        const first = { ...GOLD, amount: 1_500_000 };
+        // Alone, and then with a goal below it that finds those stacks spent
+        for (const goals of [[first], [first, { ...GOLD, id: 'second', amount: 1_600_000 }]]) {
+            resetLiquidityCache();
+            const { plans } = await planWithVolumes(() => goals, await buildPlannerContext());
+            expect(plans[0].steps[0].details.legs.length).toBeGreaterThan(5);
+            expect(withoutClock(plans)).toEqual(await planOverOneSweep(goals));
+        }
     });
 
     test('a coin goal nothing can fill reads, and asks about, the whole ranking', async () => {
@@ -205,6 +250,18 @@ describe('the volumes a plan asks for', () => {
 
         expect(new Set(history.asked).size).toBe(2 * PER_SKILL);
         expect(context.rateNotes.join(' ')).toContain('Market volume is not being checked');
+    });
+
+    test('a volume only the training turns up does not unsay that no rate was checked', async () => {
+        // Milking 1 loses money, so it is trained but never earns: its milk is asked about by the training alone
+        history.perDay = { default: null, '/items/milking_1': 240 };
+        game.actionDetailMap['/actions/milking/1'].fixture.loss = true;
+        const context = await buildPlannerContext();
+        await planWithVolumes(() => [GOLD, MILKING], context);
+
+        expect(history.asked).toContain('/items/milking_1');
+        expect(context.rateNotes.join(' ')).toContain('Market volume is not being checked');
+        expect(context.goldRates().some((rate) => rate.limits?.length)).toBe(false);
     });
 
     test('planning again on the same prices asks only about what a new goal reads', async () => {
