@@ -441,6 +441,17 @@ export const outcomeMethods = {
     },
 
     /**
+     * Take the supply counts the login carries as the first sighting. The rooms seen before a reload are stored
+     * but the counts were not, so a room lost before it and shrouded in the first update after it read as won.
+     * Has to run before that update: the character data holds the update itself from then on.
+     */
+    seedOutcomeSupplies() {
+        const characterData = dataManager.characterData;
+        const labyrinth = characterData?.characterLabyrinth || characterData?.labyrinth;
+        if (!this._outcomeSupplies && labyrinth?.isActive === true) this._outcomeSupplies = supplySighting(labyrinth);
+    },
+
+    /**
      * Fold the current floor into the running record of how fights went.
      * @param {Object} labyrinth - The labyrinth payload, for its grid and floor
      */

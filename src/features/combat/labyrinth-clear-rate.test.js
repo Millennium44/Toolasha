@@ -1733,6 +1733,60 @@ describe('per-character fight outcomes', () => {
         expect(labyrinthClearRate.observedOutcome('/monsters/wark', 200)).toMatchObject({ attempts: 1, clears: 1 });
     });
 
+    test('a room lost before a reload and shrouded in the first update after it is no win', async () => {
+        const run = (room, shroudCount) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            isActive: true,
+            torchCount: 40,
+            shroudCount,
+            roomData: [[room]],
+        });
+        const lost = { monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount: 1 };
+        const cleared = { roomType: '', recommendedLevel: 0, isCleared: true };
+        await labyrinthClearRate.recordOutcomes(run(lost, 3));
+
+        // The reload: memory goes, the login carries the run as it stands
+        labyrinthClearRate.forgetOutcomes();
+        dataManagerMock.characterData = { labyrinth: run(lost, 3) };
+        onTestFinished(() => {
+            // The mocked observer hands back no unsubscribe
+            labyrinthClearRate.unregisterHandlers = [];
+            labyrinthClearRate.disable();
+            dataManagerMock.characterData = null;
+        });
+        labyrinthClearRate.initialize();
+        await labyrinthClearRate.recordOutcomes(run(cleared, 2));
+
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+    });
+
+    test('a room won by torch in the first update after a reload is still a win', async () => {
+        const run = (room, torchCount) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            isActive: true,
+            torchCount,
+            shroudCount: 3,
+            roomData: [[room]],
+        });
+        const entered = { monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount: 1 };
+        await labyrinthClearRate.recordOutcomes(run(entered, 40));
+
+        labyrinthClearRate.forgetOutcomes();
+        dataManagerMock.characterData = { labyrinth: run(entered, 40) };
+        onTestFinished(() => {
+            // The mocked observer hands back no unsubscribe
+            labyrinthClearRate.unregisterHandlers = [];
+            labyrinthClearRate.disable();
+            dataManagerMock.characterData = null;
+        });
+        labyrinthClearRate.initialize();
+        await labyrinthClearRate.recordOutcomes(run({ roomType: '', recommendedLevel: 0, isCleared: true }, 40));
+
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 1 });
+    });
+
     test('a reset is the one overwrite: it drops what is stored', async () => {
         db.map.set('settings:labyrinthFightOutcomes_me', {
             version: 2,

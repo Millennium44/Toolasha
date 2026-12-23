@@ -495,6 +495,7 @@ class LabyrinthClearRate {
             if (isFromActiveSocket(context)) this.onLabyrinthUpdated(data);
         };
         webSocketHook.on('labyrinth_updated', this.wsHandler);
+        this.seedOutcomeSupplies();
 
         // Settings fire for every character-setting change — including editing a
         // skip threshold in the automation panel itself — so recommendations are
