@@ -480,10 +480,10 @@ class DecomposeHistoryTracker {
         const decomposeItems = itemDetails?.alchemyDetail?.decomposeItems || [];
         const validOutputHrids = new Set(decomposeItems.map((entry) => entry.itemHrid));
 
-        // Build a map of expected count per output for value calculation
+        // Items of each output one success yields. Summed: a charm's table lists the charm below it twice
         const expectedCountMap = {};
         for (const entry of decomposeItems) {
-            expectedCountMap[entry.itemHrid] = entry.count || 1;
+            expectedCountMap[entry.itemHrid] = (expectedCountMap[entry.itemHrid] || 0) + (entry.count || 1);
         }
 
         // Every row is noted so the ledger has a baseline for next time; only
