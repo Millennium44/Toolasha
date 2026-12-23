@@ -2004,7 +2004,7 @@ export const settingsGroups = {
                 label: 'Risk of Ruin: Monte Carlo trial count',
                 type: 'text',
                 default: '10000',
-                help: 'Higher trial counts give a more precise probability estimate at the cost of a slower calculation.',
+                help: 'Higher trial counts give a more precise probability estimate at the cost of a slower calculation. At most 100,000.',
                 requires: 'riskOfRuin',
             },
         },

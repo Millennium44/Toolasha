@@ -935,6 +935,8 @@ describe('sell-depth context ownership', () => {
         ['0', 10000],
         ['lots', 10000],
         ['', 10000],
+        ['100m', 100000],
+        ['100,001', 100000],
     ])('a trial count typed as "%s" runs %i trials', async (typed, trials) => {
         const original = config.getSettingValue.getMockImplementation();
         config.getSettingValue.mockImplementation((key, fallback) => (key === 'riskOfRuin_trials' ? typed : fallback));
@@ -944,6 +946,19 @@ describe('sell-depth context ownership', () => {
             config.getSettingValue.mockImplementation(original);
         }
         expect(simulateRuinAsync.mock.lastCall[0].trials).toBe(trials);
+    });
+
+    test('a count over the maximum says so in the status line', async () => {
+        const original = config.getSettingValue.getMockImplementation();
+        config.getSettingValue.mockImplementation((key, fallback) => (key === 'riskOfRuin_trials' ? '100m' : fallback));
+        try {
+            await startRun();
+        } finally {
+            config.getSettingValue.mockImplementation(original);
+        }
+        expect(document.getElementById('mwi-ror-status').textContent).toBe(
+            '100,000 trials simulated (the maximum; 100,000,000 set).'
+        );
     });
 
     test('teardown withdraws the context and has the widget redraw', async () => {

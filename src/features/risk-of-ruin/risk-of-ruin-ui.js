@@ -92,12 +92,20 @@ function getCoinBalance() {
 }
 
 /**
+ * The most trials one run simulates. Sized so enhancing, transmute and a 100-chest run at the maximum
+ * take seconds per worker, far inside the pool's 120 s task limit.
+ */
+const MAX_TRIALS = 100000;
+
+/**
  * The trial count from its free-text setting, read like the panel's gold box ("100,000", "100k").
- * @returns {number} A whole number of at least 1; the default for anything unusable
+ * @returns {{trials: number, asked: number}} `trials` is what runs: at least 1, at most `MAX_TRIALS`,
+ *   the default for anything unusable. `asked` is the count before the maximum.
  */
 function getTrialCount() {
-    const trials = Math.floor(parseItemCount(config.getSettingValue('riskOfRuin_trials'), 0));
-    return trials >= 1 ? trials : 10000;
+    const typed = Math.floor(parseItemCount(config.getSettingValue('riskOfRuin_trials'), 0));
+    const asked = typed >= 1 ? typed : 10000;
+    return { trials: Math.min(asked, MAX_TRIALS), asked };
 }
 
 /**
@@ -788,7 +796,7 @@ class RiskOfRuinUI {
         const results = this.panel.querySelector('#mwi-ror-results');
         const mode = this.panel.querySelector('#mwi-ror-mode').value;
         const startingBalance = parseItemCount(this.panel.querySelector('#mwi-ror-bankroll').value, 0);
-        const trials = getTrialCount();
+        const { trials, asked } = getTrialCount();
         const rngSeed = Math.floor(Math.random() * 2 ** 31);
 
         let simModel;
@@ -990,7 +998,8 @@ class RiskOfRuinUI {
         }
         this._renderDepthCapTrackingNote(results, detailInfo);
         this._renderDetails(results, detailInfo, startingBalance, maxSinglePossibleLoss, minActions);
-        status.textContent = `${formatWithSeparator(trials)} trials simulated.`;
+        const capped = asked > trials ? ` (the maximum; ${formatWithSeparator(asked)} set)` : '';
+        status.textContent = `${formatWithSeparator(trials)} trials simulated${capped}.`;
     }
 
     /**
