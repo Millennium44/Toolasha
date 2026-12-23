@@ -155,6 +155,23 @@ describe('snapshotSubjects', () => {
 });
 
 describe('briefingFromSnapshot', () => {
+    const DAY = 24 * HOUR;
+    const guildSnapshot = (at, guild) => ({ at, facts: { guild } });
+
+    test.each([true, false])('a guild signup (%s) is dropped once the week it was for is over', (signedUp) => {
+        const weekStart = Date.parse('2026-11-02T00:00:00Z');
+        const guild = { signedUp, trialName: null, weekStartAt: '2026-11-02T00:00:00Z' };
+        const snapshot = guildSnapshot(weekStart + 6 * DAY, guild);
+        expect(briefingFromSnapshot(snapshot, weekStart + 7 * DAY - 1).lines).toHaveLength(1);
+        expect(briefingFromSnapshot(snapshot, weekStart + 7 * DAY).lines).toEqual([]);
+    });
+
+    test('a signup recorded without its week lasts at most a week', () => {
+        const snapshot = guildSnapshot(NOW - 30 * DAY, { signedUp: true, trialName: 'eyes' });
+        expect(briefingFromSnapshot(snapshot, NOW).lines).toEqual([]);
+        expect(briefingFromSnapshot(snapshot, NOW - 25 * DAY).lines).toHaveLength(1);
+    });
+
     test('builds against the snapshot’s clock, then ages the result', () => {
         const snapshot = {
             at: NOW - 2 * HOUR,

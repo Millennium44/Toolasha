@@ -357,12 +357,12 @@ describe('collectFacts', () => {
 
     test('a signup from a previous week is not a signup', () => {
         game.guildMeta = { week: '2024-W10', signupWeekStartAt: '2024-W09', signedUpCombatTrialHrid: '/trial/x' };
-        expect(collectFacts().guild).toEqual({ signedUp: false, trialName: null });
+        expect(collectFacts().guild).toEqual({ signedUp: false, trialName: null, weekStartAt: '2024-W10' });
     });
 
     test('this week signup reports the trial', () => {
         game.guildMeta = { week: '2024-W10', signupWeekStartAt: '2024-W10', signedUpCombatTrialHrid: '/trial/eyes' };
-        expect(collectFacts().guild).toEqual({ signedUp: true, trialName: 'eyes' });
+        expect(collectFacts().guild).toEqual({ signedUp: true, trialName: 'eyes', weekStartAt: '2024-W10' });
     });
 
     test('no guild bundle means nothing is claimed about the trial', () => {

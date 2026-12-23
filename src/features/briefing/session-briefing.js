@@ -626,7 +626,7 @@ export function labyrinthFact(forecast) {
  * empty copy that answers "not signed up" to everything.
  *
  * @param {string|null} characterId - Who to ask about
- * @returns {{signedUp: boolean, trialName: string|null}|null} Null when it cannot be said
+ * @returns {{signedUp: boolean, trialName: string|null, weekStartAt?: string}|null} Null when it cannot be said
  */
 export function readGuildTrial(characterId) {
     const tracker = guildXpTracker();
@@ -638,13 +638,14 @@ export function readGuildTrial(characterId) {
     // A signup from a previous week is not a signup; the tracker stamps the
     // week it was seen in so a stale one can be told apart from none
     const weekStart = tracker.getCurrentWeekStartAt?.();
+    const week = weekStart ? { weekStartAt: weekStart } : {};
     if (weekStart && meta.signupWeekStartAt && meta.signupWeekStartAt !== weekStart) {
-        return { signedUp: false, trialName: null };
+        return { signedUp: false, trialName: null, ...week };
     }
 
     const hrid = meta.signedUpCombatTrialHrid || meta.signedUpSkillingTrialHrid || null;
-    if (!hrid) return { signedUp: false, trialName: null };
-    return { signedUp: true, trialName: String(hrid).split('/').pop() || null };
+    if (!hrid) return { signedUp: false, trialName: null, ...week };
+    return { signedUp: true, trialName: String(hrid).split('/').pop() || null, ...week };
 }
 
 /**

@@ -171,6 +171,8 @@ export function gatherSnapshotFacts(characterId, now, sources = {}) {
     const trial = attempt('the guild trial signup', () => guild(characterId));
     if (trial && trial.signedUp !== null && trial.signedUp !== undefined) {
         facts.guild = { signedUp: Boolean(trial.signedUp), trialName: shortName(trial.trialName) };
+        // Which week the signup was for, so a reader in a later one can tell
+        if (typeof trial.weekStartAt === 'string') facts.guild.weekStartAt = trial.weekStartAt;
     }
 
     const maze = attempt('the labyrinth entries', () => labyrinthFact(labyrinth({ characterInfo: info, now })));

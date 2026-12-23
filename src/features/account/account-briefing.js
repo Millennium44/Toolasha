@@ -24,7 +24,9 @@
  * A **reading** — a full task board, filled listings, entries banked — has no
  * horizon, because nothing about the clock makes it false. It is shown as it
  * was recorded, with the age of the recording beside it, and dimmed once that
- * age is past a day. It is never recomputed: `account-data.js`'s note applies
+ * age is past a day. The exception is a reading about one week (`expiresAt`), a
+ * guild trial signup, which says nothing once that week is over and is dropped. A
+ * reading is never recomputed: `account-data.js`'s note applies
  * in full, and every figure here is the snapshot's own.
  *
  * ## The character you are logged into
@@ -44,11 +46,11 @@ export const DIM_AFTER_MS = 24 * 60 * 60 * 1000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * An instant, worded absolutely.
 /** From this far away a weekday names two different days, so the date is said instead */
 const WEEKDAY_SPAN_MS = 6 * DAY_MS;
 
+/**
+ * An instant, worded absolutely.
  *
  * The point of it is to be the one thing a stale line can still say truthfully,
  * so it must not be a duration in any form. A day out or more — ahead of now or
@@ -65,11 +67,11 @@ export function absoluteTime(at, now) {
     const clock = date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     // Either side of now: the away diff words an instant that has already passed
     if (Math.abs(at - now) < DAY_MS) return clock;
-    return `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${clock}`;
-}
     if (Math.abs(at - now) >= WEEKDAY_SPAN_MS) {
         return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${clock}`;
     }
+    return `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${clock}`;
+}
 
 /**
  * Lines from a snapshot, as they may honestly be shown now.
@@ -88,6 +90,7 @@ export function ageBriefingLines(lines, snapshotAt, now = Date.now()) {
 
     for (const line of lines || []) {
         if (!line) continue;
+        if (now >= line.expiresAt) continue;
         const horizon = line.horizon;
 
         if (!horizon || !Number.isFinite(horizon.at)) {

@@ -50,6 +50,10 @@
  * board reaching the moment it starts wasting tasks — `lapses: false`, and past
  * the instant `text` alone is the whole claim.
  *
+ * A reading that is only about one week carries `expiresAt` (epoch ms) instead:
+ * nothing comes due then, but a snapshot replayed after it would describe a week
+ * that is over as if it were this one.
+ *
  * The field is additive and every existing reader ignores it: the session card
  * draws `label`/`value`/`tone`/`target` and nothing else, and it is drawn
  * against the clock it was built with, so its countdowns are current by
@@ -60,6 +64,9 @@ import { shortDuration } from '../../utils/overlay-format.js';
 
 /** Milliseconds in an hour */
 const HOUR_MS = 3_600_000;
+
+/** Milliseconds in a guild trial week */
+const WEEK_MS = 7 * 24 * HOUR_MS;
 
 /** A community buff this close to ending is worth mentioning */
 export const BUFF_WINDOW_MS = HOUR_MS;
@@ -362,13 +369,18 @@ function enhancementLine(facts) {
 /**
  * The guild trial, which is a weekly signup nobody remembers making.
  * @param {Object} facts - The collected facts
+ * @param {number} now - Epoch ms
  * @returns {Object|null} A line, or null
  */
-function guildLine(facts) {
+function guildLine(facts, now) {
     const guild = facts.guild;
     // null means "cannot tell", which is not the same as "not signed up" and
     // must not be reported as it
     if (!guild || guild.signedUp === null || guild.signedUp === undefined) return null;
+
+    // The week it was read in, or at most a week from the reading when that was not recorded
+    const weekStart = Date.parse(guild.weekStartAt);
+    const expiresAt = (Number.isFinite(weekStart) ? weekStart : now) + WEEK_MS;
 
     // No "starts in": a guild trial has no scheduled start — it begins when the
     // guild begins it — and nothing that fills these facts has ever produced a
@@ -380,6 +392,7 @@ function guildLine(facts) {
             value: `Signed up${guild.trialName ? `: ${guild.trialName}` : ''}`,
             tone: 'good',
             target: TARGETS.guild,
+            expiresAt,
         };
     }
 
@@ -389,6 +402,7 @@ function guildLine(facts) {
         value: 'Not signed up this week',
         tone: 'gold',
         target: TARGETS.guild,
+        expiresAt,
     };
 }
 
@@ -470,7 +484,7 @@ const BUILDERS = [
  * @param {Object} [facts] - Everything `session-briefing.js` managed to read
  * @param {number} [now] - Clock, injectable for tests
  * @returns {Array<{key: string, label: string, value: string, tone: string, target: string|null,
- *   horizon?: {at: number, text: string, past: string, lapses: boolean}}>}
+ *   horizon?: {at: number, text: string, past: string, lapses: boolean}, expiresAt?: number}>}
  *   One line per subject with something to say, in reading order
  */
 export function buildBriefingLines(facts = {}, now = Date.now()) {

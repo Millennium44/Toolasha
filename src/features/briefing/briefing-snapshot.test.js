@@ -157,6 +157,11 @@ describe('gatherSnapshotFacts', () => {
         expect(facts.taskSlots.ok).toBe(true);
     });
 
+    test('a guild signup is stored with the week it was for', () => {
+        stores.guild = { signedUp: true, trialName: 'chimerical', weekStartAt: '2026-11-02T00:00:00Z' };
+        expect(gatherSnapshotFacts('leaving', NOW, { labyrinth: () => null }).guild).toEqual(stores.guild);
+    });
+
     test('the departing id is what the guild reader is asked about', () => {
         let asked = null;
         gatherSnapshotFacts('leaving', NOW, {
