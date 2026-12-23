@@ -1115,6 +1115,13 @@ export class GuildTrialSim {
                 },
                 busy
             );
+            const unknown = Array.isArray(member.dto.unknownLevels) ? member.dto.unknownLevels : [];
+            if (unknown.length)
+                roster.appendChild(
+                    panelNote(
+                        `${member.name}’s build does not say their ${unknown.map((key) => key.replace(/Level$/, '')).join(', ')} level${unknown.length > 1 ? 's' : ''}, so ${unknown.length > 1 ? 'those are' : 'it is'} simulated as level 1. Import a build with levels for a usable result.`
+                    )
+                );
             const viewStatus = this.loadoutViewStatusOf(member);
             if (viewStatus === 'stale')
                 roster.appendChild(

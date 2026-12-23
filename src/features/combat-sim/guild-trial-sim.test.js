@@ -715,6 +715,20 @@ describe('trial simulator controls and ownership', () => {
         expect(feature.notice).toContain('Adjusted on import: Ann: level brought inside the game limits.');
         harness.imported = null;
     });
+    test('a pasted build with levels missing says so on the roster, a complete one does not', () => {
+        harness.imported = {
+            players: [{ ...build(), unknownLevels: ['attackLevel', 'magicLevel'] }, build()],
+            names: ['Ann', 'Bea'],
+            skipped: [],
+            notes: [],
+        };
+        feature.importSetup('{"1":"export"}');
+        harness.imported = null;
+        const body = document.createElement('div');
+        feature.draw(body);
+        expect(body.textContent).toContain('Ann’s build does not say their attack, magic levels');
+        expect(body.textContent).not.toContain('Bea’s build does not say');
+    });
     test('aborts only its own request and ignores a late result after character switch', async () => {
         feature.addCurrentBuild();
         let finish;
