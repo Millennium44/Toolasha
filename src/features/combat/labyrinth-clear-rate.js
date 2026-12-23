@@ -3307,14 +3307,20 @@ class LabyrinthClearRate {
      * Schedules the auto pass (a no-op with Auto-calc off or no floor shown).
      * Coalesces rather than debounces: several of these stream during play, and
      * resetting the timer on each would starve the pass.
+     * @returns {Promise<void>} Settles once the skilling recommendations are current
      */
-    _onBuffInputsChanged() {
+    async _onBuffInputsChanged() {
         // A build change also drops the combat sims cached under the old build: house rooms
         // reach the sim but not the cache key, so a pass would otherwise re-badge the old sim
         this._invalidateIfInputsChanged();
-        if (!config.getSetting('labyrinthAutoCalcTiles')) return;
-        if (!this.roomData || this.autoTileTimer) return;
-        this.scheduleAutoTileCalc();
+        if (config.getSetting('labyrinthAutoCalcTiles') && this.roomData && !this.autoTileTimer) {
+            this.scheduleAutoTileCalc();
+        }
+        try {
+            await this._refreshSkillingRecommendations();
+        } catch (error) {
+            console.error('[LabyrinthClearRate] Refreshing the skilling recommendations failed:', error);
+        }
     }
 
     /**
