@@ -604,7 +604,8 @@ export function compareToPrediction(clears, attempts, predicted, interval) {
         else if (p > high) verdict = 'sim too high';
     }
 
-    return { observed, low, high, verdict, likelihood: binomialTailLikelihood(wins, n, p) };
+    // Handed on as given: `p` reads a missing prediction as 0, which would then be a claim to contradict
+    return { observed, low, high, verdict, likelihood: binomialTailLikelihood(wins, n, predicted ?? NaN) };
 }
 
 /**
@@ -1413,7 +1414,10 @@ export function accuracyReport({ rows = [], summary = {}, bySubject = [] } = {},
  * @returns {number} 0..1
  */
 export function binomialTailLikelihood(wins, n, p) {
-    if (n <= 0 || !(p > 0) || !(p < 1)) return 1;
+    if (n <= 0 || !Number.isFinite(p)) return 1;
+    // A certain prediction allows one record only: every fight won, or none
+    if (p >= 1) return wins >= n ? 1 : 0;
+    if (p <= 0) return wins > 0 ? 0 : 1;
     const pmf = (k) => {
         let logC = 0;
         for (let i = 1; i <= k; i++) logC += Math.log((n - k + i) / i);

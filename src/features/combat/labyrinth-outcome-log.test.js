@@ -644,10 +644,23 @@ describe('binomialTailLikelihood', () => {
         expect(binomialTailLikelihood(50, 100, 0.5)).toBeGreaterThan(0.5);
     });
 
-    test('degenerate predictions surprise nobody', () => {
-        expect(binomialTailLikelihood(5, 10, 0)).toBe(1);
-        expect(binomialTailLikelihood(5, 10, 1)).toBe(1);
+    test('a certain prediction the fights bear out surprises nobody, and one they contradict is impossible', () => {
+        expect(binomialTailLikelihood(10, 10, 1)).toBe(1);
+        expect(binomialTailLikelihood(0, 10, 0)).toBe(1);
+        expect(binomialTailLikelihood(5, 10, 1)).toBe(0);
+        expect(binomialTailLikelihood(5, 10, 0)).toBe(0);
         expect(binomialTailLikelihood(0, 0, 0.5)).toBe(1);
+        expect(binomialTailLikelihood(5, 10, NaN)).toBe(1);
+    });
+
+    test('a room called certain and lost three times in ten is contradicted by both the verdict and the odds', () => {
+        const totals = { a: { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts: 10, clears: 7 } };
+        const [row] = accuracyRows(totals, { predictedFor: () => 1, interval: wilsonInterval });
+        expect(row.verdict).toBe('sim too high');
+        expect(row.likelihood).toBe(0);
+        // No prediction is no claim to be surprised by
+        expect(compareToPrediction(7, 10, null, wilsonInterval).likelihood).toBe(1);
+        expect(compareToPrediction(7, 10, undefined, wilsonInterval).likelihood).toBe(1);
     });
 });
 
