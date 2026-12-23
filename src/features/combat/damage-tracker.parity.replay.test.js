@@ -43,8 +43,10 @@ const START = Date.parse('2026-09-12T00:00:00Z');
  * @returns {Object} `damageBreakdown()` at the end
  */
 function replay(recording) {
-    for (const tick of recording.ticks) {
-        vi.setSystemTime(START + (tick.at || 0));
+    for (const [index, tick] of recording.ticks.entries()) {
+        // A trimmed recording states no time for its `new_battle`: it opens on the tick after it
+        const at = tick.at ?? recording.ticks.slice(index).find((later) => later.at !== undefined)?.at;
+        vi.setSystemTime(START + (at || 0));
         if (tick.type === 'new_battle') listeners.new_battle(tick.payload);
         else if (tick.type === 'battle_updated') listeners.battle_updated(tick.payload);
     }
@@ -132,13 +134,12 @@ const abilitiesOf = (breakdown, index) =>
     Object.fromEntries(breakdown.players.find((row) => row.index === index).abilities.map((row) => [row.action, row]));
 
 describe('the seconds the rates divide by', () => {
-    // Counted straight off the ticks: the gaps inside a battle with a monster still
-    // alive. The meters used to add the ticks of the respawn wait and drop every
-    // pause of over two seconds, which on these runs read 68.6, 91.4, 163.1, 60.4
-    // and 45.5. Two recordings start mid-battle, before any roster is known, and
-    // may keep a little of that battle's wait
+    // Counted straight off the messages: each `new_battle` to that battle's last
+    // kill. Only combat-run and combat-echo say when a `new_battle` arrived; the
+    // others can show no windup. Two recordings start mid-battle, before any roster
+    // is known, and may keep a little of that battle's wait
     test.each([
-        ['combat-run', run, 63.2, 0.2],
+        ['combat-run', run, 66.9, 0.2],
         ['combat-party', party, 92.9, 1.5],
         ['combat-five', five, 144.3, 0.1],
         ['combat-dungeon', dungeon, 59.0, 0.1],

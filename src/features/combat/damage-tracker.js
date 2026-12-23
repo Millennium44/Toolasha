@@ -1022,7 +1022,7 @@ export default {
                 battlesSinceInit += 1;
                 if (battlesSinceInit === 1 && pendingRestore) adoptPendingRestore();
 
-                noteFightStart(clock, data);
+                noteFightStart(clock, data, Date.now());
                 noteActions(state, players);
                 noteCasts(players);
                 noteSheets(players);
@@ -1268,8 +1268,7 @@ export default {
                 noteCasts(data?.pMap);
                 noteReflectCasts(reflect, data?.pMap, now);
 
-                // Time between two ticks of one fight is time spent fighting;
-                // the first tick after a break contributes none
+                // From the battle's start to its last kill; the respawn between is no fight
                 const fought = advanceFightClock(clock, data, now).ms / 1000;
                 seconds += fought;
                 battle.seconds += fought;

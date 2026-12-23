@@ -485,7 +485,7 @@ export default {
                 // `seedTakenState` for why leaving either in place loses hits.
                 seedTakenState(state, data);
                 battleSeeded = true;
-                noteFightStart(clock, data);
+                noteFightStart(clock, data, Date.now());
 
                 // The fight on screen is a new one, and last fight's slots
                 // were different monsters
@@ -567,8 +567,7 @@ export default {
                     }
                 }
 
-                // Time between two ticks of one fight is time spent fighting;
-                // the first tick after a break contributes none
+                // From the battle's start to its last kill; the respawn between is no fight
                 seconds += ms / 1000;
                 battleTaken.seconds += ms / 1000;
                 persister.note();

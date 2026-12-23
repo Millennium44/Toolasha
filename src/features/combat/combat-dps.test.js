@@ -267,6 +267,7 @@ describe('without attribution', () => {
         place.labyrinth = false;
         fight(100, 90, 20_000);
         expect(combatDPS.damage).toBe(10);
-        expect(combatDPS.seconds).toBeCloseTo(1);
+        // The battle was announced at 13 s and its last tick came at 21 s
+        expect(combatDPS.seconds).toBeCloseTo(8);
     });
 });

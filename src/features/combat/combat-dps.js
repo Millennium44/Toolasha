@@ -125,7 +125,7 @@ class CombatDPS {
             const inLabyrinth = isLabyrinthFightActive();
             if (this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth) this.reset();
             this.inLabyrinth = inLabyrinth;
-            noteFightStart(this.clock, data);
+            noteFightStart(this.clock, data, Date.now());
             for (const [slot, monster] of Object.entries(data?.monsters || {})) {
                 const hp = Number(
                     monster?.currentHitpoints ?? monster?.combatDetails?.currentHitpoints ?? monster?.cHP
@@ -187,7 +187,6 @@ class CombatDPS {
                     this.damage = 0;
                     this.taken = 0;
                     this.seconds = 0;
-                    this.clock.lastAt = 0;
                 }
                 this.battleId = battleId;
                 // Cleared only when nothing just seeded them: `new_battle`
@@ -215,8 +214,7 @@ class CombatDPS {
             for (const slot of Object.keys(data?.pMap || {})) this.partySlots.add(slot);
             if (this.partySlots.size > this.partySize) this.partySize = this.partySlots.size;
 
-            // Time between two ticks of one fight is time spent fighting; the
-            // first tick after a break contributes none
+            // From the battle's start to its last kill; the respawn between is no fight
             this.seconds += advanceFightClock(this.clock, data, now).ms / 1000;
         } catch (error) {
             console.error('[CombatDPS] Reading a combat tick failed:', error);
