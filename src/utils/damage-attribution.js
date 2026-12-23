@@ -180,10 +180,11 @@ export function newAttributionState() {
 
 /**
  * A fresh record of what one side is casting, for {@link selfPaidHealth}.
- * @returns {{attacks: Object, casting: Object}} Slot → last attack counter, and → ability being prepared
+ * @returns {{attacks: Object, casting: Object, mana: Object}} Slot → last attack counter, → ability
+ *   being prepared, and → last mana
  */
 export function newSelfPaidState() {
-    return { attacks: {}, casting: {} };
+    return { attacks: {}, casting: {}, mana: {} };
 }
 
 /**
@@ -215,6 +216,11 @@ function healthCost(ability, health, abilityDetailMap) {
  * preparing going into the message. When a hit lands on the caster in the same tick
  * the order is unknown and the cost is reckoned on the health before both.
  *
+ * A cast that was interrupted costs nothing, and the attack counter may still rise
+ * for the next attack. A smaller loss than the cost gives that away, unless a heal hid
+ * part of it: health that rose, mana that rose (a regeneration tick), or a heal landing
+ * from the same side. An interruption under a hit larger than the cost cannot be seen.
+ *
  * Call it once per message, `new_battle` included, before the health is moved on.
  *
  * @param {Object} state - From {@link newSelfPaidState}, mutated
@@ -225,19 +231,38 @@ function healthCost(ability, health, abilityDetailMap) {
  */
 export function selfPaidHealth(state, units, healthBefore, abilityDetailMap) {
     const paid = {};
+    const mana = (state.mana ||= {});
+    const attacksOf = (unit) => Number(unit?.atkCounter ?? unit?.attackAttemptCounter);
+    const manaOf = (unit) => Number(unit?.cMP ?? unit?.currentManapoints);
+    const landed = ([index, unit]) => attacksOf(unit) > state.attacks[index];
+    const healLanded = () =>
+        Object.entries(units).some(
+            (entry) =>
+                landed(entry) &&
+                abilityDetailMap?.[state.casting[entry[0]]]?.abilityEffects?.some(
+                    (effect) => effect?.effectType === '/ability_effect_types/heal'
+                )
+        );
+    // Everybody's cost first: whether a heal landed is read off the casts the message found
     for (const [index, unit] of Object.entries(units || {})) {
-        const attacks = Number(unit?.atkCounter ?? unit?.attackAttemptCounter);
-        const landed = attacks > state.attacks[index];
-        if (landed) {
-            const cost = healthCost(state.casting[index], Number(healthBefore(index)), abilityDetailMap);
-            if (cost > 0) paid[index] = cost;
-        }
+        if (!landed([index, unit])) continue;
+        const health = Number(healthBefore(index));
+        const cost = healthCost(state.casting[index], health, abilityDetailMap);
+        if (!(cost > 0)) continue;
+        const lost = health - Number(unit?.cHP);
+        const interrupted = lost >= 0 && lost < cost && !(manaOf(unit) > mana[index]) && !healLanded();
+        if (!interrupted) paid[index] = cost;
+    }
+    for (const [index, unit] of Object.entries(units || {})) {
+        const attacks = attacksOf(unit);
+        const cast = landed([index, unit]);
         if (Number.isFinite(attacks)) state.attacks[index] = attacks;
+        if (Number.isFinite(manaOf(unit))) mana[index] = manaOf(unit);
 
         const ability = unit?.abilityHrid || unit?.preparingAbilityHrid;
         if (ability) state.casting[index] = ability;
         // An entry naming neither says nothing, except that the cast that just landed is over
-        else if (landed || unit?.isAutoAtk || unit?.isPreparingAutoAttack) state.casting[index] = null;
+        else if (cast || unit?.isAutoAtk || unit?.isPreparingAutoAttack) state.casting[index] = null;
     }
     return paid;
 }
@@ -263,13 +288,9 @@ export function seedMonsterAttacks(state, index, monster) {
     else delete baselines[index];
 
     // Nothing is spent by a statement; this only notes what the monster opens with
-    const { attacks: seen, casting } = (state.selfPaid ||= {
-        monsters: newSelfPaidState(),
-        players: newSelfPaidState(),
-    }).monsters;
-    delete seen[index];
-    delete casting[index];
-    selfPaidHealth({ attacks: seen, casting }, { [index]: monster }, () => undefined);
+    const casts = (state.selfPaid ||= { monsters: newSelfPaidState(), players: newSelfPaidState() }).monsters;
+    for (const known of Object.values(casts)) delete known[index];
+    selfPaidHealth(casts, { [index]: monster }, () => undefined);
 }
 
 /**
@@ -859,13 +880,14 @@ export function attributeTick(tick, state, options) {
         players: selfPaidHealth(casting.players, pMap, (index) => state.playersHP?.[index], options?.abilityDetailMap),
     };
     state.lastSelfPaid = paidBy;
-    // A monster paying for its own ability attacked nobody
-    const answered = Object.entries(mMap || {}).some(
-        ([index, monster]) =>
-            !paidBy.monsters[index] &&
-            Number(monster?.atkCounter) > state.monstersAtk?.[index] &&
-            Number(monster?.dmgCounter) > state.dmgCounter[index]
-    );
+    // A monster paying for its own ability attacked nobody with that cast, and rang one splat of its own
+    const answered = Object.entries(mMap || {}).some(([index, monster]) => {
+        const own = paidBy.monsters[index] ? 1 : 0;
+        return (
+            Number(monster?.atkCounter) - own > state.monstersAtk?.[index] &&
+            Number(monster?.dmgCounter) - own > state.dmgCounter[index]
+        );
+    });
     const { actors, shared, hurt, struck, swung, swings, countersKnown, present } = resolveActors(pMap, state, {
         ...options,
         paid: paidBy.players,
@@ -1086,7 +1108,7 @@ export function attributeTick(tick, state, options) {
         const isTick =
             countersKnown &&
             attackKnown &&
-            (attacks === beforeAttacks || spent > 0 || !couldCounter(state, struck, hurt, pMap, reflecting));
+            (attacks - (spent ? 1 : 0) <= beforeAttacks || !couldCounter(state, struck, hurt, pMap, reflecting));
         // Echo repeats a cast as a second splat on the same tick, with one rise of the
         // caster's counter for both (40 of 614 casts in the capture combat-echo.json is cut from),
         // so a rise left over beside a cast by somebody with Echo is that cast's. Only with

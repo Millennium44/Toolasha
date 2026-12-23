@@ -1611,6 +1611,48 @@ describe('health spent on an ability by its own caster', () => {
         expect(event.amount).toBe(100);
     });
 
+    test('an interrupted cast costs nothing, so the smaller hit after it stays a hit', () => {
+        const [event] = run(opened(), { ...paid, cHP: 880 }, { cHP: 500, atkCounter: 2, dmgCounter: 0 });
+        expect(event).toMatchObject({ playerIndex: '0', amount: 120, isMiss: false });
+    });
+
+    test('a regeneration tick or a heal can hide part of a cost that was paid', () => {
+        const state = opened();
+        state.selfPaid.monsters.mana = { 0: 50 };
+        expect(run(state, { ...paid, cHP: 720, cMP: 60 }).filter((event) => event.amount > 0)).toEqual([]);
+
+        const healed = opened();
+        seedMonsterAttacks(healed, 1, { attackAttemptCounter: 1, preparingAbilityHrid: '/abilities/heal' });
+        healed.monstersHP[1] = 800;
+        const events = attributeTick(
+            {
+                mMap: { 0: { ...paid, cHP: 720 }, 1: { cHP: 800, atkCounter: 2, dmgCounter: 0, critCounter: 0 } },
+                pMap: {},
+            },
+            healed,
+            {
+                abilityDetailMap: {
+                    ...abilityDetailMap,
+                    '/abilities/heal': { abilityEffects: [{ effectType: '/ability_effect_types/heal' }] },
+                },
+            }
+        );
+        expect(events.filter((event) => event.amount > 0)).toEqual([]);
+    });
+
+    test('a parried attack on the same tick as the cast is a parry, not a bleed', () => {
+        const state = opened();
+        noteActions(state, { 0: { isPreparingAutoAttack: true, combatDetails: { combatStats: { parry: 0.1 } } } });
+        const events = run(
+            state,
+            { ...paid, cHP: 600, atkCounter: 3, dmgCounter: 2 },
+            { cHP: 500, atkCounter: 1, dmgCounter: 0 }
+        );
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ playerIndex: '0', amount: 100 });
+        expect(events[0].isDot).toBeFalsy();
+    });
+
     // Inferred from the monsters' casts: no recording has a player casting one
     test('a player paying for their own cast was not struck, so no reflect answers', () => {
         const state = opened(null);
