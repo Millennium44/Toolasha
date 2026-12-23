@@ -50,6 +50,7 @@ const retransmute = vi.hoisted(() => ({ result: { status: 'noFigure' }, outputs:
 
 vi.mock('../../utils/retransmute-value.js', () => ({
     RETRANSMUTE_SETTING: 'alchemy_retransmute',
+    runRateKey: () => [],
     retransmuteValue: (...args) => {
         retransmute.calls.push(args);
         return retransmute.result;

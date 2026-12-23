@@ -53,6 +53,7 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: calculator }
 const retransmute = vi.hoisted(() => ({ calls: [] }));
 vi.mock('../../utils/retransmute-value.js', () => ({
     RETRANSMUTE_SETTING: 'alchemy_retransmuteValue',
+    runRateKey: () => [],
     retransmuteValue: (plain) => {
         retransmute.calls.push(plain);
         return { status: 'noFigure' };

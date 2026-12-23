@@ -92,6 +92,9 @@ vi.mock('./alchemy-profit.js', () => ({
 }));
 
 const { default: display } = await import('./alchemy-profit-display.js');
+const { default: calculator } = await import('../market/alchemy-profit-calculator.js');
+const { attachTalismanBonuses, emptyTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
+const { runRateKey } = await import('../../utils/retransmute-value.js');
 
 const SWORD = '/items/cheese_sword';
 const TEA = '/items/catalytic_tea';
@@ -341,5 +344,51 @@ describe('the collapsed Action Speed & Time line', () => {
             expect(summary()).toBe(expanded());
         }
         expect(summary()).not.toBe(before);
+    });
+});
+
+describe('the fields other modules read off a real result', () => {
+    const wear = (noncombatStats) => {
+        game.data.itemDetailMap['/items/gear'] = { name: 'Gear', equipmentDetail: { noncombatStats } };
+        game.equipment = new Map([['/item_locations/x', { itemHrid: '/items/gear', enhancementLevel: 0, count: 1 }]]);
+    };
+    afterEach(() => (game.equipment = new Map()));
+
+    describe.each(['coinify', 'decompose', 'transmute'])('%s', (type) => {
+        const first = (hrid = SWORD) => calculator.calculateCandidateResults(type, hrid)[0];
+        beforeEach(() => {
+            const sword = game.data.itemDetailMap[SWORD];
+            Object.assign(sword.alchemyDetail, {
+                transmuteSuccessRate: 0.5,
+                transmuteDropTable: [{ itemHrid: '/items/cheese', dropRate: 1, minCount: 1, maxCount: 1 }],
+            });
+            game.data.itemDetailMap['/items/high'] = { ...sword, itemLevel: 80 };
+            book.prices['/items/high'] = 1000;
+        });
+
+        test('an item of another level has another attempt rate and the same rate key', () => {
+            const [low, high] = [first(), first('/items/high')];
+            expect(low.actionsPerHour).not.toBeCloseTo(high.actionsPerHour, 3);
+            expect(runRateKey(high)).toEqual(runRateKey(low));
+            expect(runRateKey(low)[0]).toBeGreaterThan(0);
+        });
+
+        test('gear that only adds speed changes the rate key', () => {
+            const before = first();
+            wear({ alchemySpeed: 0.25 });
+            const after = first();
+            expect(after.efficiency).toBe(before.efficiency);
+            expect(after.actionsPerHour).toBeGreaterThan(before.actionsPerHour);
+            expect(runRateKey(after)).not.toEqual(runRateKey(before));
+        });
+
+        test('Conservation is a fraction of 1, and takes that share off the catalyst', () => {
+            attachTalismanBonuses(game.equipment, { ...emptyTalismanBonuses(), noncombat: { conservation: 0.2 } });
+            const result = calculator
+                .calculateCandidateResults(type, SWORD)
+                .find((r) => r.winningCatalystHrid === PRIME);
+            expect(result.conservation).toBeCloseTo(0.2, 9);
+            expect(result.catalystCost.costPerAttempt).toBeCloseTo(9000 * result.successRate * 0.8, 6);
+        });
     });
 });
