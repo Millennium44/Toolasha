@@ -43,6 +43,9 @@ vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => (mocks.ironCow ? price : price * 0.96),
 }));
 vi.mock('../../utils/token-valuation.js', () => ({
+    SEAL_HRIDS: new Set(),
+    calculateLabyrinthItemValue: () => null,
+    calculateLabyrinthTokenValueDetail: () => null,
     DUNGEON_TOKEN_HRIDS: new Set([
         '/items/chimerical_token',
         '/items/sinister_token',

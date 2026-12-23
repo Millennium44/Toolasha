@@ -913,13 +913,12 @@ describe('dungeon tokens', () => {
             expect(seal.dataset.askValue).toBe('420000');
         });
 
-        test('take the market cut off in net-of-tax mode', async () => {
-            const { MARKET_TAX } = await import('../../utils/profit-constants.js');
+        test('are already after tax, so net-of-tax mode takes no second cut from a seal', async () => {
             mocks.settings.invSort_netOfTax = true;
             mocks.labyrinthValues['/items/seal_of_gathering'] = 100_000;
             const seal = tokenEl('seal_of_gathering', 2);
             await inventoryBadgeManager.calculateItemPrices([seal], [], new Map());
-            expect(Number(seal.dataset.askValue)).toBeCloseTo(200_000 * (1 - MARKET_TAX));
+            expect(Number(seal.dataset.askValue)).toBeCloseTo(200_000);
         });
 
         test('with no priced shop line stay at zero and are flagged unpriced, not a whole value', async () => {

@@ -64,7 +64,7 @@ const PROBES = [
 const PINNED = {
     networth_includeTaskTokens: { version: 1, covers: ['/items/task_token'] },
     networth_includeLabyrinthTokens: {
-        version: 1,
+        version: 2,
         covers: [
             TOKEN,
             '/items/seal_of_action_speed',
@@ -136,13 +136,19 @@ describe('coverage versions are pinned to what each switch covers', () => {
         // The labyrinth widening of 2026-11-21: version 1 added exactly the seal scrolls
         const added = RULE_VERSIONS[LAB].added[1];
         expect(PROBES.filter(added)).toEqual([...SEAL_HRIDS].sort());
+        // Version 2 revalued the seals and the boxes that hold tokens and seals
+        const revalued = RULE_VERSIONS[LAB].added[2];
+        expect(PROBES.filter(revalued)).toEqual([...SEAL_HRIDS].sort());
+        expect(revalued('/items/purdoras_box_combat')).toBe(true);
+        expect(revalued('/items/purdoras_box_skilling')).toBe(true);
+        expect(revalued(TOKEN)).toBe(false);
     });
 });
 
 describe('the signature carries the versions', () => {
     test('read alongside the settings', () => {
         const signature = readValuationSignature();
-        expect(signature[LAB_RULE]).toBe(1);
+        expect(signature[LAB_RULE]).toBe(2);
         for (const id of Object.keys(RULE_VERSIONS)) expect(signature[ruleKey(id)]).toBe(RULE_VERSIONS[id].version);
     });
 

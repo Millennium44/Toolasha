@@ -69,6 +69,9 @@ vi.mock('../../utils/patient-tick.js', () => ({
     PATIENT_TICK_SETTING_KEYS: ['profitCalc_patientTickBuy', 'profitCalc_patientTickSell'],
 }));
 vi.mock('../../utils/token-valuation.js', () => ({
+    SEAL_HRIDS: new Set(),
+    calculateLabyrinthItemValue: () => null,
+    calculateLabyrinthTokenValueDetail: () => null,
     DUNGEON_TOKEN_HRIDS: new Set(['/items/chimerical_token', '/items/sinister_token']),
 }));
 // The numbers have their own suite; here the lines are handed in, and "best" is the rule that suite pins

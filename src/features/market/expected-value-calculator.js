@@ -7,7 +7,13 @@ import marketAPI from '../../api/marketplace.js';
 import { pricesMoved } from '../../utils/price-change.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { calculateDungeonTokenValueDetail } from '../../utils/token-valuation.js';
+import {
+    calculateDungeonTokenValueDetail,
+    calculateLabyrinthItemValue,
+    calculateLabyrinthTokenValueDetail,
+    SEAL_HRIDS,
+} from '../../utils/token-valuation.js';
+import { baseAlchemyLevel, decomposeUnitValue } from '../../utils/decompose-value.js';
 import {
     findBestTaskShopValue,
     taskShopTokenPrice,
@@ -27,6 +33,11 @@ import {
     isRefinedCape,
     isUntradableCape,
 } from '../../utils/untradable-cape.js';
+
+const LABYRINTH_TOKEN_HRID = '/items/labyrinth_token';
+const LABYRINTH_ESSENCE_HRID = '/items/labyrinth_essence';
+/** Labyrinth tokens and seals are valued only while this is on, as in net worth */
+const LABYRINTH_VALUE_SETTING = 'networth_includeLabyrinthTokens';
 
 /**
  * ExpectedValueCalculator class handles EV calculations for openable containers
@@ -93,6 +104,9 @@ class ExpectedValueCalculator {
         this.settingUnsubscribers = [];
         this._priceUpdateHandler = null;
         this._listenersRegistered = false;
+
+        // The alchemy level the cached values were worked out at: a decompose value depends on it
+        this._valuedAlchemyLevel = null;
     }
 
     /**
@@ -125,6 +139,7 @@ class ExpectedValueCalculator {
             config.onSettingChange('expectedValue_includeCowbells', trigger),
             // What an unrefined untradable cape is assumed to be worth
             config.onSettingChange(CAPE_BASE_VALUE_SETTING, trigger),
+            config.onSettingChange(LABYRINTH_VALUE_SETTING, trigger),
         ];
 
         // A game patch swaps in new drop tables mid-session (openableLootDropMap and the rest)
@@ -134,6 +149,18 @@ class ExpectedValueCalculator {
             for (const event of ['client_data_updated', 'market_item_values_updated']) {
                 dataManager.on(event, trigger);
                 this.settingUnsubscribers.push(() => dataManager.off?.(event, trigger));
+            }
+        }
+
+        // Below an item's level the decompose success rate follows the alchemy level, which can move with any
+        // finished action; only a changed level is worth a recompute
+        if (typeof dataManager.on === 'function') {
+            const onLevel = () => {
+                if (baseAlchemyLevel() !== this._valuedAlchemyLevel) trigger();
+            };
+            for (const event of ['skills_updated', 'action_completed']) {
+                dataManager.on(event, onLevel);
+                this.settingUnsubscribers.push(() => dataManager.off?.(event, onLevel));
             }
         }
 
@@ -228,6 +255,7 @@ class ExpectedValueCalculator {
         // running (a pricing-mode switch mid-calculation), this pass can tell it
         // has been superseded and must not publish its now-stale results.
         const generation = this.generation;
+        this._valuedAlchemyLevel = baseAlchemyLevel();
 
         // Calculate all containers with 4-iteration convergence for nesting (now async with workers)
         await this.calculateNestedContainers(generation);
@@ -419,7 +447,7 @@ class ExpectedValueCalculator {
 
                 // The worker's canBeSold flag controls tax. Nested contents and
                 // special currencies already resolve to net values, not new sales.
-                const resolved = this.resolveSellSideValue(itemHrid);
+                const resolved = this.resolveDropValue(itemHrid);
                 const price = resolved?.value ?? null;
                 const itemDetails = dataManager.getItemDetails(itemHrid);
                 const canBeSold = Boolean(resolved?.needsTax) && itemDetails?.isTradable === true;
@@ -568,7 +596,7 @@ class ExpectedValueCalculator {
             // be fully valued must not cache either.
             const outerTruncated = ctx.truncated;
             ctx.truncated = false;
-            const resolved = this.resolveSellSideValue(itemHrid, 0, ctx);
+            const resolved = this.resolveDropValue(itemHrid, ctx);
             ctx.truncated = outerTruncated || ctx.truncated;
             const price = resolved?.value ?? null;
 
@@ -689,17 +717,19 @@ class ExpectedValueCalculator {
             const value = detail.value;
             // The token is worth what its best shop item sells for, and selling that pays the market
             // tax (as the loot log and the dungeon ROI board value it). The result is netted here and
-            // flagged needsTax:false so callers don't tax it twice. The gross (personal-use) traversal
-            // sells nothing, so it takes the token untaxed, as the Cowbell branch does; an Iron Cow
-            // character pays no tax (calculatePriceAfterTax waives it).
-            const net =
-                context?.gross || context?.saleTaxRate === 0
-                    ? value
-                    : Number.isFinite(context?.saleTaxRate)
-                      ? value * (1 - context.saleTaxRate)
-                      : calculateValueAfterTax(value, this.MARKET_TAX);
+            // flagged needsTax:false so callers don't tax it twice.
+            const net = this.netForContext(value, context);
             // A token whose best shop item is priced only from the value map is a guess, not a quote
             return { value: net, source: 'dungeonToken', needsTax: false, estimated: Boolean(detail.estimated) };
+        }
+
+        // Labyrinth tokens and seals have no listing: valued, when their switch is on, by what they turn into.
+        // Off, they take the ordinary path below (a custom price, else unpriced)
+        if (
+            (itemHrid === LABYRINTH_TOKEN_HRID || SEAL_HRIDS.has(itemHrid)) &&
+            config.getSetting(LABYRINTH_VALUE_SETTING)
+        ) {
+            return this.resolveLabyrinthValue(itemHrid, context);
         }
 
         // Nested container: worth its contents, computed on demand rather than read out of
@@ -746,6 +776,85 @@ class ExpectedValueCalculator {
             estimated: Boolean(priceInfo.estimated),
             needsTax: Number.isFinite(context?.saleTaxRate) || !isIronCowCharacter(),
         };
+    }
+
+    /**
+     * A gross market figure netted under the traversal's terms: untaxed in a gross (personal-use) pass or at a 0%
+     * rate, at the given rate for another player, else at the live character's tax (none for an Iron Cow).
+     * @param {number} value - Gross coins
+     * @param {{gross?: boolean, saleTaxRate?: number}|null} context - The traversal asking
+     * @returns {number}
+     */
+    netForContext(value, context) {
+        if (context?.gross || context?.saleTaxRate === 0) return value;
+        if (Number.isFinite(context?.saleTaxRate)) return value * (1 - context.saleTaxRate);
+        return calculateValueAfterTax(value, this.MARKET_TAX);
+    }
+
+    /**
+     * A Labyrinth Token at its best sellable shop line, or a seal at what decomposing it returns in tokens.
+     * @param {string} itemHrid - The token or a seal
+     * @param {{gross?: boolean, saleTaxRate?: number}|null} context - The traversal asking
+     * @returns {{value: number, source: string, needsTax: boolean, estimated: boolean}|null} Already net; null when
+     *   the token has no price
+     */
+    resolveLabyrinthValue(itemHrid, context) {
+        const settings = ['profitCalc_pricingMode', 'expectedValue_respectPricingMode', null];
+        if (itemHrid === LABYRINTH_TOKEN_HRID) {
+            const token = calculateLabyrinthTokenValueDetail(...settings, { tradableOnly: true });
+            if (!(token?.value > 0)) return null;
+            const value = this.netForContext(token.value, context);
+            return { value, source: 'labyrinthToken', needsTax: false, estimated: token.estimated };
+        }
+        const seal = calculateLabyrinthItemValue(itemHrid, ...settings, {
+            netOf: (gross) => this.netForContext(gross, context),
+        });
+        return seal ? { value: seal.value, source: 'labyrinthSeal', needsTax: false, estimated: seal.estimated } : null;
+    }
+
+    /**
+     * What a drop inside a container is worth. {@link resolveSellSideValue}, except for the pieces the Labyrinth Shop
+     * sells that decompose into Labyrinth Essence: the untradable capes always count at that route (whatever the cape
+     * setting assumes for a held one), and a tradable one (Explorer's Compass) does while it has no real price. A
+     * player's own custom price still wins.
+     * @param {string} itemHrid - The drop
+     * @param {Object|null} [context] - Recursion state for nested containers
+     * @returns {Object|null} As {@link resolveSellSideValue}
+     */
+    resolveDropValue(itemHrid, context = null) {
+        const details = dataManager.getItemDetails(itemHrid);
+        const outputs = details?.alchemyDetail?.decomposeItems;
+        // Capes, the compass and the lodestones. A refinement shard decomposes into essence too, and drops from
+        // the refinement chests: it keeps its market rule
+        const essencePiece =
+            !itemHrid.endsWith('_refinement_shard') &&
+            outputs?.length === 1 &&
+            outputs[0].itemHrid === LABYRINTH_ESSENCE_HRID &&
+            Object.values(dataManager.getInitClientData()?.labyrinthShopItemDetailMap || {}).some(
+                (line) => line.itemHrid === itemHrid
+            );
+        if (!essencePiece) return this.resolveSellSideValue(itemHrid, 0, context);
+        const untradable = isUntradableCape(itemHrid);
+        if ((!untradable && details.isTradable !== true) || getCustomPrice(itemHrid, 0, 'sell') !== null) {
+            return this.resolveSellSideValue(itemHrid, 0, context);
+        }
+
+        const market = untradable ? null : this.resolveSellSideValue(itemHrid, 0, context);
+        if (market && !market.estimated) return market;
+
+        let estimated = false;
+        const route = decomposeUnitValue(details, (hrid) => {
+            const output = this.resolveSellSideValue(hrid, 0, context);
+            if (!output) return null;
+            estimated = Boolean(output.estimated);
+            // A sale, netted as any market drop in the box is (floored per unit)
+            if (!output.needsTax || context?.gross) return output.value;
+            return Number.isFinite(context?.saleTaxRate)
+                ? floorPriceAfterTax(output.value, context.saleTaxRate)
+                : calculatePriceAfterTax(output.value, this.MARKET_TAX);
+        });
+        // A compass nothing can convert keeps the value-map figure it had; a cape stays unpriced
+        return route ? { value: route.value, source: 'decompose', needsTax: false, estimated } : market;
     }
 
     /**
@@ -1055,7 +1164,7 @@ class ExpectedValueCalculator {
             // Get price, keeping the count of anything unpriceable inside a
             // nested container - a crate with three unpriced drops prices, but
             // only partially, and the breakdown has to say so
-            const resolved = this.resolveSellSideValue(itemHrid, 0);
+            const resolved = this.resolveDropValue(itemHrid);
             const price = resolved?.value ?? null;
             // The container's own copy, dropped back at some rate, is priced at its opening value: whatever is
             // unpriced or estimated inside it is this table's own, already counted on its own rows

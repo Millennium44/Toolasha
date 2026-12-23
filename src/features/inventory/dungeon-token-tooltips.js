@@ -9,7 +9,12 @@ import dataManager from '../../core/data-manager.js';
 import tooltipObserver from '../../core/tooltip-observer.js';
 import dom from '../../utils/dom.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
-import { tokenPriceOf, tokenPricingSide } from '../../utils/token-valuation.js';
+import {
+    calculateLabyrinthItemValue,
+    SEAL_HRIDS,
+    tokenPriceOf,
+    tokenPricingSide,
+} from '../../utils/token-valuation.js';
 import { isPatientTickOn } from '../../utils/patient-tick.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { heldTokensWorth } from '../../utils/token-worth.js';
@@ -92,26 +97,6 @@ const TASK_TOKEN = '/items/task_token';
 const LABYRINTH_TOKEN = '/items/labyrinth_token';
 const COWBELL = '/items/cowbell';
 const BAG_OF_COWBELLS = '/items/bag_of_10_cowbells';
-
-/**
- * All seal HRIDs (cost 30 labyrinth tokens each)
- */
-const SEAL_HRIDS = new Set([
-    '/items/seal_of_action_speed',
-    '/items/seal_of_attack_speed',
-    '/items/seal_of_cast_speed',
-    '/items/seal_of_combat_drop',
-    '/items/seal_of_critical_rate',
-    '/items/seal_of_damage',
-    '/items/seal_of_efficiency',
-    '/items/seal_of_gathering',
-    '/items/seal_of_gourmet',
-    '/items/seal_of_processing',
-    '/items/seal_of_rare_find',
-    '/items/seal_of_wisdom',
-]);
-
-const SEAL_TOKEN_COST = 30;
 
 /**
  * The side of the book every shop row here reads: the one the inventory badge uses for a token
@@ -251,7 +236,7 @@ class DungeonTokenTooltips {
         } else if (itemHrid === LABYRINTH_TOKEN) {
             this._handleLabyrinthToken(tooltipElement, isCollectionTooltip);
         } else if (SEAL_HRIDS.has(itemHrid)) {
-            this._handleSeal(tooltipElement, isCollectionTooltip);
+            this._handleSeal(tooltipElement, itemHrid, isCollectionTooltip);
         } else if (itemHrid === COWBELL) {
             this._handleCowbell(tooltipElement, isCollectionTooltip);
         }
@@ -342,22 +327,20 @@ class DungeonTokenTooltips {
     }
 
     /**
-     * Handle seal tooltip — show value based on labyrinth token cost
+     * Handle seal tooltip — show what decomposing the seal returns
      */
-    _handleSeal(tooltipElement, isCollectionTooltip) {
-        const labyrinthItems = this._getLabyrinthShopItems();
-        if (!labyrinthItems || labyrinthItems.length === 0) return;
-
-        // Best gold per labyrinth token
-        const bestGoldPerToken = labyrinthItems[0].goldPerToken;
-        const sealValue = Math.floor(SEAL_TOKEN_COST * bestGoldPerToken);
+    _handleSeal(tooltipElement, sealHrid, isCollectionTooltip) {
+        // The figure net worth and the inventory use: what decomposing the seal returns, not what it costs
+        const seal = calculateLabyrinthItemValue(sealHrid);
+        const sealValue = Math.floor(seal?.value ?? 0);
 
         if (sealValue <= 0) return;
 
         this._injectSimpleValue(
             tooltipElement,
             `Value: ${formatKMB(sealValue)} gold`,
-            `= ${SEAL_TOKEN_COST} Labyrinth Tokens × ${formatKMB(Math.floor(bestGoldPerToken))} gold/token`,
+            `= decompose: ${seal.tokens} Labyrinth Tokens at ${Math.round(seal.successRate * 100)}%, ` +
+                `after tax, less ${seal.coinCost} coins`,
             isCollectionTooltip
         );
         dom.fixTooltipOverflow(tooltipElement);

@@ -1686,6 +1686,23 @@ describe('what an untradable item is worth, by kind and by mode', () => {
         expect(treasureTracker._untradableValue('/items/scroll')).toBe(3000);
     });
 
+    test('a seal is what decomposing it returns, not the tokens the shop charges', () => {
+        const SEAL = '/items/seal_of_damage';
+        dm.items = {
+            ...dm.items,
+            '/items/lodestone': { isTradable: true },
+            [SEAL]: { alchemyDetail: { decomposeItems: [{ itemHrid: '/items/labyrinth_token', count: 5 }] } },
+        };
+        dm.labyrinthShop = {
+            lodestone: { itemHrid: '/items/lodestone', cost: { count: 10 } },
+            seal: { itemHrid: SEAL, cost: { count: 30 } },
+        };
+        prices['/items/lodestone'] = 1000;
+
+        // 100 a token, 96 after tax; 5 of them at 60%, less the 50-coin fee
+        expect(treasureTracker._untradableValue(SEAL)).toBeCloseTo(5 * 96 * 0.6 - 50);
+    });
+
     test('a token is never the mirror, in any cape mode', () => {
         for (const cape of ['token', 'mirror', 'zero']) {
             expect(priceOf('token', cape, 'token')).toBeNull();

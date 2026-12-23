@@ -358,13 +358,22 @@ export function explainTokenValue(itemHrid, creditRates = null) {
                 : none;
         }
         case 'labyrinth': {
-            // The token, or a seal scroll at the tokens it costs
-            const detail = calculateLabyrinthItemValue(itemHrid, 'profitCalc_pricingMode', null);
+            // The token, or a seal scroll at what decomposing it returns (priced as a seal in a chest is)
+            const isToken = itemHrid === LABYRINTH_TOKEN_HRID;
+            const detail = isToken
+                ? calculateLabyrinthItemValue(itemHrid, 'profitCalc_pricingMode', null)
+                : calculateLabyrinthItemValue(itemHrid);
             if (!(detail?.value > 0)) return none;
+            const route = isToken
+                ? null
+                : `decomposes into ${detail.tokens} labyrinth tokens at ` +
+                  `${Math.round(detail.successRate * 100)}%, after tax, less ${detail.coinCost} coins`;
+            const guess = detail.estimated ? 'from an estimated price' : null;
             return {
                 rate: detail.value,
                 bestItemHrid: detail.itemHrid,
-                note: detail.tokens > 1 ? `${detail.tokens} labyrinth tokens each` : null,
+                note: [route, guess].filter(Boolean).join(', ') || null,
+                ...(detail.estimated ? { estimated: true } : {}),
             };
         }
         case 'guild': {
@@ -1140,6 +1149,12 @@ export async function calculateNetworth() {
     // Whether the exclusion list was read when this run started: until it is, every exclusion reads as absent and
     // the figures count excluded items, so the history waits (see takeSnapshot)
     const exclusionsAtStart = exclusionsStatus();
+    // Held chests with no price of their own are valued by the expected-value calculator, and are 0 while it is
+    // rebuilding (login, a price tick). Its state at both ends of the run says whether this reading had it throughout
+    const containersAtStart = {
+        ready: expectedValueCalculator.isInitialized === true,
+        generation: expectedValueCalculator.generation,
+    };
     // Where the time went, phase by phase, for the last run — readable at
     // `Toolasha.Market.networthCalculator.lastCalcPhases` when hunting a stall. Kept always-on
     // because recording eight numbers costs nothing and the 2026-08-29 stutter
@@ -1802,6 +1817,17 @@ export async function calculateNetworth() {
         // 'pending' when the list was still unread at either end of this run (or the character changed under it),
         // 'failed' when a read was attempted and the list is unreadable, else 'loaded'
         exclusionsStatus: combineExclusionStatus(exclusionsAtStart, exclusionsStatus()),
+        // True when a held or listed chest may have been valued without the calculator: the history waits
+        containersPending:
+            !(
+                containersAtStart.ready &&
+                expectedValueCalculator.isInitialized === true &&
+                containersAtStart.generation === expectedValueCalculator.generation
+            ) &&
+            [...characterItems, ...marketListings].some(
+                // The drop table, not `isOpenable`: seal scrolls are openable too, and hold nothing to price
+                (item) => Boolean(dataManager.getInitClientData()?.openableLootDropMap?.[item.itemHrid])
+            ),
         // What the character holds that decides whether some settings can matter at all
         valuationFacts: {
             capeHeld: characterItems.some((item) => isUntradableCape(item.itemHrid)),

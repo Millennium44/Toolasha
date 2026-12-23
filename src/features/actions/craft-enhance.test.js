@@ -111,6 +111,9 @@ vi.mock('../../utils/action-context.js', () => ({
     resolveActionContext: () => ({ equipment: new Map(), drinks: game.drinks }),
 }));
 vi.mock('../../utils/token-valuation.js', () => ({
+    SEAL_HRIDS: new Set(),
+    calculateLabyrinthItemValue: () => null,
+    calculateLabyrinthTokenValueDetail: () => null,
     DUNGEON_TOKEN_HRIDS: new Set(['/items/sinister_token']),
     shopCosts: (line) => (Array.isArray(line?.costs) ? line.costs : line?.cost ? [line.cost] : []),
     calculateDungeonTokenValue: (hrid) => game.tokenValue[hrid] ?? null,

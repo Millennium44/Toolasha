@@ -6,8 +6,10 @@
 
 import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
+import { decomposeUnitValue } from './decompose-value.js';
 import { getItemPrice, getItemPriceInfo, getItemPrices, getModeBookSellPrice } from './market-data.js';
 import { isPatientTickOn, patientTickPrice } from './patient-tick.js';
+import { calculateValueAfterTax } from './profit-helpers.js';
 import { isTesterShopEntry } from './shop-index.js';
 import { testerShopEnabled } from './tester-shop.js';
 import { SCROLL_TOKEN_COST } from './token-worth.js';
@@ -151,16 +153,38 @@ function tokenPriceIsEstimated(itemHrid, pricingModeSetting, respectModeSetting,
  * @param {string} pricingModeSetting - Config setting key for pricing mode
  * @param {string} respectModeSetting - Config setting key for respect pricing mode flag
  * @param {'ask'|'bid'|null} [forcedSide] - Quote exactly this side of the book, ignoring the pricing settings
- * @returns {{value: number, itemHrid: string}|null} Coins per token and the shop item, or null
+ * @param {{tradableOnly?: boolean}} [options] - `tradableOnly` reads only shop lines the player could sell, for a
+ *   figure that must rest on a sale (a custom price on an untradable line is no sale)
+ * @returns {{value: number, itemHrid: string, estimated: boolean}|null} Coins per token, the shop item, and whether
+ *   that item's price is only a value-map stand-in; null when nothing is priced
  */
 export function calculateLabyrinthTokenValueDetail(
     pricingModeSetting = 'profitCalc_pricingMode',
     respectModeSetting = 'expectedValue_respectPricingMode',
-    forcedSide = null
+    forcedSide = null,
+    { tradableOnly = false } = {}
 ) {
-    const shopMap = dataManager.getInitClientData()?.labyrinthShopItemDetailMap;
+    const gameData = dataManager.getInitClientData();
+    const shopMap = gameData?.labyrinthShopItemDetailMap;
     if (!shopMap) return null;
-    return labyrinthTokenValueDetail(shopMap, tokenPriceOf(pricingModeSetting, respectModeSetting, forcedSide));
+    const priceOf = tokenPriceOf(pricingModeSetting, respectModeSetting, forcedSide);
+    const bestOf = (lines) => labyrinthTokenValueDetail(Object.fromEntries(lines), priceOf);
+    let lines = Object.entries(shopMap);
+    let best = null;
+    if (tradableOnly) {
+        lines = lines.filter(([, line]) => gameData.itemDetailMap?.[line.itemHrid]?.isTradable === true);
+        // A sale figure rests on a real price while any line has one: a value-map stand-in (an unlisted
+        // Explorer's Compass) sets the rate only when nothing else can
+        best = bestOf(
+            lines.filter(
+                ([, line]) => !tokenPriceIsEstimated(line.itemHrid, pricingModeSetting, respectModeSetting, forcedSide)
+            )
+        );
+    }
+    best ||= bestOf(lines);
+    if (!best) return null;
+    const estimated = tokenPriceIsEstimated(best.itemHrid, pricingModeSetting, respectModeSetting, forcedSide);
+    return { ...best, estimated };
 }
 
 /** The labyrinth shop's currency */
@@ -198,29 +222,44 @@ export function sealTokenCost(sealHrid, shopMap = dataManager.getInitClientData(
 }
 
 /**
- * What one Labyrinth Token, or one seal scroll, is worth: the token at its best shop conversion
- * ({@link calculateLabyrinthTokenValueDetail}), a seal at the tokens it costs times that. Gross, the way
- * {@link calculateDungeonTokenValue} is: a market price with no sale tax taken off.
+ * What one Labyrinth Token, or one seal scroll, is worth to its owner. The token is its best shop conversion
+ * ({@link calculateLabyrinthTokenValueDetail}), gross, the way {@link calculateDungeonTokenValue} is. A seal is never
+ * listed, so it is what decomposing it returns: its tokens, each valued after sale tax, at the decompose success
+ * rate, less the fee. Not the tokens it costs to buy. Held seals and seals inside a chest both come through here.
  *
  * @param {string} itemHrid - A member of LABYRINTH_VALUED_HRIDS
  * @param {string} [pricingModeSetting] - Config setting key for pricing mode
  * @param {string|false|null} [respectModeSetting] - Config setting key for respect pricing mode flag
  * @param {'ask'|'bid'|null} [forcedSide] - Quote exactly this side of the book
- * @returns {{value: number, itemHrid: string, tokens: number}|null} Coins per item, the shop item that sets the
- *   token's rate, and the tokens one item stands for; null for any other item or when the shop prices nothing
+ * @param {{netOf?: (gross: number) => number}} [options] - How a seal's token is netted; the current character's
+ *   market tax by default
+ * @returns {{value: number, itemHrid: string, tokens: number, estimated: boolean, successRate?: number,
+ *   coinCost?: number}|null} Coins per item, the shop item that sets the token's rate, and the tokens one item is (a
+ *   token) or decomposes into (a seal); null for any other item or when the shop prices nothing
  */
 export function calculateLabyrinthItemValue(
     itemHrid,
     pricingModeSetting = 'profitCalc_pricingMode',
     respectModeSetting = 'expectedValue_respectPricingMode',
-    forcedSide = null
+    forcedSide = null,
+    { netOf = (gross) => calculateValueAfterTax(gross) } = {}
 ) {
     if (!LABYRINTH_VALUED_HRIDS.has(itemHrid)) return null;
-    const token = calculateLabyrinthTokenValueDetail(pricingModeSetting, respectModeSetting, forcedSide);
+    const isSeal = itemHrid !== LABYRINTH_TOKEN;
+    const token = calculateLabyrinthTokenValueDetail(pricingModeSetting, respectModeSetting, forcedSide, {
+        tradableOnly: isSeal,
+    });
     if (!(token?.value > 0)) return null;
-    if (itemHrid === LABYRINTH_TOKEN) return { value: token.value, itemHrid: token.itemHrid, tokens: 1 };
-    const tokens = sealTokenCost(itemHrid, dataManager.getInitClientData()?.labyrinthShopItemDetailMap);
-    return { value: token.value * tokens, itemHrid: token.itemHrid, tokens };
+    const { itemHrid: shopItemHrid, estimated } = token;
+    if (!isSeal) return { value: token.value, itemHrid: shopItemHrid, tokens: 1, estimated };
+
+    const route = decomposeUnitValue(dataManager.getItemDetails(itemHrid), (hrid) =>
+        hrid === LABYRINTH_TOKEN ? netOf(token.value) : null
+    );
+    if (!route) return null;
+    const tokens = route.outputs.find((output) => output.itemHrid === LABYRINTH_TOKEN)?.count;
+    const { value, successRate, coinCost } = route;
+    return { value, itemHrid: shopItemHrid, tokens, estimated, successRate, coinCost };
 }
 
 /**

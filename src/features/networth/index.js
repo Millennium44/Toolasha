@@ -29,6 +29,7 @@ import goldSourcesPanel from './gold-sources-panel.js';
 import { initExclusions } from './networth-exclusions.js';
 import networthExclusionPopup from './networth-exclusion-popup.js';
 import { terminateItemValueWorkerPool } from '../../utils/networth-worker-manager.js';
+import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { VALUATION_SETTINGS } from './networth-markers.js';
 import { registerCommand } from '../../utils/command-registry.js';
 
@@ -262,6 +263,18 @@ class NetworthFeature {
      * is published". A chain that ends without publishing (offline, torn down) settles everyone left.
      *
      * @returns {Promise<void>}
+     */
+    /**
+     * The chest calculator's current pass, for a history reading that must not be taken without it.
+     * @returns {Promise<boolean>} Settles when the pass does
+     */
+    waitForContainers() {
+        return expectedValueCalculator.initialize();
+    }
+
+    /**
+     * Recalculate net worth and redraw.
+     * @returns {Promise<void>} Settles once a run covering this call is published
      */
     recalculate() {
         if (!connectionState.isConnected()) {

@@ -17,6 +17,7 @@
  */
 
 import config from '../../core/config.js';
+import { DECOMPOSE_BASE_SUCCESS_RATE } from '../../utils/decompose-value.js';
 import dataManager from '../../core/data-manager.js';
 import { getDrinkConcentration, parseTeaSkillLevelBonus } from '../../utils/tea-parser.js';
 import { getItemPrice, getPricingMode, isPriceEstimated } from '../../utils/market-data.js';
@@ -105,7 +106,7 @@ function assumedCape(itemHrid, enhancementLevel = 0, side = 'buy') {
 // Base success rates for alchemy actions
 const BASE_SUCCESS_RATES = {
     COINIFY: COINIFY_BASE_SUCCESS_RATE, // 70%
-    DECOMPOSE: 0.6, // 60%
+    DECOMPOSE: DECOMPOSE_BASE_SUCCESS_RATE, // 60%
     // TRANSMUTE: varies by item (from alchemyDetail.transmuteSuccessRate)
 };
 

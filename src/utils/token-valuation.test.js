@@ -10,7 +10,11 @@ const game = vi.hoisted(() => ({
 }));
 
 vi.mock('../core/data-manager.js', () => ({
-    default: { getInitClientData: () => game.initClientData },
+    default: {
+        getInitClientData: () => game.initClientData,
+        getItemDetails: (hrid) => game.initClientData?.itemDetailMap?.[hrid] ?? null,
+        getSkills: () => [],
+    },
 }));
 vi.mock('./tester-shop.js', () => ({ testerShopEnabled: () => game.testerShop === true }));
 vi.mock('../core/config.js', () => ({
@@ -49,6 +53,7 @@ const {
     calculateLabyrinthItemValue,
     LABYRINTH_VALUED_HRIDS,
 } = await import('./token-valuation.js');
+const { MARKET_TAX } = await import('./profit-constants.js');
 const { nextPriceDown } = await import('./market-values.js');
 
 /**
@@ -324,7 +329,7 @@ describe('calculateLabyrinthTokenValueDetail', () => {
         );
 
         const detail = calculateLabyrinthTokenValueDetail('profitCalc_pricingMode', null);
-        expect(detail).toEqual({ value: 7000, itemHrid: '/items/pathseeker_lodestone' });
+        expect(detail).toEqual({ value: 7000, itemHrid: '/items/pathseeker_lodestone', estimated: false });
         expect(detail.value).toBe(tooltipBest);
     });
 
@@ -333,6 +338,7 @@ describe('calculateLabyrinthTokenValueDetail', () => {
         expect(calculateLabyrinthTokenValueDetail('profitCalc_pricingMode', null)).toEqual({
             value: 6000,
             itemHrid: '/items/pathseeker_lodestone',
+            estimated: false,
         });
     });
 
@@ -541,10 +547,24 @@ describe('calculateLabyrinthItemValue', () => {
         seal: { itemHrid: '/items/seal_of_gathering', cost: { count: 30 }, outputCount: 1 },
     };
 
+    // The seal's alchemy data as the game has it
+    const sealDetails = {
+        alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: '/items/labyrinth_token', count: 5 }] },
+    };
+    /** 5 tokens of 7,000 after tax at 60%, less the 50-coin fee */
+    const SEAL_VALUE = 5 * 7000 * (1 - MARKET_TAX) * 0.6 - 50;
+
     beforeEach(() => {
         game.settings = {};
         game.sources = {};
-        game.initClientData = { labyrinthShopItemDetailMap: labyrinthShop };
+        game.initClientData = {
+            labyrinthShopItemDetailMap: labyrinthShop,
+            itemDetailMap: {
+                '/items/pathseeker_lodestone': { isTradable: true },
+                '/items/seal_of_gathering': sealDetails,
+                '/items/seal_of_damage': sealDetails,
+            },
+        };
         game.prices = { '/items/pathseeker_lodestone': { ask: 140_000, bid: 120_000 } };
     });
 
@@ -554,22 +574,30 @@ describe('calculateLabyrinthItemValue', () => {
         expect(LABYRINTH_VALUED_HRIDS.has('/items/seal_of_wisdom')).toBe(true);
     });
 
-    test('a token is the best shop gold per token, a seal the tokens its own shop line costs', () => {
+    test('a token is the best shop gold per token, a seal what decomposing it returns', () => {
         expect(calculateLabyrinthItemValue('/items/labyrinth_token')).toMatchObject({ value: 7000, tokens: 1 });
-        expect(calculateLabyrinthItemValue('/items/seal_of_gathering')).toMatchObject({ value: 210_000, tokens: 30 });
+        const seal = calculateLabyrinthItemValue('/items/seal_of_gathering');
+        expect(seal).toMatchObject({ tokens: 5, successRate: 0.6, coinCost: 50, estimated: false });
+        expect(seal.value).toBeCloseTo(SEAL_VALUE);
     });
 
-    test('reads the cost off the shop line rather than assuming 30', () => {
+    test('what the shop charges for a seal does not change its worth', () => {
         labyrinthShop.seal.cost.count = 45;
         try {
-            expect(calculateLabyrinthItemValue('/items/seal_of_gathering').value).toBe(315_000);
+            expect(calculateLabyrinthItemValue('/items/seal_of_gathering').value).toBeCloseTo(SEAL_VALUE);
         } finally {
             labyrinthShop.seal.cost.count = 30;
         }
     });
 
-    test('a seal with no shop line of its own falls back to 30 tokens', () => {
-        expect(calculateLabyrinthItemValue('/items/seal_of_damage')).toMatchObject({ value: 210_000, tokens: 30 });
+    test('a custom price on an untradable shop line sets no seal value', () => {
+        game.prices['/items/seal_of_gathering'] = { ask: 90_000_000, bid: 90_000_000 };
+        expect(calculateLabyrinthItemValue('/items/seal_of_gathering').value).toBeCloseTo(SEAL_VALUE);
+    });
+
+    test('a token too cheap to cover the fee leaves a seal worth 0, never less', () => {
+        game.prices['/items/pathseeker_lodestone'] = { ask: 200, bid: 200 };
+        expect(calculateLabyrinthItemValue('/items/seal_of_gathering').value).toBe(0);
     });
 
     test('null for any other item and when the shop prices nothing', () => {

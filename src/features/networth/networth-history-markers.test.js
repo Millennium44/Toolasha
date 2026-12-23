@@ -74,7 +74,7 @@ const reading = (labOn, { excludedAmount = 0, tokenPriced = true } = {}) => {
             abilities: { totalCost: 0, breakdown: [] },
             abilityBooks: { totalCost: 0, breakdown: [] },
         },
-        valuation: { [LAB]: labOn },
+        valuation: { [LAB]: labOn, 'rule:networth_includeLabyrinthTokens': 2 },
     };
 };
 

@@ -902,7 +902,7 @@ describe('setting-change markers on history points', () => {
             { itemHrid: TOKEN, enhancementLevel: 0, count: 8, value: tokenValue },
             { itemHrid: '/items/milk', enhancementLevel: 0, count: 3, value: other },
         ];
-        data.valuation = { [LAB]: labOn, networth_pricingMode: 'ask' };
+        data.valuation = { [LAB]: labOn, networth_pricingMode: 'ask', 'rule:networth_includeLabyrinthTokens': 2 };
         return data;
     };
 

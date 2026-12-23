@@ -67,7 +67,12 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../utils/token-valuation.js', () => {
     const tokenPricingSide = () =>
         !state.respectMode || ['conservative', 'patientBuy'].includes(state.profitMode) ? 'bid' : 'ask';
-    return { tokenPricingSide, tokenPriceOf: () => (hrid) => state.prices[hrid]?.[tokenPricingSide()] || null };
+    return {
+        SEAL_HRIDS: new Set(),
+        calculateLabyrinthItemValue: () => null,
+        tokenPricingSide,
+        tokenPriceOf: () => (hrid) => state.prices[hrid]?.[tokenPricingSide()] || null,
+    };
 });
 vi.mock('../../utils/patient-tick.js', () => ({ isPatientTickOn: () => false }));
 vi.mock('../market/expected-value-calculator.js', () => ({

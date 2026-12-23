@@ -311,6 +311,12 @@ describe('growth figures and setting-change markers', () => {
         const up = networthHistoryChart._markerTooltipHtml(marked(0, { stepCounted: 900_000_000 }));
         expect(up).toContain('No effect on the total');
         expect(up).toContain('Non-Excl step: +900.00M');
+        const floored = networthHistoryChart._markerTooltipHtml(
+            marked(0, { stepCounted: 0, floor: ['networth_includeLabyrinthTokens'] })
+        );
+        expect(floored).toContain('At least this much');
+        expect(floored).not.toContain('No effect on the total');
+
         const down = networthHistoryChart._markerTooltipHtml(marked(0, { stepCounted: -900_000_000 }));
         expect(down).toContain('Non-Excl step: -900.00M');
         // The ordinary case says nothing of it: the books only moved between lines, or a token moved both figures

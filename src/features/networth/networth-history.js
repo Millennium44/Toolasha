@@ -38,6 +38,8 @@ const MARKER_REPAIR_PREFIX = 'networthMarkerRepair';
 /** The include switch whose 3.92.0 widening the seal scroll repair marks */
 const LAB_SWITCH = 'networth_includeLabyrinthTokens';
 const SNAPSHOT_INTERVAL = 60 * 60 * 1000; // 1 hour
+/** Hourly readings in a row that may be skipped for unpriced chests before one is recorded anyway */
+const MAX_CONTAINER_SKIPS = 2;
 /**
  * The recorded figures besides `total` that compaction compares. A move between them (coins into a buy listing,
  * for one) leaves the total as it was, and the reading that shows it is not a repeat.
@@ -290,6 +292,10 @@ class NetworthHistory {
          * wakes up, which can be someone else entirely.
          */
         this._generation = 0;
+        /** Hourly readings skipped in a row because the chests were not priced */
+        this._containerSkips = 0;
+        /** The `_generation` whose skipped reading is being waited for, or null */
+        this._waitingGeneration = null;
     }
 
     /**
@@ -355,13 +361,17 @@ class NetworthHistory {
         await this._repairSealWidening(generation, this.characterId);
         if (this._generation !== generation) return;
 
-        // Take an immediate first snapshot
-        await this.takeSnapshot();
-        if (this._generation !== generation) return;
-
-        // Start hourly interval
-        const intervalId = setInterval(() => this.takeSnapshot(), SNAPSHOT_INTERVAL);
+        // The hourly timer first, so a first reading stuck waiting on the chest calculator cannot delay it
+        this._containerSkips = 0;
+        const intervalId = setInterval(() => this.takeSnapshot(false, true), SNAPSHOT_INTERVAL);
         this.timerRegistry.registerInterval(intervalId);
+
+        // An immediate first snapshot. Not awaited while it has to wait for the chests: what starts after the
+        // history must not hang on a calculator that may never answer
+        const waits = this.networthFeature?.currentData?.containersPending === true;
+        const first = this.takeSnapshot();
+        if (!waits) await first;
+        else first.catch((error) => console.warn('[NetworthHistory] First reading failed:', error));
     }
 
     /**
@@ -618,31 +628,44 @@ class NetworthHistory {
     }
 
     /**
-     * Read the exclusion list (retrying a failed read), reprice, and take the point that was skipped. Dropped
-     * when the character or generation changed meanwhile, so nothing lands under the wrong character. A second
-     * pending result does not loop: the hourly tick tries again.
+     * Read the exclusion list (retrying a failed read), wait for the chest calculator, reprice, and take the point
+     * that was skipped. Dropped when the character or generation changed meanwhile, so nothing lands under the
+     * wrong character. A price tick can reopen the calculator's gap, so a few passes are tried; after that the
+     * hourly tick tries again.
      * @private
      */
-    async _snapshotAfterExclusions() {
+    async _snapshotAfterInputs() {
         const generation = this._generation;
         const characterId = this.characterId;
+        this._waitingGeneration = generation;
         try {
-            await initExclusions();
-            if (this._generation !== generation || this.characterId !== characterId) return;
-            if (dataManager.getCurrentCharacterId() !== characterId) return;
-            await this.networthFeature?.recalculate?.();
-            if (this._generation !== generation || this.characterId !== characterId) return;
+            for (let pass = 0; pass < 3; pass += 1) {
+                await initExclusions();
+                try {
+                    await this.networthFeature?.waitForContainers?.();
+                } catch (error) {
+                    console.warn('[NetworthHistory] The chest calculator failed:', error);
+                }
+                if (this._generation !== generation || this.characterId !== characterId) return;
+                if (dataManager.getCurrentCharacterId() !== characterId) return;
+                await this.networthFeature?.recalculate?.();
+                if (this._generation !== generation || this.characterId !== characterId) return;
+                if (this.networthFeature?.currentData?.containersPending !== true) break;
+            }
             await this.takeSnapshot(true);
         } catch (error) {
-            console.warn('[NetworthHistory] Retrying after the exclusion list loaded failed:', error);
+            console.warn('[NetworthHistory] Retrying a skipped reading failed:', error);
+        } finally {
+            if (this._waitingGeneration === generation) this._waitingGeneration = null;
         }
     }
 
     /**
      * Take a snapshot of the current networth data
      * @param {boolean} [retried] - Set by the retry after a skipped reading, so it cannot loop
+     * @param {boolean} [hourly] - Set by the hourly timer, whose skips are counted
      */
-    async takeSnapshot(retried = false) {
+    async takeSnapshot(retried = false, hourly = false) {
         if (!connectionState.isConnected()) return;
         if (!this.networthFeature?.currentData) return;
         if (!this.characterId) return;
@@ -656,10 +679,19 @@ class NetworthHistory {
         // on the calendar, and the next reading would book it all back as gain
         if (data.unavailable) return;
         // Priced while the exclusion list was still unread: excluded items are counted, so the point would be
-        // inflated. Wait for the read (which retries a failed one), reprice, and take the point then. A list
+        // inflated. Priced while the chest calculator was rebuilding: held chests are 0, and a setting-change
+        // marker measured from that would be wrong for good. Wait, reprice, and take the point then. A list
         // whose read was attempted and failed is not waited on: recording as before beats a silent gap.
-        if (data.exclusionsStatus === 'pending') {
-            if (!retried) await this._snapshotAfterExclusions();
+        // The chests are not waited on for ever: after two hourly readings in a row skipped for them alone, the next
+        // is recorded as it is. A marker leaves a box at 0 out of its step and calls the step a floor.
+        // Counted here, before any wait, so a wait that never ends cannot stop the count
+        const exclusionsPending = data.exclusionsStatus === 'pending';
+        const chestsOnly = !exclusionsPending && data.containersPending === true;
+        // Only an hourly reading forces: the retry it started must not record within the same hour
+        const forced = hourly && this._containerSkips >= MAX_CONTAINER_SKIPS;
+        if (exclusionsPending || (chestsOnly && !forced)) {
+            if (hourly && chestsOnly) this._containerSkips += 1;
+            if (!retried && this._waitingGeneration !== this._generation) await this._snapshotAfterInputs();
             return;
         }
 
@@ -698,6 +730,7 @@ class NetworthHistory {
         if (marker) snapshot.marker = marker;
 
         this.pushSnapshot(snapshot);
+        this._containerSkips = 0;
         this.history = pruneHistory(this.history);
 
         // Take item-level detail snapshot for 24h breakdown, which persists
@@ -1075,6 +1108,7 @@ class NetworthHistory {
      */
     disable() {
         this.timerRegistry.clearAll();
+        this._containerSkips = 0;
         // Anything still resuming from an old `initialize()` — a load, a detail
         // read, a first snapshot — belongs to the character being left and must
         // not touch what follows

@@ -878,7 +878,12 @@ describe('a setting that cannot matter is not a change', () => {
             currentAssets: { inventory: { breakdown: [{ itemHrid: '/items/guild_token' }] } },
             valuationFacts: { capeHeld: false },
         };
-        expect(relevanceContext(held, true)).toEqual({ ironCow: true, guildTokenHeld: true, capeHeld: false });
+        expect(relevanceContext(held, true)).toEqual({
+            ironCow: true,
+            guildTokenHeld: true,
+            boxHeld: false,
+            capeHeld: false,
+        });
         expect(relevanceContext({}, false)).toEqual({ ironCow: false });
     });
 });

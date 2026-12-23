@@ -1626,10 +1626,12 @@ class NetworthHistoryChart {
         }
         if (Number.isFinite(share.step)) {
             const sign = share.step >= 0 ? '+' : '-';
-            html +=
-                share.step === 0
-                    ? '<div style="padding-left:12px;">No effect on the total</div>'
-                    : `<div style="padding-left:12px;">Step: ${sign}${networthFormatter(Math.abs(share.step))} (left out of growth figures)</div>`;
+            if (share.step !== 0) {
+                html += `<div style="padding-left:12px;">Step: ${sign}${networthFormatter(Math.abs(share.step))} (left out of growth figures)</div>`;
+            } else if (floorsOnTotal(share.floor).length === 0) {
+                // A floor of 0 is not "no effect": the line below says some of it could not be read
+                html += '<div style="padding-left:12px;">No effect on the total</div>';
+            }
             // Ability books moved past their excluded asset type: nothing on the total, all of it on Non-Excl
             if (share.step === 0 && share.stepCounted !== 0) {
                 const atLeast = share.floor.length > floorsOnTotal(share.floor).length ? 'at least ' : '';

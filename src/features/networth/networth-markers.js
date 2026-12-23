@@ -50,9 +50,15 @@ export const VALUATION_SETTINGS = [
     IRONCOW_VALUATION_SETTING,
     // What an unrefined untradable cape is assumed to be worth
     'untradableCapeBaseValue',
+    // Which side seals are priced at. A state stored without it says nothing about it (see diffSignatures)
+    'expectedValue_respectPricingMode',
 ];
 
+const LAB_SWITCH = 'networth_includeLabyrinthTokens';
+
 const isSealScroll = (hrid) => /^\/items\/seal_of_/.test(String(hrid || ''));
+
+const isPurdorasBox = (hrid) => /^\/items\/purdoras_box_/.test(String(hrid || ''));
 
 /** Which held rows each include switch decides; the rows are the whole of its effect */
 const SEPARABLE = {
@@ -100,10 +106,20 @@ export const BASELINE_RULE_VERSION = 1;
  */
 export const RULE_VERSIONS = {
     networth_includeTaskTokens: { version: 1, added: {}, notes: {} },
+    // Version 2 revalues what it covers: a seal at its decompose route instead of the tokens it costs, and the
+    // boxes holding tokens and seals. Its step is negative for held seals
     networth_includeLabyrinthTokens: {
-        version: 1,
-        added: { 1: isSealScroll },
-        notes: { 1: 'now also covers seal scrolls' },
+        version: 2,
+        added: { 1: isSealScroll, 2: (hrid) => isSealScroll(hrid) || isPurdorasBox(hrid) },
+        // Boxes also gain capes, the compass and lodestones, which count whether or not the switch is on
+        whenOff: { 2: isPurdorasBox },
+        notes: {
+            1: 'now also covers seal scrolls',
+            // Read with the switch on and with it off (the marker does not store which), so it has to hold for both
+            2:
+                "now counts more of what is in Purdora's Boxes, and values seal scrolls at what they decompose " +
+                'into when labyrinth tokens are included',
+        },
         unversioned: (t) => (Number.isFinite(t) && t < SEALS_COVERED_SINCE ? 0 : 1),
     },
     networth_includeGuildTokens: { version: 1, added: {}, notes: {} },
@@ -177,6 +193,20 @@ function addedRows(id, from, to) {
 }
 
 /**
+ * Whether a coverage change moves anything while its switch is off (`whenOff`).
+ * @param {string} id - An include switch
+ * @param {number} from - Version before
+ * @param {number} to - Version after
+ * @returns {boolean} True when one of the new versions says it does
+ */
+function addsWhenOff(id, from, to) {
+    for (let v = from + 1; v <= to; v += 1) {
+        if (RULE_VERSIONS[id]?.whenOff?.[v]) return true;
+    }
+    return false;
+}
+
+/**
  * Moves value between Inventory and Abilities and leaves the total alone. The non-excluded line moves only when the
  * Ability Books asset type is excluded: then the switch is what decides whether those books count at all.
  */
@@ -199,6 +229,7 @@ const LABELS = {
     enhanceSim_baseItemCraftingCost: 'Base item crafting cost',
     [IRONCOW_VALUATION_SETTING]: 'Iron Cow valuation',
     untradableCapeBaseValue: 'Untradable cape base value',
+    expectedValue_respectPricingMode: 'Use pricing mode for token valuation',
 };
 
 /**
@@ -231,14 +262,22 @@ export function readValuationSignature() {
  * "not known", and an unknown reading keeps the setting relevant.
  * @param {Object} data - The calculation
  * @param {boolean} ironCow - Whether this is an Iron Cow character
- * @returns {{ironCow: boolean, guildTokenHeld?: boolean, capeHeld?: boolean}} Relevance context
+ * @returns {{ironCow: boolean, guildTokenHeld?: boolean, capeHeld?: boolean, boxHeld?: boolean}} Relevance context
  */
 export function relevanceContext(data, ironCow = false) {
     const held = data?.currentAssets?.inventory?.breakdown;
     return {
         ironCow,
         ...(Array.isArray(held)
-            ? { guildTokenHeld: held.some((item) => /guild_token/.test(String(item?.itemHrid))) }
+            ? {
+                  guildTokenHeld: held.some((item) => /guild_token/.test(String(item?.itemHrid))),
+                  // An excluded box is still in the total; an excluded category may hide one
+                  boxHeld:
+                      held.some((item) => isPurdorasBox(item?.itemHrid)) ||
+                      (data.excluded?.items || []).some((e) =>
+                          e?.type === 'item' ? isPurdorasBox(e.value) : (e?.amount || 0) !== 0
+                      ),
+              }
             : {}),
         ...(typeof data?.valuationFacts?.capeHeld === 'boolean' ? { capeHeld: data.valuationFacts.capeHeld } : {}),
     };
@@ -299,10 +338,11 @@ export function diffSignatures(before, after, context = {}) {
         const from = Number.isFinite(before[key]) ? before[key] : BASELINE_RULE_VERSION;
         const to = Number.isFinite(after[key]) ? after[key] : rule.version;
         if (from === to) continue;
-        // Coverage of a kind that is not counted moves nothing. A switch turned on or off in the same span is
-        // marked over every row the new coverage holds, so the widening is already inside that step
-        if (!switchIncludes(id, before[id]) || !switchIncludes(id, after[id])) continue;
+        // A switch turned on or off in the same span is marked over every row the new coverage holds, so the
+        // widening is already inside that step
         if ((before[id] ?? null) !== (after[id] ?? null)) continue;
+        // Coverage of a kind that is not counted moves nothing, unless the version also changes rows outside the kind
+        if (!switchIncludes(id, after[id]) && !(context.boxHeld === true && addsWhenOff(id, from, to))) continue;
         changes.push({ id: key, from, to });
     }
     return changes;
@@ -332,6 +372,9 @@ function heldAcrossValue(current, prevRecord, predicate) {
         if (!was) continue;
         const kept = Math.min(was[3], row[3]);
         if (!(kept > 0)) continue;
+        // A box at 0 on either side is a reading that could not price it, not a price: counting it would put a
+        // false step in the history
+        if (isPurdorasBox(row[1]) && !(was[4] > 0 && row[4] > 0)) continue;
         sum += (row[4] * kept) / row[3] - (was[3] > 0 ? (was[4] * kept) / was[3] : 0);
     }
     return sum;
@@ -339,6 +382,42 @@ function heldAcrossValue(current, prevRecord, predicate) {
 
 const sumExcluded = (record, predicate) =>
     Object.entries(record?.ex || {}).reduce((sum, [hrid, amount]) => (predicate(hrid) ? sum + amount : sum), 0);
+
+/**
+ * How far the excluded amounts of matching items moved, for items excluded and valued at both readings. No count is
+ * stored for them, so this is the whole move; they are in the total and never in the counted step.
+ * @param {{ex?: Object}} current - This reading
+ * @param {{ex?: Object}} prevRecord - The reading before
+ * @param {(hrid: string) => boolean} predicate - Which items
+ * @returns {number} Coins
+ */
+function revaluedExcluded(current, prevRecord, predicate) {
+    return Object.entries(current?.ex || {}).reduce((sum, [hrid, amount]) => {
+        const was = prevRecord?.ex?.[hrid];
+        return predicate(hrid) && amount > 0 && was > 0 ? sum + amount - was : sum;
+    }, 0);
+}
+
+/**
+ * Whether a box was left out of a step because one of the two readings had it at 0. The step is then a floor.
+ * @param {{rows: Array<Array>, ex?: Object}} current - This reading
+ * @param {{rows: Array<Array>, ex?: Object}} prevRecord - The reading before
+ * @returns {boolean} True when a box held or excluded at both readings is at 0 in one of them
+ */
+function boxLeftOut(current, prevRecord) {
+    const before = new Map(matching(prevRecord, isPurdorasBox).map((row) => [`${row[1]}|${row[2]}`, row[4]]));
+    const held = matching(current, isPurdorasBox).some((row) => {
+        const was = before.get(`${row[1]}|${row[2]}`);
+        return was !== undefined && !(was > 0 && row[4] > 0);
+    });
+    return (
+        held ||
+        Object.entries(current?.ex || {}).some(([hrid, amount]) => {
+            const was = prevRecord?.ex?.[hrid];
+            return isPurdorasBox(hrid) && was !== undefined && !(was > 0 && amount > 0);
+        })
+    );
+}
 
 /**
  * The marker for a reading made under changed settings.
@@ -382,16 +461,27 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total, pr
             // Only the rows the new coverage adds, and of those only the units held at both readings: a unit gained
             // in between is play, and the rows covered before (the token itself) move with the market
             const counted = heldAcrossValue(current, prevRecord, added);
-            step += counted;
+            // Excluded items valued under the version before were in the total already, so their revaluation is
+            // part of the step (from version 0 they were not, and what they add stays in growth)
+            const whole = counted + (change.from >= 1 ? revaluedExcluded(current, prevRecord, added) : 0);
+            step += whole;
             stepCounted += counted;
             separated += 1;
-            shared.push({ ...change, step: Math.round(counted), stepCounted: Math.round(counted), ...span });
-            // Excluded by name: no count is stored for them, so they stay in the total and the step is a floor
+            shared.push({ ...change, step: Math.round(whole), stepCounted: Math.round(counted), ...span });
+            // Excluded by name: no count is stored for them, so the step is a floor
             const hidden = sumExcluded(current, added) !== 0 || sumExcluded(prevRecord, added) !== 0;
             const unsure = matching(current, added).some(
                 (row) => ((row[5] || 0) & (FLAG_UNPRICED | FLAG_PARTIAL)) !== 0
             );
-            if (unsure || hidden || current?.exOther === true || prevRecord.exOther === true || prevRecord.cut > 0) {
+            const skipped = added('/items/purdoras_box_combat') && boxLeftOut(current, prevRecord);
+            if (
+                unsure ||
+                hidden ||
+                skipped ||
+                current?.exOther === true ||
+                prevRecord.exOther === true ||
+                prevRecord.cut > 0
+            ) {
                 floor.push(change.id);
             }
         } else if (rule) {
@@ -417,16 +507,27 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total, pr
         } else if (predicate && prevRecord) {
             const now = matching(current, predicate);
             const was = matching(prevRecord, predicate);
-            const counted = sumValue(now) - sumValue(was);
-            const whole = counted + sumExcluded(current, predicate) - sumExcluded(prevRecord, predicate);
+            // The labyrinth switch also reprices what is inside held boxes: those rows are valued either way, so
+            // only their units held at both readings move the step
+            const boxes = change.id === LAB_SWITCH ? isPurdorasBox : () => false;
+            const inBoxes = heldAcrossValue(current, prevRecord, boxes);
+            const counted = sumValue(now) - sumValue(was) + inBoxes;
+            const whole =
+                counted +
+                sumExcluded(current, predicate) -
+                sumExcluded(prevRecord, predicate) +
+                revaluedExcluded(current, prevRecord, boxes);
             step += whole;
             stepCounted += counted;
             separated += 1;
             shared.push({ ...change, step: Math.round(whole), stepCounted: Math.round(counted) });
             // The side that was valued is the one switched on: this reading when turned on, the last when off
             const valued = change.to === true ? now : was;
-            const unsure = valued.some((row) => ((row[5] || 0) & (FLAG_UNPRICED | FLAG_PARTIAL)) !== 0);
-            if (unsure || current?.exOther === true || prevRecord.exOther === true) floor.push(change.id);
+            const unsure = [...valued, ...matching(current, boxes)].some(
+                (row) => ((row[5] || 0) & (FLAG_UNPRICED | FLAG_PARTIAL)) !== 0
+            );
+            const skipped = change.id === LAB_SWITCH && boxLeftOut(current, prevRecord);
+            if (unsure || skipped || current?.exOther === true || prevRecord.exOther === true) floor.push(change.id);
         } else {
             unseparated.push(change.id);
             shared.push(change);
@@ -454,7 +555,6 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total, pr
     return marker;
 }
 
-const LAB_SWITCH = 'networth_includeLabyrinthTokens';
 const LAB_TOKEN = '/items/labyrinth_token';
 
 /**
@@ -544,8 +644,8 @@ export function sealWideningRepair(records, history, { widenedAt } = {}) {
 
 /**
  * Whether an item map was valued under the rule before the seal scrolls counted: a seal held at 0 beside a labyrinth
- * token that is valued and priced. Under the widened rule a seal is valued at the tokens it costs, so a priced token
- * leaves no held seal at 0. Any doubt (no token, an unpriced token, no seal held) answers false.
+ * token that is valued and priced. Under the widened rule a seal is valued through the token, so a priced token
+ * leaves no held seal at 0 (short of a token too cheap to cover the decompose fee). Any doubt (no token, an unpriced token, no seal held) answers false.
  * @param {Object|null} record - A networth-movers record
  * @returns {boolean} True only on that positive evidence
  */
@@ -714,7 +814,9 @@ export function countedShares(history) {
             // Only with a separated share: a marker that could not measure the step (no item map of the reading
             // before) holds nothing that could take over another's
             // nor does one that measured nothing (a device whose reading before was already valued under the widening)
-            if (ruleOf(change.id) !== null && change.step > 0 && !intervened(change, point.t)) {
+            // (a revaluation from version 1 on can be a fall; a widening from 0 only ever counted as a rise)
+            const measured = change.step > 0 || (change.from >= 1 && change.step);
+            if (ruleOf(change.id) !== null && measured && !intervened(change, point.t)) {
                 placed.add(changeKey(change));
             }
         }

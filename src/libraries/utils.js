@@ -149,6 +149,7 @@ import * as craftStartEligibility from '../utils/craft-start-eligibility.js';
 import * as adoptionConsent from '../utils/adoption-consent.js';
 import * as alchemyFees from '../utils/alchemy-fees.js';
 import * as alchemyShopValue from '../utils/alchemy-shop-value.js';
+import * as decomposeValue from '../utils/decompose-value.js';
 import * as allZonesSnapshot from '../utils/all-zones-snapshot.js';
 // Default import on purpose: every consumer default-imports this module, and a
 // default import of an external resolves to the global itself — so the global
@@ -343,6 +344,7 @@ toolashaRoot.Utils = {
     adoptionConsent,
     alchemyFees,
     alchemyShopValue,
+    decomposeValue,
     allZonesSnapshot,
     assetManifest,
     backgroundWork,

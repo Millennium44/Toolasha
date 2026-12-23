@@ -3013,9 +3013,9 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'Values labyrinth tokens at the best gold per token the Labyrinth Shop converts them into (the figure ' +
-                    'their tooltip shows), and seal scrolls at the tokens each costs there. Applies to net worth and ' +
-                    'inventory values and totals. Off leaves them out.',
+                    'Values labyrinth tokens at their best Labyrinth Shop sale and seal scrolls at what decomposing ' +
+                    "them returns, in net worth, inventory totals and Purdora's Box values (after tax there and for " +
+                    'seals). Off leaves them out.',
             },
             networth_includeGuildTokens: {
                 id: 'networth_includeGuildTokens',

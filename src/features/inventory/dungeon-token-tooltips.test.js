@@ -27,11 +27,14 @@ vi.mock('../../core/data-manager.js', () => ({
                 '/items/cowbell': { name: 'Cowbell' },
                 '/items/bag_of_10_cowbells': { name: 'Bag Of 10 Cowbells' },
                 '/items/log': { name: 'Log' },
+                '/items/seal_of_damage': { name: 'Scroll Of Damage' },
             },
         }),
     },
 }));
 vi.mock('../../utils/token-valuation.js', () => ({
+    SEAL_HRIDS: new Set(['/items/seal_of_damage']),
+    calculateLabyrinthItemValue: () => ({ value: 18_094, tokens: 5, successRate: 0.6, coinCost: 50 }),
     tokenPricingSide: () => book.side,
     tokenPriceOf: () => (hrid) => (hrid === '/items/bag_of_10_cowbells' ? book.bag?.[book.side] : null),
 }));
@@ -89,6 +92,16 @@ afterEach(() => {
 });
 
 describe('token values through the tooltip observer', () => {
+    test('a seal tooltip gives what decomposing it returns', async () => {
+        const el = itemTooltip('Scroll Of Damage');
+        observerState.handler(el);
+        await Promise.resolve();
+
+        const text = el.querySelector('.dungeon-token-shop-injected').textContent;
+        expect(text).toContain('Value: 18');
+        expect(text).toContain('decompose: 5 Labyrinth Tokens at 60%, after tax, less 50 coins');
+    });
+
     test('subscribes to the shared observer', () => {
         expect(tooltipObserver.subscribers.has('DungeonTokenTooltips')).toBe(true);
     });

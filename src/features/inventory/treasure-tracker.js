@@ -79,6 +79,8 @@ import {
 import {
     DUNGEON_TOKEN_HRIDS,
     calculateDungeonTokenValue,
+    calculateLabyrinthItemValue,
+    SEAL_HRIDS,
     labyrinthRewardValue,
     labyrinthTokenValue,
     shopPurchasePriceByMode,
@@ -1550,6 +1552,12 @@ class TreasureTracker {
         // 1, and a line paid for in two currencies was charged for one of them.
         // `shopPurchasePriceByMode` sums a line properly and divides by
         // `outputCount`, valuing each currency as a dungeon token or at its sell price.
+        // A seal is worth what decomposing it returns, not the tokens the labyrinth shop charges for it
+        if (SEAL_HRIDS.has(itemHrid)) {
+            const seal = calculateLabyrinthItemValue(itemHrid);
+            return seal?.value > 0 ? seal.value : null;
+        }
+
         const data = dataManager.getInitClientData();
         const shop = data?.shopItemDetailMap || {};
         const shopPrice = shopPurchasePriceByMode(itemHrid, [shop]);

@@ -109,6 +109,8 @@ vi.mock('../tasks/task-profit-calculator.js', () => ({
     calculateTaskTokenValue: () => mocks.taskTokenValue,
 }));
 vi.mock('../../utils/token-valuation.js', () => ({
+    SEAL_HRIDS: new Set(),
+    calculateLabyrinthTokenValueDetail: () => null,
     DUNGEON_TOKEN_HRIDS: new Set([
         '/items/chimerical_token',
         '/items/sinister_token',
@@ -121,12 +123,20 @@ vi.mock('../../utils/token-valuation.js', () => ({
             ? { value: mocks.dungeonTokenValues[hrid], itemHrid: '/items/dungeon_best', via: 'shop' }
             : null,
     LABYRINTH_VALUED_HRIDS: new Set(['/items/labyrinth_token', '/items/seal_of_gathering', '/items/seal_of_damage']),
-    // A seal stands for 30 tokens, the shop's line for it
+    // A seal decomposes into 5 tokens at 60% for 50 coins (the real route is pinned in token-valuation.test.js)
     calculateLabyrinthItemValue: (hrid) => {
         const detail = mocks.labyrinthTokenDetail;
         if (!detail) return null;
-        const tokens = hrid === '/items/labyrinth_token' ? 1 : 30;
-        return { value: detail.value * tokens, itemHrid: detail.itemHrid, tokens };
+        if (hrid === '/items/labyrinth_token') return { value: detail.value, itemHrid: detail.itemHrid, tokens: 1 };
+        const value = 5 * 0.6 * detail.value - 50;
+        return {
+            value,
+            itemHrid: detail.itemHrid,
+            tokens: 5,
+            successRate: 0.6,
+            coinCost: 50,
+            estimated: detail.estimated,
+        };
     },
 }));
 vi.mock('../guild/guild-token-value.js', () => ({
@@ -2085,13 +2095,22 @@ describe('labyrinth and guild tokens', () => {
 describe('labyrinth seal scrolls', () => {
     const SEAL = '/items/seal_of_gathering';
 
-    test('a seal is valued at the tokens it costs, behind the labyrinth token switch', async () => {
+    test('a seal is valued at what it decomposes into, behind the labyrinth token switch', async () => {
         mocks.settings.networth_includeLabyrinthTokens = true;
         mocks.labyrinthTokenDetail = { value: 7000, itemHrid: '/items/pathseeker_lodestone' };
 
-        expect(await calculateItemValue({ itemHrid: SEAL, enhancementLevel: 0, count: 2 })).toBe(420_000);
-        expect(networthUnitValue(SEAL)).toBe(210_000);
-        expect(explainTokenValue(SEAL)).toMatchObject({ rate: 210_000, note: '30 labyrinth tokens each' });
+        expect(await calculateItemValue({ itemHrid: SEAL, enhancementLevel: 0, count: 2 })).toBe(41_900);
+        expect(networthUnitValue(SEAL)).toBe(20_950);
+        expect(explainTokenValue(SEAL)).toMatchObject({
+            rate: 20_950,
+            note: 'decomposes into 5 labyrinth tokens at 60%, after tax, less 50 coins',
+        });
+
+        mocks.labyrinthTokenDetail.estimated = true;
+        expect(explainTokenValue(SEAL)).toMatchObject({
+            estimated: true,
+            note: 'decomposes into 5 labyrinth tokens at 60%, after tax, less 50 coins, from an estimated price',
+        });
     });
 
     test('switched off, a seal is worth nothing and not reported unpriced', async () => {

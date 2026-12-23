@@ -89,7 +89,7 @@ const take = async (data) => {
 };
 
 describe('coverage versions through the reading path', () => {
-    test('a state an older build stored after the widening (no versions) marks nothing by itself', async () => {
+    test('a state an older build stored after the widening (no versions) marks the revaluation (version 1 to 2)', async () => {
         storageMock.get.mockImplementation(async (key, store, fallback) =>
             key === 'networthMarkerState_char-1'
                 ? { t: SEALS_COVERED_SINCE + 24 * HOUR, settings: { [LAB]: true, [COWBELLS]: false } }
@@ -98,7 +98,9 @@ describe('coverage versions through the reading path', () => {
         await networthMovers.load('char-1');
         networthHistory.markerState = await networthHistory._loadMarkerState('char-1');
         const point = await take(reading({ sealsValued: true, valuation: signature() }));
-        expect(point.marker).toBeUndefined();
+        expect(point.marker.changes).toEqual([{ id: LAB_RULE, from: 1, to: 2 }]);
+        const next = await take(reading({ sealsValued: true, valuation: signature() }));
+        expect(next.marker).toBeUndefined();
         expect(networthHistory.pendingChanges(reading({ sealsValued: true, valuation: signature() }))).toEqual([]);
     });
 
@@ -113,7 +115,7 @@ describe('coverage versions through the reading path', () => {
         };
         const point = await take(reading({ sealsValued: true, tokenValue: 6_000, valuation: signature() }));
         expect(point.marker.changes).toEqual([
-            { id: LAB_RULE, from: 0, to: 1, step: 204_000, stepCounted: 204_000, prevT: expect.any(Number) },
+            { id: LAB_RULE, from: 0, to: 2, step: 204_000, stepCounted: 204_000, prevT: expect.any(Number) },
         ]);
         // The token's own move (5,000 to 6,000) is the market, and stays growth
         expect(point.marker.step).toBe(204_000);
@@ -160,7 +162,7 @@ describe('coverage versions through the reading path', () => {
             t: Date.now() - 5 * 24 * HOUR,
             total: 1,
             marker: {
-                changes: [{ id: LAB_RULE, from: 0, to: 1, step: 200_000, stepCounted: 200_000 }],
+                changes: [{ id: LAB_RULE, from: 0, to: 2, step: 200_000, stepCounted: 200_000 }],
                 step: 200_000,
                 stepCounted: 200_000,
                 unseparated: [],
@@ -174,5 +176,31 @@ describe('coverage versions through the reading path', () => {
         };
         const point = await take(reading({ sealsValued: true, valuation: signature() }));
         expect(point.marker).toBeUndefined();
+    });
+
+    test('seals revalued to their decompose value: the drop is marked as a step, not read as a loss', async () => {
+        await networthMovers.load('char-1');
+        const v1 = signature({ [LAB_RULE]: 1 });
+        await take(reading({ sealsValued: true, valuation: v1 }));
+        const lower = reading({ sealsValued: true, valuation: signature() });
+        for (const row of lower.currentAssets.inventory.breakdown) {
+            if (row.itemHrid === WISDOM || row.itemHrid === CRIT) {
+                lower.totalNetworth -= row.value - row.value / 10;
+                row.value /= 10;
+            }
+        }
+        const point = await take(lower);
+        // 204,000 of seals become 20,400
+        expect(point.marker.step).toBe(-183_600);
+        expect(point.marker.changes[0]).toMatchObject({ id: LAB_RULE, from: 1, to: 2 });
+        expect(stepsAfter(networthHistory.getHistory(), 0).step).toBe(-183_600);
+    });
+
+    test('a stored 0 to 1 marker that measured a fall still does not take over from a later device', () => {
+        const change = (step, prevT) => ({ id: LAB_RULE, from: 0, to: 1, step, stepCounted: step, prevT });
+        const marked = (t, c) => ({ t, total: 1, marker: { changes: [c], step: c.step, stepCounted: c.step } });
+        // The earlier marker has a point inside its span; the later one measured a fall from 0, which is no placement
+        const history = [{ t: 15, total: 1 }, marked(20, change(900, 10)), marked(50, change(-500, 40))];
+        expect(stepsAfter(history, 0).step).toBe(900);
     });
 });

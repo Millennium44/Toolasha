@@ -14,6 +14,8 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
 }));
 vi.mock('../market/expected-value-calculator.js', () => ({ default: { isInitialized: true } }));
 vi.mock('../../utils/token-valuation.js', () => ({
+    SEAL_HRIDS: new Set(),
+    calculateLabyrinthItemValue: () => null,
     DUNGEON_TOKEN_HRIDS: new Set(['/items/chimerical_token']),
     calculateDungeonTokenValue: mocks.dungeon,
     calculateLabyrinthTokenValueDetail: mocks.labyrinth,
