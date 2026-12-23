@@ -538,6 +538,18 @@ describe('the tier a work target identifies', () => {
         expect(tierFromWorkTarget({ target: 52_800, baseWork: 40_000, participants: 0 })).toBeNull();
     });
 
+    test('a party whose size is not known is not mistaken for the next tier', () => {
+        // T1 with ten signed up is 44,000: exactly what T2 would need with nobody
+        expect(tierFromWorkTarget({ target: 44_000, baseWork: 40_000, participants: null })).toBe(1);
+        expect(tierFromWorkTarget({ target: 44_000, baseWork: 40_000, participants: 10 })).toBe(1);
+        // A boss's health at T1 with nine signed up is within reach of T2's
+        expect(
+            tierFromWorkTarget({ target: 599_500, baseWork: 550_000, participants: null, kind: 'combat' })
+        ).toBeNull();
+        // The bare base is tier one however many are signed up
+        expect(tierFromWorkTarget({ target: 40_000, baseWork: 40_000, participants: null })).toBe(1);
+    });
+
     test('the combat ladder identifies the tier from the boss health maximum', () => {
         // Trial Chameleon, base 550,000: the T1 boss with 4 signed up reads
         // 572,000 = 550,000 × (110/110) × 1.04, and the recorded T2 with 3

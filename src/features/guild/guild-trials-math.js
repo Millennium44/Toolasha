@@ -1073,7 +1073,8 @@ export const WORK_LADDER_TIER_TOLERANCE = 0.05;
  * @param {Object} input - Inputs
  * @param {number} input.target - The bar's target (`targetWorkValue`, or the boss health maximum)
  * @param {number} input.baseWork - The first tier's total, before participants
- * @param {number} [input.participants] - Members signed up
+ * @param {number|null} [input.participants] - Members signed up. Null when `baseWork` is one person's and the
+ *   count is not known; 0 when `baseWork` or `target` needs no count
  * @param {number} [input.tolerance] - How far from a whole tier is still that tier
  * @param {'skilling'|'combat'} [input.kind] - Which ladder the target sits on
  * @returns {number|null} The tier, or null when the target fits no tier
@@ -1097,7 +1098,10 @@ export function tierFromWorkTarget({
             : 1 + (ratio - 1) / SKILLING_TIER_STEP;
     const tier = Math.round(exactTier);
 
-    if (Math.abs(exactTier - tier) <= tolerance && tier >= 1 && tier <= TRIAL_MAX_TIER) return tier;
+    // With the count unknown a whole tier is a coincidence of the party's own scale: T1 with ten signed
+    // up is 1.1 of the base, exactly T2's step. Only the bare base itself can be read without a count
+    const readable = participants !== null || tier === 1;
+    if (readable && Math.abs(exactTier - tier) <= tolerance && tier >= 1 && tier <= TRIAL_MAX_TIER) return tier;
 
     // The participant count may be the thing that is wrong — unknown on the In
     // Progress tab, or stale off an old sign-up reading — and for a skilling
