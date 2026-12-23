@@ -542,17 +542,21 @@ export function compareRecording(ticks, { maxSamples = MAX_SAMPLES, mode = 'pers
 
         if (trial && rawTick?.type === 'guild_trial_stats_updated') {
             const list = Array.isArray(rawTick.payload?.guildTrialStatList) ? rawTick.payload.guildTrialStatList : [];
+            // Each message states whole totals, and one comes every time Stats is opened: the newest replaces
+            // what an earlier one said rather than adding to it
+            const groups = {};
             for (const entry of list) {
                 const trialInfo = trialFromHrid(entry?.trialHrid);
                 if (!trialInfo || trialInfo.kind !== 'combat') continue;
                 const characterId = Number(entry?.characterId);
                 const name = namesByCharacterId[characterId] || `Character ${characterId}`;
-                const group = reportedGroups[trialInfo.key] || (reportedGroups[trialInfo.key] = {});
+                const group = groups[trialInfo.key] || (groups[trialInfo.key] = {});
                 const row = group[name] || (group[name] = { damage: 0, healing: 0, taken: 0 });
                 row.damage += Number(entry?.damageDealt) || 0;
                 row.healing += Number(entry?.healingDone) || 0;
                 row.taken += Number(entry?.premitigatedDamageTaken) || 0;
             }
+            Object.assign(reportedGroups, groups);
             continue;
         }
 

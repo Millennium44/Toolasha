@@ -451,6 +451,16 @@ describe('compareRecording in trial mode', () => {
         expect(report.trialStats.reported).toEqual({ 'Character 999': { damage: 10, healing: 0, taken: 0 } });
     });
 
+    it('opening Stats twice does not double what the game reported', () => {
+        const stats = (damageDealt, at) =>
+            trialStatsMessage([{ trialHrid: '/guild_combat/badger', characterId: 101, damageDealt }], at);
+        const report = compareRecording([newGuildBattle(), guildWarmup(0), stats(60, 100), stats(90, 200)], {
+            mode: 'trial',
+        });
+
+        expect(report.trialStats.reported).toEqual({ Tib: { damage: 90, healing: 0, taken: 0 } });
+    });
+
     it('a skilling trial’s rows are not mistaken for the combat trial’s', () => {
         const report = compareRecording(
             [
