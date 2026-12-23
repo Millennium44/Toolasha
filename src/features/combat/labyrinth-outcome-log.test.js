@@ -1193,6 +1193,20 @@ describe('putting the headline figures on a scale', () => {
         expect(summary.contestedByChance).toBeGreaterThan(0.5);
     });
 
+    test('a near-certain room fought hundreds of times mirrors its near-impossible twin', () => {
+        // Swapping wins for losses swaps the flags one for one, so the two chances are the same number
+        for (const [attempts, rate] of [
+            [400, 0.99],
+            [400, 0.9],
+            [2000, 0.5],
+        ]) {
+            const high = accuracySummary([row(attempts, 0, rate)], wilsonInterval).contestedByChance;
+            const low = accuracySummary([row(attempts, 0, 1 - rate)], wilsonInterval).contestedByChance;
+            expect(high).toBeGreaterThan(0.01);
+            expect(high).toBeCloseTo(low, 9);
+        }
+    });
+
     test('and is simply absent when nothing was passed to compute it with', () => {
         expect(accuracySummary([row(200, 100, 0.5)]).contestedByChance).toBeNull();
     });

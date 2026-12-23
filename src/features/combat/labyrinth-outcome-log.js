@@ -1009,12 +1009,14 @@ function flagChance(row, interval) {
     if (!n || !(p > 0) || !(p < 1)) return 0;
 
     let chance = 0;
-    let pmf = (1 - p) ** n;
+    // In logs: (1 - p)^n is too small for a number at 99% over 162 fights, and every step after it stayed zero
+    let logPmf = n * Math.log1p(-p);
+    const logOdds = Math.log(p) - Math.log1p(-p);
     for (let k = 0; k <= n; k++) {
         const { low, high } = interval(k, n);
-        if (p < low || p > high) chance += pmf;
+        if (p < low || p > high) chance += Math.exp(logPmf);
         // Step the binomial rather than recomputing the coefficient each time
-        pmf *= ((n - k) / (k + 1)) * (p / (1 - p));
+        logPmf += Math.log((n - k) / (k + 1)) + logOdds;
     }
     return chance;
 }
