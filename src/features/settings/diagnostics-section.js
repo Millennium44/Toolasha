@@ -292,7 +292,7 @@ export function checkResultLines(results) {
     const lines = [];
     lines.push(`Checks: ${allClear(results) ? 'all clear' : 'problems found'}`);
     if (results.features?.length) {
-        lines.push(`Features that did not start (${results.features.length}):`);
+        lines.push(`Features failing their health check (${results.features.length}):`);
         for (const failure of results.features) lines.push(`- ${failureLine(failure)}`);
     }
     lines.push(`Selector canary (${results.canary.length}):`);
@@ -753,7 +753,7 @@ export function createDiagnosticsSection(options = {}) {
         verdict.className = 'toolasha-diagnostics-verdict';
         resultsEl.appendChild(verdict);
 
-        const featureBlock = failureBlock('Features that did not start', results.features);
+        const featureBlock = failureBlock('Features failing their health check', results.features);
         if (featureBlock) resultsEl.appendChild(featureBlock);
         const canaryBlock = failureBlock('Selector canary', results.canary);
         if (canaryBlock) resultsEl.appendChild(canaryBlock);
