@@ -1642,8 +1642,9 @@ function minimalChains(grid, revealed, startOK, distToEnd, minNeeded, linked) {
  *
  * The count is the only thing the two modes disagree about:
  *
- * - **A set count** (`beaconCount > 0`): plan exactly that many. The count is
- *   what you have, not a target to be declared infeasible.
+ * - **A set count** (`beaconCount > 0`): plan up to that many, fewer when the
+ *   rest would reveal nothing new. The count is what you have, not a target to
+ *   be declared infeasible.
  * - **No count** (`beaconCount === 0`): the fewest that cover a path to the
  *   exit — the minimum is the budget, and the objective above does the rest.
  *
