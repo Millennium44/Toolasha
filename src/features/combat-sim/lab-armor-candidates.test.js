@@ -742,6 +742,57 @@ describe('elemental weapon swaps', () => {
             expect(hrids.has('/items/blazing_trident')).toBe(true);
         });
 
+        test('robes out of reach fall back to the best ones it can equip, per slot', () => {
+            const data = leveledData();
+            const map = data.itemDetailMap;
+            for (const [tier, level] of [
+                ['old', 50],
+                ['mid', 80],
+            ]) {
+                map[`/items/${tier}_fire_robe_top`] = armor(`${tier} top`, BODY, level, { fireAmplify: 0.05 });
+                needs(map[`/items/${tier}_fire_robe_top`], 'magic', level);
+            }
+            map['/items/old_fire_robe_bottoms'] = armor('old bottoms', LEGS, 50, { fireAmplify: 0.05 });
+            needs(map['/items/old_fire_robe_bottoms'], 'magic', 50);
+            const rows = (dto) => generateLabArmorCandidates(dto, data, []).map((c) => c.addedSlots);
+
+            const dto = { ...natureTridentFireSpells(), magicLevel: 85, defenseLevel: 80 };
+            const top = { hrid: '/items/mid_fire_robe_top', enhancementLevel: 7 };
+            const bottoms = { hrid: '/items/old_fire_robe_bottoms', enhancementLevel: 7 };
+            expect(rows(dto)).toEqual([{ [BODY]: top }, { [LEGS]: bottoms }, { [BODY]: top, [LEGS]: bottoms }]);
+
+            // Worn at the level it is held at: only the other slot is a change
+            const wearing = { ...dto, equipment: { ...dto.equipment, [BODY]: { ...top } } };
+            expect(rows(wearing).filter((slots) => slots[BODY] && !slots[LEGS])).toEqual([]);
+
+            // Already in the top robe, whatever its levels: nothing lower is offered for that slot
+            for (const hrid of ['/items/royal_fire_robe_top', '/items/royal_fire_robe_top_refined']) {
+                const best = { ...dto, equipment: { ...dto.equipment, [BODY]: { hrid, enhancementLevel: 5 } } };
+                expect(rows(best).some((slots) => slots[BODY]?.hrid === top.hrid)).toBe(false);
+            }
+        });
+
+        test("a style's armor out of reach falls back within the style, never to another style's", () => {
+            const data = gameData();
+            const map = data.itemDetailMap;
+            for (const [hrid, item] of Object.entries(map)) {
+                if (/plate/.test(hrid)) needs(item, 'defense', 70);
+                else if (/kraken/.test(hrid)) needs(item, 'ranged', 95);
+                else if (/old_tunic/.test(hrid)) needs(item, 'ranged', 60);
+            }
+            const dto = {
+                ...player({ '/equipment_types/two_hand': { hrid: '/items/bow', enhancementLevel: 0 } }),
+                rangedLevel: 80,
+                defenseLevel: 75,
+            };
+            const hrids = new Set(
+                generateLabArmorCandidates(dto, data, []).flatMap((c) => Object.values(c.addedSlots).map((p) => p.hrid))
+            );
+            expect(hrids).toEqual(
+                new Set(['/items/anchorbound_plate_body', '/items/anchorbound_plate_legs', '/items/old_tunic'])
+            );
+        });
+
         test('with the levels, or with levels not known, every piece is offered', () => {
             for (const levels of [{ magicLevel: 110, defenseLevel: 95 }, {}]) {
                 const hrids = offered({ ...natureTridentFireSpells(), ...levels });

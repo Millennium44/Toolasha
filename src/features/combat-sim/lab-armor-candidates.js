@@ -150,9 +150,10 @@ export function getLoadoutElements(playerDTO, gameData) {
  * @param {string} slot - Equipment slot HRID
  * @param {string} element - Damage type HRID
  * @param {Object} gameData - Game data payload
+ * @param {(hrid: string, item: Object) => boolean} [usable] - Limits the search to gear the character can equip
  * @returns {Object|null} { hrid, name, itemLevel } or null when nothing amplifies it
  */
-export function findElementalArmor(slot, element, gameData) {
+export function findElementalArmor(slot, element, gameData, usable = () => true) {
     const stat = ELEMENT_AMPLIFY[element];
     if (!stat) return null;
 
@@ -162,7 +163,7 @@ export function findElementalArmor(slot, element, gameData) {
         if (equipmentDetail?.type !== slot) continue;
         const amplify = Number(equipmentDetail.combatStats?.[stat]) || 0;
         if (amplify <= 0) continue;
-        if (hrid.endsWith('_refined')) continue;
+        if (hrid.endsWith('_refined') || !usable(hrid, item)) continue;
         entries.push({
             hrid,
             name: item.name || hrid.split('/').pop().replace(/_/g, ' '),
@@ -288,9 +289,11 @@ export function wornBeatsOffered(worn, offered) {
  * @param {string} slot - Equipment slot HRID
  * @param {string} styleFamily - From getWeaponStyleFamily
  * @param {Object} gameData - Game data payload
- * @returns {Object|null} { hrid, name, itemLevel } or null when the slot has no armor
+ * @param {(hrid: string, item: Object) => boolean} [usable] - Whether the character can equip an item. When it
+ *   cannot equip the top pick, the best piece of the weapon's own style it can is returned instead
+ * @returns {Object|null} { hrid, name, itemLevel } or null when the slot has no such armor
  */
-export function findTopTierArmor(slot, styleFamily, gameData) {
+export function findTopTierArmor(slot, styleFamily, gameData, usable = () => true) {
     const entries = [];
     for (const [hrid, item] of Object.entries(gameData?.itemDetailMap || {})) {
         const equipmentDetail = item?.equipmentDetail;
@@ -318,7 +321,15 @@ export function findTopTierArmor(slot, styleFamily, gameData) {
         return rank(a) - rank(b) || a.hrid.localeCompare(b.hrid);
     });
 
-    const { hrid, name, itemLevel } = ranked[0];
+    // Out of the character's reach: the best it can equip that still serves the weapon, never another style's armor
+    const pick = usable(ranked[0].hrid, gameData.itemDetailMap[ranked[0].hrid])
+        ? ranked[0]
+        : entries
+              .filter((entry) => entry.family === styleFamily && usable(entry.hrid, gameData.itemDetailMap[entry.hrid]))
+              .sort((a, b) => b.itemLevel - a.itemLevel || a.hrid.localeCompare(b.hrid))[0];
+    if (!pick) return null;
+
+    const { hrid, name, itemLevel } = pick;
     return { hrid, name, itemLevel };
 }
 
@@ -532,6 +543,18 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
         };
     };
 
+    /**
+     * Whether a set may be built on a piece: its levels are met, or the loadout wears it or its ★, in which case
+     * there is no lower tier to fall back to.
+     * @param {string} hrid - Item HRID
+     * @param {Object} item - Its game data
+     * @returns {boolean}
+     */
+    const usable = (hrid, item) => {
+        const worn = playerDTO.equipment?.[item?.equipmentDetail?.type]?.hrid;
+        return worn === hrid || worn === `${hrid}${REFINED_SUFFIX}` || meetsLevelRequirements(item, playerDTO);
+    };
+
     const anchorPieces = {};
     for (const hrid of ANCHORBOUND_HRIDS) {
         const piece = toPiece(hrid);
@@ -546,7 +569,7 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
     for (const element of elements) {
         const pieces = {};
         for (const slot of ARMOR_SLOTS) {
-            const found = findElementalArmor(slot, element, gameData);
+            const found = findElementalArmor(slot, element, gameData, usable);
             const piece = found && toPiece(found.hrid);
             if (piece) pieces[slot] = piece;
         }
@@ -561,7 +584,7 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
     if (setPieces.length === 0) {
         const pieces = {};
         for (const slot of ARMOR_SLOTS) {
-            const top = findTopTierArmor(slot, styleFamily, gameData);
+            const top = findTopTierArmor(slot, styleFamily, gameData, usable);
             const piece = top && toPiece(top.hrid);
             if (piece) pieces[slot] = piece;
         }
