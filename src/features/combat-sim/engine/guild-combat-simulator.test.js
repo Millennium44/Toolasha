@@ -127,6 +127,34 @@ describe('current game trial boss data', () => {
         ordinary.reset(0);
         expect(ordinary.combatDetails.maxHitpoints).toBe(379500);
     });
+    test('a full roster never takes a boss below half a second between attacks', () => {
+        const wasp = new GuildTrialMonster('/monsters/trial_wasp', 21, 100);
+        wasp.reset(0);
+        expect(wasp.combatDetails.combatStats.attackInterval).toBeGreaterThan(0.5 * SECOND);
+        const frenzy = wasp.abilities.find((ability) => ability.hrid === '/abilities/frenzy');
+        wasp.addBuff(frenzy.abilityEffects[0].buffs[0], 0, wasp);
+        expect(wasp.combatDetails.combatStats.attackInterval).toBe(0.5 * SECOND);
+    });
+    test('has a whole-number HP and MP pool for every boss, tier and roster size', () => {
+        for (const detail of Object.values(TRIAL_GAME_DATA.guildTrialDetailMap)) {
+            for (const hrid of new Set(detail.monsterHrids)) {
+                for (let tier = 1; tier <= 21; tier++) {
+                    for (const participants of [1, 37, 99]) {
+                        const boss = new GuildTrialMonster(hrid, tier, participants);
+                        boss.reset(0);
+                        const { combatDetails } = boss;
+                        const { combatStats, staminaLevel, intelligenceLevel } = combatDetails;
+                        const pool = (level, stat) =>
+                            (10 * (10 + level) + combatStats[stat]) * (1 + (combatStats[`${stat}Ratio`] || 0));
+                        const hitpoints = pool(staminaLevel, 'maxHitpoints') * (1 + 0.01 * participants);
+                        expect(Math.abs(combatDetails.maxHitpoints - hitpoints)).toBeLessThan(1e-6);
+                        const manapoints = pool(intelligenceLevel, 'maxManapoints');
+                        expect(Math.abs(combatDetails.maxManapoints - manapoints)).toBeLessThan(1e-6);
+                    }
+                }
+            }
+        }
+    });
     test('uses the known HP ladder and scales ability levels with the tier', () => {
         const boss = new GuildTrialMonster('/monsters/trial_badger', 2, 2);
         boss.reset(0);

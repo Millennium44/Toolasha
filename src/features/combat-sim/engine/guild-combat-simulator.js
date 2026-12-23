@@ -2,6 +2,7 @@
 import CombatSimulator from './combat-simulator.js';
 import Monster from './monster.js';
 import Player from './player.js';
+import { MIN_ATTACK_INTERVAL } from './combat-unit.js';
 import { getGameData } from './game-data.js';
 import { buildPlayerExtraBuffs } from './extra-buffs.js';
 import { seedSimRng, syncEncounterRng } from './rng.js';
@@ -27,7 +28,8 @@ export class GuildTrialMonster extends Monster {
     updateCombatDetails() {
         super.updateCombatDetails();
         const n = this.participants;
-        // Tier 14's 230/100 multiplier can put an integer pool a few floating-point
+        // Every boss pool is a whole number at every tier and participant count, so this only absorbs float noise:
+        // tier 14's 230/100 multiplier can put an integer pool a few floating-point
         // units below itself. Stabilize flooring locally, retaining active HP/MP buffs.
         const floorPool = (value) => Math.floor(value + Number.EPSILON * Math.max(1, Math.abs(value)) * 4);
         const pool = (level, stat, ratio, type) => {
@@ -47,7 +49,11 @@ export class GuildTrialMonster extends Monster {
             'maxManapointsRatio',
             '/buff_types/max_manapoints'
         );
-        this.combatDetails.combatStats.attackInterval /= 1 + 0.02 * n;
+        // The floor is applied again after the participants' speed: a tier 20 Wasp under Frenzy passes it at 85 or so
+        this.combatDetails.combatStats.attackInterval = Math.max(
+            this.combatDetails.combatStats.attackInterval / (1 + 0.02 * n),
+            MIN_ATTACK_INTERVAL
+        );
         this.combatDetails.combatStats.castSpeed += 0.02 * n;
         this.combatDetails.combatStats.abilityHaste += 2 * n;
     }

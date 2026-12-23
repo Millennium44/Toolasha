@@ -4,7 +4,7 @@ import { dragonPlanetRules } from './patch-rules.js';
 import { compareBuffStrength } from './buff.js';
 
 /** The shortest attack interval, in nanoseconds (half a second) */
-const MIN_ATTACK_INTERVAL = 0.5e9;
+export const MIN_ATTACK_INTERVAL = 0.5e9;
 
 // Buff-capture instrumentation. Off by default and behind a flag so the normal
 // simulation path pays nothing; the monster-stat-check "blind sim" turns it on
