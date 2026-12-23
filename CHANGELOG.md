@@ -14,13 +14,13 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 
 - Clearing a room after a mid-room reload records your best level, and a room lost and then shrouded no longer counts as a win.
 - Skilling Rec badges and the skip autofill follow tool, buff and level changes, and the Rec hover includes your buffs and gear.
-- For a room simmed at exactly 100% or 0%, the chance shown beside "sim too high" or "sim too low" no longer contradicts it.
+- A room simmed at exactly 100% or 0% is no longer called "sim too high" or "sim too low" over a single odd result.
 
 ### Lab searches are steadier and faster
 
 - The Upgrade tab's Levels column compares every option on one shared seed, so an upgrade that does nothing reads +0.
 - With a 100% target, Find Max drops a level soon after its first loss, and no search runs past its fight limit.
-- Forced armor rows only offer gear you can equip, and weapon-and-robes rows use the ★ robes you hold.
+- Forced armor rows offer the best set you can equip, and weapon-and-robes rows use the ★ robes you hold.
 
 ### Guild trial tools
 
@@ -44,7 +44,7 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 
 ### Crafting and achievement costs
 
-- A refined item whose base has no price is marked unpriced in alchemy costs instead of looking cheap.
+- A refined item whose base has no price uses its cheapest +1 to +5 listing in alchemy costs, or is marked unpriced, instead of looking cheap.
 - The Medium Pouch achievement points at the right recipe, and the Philosopher's Stone one no longer tells you to transmute a stone.
 
 ### Smaller fixes
