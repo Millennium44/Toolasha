@@ -56,6 +56,16 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 - The chat calculator keeps every digit of long results and never answers "-0".
 - Goals appear at once when added or removed, and Confirm Discard on a task works in Chinese.
 
+### Dungeon runs are no longer doubled
+
+- Importing a friend's or your other device's run file skips the runs you already have, even when the two were timed a few seconds apart, and says how many were already there.
+- Backfill from chat no longer records a run a second time after its opening key count was missed, or saves a run of zero length.
+- A zero-length run saved earlier no longer blocks the real one or counts as your fastest clear.
+
+### Upgrade searches skip repeated fights
+
+With Shared seed on, options that come out as the same fight (two items with the same stats, or the leveling run behind several steps of one combat skill) are simulated once and share the result. Whole searches ran 12 to 28% fewer simulated hours in tests, with identical results.
+
 ### Upgrade searches stop clear losers early
 
 A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").

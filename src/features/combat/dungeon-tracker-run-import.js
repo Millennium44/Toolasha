@@ -37,7 +37,9 @@
  * (see `runIdentity` there). Importing the very same file twice, or a file
  * that overlaps the current history, must add nothing for runs already
  * present — merging here reuses that identity rather than inventing a second
- * one, which is what `DungeonTrackerStorage#importRuns` folds on.
+ * one, which is what `DungeonTrackerStorage#importRuns` folds on. A run this
+ * store already recorded by another route (live here, from chat there) is
+ * recognized there too, by `isSameRunRecordedTwice`.
  *
  * ## Sanity checks
  *

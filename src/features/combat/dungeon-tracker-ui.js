@@ -37,7 +37,7 @@ import {
 } from '../../utils/all-zones-snapshot.js';
 import { characterKey } from '../../utils/character-key.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
-import { isClearRun, summarizeAttempts, runsForDungeonTier } from '../../utils/dungeon-run-result.js';
+import { isClearRun, runLengthMs, summarizeAttempts, runsForDungeonTier } from '../../utils/dungeon-run-result.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { timeReadable } from '../../utils/formatters.js';
@@ -1098,13 +1098,16 @@ class DungeonTrackerUI {
             // Sort by timestamp (descending for most recent first)
             runHistory.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
 
-            const durations = runHistory.map((r) => r.duration || r.totalTime || 0);
+            // A record of no length is listed and counted, but is no time. Dropped before the window is cut, as
+            // the chat line's average drops it
+            const timed = runHistory.filter((r) => runLengthMs(r) !== null);
+            const durations = timed.length > 0 ? timed.map(runLengthMs) : [0];
 
             // Only the average is windowed. The count, the fastest and the
             // slowest are claims about the whole list the panel is showing and
             // stay that way; "Avg Run" is the figure the chat line prints
             // beside every run, and the two have to agree.
-            const averaged = limitToAverageWindow(runHistory, averageLimits).map((r) => r.duration || r.totalTime || 0);
+            const averaged = limitToAverageWindow(timed, averageLimits).map(runLengthMs);
             const total = averaged.reduce((sum, d) => sum + d, 0);
             // minMaxOf, not a spread into Math.min/max — see its own doc for
             // why a large enough run history throws a RangeError instead of

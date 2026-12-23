@@ -707,6 +707,21 @@ describe('importBackupText', () => {
         expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('Imported 2 run(s), 3 already present'));
     });
 
+    test('a file that only gave details to runs already here still redraws the panel, and says so', async () => {
+        dungeonTrackerStorage.importRuns.mockResolvedValue({ added: 0, alreadyPresent: 2, ok: true, filled: 1 });
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const redraw = vi.fn();
+        history.onImport(redraw);
+
+        await history.importBackupText(JSON.stringify(backupEnvelope([storedRun(), storedRun()])));
+
+        expect(redraw).toHaveBeenCalledTimes(1);
+        expect(dungeonTrackerChatAnnotations.refreshRunCounts).toHaveBeenCalledTimes(1);
+        expect(window.alert).toHaveBeenCalledWith(
+            expect.stringContaining('1 of the runs already present gained details from the file.')
+        );
+    });
+
     test('a bad format is refused with no write', async () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
 
@@ -1297,6 +1312,29 @@ describe('failed and canceled attempts in the history', () => {
             failRate: 1 / 3,
             // All 960 s spent, over the two clears it bought
             timePerClear: 480_000,
+        });
+    });
+
+    test('a stored run of no length is counted, but is no fastest or average time', () => {
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const times = (runs) => {
+            const { totalRuns, avgTime, fastestTime, slowestTime, timePerClear } = history.calculateStatsForRuns(runs);
+            return { totalRuns, avgTime, fastestTime, slowestTime, timePerClear };
+        };
+
+        expect(times([clear(300_000, 1), clear(0, 2), clear(500_000, 3)])).toEqual({
+            totalRuns: 3,
+            avgTime: 400_000,
+            fastestTime: 300_000,
+            slowestTime: 500_000,
+            timePerClear: 400_000,
+        });
+        expect(times([clear(0, 1)])).toEqual({
+            totalRuns: 1,
+            avgTime: 0,
+            fastestTime: 0,
+            slowestTime: 0,
+            timePerClear: 0,
         });
     });
 
