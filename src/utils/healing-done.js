@@ -226,9 +226,11 @@ function healsSelfOnly(action, detailMap) {
  * @param {Object} [detailMap] - `abilityDetailMap`, to tell a heal or a drain from any other cast
  * @param {Object} [context] - What else the tick is known by
  * @param {Array<Object>} [context.events] - `attributeTick`'s events for this tick
+ * @param {Object} [context.selfPaid] - Player index → health their own cast (Insanity) took on this tick,
+ *   which hides that much of a heal landing with it
  * @param {Object} [context.units] - Player index → {@link healingUnitStats}, where a sheet was stated
  */
-export function foldHealingTick(state, pMap, actions = {}, detailMap, { events = [], units = {} } = {}) {
+export function foldHealingTick(state, pMap, actions = {}, detailMap, { events = [], units = {}, selfPaid = {} } = {}) {
     state.lastMax ||= {};
     const present = Object.keys(pMap || {}).filter((index) => pMap[index]);
     // Bloom picks its target off health going into the tick
@@ -270,7 +272,8 @@ export function foldHealingTick(state, pMap, actions = {}, detailMap, { events =
 
         const health = Number(unit.cHP);
         if (Number.isFinite(health)) {
-            const before = state.lastHP[index];
+            const last = state.lastHP[index];
+            const before = last === undefined ? last : last - (selfPaid[index] || 0);
             if (before !== undefined && health > before) {
                 if (before <= 0) state.revived += health - before;
                 else {

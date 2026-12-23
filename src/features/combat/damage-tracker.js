@@ -1277,6 +1277,7 @@ export default {
                 // what was being prepared going into this tick
                 foldHealingTick(healState, data?.pMap, state.actions, abilityDetailMap, {
                     events,
+                    selfPaid: state.lastSelfPaid.players,
                     units: healingUnits(),
                 });
 
