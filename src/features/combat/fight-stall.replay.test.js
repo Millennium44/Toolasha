@@ -115,6 +115,37 @@ function freeze(messages, stalls) {
     });
 }
 
+/** A seeded random number generator, 0 to 1 */
+function seeded(seed) {
+    let state = seed;
+    return () => {
+        state = (state + 0x6d2b79f5) | 0;
+        let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+/**
+ * A freeze whose backlog is worked off unevenly: 2 to 40 ms a message, and now and then the page
+ * stops for 100 to 1,500 ms to do something of its own.
+ */
+function freezeUnevenly(messages, stalls, seed) {
+    const random = seeded(seed);
+    let free = 0;
+    return messages.map((message) => {
+        let at = message.at;
+        for (const [from, length] of stalls) if (at >= from && at < from + length) at = from + length;
+        const queued = at !== message.at || at < free;
+        if (at < free) at = free;
+        if (queued) {
+            free = at + 2 + random() * 38;
+            if (random() < 0.03) free += 100 + random() * 1400;
+        }
+        return { ...message, at };
+    });
+}
+
 function replay(messages, offset = 0, onMessage = null) {
     tracker.default.initialize();
     taken.default.initialize();
@@ -184,6 +215,106 @@ function disconnect(messages, from, length) {
     ];
 }
 
+describe.each(Object.entries(SESSIONS))('a freeze worked off unevenly, %s', (_name, messages) => {
+    test.each([5, 30, 59, 61, 120, 600])('%i s', (length) => {
+        const plain = replay(messages);
+        for (const [seed, from] of [120_000, 151_300, 187_000, 222_900].entries()) {
+            const frozen = replay(freezeUnevenly(messages, [[from, length * 1000]], seed + 1));
+            expect(frozen.damage).toBe(plain.damage);
+            for (const figure of ['dps', 'rowDps', 'incomingDps']) {
+                expect(Math.abs(error(frozen[figure], plain[figure]))).toBeLessThan(5);
+            }
+        }
+    });
+});
+
+/**
+ * Arrival gaps in ms from a live freeze on the test server (solo, Twilight Zone T4), "N" marking a
+ * `new_battle`. The 90136 is the freeze; what follows it is the backlog, worked off with pauses.
+ */
+const LIVE =
+    'N0 941 947 472 115 213 148 233 220 29 914 493 232 221 1028 870 17 933 949 96 2694 221 N36 1298 202 863 ' +
+    '177 451 1496 243 229 1024 1114 52 292 38 1496 488 229 230 549 229 215 383 563 235 13 198 96 849 950 683 ' +
+    '226 39 949 106 904 N2030 937 949 90136 13 3 4 4 4 3 3 3 3 2 3 3 2 91 5 N8 11 7 6 4 13 14 6 7 7 7 6 6 ' +
+    '6 6 5 5 6 6 5 7 7 7 5 10 10 6 140 8 N11 19 5 6 7 7 6 5 6 6 6 7 6 5 5 7 11 5 6 81 N5 10 6 4 5 5 5 4 9 ' +
+    '4 5 4 3 5 3 5 5 7 7 6 5 5 6 5 6 58 2 6 3 4 3 3 3 6 3 2 6 4 5 5 33 45 N3 7 5 2 2 2 2 2 3 3 2 4 2 2 35 ' +
+    'N3 6 3 2 2 3 7 3 2 3 2 3 2 5 2 4 2 34 1 2 2 2 2 2 2 2 2 1 2 2 3 3 5 5 3 6 3 2 3 2 3 3 2 2 2 3 2 2 ' +
+    '322 858 119 827 224 220 52 2 N2970 948 948 122';
+
+/**
+ * The trace as messages: one monster a battle, dead for the 3 s respawn before each `new_battle` (in
+ * the backlog, from the tick before it), one hit on it every other tick.
+ */
+function liveMessages() {
+    let at = 0;
+    const trace = LIVE.split(' ').map((token) => {
+        const battle = token.startsWith('N');
+        at += Number(battle ? token.slice(1) : token);
+        return { battle, at, gap: Number(battle ? token.slice(1) : token) };
+    });
+    const freezeAt = trace.findIndex((entry) => entry.gap === 90136);
+    const kills = new Set();
+    for (const [index, entry] of trace.entries()) {
+        if (!entry.battle || index === 0) continue;
+        let kill = index - 1;
+        const queued = index > freezeAt && entry.gap < 100;
+        while (!queued && entry.at - trace[kill].at < 2800) kill -= 1;
+        kills.add(kill);
+    }
+    let battleId = 0;
+    let health = 0;
+    return trace.map(({ battle, at }, index) => {
+        if (battle) {
+            battleId += 1;
+            health = 1_000_000;
+            const monster = {
+                hrid: '/monsters/fly',
+                currentHitpoints: health,
+                combatDetails: { maxHitpoints: health },
+            };
+            return {
+                at,
+                type: 'new_battle',
+                payload: { battleId, players: [{ name: 'A', currentHitpoints: 5000 }], monsters: [monster] },
+            };
+        }
+        health = kills.has(index) ? 0 : health > 0 ? health - 100 : 0;
+        return {
+            at,
+            type: 'battle_updated',
+            payload: {
+                battleId,
+                pMap: { 0: { cHP: 5000, cMP: 1000, dmgCounter: 1, atkCounter: index, isAutoAtk: true } },
+                mMap: { 0: { cHP: health, mHP: 1_000_000, cMP: 1, mMP: 1, dmgCounter: index, critCounter: 0 } },
+            },
+        };
+    });
+}
+
+describe('the live freeze', () => {
+    test('its backlog is counted to within a tenth of what its ticks are worth', () => {
+        const messages = liveMessages();
+        const gaps = messages.map((message, index) => message.at - (messages[index - 1]?.at ?? 0));
+        const freezeAt = gaps.indexOf(90136);
+        // The backlog is drained where the gaps turn ordinary again
+        const drained = gaps.findIndex((gap, index) => index > freezeAt && gap === 322);
+        const alive = (from, to) =>
+            messages.slice(from, to).filter((message) => Object.values(message.payload.mMap || {})[0]?.cHP > 0).length;
+        const before = replay(messages.slice(0, freezeAt));
+        const through = replay(messages.slice(0, drained));
+        const average = before.seconds / alive(0, freezeAt);
+        const worth = alive(freezeAt, drained) * average;
+
+        expect(worth).toBeGreaterThan(60);
+        expect(Math.abs(through.seconds - before.seconds - worth)).toBeLessThan(worth / 10);
+        // Ordinary play after it adds only what arrives
+        const rest = replay(messages);
+        expect(rest.seconds - through.seconds).toBeLessThanOrEqual(
+            (messages.at(-1).at - messages[drained - 1].at) / 1000 + 1
+        );
+    });
+});
+
 describe('what a freeze must not do', () => {
     const many = SESSIONS['many battles (five players)'];
 
@@ -203,6 +334,17 @@ describe('what a freeze must not do', () => {
         expect(gone.seconds).toBeLessThanOrEqual(before.seconds + after.seconds + 0.1);
         expect(gone.seconds).toBeLessThan(plain.seconds);
     }
+
+    test.each([30, 120])('once a %i s backlog is drained, play counts as it arrives', (length) => {
+        // Late enough that even five players' backlog is worked off
+        const [from, later] = [150_000, 150_000 + length * 2000 + 60_000];
+        for (let seed = 1; seed <= 4; seed++) {
+            const frozen = freezeUnevenly(many, [[from, length * 1000]], seed);
+            const gained = (messages) =>
+                replay(messages).seconds - replay(messages.filter((message) => message.at < later)).seconds;
+            expect(gained(frozen)).toBeCloseTo(gained(many), 6);
+        }
+    });
 
     test('two freezes in a row', () => {
         const plain = replay(many);
@@ -274,7 +416,9 @@ describe('what a freeze must not do', () => {
         const messages = [...fought, dead, ...waiting];
         const plain = replay(messages);
         const frozen = replay(freeze(messages, [[180 * 1200, 130_000]]));
-        expect(Math.abs(frozen.seconds - plain.seconds)).toBeLessThan(1);
+        // The unfrozen count includes the first seconds of the wipe; the queued one need not
+        expect(frozen.seconds).toBeLessThanOrEqual(plain.seconds + 0.001);
+        expect(plain.seconds - frozen.seconds).toBeLessThan(5);
     });
 
     test('a freeze that holds only the respawn adds no fighting time', () => {

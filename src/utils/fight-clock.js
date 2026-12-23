@@ -20,7 +20,7 @@
  *   say nothing: a battle that starts and ends inside the burst would take no time,
  *   and past `MAX_FIGHT_GAP_MS` the whole freeze would be dropped. Once a burst is
  *   recognized, each tick in it with somebody to fight counts as the session's
- *   average tick instead, never more than the freeze lasted. Only what was
+ *   average tick instead, never more than the freeze lasted less its respawns. Only what was
  *   delivered is counted, so a lost stretch of a socket or a sleep adds nothing. A
  *   reconnect arrives on a new socket and is never a backlog.
  */
@@ -34,11 +34,36 @@ export const MAX_DOWN_GAP_MS = 5000;
 /** A silence this long may be a frozen page rather than a quiet fight */
 export const STALL_MIN_MS = 4000;
 
-/** Messages handled closer together than this after a silence were queued behind it */
-const BURST_GAP_MS = 100;
+/**
+ * A backlog comes this many times faster than the session's ticks did, or more, over the whole burst.
+ * The page does its own work between queued messages (140 ms and more on a live freeze), so no single
+ * gap between two of them says anything
+ */
+const BURST_SPEEDUP = 1.5;
 
-/** How many messages must follow the silence that closely before it is called a backlog */
+/**
+ * The stretch looked back over to see whether the backlog is drained: a share of the silence, within
+ * these bounds. A long freeze leaves a long backlog, which a few of the page's own pauses in a row
+ * must not cut off
+ */
+const DRAIN_WINDOW_MS = 4000;
+const DRAIN_MAX_MS = 30000;
+const DRAIN_SHARE = 8;
+
+/** Ticks with somebody to fight coming no faster than this many times the session's, over that stretch: play again */
+const DRAIN_SPEEDUP = 1.3;
+
+/** How many messages must follow the silence before they can be called a backlog */
 const BURST_MIN_MESSAGES = 4;
+
+/**
+ * A `new_battle` closer than this to the last tick with somebody to fight was queued behind it: the game
+ * puts a respawn of some 3 s between the two
+ */
+const QUEUED_BATTLE_GAP_MS = 2000;
+
+/** The least respawn behind a queued `new_battle` (measured 2.9 s and up), never counted as fought */
+const MIN_RESPAWN_MS = 2800;
 
 /** Ticks a session must have timed before their average stands in for a queued one */
 const MIN_AVERAGE_TICKS = 20;
@@ -49,7 +74,7 @@ const MAX_UNSURE_GAP_MS = 2000;
 /**
  * A clock that has seen nothing yet.
  * @returns {{lastAt: number, battleId: *, announced: boolean, rosterKnown: boolean, health: Object,
- *   party: Object, downAt: number|null, timedMs: number, timedTicks: number, socket: Object|null, run: Object|null}}
+ *   party: Object, downAt: number|null, timedMs: number, timedTicks: number, foughtAt: number, socket: Object|null, run: Object|null}}
  */
 export function newFightClock() {
     return {
@@ -69,11 +94,32 @@ export function newFightClock() {
         /** Fighting time of the ticks that had somebody to fight, and how many they were */
         timedMs: 0,
         timedTicks: 0,
+        /** When the last tick with somebody to fight arrived */
+        foughtAt: 0,
         /** The socket the last message came over, where the caller names it */
         socket: null,
-        /** The messages that have followed a silence closely, null when the last one did not */
+        /** What has followed a silence while it may still be a backlog, null otherwise */
         run: null,
     };
+}
+
+/**
+ * Whether the last few seconds of a burst came no faster than ordinary play.
+ * @param {Object} run - The burst, its `recent` mutated
+ * @param {number} now - When the latest message arrived, ms
+ * @returns {boolean}
+ */
+function drained(run, now) {
+    const windowMs = Math.min(DRAIN_MAX_MS, Math.max(DRAIN_WINDOW_MS, run.gap / DRAIN_SHARE));
+    const { recent } = run;
+    recent.push([now, run.ticks]);
+    // Keep one arrival from at or before the window's start
+    let drop = 0;
+    while (recent.length - drop > 2 && now - recent[drop + 1][0] >= windowMs) drop += 1;
+    if (drop) recent.splice(0, drop);
+    const [since, ticks] = recent[0];
+    const span = now - since;
+    return span >= windowMs && (run.ticks - ticks) * run.timedMs < DRAIN_SPEEDUP * span * run.timedTicks;
 }
 
 /**
@@ -97,12 +143,16 @@ function noteArrival(clock, now, socket) {
             ticks: 0,
             counted: 0,
             battle: false,
+            /** Queued battle starts, each with a respawn before it */
+            respawns: 0,
             estimating: false,
+            /** Arrival times over the drain window */
+            recent: [[now, 0]],
             // The average as it stood before the silence: the burst's own arrival gaps are not evidence
             timedMs: clock.timedMs,
             timedTicks: clock.timedTicks,
         };
-    } else if (clock.run && gap >= 0 && gap < BURST_GAP_MS) {
+    } else if (clock.run && gap >= 0 && !drained(clock.run, now)) {
         clock.run.followers += 1;
     } else {
         clock.run = null;
@@ -146,9 +196,12 @@ export function monstersDown(clock) {
  */
 export function noteFightStart(clock, data, now, socket) {
     noteArrival(clock, now, socket);
-    // Not the message the silence ended on: a new battle whose ticks follow at once is one freeze or an
-    // ordinary opening, and only a later one says fights were queued
-    if (clock.run?.followers > 0) clock.run.battle = true;
+    // A battle starting right on the heels of fighting says fights were queued. The one a silence ends
+    // on never does, being that silence away from the last tick
+    if (clock.run && clock.foughtAt > 0 && now - clock.foughtAt < QUEUED_BATTLE_GAP_MS) {
+        clock.run.battle = true;
+        clock.run.respawns += 1;
+    }
     clock.announced = true;
     clock.rosterKnown = true;
     clock.health = {};
@@ -193,6 +246,7 @@ function backlogTime(clock, now, ms, alive) {
         const backlog =
             run.followers >= BURST_MIN_MESSAGES &&
             run.timedTicks >= MIN_AVERAGE_TICKS &&
+            run.followers * run.timedMs >= BURST_SPEEDUP * (now - run.at) * run.timedTicks &&
             (run.battle ||
                 (run.gap >= MAX_FIGHT_GAP_MS && run.followers * run.timedMs >= (run.gap / 2) * run.timedTicks));
         if (!backlog) {
@@ -208,7 +262,9 @@ function backlogTime(clock, now, ms, alive) {
     }
 
     const average = run.timedMs / run.timedTicks;
-    const credit = Math.min(run.ticks * average, run.gap + Math.max(0, now - run.at));
+    // No more than the freeze lasted, less the respawn before each battle queued in it
+    const span = run.gap + Math.max(0, now - run.at) - run.respawns * MIN_RESPAWN_MS;
+    const credit = Math.max(0, Math.min(run.ticks * average, span));
     run.counted = credit;
     return credit - before;
 }
@@ -253,6 +309,7 @@ export function advanceFightClock(clock, data, now, socket) {
     const untimed = sameBattle && gap >= limit;
 
     const wasEstimating = clock.run?.estimating === true;
+    if (fighting) clock.foughtAt = now;
     const queued = backlogTime(clock, now, ms, fighting);
     if (queued === null) return { ms, untimed };
     const settled = { ms: queued, untimed: untimed && !fighting };
