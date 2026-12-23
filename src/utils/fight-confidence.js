@@ -211,6 +211,10 @@ export function binomialAtLeast(n, k, p) {
     const top = k - 1;
     const logTop =
         logGamma(n + 1) - logGamma(top + 1) - logGamma(n - top + 1) + top * Math.log(p) + (n - top) * Math.log(q);
+    // Started far above the mean, the seed term underflows and the walk would sum
+    // nothing, answering 1 where the tail is really 0. A bracket's lower edge gets
+    // there once the kills wanted run to tens of thousands
+    if (logTop < -700 && top > n * p) return 0;
     let term = Math.exp(logTop);
     if (!Number.isFinite(term)) return term > 0 ? 0 : 1;
     let lower = term;

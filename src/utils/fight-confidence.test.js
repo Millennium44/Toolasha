@@ -53,6 +53,28 @@ describe('binomialAtLeast', () => {
     });
 });
 
+describe('a very long grind', () => {
+    test('a tail too far above the mean to seed is 0, not 1', () => {
+        expect(binomialAtLeast(100_000, 60_000, 0.5)).toBe(0);
+        // The other side of the mean still reads as certain
+        expect(binomialAtLeast(100_000, 40_000, 0.5)).toBe(1);
+    });
+
+    test.each([
+        [0.1, 200_000],
+        [0.5, 100_000],
+        [0.8, 50_000],
+        [0.95, 1_000_000],
+    ])('p = %f, %i kills still get their padding', (p, k) => {
+        const fights = fightsForKillConfidence({ killsNeeded: k, killsPerFight: p });
+        // 1.2816 standard deviations of the k-th kill's fight past the mean
+        const padded = k / p + (1.2816 * Math.sqrt(k * (1 - p))) / p;
+        expect(Math.abs(fights - padded)).toBeLessThan(5);
+        expect(binomialAtLeast(fights, k, p)).toBeGreaterThanOrEqual(0.9);
+        expect(binomialAtLeast(fights - 1, k, p)).toBeLessThan(0.9);
+    });
+});
+
 describe('fightsForKillConfidence', () => {
     test('k = 1 matches the geometric closed form', () => {
         // Smallest n with 1 - q^n >= c  =>  n = ceil(log(1-c) / log(q))
