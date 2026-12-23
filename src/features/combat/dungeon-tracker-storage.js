@@ -303,13 +303,16 @@ function comparableTeam(teamKey) {
 /**
  * Whether a run ended on a server-stamped party message rather than on a device's own clock.
  *
+ * Its start can still be the device's estimate (an opening key count that was missed), which is why
+ * {@link isSameRunRecordedTwice} needs both ends: no `validated` record has two device-timed ones.
+ *
  * A device clock can be off by a whole run, which would put one run's copy exactly over the next one, so a run
- * timed by it (`validated: false`) is never matched by its times. Nor is a legacy record that does not say.
+ * timed by it (`validated: false`) is never matched by its times. Nor is a record that does not say.
  * @param {Object} run - A run
  * @returns {boolean}
  */
 function isServerTimed(run) {
-    return run?.validated == null ? run?.source === 'chat' : run.validated === true;
+    return run?.validated === true;
 }
 
 /**

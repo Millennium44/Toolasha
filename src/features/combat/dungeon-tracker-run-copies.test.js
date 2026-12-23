@@ -123,10 +123,10 @@ async function timedFromChat() {
 
 /**
  * Watch both runs of the session live.
- * @param {{firstKeyCountSeen?: boolean, clockOffMs?: number}} [options] - `clockOffMs` is how far this device's
- *   clock is from the server's
+ * @param {{firstKeyCountSeen?: boolean, clockOffMs?: number, clockLearned?: boolean}} [options] - `clockOffMs` is how far this device's
+ *   clock is from the server's; `clockLearned` is whether it has found that out by the time the run ends
  */
-async function timedLive({ firstKeyCountSeen = true, clockOffMs = 0 } = {}) {
+async function timedLive({ firstKeyCountSeen = true, clockOffMs = 0, clockLearned = true } = {}) {
     const say = (message) => game.ws.chat_message_received({ message });
     const at = (iso, plusMs = 0) => vi.setSystemTime(Date.parse(iso) + plusMs + clockOffMs);
     const players = [{ character: { name: 'Alice' } }, { character: { name: 'Bob' } }];
@@ -143,7 +143,7 @@ async function timedLive({ firstKeyCountSeen = true, clockOffMs = 0 } = {}) {
         if (firstKeyCountSeen) tracker.scanExistingChatMessages();
         at(STARTS[run], 20_000);
         // The first completion is what tells the client the server's time (`updatedAt`)
-        learnServerClock(Date.parse(STARTS[run]) + 20_000, Date.now());
+        if (clockLearned) learnServerClock(Date.parse(STARTS[run]) + 20_000, Date.now());
         game.ws.action_completed({ endCharacterAction: { actionHrid: DEN, wave: 1, isDone: false } });
         at(STARTS[run + 1]);
         say(buildPartyKeyCount(COUNTS, STARTS[run + 1], 3 + run));
@@ -194,7 +194,7 @@ describe('importing a file that holds the same runs, timed another way', () => {
         expect(game.saved.unifiedRuns.allRuns.map((run) => run.tier)).toEqual([1, 1]);
     });
 
-    test('a file from a device whose clock is minutes off: party runs are timed by the server, so still nothing', async () => {
+    test('a file from a device whose clock is minutes off: its party runs still match once it knows the server’s time', async () => {
         await freshDevice('friend', 'Bob');
         const live = await timedLive({ clockOffMs: -7 * 60_000 });
         await freshDevice();
@@ -202,6 +202,19 @@ describe('importing a file that holds the same runs, timed another way', () => {
 
         vi.setSystemTime(Date.parse('2026-08-04T10:30:00.000Z'));
         expect(await store.importRuns(live)).toMatchObject({ added: 0, alreadyPresent: 2 });
+    });
+});
+
+describe('a file from a device that never learned its clock was minutes off', () => {
+    test('a run whose start came from that clock is added beside the stored one, never taken for another', async () => {
+        await freshDevice('friend', 'Bob');
+        const live = await timedLive({ clockOffMs: -7 * 60_000, clockLearned: false });
+        await freshDevice();
+        await timedFromChat();
+
+        vi.setSystemTime(Date.parse('2026-08-04T10:30:00.000Z'));
+        expect(await store.importRuns(live)).toMatchObject({ added: 1, alreadyPresent: 1 });
+        expect(await store.getAllRuns()).toHaveLength(3);
     });
 });
 
@@ -287,7 +300,7 @@ describe('what is never taken for the same run', () => {
         ['another tier', { tier: 2 }],
         ['a failed run', { result: 'fail' }],
         ['a run timed by a device clock', { validated: false, source: 'tracker' }],
-        ['a run that does not say how it was timed', { validated: undefined, source: undefined }],
+        ['a run that does not say how it was timed', { validated: undefined }],
         ['a run that ended three seconds later', { duration: 758_000 }],
         ['a run that started eleven seconds later', { timestamp: '2026-08-04T10:00:17.000Z', duration: 743_000 }],
         ['two runs merged into one', { duration: 1_505_000 }],
