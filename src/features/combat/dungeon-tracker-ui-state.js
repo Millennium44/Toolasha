@@ -119,6 +119,8 @@ class DungeonTrackerUIState {
             this.isCollapsed = savedState.isCollapsed || false;
             this.isKeysExpanded = savedState.isKeysExpanded || false;
             this.isRunHistoryExpanded = savedState.isRunHistoryExpanded || false;
+            // Expanded unless it was closed; a record from before the field was saved has none
+            this.isChartExpanded = savedState.isChartExpanded !== false;
             this.isRoiExpanded = savedState.isRoiExpanded || false;
             this.position = savedState.position || null;
 
@@ -162,6 +164,7 @@ class DungeonTrackerUIState {
                 isCollapsed: this.isCollapsed,
                 isKeysExpanded: this.isKeysExpanded,
                 isRunHistoryExpanded: this.isRunHistoryExpanded,
+                isChartExpanded: this.isChartExpanded,
                 isRoiExpanded: this.isRoiExpanded,
                 position: this.position,
                 groupBy: this.groupBy,

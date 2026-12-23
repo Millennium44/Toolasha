@@ -1027,9 +1027,11 @@ class DungeonTrackerUIInteractions {
             this.applyRunHistoryExpandedState();
         }
 
-        // Apply initial chart expanded state
+        // Apply the initial chart state, either way: the markup starts with the chart showing
         if (this.state.isChartExpanded) {
             this.applyChartExpandedState();
+        } else {
+            this.applyChartCollapsedState();
         }
 
         // The ROI board starts closed unless it was left open

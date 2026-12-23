@@ -526,3 +526,23 @@ describe('keeping a dragged tracker on screen', () => {
         expect(container.style.left).toBe('50%');
     });
 });
+
+describe('the run chart when the panel is built', () => {
+    const HTML =
+        '<span id="mwi-dt-chart-toggle">▼</span><div id="mwi-dt-chart-container" style="display: block"></div>';
+
+    test.each([
+        [false, 'none', '▶'],
+        [true, 'block', '▼'],
+    ])('a saved open state of %s is applied to the markup', (isChartExpanded, display, arrow) => {
+        const container = buildContainer(HTML);
+        const interactions = new DungeonTrackerUIInteractions(makeState({ isChartExpanded }), {}, {});
+        interactions.container = container;
+        interactions.callbacks = {};
+
+        interactions.applyInitialStates();
+
+        expect(container.querySelector('#mwi-dt-chart-container').style.display).toBe(display);
+        expect(container.querySelector('#mwi-dt-chart-toggle').textContent).toBe(arrow);
+    });
+});

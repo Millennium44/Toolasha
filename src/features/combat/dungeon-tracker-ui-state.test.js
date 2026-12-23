@@ -232,6 +232,35 @@ describe('the panel’s preferences across a character switch', () => {
     });
 });
 
+describe('the run chart’s open or closed state', () => {
+    beforeEach(() => {
+        world.charId = 'market';
+        store.clear();
+    });
+
+    test('a closed chart is still closed after a reload', async () => {
+        await dungeonTrackerUIState.load();
+        dungeonTrackerUIState.isChartExpanded = false;
+        await dungeonTrackerUIState.save();
+
+        await dungeonTrackerUIState.load();
+
+        expect(dungeonTrackerUIState.isChartExpanded).toBe(false);
+    });
+
+    test('a record saved before the chart was remembered, and a new character, both open it', async () => {
+        store.set('dungeonTracker_uiState_market', { isCollapsed: true });
+        await dungeonTrackerUIState.load();
+        expect(dungeonTrackerUIState.isChartExpanded).toBe(true);
+
+        dungeonTrackerUIState.isChartExpanded = false;
+        await dungeonTrackerUIState.save();
+        world.charId = 'iron';
+        await dungeonTrackerUIState.load();
+        expect(dungeonTrackerUIState.isChartExpanded).toBe(true);
+    });
+});
+
 describe('loading manual flags from a record older than auto-scope', () => {
     beforeEach(() => {
         world.charId = 'market';
