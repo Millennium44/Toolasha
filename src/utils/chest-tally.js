@@ -62,6 +62,20 @@ export function recordOpening(tally, chestHrid, count, gainedItems) {
 }
 
 /**
+ * The stamp for a reset or a replacing import of a chest: now, or just past the stamp it already carries.
+ *
+ * A device whose clock ran ahead leaves a stamp in the future. A plain `now` from a right clock is older than
+ * that, so `mergeStoredTally` would keep the old counts and undo the reset.
+ *
+ * @param {Object|undefined} bucket - The chest as held
+ * @param {number} now - The clock
+ * @returns {number} A stamp newer than the bucket's own
+ */
+export function nextSince(bucket, now) {
+    return Math.max(Number(now) || 0, sinceOf(bucket) + 1);
+}
+
+/**
  * Forget one chest's history, or all of it.
  *
  * A reset leaves an emptied bucket stamped with the moment it happened rather
@@ -78,12 +92,11 @@ export function recordOpening(tally, chestHrid, count, gainedItems) {
  * @returns {Object} A new tally
  */
 export function resetTally(tally, chestHrid, now = Date.now()) {
-    const since = Number(now) || 0;
-    const cleared = () => ({ opened: 0, loot: {}, since });
+    const cleared = (bucket) => ({ opened: 0, loot: {}, since: nextSince(bucket, now) });
 
     if (!chestHrid) {
         const next = {};
-        for (const key of Object.keys(tally || {})) next[key] = cleared();
+        for (const key of Object.keys(tally || {})) next[key] = cleared(tally[key]);
         return next;
     }
 
@@ -93,7 +106,7 @@ export function resetTally(tally, chestHrid, now = Date.now()) {
         delete next[chestHrid];
         return next;
     }
-    return { ...tally, [chestHrid]: cleared() };
+    return { ...tally, [chestHrid]: cleared(tally[chestHrid]) };
 }
 
 /**

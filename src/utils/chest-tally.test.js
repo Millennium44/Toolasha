@@ -548,3 +548,19 @@ describe('mergeStoredTally', () => {
         expect(mergeStoredTally(stored, memory)[CHEST]).toEqual({ opened: 3, loot: { '/items/coin': 'lots' } });
     });
 });
+
+describe('a reset made after a device with a fast clock reset the same chest', () => {
+    // The stamp came from a device an hour ahead; this device's clock is right
+    const ahead = { [CHEST]: { opened: 50, loot: { '/items/coin': 500 }, since: 3_600_000 } };
+
+    test('one chest reset survives the fold with the stored and the peer copy', () => {
+        const reset = resetTally(ahead, CHEST, 1_800_000);
+        expect(mergeStoredTally(ahead, reset)[CHEST].opened).toBe(0);
+        expect(mergeStoredTally(reset, ahead)[CHEST].opened).toBe(0);
+    });
+
+    test('deleting everything survives the next pull', () => {
+        const reset = resetTally(ahead, undefined, 1_800_000);
+        expect(mergeStoredTally(reset, ahead)[CHEST].opened).toBe(0);
+    });
+});

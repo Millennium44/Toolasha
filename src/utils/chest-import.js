@@ -11,6 +11,8 @@
  * reports what it could not translate rather than skipping quietly.
  */
 
+import { nextSince } from './chest-tally.js';
+
 /**
  * Our own export, which is the tally plus enough context to read it later.
  *
@@ -172,7 +174,7 @@ export function findEdibleToolsData(stored, characterId, characterName) {
  * a replace that lowers a count, or drops a chest the file lacks, is undone by
  * the next pull unless the buckets carry a newer `since` stamp — the mechanism a
  * reset relies on (see `resetTally`). A caller that means the replace to stick
- * passes `now`: every imported bucket is stamped with it and every held chest
+ * passes `now`: every imported bucket is stamped with it (or just past the held stamp, see `nextSince`) and every held chest
  * the file does not have is emptied and stamped. An append keeps the stamp the
  * held bucket carries, because a bucket that lost it would lose whole to a peer
  * holding the same reset's stamp.
@@ -188,10 +190,10 @@ export function mergeTally(current, incoming, mode = 'replace', now = undefined)
         if (!Number.isFinite(now)) return { ...incoming };
         const replaced = {};
         for (const chestHrid of Object.keys(current || {})) {
-            replaced[chestHrid] = { opened: 0, loot: {}, since: now };
+            replaced[chestHrid] = { opened: 0, loot: {}, since: nextSince(current[chestHrid], now) };
         }
         for (const [chestHrid, entry] of Object.entries(incoming || {})) {
-            replaced[chestHrid] = { ...entry, since: now };
+            replaced[chestHrid] = { ...entry, since: nextSince(current?.[chestHrid], now) };
         }
         return replaced;
     }

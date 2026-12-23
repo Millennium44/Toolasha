@@ -204,3 +204,16 @@ describe('mergeTally and a sync fold', () => {
         expect(mergeStoredTally(stalePeer, merged)['/items/small_chest'].opened).toBe(5);
     });
 });
+
+describe('a replacing import over a stamp from a fast clock', () => {
+    test('the file stands after the next fold, held chests it lacks included', () => {
+        const held = {
+            '/items/small_chest': { opened: 50, loot: {}, since: 9000 },
+            '/items/large_chest': { opened: 8, loot: {}, since: 9000 },
+        };
+        const replaced = mergeTally(held, { '/items/small_chest': { opened: 3, loot: {} } }, 'replace', 5000);
+        const pulled = mergeStoredTally(replaced, held);
+        expect(pulled['/items/small_chest'].opened).toBe(3);
+        expect(pulled['/items/large_chest'].opened).toBe(0);
+    });
+});
