@@ -351,3 +351,33 @@ describe('luck readings', () => {
         expect(html).not.toContain('of runs take that many or more');
     });
 });
+
+describe('header close button', () => {
+    const closeButton = (panel) => panel.querySelector('#enhancementCloseButton');
+    const pointerDown = (el) => el.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+
+    test('closes the panel without starting a drag, and the Enhancing screen button brings it back', () => {
+        settings.enhancementTracker = true;
+        const panel = enhancementUI.createFloatingUI();
+        const screen = document.createElement('div');
+        document.body.appendChild(screen);
+        enhancementUI.injectScreenToggleButton(screen);
+
+        const close = closeButton(panel);
+        const nav = close.parentElement;
+        expect(nav.lastElementChild).toBe(close);
+        expect(close.title).toContain('∑ Tracker');
+        expect(close.title).toContain('command palette');
+
+        pointerDown(close);
+        expect(enhancementUI.isDragging).toBe(false);
+        close.click();
+        expect(panel.style.display).toBe('none');
+        expect(enhancementUI.manualHidden).toBe(true);
+
+        screen.querySelector('#toolashaEnhTrackerToggle').click();
+        expect(panel.style.display).toBe('flex');
+        expect(enhancementUI.manualHidden).toBe(false);
+        delete settings.enhancementTracker;
+    });
+});

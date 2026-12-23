@@ -31,6 +31,7 @@ import { makeResizable } from '../../utils/floating-panel.js';
 import { restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 
 /** Storage key the panel's user-dragged size is remembered under. */
 const GEOMETRY_KEY = 'enhancementTrackerPanel';
@@ -587,7 +588,7 @@ class EnhancementUI {
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            gap: '10px',
+            gap: '6px',
         });
 
         const title = document.createElement('span');
@@ -604,7 +605,7 @@ class EnhancementUI {
         const navContainer = document.createElement('div');
         Object.assign(navContainer.style, {
             display: 'flex',
-            gap: '5px',
+            gap: '2px',
             alignItems: 'center',
             flexShrink: '0',
         });
@@ -621,6 +622,8 @@ class EnhancementUI {
         // Copy the session on view to the clipboard as text
         const copyButton = this.createCopyButton();
 
+        const closeButton = this.createCloseButton();
+
         // Collapse button
         const collapseButton = this.createCollapseButton();
 
@@ -633,6 +636,7 @@ class EnhancementUI {
         navContainer.appendChild(copyButton);
         navContainer.appendChild(collapseButton);
         navContainer.appendChild(clearButton);
+        navContainer.appendChild(closeButton);
 
         topRow.appendChild(title);
         topRow.appendChild(navContainer);
@@ -657,6 +661,24 @@ class EnhancementUI {
     }
 
     /**
+     * The header's close button: the same hide as the "∑ Tracker" button and the command palette.
+     * @returns {HTMLButtonElement}
+     */
+    createCloseButton() {
+        const button = this.createNavButton('✕', (event) => {
+            event.stopPropagation();
+            this.toggle();
+        });
+        button.id = 'enhancementCloseButton';
+        button.title = 'Close. Reopen with "∑ Tracker" on the Enhancing screen or from the command palette.';
+        button.setAttribute('aria-label', 'Close the Enhancement Tracker');
+        // The header drags the panel; a press on this button must not
+        button.dataset.dragIgnore = 'true';
+        if (hasCoarsePointer()) Object.assign(button.style, { minWidth: '28px', minHeight: '28px' });
+        return button;
+    }
+
+    /**
      * Create navigation button
      */
     createNavButton(text, onClick) {
@@ -668,7 +690,7 @@ class EnhancementUI {
             color: STYLE.colors.textPrimary,
             cursor: 'pointer',
             fontSize: '14px',
-            padding: '2px 8px',
+            padding: '2px 5px',
             borderRadius: '3px',
             transition: STYLE.transitions.fast,
         });
@@ -706,7 +728,7 @@ class EnhancementUI {
             color: STYLE.colors.textPrimary,
             cursor: 'pointer',
             fontSize: '14px',
-            padding: '2px 8px',
+            padding: '2px 5px',
             borderRadius: '3px',
             transition: STYLE.transitions.fast,
         });
@@ -758,10 +780,10 @@ class EnhancementUI {
             color: STYLE.colors.textPrimary,
             cursor: 'pointer',
             fontSize: '14px',
-            padding: '2px 8px',
+            padding: '2px 5px',
             borderRadius: '3px',
             transition: STYLE.transitions.fast,
-            marginLeft: '5px',
+            marginLeft: '2px',
         });
 
         button.addEventListener('mouseover', () => {
@@ -796,7 +818,7 @@ class EnhancementUI {
             color: STYLE.colors.textPrimary,
             cursor: 'pointer',
             fontSize: '14px',
-            padding: '2px 8px',
+            padding: '2px 5px',
             borderRadius: '3px',
             transition: STYLE.transitions.fast,
         });
@@ -832,7 +854,7 @@ class EnhancementUI {
             cursor: 'pointer',
             fontSize: '16px',
             lineHeight: '1',
-            padding: '2px 8px',
+            padding: '2px 5px',
             borderRadius: '3px',
             transition: STYLE.transitions.fast,
         });
@@ -923,6 +945,7 @@ class EnhancementUI {
 
         const onPointerDown = (event) => {
             bringPanelToFront(this.floatingUI);
+            if (event.target.closest?.('[data-drag-ignore]')) return;
             this.isDragging = true;
 
             // Calculate offset from panel's current screen position
