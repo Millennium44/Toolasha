@@ -673,7 +673,8 @@ class TradeLedgerView {
 
             const timeCell = document.createElement('td');
             if (row.medianMs !== null) {
-                timeCell.textContent = formatRelativeTime(row.medianMs);
+                // A length of time, not an age: the shared formatter reads "Just now" under a minute
+                timeCell.textContent = row.medianMs < 60000 ? '< 1m' : formatRelativeTime(row.medianMs);
                 timeCell.style.cssText = 'padding: 3px 10px; color: #4ade80;';
             } else {
                 timeCell.textContent = row.count === 0 ? '—' : `too few (< ${MIN_BUCKET_N})`;

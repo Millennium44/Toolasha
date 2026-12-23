@@ -149,6 +149,31 @@ describe('the ledger dialog fits a phone-width screen', () => {
     });
 });
 
+describe('the time-to-fill table', () => {
+    afterEach(() => {
+        tradeLedgerView.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('a median under a minute reads as a length of time, not "Just now"', () => {
+        const content = open();
+        const side = (medianMs) => ({
+            rows: [{ id: 'atOrAbove', label: 'At/above ask', count: 3, medianMs, thin: false }],
+            censored: 0,
+            unpriced: 0,
+            filled: 3,
+            sources: { book: 3, sample: 0 },
+        });
+        tradeLedgerView.fillTimes = { sell: side(20_000), buy: side(5 * 60_000) };
+        tradeLedgerView.renderFillTimes();
+
+        const cells = [...content.querySelectorAll('.mwi-trade-ledger-fill-times tbody tr')].map(
+            (tr) => tr.cells[1].textContent
+        );
+        expect(cells).toEqual(['< 1m', '5m']);
+    });
+});
+
 describe('the folded ledger dialog', () => {
     afterEach(() => {
         tradeLedgerView.disable();
