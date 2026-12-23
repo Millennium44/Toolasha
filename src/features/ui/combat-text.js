@@ -178,7 +178,8 @@ function onBattleUpdated(data) {
         // Attributed hits carry who swung, whether it landed and whether it
         // crit — none of which a health diff can express. The diff is still used
         // for incoming damage, which has no attacker to find.
-        const attributed = attributeTick(data, attribution);
+        // A death comes as a marker of its own with no amount; the blow that caused it is a hit like any other
+        const attributed = attributeTick(data, attribution).filter((hit) => !hit.isKill);
         const incoming = healthDeltas(data?.pMap, allyHealth, 'ally');
         // Keeps enemy health current for the diff path even while unused
         healthDeltas(data?.mMap, enemyHealth, 'enemy');

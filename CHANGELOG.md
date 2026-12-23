@@ -72,7 +72,7 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 ### Faster loading and less stutter
 
 - Toolasha looks up the browser's built-in functions once instead of on every use, which shortens the freeze while the game loads.
-- With custom inventory tabs open, a loot drop redraws only the items and totals that changed.
+- With custom inventory tabs open, a loot drop that adds to a stack redraws only the items and totals that changed.
 - Chat history is much quicker to read at load and to save while you play.
 
 ### Settings files no longer carry your GitHub token
@@ -127,6 +127,7 @@ Enhancing XP/hr and the Dungeon Tracker open inside the screen on a phone, inste
 
 ### Combat levels, estimates and readiness
 
+- Floating combat numbers and the combat log show the killing blow's damage instead of "NaN".
 - The Combat Level panel includes your combat charm and bulwark experience.
 - Time estimates and Go fills are accurate for monsters you kill only a few times an hour.
 - The readiness card updates when food is restocked or you change gear, and Consumables no longer says "All stocked" when it has nothing to measure.

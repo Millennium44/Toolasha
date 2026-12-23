@@ -54,7 +54,7 @@ vi.mock('../../utils/simple-panel.js', () => ({
 }));
 vi.mock('../../utils/overlay-rows.js', () => ({ registerRow: vi.fn() }));
 
-const combatText = (await import('./combat-text.js')).default;
+const { default: combatText, combatLog } = await import('./combat-text.js');
 
 /**
  * Put a battle panel on screen, shaped the way the game builds one.
@@ -299,6 +299,21 @@ describe('two labyrinth rooms in a row, both battle 1', () => {
         hooks.newBattle({ battleId: 1, players: [] });
         battle(roomTick(300));
         expect(floatedUnits()).toHaveLength(before);
+    });
+});
+
+describe('the blow that kills', () => {
+    test('shows its damage over the monster, not the death marker that comes with it', () => {
+        // Read live 2026-12-23: a Werewolf's last two ticks
+        const monster = (cHP, dmgCounter, isActive) => ({
+            ...{ cHP, mHP: 9700, isActive, leftCombat: false, atkCounter: 5, dmgCounter, critCounter: 3 },
+        });
+        const player = (atkCounter) => ({ 0: { cHP: 2219, atkCounter, dmgCounter: 25553, isAutoAtk: true } });
+        battle({ battleId: 7, mMap: { 0: monster(1958, 4, true) }, pMap: player(100) });
+        battle({ battleId: 7, mMap: { 0: monster(0, 5, false) }, pMap: player(101) });
+        const texts = [...document.querySelectorAll('.toolasha-floating-combat-text')].map((node) => node.textContent);
+        expect(texts).toEqual(['1,958']);
+        expect(combatLog().map((event) => event.amount)).toEqual([1958]);
     });
 });
 
