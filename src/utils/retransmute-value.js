@@ -299,6 +299,34 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
     return result;
 }
 
+/** The parts of a run's efficiency that do not depend on the level of the item it was run on */
+const LEVEL_FREE_PARTS = [
+    'houseEfficiency',
+    'equipmentEfficiency',
+    'teaEfficiency',
+    'communityEfficiency',
+    'achievementEfficiency',
+    'personalEfficiency',
+    'guildEfficiency',
+    'effectiveLevel',
+    'actionLevelBonus',
+];
+
+/**
+ * What a run says about the character's speed and efficiency, without the item it was run on: every input of its
+ * attempts per hour except the item's level. Two sources of different levels under one setup give the same key, so
+ * the books they share are worked out once; any change of gear, drinks or level that moves an attempt rate moves it.
+ * @param {Object} result - A calculator result
+ * @returns {Array} The run's own rates when it carries no efficiency parts to read
+ */
+export function runRateKey(result) {
+    const parts = result?.efficiencyBreakdown;
+    if (!parts || LEVEL_FREE_PARTS.some((part) => !Number.isFinite(parts[part]))) {
+        return [result?.efficiency ?? null, result?.actionsPerHour ?? null];
+    }
+    return [result.actionTime ?? null, ...LEVEL_FREE_PARTS.map((part) => parts[part])];
+}
+
 /**
  * The setup a book is retransmuted under for one run, and the key its terms are cached on. Also settles the cache
  * signature. Null when the stand-in catalyst has no real ask.
@@ -318,14 +346,13 @@ function bookSetupKey(result) {
         return null;
     }
     // The terms of a book depend on the catalyst and drinks it runs under and on the character (gear, drinks and
-    // level move every success rate and speed): the run's efficiency and attempt rate and the buff state stand for
+    // level move every success rate and speed): the run's speed and efficiency parts and the buff state stand for
     // them, so a gear change inside the minute is not served the old terms. Never the root's own success rate, so
     // one set of terms is shared by every source that uses the same setup
     const setupKey = JSON.stringify([
         calcSetup,
         (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid).filter(Boolean),
-        result?.efficiency ?? null,
-        result?.actionsPerHour ?? null,
+        runRateKey(result),
         dataManager.getBuffStateVersion?.() ?? null,
     ]);
     return { calcSetup, setupKey };

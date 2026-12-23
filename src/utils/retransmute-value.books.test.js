@@ -311,6 +311,76 @@ describe('terms follow the character within the minute', () => {
     });
 });
 
+describe('one set of terms for every source of a setup', () => {
+    /** A run with the calculator's efficiency parts, on an item of a level the character is `surplus` levels above */
+    const runAt = (surplus, over = {}, actionTime = 10) => {
+        const parts = {
+            levelEfficiency: surplus,
+            houseEfficiency: 12,
+            equipmentEfficiency: 5,
+            teaEfficiency: 0,
+            communityEfficiency: 14,
+            achievementEfficiency: 0,
+            personalEfficiency: 0,
+            guildEfficiency: 0,
+            effectiveLevel: 100,
+            actionLevelBonus: 0,
+            ...over,
+        };
+        const efficiency = (surplus + 31) / 100;
+        return {
+            ...RESULT,
+            efficiency,
+            actionsPerHour: (3600 / actionTime) * (1 + efficiency),
+            actionTime,
+            efficiencyBreakdown: parts,
+        };
+    };
+    const setUp = () => {
+        engine.itemDetails[C] = book([row(D, 1)]);
+        engine.itemDetails[D] = {};
+        engine.terms = { [C]: terms() };
+        engine.sells = { [C]: 30, [D]: 200 };
+    };
+
+    test('sources of different levels share a book, with the figure each gets on its own', () => {
+        setUp();
+        const alone = [5, 40, 90].map((surplus) => {
+            clearRetransmuteCaches();
+            return retransmuteBookValue(C, runAt(surplus), { goldRate: 10_000 });
+        });
+        clearRetransmuteCaches();
+        engine.termsCalls = [];
+        const shared = [5, 40, 90].map((surplus) => retransmuteBookValue(C, runAt(surplus), { goldRate: 10_000 }));
+        expect(shared).toEqual(alone);
+        expect(engine.termsCalls).toHaveLength(1);
+    });
+
+    test.each([
+        ['gear', { equipmentEfficiency: 6 }],
+        ['a tea', { teaEfficiency: 3 }],
+        ['the house', { houseEfficiency: 13.5 }],
+        ['the community buff', { communityEfficiency: 15 }],
+        ['an achievement', { achievementEfficiency: 2 }],
+        ['a scroll', { personalEfficiency: 14 }],
+        ['a guild shrine', { guildEfficiency: 1 }],
+        ['a level tea', { effectiveLevel: 108 }],
+        ['an action level bonus', { actionLevelBonus: 5 }],
+    ])('%s changing its part asks again', (_what, over) => {
+        setUp();
+        retransmuteBookValue(C, runAt(5), { goldRate: 10_000 });
+        retransmuteBookValue(C, runAt(5, over), { goldRate: 10_000 });
+        expect(engine.termsCalls).toHaveLength(2);
+    });
+
+    test('a faster action asks again', () => {
+        setUp();
+        retransmuteBookValue(C, runAt(5), { goldRate: 10_000 });
+        retransmuteBookValue(C, runAt(5, {}, 9), { goldRate: 10_000 });
+        expect(engine.termsCalls).toHaveLength(2);
+    });
+});
+
 describe('the terms are warmed in slices', () => {
     /** A chain of three books, each dropping the next, ending on a plain item */
     const chain = () => {

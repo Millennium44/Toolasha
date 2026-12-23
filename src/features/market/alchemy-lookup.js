@@ -28,6 +28,7 @@ import {
     RETRANSMUTE_SETTING,
     canRetransmuteItem,
     retransmuteBookValue,
+    runRateKey,
     warmBookTerms,
 } from '../../utils/retransmute-value.js';
 import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate, outputPricing } from '../../utils/self-use-alchemy.js';
@@ -559,8 +560,7 @@ export async function warmRetransmute(itemHrid, prepared, goldPerHour, isCurrent
                 result?.winningCatalystHrid ?? null,
                 Boolean(result?.winningTeaUsed),
                 (result?.consumableCosts ?? []).map((cost) => cost?.itemHrid),
-                result?.efficiency ?? null,
-                result?.actionsPerHour ?? null,
+                runRateKey(result),
             ]);
             if (!groups.has(key)) groups.set(key, { result, hrids: new Set() });
             for (const hrid of outputsOf(sourceHrid)) groups.get(key).hrids.add(hrid);
