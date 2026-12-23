@@ -40,6 +40,7 @@ import { compareActionQueueOrder, runningCombatAction } from '../../utils/combat
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
 
 const ETA_ID = 'mwi-boss-eta';
+const BOSS_MAX_SAMPLES = 3;
 
 // Same in-place-re-render recovery as the battle counter, and for the same
 // reason a poll rather than a mutation watcher: the watcher variant fed back
@@ -189,8 +190,7 @@ class CombatBossEta {
         // so both are part of the identity the rolling average is keyed on.
         // A member joining or leaving changes the pace as much as a new tier does
         const party = Object.values(data?.players || {})
-            .filter((player) => player && !player.leftCombat)
-            .map((player) => player.character?.id ?? player.name)
+            .map((player) => player?.character?.id ?? player?.name)
             .sort()
             .join(',');
         const zoneKey = combatAction
@@ -243,18 +243,29 @@ class CombatBossEta {
      */
     _addGap(gapMs, previousBattle, previousWave) {
         if (this.isDungeon && this.maxWaves > 0 && previousWave === this.maxWaves) {
-            this.bossSamples = addBattleGap(this.bossSamples, gapMs, { maxGapMs: DEFAULT_MAX_BOSS_GAP_MS });
+            this._addBossGap(gapMs);
             return;
         }
         if (this.hasBossCycle) {
             // A jump or a restart means the gap is not one battle of a known kind
             if (this.battleNumber !== previousBattle + 1) return;
             if (battlesToBoss(previousBattle, this.battlesPerBoss)?.isBossNow) {
-                this.bossSamples = addBattleGap(this.bossSamples, gapMs, { maxGapMs: DEFAULT_MAX_BOSS_GAP_MS });
+                this._addBossGap(gapMs);
                 return;
             }
         }
         this.samples = addBattleGap(this.samples, gapMs);
+    }
+
+    /**
+     * A short window: bosses come one in many battles, so a long one would hold a stalled fight for hours.
+     * @param {number} gapMs
+     */
+    _addBossGap(gapMs) {
+        this.bossSamples = addBattleGap(this.bossSamples, gapMs, {
+            maxSamples: BOSS_MAX_SAMPLES,
+            maxGapMs: DEFAULT_MAX_BOSS_GAP_MS,
+        });
     }
 
     /**

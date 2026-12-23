@@ -214,6 +214,13 @@ describe('combat boss eta', () => {
         expect(combatBossEta.getEtaText()).toBe('3 to boss');
     });
 
+    test('a stalled boss fight leaves the average after three more', () => {
+        inBossZone();
+        play(9, 50, (b) => (b === 10 ? 300_000 : b % 10 === 0 ? 30_000 : 10_000));
+
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~30s left');
+    });
+
     test('a tier change forgets the boss fights of the old tier', () => {
         inBossZone();
         play(9, 12, bossTakes(30_000));
