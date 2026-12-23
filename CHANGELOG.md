@@ -219,6 +219,12 @@ Enhancing XP/hr and the Dungeon Tracker open inside the screen on a phone, inste
 - It counts a queue row only after you press Queue it, and leaves rows queued from another tab alone.
 - The buy step no longer offers catalysts for items the queue has no room for.
 
+### Alchemy history counts big drops in full
+
+- A transmute that gives many of an item, such as 800 star fragments from a Mirror of Protection, was saved as one. In a batch, failures could also count as successes.
+- Decomposing charms that list their output twice, and enhanced Enhancer's or Celestial gear, saves the right successes and essence.
+- A device on an older version can no longer mark a correct session unreliable through sync. Sessions already saved with wrong counts are not changed.
+
 ### Restored alchemy sessions stay
 
 - Alchemy sessions you restore or import after deleting them no longer vanish, even with another tab open.
