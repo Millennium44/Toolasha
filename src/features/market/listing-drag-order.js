@@ -14,6 +14,7 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
+import { isRowCollectable } from './collectable-listings-sort.js';
 import listingPriceDisplay from './listing-price-display.js';
 
 const TABLE_CLASS = 'MarketplacePanel_myListingsTable';
@@ -489,7 +490,7 @@ class ListingDragOrder {
         } else {
             this._moveRow(row, target, true);
         }
-        this._saveOrder(table);
+        this._saveOrder(table, row);
         row.querySelector('.mwi-listing-drag-handle')?.focus();
     }
 
@@ -502,18 +503,18 @@ class ListingDragOrder {
         table.querySelectorAll('.mwi-listing-dragging, .mwi-listing-drag-over').forEach((row) => {
             row.classList.remove('mwi-listing-dragging', 'mwi-listing-drag-over');
         });
-        const hadDrag = !!this.draggedRow;
+        const moved = this.draggedRow;
         const state = this.dragState;
         this.draggedRow = null;
         this.dragState = null;
-        if (!hadDrag) return;
+        if (!moved) return;
 
         const cancelled = event?.dataTransfer?.dropEffect === 'none' && !state?.dropped;
         if (cancelled && state) {
             this._restoreRows(table, state);
             return;
         }
-        this._saveOrder(table);
+        this._saveOrder(table, moved);
     }
 
     /**
@@ -550,9 +551,11 @@ class ListingDragOrder {
             delete table.dataset.mwiManualListingOrder;
             return;
         }
+        // The mark below stops the collectable-first feature from sorting this table, so its rule is kept here
+        const onTop = this._collectableRows(rows);
         const desired = rows
             .map((row, index) => ({ row, index, rank: rank.get(String(row.dataset.listingId)) ?? Infinity }))
-            .sort((a, b) => a.rank - b.rank || a.index - b.index)
+            .sort((a, b) => onTop.has(b.row) - onTop.has(a.row) || a.rank - b.rank || a.index - b.index)
             .map(({ row }) => row);
         if (!desired.every((row, index) => row === rows[index])) {
             for (const row of desired) tbody.appendChild(row);
@@ -560,9 +563,45 @@ class ListingDragOrder {
         table.dataset.mwiManualListingOrder = 'true';
     }
 
-    /** @param {HTMLElement} table */
-    async _saveOrder(table) {
-        const ids = Array.from(table.querySelectorAll('tbody tr[data-listing-id]'), (row) => row.dataset.listingId);
+    /**
+     * Rows held at the top while they have something to collect, whatever order was dragged
+     * @param {Array<HTMLElement>} rows
+     * @returns {Set<HTMLElement>}
+     */
+    _collectableRows(rows) {
+        if (!config.getSetting('market_collectableListingsToTop')) return new Set();
+        return new Set(rows.filter(isRowCollectable));
+    }
+
+    /**
+     * The order to remember for the rows as shown. A row on top only because it can be collected goes back
+     * beside its old neighbor, or one drag of another row would leave it on top for good.
+     * @param {Array<HTMLElement>} rows
+     * @param {HTMLElement|null} moved - The row the player just placed
+     * @returns {Array<string>}
+     */
+    _orderToSave(rows, moved) {
+        const known = new Set(this.savedOrder);
+        const lifted = new Set(
+            [...this._collectableRows(rows)]
+                .filter((row) => row !== moved && known.has(row.dataset.listingId))
+                .map((row) => row.dataset.listingId)
+        );
+        const ids = rows.map((row) => row.dataset.listingId).filter((id) => !lifted.has(id));
+        this.savedOrder.forEach((id, index) => {
+            if (!lifted.has(id)) return;
+            const before = this.savedOrder.slice(0, index).findLast((other) => ids.includes(other));
+            ids.splice(before === undefined ? 0 : ids.indexOf(before) + 1, 0, id);
+        });
+        return ids;
+    }
+
+    /**
+     * @param {HTMLElement} table
+     * @param {HTMLElement|null} [moved] - The row the player just placed
+     */
+    async _saveOrder(table, moved = null) {
+        const ids = this._orderToSave(Array.from(table.querySelectorAll('tbody tr[data-listing-id]')), moved);
         if (ids.length < 2) return;
 
         const visible = new Set(ids);
@@ -571,7 +610,7 @@ class ListingDragOrder {
         const listings = dataManager.getMarketListings();
         const live = Array.isArray(listings) && listings.length ? new Set(listings.map((l) => String(l?.id))) : null;
         this.savedOrder = [...ids, ...this.savedOrder.filter((id) => !visible.has(id) && (!live || live.has(id)))];
-        table.dataset.mwiManualListingOrder = 'true';
+        this._applySavedOrder(table);
         try {
             const saved = await storage.set(this.storageKey, this.savedOrder, 'settings');
             if (saved) return;

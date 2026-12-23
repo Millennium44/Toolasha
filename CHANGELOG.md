@@ -19,6 +19,23 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Saving a trial plan no longer writes over one saved in another tab that you have not seen. That plan is shown first, and your text stays in the box.
 - A chat line from January 1 is no longer dated a year early when your clock is a little slow.
 
+### Parry counters have their own DPS row
+
+- The DPS panel lists damage from parry counters apart from Auto attack, and reflects show how many times they struck instead of zero attacks. Totals do not change.
+- Once somebody has died, it also splits each player's session into fighting, waiting to respawn and dead.
+- The panel redraws several times faster with rows open.
+- "Time fighting" and "Exchange" follow Reset, and Exchange says which side is dealing more.
+
+### Combat text matches the DPS tracker
+
+- Floating combat text shows the first hit on every monster, and marks reflects and bleeds as what they are.
+- The combat replay check no longer counts reflected damage as landed hits. A reflect build's hit breakdown starts over with new fights.
+- The guild trial meter counts the first hit on more monsters.
+
+### Listings to collect stay on top of a dragged order
+
+With "Drag to arrange My Listings" on, moving a listing once stopped collected items from going to the top. They now stay on top, and the rest keep your order.
+
 ### Finished tasks stay in the task totals
 
 Tasks waiting for Claim Reward now count in the task statistics and the tokens tile.

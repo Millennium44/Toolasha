@@ -128,6 +128,38 @@ describe('saved manual order', () => {
         expect(table.dataset.mwiManualListingOrder).toBeUndefined();
     });
 
+    test('a listing to collect goes on top of the saved order, and back to its place once collected', () => {
+        const table = buildTable([1, 2, 3, 4]);
+        listingDragOrder.savedOrder = ['3', '1', '2', '4'];
+        const [row] = [...table.querySelectorAll('tbody tr')].filter((tr) => tr.dataset.listingId === '2');
+        row.lastElementChild.innerHTML =
+            '<div class="MarketplacePanel_claimsContainer__x"><button>Collect</button></div>';
+
+        listingDragOrder._decorate(table);
+        expect(rowIds(table)).toEqual(['2', '3', '1', '4']);
+
+        row.lastElementChild.innerHTML = '';
+        listingDragOrder._decorate(table);
+        expect(rowIds(table)).toEqual(['3', '1', '2', '4']);
+    });
+
+    test('moving another row does not save a listing to collect as first', () => {
+        const table = buildTable([1, 2, 3, 4]);
+        listingDragOrder.storageKey = 'marketListingDragOrder_30404';
+        listingDragOrder.savedOrder = ['3', '1', '2', '4'];
+        const rows = [...table.querySelectorAll('tbody tr')];
+        rows[1].lastElementChild.innerHTML =
+            '<div class="MarketplacePanel_claimsContainer__x"><button>Collect</button></div>';
+        listingDragOrder._watchTable(table);
+        expect(rowIds(table)).toEqual(['2', '3', '1', '4']);
+
+        const handle = rows[0].querySelector('.mwi-listing-drag-handle');
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+
+        expect(rowIds(table)).toEqual(['2', '1', '3', '4']);
+        expect(game.set).toHaveBeenCalledWith('marketListingDragOrder_30404', ['1', '2', '3', '4'], 'settings');
+    });
+
     test('saving drops IDs the game no longer lists', async () => {
         const table = buildTable([1, 2]);
         listingDragOrder.storageKey = 'marketListingDragOrder_30404';

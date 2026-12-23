@@ -6,7 +6,8 @@
  *
  * Detection uses the game's own rendered "Collect" button rather than reconstructing listing
  * status from tracked state, so this works independently of listing-price-display.js (which owns
- * its own manual column sort). A manually-selected column sort (shown via the ▲/▼/# indicator
+ * its own manual column sort). A dragged order (listing-drag-order.js) puts the collectable rows on top
+ * itself. A manually-selected column sort (shown via the ▲/▼/# indicator
  * listing-price-display.js renders in the header row) takes over until that sort is cleared.
  */
 
@@ -16,6 +17,17 @@ import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 
 const TABLE_CLASS = 'MarketplacePanel_myListingsTable';
 const SORT_INDICATOR_PATTERN = /[▲▼#]/;
+
+/**
+ * The game draws a button in the row's claims cell only while there is something to collect. Its text
+ * follows the game's language, so the cell is asked first.
+ * @param {HTMLElement} row
+ * @returns {boolean}
+ */
+export function isRowCollectable(row) {
+    if (row.querySelector('[class*="MarketplacePanel_claimsContainer"] button')) return true;
+    return Array.from(row.querySelectorAll('button')).some((btn) => btn.textContent.trim() === 'Collect');
+}
 
 class CollectableListingsSort {
     constructor() {
@@ -95,17 +107,6 @@ class CollectableListingsSort {
     }
 
     /**
-     * The game draws a button in the row's claims cell only while there is something to collect. Its text
-     * follows the game's language, so the cell is asked first.
-     * @param {HTMLElement} row
-     * @returns {boolean}
-     */
-    _isRowCollectable(row) {
-        if (row.querySelector('[class*="MarketplacePanel_claimsContainer"] button')) return true;
-        return Array.from(row.querySelectorAll('button')).some((btn) => btn.textContent.trim() === 'Collect');
-    }
-
-    /**
      * @param {HTMLElement} tableNode
      */
     _reorder(tableNode) {
@@ -126,7 +127,7 @@ class CollectableListingsSort {
         const collectable = [];
         const rest = [];
         for (const row of rows) {
-            (this._isRowCollectable(row) ? collectable : rest).push(row);
+            (isRowCollectable(row) ? collectable : rest).push(row);
         }
 
         if (collectable.length === 0 || rest.length === 0) {

@@ -2242,7 +2242,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Listings with something to collect are moved to the top so you can see what "Collect All" ' +
-                    'grabbed without scrolling. Manually sorting a column takes over until sort is cleared',
+                    'grabbed without scrolling, also above an order you dragged. Sorting by a column takes over until ' +
+                    'that sort is cleared.',
             },
             market_listingDragOrder: {
                 id: 'market_listingDragOrder',
