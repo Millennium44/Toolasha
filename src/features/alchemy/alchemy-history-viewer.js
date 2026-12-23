@@ -15,6 +15,7 @@ import storage from '../../core/storage.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { addStyles } from '../../utils/dom.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 
 import { findAlchemyTablist, getAlchemyTabElements } from './alchemy-tabs.js';
@@ -36,6 +37,21 @@ const TYPE_LABELS = {
 export const LAST_TYPE_STORAGE_KEY = 'alchemyHistory_lastType';
 
 const TAB_LABEL = 'Alchemy History';
+
+const STYLE_ID = 'mwi-alchemy-history-styles';
+
+// On a phone a session's outputs run three to a column and on sideways, inside the table's own scroll,
+// instead of one per line: a transmute row with many outputs was as tall as the screen
+const PHONE_CSS = `
+@media (pointer: coarse) and (max-width: 768px) {
+    .mwi-alchemy-history-results {
+        display: grid;
+        grid-template-rows: repeat(3, auto);
+        grid-auto-flow: column;
+        column-gap: 14px;
+    }
+}
+`;
 
 class AlchemyHistoryViewer {
     constructor() {
@@ -121,6 +137,7 @@ class AlchemyHistoryViewer {
             this.modal.remove();
             this.modal = null;
         }
+        document.getElementById(STYLE_ID)?.remove();
         this.activeType = null;
         this.pendingType = null;
     }
@@ -347,6 +364,7 @@ class AlchemyHistoryViewer {
      */
     ensureModal() {
         if (this.modal) return;
+        addStyles(PHONE_CSS, STYLE_ID);
 
         this.modal = document.createElement('div');
         this.modal.className = 'mwi-alchemy-history-modal';
@@ -376,7 +394,9 @@ class AlchemyHistoryViewer {
             min-width: min(500px, calc(100% - 56px));
             max-width: min(95vw, calc(100% - 56px));
             max-height: 90%;
-            overflow: auto;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
             box-shadow: ${GAME_FRAME.boxShadow};
         `;
 
@@ -387,6 +407,7 @@ class AlchemyHistoryViewer {
             justify-content: space-between;
             align-items: center;
             margin-bottom: 20px;
+            flex: 0 0 auto;
         `;
 
         const title = document.createElement('h2');
@@ -408,10 +429,12 @@ class AlchemyHistoryViewer {
         // Type switcher — hidden while only one type is registered
         const switcher = document.createElement('div');
         switcher.className = 'mwi-alchemy-history-switcher';
-        switcher.style.cssText = 'display: flex; gap: 6px; margin-bottom: 14px;';
+        switcher.style.cssText = 'display: flex; gap: 6px; margin-bottom: 14px; flex: 0 0 auto;';
 
         const panes = document.createElement('div');
         panes.className = 'mwi-alchemy-history-panes';
+        // The only part that scrolls, so the title and its close button stay where they are
+        panes.style.cssText = 'flex: 1 1 auto; min-height: 0; overflow: auto;';
 
         content.appendChild(header);
         content.appendChild(switcher);

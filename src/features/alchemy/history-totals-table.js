@@ -266,7 +266,13 @@ export function renderTotalsSection(
     const tbody = document.createElement('tbody');
     for (const row of rows) tbody.appendChild(row);
     table.appendChild(tbody);
-    container.appendChild(table);
+    // The table scrolls by itself: scrolled together with the footnotes, they left the view and a blank
+    // block as tall as them stayed above the pager
+    const scroller = document.createElement('div');
+    scroller.className = 'mwi-alchemy-totals-scroll';
+    scroller.style.cssText = 'overflow-x: auto;';
+    scroller.appendChild(table);
+    container.appendChild(scroller);
 
     if (legendParts.length > 0) {
         const legend = document.createElement('div');

@@ -902,6 +902,10 @@ class DecomposeHistoryViewer {
         // Sort by totalValue desc
         const sortedEntries = entries.sort(([, a], [, b]) => (b.totalValue || 0) - (a.totalValue || 0));
 
+        const list = document.createElement('div');
+        list.className = 'mwi-alchemy-history-results';
+        cell.appendChild(list);
+
         sortedEntries.forEach(([itemHrid, recorded]) => {
             const line = document.createElement('div');
             line.style.cssText = 'display: flex; align-items: center; gap: 6px; margin-bottom: 2px;';
@@ -933,7 +937,7 @@ class DecomposeHistoryViewer {
             }
 
             line.appendChild(text);
-            cell.appendChild(line);
+            list.appendChild(line);
         });
     }
 

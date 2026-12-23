@@ -129,3 +129,49 @@ describe.each([
         remove();
     });
 });
+
+describe('the history window on a phone', () => {
+    const session = {
+        id: 's1',
+        startTime: 1_700_000_000_000,
+        inputItemHrid: '/items/iron_sword',
+        enhancementLevel: 0,
+        bulkMultiplier: 1,
+        totalAttempts: 10,
+        totalSuccesses: 8,
+        results: {
+            '/items/dust': { count: 8, totalValue: 8, priceEach: 1 },
+            '/items/ash': { count: 2, totalValue: 2, priceEach: 1 },
+        },
+    };
+
+    test.each([
+        ['transmute', transmuteHistoryViewer],
+        ['decompose', decomposeHistoryViewer],
+    ])('%s: outputs, close button and footnotes sit where a phone can lay them out', (kind, viewer) => {
+        viewer.createModal();
+        viewer.sessions = [session];
+        viewer.filteredSessions = [session];
+        viewer.profitCache = new Map([[session.id, viewer.computeSessionProfit(session)]]);
+        viewer.renderTable();
+
+        const list = viewer.modal.querySelector('.mwi-alchemy-history-results');
+        expect(list.parentElement.tagName).toBe('TD');
+        expect(list.children).toHaveLength(2);
+
+        const panes = alchemyHistoryViewer.modal.querySelector('.mwi-alchemy-history-panes');
+        const close = [...alchemyHistoryViewer.modal.querySelectorAll('button')].find((b) => b.textContent === '✕');
+        expect(panes.style.overflow).toBe('auto');
+        expect(panes.contains(close)).toBe(false);
+        expect(panes.parentElement.style.overflow).toBe('hidden');
+
+        const totals = viewer.modal.querySelector(`.mwi-${kind}-history-totals-container`);
+        const scroller = totals.querySelector('.mwi-alchemy-totals-scroll');
+        expect(scroller.firstElementChild.tagName).toBe('TABLE');
+        expect(scroller.children).toHaveLength(1);
+
+        viewer.modal.remove();
+        viewer.modal = null;
+        alchemyHistoryViewer.unregister(kind);
+    });
+});
