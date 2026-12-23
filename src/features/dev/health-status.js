@@ -572,10 +572,13 @@ class HealthStatusPanel {
         Object.assign(body.style, { padding: '10px 12px', maxHeight: '320px', overflow: 'auto' });
 
         if (this.failures.length === 0) {
-            const ok = document.createElement('div');
-            ok.textContent = 'Everything reported healthy.';
-            ok.style.color = COLORS.textDim;
-            body.appendChild(ok);
+            // A full disk is said by the storage block below; "healthy" above it would contradict it
+            if (!storage.diagnostics?.()?.quotaExceeded) {
+                const ok = document.createElement('div');
+                ok.textContent = 'Everything reported healthy.';
+                ok.style.color = COLORS.textDim;
+                body.appendChild(ok);
+            }
             body.appendChild(this._createStorageBlock());
             return body;
         }

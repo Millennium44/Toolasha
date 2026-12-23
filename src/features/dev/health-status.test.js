@@ -497,3 +497,16 @@ describe('character ids in storage keys', () => {
         expect(report).not.toContain('1312964');
     });
 });
+
+describe('opened by hand with storage full', () => {
+    test('does not say everything is healthy above the warning', () => {
+        storageMock.diag.quotaExceeded = true;
+
+        healthStatusPanel.show([]);
+
+        const text = document.getElementById('toolasha-health-status').textContent;
+        expect(text).toContain('Storage is full');
+        expect(text).not.toContain('Everything reported healthy');
+        healthStatusPanel.disable();
+    });
+});
