@@ -9093,6 +9093,8 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
                 referenceLevel,
                 maxTrials: maxTrials ?? undefined,
                 abortSignal,
+                // The gain is one search minus another: on their own seeds the same loadout read up to 5 levels apart
+                seed: simSeed,
             });
 
         const levelTotal = Math.min(roomLevelShortlistSize, results.length) + 1;
