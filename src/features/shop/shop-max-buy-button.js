@@ -15,7 +15,6 @@ import {
     computeMaxAffordable,
     findMaxValidQuantity,
     resolveCommunityBuffCostLines,
-    findCommunityBuffIcon,
     normalizeCostLinesToUnit,
 } from '../../utils/shop-max-buy.js';
 import { setReactInputValue } from '../../utils/react-input.js';
@@ -169,19 +168,16 @@ class ShopMaxBuyButton {
     }
 
     /**
-     * Per-unit cost lines for the dialog. Community Buff dialogs open at 10 minutes, so their
-     * "You Pay" row is a total, not a unit price: take the per-minute cost from game data, and
-     * only if that cannot be resolved divide the displayed total by the typed quantity.
+     * Per-unit cost lines for the dialog. Every buy dialog's "You Pay" row is the total for the typed
+     * quantity (the game draws quantity times cost in all four panels), so the displayed amounts are
+     * divided by that quantity. Community Buff dialogs take the per-minute cost from game data first.
      * @param {Element} container
      * @param {HTMLInputElement} input
      * @param {string} [panelKey]
      * @returns {Array<{itemHrid: string, perUnitAmount: number}>}
      */
     resolveUnitCostLines(container, input, panelKey) {
-        // Only Community Buff dialogs open at a multi-minute total; item dialogs show a unit price
-        if (panelKey !== 'cowbellStore' || !findCommunityBuffIcon(container)) return resolveCostLines(container);
-
-        const fromGameData = resolveCommunityBuffCostLines(container);
+        const fromGameData = panelKey === 'cowbellStore' ? resolveCommunityBuffCostLines(container) : null;
         if (fromGameData) return fromGameData;
 
         return normalizeCostLinesToUnit(resolveCostLines(container), parseInt(input.value, 10));

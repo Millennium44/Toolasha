@@ -5,7 +5,15 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ settings: { shop_maxBuyButton: true }, handlers: [], cost: [], owned: 0 }));
+const state = vi.hoisted(() => ({
+    settings: { shop_maxBuyButton: true },
+    handlers: [],
+    cost: [],
+    owned: 0,
+    inventory: [],
+    /** Read the drawn cost row and the inventory instead of `cost` and `owned` */
+    realCost: false,
+}));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: (key) => state.settings[key] },
@@ -26,6 +34,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({
+            itemDetailMap: { '/items/task_token': { name: 'Task Token' } },
             communityBuffTypeDetailMap: {
                 '/community_buff_types/gathering_quantity': {
                     buff: { typeHrid: '/buff_types/gathering' },
@@ -34,7 +43,7 @@ vi.mock('../../core/data-manager.js', () => ({
                 '/community_buff_types/experience': { buff: { typeHrid: '/buff_types/wisdom' }, cowbellCost: 20 },
             },
         }),
-        getInventory: () => [],
+        getInventory: () => state.inventory,
     },
 }));
 
@@ -42,8 +51,8 @@ vi.mock('../../utils/shop-max-buy.js', async (importOriginal) => {
     const actual = await importOriginal();
     return {
         ...actual,
-        resolveCostLines: () => state.cost,
-        computeMaxAffordable: () => state.owned || null,
+        resolveCostLines: (container) => (state.realCost ? actual.resolveCostLines(container) : state.cost),
+        computeMaxAffordable: (lines) => (state.realCost ? actual.computeMaxAffordable(lines) : state.owned || null),
     };
 });
 
@@ -276,6 +285,48 @@ describe('shop Max buy button', () => {
         await flush();
         expect(input.value).toBe('1');
     });
+
+    test('pressing Max again, or after typing a quantity, still fills the most affordable', async () => {
+        // As the game draws it: "You Pay" is the typed quantity times the cost
+        document.body.innerHTML = `
+            <div class="TasksPanel_modalContent">
+                <div class="TasksPanel_inputContainer">
+                    <div class="Input_inputContainer"><input type="number" value="1"></div>
+                </div>
+                <div class="TasksPanel_totalCost">You Pay: <span id="total">30</span>
+                    <svg><use href="/static/media/items_sprite.abc.svg#task_token"></use></svg></div>
+                <button class="Button_button Button_success">Buy</button>
+            </div>`;
+        const container = document.querySelector('[class*="TasksPanel_inputContainer"]');
+        const input = container.querySelector('input');
+        input.addEventListener('input', () => {
+            document.getElementById('total').textContent = String((parseInt(input.value, 10) || 0) * 30);
+        });
+        state.realCost = true;
+        state.inventory = [
+            { itemHrid: '/items/task_token', itemLocationHrid: '/item_locations/inventory', count: 1234 },
+        ];
+        try {
+            shopMaxBuyButton.initialize();
+            shopMaxBuyButton.injectButton(container, 'TasksPanel_modalContent', 'tasks');
+            const max = container.querySelector('.toolasha-shop-max-buy-button');
+            max.click();
+            await flush();
+            expect(input.value).toBe('41');
+            max.click();
+            await flush();
+            expect(input.value).toBe('41');
+
+            input.value = '7';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            max.click();
+            await flush();
+            expect(input.value).toBe('41');
+        } finally {
+            state.realCost = false;
+            state.inventory = [];
+        }
+    });
 });
 
 describe('ShopMaxBuyButton.resolveUnitCostLines', () => {
@@ -313,7 +364,7 @@ describe('ShopMaxBuyButton.resolveUnitCostLines', () => {
         state.cost = [];
     });
 
-    test('a Cowbell Store item dialog without a buff icon keeps its per-unit price', () => {
+    test('a Cowbell Store item dialog without a buff icon divides its total by the typed quantity', () => {
         document.body.innerHTML = `
             <div class="CowbellStorePanel_modalContent">
                 <div class="CowbellStorePanel_inputContainer"><input type="number" value="5"></div>
@@ -323,7 +374,7 @@ describe('ShopMaxBuyButton.resolveUnitCostLines', () => {
         state.cost = [{ itemHrid: '/items/cowbell', perUnitAmount: 100 }];
         expect(
             shopMaxBuyButton.resolveUnitCostLines(container, container.querySelector('input'), 'cowbellStore')
-        ).toEqual(state.cost);
+        ).toEqual([{ itemHrid: '/items/cowbell', perUnitAmount: 20 }]);
         state.cost = [];
     });
 
@@ -336,10 +387,12 @@ describe('ShopMaxBuyButton.resolveUnitCostLines', () => {
         }
     });
 
-    test('other shops keep reading the cost row as it is', () => {
+    test('other shops divide the displayed total too, and never read the buff cost', () => {
         const { container, input } = buffDialog('gathering', '100');
         state.cost = [{ itemHrid: '/items/task_token', perUnitAmount: 50 }];
-        expect(shopMaxBuyButton.resolveUnitCostLines(container, input, 'tasks')).toEqual(state.cost);
+        expect(shopMaxBuyButton.resolveUnitCostLines(container, input, 'tasks')).toEqual([
+            { itemHrid: '/items/task_token', perUnitAmount: 5 },
+        ]);
         state.cost = [];
     });
 });
