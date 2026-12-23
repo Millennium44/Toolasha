@@ -6,6 +6,7 @@ const game = vi.hoisted(() => ({
     saved: {},
     unavailable: false,
     clientData: { combatMonsterDetailMap: {}, skillDetailMap: {} },
+    characterData: null,
     wsHandlers: {},
     // Set to a promise to hold every storage read open, so a test can land a
     // teardown inside the read the way a character switch does
@@ -50,6 +51,9 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterGameMode: () => 'standard',
         isFromActiveSocket: (context) => context?.socket !== 'old',
         getInitClientData: () => game.clientData,
+        get characterData() {
+            return game.characterData;
+        },
     },
 }));
 vi.mock('../../utils/adoption-consent.js', () => ({
@@ -81,6 +85,7 @@ describe('labyrinth tracker', () => {
         game.saved = {};
         game.unavailable = false;
         game.clientData = { combatMonsterDetailMap: {}, skillDetailMap: {} };
+        game.characterData = null;
         game.wsHandlers = {};
         game.gate = null;
         labyrinthTracker.disable();
@@ -112,6 +117,64 @@ describe('labyrinth tracker', () => {
         game.wsHandlers.labyrinth_updated({ labyrinth: { roomData: [[combatRoom()]] } });
 
         expect(labyrinthTracker.getBestLevel('/monsters/chimerical_beast')).toBeNull();
+    });
+
+    describe('a page loaded while a room is being fought', () => {
+        const run = (room, extra = {}) => ({
+            startedAt: '2026-12-22T10:00:00.123Z',
+            currentFloor: 3,
+            isActive: true,
+            torchCount: 40,
+            shroudCount: 3,
+            roomData: [[room]],
+            ...extra,
+        });
+        // The server strips a cleared cell of its monster and level
+        const stripped = { roomType: '', recommendedLevel: 0, isCleared: true };
+        const best = () => labyrinthTracker.getBestLevel('/monsters/chimerical_beast');
+
+        test.each([
+            ['an array', (grid) => grid],
+            ['a JSON string', (grid) => JSON.stringify(grid)],
+        ])('records the best level when the first update is the clear (login grid as %s)', async (_, shape) => {
+            game.characterData = { labyrinth: run(combatRoom(), { roomData: shape([[combatRoom()]]) }) };
+            await labyrinthTracker.initialize();
+
+            game.wsHandlers.labyrinth_updated({ labyrinth: run(stripped) });
+
+            expect(best()).toBe(40);
+        });
+
+        test('a lost room shrouded in the first update is still no win', async () => {
+            game.characterData = { labyrinth: run(combatRoom()) };
+            await labyrinthTracker.initialize();
+
+            game.wsHandlers.labyrinth_updated({ labyrinth: run(stripped, { shroudCount: 2 }) });
+
+            expect(best()).toBeNull();
+        });
+
+        test('a login grid of another floor, or of a run that is over, is not compared', async () => {
+            game.characterData = { labyrinth: run(combatRoom(), { currentFloor: 2 }) };
+            await labyrinthTracker.initialize();
+            game.wsHandlers.labyrinth_updated({ labyrinth: run(stripped) });
+            expect(best()).toBeNull();
+
+            labyrinthTracker.disable();
+            game.characterData = { labyrinth: run(combatRoom(), { isActive: false }) };
+            await labyrinthTracker.initialize();
+            game.wsHandlers.labyrinth_updated({ labyrinth: run(stripped) });
+            expect(best()).toBeNull();
+        });
+
+        test('a login with an empty, unreadable or missing grid starts from the first update', async () => {
+            for (const roomData of [[], '', '{bad', null, undefined]) {
+                labyrinthTracker.disable();
+                game.characterData = { labyrinth: run(null, { roomData }) };
+                await labyrinthTracker.initialize();
+                expect(labyrinthTracker.prevRoomData).toBeNull();
+            }
+        });
     });
 
     test('a room going from entered-uncleared to cleared records a best level', async () => {
