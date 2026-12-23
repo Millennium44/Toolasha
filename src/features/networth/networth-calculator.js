@@ -1320,12 +1320,15 @@ export async function calculateNetworth() {
 
     // Accumulate excluded amounts keyed by type:value
     const excludedByKey = new Map();
-    const trackExcluded = (type, value, name, amount) => {
+    const trackExcluded = (type, value, name, amount, count = 0) => {
         const key = `${type}:${value}`;
         if (!excludedByKey.has(key)) {
-            excludedByKey.set(key, { type, value, name, amount: 0 });
+            excludedByKey.set(key, { type, value, name, amount: 0, count: 0 });
         }
-        excludedByKey.get(key).amount += amount;
+        const entry = excludedByKey.get(key);
+        entry.amount += amount;
+        // Units, for an item excluded by name; 0 for everything else
+        entry.count += count;
     };
 
     // Items valued on a partial crafting bill (an input nothing can price), counted ones only: the
@@ -1370,7 +1373,7 @@ export async function calculateNetworth() {
             continue;
         }
         if (isExcluded('item', item.itemHrid)) {
-            trackExcluded('item', item.itemHrid, displayName, value);
+            trackExcluded('item', item.itemHrid, displayName, value, item.count || 0);
             continue;
         }
         const loadoutName = loadoutExcludedEquipmentToName.get(equipmentKey(item));
@@ -1493,7 +1496,7 @@ export async function calculateNetworth() {
 
         // Check item-level and category-level exclusions
         if (isExcluded('item', item.itemHrid)) {
-            trackExcluded('item', item.itemHrid, displayName, value);
+            trackExcluded('item', item.itemHrid, displayName, value, item.count || 0);
             continue;
         }
         // Coin is never excluded by category — it must be excluded individually

@@ -384,18 +384,26 @@ const sumExcluded = (record, predicate) =>
     Object.entries(record?.ex || {}).reduce((sum, [hrid, amount]) => (predicate(hrid) ? sum + amount : sum), 0);
 
 /**
- * How far the excluded amounts of matching items moved, for items excluded and valued at both readings. No count is
- * stored for them, so this is the whole move; they are in the total and never in the counted step.
- * @param {{ex?: Object}} current - This reading
- * @param {{ex?: Object}} prevRecord - The reading before
+ * How far matching items excluded and valued at both readings were revalued, over the units held at both: a unit
+ * gained or sold in between is play. They are in the total and never in the counted step. A reading stored before
+ * units were kept (`exN`) cannot tell the two apart, so its move is left out and `unknown` says so.
+ * @param {{ex?: Object, exN?: Object}} current - This reading
+ * @param {{ex?: Object, exN?: Object}} prevRecord - The reading before
  * @param {(hrid: string) => boolean} predicate - Which items
- * @returns {number} Coins
+ * @returns {{value: number, unknown: boolean}} Coins, and whether some move had to be left out
  */
 function revaluedExcluded(current, prevRecord, predicate) {
-    return Object.entries(current?.ex || {}).reduce((sum, [hrid, amount]) => {
+    let value = 0;
+    let unknown = false;
+    for (const [hrid, amount] of Object.entries(current?.ex || {})) {
         const was = prevRecord?.ex?.[hrid];
-        return predicate(hrid) && amount > 0 && was > 0 ? sum + amount - was : sum;
-    }, 0);
+        if (!predicate(hrid) || !(amount > 0) || !(was > 0)) continue;
+        const now = current.exN?.[hrid];
+        const before = prevRecord.exN?.[hrid];
+        if (now > 0 && before > 0) value += Math.min(now, before) * (amount / now - was / before);
+        else if (amount !== was) unknown = true;
+    }
+    return { value, unknown };
 }
 
 /**
@@ -463,12 +471,12 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total, pr
             const counted = heldAcrossValue(current, prevRecord, added);
             // Excluded items valued under the version before were in the total already, so their revaluation is
             // part of the step (from version 0 they were not, and what they add stays in growth)
-            const whole = counted + (change.from >= 1 ? revaluedExcluded(current, prevRecord, added) : 0);
+            const whole = counted + (change.from >= 1 ? revaluedExcluded(current, prevRecord, added).value : 0);
             step += whole;
             stepCounted += counted;
             separated += 1;
             shared.push({ ...change, step: Math.round(whole), stepCounted: Math.round(counted), ...span });
-            // Excluded by name: no count is stored for them, so the step is a floor
+            // Excluded by name: an older reading has no units for them, so the step is a floor
             const hidden = sumExcluded(current, added) !== 0 || sumExcluded(prevRecord, added) !== 0;
             const unsure = matching(current, added).some(
                 (row) => ((row[5] || 0) & (FLAG_UNPRICED | FLAG_PARTIAL)) !== 0
@@ -512,21 +520,20 @@ export function buildMarker({ changes, prevRecord, current, prevTotal, total, pr
             const boxes = change.id === LAB_SWITCH ? isPurdorasBox : () => false;
             const inBoxes = heldAcrossValue(current, prevRecord, boxes);
             const counted = sumValue(now) - sumValue(was) + inBoxes;
+            const excludedBoxes = revaluedExcluded(current, prevRecord, boxes);
             const whole =
-                counted +
-                sumExcluded(current, predicate) -
-                sumExcluded(prevRecord, predicate) +
-                revaluedExcluded(current, prevRecord, boxes);
+                counted + sumExcluded(current, predicate) - sumExcluded(prevRecord, predicate) + excludedBoxes.value;
             step += whole;
             stepCounted += counted;
             separated += 1;
             shared.push({ ...change, step: Math.round(whole), stepCounted: Math.round(counted) });
             // The side that was valued is the one switched on: this reading when turned on, the last when off
+            // (for the boxes too: with the switch off, the tokens it leaves out make every box partial)
             const valued = change.to === true ? now : was;
-            const unsure = [...valued, ...matching(current, boxes)].some(
+            const unsure = [...valued, ...matching(change.to === true ? current : prevRecord, boxes)].some(
                 (row) => ((row[5] || 0) & (FLAG_UNPRICED | FLAG_PARTIAL)) !== 0
             );
-            const skipped = change.id === LAB_SWITCH && boxLeftOut(current, prevRecord);
+            const skipped = excludedBoxes.unknown || (change.id === LAB_SWITCH && boxLeftOut(current, prevRecord));
             if (unsure || skipped || current?.exOther === true || prevRecord.exOther === true) floor.push(change.id);
         } else {
             unseparated.push(change.id);

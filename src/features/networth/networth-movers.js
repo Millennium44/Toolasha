@@ -170,17 +170,20 @@ export function buildRows(data) {
  * What the reading's exclusions hold back: items excluded by name (by amount, since they are not in the rows
  * but are in the total), and whether a category or asset-type exclusion hides more that cannot be attributed.
  * @param {Object} data - The calculator's result
- * @returns {{ex: Record<string, number>, exOther: boolean}} Amounts by hrid, and the unattributable flag
+ * @returns {{ex: Record<string, number>, exN: Record<string, number>, exOther: boolean}} Amounts and units by hrid
+ *   (a record stored before units were kept has no `exN`), and the unattributable flag
  */
 export function exclusionsOf(data) {
     const ex = {};
+    const exN = {};
     let exOther = false;
     for (const entry of data?.excluded?.items || []) {
-        if (entry?.type === 'item' && entry.value)
+        if (entry?.type === 'item' && entry.value) {
             ex[entry.value] = (ex[entry.value] || 0) + Math.round(entry.amount || 0);
-        else if (entry?.type !== 'item' && (entry?.amount || 0) !== 0) exOther = true;
+            if (entry.count > 0) exN[entry.value] = (exN[entry.value] || 0) + entry.count;
+        } else if (entry?.type !== 'item' && (entry?.amount || 0) !== 0) exOther = true;
     }
-    return { ex, exOther };
+    return { ex, exN, exOther };
 }
 
 /**

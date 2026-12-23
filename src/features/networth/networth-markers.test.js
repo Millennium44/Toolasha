@@ -792,6 +792,40 @@ describe('a step is never an exact zero when it cannot be known', () => {
         expect(marker.floor).toBeUndefined();
     });
 
+    test.each([
+        ['bought', 1, 100, 3, 330, 10],
+        ['sold', 3, 300, 1, 110, 10],
+        ['kept', 3, 300, 3, 330, 30],
+    ])(
+        'excluded boxes %s in the span: only units held at both readings are revalued',
+        (_name, n0, v0, n1, v1, step) => {
+            const box = '/items/purdoras_box_combat';
+            const marker = buildMarker({
+                changes: [labOn],
+                prevRecord: { rows: [], ex: { [box]: v0 }, exN: { [box]: n0 }, exOther: false },
+                current: { rows: [], ex: { [box]: v1 }, exN: { [box]: n1 }, exOther: false },
+                prevTotal: 1000,
+                total: 1000 + v1 - v0,
+            });
+            expect(marker.step).toBe(step);
+            expect(marker.stepCounted).toBe(0);
+            expect(marker.floor).toBeUndefined();
+        }
+    );
+
+    test('excluded boxes with no units on record are left out, and the step is a floor', () => {
+        const box = '/items/purdoras_box_combat';
+        const marker = buildMarker({
+            changes: [labOn],
+            prevRecord: { rows: [], ex: { [box]: 100 }, exOther: false },
+            current: { rows: [], ex: { [box]: 330 }, exN: { [box]: 3 }, exOther: false },
+            prevTotal: 1000,
+            total: 1230,
+        });
+        expect(marker.step).toBe(0);
+        expect(marker.floor).toEqual(['networth_includeLabyrinthTokens']);
+    });
+
     test('a category exclusion may hide more of it: the step is a floor', () => {
         const marker = buildMarker({
             changes: [labOn],

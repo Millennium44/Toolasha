@@ -183,7 +183,7 @@ const boxValue = (record) => boxRows(record).reduce((sum, row) => sum + row[4], 
  * Rewrite what this session stored as the build before would have left it: boxes without capes, compass and seals,
  * seals at 30 tokens, rule version 1 and no pricing-respect key.
  */
-const asOlderBuild = ({ boxes = 0.5, seals = 10 } = {}) => {
+const asOlderBuild = ({ boxes = 0.5, seals = 10, units = false } = {}) => {
     const id = state.characterId;
     if (!points().length) throw new Error('no reading to rewrite');
     const stateKey = `networthMarkerState_${id}`;
@@ -203,6 +203,8 @@ const asOlderBuild = ({ boxes = 0.5, seals = 10 } = {}) => {
         change += amount * factor - amount;
         record.ex[hrid] = amount * factor;
     }
+    // Units of excluded items came with rule version 2
+    if (!units) delete record.exN;
     record.total += change;
     state.store.set(`networthMovers_${id}_${last.t}`, record);
     for (const [key, value] of state.store) {
@@ -329,6 +331,21 @@ describe('flipping the switch', () => {
         expect(point.marker.step).toBeCloseTo(point.total - before, -1);
     });
 
+    test.each([
+        [true, false],
+        [false, true],
+    ])('from %s to %s with everything priced is an exact step, never "at least"', async (from, to) => {
+        // Every line of the shop and both boxes priced: only the switch leaves the boxes partial
+        state.items = [held(COMBAT, 100), held(SEAL, 10)];
+        state.settings[LAB] = from;
+        await login();
+        await flip(LAB, to);
+        await nextHour();
+        const boxFlag = movers.last.rows.find((row) => row[1] === COMBAT)[5] || 0;
+        expect(boxFlag !== 0).toBe(!to);
+        expect(points().at(-1).marker.floor).toBeUndefined();
+    });
+
     test('with no box held, the step is the seals alone', async () => {
         state.items = [held(SEAL, 10)];
         await login();
@@ -368,11 +385,11 @@ describe('excluded items and boxes', () => {
     test.each([
         ['box', `item:${COMBAT}`],
         ['seal', `item:${SEAL}`],
-    ])('an excluded %s still puts its revaluation in the total step and not the counted one', async (_name, key) => {
+    ])('an excluded %s puts its revaluation in the total step and not the counted one', async (_name, key) => {
         state.excluded = new Set([key]);
         await login();
         await settle();
-        const change = asOlderBuild();
+        const change = asOlderBuild({ units: true });
         await logout();
 
         await login();
@@ -383,13 +400,27 @@ describe('excluded items and boxes', () => {
         expect(marker.floor).toContain(LAB_RULE);
     });
 
+    test('the reading an older build left has no units: the excluded box is left out and the step is a floor', async () => {
+        state.excluded = new Set([`item:${COMBAT}`]);
+        await login();
+        await settle();
+        asOlderBuild();
+        await logout();
+
+        await login();
+
+        const marker = points().at(-1).marker;
+        expect(marker.step).toBe(marker.stepCounted);
+        expect(marker.floor).toContain(LAB_RULE);
+    });
+
     test('switch off with only an excluded box held is still marked', async () => {
         state.settings[LAB] = false;
         state.items = [held(SKILLING, 100)];
         state.excluded = new Set([`item:${SKILLING}`]);
         await login();
         await settle();
-        const change = asOlderBuild();
+        const change = asOlderBuild({ units: true });
         await logout();
         await login();
         expect(points().at(-1).marker.step).toBeCloseTo(-change, -1);
