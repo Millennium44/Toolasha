@@ -81,7 +81,7 @@ Simulations finish about 1.5 to 2 times faster with exactly the same results. Th
 
 ### Labyrinth XP counts all your wisdom
 
-EXP per room and per hour on combat rooms left out house, guild, achievement, gear and Moo Pass wisdom and your charm, so they read about 14 to 22% low on one character. Room tiles, Find Max and the Upgrade tab now match what the game pays. Saved clear chances also rerun after a game patch instead of showing old results for up to a week.
+EXP per room and per hour on combat rooms left out house, guild, achievement, gear and Moo Pass wisdom and your charm, so they read about 11 to 19% low on one character. Room tiles, Find Max and the Upgrade tab now match what the game pays. Saved clear chances also rerun after a game patch instead of showing old results for up to a week.
 
 ### Settings files no longer carry your GitHub token
 
@@ -99,7 +99,7 @@ With a quantity already typed, the shop's Max button filled too little, and pres
 ### Chest counts stay reset and merged
 
 - Resetting chest history sticks even if another device's clock ran ahead.
-- Importing with Add no longer drops chests another tab had just counted.
+- Importing with Add counts on top of what another tab has saved, and stops with a message if the saved history can't be read.
 
 ### Every chest you open is counted
 
@@ -291,7 +291,7 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 - The leveling route search is about twice as fast, and says when it had to leave some routes out.
 - Net worth volatility weighs recent changes most. It weighed the oldest most.
 - Task payouts say when the token value is unavailable, and combat stats shared to chat mark income with unpriced items with a *.
-- The Account panel shows a date for anything six or more days old, and drops another character's trial signup once that week is over.
+- Times six or more days away show a date in the Account panel and the away summary. The panel also drops another character's trial signup once that week is over.
 
 ### Small fixes in settings
 
