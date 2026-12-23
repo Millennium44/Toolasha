@@ -5759,6 +5759,50 @@ describe('cached sims do not outlive the simulator that made them', () => {
 });
 
 /**
+ * A game patch changes the monsters, the gear and the combat rules without a new script version or a gear change, so
+ * the results simmed on the old data have to stop answering when the new data arrives.
+ */
+describe('cached sims do not outlive the game data they ran on', () => {
+    const ROOM = ['/monsters/pyre_hunter', 255];
+    const onData = (versionTimestamp) => dataManagerMock.getInitClientData.mockReturnValue({ versionTimestamp });
+
+    beforeEach(() => {
+        db.map.clear();
+        labyrinthClearRate.combatCache.clear();
+        labyrinthClearRate._combatCacheMeta.clear();
+        labyrinthClearRate._combatCacheLoaded = false;
+    });
+
+    afterEach(() => {
+        dataManagerMock.getInitClientData.mockReturnValue(null);
+        labyrinthClearRate.combatCache.clear();
+        labyrinthClearRate._combatCacheMeta.clear();
+    });
+
+    test('a stored result answers on the same data and not after a patch, even one that lands after the load', async () => {
+        onData('2026-11-28T19:47:26Z');
+        db.map.set('labyrinth:labyrinthCombatSimCache_me', {
+            version: COMBAT_CACHE_STORAGE_VERSION,
+            entries: [
+                {
+                    key: labyrinthClearRate.buildCombatCacheKey(...ROOM),
+                    result: { clearChance: 0.07 },
+                    computedAt: Date.now(),
+                    snapshotFingerprint: labyrinthClearRate._snapshotContentFingerprint(),
+                    scriptVersion: null,
+                },
+            ],
+        });
+        await labyrinthClearRate._loadCombatCache();
+        expect(labyrinthClearRate.getCachedCombatResult(...ROOM)).toMatchObject({ clearChance: 0.07 });
+
+        onData('2026-12-23T08:00:00Z');
+        expect(labyrinthClearRate.getCachedCombatResult(...ROOM)).toBeNull();
+        expect(labyrinthClearRate.peekCombatClear(...ROOM)).toBeNull();
+    });
+});
+
+/**
  * The Automation table sims and files its results under one precision and looks
  * them up under the same one. It briefly had a knob of its own, and whenever
  * that differed from the floor map's every lookup missed and every redraw

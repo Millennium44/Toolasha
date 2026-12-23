@@ -457,7 +457,7 @@ export const simCacheMethods = {
         const upgrades = this.getLabyrinthCombatBuffs()
             .map((buff) => `${buff.typeHrid}=${buff.ratioBoost || 0}|${buff.flatBoost || 0}`)
             .join(',');
-        return `${monsterHrid}:${roomLevel}:${loadoutId}:${mode}:${crateHrids.join(',')}${abilities}:${upgrades}${this._combatBuffsPart()}${this._fallbackWornPart(loadoutId)}`;
+        return `${monsterHrid}:${roomLevel}:${loadoutId}:${mode}:${crateHrids.join(',')}${abilities}:${upgrades}${this._combatBuffsPart()}${this._gameDataPart()}${this._fallbackWornPart(loadoutId)}`;
     },
 
     /**
@@ -485,6 +485,18 @@ export const simCacheMethods = {
                 .sort();
         const parts = [...describe('g', guild), ...describe('a', achievement)];
         return parts.length ? `:cb=${this._hashString(parts.join(','))}` : '';
+    },
+
+    /**
+     * The game data a sim ran on. A game patch changes monsters, abilities and gear, and turns on the rules that come
+     * with it (`buildGameDataPayload` reads them off the data), but nothing else in the key or the build fingerprint
+     * marks one: results from before it were served for the rest of their seven days, and those read from storage at
+     * startup survived the new data arriving a moment later.
+     * @returns {string} '' before the data has loaded, else ':gd=<version>'
+     */
+    _gameDataPart() {
+        const version = dataManager.getInitClientData?.()?.versionTimestamp;
+        return version ? `:gd=${version}` : '';
     },
 
     /**
