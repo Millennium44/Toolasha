@@ -181,6 +181,8 @@ import { clearStamp, resetOwnClear } from '../../utils/cleared-record.js';
 import { resetRecordTargetCache } from './combat-record-control.js';
 import { ROW_COLORS } from '../../utils/overlay-format.js';
 import recording from '../../utils/__fixtures__/combat-run.json';
+import retribution from '../../utils/__fixtures__/combat-retribution-recast.json';
+import spikeShell from '../../utils/__fixtures__/combat-spike-shell-recast.json';
 import bleedCapture from '../../utils/__fixtures__/labyrinth-pyre-hunter-bleed.json';
 import insanity from '../../utils/__fixtures__/combat-insanity-magic.json';
 
@@ -703,6 +705,47 @@ describe('damage per hit on a bleed build', () => {
 
     test('a new observation is stamped with what its swings mean', () => {
         expect(observation.attributionVersion).toBe(OBSERVATION_VERSION);
+    });
+});
+
+describe('damage per hit on a reflect build', () => {
+    // Hits: the attack counter's rises (23 and 25) less a miss in the first and the one reflect cast in each. Damage:
+    // all the health the monsters lost. A real recording's ticks count from its start, while its buffs are dated
+    test.each([
+        ['Retribution', retribution, 21, 43_400],
+        ['Spike Shell', spikeShell, 24, 42_500],
+    ])('%s answering an attack is damage and not a hit', (_name, capture, hits, damage) => {
+        game.abilityDetailMap = capture.abilityDetailMap;
+        try {
+            const started = capture.ticks[0].at;
+            const ticks = capture.ticks.map((tick) => ({ ...tick, at: tick.at - started }));
+            const last = ticks.findLast((tick) => tick.type === 'new_battle');
+            const fights = replayFights([...ticks, { ...last, at: ticks.at(-1).at + 1_000 }]);
+            const total = (read) => fights.reduce((sum, fight) => sum + read(fight), 0);
+
+            expect(total((fight) => fight.players['0'].hits)).toBe(hits);
+            expect(total((fight) => fight.players['0'].damage)).toBe(damage);
+
+            const observation = observeRecording({ ticks: [...ticks, { ...last, at: ticks.at(-1).at + 1_000 }] });
+            const swung = observation.fights.reduce((sum, fight) => sum + fight.damageDealt - fight.dotDealt, 0);
+            const reflected = total((fight) => fight.players['0'].reflectDamage || 0);
+            expect(reflected).toBeGreaterThan(0);
+            expect(swung).toBe(damage - reflected - total((fight) => fight.players['0'].dotDamage));
+        } finally {
+            game.abilityDetailMap = {};
+        }
+    });
+
+    test('an observation from before that is compared only where no reflect was equipped', () => {
+        const before = (abilities) =>
+            aggregateObservations([
+                evenObservation({ attributionVersion: 2, fights: 3, ...(abilities && { loadout: { abilities } }) }),
+            ]);
+        const counts = ({ swingFights, legacySwingFights, fights }) => [swingFights, legacySwingFights, fights];
+
+        expect(counts(before([null, { hrid: '/abilities/maim', level: 3 }]))).toEqual([3, 0, 3]);
+        expect(counts(before([null, { hrid: '/abilities/retribution', level: 3 }]))).toEqual([0, 3, 3]);
+        expect(counts(before(null))).toEqual([0, 3, 3]);
     });
 });
 

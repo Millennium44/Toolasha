@@ -172,7 +172,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
-import { serverNow } from '../../core/server-clock.js';
+import { localTimeOf, serverNow } from '../../core/server-clock.js';
 import {
     buildGameDataPayload,
     buildPlayerDTO,
@@ -216,6 +216,13 @@ import {
     foldEvents,
     seedMonsterAttacks,
 } from '../../utils/damage-attribution.js';
+import {
+    newReflectState,
+    noteReflectBuffs,
+    noteReflectCasts,
+    reflectingFor,
+    REFLECT_ABILITIES,
+} from '../../utils/reflect-state.js';
 import { newTakenState, attributeIncoming, foldTaken } from '../../utils/damage-taken.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
@@ -888,6 +895,11 @@ function seedPlayerCounters(attribution, players) {
 
 export function replayFights(ticks) {
     const attribution = newAttributionState();
+    const reflect = newReflectState();
+    const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
+    // A tick's time counts from the start of its recording and a buff's expiry is a date. A battle's monsters state
+    // when they spawned, which is when its opening message was sent (within 0.04 s on most recorded battles)
+    let recordedFrom = 0;
     const taken = newTakenState();
     const fights = [];
 
@@ -901,6 +913,10 @@ export function replayFights(ticks) {
 
     for (const tick of ticks || []) {
         if (tick?.type === 'new_battle') {
+            const [first] = Object.values(tick.payload?.monsters || {});
+            const spawnedAt = Date.parse(first?.spawnTime);
+            // An opening message that came late reads as an earlier start, so the latest start is the true one
+            if (Number.isFinite(spawnedAt)) recordedFrom = Math.max(recordedFrom, localTimeOf(spawnedAt) - tick.at);
             const totals = runningTotals(tick.payload?.players);
 
             if (current) {
@@ -960,6 +976,8 @@ export function replayFights(ticks) {
             // kept: resetting them would throw away the first hit of every fight
             noteActions(attribution, tick.payload?.players);
             seedPlayerCounters(attribution, tick.payload?.players);
+            noteReflectCasts(reflect, tick.payload?.players, recordedFrom + tick.at);
+            noteReflectBuffs(reflect, tick.payload?.players, abilityDetailMap);
 
             current = {
                 startAt: tick.at,
@@ -1016,8 +1034,13 @@ export function replayFights(ticks) {
 
         // The ability map tells a known single-target cast from a possible area
         // cast; without it every ability could pay off a rise on each monster
-        const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
-        const events = attributeTick(tick.payload, attribution, { abilityDetailMap });
+        const now = recordedFrom + tick.at;
+        noteReflectBuffs(reflect, tick.payload?.pMap, abilityDetailMap);
+        const events = attributeTick(tick.payload, attribution, {
+            abilityDetailMap,
+            reflecting: reflectingFor(reflect, now, abilityDetailMap),
+            now,
+        });
         // Health a monster spent on its own ability was dealt by nobody, so the endpoints leave it out too
         for (const spent of Object.values(attribution.lastSelfPaid.monsters)) closedSegments -= spent;
         // Bound per tick rather than read from the outer `monsters`: the wave is
@@ -1030,11 +1053,16 @@ export function replayFights(ticks) {
         });
         for (const event of events) {
             if (event.isKill) current.kills += 1;
+            if (event.isReflect) {
+                const player = current.players[event.playerIndex];
+                if (player) player.reflectDamage = (player.reflectDamage || 0) + event.amount;
+            }
         }
         foldTaken(current.taken, attributeIncoming(tick.payload, taken, abilityDetailMap));
 
         // After attributing, never before — see `noteActions`
         noteActions(attribution, tick.payload?.pMap);
+        noteReflectCasts(reflect, tick.payload?.pMap, now);
     }
 
     return fights;
@@ -1079,8 +1107,26 @@ export function busiestPlayer(fights) {
  * replayed when every bleed tick counted as a landed hit, so its hits, hit rate
  * and damage per hit measure something else — its damage and time are still
  * right, and only the swing decomposition leaves it out.
+ *
+ * Version 3: a reflect (Spike Shell, Retribution) is not a hit either, and its
+ * damage is in `dotDealt`. Version 2 counted most of them as landed hits, so it
+ * is compared only where the loadout says no reflect was equipped.
  */
-export const OBSERVATION_VERSION = 2;
+export const OBSERVATION_VERSION = 3;
+
+/**
+ * Whether an observation's hits and misses are swings and nothing else.
+ * @param {Object} entry - From `observeRecording`
+ * @returns {boolean}
+ */
+function countsSwingsOnly(entry) {
+    const version = Number(entry.attributionVersion);
+    if (version >= OBSERVATION_VERSION) return true;
+    const abilities = entry.loadout?.abilities;
+    return (
+        version === 2 && Array.isArray(abilities) && !abilities.some((ability) => REFLECT_ABILITIES.has(ability?.hrid))
+    );
+}
 
 export function observeRecording(recording, context = {}) {
     const fights = replayFights(recording?.ticks);
@@ -1141,10 +1187,10 @@ export function observeRecording(recording, context = {}) {
                 ? Object.values(fight.gains[playerIndex].xp).reduce((total, value) => total + value, 0)
                 : null,
             damageDealt: fight.players[playerIndex]?.damage || 0,
-            // The part of `damageDealt` no swing dealt — damage-over-time ticks,
-            // which `hits` does not count. Kept so damage per hit divides swing
+            // The part of `damageDealt` no swing dealt — damage-over-time ticks
+            // and reflects, which `hits` does not count. Kept so damage per hit divides swing
             // damage by swings, the way the simulator's side does
-            dotDealt: fight.players[playerIndex]?.dotDamage || 0,
+            dotDealt: (fight.players[playerIndex]?.dotDamage || 0) + (fight.players[playerIndex]?.reflectDamage || 0),
             damageTaken: fight.taken[playerIndex]?.damage || 0,
             regen: fight.taken[playerIndex]?.regen || 0,
             hits: fight.players[playerIndex]?.hits || 0,
@@ -1203,9 +1249,7 @@ export function aggregateObservations(observations) {
     // The swing decomposition reads only observations whose swings mean what
     // the simulator's do (see OBSERVATION_VERSION). Damage, time, kills and
     // deaths above come from every fight, which is still right for all of them
-    const swingFights = cohort
-        .filter((entry) => Number(entry.attributionVersion) >= OBSERVATION_VERSION)
-        .flatMap((entry) => entry.fights);
+    const swingFights = cohort.filter(countsSwingsOnly).flatMap((entry) => entry.fights);
     const swingSeconds = swingFights.reduce((total, fight) => total + fight.seconds, 0);
     const hits = swingFights.reduce((total, fight) => total + (fight.hits || 0), 0);
     // Damage per hit is swing damage over swings. `damageDealt` also carries
@@ -1324,7 +1368,7 @@ export function aggregateObservations(observations) {
 
 /**
  * The damage the player's swings dealt in one fight: everything dealt, less the
- * damage-over-time ticks no swing is counted for.
+ * damage-over-time ticks and reflects no swing is counted for.
  *
  * @param {Object} fight - One entry from an observation's `fights`
  * @returns {number}
@@ -3270,7 +3314,8 @@ function drawDecomposition(body, comparison) {
     const legacy = comparison.legacySwingFights || 0;
     const legacyNote = panelNote(
         `${legacy} older fight${legacy === 1 ? '' : 's'} left out of this breakdown: recorded when a bleed ` +
-            'tick counted as a landed hit, so their swings do not compare. Their damage and time still count above.'
+            'tick or a reflect could count as a landed hit, so their swings do not compare. Their damage and ' +
+            'time still count above.'
     );
     if (!comparison.decomposition?.length) {
         if (legacy > 0) {
