@@ -1247,7 +1247,9 @@ export function attributeTick(tick, state, options) {
         const parried = own && stats?.parry;
         const labelled = parried && isCast(event.action) ? { ...event, action: 'auto' } : event;
         if (!own || !answered) return labelled;
-        if (stats?.parry) return { ...labelled, counter: 'parry' };
+        // Landed on one who also strikes back, the blow may as well be their thorns as a parry
+        const thorns = stats?.strikesBack && (struck.has(owner.index) || hurt.has(owner.index));
+        if (stats?.parry && !thorns) return { ...labelled, counter: 'parry' };
         return labelled;
     };
     // A landed hit of an ability that bleeds starts one; a second hit is a second bleed

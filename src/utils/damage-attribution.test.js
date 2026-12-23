@@ -1666,6 +1666,20 @@ describe('health spent on an ability by its own caster', () => {
         expect(tally[0].counters.auto.parry).toEqual({ damage: 100, hits: 1, crits: 0, misses: 0 });
     });
 
+    test('a blow that landed on a parrier who also strikes back is not marked a parry', () => {
+        const state = opened();
+        noteActions(state, { 0: { isPreparingAutoAttack: true } });
+        state.counterStats = { 0: { parry: true, echo: false, strikesBack: true } };
+        const events = run(
+            state,
+            { cHP: 900, atkCounter: 3, dmgCounter: 1 },
+            { cHP: 400, atkCounter: 1, dmgCounter: 1 }
+        );
+
+        expect(events).toHaveLength(1);
+        expect(events[0].counter).toBeUndefined();
+    });
+
     // Inferred from the monsters' casts: no recording has a player casting one
     test('a player paying for their own cast was not struck, so no reflect answers', () => {
         const state = opened(null);
