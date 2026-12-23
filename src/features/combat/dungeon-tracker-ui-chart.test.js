@@ -111,6 +111,30 @@ describe('the inline chart', () => {
     });
 });
 
+describe('Escape on the pop-out chart', () => {
+    test('one press closes the chart and leaves the panel opened before it', async () => {
+        const { registerEscapeClose } = await import('../../utils/panel-escape.js');
+        dungeonTrackerStorage.getAllRuns.mockResolvedValue([run(1, 10)]);
+        const closePanel = vi.fn();
+        const panel = registerEscapeClose(closePanel);
+        const chart = new DungeonTrackerUIChart(freshState(), (ms) => `${ms}ms`);
+        const press = () =>
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+        const before = document.body.childElementCount;
+        chart.createPopoutModal();
+        expect(document.body.childElementCount).toBe(before + 1);
+
+        press();
+        expect(document.body.childElementCount).toBe(before);
+        expect(closePanel).not.toHaveBeenCalled();
+
+        press();
+        expect(closePanel).toHaveBeenCalledTimes(1);
+        panel.release();
+    });
+});
+
 describe('the pop-out chart', () => {
     test('a tier filter excludes runs of other tiers, matching the inline chart', async () => {
         dungeonTrackerStorage.getAllRuns.mockResolvedValue([run(1, 10), run(2, 20), run(1, 12)]);

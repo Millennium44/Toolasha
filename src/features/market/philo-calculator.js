@@ -1686,6 +1686,7 @@ class PhiloCalculator {
         // Close on Escape key (handler removed in closeModal to avoid accumulating listeners)
         this._escHandler = (e) => {
             if (e.key === 'Escape' && this.modal) {
+                e.preventDefault(); // spent: a panel behind this stays open
                 this.closeModal();
             }
         };

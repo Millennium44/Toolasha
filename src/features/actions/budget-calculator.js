@@ -377,7 +377,9 @@ function showBreakdownModal(budget, result) {
     // the modal was already unclosable, so the ×/backdrop/Escape handlers that would have run
     // release() never got attached.
     const onEsc = (e) => {
-        if (e.key === 'Escape') close();
+        if (e.key !== 'Escape') return;
+        e.preventDefault(); // spent: a panel behind this stays open
+        close();
     };
     const close = () => {
         overlay.remove();

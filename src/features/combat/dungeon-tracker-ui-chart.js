@@ -428,6 +428,7 @@ class DungeonTrackerUIChart {
         // Close on ESC key (closeModal removes this listener on either close path)
         const escHandler = (e) => {
             if (e.key === 'Escape') {
+                e.preventDefault(); // spent: a panel behind this stays open
                 closeModal();
             }
         };

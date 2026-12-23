@@ -5308,6 +5308,7 @@ class LabyrinthClearRate {
         };
         const onKey = (event) => {
             if (event.key !== 'Escape') return;
+            event.preventDefault(); // spent: a panel behind this stays open
             this.closeTileSettings();
             button.focus();
         };
