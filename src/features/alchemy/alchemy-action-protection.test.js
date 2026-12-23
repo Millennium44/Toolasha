@@ -396,3 +396,33 @@ describe('the Unrefine tab is protectable like the others', () => {
         expect(categories.unrefine.map((c) => c.hrid)).toEqual(['/item_categories/equipment']);
     });
 });
+
+describe('a first load, with no list saved yet', () => {
+    afterEach(() => {
+        alchemyActionProtection.disable();
+    });
+
+    test('does not hold startup behind the debounced write of the default list', async () => {
+        const storage = (await import('../../core/storage.js')).default;
+        const realSetJSON = storage.setJSON;
+        // A debounced write: its promise settles when the queue flushes, seconds from now
+        let written = null;
+        storage.setJSON = (key) => {
+            written = key;
+            return new Promise(() => {});
+        };
+        store.characterId = 'character';
+        store.getJSON = async () => null;
+        alchemyActionProtection.disable();
+        try {
+            const outcome = await Promise.race([
+                alchemyActionProtection.initialize().then(() => 'ready'),
+                new Promise((resolve) => setTimeout(() => resolve('still waiting'), 200)),
+            ]);
+            expect(outcome).toBe('ready');
+            expect(written).not.toBeNull();
+        } finally {
+            storage.setJSON = realSetJSON;
+        }
+    });
+});

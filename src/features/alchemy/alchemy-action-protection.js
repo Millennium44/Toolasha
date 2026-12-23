@@ -98,7 +98,11 @@ class AlchemyActionProtection {
             }
             this._applyOwedTicks(key);
             if (read) {
-                await this._saveProtection(owner);
+                // Not awaited: a debounced write resolves seconds later, and the guard below and every feature
+                // after this one would wait behind it
+                this._saveProtection(owner).catch((error) => {
+                    console.error('[AlchemyActionProtection] Saving the default categories failed:', error);
+                });
             } else {
                 // Nothing is written while the stored list cannot be read: neither the seed above nor a
                 // checkbox pressed later may replace categories that are still on disk. Each later save reads
