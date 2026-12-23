@@ -20,21 +20,28 @@ const SPRITE_KEYS = {
 
 let manifestPromise = null;
 let cachedUrls = null;
+let failedAt = 0;
+
+/** Callers ask again on every draw while they have no URL, so a failed fetch is not repeated at once */
+const RETRY_AFTER_MS = 60 * 1000;
 
 /**
  * Fetch and parse the asset manifest, returning a map of sprite name → URL.
- * Result is cached for the lifetime of the page.
+ * A successful result is cached for the lifetime of the page; a failed
+ * fetch is tried again by the first call a minute or more later.
  * @returns {Promise<Object>} Map of sprite key → full URL
  */
 async function fetchManifest() {
     if (cachedUrls) return cachedUrls;
-    if (manifestPromise) return manifestPromise;
+    if (manifestPromise && !(failedAt && Date.now() - failedAt >= RETRY_AFTER_MS)) return manifestPromise;
+    failedAt = 0;
 
     manifestPromise = (async () => {
         try {
             const response = await fetch(`${gameOrigin()}/asset-manifest.json`);
             if (!response.ok) {
                 console.warn('[AssetManifest] Failed to fetch manifest:', response.status);
+                failedAt = Date.now();
                 return {};
             }
 
@@ -55,6 +62,7 @@ async function fetchManifest() {
             return urls;
         } catch (error) {
             console.warn('[AssetManifest] Error fetching manifest:', error);
+            failedAt = Date.now();
             return {};
         }
     })();

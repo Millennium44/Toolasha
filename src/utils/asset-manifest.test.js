@@ -42,3 +42,36 @@ describe('asset manifest origin', () => {
         );
     });
 });
+
+describe('asset manifest fetch failures', () => {
+    const manifest = { files: { 'items_sprite.svg': '/static/media/items_sprite.abc.svg' } };
+    const good = async () => ({ ok: true, json: async () => manifest });
+
+    test.each([
+        ['a refused request', async () => ({ ok: false, status: 503 })],
+        [
+            'a network error',
+            async () => {
+                throw new Error('offline');
+            },
+        ],
+    ])('%s is tried again a minute later, not on every draw', async (_label, failure) => {
+        vi.resetModules();
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(2026, 0, 5, 12));
+        const fetchMock = vi.fn(failure);
+        vi.stubGlobal('fetch', fetchMock);
+        const { default: assetManifest } = await import('./asset-manifest.js');
+
+        expect(await assetManifest.getSpriteUrl('items')).toBeNull();
+        expect(await assetManifest.getSpriteUrl('items')).toBeNull();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        fetchMock.mockImplementation(good);
+        vi.setSystemTime(Date.now() + 60_000);
+        expect(await assetManifest.getSpriteUrl('items')).toBe('/static/media/items_sprite.abc.svg');
+        expect(await assetManifest.getSpriteUrl('items')).toBe('/static/media/items_sprite.abc.svg');
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        vi.useRealTimers();
+    });
+});
