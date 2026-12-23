@@ -482,7 +482,7 @@ export function forecastSkillingTier({
  *   coverage: {known: number, of: number}|null, reason: string|null}} The forecast
  */
 export function forecastTrial({
-    analysis,
+    analysis: read,
     clientData = null,
     name = '',
     participants = 0,
@@ -505,8 +505,11 @@ export function forecastTrial({
     // The skilling gate below still holds (nothing is measured before the
     // start), so a scheduled forecast is the combat estimate off captured
     // loadouts, priced from the game's own tier data.
-    const tier = Number.isFinite(analysis?.tier) ? analysis.tier : scheduled ? 1 : null;
-    const clockMs = Number.isFinite(analysis?.timeLeftMs) ? analysis.timeLeftMs : scheduled ? TRIAL_DURATION_MS : null;
+    // Whatever the card's record still holds is the last cycle's: its tier, its
+    // bar and its banked count belong to a trial that is over.
+    const analysis = scheduled ? { kind: read?.kind, tier: 1, timeLeftMs: TRIAL_DURATION_MS } : read;
+    const tier = Number.isFinite(analysis?.tier) ? analysis.tier : null;
+    const clockMs = Number.isFinite(analysis?.timeLeftMs) ? analysis.timeLeftMs : null;
     if (tier === null) return nothing('the tier is not known — open the Trials tab once');
     if (clockMs === null) return nothing('no clock on the tab, so there is no hour to spend');
 
@@ -521,7 +524,7 @@ export function forecastTrial({
     if (stale && !superseded && timeLeftMs > TRIAL_DURATION_MS) {
         return nothing('the last reading is older than the hour it could belong to');
     }
-    const remainingInTier = superseded ? null : analysis.remaining;
+    const remainingInTier = superseded ? null : (analysis.remaining ?? null);
 
     // The bar in hand anchors the ladder, exactly as the pace walk anchors it:
     // its tier label has been through the analysis' full rung ladder, where a

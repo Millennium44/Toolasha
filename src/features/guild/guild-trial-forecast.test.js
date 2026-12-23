@@ -403,6 +403,24 @@ describe('forecastTrial', () => {
         expect(unscheduled.reason).toContain('tier is not known');
     });
 
+    test('a scheduled trial does not start from what the last cycle left on the card', () => {
+        const input = { clientData, name: 'Trial Chameleon', participants: 3, measuredDps: 2000, scheduled: true };
+        const fresh = forecastTrial({ ...input, analysis: analysis({ tier: null, timeLeftMs: null }) });
+        const leftover = forecastTrial({
+            ...input,
+            analysis: analysis({ tier: 9, remaining: 5000, total: 900_000, tiersClearedSoFar: 8, timeLeftMs: 60_000 }),
+        });
+        expect(leftover).toEqual(fresh);
+        expect(leftover.clears[0].tier).toBe(1);
+
+        // Nor does last cycle's fill rate forecast a skilling trial that has not begun
+        const skilling = forecastTrial({
+            analysis: analysis({ kind: 'skilling', tier: 9, rate: 0.106, tiersClearedSoFar: 8 }),
+            scheduled: true,
+        });
+        expect(skilling.source).toBe('none');
+    });
+
     test('a scheduled skilling trial still refuses honestly — nothing is measured yet', () => {
         const forecast = forecastTrial({
             analysis: analysis({ kind: 'skilling', tier: null, timeLeftMs: null, rate: null }),
