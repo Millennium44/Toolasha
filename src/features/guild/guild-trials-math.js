@@ -1111,14 +1111,14 @@ export function tierFromWorkTarget({
 }
 
 /**
- * The most participants a trial is searched against.
+ * The most participants a skilling trial is searched against.
  *
- * Sign-up slots are capped by the Encampment buildings well below this; the
- * bound exists so the joint search cannot wander into absurd party sizes, and
- * a generous bound only ever makes the answer *more* conservative — an extra
- * candidate fit turns a unique answer into an honest unknown.
+ * The game's own largest party: `partyCapForKind` is 20 slots plus the Skilling
+ * Encampment's 2 a level over 20 levels. It may be generous and must never be
+ * low: an extra candidate fit turns a unique answer into an honest unknown,
+ * while a party past the bound loses its true fit and leaves a wrong one alone.
  */
-export const MAX_TRIAL_PARTICIPANTS = 50;
+export const MAX_TRIAL_PARTICIPANTS = 60;
 
 /**
  * The tier **and** the party size, from nothing but a skilling bar's target.
@@ -1134,8 +1134,8 @@ export const MAX_TRIAL_PARTICIPANTS = 50;
  * is an honest null — 52,800 is 1.1 × 1.2 and 1.2 × 1.1 alike, and nothing
  * may pick between them.
  *
- * The true `(t, p)` always reproduces its own target exactly, so it is always
- * among the fits: a unique fit is therefore the right one, never a guess that
+ * The true `(t, p)` always reproduces its own target exactly, so for any party
+ * up to `maxParticipants` it is among the fits: a unique fit is therefore the right one, never a guess that
  * happened to land.
  *
  * @param {Object} input - Inputs

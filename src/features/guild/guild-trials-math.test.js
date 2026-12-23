@@ -538,6 +538,18 @@ describe('the tier a work target identifies', () => {
         expect(tierFromWorkTarget({ target: 52_800, baseWork: 40_000, participants: 0 })).toBeNull();
     });
 
+    test('no party the game allows is given a wrong tier, up to the full 60 slots', () => {
+        const wrong = [];
+        for (let tier = 1; tier <= TRIAL_MAX_TIER; tier += 1) {
+            for (let participants = 1; participants <= 60; participants += 1) {
+                const target = 40_000 * (1 + 0.1 * (tier - 1)) * (1 + 0.01 * participants);
+                const solved = tierFromWorkTarget({ target, baseWork: 40_000, participants: null });
+                if (solved !== null && solved !== tier) wrong.push({ tier, participants, solved });
+            }
+        }
+        expect(wrong).toEqual([]);
+    });
+
     test('a party whose size is not known is not mistaken for the next tier', () => {
         // T1 with ten signed up is 44,000: exactly what T2 would need with nobody
         expect(tierFromWorkTarget({ target: 44_000, baseWork: 40_000, participants: null })).toBe(1);
