@@ -18,7 +18,7 @@ A Combat Sim Upgrade search gives each option a quick run first and skips the fu
 
 ### DPS divides by the time you fought
 
-DPS runs from the start of each battle to the last kill, so waiting for the next battle no longer lowers it and the first swing's windup is counted. Totals per fight match recorded fights to the point.
+DPS runs from the start of each battle to the last kill, so waiting for the next battle no longer lowers it and the first swing's windup is counted. In eight recorded solo fights that moved DPS between 2% down and 6% up. Damage taken per second uses the same clock.
 
 ### Mayhem, Pierce and Parry follow the new patch (test server)
 
