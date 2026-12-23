@@ -200,15 +200,21 @@ function normalDeviate(draw) {
 
 /**
  * EWMA daily volatility of the shocks.
+ *
+ * The weights are divided by their own sum. Starting the usual recursion from the oldest shock's square
+ * leaves that one shock with all the weight the window is too short to have decayed: 78% of the figure at
+ * five changes and 42% at fifteen, against 6% for the newest day.
  * @param {Array<number>} shocks - Shocks, oldest first
  * @returns {number} Standard deviation of the exponentially weighted variance
  */
 function ewmaVolatility(shocks) {
-    let variance = shocks[0] ** 2;
-    for (let index = 1; index < shocks.length; index += 1) {
-        variance = EWMA_LAMBDA * variance + (1 - EWMA_LAMBDA) * shocks[index] ** 2;
+    let squares = 0;
+    let weights = 0;
+    for (const shock of shocks) {
+        squares = EWMA_LAMBDA * squares + shock ** 2;
+        weights = EWMA_LAMBDA * weights + 1;
     }
-    return Math.sqrt(variance);
+    return weights > 0 ? Math.sqrt(squares / weights) : 0;
 }
 
 /**

@@ -192,6 +192,32 @@ describe('forecastNetworth', () => {
         expect(result.fan.p50.at(-1) / result.current).toBeCloseTo(Math.exp(30 * inputDrift), 1);
     });
 
+    it('weights the oldest change least in the volatility, however short the history', () => {
+        const DAY = 24 * 60 * 60 * 1000;
+        const volatilityOf = (changes) => {
+            let value = 1e6;
+            const history = [{ t: 0, total: value }];
+            changes.forEach((change, index) => {
+                value *= Math.exp(change);
+                history.push({ t: (index + 1) * DAY, total: value });
+            });
+            return forecastNetworth(history, { seed: 1, runs: 100 }).dailyVolatilityPercent;
+        };
+        const quiet = [0.01, -0.01, 0.01, -0.01, 0.01];
+        // The same six changes, with the big one first and then last
+        const early = volatilityOf([0.2, ...quiet]);
+        const late = volatilityOf([...quiet, 0.2]);
+        expect(early).toBeLessThan(late);
+
+        // By hand: shocks are the changes less their mean, squared, weighted 0.94^age over the weights' sum
+        const changes = [0.2, ...quiet];
+        const mean = changes.reduce((sum, value) => sum + value, 0) / changes.length;
+        const weights = changes.map((_, index) => 0.94 ** (changes.length - 1 - index));
+        const squares = changes.reduce((sum, value, index) => sum + weights[index] * (value - mean) ** 2, 0);
+        const byHand = Math.sqrt(squares / weights.reduce((sum, weight) => sum + weight, 0));
+        expect(early).toBeCloseTo((Math.exp(byHand) - 1) * 100, 6);
+    });
+
     it('gives zero drift and a collapsed fan on a flat series', () => {
         const result = forecastNetworth(series(new Array(40).fill(1000)), { seed: 42, days: 30 });
         expect(result.status).toBe('complete');
