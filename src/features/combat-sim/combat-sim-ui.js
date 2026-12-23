@@ -16513,6 +16513,9 @@ class CombatSimUI {
         const pricingLabel = config.getPricingModeDisplayLabel?.() || null;
         // Kept resumable after a reload (upgrade-checkpoint.js): one player of the owner's own roster
         const checkpointOn = selfHrid != null && checkpointsEnabled();
+        // Read in the same tick as the checkpoint fingerprint below, so the analysis runs what the checkpoint says
+        // it does, whatever changes while the saved run is read and claimed
+        const stopClearLosers = config.getSettingValue('combatSim_stopClearLosers', true) !== false;
         let resumeRecord = null;
         let checkpointWriter = null;
         if (checkpointOn) {
@@ -16671,6 +16674,7 @@ class CombatSimUI {
                 {
                     abortSignal: () => this._upgradeAborted,
                     gameData,
+                    stopClearLosers,
                     checkpoint: checkpointWriter
                         ? {
                               resume: resumeRecord

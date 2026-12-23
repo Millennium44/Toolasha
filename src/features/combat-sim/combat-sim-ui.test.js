@@ -1888,6 +1888,21 @@ describe('the panel', () => {
         }
     });
 
+    test('a single-player run hands the analysis the Stop clear losers value its options were read with', async () => {
+        selectZone();
+        const passed = [];
+        mocks.onRun = (_params, _progress, options) => passed.push(options.stopClearLosers);
+        mocks.editedDTOs = { player1: { hrid: 'player1', equipment: {} } };
+        mocks.editorSelfHrid = 'player1';
+        try {
+            await ui._onUpgradeAnalyze();
+            expect(passed).toEqual([true]);
+        } finally {
+            mocks.editedDTOs = null;
+            mocks.editorSelfHrid = null;
+        }
+    });
+
     test('a tab switch mid-run does not overwrite the running status', () => {
         ui.isRunning = true;
         ui._setStatus('Simulating (Solo)... 3.0s');
