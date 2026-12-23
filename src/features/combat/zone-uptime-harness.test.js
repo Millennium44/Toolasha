@@ -271,6 +271,17 @@ describe('zoneUptimeMismatches', () => {
         expect(zoneUptimeMismatches(real, { zoneHrid: '/actions/combat/swamp', gameData })).toEqual([]);
     });
 
+    test('segments of one kit listed in another order are the same build', () => {
+        const real = { partySize: 1, waveHrids: [A] };
+        const segmentLoadouts = [
+            { capturedAt: 1, equipment: { head: 'hat', feet: 'boots' } },
+            { capturedAt: 2, equipment: { feet: 'boots', head: 'hat' } },
+        ];
+        expect(zoneUptimeMismatches(real, { zoneHrid: '/actions/combat/swamp', gameData, segmentLoadouts })).toEqual(
+            []
+        );
+    });
+
     test('a party recording is refused', () => {
         const real = { partySize: 2, waveHrids: [A] };
         expect(zoneUptimeMismatches(real, { zoneHrid: '/actions/combat/swamp', gameData })).toContain('party');
