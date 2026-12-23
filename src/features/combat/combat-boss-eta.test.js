@@ -214,6 +214,47 @@ describe('combat boss eta', () => {
         expect(combatBossEta.getEtaText()).toBe('3 to boss');
     });
 
+    test('a boss battle sent again part way through is timed from its first message', () => {
+        inBossZone();
+        const start = '2026-10-29T03:10:22.089880544Z';
+        const send = (battleId, combatStartTime = start) => game.wsHandlers.new_battle({ battleId, combatStartTime });
+        send(10);
+        vi.advanceTimersByTime(25_000);
+        send(10);
+        vi.advanceTimersByTime(5_000);
+        send(11);
+        send(20);
+
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~30s left');
+    });
+
+    test('a dungeon wave sent again adds no wave of its own to the average', () => {
+        game.actions = [{ actionHrid: '/actions/combat/a_dungeon', isDone: false, ordinal: 0, difficultyTier: 0 }];
+        game.actionDetails['/actions/combat/a_dungeon'] = {
+            combatZoneInfo: { isDungeon: true, dungeonInfo: { maxWaves: 50 }, fightInfo: {} },
+        };
+        game.wsHandlers.new_battle({ battleId: 1, wave: 48 });
+        vi.advanceTimersByTime(8_000);
+        game.wsHandlers.new_battle({ battleId: 1, wave: 48 });
+        vi.advanceTimersByTime(2_000);
+        game.wsHandlers.new_battle({ battleId: 2, wave: 49 });
+
+        // Two waves at 10 s
+        expect(combatBossEta.getEtaText()).toBe('1 to boss · ~20s+ left');
+    });
+
+    test('a fight restarted at the same battle number is timed from its own start', () => {
+        inBossZone();
+        game.wsHandlers.new_battle({ battleId: 1, combatStartTime: 'first' });
+        vi.advanceTimersByTime(60_000);
+        game.wsHandlers.new_battle({ battleId: 1, combatStartTime: 'second' });
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 2, combatStartTime: 'second' });
+
+        // 9 battles at 10 s, not at 70 s
+        expect(combatBossEta.getEtaText()).toBe('8 to boss · ~1m 30s+ left');
+    });
+
     test('a stalled boss fight leaves the average after three more', () => {
         inBossZone();
         play(9, 50, (b) => (b === 10 ? 300_000 : b % 10 === 0 ? 30_000 : 10_000));

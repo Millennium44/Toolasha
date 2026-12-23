@@ -104,6 +104,7 @@ class CombatBossEta {
         // realistic, but tests drive a fake clock that starts at 0, so 0 would
         // be indistinguishable from "no battle seen yet" there.
         this.lastBattleAt = null;
+        this.combatStartTime = null;
         this.samples = [];
         this.bossSamples = [];
         // Id of the queue action the last new_battle belonged to; see _checkCombatEnded
@@ -226,11 +227,23 @@ class CombatBossEta {
         }
         this.battleNumber = battleNumber;
 
+        // The same battle sent again (a reconnect) is still being fought: its clock runs on from the first message.
+        // A restarted fight can carry the same number (battle 1 twice), but not the same start.
+        const combatStartTime = data?.combatStartTime ?? null;
+        const sameBattle =
+            Number(data?.battleId) > 0 &&
+            battleNumber === previousBattle &&
+            this.currentWave === previousWave &&
+            combatStartTime === this.combatStartTime;
+        this.combatStartTime = combatStartTime;
+
         const now = Date.now();
-        if (this.lastBattleAt !== null) {
+        if (this.lastBattleAt === null) {
+            this.lastBattleAt = now;
+        } else if (!sameBattle) {
             this._addGap(now - this.lastBattleAt, previousBattle, previousWave);
+            this.lastBattleAt = now;
         }
-        this.lastBattleAt = now;
 
         this._injectOrUpdate();
     }
