@@ -130,6 +130,20 @@ describe('calculateQueueTimeSeconds, enhancing', () => {
         expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
     });
 
+    test('a row carrying a loadout id is timed, running or queued behind', () => {
+        game.currentActions = [
+            { ...row(100), characterLoadoutID: 0 },
+            { ...row(100, { id: 2 }), characterLoadoutID: 900401 },
+        ];
+        // The queued row on another loadout is timed from that loadout's detected speed (none here)
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(120, 6);
+    });
+
+    test('a row already at its target adds nothing', () => {
+        game.currentActions = [row(100, { target: 0 })];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBe(0);
+    });
+
     test('without the engine an enhancing row claims nothing, and other skills are unchanged', () => {
         game.currentActions = [row(100), cut];
         for (const root of [null, {}, { Actions: {} }, { Actions: { actionTimeDisplay: {} } }]) {
