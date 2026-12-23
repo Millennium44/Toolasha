@@ -723,6 +723,17 @@ function dpsRow(cells, { dim = false, indent = 0 } = {}) {
 }
 
 /**
+ * A swing count as a whole number. A tick shared between several players leaves each a fraction, and the
+ * ledger keeps it so the sum stays exact. A half rounds down: one splat shared by two is not a hit for each.
+ *
+ * @param {number} count - How many
+ * @returns {string}
+ */
+function wholeCount(count) {
+    return formatWithSeparator(Math.max(0, Math.ceil((count || 0) - 0.5)));
+}
+
+/**
  * A count with its share of the attempts, as MCS writes them: `193 (78.8%)`.
  *
  * The bare count says nothing without the attempts it came from, and the bare
@@ -733,11 +744,8 @@ function dpsRow(cells, { dim = false, indent = 0 } = {}) {
  * @returns {string}
  */
 function countAndShare(count, outOf) {
-    // Rounded at the last moment: a tick shared between several actors carries a
-    // fractional swing, and the ledger keeps the fraction so the sum stays exact
-    const whole = Math.round(count || 0);
-    if (!(outOf > 0)) return formatWithSeparator(whole);
-    return `${formatWithSeparator(whole)} (${((count / outOf) * 100).toFixed(1)}%)`;
+    if (!(outOf > 0)) return wholeCount(count);
+    return `${wholeCount(count)} (${((count / outOf) * 100).toFixed(1)}%)`;
 }
 
 /**
@@ -1158,7 +1166,7 @@ export const dpsPanel = new CombatPanel({
                 // of a party total is on the rows underneath, where it says
                 // something; on the only player in a solo run it says 100%.
                 { text: formatKMB(player.damage), color: ROW_COLORS.good },
-                { text: formatWithSeparator(Math.round(swings)) },
+                { text: wholeCount(swings) },
                 { text: countAndShare(player.hits, swings), color: ROW_COLORS.good },
                 { text: countAndShare(player.crits, player.hits), color: ROW_COLORS.gold },
                 { text: countAndShare(player.misses, swings), color: ROW_COLORS.bad },
@@ -1191,7 +1199,7 @@ export const dpsPanel = new CombatPanel({
                             { text: `• ${actionLabel(ability.action)}` },
                             { text: abilityRateText(ability), color: ROW_COLORS.good },
                             { text: abilityDamageText(ability), color: ROW_COLORS.good },
-                            { text: formatWithSeparator(attempts) },
+                            { text: wholeCount(attempts) },
                             { text: countAndShare(ability.hits, attempts), color: ROW_COLORS.good },
                             { text: countAndShare(ability.crits, ability.hits), color: ROW_COLORS.gold },
                             { text: countAndShare(ability.misses, attempts), color: ROW_COLORS.bad },
@@ -1216,7 +1224,7 @@ export const dpsPanel = new CombatPanel({
                         { text: `${enemyOpen ? '▼' : '▶'}  ${enemy.name}`, color: ROW_COLORS.bad, bold: true },
                         { text: Number.isFinite(enemy.dps) ? enemy.dps.toFixed(1) : '—', color: ROW_COLORS.good },
                         { text: `${formatKMB(enemy.damage)} (${enemyShare.toFixed(1)}%)`, color: ROW_COLORS.good },
-                        { text: formatWithSeparator(enemySwings) },
+                        { text: wholeCount(enemySwings) },
                         { text: countAndShare(enemy.hits, enemySwings), color: ROW_COLORS.good },
                         { text: countAndShare(enemy.crits, enemy.hits), color: ROW_COLORS.gold },
                         { text: countAndShare(enemy.misses, enemySwings), color: ROW_COLORS.bad },
@@ -1248,7 +1256,7 @@ export const dpsPanel = new CombatPanel({
                                 { text: `• ${actionLabel(ability.action)}` },
                                 { text: abilityRateText(ability), color: ROW_COLORS.good },
                                 { text: abilityDamageText(ability), color: ROW_COLORS.good },
-                                { text: formatWithSeparator(attempts) },
+                                { text: wholeCount(attempts) },
                                 { text: countAndShare(ability.hits, attempts), color: ROW_COLORS.good },
                                 { text: countAndShare(ability.crits, ability.hits), color: ROW_COLORS.gold },
                                 { text: countAndShare(ability.misses, attempts), color: ROW_COLORS.bad },

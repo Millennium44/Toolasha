@@ -1167,6 +1167,27 @@ describe('kills on the DPs table', () => {
     });
 });
 
+describe('a counter-attack two players share', () => {
+    test('is shown in whole swings, and not as a hit for each of them', () => {
+        const [player] = state.breakdown.players;
+        const [ability] = player.abilities;
+        Object.assign(player, { hits: 0.5, crits: 0, misses: 0 });
+        player.abilities = [{ ...ability, hits: 0.5, crits: 0, misses: 0 }];
+        Object.assign(player.enemies[0], { hits: 0.5, crits: 0, misses: 0, abilities: player.abilities });
+        dpsPanel.show();
+        collapseDpsRows();
+        const cells = (row) => [...row.children].map((cell) => cell.textContent);
+        const rowOf = (label) =>
+            [...dpsPanel.panel.querySelectorAll('div')].find(
+                (el) => el.style.display === 'grid' && el.firstElementChild?.textContent.includes(label)
+            );
+        expect(cells(dpsPlayerRow()).slice(3, 5)).toEqual(['0', '0 (100.0%)']);
+        dpsPlayerRow().click();
+        expect(cells(rowOf('•')).slice(3, 5)).toEqual(['0', '0 (100.0%)']);
+        expect(cells(rowOf('Rat')).slice(3, 5)).toEqual(['0', '0 (100.0%)']);
+    });
+});
+
 describe('the DPs header’s team total', () => {
     test('reads everything the monsters lost and names what the rows do not carry', () => {
         state.breakdown.team = { damage: 1_000_000, unattributed: 60_000, filtered: 40_000, dps: 3333.3 };
