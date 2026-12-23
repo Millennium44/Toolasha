@@ -148,4 +148,18 @@ describe('a new reading for a board already on screen', () => {
         vi.runAllTimers();
         expect(document.querySelectorAll('.mwi-leaderboard-xp')).toHaveLength(0);
     });
+
+    test('the first click on a column after a redraw sorts highest first again', () => {
+        drawBoard([
+            [1, 'A'],
+            [2, 'B'],
+            [3, 'C'],
+        ]);
+        header('XP/h').click();
+        game.onMessage({ leaderboardCategory: 'foraging' });
+        vi.runAllTimers();
+        expect(header('XP/h').textContent).not.toContain('▼');
+        header('XP/h').click();
+        expect(names()).toEqual(['B', 'C', 'A']);
+    });
 });

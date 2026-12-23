@@ -526,6 +526,12 @@ class LeaderboardXPDisplay {
                 tableEl
                     .querySelectorAll(`th.${CSS_PREFIX}, td.${CSS_PREFIX}, .${CSS_PREFIX}-delta`)
                     .forEach((el) => el.remove());
+                // The fresh headers show no sort; a remembered one would make the first click sort lowest first.
+                // The Rank header is the game's own and keeps its arrow
+                if (tableEl.dataset.sortId !== 'rank') {
+                    delete tableEl.dataset.sortId;
+                    delete tableEl.dataset.sortDirection;
+                }
                 this._renderLeaderboard(tableEl, category);
             }
         }
