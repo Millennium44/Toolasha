@@ -67,6 +67,14 @@ const toSlug = (name) =>
         .replace(/^_+|_+$/g, '');
 
 /**
+ * "Gain a Philosopher's Stone from transmuting": the item is what comes out, not what goes in. Its id reads
+ * like the input form (`transmute_<item>`), which would tell the player to buy a stone and transmute it away.
+ */
+const namesTransmuteOutput = (detail) =>
+    detail?.steamAchievementId === 'ach_transmute_philosophers_stone' ||
+    /^Gain an? .+ from transmuting$/i.test(String(detail?.description || ''));
+
+/**
  * What an achievement asks for, from its steam id (or, failing that, its description).
  *
  * @param {Object} detail - An `achievementDetailMap` entry
@@ -74,6 +82,7 @@ const toSlug = (name) =>
  *   null when neither names a verb this knows
  */
 export function parseAchievement(detail) {
+    if (namesTransmuteOutput(detail)) return null;
     const steam = String(detail?.steamAchievementId || '');
     const match = /^ach_([a-z]+)_([a-z0-9_]+)$/.exec(steam);
     if (match) {

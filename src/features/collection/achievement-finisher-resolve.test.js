@@ -191,6 +191,42 @@ describe('resolveAchievement: what it refuses', () => {
         });
     });
 
+    test("gaining a Philosopher's Stone from transmuting is not transmuting one away", () => {
+        // The game's own row and the stone's own alchemy detail (2026-12-22 init data)
+        const detail = {
+            hrid: '/achievements/transmute_philosophers_stone',
+            name: 'Philosopher',
+            description: "Gain a Philosopher's Stone from transmuting",
+            steamAchievementId: 'ach_transmute_philosophers_stone',
+            target: 1,
+        };
+        const drop = (itemHrid, count) => ({ itemHrid, dropRate: 0.333333, minCount: count, maxCount: count });
+        const data = {
+            ...DATA,
+            itemDetailMap: {
+                ...DATA.itemDetailMap,
+                '/items/philosophers_stone': {
+                    name: "Philosopher's Stone",
+                    isTradable: true,
+                    alchemyDetail: {
+                        bulkMultiplier: 1,
+                        isCoinifiable: true,
+                        decomposeItems: null,
+                        transmuteSuccessRate: 1,
+                        transmuteDropTable: [
+                            drop('/items/star_fragment', 50000),
+                            drop('/items/sunstone', 600),
+                            drop('/items/mirror_of_protection', 50),
+                        ],
+                    },
+                },
+            },
+        };
+        expect(resolveAchievement(detail, data)).toBeNull();
+        expect(resolveAchievement({ ...detail, description: 'x' }, data)).toBeNull();
+        expect(resolveAchievement({ ...detail, steamAchievementId: '' }, data)).toBeNull();
+    });
+
     test('the description is the fallback when there is no steam id', () => {
         expect(parseAchievement({ description: 'Defeat T5 Jerry by yourself' })).toMatchObject({
             kind: 'combat',
