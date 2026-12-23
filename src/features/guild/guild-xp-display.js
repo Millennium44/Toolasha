@@ -388,7 +388,11 @@ class GuildXPDisplay {
             if (el) this._renderTrialSignups(el);
         };
         this._boundRefreshLeaderboard = (data) => {
-            if (data?.leaderboardCategory === 'guild') this._refreshGuildLeaderboardIfVisible();
+            if (data?.leaderboardCategory !== 'guild') return;
+            // Listeners run while the game is still reading the message, so redraw after it has: it updates
+            // the rows in place and would leave guilds new to the page without cells
+            clearTimeout(this._leaderboardTimer);
+            this._leaderboardTimer = setTimeout(() => this._refreshGuildLeaderboardIfVisible(), 0);
         };
 
         webSocketHook.on('guild_updated', this._boundRefreshOverview);
@@ -407,6 +411,7 @@ class GuildXPDisplay {
             webSocketHook.off('guild_updated', this._boundRefreshTrials);
             webSocketHook.off('guild_trial_signup_updated', this._boundRefreshTrials);
             webSocketHook.off('leaderboard_updated', this._boundRefreshLeaderboard);
+            clearTimeout(this._leaderboardTimer);
         });
 
         this.initialized = true;
@@ -1391,6 +1396,12 @@ class GuildXPDisplay {
         const tableEl = document.querySelector('[class*="GuildPanel"] [class*="LeaderboardPanel_leaderboardTable"]');
         if (tableEl) {
             tableEl.querySelectorAll(`th.${CSS_PREFIX}, td.${CSS_PREFIX}`).forEach((el) => el.remove());
+            // The fresh headers show no sort; a remembered one would make the first click sort lowest first.
+            // The Rank header is the game's own and keeps its arrow
+            if (tableEl.dataset.sortId !== 'rank') {
+                delete tableEl.dataset.sortId;
+                delete tableEl.dataset.sortDirection;
+            }
             this._renderGuildLeaderboard(tableEl);
         }
     }
