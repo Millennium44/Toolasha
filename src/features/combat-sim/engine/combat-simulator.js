@@ -996,6 +996,9 @@ class CombatSimulator {
                 if (!decides || attempts >= this.nextStopCheck) {
                     if (decides) {
                         this.nextStopCheck = Math.max(attempts + 1, Math.ceil(attempts * STOP_CHECK_GROWTH));
+                        // The schedule must not step over the fight cap: a run on the bar would go up to half as far again
+                        const cap = Number(this.stopRule.maxTrials);
+                        if (cap > attempts) this.nextStopCheck = Math.min(this.nextStopCheck, Math.ceil(cap));
                     }
                     if (hasConverged(this.simResult.encounters, attempts, this.stopRule)) {
                         this.converged = true;
