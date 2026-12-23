@@ -483,7 +483,8 @@ describe('keeping a dragged tracker on screen', () => {
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 412 });
         window.dispatchEvent(new Event('resize'));
 
-        expect(container.style.left).toBe(`${412 - 100}px`);
+        // 300px on a 412px screen: all of it, not a 100px strip
+        expect(container.style.left).toBe(`${412 - 300}px`);
         expect(state.save).not.toHaveBeenCalled();
         interactions.cleanup();
     });
@@ -497,11 +498,27 @@ describe('keeping a dragged tracker on screen', () => {
         interactions.container = container;
         place(container, { left: 352, top: 50, width: 392 });
 
-        interactions.keepOnScreen({ opening: true });
+        interactions.keepOnScreen({ fit: true });
 
         expect(container.style.left).toBe('20px');
         expect(state.position).toEqual({ x: 900, y: 50 });
         expect(state.save).not.toHaveBeenCalled();
+    });
+
+    test('expanding a tracker saved at left 100 on a phone puts all 392px of it on screen', () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 412 });
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 924 });
+        const container = buildContainer('<button id="mwi-dt-collapse-btn"></button>');
+        const state = makeState({ position: { x: 100, y: 50 }, isCollapsed: true });
+        const interactions = new DungeonTrackerUIInteractions(state, null, null);
+        interactions.container = container;
+        interactions.callbacks = {};
+        interactions.applyExpandedState = vi.fn();
+        place(container, { left: 100, top: 50, width: 392 });
+
+        interactions.toggleCollapse();
+
+        expect(container.style.left).toBe('20px');
     });
 
     test('opening on a desktop leaves a panel parked part way off where it is', () => {
@@ -510,7 +527,7 @@ describe('keeping a dragged tracker on screen', () => {
         const interactions = new DungeonTrackerUIInteractions(makeState({ position: { x: 1400, y: 50 } }), null, null);
         interactions.container = container;
         place(container, { left: 1400, top: 50, width: 480 });
-        interactions.keepOnScreen({ opening: true });
+        interactions.keepOnScreen({ fit: true });
         expect(container.style.left).toBe('1400px');
     });
 

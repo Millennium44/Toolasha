@@ -1502,7 +1502,7 @@ class DungeonTrackerUI {
             this.container.style.display = 'flex';
             // Hidden, it had no width to measure, so nothing before this could place it. Only then: this runs on
             // every update, and must not undo a drag
-            if (wasHidden) this.interactions?.keepOnScreen({ opening: true });
+            if (wasHidden) this.interactions?.keepOnScreen({ fit: true });
         }
     }
 

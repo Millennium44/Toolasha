@@ -108,11 +108,11 @@ class DungeonTrackerUIInteractions {
         if (this.resizeHandler) window.removeEventListener('resize', this.resizeHandler);
         this.resizeHandler = () => {
             this.applyUserSize();
-            this.keepOnScreen();
+            this.keepOnScreen({ fit: true });
         };
         window.addEventListener('resize', this.resizeHandler);
         // After the first layout, when the panel's real width is known
-        this.timerRegistry.scheduleTimeout(() => this.keepOnScreen({ opening: true }), 0);
+        this.timerRegistry.scheduleTimeout(() => this.keepOnScreen({ fit: true }), 0);
     }
 
     /**
@@ -164,7 +164,7 @@ class DungeonTrackerUIInteractions {
         if (!(saved?.width > 0) || !(saved?.height > 0)) return;
         this.userSize = { width: saved.width, height: saved.height };
         this.applyUserSize();
-        this.keepOnScreen();
+        this.keepOnScreen({ fit: true });
     }
 
     /**
@@ -177,7 +177,7 @@ class DungeonTrackerUIInteractions {
         this.userSize = { width: size.width, height: size.height };
         saveGeometry(GEOMETRY_KEY, this.userSize);
         this.applyUserSize();
-        this.keepOnScreen();
+        this.keepOnScreen({ fit: true });
     }
 
     /**
@@ -241,16 +241,16 @@ class DungeonTrackerUIInteractions {
 
     /**
      * Re-apply the drag's bounds to a dragged panel at its current size; nothing for a default one.
-     * @param {{opening?: boolean}} [options] - `opening`: the panel is just being shown, so a phone gets all of it
+     * @param {{fit?: boolean}} [options] - `fit`: opened, restored, expanded or resized, so a phone gets all of it
      */
-    keepOnScreen({ opening = false } = {}) {
+    keepOnScreen({ fit = false } = {}) {
         if (!this.container || !this.state.position || this.isDragging) return;
         const rect = this.container.getBoundingClientRect();
         if (!(rect.width > 0)) return;
         const kept = this.clampPosition(rect.left, rect.top, rect.width);
         // On a phone the panel is most of the screen: 100px of it is an unreadable strip, and the spot it opens at
         // usually comes from a drag in a wider window. A drag made here may still leave it part way off.
-        const fillsScreen = opening && rect.width > window.innerWidth * FILLS_SCREEN_SHARE;
+        const fillsScreen = fit && rect.width > window.innerWidth * FILLS_SCREEN_SHARE;
         const x = fillsScreen ? Math.max(0, Math.min(rect.left, window.innerWidth - rect.width)) : kept.x;
         const { y } = kept;
         if (x === rect.left && y === rect.top) return;
@@ -813,13 +813,13 @@ class DungeonTrackerUIInteractions {
                 ? 'min(250px, calc(100vw - 20px))'
                 : 'min(480px, calc(100vw - 20px))';
             // The panel changed width: a position that kept 100px of the old width on screen may keep none of this one
-            this.keepOnScreen();
+            this.keepOnScreen({ fit: !this.state.isCollapsed });
         }
 
         // After the width/min-width above: a collapsed panel drops its inline size, an expanded one regains it
         this.applyUserSize();
         this.setGripVisible(!this.state.isCollapsed);
-        this.keepOnScreen();
+        this.keepOnScreen({ fit: !this.state.isCollapsed });
 
         this.state.save();
     }
