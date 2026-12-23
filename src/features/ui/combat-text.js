@@ -35,7 +35,14 @@ import { row, ROW_COLORS, GLYPHS, glyph } from '../../utils/overlay-format.js';
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { healthDeltas, createCombatLog } from '../../utils/combat-events.js';
-import { newAttributionState, noteActions, attributeTick } from '../../utils/damage-attribution.js';
+import {
+    newAttributionState,
+    noteActions,
+    attributeTick,
+    clearBattle,
+    seedBattle,
+} from '../../utils/damage-attribution.js';
+import { newReflectState, noteReflectBuffs, noteReflectCasts, reflectingFor } from '../../utils/reflect-state.js';
 import { registerCommand } from '../../utils/command-registry.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 
@@ -138,6 +145,10 @@ function unitTiles() {
  * take the numbers with it — and so neither can consume the other's ticks.
  */
 let attribution = newAttributionState();
+/** Who has a reflect up, which tells their thorns from a swing or a bleed */
+let reflect = newReflectState();
+/** Whether `new_battle` stated the units of the battle whose first tick is still to come */
+let battleSeeded = false;
 
 /**
  * A color per attacker, so a party's numbers are separable at a glance.
@@ -158,6 +169,26 @@ export function clearCombatLog() {
 }
 
 /**
+ * A fight opened: its units, their health and what each player is on, before anything is struck.
+ * @param {Object} data - `new_battle` payload
+ */
+function onNewBattle(data) {
+    try {
+        // Every labyrinth room is battle 1, so the id alone would compare a room's monster with the last one's
+        battleId = null;
+        // The roster is stated whole, and a member who left would keep a solo fight from reading as one
+        attribution.party = {};
+        seedBattle(attribution, data);
+        battleSeeded = true;
+        // Casts before buffs: the map stated here is the newer word on what is up
+        noteReflectCasts(reflect, data?.players, Date.now());
+        noteReflectBuffs(reflect, data?.players, dataManager.getInitClientData?.()?.abilityDetailMap);
+    } catch (error) {
+        console.error('[CombatText] Reading a new battle failed:', error);
+    }
+}
+
+/**
  * Turn one tick into events, and draw them.
  * @param {Object} data - A `battle_updated` payload
  */
@@ -170,21 +201,25 @@ function onBattleUpdated(data) {
             invalidateTiles();
             enemyHealth.clear();
             allyHealth.clear();
-            attribution.monstersHP = {};
-            attribution.monstersMaxHP = {};
-            attribution.dmgCounter = {};
-            attribution.critCounter = {};
+            if (!battleSeeded) clearBattle(attribution);
+            battleSeeded = false;
         }
 
         // Attributed hits carry who swung, whether it landed and whether it
         // crit — none of which a health diff can express. The diff is still used
         // for incoming damage, which has no attacker to find.
         // A death comes as a marker of its own with no amount; the blow that caused it is a hit like any other
+        const now = Date.now();
+        const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
+        noteReflectBuffs(reflect, data?.pMap, abilityDetailMap);
         const attributed = attributeTick(data, attribution, {
-            abilityDetailMap: dataManager.getInitClientData?.()?.abilityDetailMap,
+            abilityDetailMap,
+            reflecting: reflectingFor(reflect, now, abilityDetailMap),
+            now,
         }).filter((hit) => !hit.isKill);
         // After attributing, never before: what the tick states is the action being prepared for the next one
         noteActions(attribution, data?.pMap);
+        noteReflectCasts(reflect, data?.pMap, now);
         const incoming = healthDeltas(data?.pMap, allyHealth, 'ally');
         // Keeps enemy health current for the diff path even while unused
         healthDeltas(data?.mMap, enemyHealth, 'enemy');
@@ -203,7 +238,7 @@ function onBattleUpdated(data) {
         ];
         if (!events.length) return;
 
-        if (config.getSetting(SCROLLING_SETTING)) log.add(events, Date.now());
+        if (config.getSetting(SCROLLING_SETTING)) log.add(events, now);
         if (config.getSetting(FLOATING_SETTING)) queueFloating(events);
     } catch (error) {
         console.error('[CombatText] Reading a combat tick failed:', error);
@@ -440,19 +475,20 @@ function floatOver(tile, event, now = Date.now()) {
     armSweepTimer();
 }
 
+/** Drop everything hits are attributed by */
+function forgetAttribution() {
+    attribution = newAttributionState();
+    reflect = newReflectState();
+    battleSeeded = false;
+}
+
 /** Subscribe only while something wants the events */
 function applySettings() {
     const wanted = config.getSetting(FLOATING_SETTING) || config.getSetting(SCROLLING_SETTING);
 
     if (wanted && !handler) {
         handler = onBattleUpdated;
-        // Ability names are only in `new_battle`, and without them every hit
-        // would be attributed to nobody in particular
-        newBattleHandler = (data) => {
-            // Every labyrinth room is battle 1, so the id alone would compare a room's monster with the last one's
-            battleId = null;
-            noteActions(attribution, data?.players || {});
-        };
+        newBattleHandler = onNewBattle;
         webSocketHook.on('battle_updated', handler);
         webSocketHook.on('new_battle', newBattleHandler);
         // The only thing that changes which tiles exist is the battle panel being
@@ -467,7 +503,7 @@ function applySettings() {
         forgetHealthReadings();
         handler = null;
         newBattleHandler = null;
-        attribution = newAttributionState();
+        forgetAttribution();
         dropPendingFloats();
         removeAllFloats();
         document.getElementById(FLOAT_STYLE_ID)?.remove();
@@ -501,7 +537,7 @@ export default {
         forgetHealthReadings();
         handler = null;
         newBattleHandler = null;
-        attribution = newAttributionState();
+        forgetAttribution();
         dropPendingFloats();
         removeAllFloats();
         document.getElementById(FLOAT_STYLE_ID)?.remove();

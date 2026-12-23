@@ -12,6 +12,7 @@ import {
     REFLECT_ACTION,
     UNATTRIBUTED_ACTION,
     seedMonsterAttacks,
+    seedBattle,
 } from './damage-attribution.js';
 
 const monster = (cHP, dmgCounter = 0, critCounter = 0) => ({ cHP, dmgCounter, critCounter });
@@ -1853,5 +1854,34 @@ describe('whose splat it is when a bystander is in the tick', () => {
         const answered = { present: [0, 1], struck: [0], attacks: 1, splats: 1, lost: 90 };
         expect(fight([swordsman, swordsman], { physicalThorns: 0.1 })(START, answered)).toEqual({ '0:auto': 90 });
         expect(fight([swordsman, maimer])(START, answered)).toEqual({});
+    });
+});
+
+describe('seedBattle', () => {
+    test('takes the stated health and counters, and forgets the units of the battle before', () => {
+        const state = newAttributionState();
+        const wave = [
+            { currentHitpoints: 900, maxHitpoints: 1000, damageSplatCounter: 4, criticalDamageSplatCounter: 1 },
+            // A trimmed statement: the maximum alone, which is what a fresh monster has
+            { combatDetails: { maxHitpoints: 500 } },
+        ];
+        seedBattle(state, { players: [{ currentHitpoints: 70 }, {}], monsters: wave });
+        expect(state).toMatchObject({
+            monstersHP: { 0: 900, 1: 500 },
+            monstersMaxHP: { 0: 1000, 1: 500 },
+            dmgCounter: { 0: 4, 1: 0 },
+            critCounter: { 0: 1, 1: 0 },
+            playersHP: { 0: 70 },
+        });
+
+        state.bleeds[1] = [{ playerIndex: '0', at: 0, ticks: 3 }];
+        seedBattle(state, { players: [{}], monsters: [{ currentHitpoints: 30 }] });
+        expect(state).toMatchObject({ monstersHP: { 0: 30 }, monstersMaxHP: {}, playersHP: {} });
+        expect(Object.keys(state.monstersHP)).toEqual(['0']);
+        expect(Object.values(state.bleeds).flat()).toEqual([]);
+
+        // A tick that says nothing about its units clears nothing it should not: no message, no units
+        seedBattle(state, undefined);
+        expect(state.monstersHP).toEqual({});
     });
 });

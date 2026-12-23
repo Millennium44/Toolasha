@@ -316,6 +316,57 @@ export function seedMonsterAttacks(state, index, monster) {
 }
 
 /**
+ * Forget the units of the last battle.
+ *
+ * For a battle nothing announced: its first tick only sets the baselines.
+ *
+ * @param {Object} state - From `newAttributionState`, mutated
+ */
+export function clearBattle(state) {
+    state.monstersHP = {};
+    state.monstersMaxHP = {};
+    state.monstersAtk = {};
+    state.dmgCounter = {};
+    state.critCounter = {};
+    state.playersHP = {};
+    state.bleeds = {};
+    state.monsterStrikesBack = {};
+}
+
+/**
+ * Take a battle's opening message as the baseline its first tick is measured against.
+ *
+ * A monster's first tick is usually the one it is first struck on, so without this
+ * the opening hit on every monster of every battle is the baseline and not a hit.
+ *
+ * @param {Object} state - From `newAttributionState`, mutated
+ * @param {Object} data - A `new_battle` or `new_guild_battle` payload
+ */
+export function seedBattle(state, data) {
+    clearBattle(state);
+    noteActions(state, data?.players);
+
+    const read = (unit, field) => Number(unit?.[field] ?? unit?.combatDetails?.[field] ?? NaN);
+    for (const [index, player] of Object.entries(data?.players || {})) {
+        const health = read(player, 'currentHitpoints');
+        if (Number.isFinite(health)) state.playersHP[index] = health;
+    }
+    for (const [index, monster] of Object.entries(data?.monsters || {})) {
+        const max = read(monster, 'maxHitpoints');
+        // Current first: a weakened spawn is real, and its missing health was not dealt here
+        const current = read(monster, 'currentHitpoints');
+        const health = Number.isFinite(current) ? current : max;
+        if (Number.isFinite(health)) {
+            state.monstersHP[index] = health;
+            state.dmgCounter[index] = Number(monster?.damageSplatCounter) || 0;
+            state.critCounter[index] = Number(monster?.criticalDamageSplatCounter) || 0;
+        }
+        if (Number.isFinite(max)) state.monstersMaxHP[index] = max;
+        seedMonsterAttacks(state, index, monster);
+    }
+}
+
+/**
  * Note what each player is preparing, so a hit can be labelled with an ability.
  *
  * The ability when one is mid-cast, `auto` when it is an auto-attack, and

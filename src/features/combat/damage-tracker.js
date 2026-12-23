@@ -42,7 +42,8 @@ import {
     foldEvents,
     foldEnemies,
     foldTeam,
-    seedMonsterAttacks,
+    clearBattle,
+    seedBattle,
 } from '../../utils/damage-attribution.js';
 import combatStatsDataCollector from '../combat-stats/combat-stats-data-collector.js';
 import { pushManaSample } from './combat-estimates.js';
@@ -1025,21 +1026,12 @@ export default {
                 if (battlesSinceInit === 1 && pendingRestore) adoptPendingRestore();
 
                 noteFightStart(clock, data, Date.now());
-                noteActions(state, players);
+                seedBattle(state, data);
                 noteCasts(players);
                 noteSheets(players);
                 noteReflectCasts(reflect, players, Date.now());
                 noteReflectBuffs(reflect, players, dataManager.getInitClientData?.()?.abilityDetailMap);
                 seedHealingState(healState, players);
-
-                // Player health is the reflect rung's "hurt this tick" baseline.
-                // Seeded where stated, and a slot not stated is dropped: a stale
-                // reading from another battle's occupant reads as a hit
-                state.playersHP = {};
-                for (const [index, player] of Object.entries(players)) {
-                    const hp = Number(player?.currentHitpoints ?? player?.combatDetails?.currentHitpoints);
-                    if (Number.isFinite(hp)) state.playersHP[index] = hp;
-                }
 
                 // Rebuilt rather than merged, for the same reason the monster map
                 // below is: an index is a slot in this fight. Every battle names
@@ -1063,26 +1055,6 @@ export default {
                     const hp = Number(
                         monster?.currentHitpoints ?? monster?.combatDetails?.currentHitpoints ?? monster?.cHP
                     );
-
-                    // Seed the attribution baseline for every monster the battle
-                    // states, so the swing between this statement and the first
-                    // retained tick is measured against its true starting health
-                    // rather than silently becoming the baseline —
-                    // `damage-attribution.js`'s "first sighting" rule otherwise
-                    // discards it, along with the kill when it is a one-shot.
-                    // Current health first, since a weakened spawn is real;
-                    // max only when the current figure is missing. Counters
-                    // start at zero — a monster not yet hit has no swings on
-                    // it — exactly as `labyrinth-room-logs.js`'s
-                    // `seedAttribution` seeds a labyrinth fight's opening tick.
-                    const seededHp = Number.isFinite(hp) ? hp : Number.isFinite(maxHP) ? maxHP : null;
-                    if (seededHp !== null) {
-                        state.monstersHP[index] = seededHp;
-                        state.dmgCounter[index] = 0;
-                        state.critCounter[index] = 0;
-                    }
-                    seedMonsterAttacks(state, index, monster);
-                    if (Number.isFinite(maxHP)) state.monstersMaxHP[index] = maxHP;
 
                     const name = monsterName(monster);
                     if (!name) continue;
@@ -1129,13 +1101,7 @@ export default {
                     // nothing announced (a reload mid-run) starts from nothing,
                     // the same condition `battleHP` below is guarded on.
                     if (!battleSeeded) {
-                        state.monstersHP = {};
-                        state.monstersMaxHP = {};
-                        state.dmgCounter = {};
-                        state.critCounter = {};
-                        state.playersHP = {};
-                        state.bleeds = {};
-                        state.monsterStrikesBack = {};
+                        clearBattle(state);
                         resetHealingBaselines(healState);
                     }
 

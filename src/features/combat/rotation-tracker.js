@@ -39,7 +39,13 @@
 
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
-import { newAttributionState, noteActions, attributeTick, seedMonsterAttacks } from '../../utils/damage-attribution.js';
+import {
+    newAttributionState,
+    noteActions,
+    attributeTick,
+    clearBattle,
+    seedBattle,
+} from '../../utils/damage-attribution.js';
 import { newReflectState, noteReflectBuffs, noteReflectCasts, reflectingFor } from '../../utils/reflect-state.js';
 import {
     newRotationState,
@@ -178,38 +184,10 @@ export function startRotationTracker() {
             // `new_battle` names the whole roster every time, so nothing
             // already known is lost by starting fresh.
             state.party = {};
-            noteActions(state, players);
+            seedBattle(state, data);
             noteReflectCasts(reflect, players, Date.now());
             noteReflectBuffs(reflect, players, detailMap());
 
-            // The reflect rung's "hurt this tick" baseline, per battle — see
-            // `damage-tracker.js`
-            state.playersHP = {};
-            for (const [index, player] of Object.entries(players)) {
-                const hp = Number(player?.currentHitpoints ?? player?.combatDetails?.currentHitpoints);
-                if (Number.isFinite(hp)) state.playersHP[index] = hp;
-            }
-
-            // Seed this battle's monster baselines from the one message that
-            // states them before anything has touched them — otherwise the
-            // own-slot audit loses the first hit of every wave the same way
-            // `damage-tracker.js` did: a monster's first `mMap` entry is
-            // usually the tick it is first struck, and a baseline read from
-            // that entry is already post-hit.
-            for (const [index, monster] of Object.entries(data?.monsters || {})) {
-                const hp = Number(
-                    monster?.currentHitpoints ?? monster?.combatDetails?.currentHitpoints ?? monster?.cHP
-                );
-                const maxHP = Number(monster?.combatDetails?.maxHitpoints ?? monster?.maxHitpoints);
-                const seeded = Number.isFinite(hp) ? hp : Number.isFinite(maxHP) ? maxHP : null;
-                if (seeded !== null) {
-                    state.monstersHP[index] = seeded;
-                    state.dmgCounter[index] = 0;
-                    state.critCounter[index] = 0;
-                }
-                if (Number.isFinite(maxHP)) state.monstersMaxHP[index] = maxHP;
-                seedMonsterAttacks(state, index, monster);
-            }
             battleSeeded = true;
 
             // The fight on screen is a new one, so what was measured belongs to
@@ -241,15 +219,7 @@ export function startRotationTracker() {
                 // exactly this battle — wiping a seed the instant it arrives
                 // would put the own-slot audit right back to losing the first
                 // hit. A battle nothing announced starts from nothing.
-                if (!battleSeeded) {
-                    state.monstersHP = {};
-                    state.monstersMaxHP = {};
-                    state.dmgCounter = {};
-                    state.critCounter = {};
-                    state.playersHP = {};
-                    state.bleeds = {};
-                    state.monsterStrikesBack = {};
-                }
+                if (!battleSeeded) clearBattle(state);
                 battleSeeded = false;
             }
 

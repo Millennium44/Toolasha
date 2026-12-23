@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/reflect-state.js',
+        // The damage and rotation trackers and the replay check (combat) and combat text (ui) tell a reflect by it
+        'Constants, pure functions and a factory; each reader makes its own state, so no module state to share.',
+    ],
+    [
         'src/core/device-local-settings.js',
         // Settings import (core) and the sync payload (ui) both skip these ids
         'A constant list of setting ids; no module state to share.',
