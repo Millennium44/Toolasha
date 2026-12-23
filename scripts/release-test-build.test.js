@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
-import { rmSync, writeFileSync } from 'node:fs';
+import {
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { SPLIT_MARKER } from './split-build.mjs';
@@ -85,7 +93,7 @@ beforeEach(() => {
     put(`${main}/dist/Toolasha-dev.user.js`, DEV);
     put(`${main}/dist/acme-dev.user.js`, ACME_DEV);
     put(`${main}/dist/acme-dev-loader.user.js`, 'loader');
-});
+}, 120000);
 
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
@@ -145,6 +153,13 @@ describe('release-test-build.sh', { timeout: 120000 }, () => {
         expect(read('Toolasha-dev.user.js')).toBe(DEV);
         expect(existsSync(`${main}/dist/release-test-keep`)).toBe(false);
         expect(readdirSync(`${acme}/.claude/worktrees`)).toEqual([]);
+    });
+
+    it('finds a release commit that is not pushed yet', () => {
+        must('git update-ref refs/remotes/origin/main HEAD', acme);
+        put(`${acme}/source.txt`, userscript('2.1.0', 'newRelease();'));
+        must('git commit -q -am "chore: release 2.1.0"', acme);
+        expect(ok(`${load()} --dry-run`)).toContain('chore: release 2.1.0');
     });
 
     it('writes nothing on a dry run', () => {
