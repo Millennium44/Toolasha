@@ -385,8 +385,10 @@ export async function ensureZoneAndTier(panel, zoneHrid, tier, capturedCharacter
  * finds every top-level page tab ("Combat Zones", "Find Party", "Combat Sim",
  * "Statistics" on the live client), and this is the one whose content is the
  * `ZONE_LIST_SELECTOR` grid. Refuses (returns null) rather than clicking an
- * arbitrary tab if none reads "combat zones" — a client whose label differs
- * gets an honest refusal, not a wrong navigation.
+ * arbitrary tab if none reads "combat zones" — except with the game in another
+ * language, where the label is translated (`combatPanel.combatZones`) and the
+ * strip's first tab is taken: the game's `renderTabbedLayout` always pushes
+ * Combat Zones first.
  * @returns {HTMLElement|null}
  */
 function findCombatZonesPageTab() {
@@ -396,7 +398,16 @@ function findCombatZonesPageTab() {
             return tab;
         }
     }
-    return null;
+    return isGameInEnglish() ? null : (tabs[0] ?? null);
+}
+
+/** @returns {boolean} Whether the game's own language setting is English, or unreadable */
+function isGameInEnglish() {
+    try {
+        return (globalThis.localStorage?.getItem('i18nextLng') || 'en').startsWith('en');
+    } catch {
+        return true;
+    }
 }
 
 /**

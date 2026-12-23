@@ -802,6 +802,27 @@ describe('openCombatZoneAtTier — in-combat (Battle view, no Combat Zones list)
         expect(result).toEqual({ opened: false, tierConfirmed: false, filled: false });
     });
 
+    test('game in another language: the first page tab is Combat Zones, whatever it reads', async () => {
+        vi.useFakeTimers();
+        dataManager.initClientData = buildGameData([{ hrid: '/actions/combat/aqua', name: 'Aqua Planet' }]);
+        vi.spyOn(itemNavigation, 'navigateToAction').mockReturnValue(true);
+        globalThis.localStorage.setItem('i18nextLng', 'zh');
+        try {
+            const tabs = buildCombatPageTabs(['战斗区域', '寻找队伍', '我的队伍', '战斗 #8'], '战斗 #8');
+            const clicks = countClicks(tabs['战斗区域']);
+            const others = countClicks(tabs['寻找队伍']);
+
+            const resultPromise = openCombatZoneAtTier('/actions/combat/aqua', 0);
+            await vi.advanceTimersByTimeAsync(20000);
+            await resultPromise;
+
+            expect(clicks.count).toBe(1);
+            expect(others.count).toBe(0);
+        } finally {
+            globalThis.localStorage.removeItem('i18nextLng');
+        }
+    });
+
     test('matches the tab by label case-insensitively', async () => {
         vi.useFakeTimers();
         dataManager.initClientData = buildGameData([{ hrid: '/actions/combat/aqua', name: 'Aqua Planet' }]);
