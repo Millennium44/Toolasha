@@ -303,6 +303,7 @@ import {
     verifyRangeText,
     formatVerifyFigure,
 } from './trigger-optimizer-view.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 import { collapseHeaderHtml, enhanceCollapsibles } from './collapsible-sections.js';
 import {
     TRIGGER_LAST_RESULT_KEY,
@@ -847,11 +848,15 @@ const UPGRADE_RESULTS_KEY = 'combatSimUpgradeResults';
 const UPGRADE_IDLE_STATUS = 'Select a player and click Analyze.';
 
 /**
- * Around the rows of the Drops, Consumable Costs, Key Costs and Net Profit tables: seven columns are wider than a phone, so
- * each table scrolls sideways by itself instead of pushing the whole Results view off to the side.
+ * Around the rows of the Drops, Consumable Costs, Key Costs and Net Profit tables: seven columns are wider than a
+ * phone, so on touch each table scrolls sideways by itself instead of pushing the whole Results view off to the side.
+ * Without a coarse pointer the wrappers are unstyled, so names still shorten to the panel's width.
+ * @returns {string} The opening tags, closed by {@link LOOT_SCROLL_CLOSE}
  */
-const LOOT_SCROLL_OPEN =
-    '<div class="mwi-csim-loot-scroll" style="overflow-x:auto;"><div style="min-width:max-content;">';
+function lootScrollOpen() {
+    const [outer, inner] = hasCoarsePointer() ? ['overflow-x:auto;', 'min-width:max-content;'] : ['', ''];
+    return `<div class="mwi-csim-loot-scroll" style="${outer}"><div style="${inner}">`;
+}
 const LOOT_SCROLL_CLOSE = '</div></div>';
 
 /** The footer on the Results tab before any run */
@@ -10776,7 +10781,7 @@ class CombatSimUI {
 
                 html += `<div style="${sectionStyle}">`;
                 html += collapseHeaderHtml({ key: 'results-drops', title: 'Drops', style: headingStyle });
-                html += LOOT_SCROLL_OPEN;
+                html += lootScrollOpen();
                 // Column headers
                 html += `<div class="mwi-csim-loot-row" style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
                 html += `<span style="flex:1;">Item</span>`;
@@ -10869,7 +10874,7 @@ class CombatSimUI {
 
             html += `<div style="${sectionStyle}">`;
             html += collapseHeaderHtml({ key: 'results-consumables', title: 'Consumable Costs', style: headingStyle });
-            html += LOOT_SCROLL_OPEN;
+            html += lootScrollOpen();
             // Column headers
             html += `<div class="mwi-csim-loot-row" style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
             html += `<span style="flex:1;">Item</span>`;
@@ -10950,7 +10955,7 @@ class CombatSimUI {
 
             html += `<div style="${sectionStyle}">`;
             html += collapseHeaderHtml({ key: 'results-keys', title: 'Key Costs', style: headingStyle });
-            html += LOOT_SCROLL_OPEN;
+            html += lootScrollOpen();
             html += `<div class="mwi-csim-loot-row" style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
             html += `<span style="flex:1;">Item</span>`;
             html += `<span style="${colNum}">/hr</span>`;
@@ -11033,7 +11038,7 @@ class CombatSimUI {
         html += collapseHeaderHtml({ key: 'results-profit', title: 'Net Profit', style: headingStyle });
         const netColGold = 'flex:0; white-space:nowrap; min-width:76px; text-align:right; white-space:normal;';
         const netColNum = 'flex:0; white-space:nowrap; min-width:56px; text-align:right;';
-        html += LOOT_SCROLL_OPEN;
+        html += lootScrollOpen();
         // Column headers
         html += `<div style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
         html += `<span style="flex:1;"></span>`;

@@ -301,14 +301,19 @@ const QUEUE_EDIT_MENU_CSS = `
         font-size: 0.9em;
     }
 }
-/* A phone's popup is about 348px: the figures are tightened so time, profit and XP still share line two. Each figure
-   stays whole, catalysts sit on line one beside "Use:", and the Profit/Value word goes (the sign and color stay). */
+/* A phone's popup is about 348px: the figures are tightened so time, profit and XP can share line two. Profit, XP and
+   catalysts stay whole (the time may still wrap, or a dated clock would be cut off), catalysts sit on line one beside
+   "Use:", and the Profit/Value word goes (the sign and color stay). */
 @media (pointer: coarse) and (max-width: 600px) {
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] {
         column-gap: 6px;
     }
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="mwi-queue-"] {
         font-size: 11px !important;
+    }
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-profit,
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-xp,
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-catalysts {
         white-space: nowrap;
         overflow-wrap: normal;
     }

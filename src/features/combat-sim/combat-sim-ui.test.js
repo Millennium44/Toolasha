@@ -22453,6 +22453,7 @@ describe('Combat Sim item icons (#862)', () => {
                 ['/items/coin', 1200],
                 ['/items/small_treasure_chest', 0.4],
             ]);
+            vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
             const results = showFight(
                 oneHourFight({
                     isDungeon: true,
@@ -22479,6 +22480,7 @@ describe('Combat Sim item icons (#862)', () => {
             expect(coin.children[1].getAttribute('title')).toBe('1,200');
             expect(coin.children[2].textContent).toBe('28.8K');
         } finally {
+            vi.unstubAllGlobals();
             details.mockRestore();
             keys.mockRestore();
         }
