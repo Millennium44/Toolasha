@@ -216,7 +216,8 @@ export function panelRows(which, { dealt = damageBreakdown, taken = takenBreakdo
         const team = dealtRun.team;
         if (team?.damage > 0) {
             board.team = team.damage;
-            board.teamPerSecond = board.seconds > 0 ? team.damage / board.seconds : null;
+            // `dps: null` is the tracker saying it is too early for a rate, and the rows dash theirs
+            board.teamPerSecond = team.dps !== null && board.seconds > 0 ? team.damage / board.seconds : null;
             board.unattributed = team.unattributed || 0;
             board.filtered = team.filtered || 0;
         }

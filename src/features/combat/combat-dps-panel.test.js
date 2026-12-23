@@ -229,6 +229,15 @@ describe('which tracker feeds which tab', () => {
         expect(panelRows('damage').rows[0].perSecond).toBeNull();
     });
 
+    test('the party rate is dashed while the rows are, not divided out of a few seconds', () => {
+        opts.dealt = {
+            seconds: 2,
+            players: [{ name: 'Alice', damage: 100, dps: null }],
+            team: { damage: 100, dps: null },
+        };
+        expect(panelRows('damage').teamPerSecond).toBeNull();
+    });
+
     test('no fight yet is an empty board rather than a crash', () => {
         opts.dealt = null;
         opts.taken = null;
