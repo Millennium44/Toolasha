@@ -150,6 +150,50 @@ beforeEach(() => {
     for (const hrid of [...CAPE_HRIDS, ODD_RATE_HRID, ODD_SHAPE_HRID, PLAIN_HRID]) mocks.prices[hrid] = 100;
 });
 
+describe('inputs per jackpot with a drop that gives many items', () => {
+    const FRAGMENT_HRID = '/items/star_fragment';
+    /** 20 attempts at bulk 1: 6 mirrors back, two drops of 800 fragments and two stones */
+    const mirror = (hrid, extra) =>
+        capeSession(hrid, {
+            trackerVersion: 6,
+            totalAttempts: 20,
+            totalSuccesses: 10,
+            results: {
+                [hrid]: { count: 6, isSelfReturn: true, totalValue: 0 },
+                [FRAGMENT_HRID]: { count: 1600, isSelfReturn: false, totalValue: 16_000, priceEach: 10 },
+                [STONE_HRID]: { count: 2, isSelfReturn: false, totalValue: 1000, priceEach: 500 },
+            },
+            ...extra,
+        });
+    beforeEach(() => {
+        for (const hrid of CAPE_HRIDS) {
+            mocks.items[hrid].alchemyDetail.transmuteDropTable.push({
+                itemHrid: FRAGMENT_HRID,
+                dropRate: 0.1,
+                minCount: 800,
+                maxCount: 800,
+            });
+        }
+    });
+    const cell = (group) => transmuteHistoryViewer.buildTotalsRow(group, 0).querySelectorAll('td')[10].textContent;
+
+    test('counts the drop once, in the item row and the pooled row', () => {
+        loadSessions(CAPE_HRIDS.map((hrid) => mirror(hrid)));
+        const totals = transmuteHistoryViewer.computeInputItemTotals();
+        // 14 mirrors consumed for 4 outputs
+        expect(cell(totals[0])).toBe('3.50');
+        const [pooled] = transmuteHistoryViewer.computePooledTotals(totals);
+        expect(cell(pooled)).toBe('3.50');
+    });
+
+    test('a session from before such drops were recorded in full holds drops already', () => {
+        const old = mirror(CAPE_HRIDS[0], { trackerVersion: 5 });
+        old.results[FRAGMENT_HRID].count = 2;
+        loadSessions([old]);
+        expect(cell(transmuteHistoryViewer.computeInputItemTotals()[0])).toBe('3.50');
+    });
+});
+
 describe('pooled totals: membership is derived from the game data', () => {
     test('four equivalent inputs pool into one row whose figures are the sum of the parts', () => {
         loadSessions(CAPE_HRIDS.map((hrid) => capeSession(hrid)));

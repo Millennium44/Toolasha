@@ -235,6 +235,17 @@ export function resolveBulk(session, itemDetails) {
 }
 
 /**
+ * How many items one drop of a transmute table entry hands over, before the bulk multiplier.
+ * Every entry the game ships gives a fixed count (`minCount` equal to `maxCount`).
+ * @param {{minCount?: number, maxCount?: number}} entry - A `transmuteDropTable` row
+ * @returns {number} The count, at least 1
+ */
+export function dropItemCount(entry) {
+    const average = ((Number(entry?.minCount) || 0) + (Number(entry?.maxCount) || 0)) / 2;
+    return average > 0 ? average : 1;
+}
+
+/**
  * The per-catalyst counters coinify and decompose sessions keep beside `catalystsUsed`, and read from.
  * Repeats the trackers' `LEGACY_CATALYST_FIELDS` (this module is the pure half and imports no tracker).
  */
@@ -361,6 +372,7 @@ export function joinTitles(...parts) {
 
 export default {
     resolveBulk,
+    dropItemCount,
     rescaleCosts,
     TODAYS_PRICE_MARK,
     todaysPriceNote,

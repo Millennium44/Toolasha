@@ -19,6 +19,7 @@ import {
     TODAYS_PRICE_MARK,
     todaysPriceNote,
     joinTitles,
+    dropItemCount,
 } from './alchemy-cost-record.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
@@ -57,6 +58,7 @@ import {
     totalsSessions,
 } from './alchemy-pre-fix-sessions.js';
 import { getAlchemyOutputShopValue, describeShopValue } from './alchemy-shop-value.js';
+import { isPreFixSession, MANY_ITEM_DROPS_VERSION } from './alchemy-tracker-version.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
@@ -102,7 +104,8 @@ const TRANSMUTE_TOTALS_COLUMNS = [
     {
         label: 'Inputs/Jackpot',
         title:
-            'Inputs consumed per non-self-return output. Self-returns are excluded from this count — a ' +
+            'Inputs consumed per non-self-return output. A drop that gives several of an item at once (800 star ' +
+            'fragments) counts as one output. Self-returns are excluded from this count — a ' +
             'self-return hands back the same item you put in, so it costs nothing and counts as neither ' +
             'an input nor an output here. This is the real price of the outputs that were actually worth ' +
             'something, not the inflated figure you get from dividing by every "success" including the ' +
@@ -868,7 +871,7 @@ class TransmuteHistoryViewer {
      * "All items" row inherits it — excluding a corrupt member's consumed count
      * while still summing its revenue is the same mistake one column over), the
      * `§` repaired and `◇` estimated-catalyst markers carry through, and
-     * Inputs/Jackpot counts only non-self-return outputs.
+     * Inputs/Jackpot counts only non-self-return outputs, a drop of several items as one.
      *
      * @param {Array<Object>} members - Groups from `computeInputItemTotals`
      * @returns {Object} A group shaped like a per-item one, plus `pooled`/`memberHrids`
@@ -1538,12 +1541,22 @@ class TransmuteHistoryViewer {
         // and keeps this in step with decompose should that ever change.
         // Taxed like any other output: the shop value is a market sell price.
         let revenueShopValued = false;
+        // A drop of 800 star fragments is one output, not 800: counted by item it read as next to no input each.
+        // Older sessions stored about one item per such drop, so their counts are drops already
+        const itemsPerDrop = new Map(
+            isPreFixSession(session, MANY_ITEM_DROPS_VERSION)
+                ? []
+                : (itemDetails?.alchemyDetail?.transmuteDropTable || []).map((drop) => [
+                      drop.itemHrid,
+                      dropItemCount(drop),
+                  ])
+        );
         for (const [resultItemHrid, result] of Object.entries(session.results || {})) {
             if (result.isSelfReturn) {
                 selfReturned += result.count || 0;
                 continue;
             }
-            nonSelfReturnOutputs += result.count || 0;
+            nonSelfReturnOutputs += (result.count || 0) / (itemsPerDrop.get(resultItemHrid) ?? 1);
             // A session recorded before results carried the unpriced flag stores an untradeable
             // output as priced at 0; the market can never price it, so no real value means shop value.
             const shopValue =

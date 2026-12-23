@@ -29,7 +29,7 @@ import { dropStampOnCatalystChange, predictedSuccessStamp } from './alchemy-succ
 import { createItemCountLedger, deltasByItem, seedLedgerFromInventory } from './alchemy-item-deltas.js';
 import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
-import { resolveBulk } from './alchemy-cost-record.js';
+import { resolveBulk, dropItemCount } from './alchemy-cost-record.js';
 import { runningAlchemyAction } from './alchemy-running-action.js';
 import { mergeReloadSplitSessions } from './alchemy-session-merge.js';
 import {
@@ -55,17 +55,6 @@ const STORAGE_KEY = 'transmuteSessions';
  */
 function isFromActiveSocket(context) {
     return typeof dataManager.isFromActiveSocket !== 'function' || dataManager.isFromActiveSocket(context);
-}
-
-/**
- * How many items one drop of a transmute table entry hands over, before the bulk multiplier.
- * Every entry the game ships gives a fixed count (`minCount` equal to `maxCount`).
- * @param {{minCount?: number, maxCount?: number}} entry - A `transmuteDropTable` row
- * @returns {number} The count, at least 1
- */
-function dropItemCount(entry) {
-    const average = ((Number(entry?.minCount) || 0) + (Number(entry?.maxCount) || 0)) / 2;
-    return average > 0 ? average : 1;
 }
 
 /**
