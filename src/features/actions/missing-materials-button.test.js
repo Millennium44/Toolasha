@@ -2021,6 +2021,27 @@ describe('the Alchemy panel button', () => {
         whatIf.resetCatalystWhatIf();
     });
 
+    test('the share of the catalysts Conservation keeps is not billed', async () => {
+        const whatIf = await import('../alchemy/alchemy-catalyst-whatif.js');
+        state.items['/items/prime_catalyst'] = { name: 'Prime Catalyst', isTradable: true };
+        mountAlchemyPanel();
+        missingMaterials.initialize();
+        whatIf.setCatalystWhatIf('prime');
+        whatIf.publishCatalystWhatIfResult({
+            itemHrid: MILK,
+            actionType: 'decompose',
+            catalystHrid: '/items/prime_catalyst',
+            successRate: 0.75,
+            keptShare: 0.2,
+        });
+        await vi.advanceTimersByTimeAsync(200);
+
+        // 10 actions x 0.75 success x 80% used up = 6, not the 8 a full use would take
+        expect(button().title).toContain('Prime Catalyst ×6');
+        expect(button().title).toContain('success rate, less the share Conservation keeps.');
+        whatIf.resetCatalystWhatIf();
+    });
+
     test('a catalyst that is also the selected item is billed once, from one stack', async () => {
         const whatIf = await import('../alchemy/alchemy-catalyst-whatif.js');
         const CAT = '/items/prime_catalyst';

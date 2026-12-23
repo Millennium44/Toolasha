@@ -204,6 +204,9 @@ class AlchemyProfitDisplay {
             }, 300);
         };
         dataManager.on('consumables_updated', this.consumablesChangeHandler);
+        // A community, guild, house or scroll buff and a level-up move the rates with nothing on the panel changing
+        dataManager.on('buffs_updated', this.consumablesChangeHandler);
+        dataManager.on('skills_updated', this.consumablesChangeHandler);
 
         // Essence and crate outputs are priced from the expected-value cache; redraw when it fills or refills
         this.expectedValueHandler = () => {
@@ -753,6 +756,7 @@ class AlchemyProfitDisplay {
                           actionType,
                           catalystHrid: whatIf.catalystHrid,
                           successRate: whatIf.data.successRate,
+                          keptShare: whatIf.data.conservation,
                       }
                     : null
             );
@@ -2300,6 +2304,8 @@ class AlchemyProfitDisplay {
 
             if (this.consumablesChangeHandler) {
                 dataManager.off('consumables_updated', this.consumablesChangeHandler);
+                dataManager.off('buffs_updated', this.consumablesChangeHandler);
+                dataManager.off('skills_updated', this.consumablesChangeHandler);
                 this.consumablesChangeHandler = null;
             }
 

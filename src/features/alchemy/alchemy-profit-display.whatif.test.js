@@ -199,6 +199,19 @@ describe('Conservation in the catalyst line', () => {
     });
 });
 
+describe('what the Missing Mats button is told', () => {
+    test('carries the share of catalysts Conservation keeps', async () => {
+        selectTab('Decompose');
+        whatIfState.setCatalystWhatIf('prime');
+        calculator.decompose.mockImplementation((_item, _enh, _live, _tea, _ctx, choice) => ({
+            ...profitData({ successRate: 0.75, catalyst: choice === 'prime' ? PRIME : null }),
+            conservation: 0.2,
+        }));
+        await display.updateDisplay(mountPanel());
+        expect(whatIfState.getCatalystWhatIfResult()).toMatchObject({ successRate: 0.75, keptShare: 0.2 });
+    });
+});
+
 describe('a localized client', () => {
     test('the tab position, not its label or the running action, picks the calculator', async () => {
         selectTab('点金'); // transmute selected on a Chinese strip

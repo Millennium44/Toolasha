@@ -8,7 +8,14 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ data: null, drinks: [], level: 100, personal: {}, equipment: new Map() }));
+const game = vi.hoisted(() => ({
+    data: null,
+    drinks: [],
+    level: 100,
+    personal: {},
+    equipment: new Map(),
+    listeners: {},
+}));
 const book = vi.hoisted(() => ({ prices: {} }));
 const panel = vi.hoisted(() => ({ requirements: [], tab: 'decompose' }));
 
@@ -26,8 +33,8 @@ vi.mock('../../core/data-manager.js', () => {
         getCommunityBuffLevel: () => 0,
         getAchievementBuffFlatBoost: () => 0,
         getPersonalBuffFlatBoost: (_type, buff) => game.personal[buff] || 0,
-        on: () => {},
-        off: () => {},
+        on: (event, listener) => (game.listeners[event] ??= new Set()).add(listener),
+        off: (event, listener) => game.listeners[event]?.delete(listener),
     };
     return { default: new Proxy(impl, { get: (target, key) => (key in target ? target[key] : () => undefined) }) };
 });
@@ -45,7 +52,8 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 vi.mock('../../core/config.js', () => ({
     default: {
-        getSetting: (key) => key === 'actionPanel_showProfitDetail' || key === 'actionPanel_showSpeedTime',
+        getSetting: (key) =>
+            ['alchemy_profitDisplay', 'actionPanel_showProfitDetail', 'actionPanel_showSpeedTime'].includes(key),
         getSettingValue: (_key, fallback) => fallback,
         getPricingModeDisplayLabel: (mode) => mode,
         isFeatureEnabled: () => true,
@@ -279,6 +287,38 @@ describe('no figure for want of a price names the item', () => {
         await display.updateDisplay(mountPanel({ catalyst: 'prime_catalyst' }));
         expect(reason()).toBeNull();
         expect(text()).toContain('Net Profit:');
+    });
+});
+
+describe('a change of character with nothing on the panel moving', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+        display.disable();
+        vi.useRealTimers();
+    });
+
+    const emit = (event) => {
+        for (const listener of game.listeners[event] || []) listener({});
+    };
+
+    test.each([
+        ['skills_updated', 'a level-up', () => (game.level = 9), 'Below Item Level: -9.0%'],
+        ['buffs_updated', 'a scroll', () => (game.personal['/buff_types/rare_find'] = 0.3), 'Rare Find: +30.00%'],
+    ])('%s redraws the figures after %s', async (event, _label, change, expected) => {
+        game.level = 5;
+        display.initialize();
+        mountPanel();
+        display.checkAndUpdateDisplay();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(text()).toContain('Below Item Level: -45.0%');
+
+        change();
+        emit(event);
+        await vi.advanceTimersByTimeAsync(600);
+        expect(text()).toContain(expected);
+
+        display.disable();
+        expect(game.listeners[event].size).toBe(0);
     });
 });
 

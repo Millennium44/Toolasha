@@ -62,7 +62,8 @@ export function getCatalystWhatIfResult() {
 
 /**
  * Published by the profit display after each render.
- * @param {{itemHrid: string, actionType: string, catalystHrid: string, successRate: number}|null} next
+ * @param {{itemHrid: string, actionType: string, catalystHrid: string, successRate: number, keptShare?: number}|null} next
+ *   `keptShare`: the share of the catalysts a success would use up that Conservation keeps (0 when absent)
  */
 export function publishCatalystWhatIfResult(next) {
     const same =
@@ -72,7 +73,8 @@ export function publishCatalystWhatIfResult(next) {
             next.itemHrid === result.itemHrid &&
             next.actionType === result.actionType &&
             next.catalystHrid === result.catalystHrid &&
-            next.successRate === result.successRate);
+            next.successRate === result.successRate &&
+            next.keptShare === result.keptShare);
     if (same) return;
     result = next;
     notify('result');

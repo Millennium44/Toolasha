@@ -1108,13 +1108,15 @@ function queuedAlchemyInput(itemHrid) {
  * The what-if catalyst the profit display computed for exactly this item and tab, if any.
  * @param {string} itemHrid - The selected item
  * @param {string|null} actionType - The selected tab
- * @returns {{catalystHrid: string, successRate: number}|null}
+ * @returns {{catalystHrid: string, successRate: number, keptShare: number}|null}
  */
 function alchemyWhatIfCatalyst(itemHrid, actionType) {
     const result = getCatalystWhatIfResult();
     if (!result?.catalystHrid || result.itemHrid !== itemHrid || result.actionType !== actionType) return null;
     if (!(result.successRate > 0)) return null;
-    return { catalystHrid: result.catalystHrid, successRate: result.successRate };
+    // A success uses a catalyst up unless Conservation keeps it, as the panel's own catalyst line counts them
+    const kept = Math.min(1, Math.max(0, Number(result.keptShare) || 0));
+    return { catalystHrid: result.catalystHrid, successRate: result.successRate, keptShare: kept };
 }
 
 /**
@@ -1126,8 +1128,8 @@ function alchemyWhatIfCatalyst(itemHrid, actionType) {
  * cannot be bought, and the panel's gold summary already shows it.
  *
  * A catalyst picked in the profit display's what-if is a second line. A catalyst
- * is consumed once per success, so its count is an estimate: Repeat × the
- * what-if success rate, rounded up. The equipped catalyst is not billed (as
+ * is consumed once per success, less the share Conservation keeps, so its count is
+ * an estimate: Repeat × the what-if success rate × the share used up, rounded up. The equipped catalyst is not billed (as
  * upstream): the button sizes what the player asked to try.
  *
  * @param {{itemHrid: string, numActions: number, catalyst?: {catalystHrid: string, successRate: number}|null}} ctx
@@ -1146,7 +1148,9 @@ function alchemyMaterials(ctx) {
         },
     ];
     if (ctx.catalyst?.catalystHrid && ctx.catalyst.successRate > 0) {
-        const catalystCount = Math.ceil(numActions * ctx.catalyst.successRate - 1e-9);
+        const catalystCount = Math.ceil(
+            numActions * ctx.catalyst.successRate * (1 - (ctx.catalyst.keptShare || 0)) - 1e-9
+        );
         // The queue tally already holds every queued use of the catalyst, as an item and as a catalyst
         const catalystQueued = ignoreQueue ? 0 : queuedAlchemyInput(ctx.catalyst.catalystHrid);
         if (ctx.catalyst.catalystHrid === ctx.itemHrid) {
@@ -1269,7 +1273,8 @@ function updateAlchemyButton(panel) {
     button.id = ALCHEMY_BUTTON_ID;
     button.dataset.mwiState = stateKey;
     if (ctx.catalyst && button.title) {
-        button.title += '\nCatalyst count is an estimate: Repeat × the what-if success rate.';
+        const kept = ctx.catalyst.keptShare > 0 ? ', less the share Conservation keeps' : '';
+        button.title += `\nCatalyst count is an estimate: Repeat × the what-if success rate${kept}.`;
     }
 
     if (existing) {
