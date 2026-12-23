@@ -14,7 +14,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Upgrade searches skip repeated fights
 
-With Shared seed on, options that come out as the same fight (two items with the same stats, or a combat level listed twice) are simulated once and share the result. Whole searches ran 12 to 28% fewer simulated hours in tests, with identical results.
+With Shared seed on, options that come out as the same fight (two items with the same stats, or the leveling run behind several steps of one combat skill) are simulated once and share the result. Whole searches ran 12 to 28% fewer simulated hours in tests, with identical results.
 
 ### Upgrade searches stop clear losers early
 
