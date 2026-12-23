@@ -384,6 +384,42 @@ describe('combat', () => {
         expect(combatDrinkBuffs()).toHaveLength(1);
     });
 
+    test('a slotted drink is named by its own tier, and a two-buff drink is not dropped', () => {
+        // Shapes as the game data states them: the tiers share a unique, and neither of the stamina
+        // coffee's two uniques names an item
+        const drink = (name, ...uniques) => ({
+            name,
+            consumableDetail: { buffs: uniques.map((u) => ({ uniqueHrid: `/buff_uniques/${u}` })) },
+        });
+        game.items['/items/attack_coffee'] = drink('Attack Coffee', 'attack_coffee');
+        game.items['/items/ultra_attack_coffee'] = drink('Ultra Attack Coffee', 'attack_coffee');
+        game.items['/items/stamina_coffee'] = drink(
+            'Stamina Coffee',
+            'stamina_coffee_max_hp',
+            'stamina_coffee_hp_regen'
+        );
+        game.drinkSlots[COMBAT] = [{ itemHrid: '/items/ultra_attack_coffee' }, { itemHrid: '/items/stamina_coffee' }];
+        fire('new_battle', {
+            players: [
+                {
+                    character: { id: 'me-id' },
+                    combatBuffMap: {
+                        '/buff_uniques/attack_coffee': { typeHrid: '/buff_types/attack_level', flatBoost: 3 },
+                        '/buff_uniques/stamina_coffee_max_hp': { typeHrid: '/buff_types/stamina_level', flatBoost: 1 },
+                        '/buff_uniques/stamina_coffee_hp_regen': { typeHrid: '/buff_types/hp_regen', flatBoost: 0.01 },
+                    },
+                },
+            ],
+        });
+
+        expect(combatDrinkBuffs()).toHaveLength(3);
+        buffBoardPanel.show();
+        expect(card('consumable').textContent).toContain('Ultra Attack Coffee');
+        expect(card('consumable').textContent).toContain('Stamina Coffee');
+        expect(card('consumable').textContent).not.toContain('Stamina Coffee Max Hp');
+        expect(text()).not.toContain(FAILED);
+    });
+
     test('a consumable map that does carry combat is used as it stands', () => {
         game.characterData.consumableActionTypeBuffsMap[COMBAT] = [
             buff('/buff_uniques/channeling_coffee', '/buff_types/cast_speed', { flatBoost: 0.12 }),

@@ -145,29 +145,38 @@ export function buffTypeLabel(typeHrid) {
 /**
  * What granted a buff, in words.
  *
- * A consumable's unique hrid is its item's slug — `/buff_uniques/wisdom_tea`
- * for `/items/wisdom_tea` — so the game's own item name is used where there is
- * one, and the slug in words where there is not (`/buff_uniques/house_efficiency`
- * is a house room, and no item is named after it).
+ * A consumable's unique hrid is not reliably its item's slug. Every tier of a
+ * drink shares one (`/items/ultra_attack_coffee` grants
+ * `/buff_uniques/attack_coffee`), and a drink with two buffs names neither after
+ * itself (`/buff_uniques/stamina_coffee_max_hp`). So the drink slotted for the
+ * action type that states this unique answers first, then the item the slug
+ * names, and the slug in words where there is neither
+ * (`/buff_uniques/house_efficiency` is a house room).
  *
  * @param {string} uniqueHrid - e.g. `/buff_uniques/wisdom_tea`
+ * @param {string} [actionTypeHrid] - Whose drink slots to look in
  * @returns {string}
  */
-export function buffSourceName(uniqueHrid) {
+export function buffSourceName(uniqueHrid, actionTypeHrid) {
     const slug = String(uniqueHrid || '')
         .split('/')
         .pop();
     if (!slug) return '?';
-    const item = dataManager.getItemDetails?.(`/items/${slug}`);
+    const item = consumableFor(uniqueHrid, actionTypeHrid) || dataManager.getItemDetails?.(`/items/${slug}`);
     return item?.name || titleizeHrid(uniqueHrid);
 }
 
 /**
- * The item a buff's unique hrid names, when it names one that is drunk.
+ * The drink a buff's unique hrid comes from, when it comes from one.
  * @param {string} uniqueHrid - e.g. `/buff_uniques/wisdom_tea`
+ * @param {string} [actionTypeHrid] - Whose drink slots to look in
  * @returns {Object|null} The item detail, or null when the unique is not a consumable
  */
-function consumableFor(uniqueHrid) {
+function consumableFor(uniqueHrid, actionTypeHrid) {
+    for (const slot of dataManager.getActionDrinkSlots?.(actionTypeHrid) || []) {
+        const slotted = slot?.itemHrid ? dataManager.getItemDetails?.(slot.itemHrid) : null;
+        if (slotted?.consumableDetail?.buffs?.some((buff) => buff?.uniqueHrid === uniqueHrid)) return slotted;
+    }
     const slug = String(uniqueHrid || '')
         .split('/')
         .pop();
@@ -327,7 +336,7 @@ export function combatDrinkBuffs() {
 
     const drinks = [];
     for (const [uniqueHrid, buff] of Object.entries(buffMap)) {
-        if (!consumableFor(uniqueHrid)) continue;
+        if (!consumableFor(uniqueHrid, COMBAT_ACTION_TYPE)) continue;
         drinks.push({ ...buff, uniqueHrid: buff?.uniqueHrid || uniqueHrid });
     }
     return drinks;
@@ -366,9 +375,10 @@ export function showActionType(actionTypeHrid) {
  * One buff, as three columns: what it boosts, by how much, and what granted it.
  * @param {Object} buff - A buff entry
  * @param {string} [sectionLabel] - The card's title; a source line that only repeats it is left out
+ * @param {string} [actionTypeHrid] - The action type shown, for naming the drink behind a buff
  * @returns {HTMLElement}
  */
-function buffRow(buff, sectionLabel = '') {
+function buffRow(buff, sectionLabel = '', actionTypeHrid) {
     const line = document.createElement('div');
     line.dataset.buffRow = String(buff?.typeHrid || '');
     // The source line hugs its own row (small row gap), and each row is set apart from the next by a rule
@@ -394,7 +404,7 @@ function buffRow(buff, sectionLabel = '') {
 
     line.append(name, size);
 
-    const sourceName = buffSourceName(buff?.uniqueHrid);
+    const sourceName = buffSourceName(buff?.uniqueHrid, actionTypeHrid);
     // Under a card titled with the same source ("Equipment" over "Equipment") the line says nothing new
     if (sourceName.trim().toLowerCase() !== String(sectionLabel).trim().toLowerCase()) {
         const from = document.createElement('div');
@@ -427,7 +437,7 @@ export const buffBoardPanel = createPanel({
         for (const source of sources) {
             const card = panelCard(body, source.label);
             card.dataset.buffSource = source.key;
-            for (const buff of source.buffs) card.appendChild(buffRow(buff, source.label));
+            for (const buff of source.buffs) card.appendChild(buffRow(buff, source.label, shown));
         }
 
         if (shown === COMBAT_ACTION_TYPE && !sources.some((source) => source.key === 'consumable')) {
@@ -451,7 +461,7 @@ function drawCombatDrinks(body) {
     if (drinks.length) {
         const card = panelCard(body, 'Teas & coffees (from the live fight)');
         card.dataset.buffSource = 'consumable';
-        for (const buff of drinks) card.appendChild(buffRow(buff));
+        for (const buff of drinks) card.appendChild(buffRow(buff, '', COMBAT_ACTION_TYPE));
         card.appendChild(
             note('Combat drinks are not in the character buff maps; these are read off your unit in the battle.')
         );
