@@ -644,10 +644,80 @@ describe('binomialTailLikelihood', () => {
         expect(binomialTailLikelihood(50, 100, 0.5)).toBeGreaterThan(0.5);
     });
 
-    test('degenerate predictions surprise nobody', () => {
-        expect(binomialTailLikelihood(5, 10, 0)).toBe(1);
-        expect(binomialTailLikelihood(5, 10, 1)).toBe(1);
+    test('a certain prediction the fights bear out surprises nobody, and one they contradict is impossible', () => {
+        expect(binomialTailLikelihood(10, 10, 1)).toBe(1);
+        expect(binomialTailLikelihood(0, 10, 0)).toBe(1);
+        expect(binomialTailLikelihood(5, 10, 1)).toBe(0);
+        expect(binomialTailLikelihood(5, 10, 0)).toBe(0);
         expect(binomialTailLikelihood(0, 0, 0.5)).toBe(1);
+        expect(binomialTailLikelihood(5, 10, NaN)).toBe(1);
+    });
+
+    test('a room called certain and lost three times in ten is contradicted by both the verdict and the odds', () => {
+        const totals = { a: { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts: 10, clears: 7 } };
+        const [row] = accuracyRows(totals, { predictedFor: () => 1, interval: wilsonInterval });
+        expect(row.verdict).toBe('sim too high');
+        expect(row.likelihood).toBeLessThan(0.05);
+        // No prediction is no claim to be surprised by
+        expect(compareToPrediction(7, 10, null, wilsonInterval).likelihood).toBe(1);
+        expect(compareToPrediction(7, 10, undefined, wilsonInterval).likelihood).toBe(1);
+    });
+});
+
+describe('a sim that won or lost every fight it ran is still a sample', () => {
+    const room = (attempts, clears, predicted, extra = {}) => ({
+        a: { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts, clears, predicted, ...extra },
+    });
+    const only = (totals, options) => accuracyRows(totals, { interval: wilsonInterval, ...options })[0];
+
+    test('one loss in 40 does not contradict it, one win in 40 does not contradict a 0%', () => {
+        for (const row of [only(room(40, 39, 1)), only(room(40, 1, 0))]) {
+            expect(row.verdict).toBe('consistent');
+            expect(row.likelihood).toBeGreaterThan(0.05);
+        }
+    });
+
+    test('a record that bears it out never reads as surprising, however long', () => {
+        for (const row of [only(room(200, 200, 1)), only(room(200, 0, 0))]) {
+            expect(row.verdict).toBe('consistent');
+            expect(row.likelihood).toBe(1);
+        }
+    });
+
+    test('a record far from it still does', () => {
+        const row = only(room(40, 25, 1));
+        expect(row.verdict).toBe('sim too high');
+        expect(row.likelihood).toBeLessThan(0.001);
+    });
+
+    test('the simulated fight count is used when the forecast has one', () => {
+        const live = { predictedFor: () => 1, trialsFor: () => 20_000 };
+        expect(only(room(40, 39, 1), live).likelihood).toBeCloseTo(1 - (1 - 3 / 20_000) ** 40, 6);
+        // A stored rate is not the forecast's, so the forecast's count says nothing about it
+        expect(only(room(40, 39, 1), { ...live, predictedFor: () => null }).simTrials).toBeNull();
+    });
+
+    test('a pool takes its thinnest sim, and an unknown count the fewest a sim runs', () => {
+        const row = (level, simTrials) => ({
+            subjectHrid: '/monsters/imp',
+            kind: 'combat',
+            monster: 'imp',
+            level,
+            attempts: 20,
+            clears: level === 90 ? 19 : 20,
+            predicted: 1,
+            simTrials,
+        });
+        const odds = (rows) => accuracyBySubject(rows, wilsonInterval)[0].likelihood;
+        expect(odds([row(90, 20_000), row(91, 1_000)])).toBeCloseTo(1 - (1 - 3 / 1_000) ** 40, 6);
+        // 3 in 40 allows for the 1 in 40 seen
+        expect(odds([row(90, 20_000), row(91, null)])).toBeGreaterThan(0.5);
+    });
+
+    test('a skilling room worked out at 100% is no sample, so a loss does contradict it', () => {
+        const row = only(room(40, 39, 1, { subjectHrid: '/skills/crafting', kind: 'skilling' }));
+        expect(row.verdict).toBe('sim too high');
+        expect(row.likelihood).toBe(0);
     });
 });
 
@@ -1180,6 +1250,20 @@ describe('putting the headline figures on a scale', () => {
         expect(summary.contestedByChance).toBeGreaterThan(0.5);
     });
 
+    test('a near-certain room fought hundreds of times mirrors its near-impossible twin', () => {
+        // Swapping wins for losses swaps the flags one for one, so the two chances are the same number
+        for (const [attempts, rate] of [
+            [400, 0.99],
+            [400, 0.9],
+            [2000, 0.5],
+        ]) {
+            const high = accuracySummary([row(attempts, 0, rate)], wilsonInterval).contestedByChance;
+            const low = accuracySummary([row(attempts, 0, 1 - rate)], wilsonInterval).contestedByChance;
+            expect(high).toBeGreaterThan(0.01);
+            expect(high).toBeCloseTo(low, 9);
+        }
+    });
+
     test('and is simply absent when nothing was passed to compute it with', () => {
         expect(accuracySummary([row(200, 100, 0.5)]).contestedByChance).toBeNull();
     });
@@ -1198,6 +1282,31 @@ describe('reading the record since a mark', () => {
         successes: 40,
         predictedSuccess: 0.5,
         ...over,
+    });
+
+    test('a cohort retired after the mark is not subtracted from the one that replaced it', () => {
+        const cohort = (version, judged, clears) => ({
+            cohortFingerprintVersion: version,
+            fullKitJudged: judged,
+            fullKitJudgedClears: clears,
+            fullKitExpected: judged * 0.5,
+            fullKitVariance: judged * 0.25,
+        });
+        // 30 fights judged under the old definition when the mark was set, 12 under the current one since
+        const before = { a: bucket({ attempts: 30, clears: 15, ...cohort(FINGERPRINT_VERSION - 1, 30, 15) }) };
+        const now = { a: bucket({ attempts: 42, clears: 23, ...cohort(FINGERPRINT_VERSION, 12, 8) }) };
+
+        expect(totalsSince(now, before).a).toMatchObject({
+            attempts: 12,
+            clears: 8,
+            fullKitJudged: 12,
+            fullKitJudgedClears: 8,
+            fullKitExpected: 6,
+            fullKitVariance: 3,
+        });
+        // Both on one definition: a plain difference, as before
+        const same = { a: bucket({ attempts: 30, clears: 15, ...cohort(FINGERPRINT_VERSION, 5, 3) }) };
+        expect(totalsSince(now, same).a).toMatchObject({ fullKitJudged: 7, fullKitJudgedClears: 5 });
     });
 
     test('the difference between then and now, field by field', () => {

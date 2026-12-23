@@ -747,10 +747,18 @@ export function analyseTrial(
     // "On pace for 12 tiers", "Banked 11" — on a party that had barely cleared
     // one. See {@link waveLadderBase}.
     const bossLadderBase = waveLadderBase(ladderBase, kind === 'combat' ? latest : null, knownWave);
+    // A base backed out of this trial's own totals carries the same party in it; a learned one does not
+    const ladderParty = Number.isFinite(workBase) && workBase > 0 && !(participants > 0) ? null : participants;
     const fromWorkLadder = !completed
         ? ((combatPoolTarget !== null
               ? tierFromWorkTarget({ target: combatPoolTarget, baseWork: ladderBase, participants: 0, kind })
-              : null) ?? tierFromWorkTarget({ target: total, baseWork: bossLadderBase, participants, kind }))
+              : null) ??
+          tierFromWorkTarget({
+              target: total,
+              baseWork: bossLadderBase,
+              participants: ladderParty,
+              kind,
+          }))
         : null;
 
     // A tier the game is stating *now* — the socket's, for the very pool on
@@ -7129,8 +7137,9 @@ class GuildTrials {
         // the observation fallback is skilling-only there for the same reason
         // it is here: a combat record's observations mix both bars' ladders
         const stated = (held?.tiers || []).filter((observation) => Number(observation?.tier) >= 2);
+        const learnedBase = this._workBase(tile);
         const baseWork =
-            this._workBase(tile) ?? (kind === 'skilling' ? baseWorkFromObservations(stated, participants, kind) : null);
+            learnedBase ?? (kind === 'skilling' ? baseWorkFromObservations(stated, participants, kind) : null);
         if (!Number.isFinite(baseWork) || baseWork <= 0) return null;
 
         // A combat card's second bar is the tier's own level-scaled pool and
@@ -7151,8 +7160,11 @@ class GuildTrials {
             kind === 'combat' ? tile.readings?.[0] : null,
             kind === 'combat' ? this._waveCount(tile.name) : null
         );
+        // A learned base has no party in it, so a missing count is unknown rather than none
+        const party = learnedBase !== null && !(participants > 0) ? null : participants;
         return (
-            fromPool ?? tierFromWorkTarget({ target: tile.readings?.[0]?.max, baseWork: bossBase, participants, kind })
+            fromPool ??
+            tierFromWorkTarget({ target: tile.readings?.[0]?.max, baseWork: bossBase, participants: party, kind })
         );
     }
 

@@ -119,6 +119,12 @@ describe('bossEtaMs', () => {
         expect(bossEtaMs(7, 10_000)).toBe(80_000);
     });
 
+    test('a timed boss fight stands in for the last battle only', () => {
+        expect(bossEtaMs(7, 10_000, 30_000)).toBe(100_000);
+        expect(bossEtaMs(0, null, 30_000)).toBe(30_000);
+        expect(bossEtaMs(7, null, 30_000)).toBeNull();
+    });
+
     test('the boss-now edge is still one full average battle, never zero', () => {
         expect(bossEtaMs(0, 10_000)).toBe(10_000);
     });
@@ -140,11 +146,13 @@ describe('formatBossEta', () => {
     test('count plus time once an average exists', () => {
         // 8 battles (7 remaining + 1 for the unfinished current one) * 10s = 80s,
         // which formatEta's 15s-step rounding for sub-10-minute estimates settles to 1m15s
-        expect(formatBossEta({ battlesRemaining: 7, isBossNow: false }, 10_000)).toBe('7 to boss · ~1m 15s left');
+        expect(formatBossEta({ battlesRemaining: 7, isBossNow: false }, 10_000, 10_000)).toBe(
+            '7 to boss · ~1m 15s left'
+        );
     });
 
     test('boss-now with an average shows non-zero time left, never "0s"', () => {
-        expect(formatBossEta({ battlesRemaining: 0, isBossNow: true }, 10_000)).toBe('boss now · ~10s left');
+        expect(formatBossEta({ battlesRemaining: 0, isBossNow: true }, 10_000, 30_000)).toBe('boss now · ~30s left');
     });
 });
 

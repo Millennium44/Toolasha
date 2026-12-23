@@ -355,6 +355,8 @@ class MarketHistoryAPI {
         this.volumeFailures = 0;
         this.volumeCooldownStreak = 0;
         this.volumeCooldownUntil = 0;
+        /** `Date.now()` of the most recent volume failure, so a stale one cannot pair with a fresh one */
+        this.lastVolumeFailureAt = 0;
     }
 
     /** @returns {boolean} Whether history may be fetched at all */
@@ -520,18 +522,14 @@ class MarketHistoryAPI {
                 // The setting or the source changed while the volume was in flight: this answer belongs to
                 // a variant that is no longer the one asked for, so it is not filed under that variant's key.
                 if (this.enabled && this.isCurrent(source)) this.remember(key, merged);
-                this.consecutiveFailures = 0;
-                this.cooldownStreak = 0;
+                this.noteSuccess(source.key);
                 return merged;
             }
             this.remember(key, rows);
-            // A working request is the only evidence the pool is healthy again;
-            // both counters exist to be cleared by exactly this.
-            this.consecutiveFailures = 0;
-            this.cooldownStreak = 0;
+            this.noteSuccess(source.key);
             return rows;
         } catch (error) {
-            this.noteFailure(error);
+            this.noteFailure(error, source.key);
             return null;
         } finally {
             clearTimeout(timeout);
@@ -618,19 +616,37 @@ class MarketHistoryAPI {
             this.remember(key, payload);
             return payload;
         } catch (error) {
-            this.volumeFailures += 1;
-            if (this.volumeFailures >= FAILURE_THRESHOLD) {
-                this.volumeCooldownStreak += 1;
-                this.volumeFailures = 0;
-                this.volumeCooldownUntil =
-                    Date.now() + Math.min(COOLDOWN_BASE_MS * 2 ** (this.volumeCooldownStreak - 1), COOLDOWN_MAX_MS);
-            }
-            console.error('[MooketHistory] Fetching mooket II volume failed:', error);
+            this.noteVolumeFailure(error);
             return null;
         } finally {
             clearTimeout(timeout);
             endTurn(false);
         }
+    }
+
+    /**
+     * Count a failed volume side-lookup toward its own cool-down, by the rules {@link noteFailure} applies
+     * to the read source: later failures of a burst that already tripped it are echoes, and only failures
+     * inside one {@link FAILURE_WINDOW_MS} add up.
+     *
+     * @param {Error} error - What the failed request threw
+     * @returns {void}
+     */
+    noteVolumeFailure(error) {
+        const now = Date.now();
+        if (now < this.volumeCooldownUntil) return;
+
+        if (this.lastVolumeFailureAt && now - this.lastVolumeFailureAt > FAILURE_WINDOW_MS) this.volumeFailures = 0;
+        this.lastVolumeFailureAt = now;
+
+        this.volumeFailures += 1;
+        console.error('[MooketHistory] Fetching mooket II volume failed:', error);
+        if (this.volumeFailures < FAILURE_THRESHOLD) return;
+
+        this.volumeCooldownStreak += 1;
+        this.volumeFailures = 0;
+        this.volumeCooldownUntil =
+            now + Math.min(COOLDOWN_BASE_MS * 2 ** (this.volumeCooldownStreak - 1), COOLDOWN_MAX_MS);
     }
 
     /**
@@ -736,6 +752,19 @@ class MarketHistoryAPI {
     }
 
     /**
+     * Clear the failure counters: a working request is the only evidence the pool is healthy again.
+     * An answer from a pool the counters no longer describe says nothing about the one they do.
+     *
+     * @param {string} sourceKey - The pool that answered
+     * @returns {void}
+     */
+    noteSuccess(sourceKey) {
+        if (sourceKey !== this.backoffSourceKey) return;
+        this.consecutiveFailures = 0;
+        this.cooldownStreak = 0;
+    }
+
+    /**
      * Count a failed request toward the shared cool-down, and engage it once
      * {@link FAILURE_THRESHOLD} is reached.
      *
@@ -747,10 +776,15 @@ class MarketHistoryAPI {
      * than restarting the doubling or logging again, which is what would turn
      * one bad run into a wall of "backing off" lines instead of one.
      *
+     * A request sent before the source was switched can fail after it; that is the old pool's failure and is
+     * not counted against the new one.
+     *
      * @param {Error} error - What the failed request threw
+     * @param {string} sourceKey - The pool it was sent to
      * @returns {void}
      */
-    noteFailure(error) {
+    noteFailure(error, sourceKey) {
+        if (sourceKey !== this.backoffSourceKey) return;
         const now = Date.now();
         if (now < this.cooldownUntil) return;
 

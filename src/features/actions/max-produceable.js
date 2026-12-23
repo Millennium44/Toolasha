@@ -43,6 +43,9 @@ import {
     tileScrollMarker,
 } from './tile-scrolls.js';
 
+/** The Craft toggle: a recipe's upgrade item is priced at its crafting cost when that is cheaper */
+const CRAFT_UPGRADE_SETTING = 'profitCalc_craftUpgradeItems';
+
 /**
  * Action type constants for classification
  */
@@ -105,6 +108,7 @@ class MaxProduceable {
         this.DEBOUNCE_DELAY = 300; // 300ms debounce for event handlers
         this.timerRegistry = createTimerRegistry();
         this.resizeObserver = null;
+        this.tabRevealObserver = null; // Watches the hidden skill tabs that hold tiles waiting to be drawn
     }
 
     /**
@@ -180,6 +184,7 @@ class MaxProduceable {
             ...PATIENT_TICK_SETTING_KEYS,
             IRONCOW_VALUATION_SETTING,
             SELL_TAX_SETTING,
+            CRAFT_UPGRADE_SETTING,
             'actions_artisanMaterialMode',
         ]) {
             config.onSettingChange(key, this.pricingModeHandler);
@@ -484,7 +489,7 @@ class MaxProduceable {
      * @param {HTMLElement} actionPanel - The action panel element
      * @param {Map} inventoryIndex - Inventory index map (optional)
      */
-    async updateCount(actionPanel, inventoryIndex = null) {
+    async updateCount(actionPanel, inventoryIndex = null, { holdRedraw = false } = {}) {
         const data = this.actionElements.get(actionPanel);
 
         if (!data) {
@@ -498,6 +503,7 @@ class MaxProduceable {
 
             if (maxCrafts === null) {
                 data.displayElement.style.display = 'none';
+                data.maxCrafts = null;
                 data.lastHtml = null; // Force the next render to rewrite and re-show the element
                 this.syncStatsLayout(actionPanel, data.displayElement);
                 return;
@@ -562,6 +568,27 @@ class MaxProduceable {
             simulated: isSimulated,
         });
 
+        // Calculate exp/hr using shared utility
+        const expPerHour = started.exp?.expPerHour || null;
+
+        // Stored before the hiding below: the best-action pass also compares tiles the text filter hides,
+        // and one without these figures would leave no tile marked best
+        if (data.displayElement) {
+            const realExpPerHour = isSimulated
+                ? runWithoutScrolls(actionDetails.type, () => calculateExpPerHour(data.actionHrid))?.expPerHour || null
+                : expPerHour;
+            data.maxCrafts = maxCrafts;
+            data.expPerHour = expPerHour;
+            data.hasMissingPrices = hasMissingPrices;
+            data.outputPriceEstimated = outputPriceEstimated;
+            actionPanelSort.updateExpPerHour(
+                actionPanel,
+                expPerHour,
+                isSimulated ? { cachedExpPerHour: realExpPerHour } : {}
+            );
+            paintTileScrollMark(data.displayElement, simulated);
+        }
+
         // Check if we should hide actions with negative profit (unless pinned)
         const hideNegativeProfit = config.getSetting('actionPanel_hideNegativeProfit');
         const isPinned = actionPanelSort.isPinned(data.actionHrid);
@@ -589,11 +616,25 @@ class MaxProduceable {
             return;
         }
 
-        // Calculate exp/hr using shared utility
-        const expPerHour = started.exp?.expPerHour || null;
-        const realExpPerHour = isSimulated
-            ? runWithoutScrolls(actionDetails.type, () => calculateExpPerHour(data.actionHrid))?.expPerHour || null
-            : expPerHour;
+        // A bulk pass rewrites the tiles already showing lines together, with their marks and blended Eff. XP
+        if (holdRedraw && data.displayElement.firstElementChild) {
+            data.held = true;
+            return;
+        }
+        this.renderStats(actionPanel, data);
+    }
+
+    /**
+     * Draw a production tile's stat lines from its stored figures and size them to fit. A tile in a hidden
+     * tab is drawn when the tab is shown.
+     * @param {HTMLElement} actionPanel - Action panel container
+     * @param {Object} data - Stored action data
+     */
+    renderStats(actionPanel, data) {
+        if (this.deferWhileHidden(actionPanel, data)) return;
+        data.stale = false;
+
+        const { maxCrafts, profitPerHour, expPerHour, hasMissingPrices, outputPriceEstimated, excludeSellTax } = data;
 
         // Color coding for "Can produce"
         let canProduceColor;
@@ -605,19 +646,6 @@ class MaxProduceable {
             canProduceColor = config.COLOR_PROFIT; // Green - plenty of materials
         }
 
-        // Store metrics for best action comparison
-        data.maxCrafts = maxCrafts;
-        data.profitPerHour = resolvedProfitPerHour;
-        data.expPerHour = expPerHour;
-        data.hasMissingPrices = hasMissingPrices;
-        data.outputPriceEstimated = outputPriceEstimated;
-        actionPanelSort.updateExpPerHour(
-            actionPanel,
-            expPerHour,
-            isSimulated ? { cachedExpPerHour: realExpPerHour } : {}
-        );
-        paintTileScrollMark(data.displayElement, simulated);
-
         // Build display HTML using .mwi-action-stat-line divs so fitLineFontSizes
         // can size each line immediately — avoids the multi-second flash of tiny
         // unsized text that occurred when sizing was deferred to addBestActionIndicators.
@@ -625,7 +653,7 @@ class MaxProduceable {
         const showProfit = config.getSetting('actionPanel_showProfitPerHour_production');
         const showExp = config.getSetting('actionPanel_showExpPerHour_production');
 
-        const scrollMark = tileScrollMarker(simulated);
+        const scrollMark = tileScrollMarker(data.simulatedScrolls);
         let html = '';
 
         if (showMaxProduceable) {
@@ -637,12 +665,12 @@ class MaxProduceable {
             if (hasMissingPrices) {
                 html += `<div class="mwi-action-stat-line" style="white-space: nowrap;">`;
                 html += `<span data-stat="profit" style="color: ${config.SCRIPT_COLOR_ALERT};">Profit/hr: -- ⚠</span></div>`;
-            } else if (resolvedProfitPerHour !== null) {
-                const profitColor = resolvedProfitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
-                const profitSign = resolvedProfitPerHour >= 0 ? '' : '-';
+            } else if (profitPerHour !== null) {
+                const profitColor = profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
+                const profitSign = profitPerHour >= 0 ? '' : '-';
                 const estimatedNote = outputPriceEstimated ? ' ⚠' : '';
                 html += `<div class="mwi-action-stat-line" style="white-space: nowrap;">`;
-                html += `<span data-stat="profit"${sellTaxTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(resolvedProfitPerHour))}${estimatedNote}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
+                html += `<span data-stat="profit"${sellTaxTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(profitPerHour))}${estimatedNote}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
             }
         }
 
@@ -655,7 +683,7 @@ class MaxProduceable {
             showProfit &&
             showExp &&
             !hasMissingPrices &&
-            resolvedProfitPerHour !== null &&
+            profitPerHour !== null &&
             expPerHour !== null &&
             expPerHour > 0
         ) {
@@ -669,14 +697,59 @@ class MaxProduceable {
             return;
         }
         data.lastHtml = html;
+        const showing =
+            Boolean(data.displayElement.firstElementChild) && data.displayElement.style.visibility !== 'hidden';
         data.displayElement.innerHTML = html;
         if (!html) {
             data.displayElement.style.display = 'none';
             return;
         }
         data.displayElement.style.display = 'block';
-        data.displayElement.style.visibility = 'hidden';
+        // Only a first draw hides until sized: lines already showing are never blanked by a redraw
+        if (!showing) data.displayElement.style.visibility = 'hidden';
         this.fitLineFontSizes(actionPanel, data.displayElement);
+    }
+
+    /**
+     * Put off drawing a tile that sits in a hidden tab: its figures are kept, and the tab is watched so the
+     * tile is drawn when it is shown. Asked of the class on the tab, so no layout is read.
+     * @param {HTMLElement} actionPanel - Action panel container
+     * @param {Object} data - Stored action data
+     * @returns {boolean} True when the tile is hidden and must not be drawn now
+     */
+    deferWhileHidden(actionPanel, data) {
+        const hiddenTab = actionPanel.closest('[class*="TabPanel_hidden"]');
+        if (!hiddenTab) return false;
+        data.stale = true;
+        if (!this.tabRevealObserver) {
+            this.tabRevealObserver = new MutationObserver((mutations) => this.drawRevealedTiles(mutations));
+        }
+        this.tabRevealObserver.observe(hiddenTab, { attributes: true, attributeFilter: ['class'] });
+        return true;
+    }
+
+    /**
+     * Draw the tiles of a tab that has just been shown. Runs from the MutationObserver, so before the next
+     * paint: the tab never appears with the figures or the best marks it was hidden with.
+     * @param {MutationRecord[]} mutations - Class changes on watched tabs
+     */
+    drawRevealedTiles(mutations) {
+        const shown = mutations
+            .map((mutation) => mutation.target)
+            .filter((tab) => !tab.matches('[class*="TabPanel_hidden"]'));
+        if (!shown.length) return;
+
+        let drew = false;
+        for (const [actionPanel, data] of this.actionElements.entries()) {
+            // `maxCrafts` is absent until the tile's first figures are in (that update draws it), and null
+            // when there is no count to show
+            if (!data.stale || !data.displayElement || data.maxCrafts == null) continue;
+            if (!shown.some((tab) => tab.contains(actionPanel))) continue;
+            this.renderStats(actionPanel, data);
+            drew = true;
+        }
+        // Now, not with the next update: the blended Eff. XP line and the marks come from this pass
+        if (drew) this.addBestActionIndicators();
     }
 
     /**
@@ -706,7 +779,7 @@ class MaxProduceable {
         let sliceStart = performance.now();
         for (const actionPanel of [...this.actionElements.keys()]) {
             if (document.body.contains(actionPanel)) {
-                await this.updateCount(actionPanel, inventoryIndex);
+                await this.updateCount(actionPanel, inventoryIndex, { holdRedraw: true });
                 if (performance.now() - sliceStart > 10) {
                     await yieldToBrowser();
                     sliceStart = performance.now();
@@ -729,6 +802,13 @@ class MaxProduceable {
                 this.actionElements.delete(actionPanel);
                 actionPanelSort.unregisterPanel(actionPanel);
             }
+        }
+
+        // Written and marked in one task, so no tile is painted with its own XP on the Eff. line meanwhile
+        for (const [actionPanel, data] of this.actionElements.entries()) {
+            if (!data.held) continue;
+            data.held = false;
+            if (data.maxCrafts != null && document.body.contains(actionPanel)) this.renderStats(actionPanel, data);
         }
 
         // Find best actions and add indicators
@@ -758,6 +838,8 @@ class MaxProduceable {
             if (!document.body.contains(actionPanel) || !data.displayElement) {
                 continue;
             }
+            // Hidden for its loss: a mark on it would be seen by nobody and missing from the tiles shown
+            if (actionPanel.dataset.mwiProfitHidden) continue;
 
             const { profitPerHour, expPerHour, hasMissingPrices, outputPriceEstimated } = data;
             const unreliablePrice = hasMissingPrices || outputPriceEstimated;
@@ -790,6 +872,8 @@ class MaxProduceable {
             if (!document.body.contains(actionPanel) || !data.displayElement) {
                 continue;
             }
+            // Hidden for its loss: a mark on it would be seen by nobody and missing from the tiles shown
+            if (actionPanel.dataset.mwiProfitHidden) continue;
 
             const { profitPerHour, expPerHour, hasMissingPrices, outputPriceEstimated } = data;
             const unreliablePrice = hasMissingPrices || outputPriceEstimated;
@@ -843,6 +927,9 @@ class MaxProduceable {
             const isBestProfit = bestProfitPanels.includes(actionPanel);
             const isBestExp = bestExpPanels.includes(actionPanel);
             const isBestOverall = bestOverallPanels.includes(actionPanel);
+
+            // A tile in a hidden tab still counts towards the best above; it is drawn when the tab is shown
+            if (this.deferWhileHidden(actionPanel, data)) continue;
 
             const profitSpan = data.displayElement.querySelector('[data-stat="profit"]');
             if (profitSpan) {
@@ -932,11 +1019,10 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
         const rawWidth = panelWidth || fallbackWidth;
         const availableWidth = Math.max(0, rawWidth - 16);
         if (!availableWidth) {
+            // Shown unsized while waiting: four retries are a quarter of a second of blank tile otherwise
+            displayElement.style.visibility = '';
             if (retries > 0) {
                 setTimeout(() => this.fitLineFontSizes(actionPanel, displayElement, retries - 1), 60);
-            } else {
-                // Out of retries — reveal anyway so it's never permanently hidden.
-                displayElement.style.visibility = '';
             }
             return;
         }
@@ -1035,6 +1121,8 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
     syncAllStatsLayouts() {
         for (const [actionPanel, data] of this.actionElements.entries()) {
             if (!document.body.contains(actionPanel) || !data.displayElement) continue;
+            // No height to read in a hidden tab; the draw on reveal syncs it
+            if (actionPanel.closest('[class*="TabPanel_hidden"]')) continue;
             this.scheduleStatsLayoutSync(actionPanel, data.displayElement);
         }
     }
@@ -1089,6 +1177,8 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             this.resizeObserver.disconnect();
             this.resizeObserver = null;
         }
+        this.tabRevealObserver?.disconnect();
+        this.tabRevealObserver = null;
 
         // CRITICAL: Remove injected DOM elements BEFORE clearing Maps
         // This prevents detached SVG elements from accumulating
@@ -1164,6 +1254,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
                     ...PATIENT_TICK_SETTING_KEYS,
                     IRONCOW_VALUATION_SETTING,
                     SELL_TAX_SETTING,
+                    CRAFT_UPGRADE_SETTING,
                     'actions_artisanMaterialMode',
                 ]) {
                     config.offSettingChange(key, this.pricingModeHandler);

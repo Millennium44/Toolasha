@@ -1733,6 +1733,60 @@ describe('per-character fight outcomes', () => {
         expect(labyrinthClearRate.observedOutcome('/monsters/wark', 200)).toMatchObject({ attempts: 1, clears: 1 });
     });
 
+    test('a room lost before a reload and shrouded in the first update after it is no win', async () => {
+        const run = (room, shroudCount) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            isActive: true,
+            torchCount: 40,
+            shroudCount,
+            roomData: [[room]],
+        });
+        const lost = { monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount: 1 };
+        const cleared = { roomType: '', recommendedLevel: 0, isCleared: true };
+        await labyrinthClearRate.recordOutcomes(run(lost, 3));
+
+        // The reload: memory goes, the login carries the run as it stands
+        labyrinthClearRate.forgetOutcomes();
+        dataManagerMock.characterData = { labyrinth: run(lost, 3) };
+        onTestFinished(() => {
+            // The mocked observer hands back no unsubscribe
+            labyrinthClearRate.unregisterHandlers = [];
+            labyrinthClearRate.disable();
+            dataManagerMock.characterData = null;
+        });
+        labyrinthClearRate.initialize();
+        await labyrinthClearRate.recordOutcomes(run(cleared, 2));
+
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+    });
+
+    test('a room won by torch in the first update after a reload is still a win', async () => {
+        const run = (room, torchCount) => ({
+            startedAt: '2026-11-02T00:09:55.006Z',
+            currentFloor: 3,
+            isActive: true,
+            torchCount,
+            shroudCount: 3,
+            roomData: [[room]],
+        });
+        const entered = { monsterHrid: '/monsters/imp', recommendedLevel: 200, entryCount: 1 };
+        await labyrinthClearRate.recordOutcomes(run(entered, 40));
+
+        labyrinthClearRate.forgetOutcomes();
+        dataManagerMock.characterData = { labyrinth: run(entered, 40) };
+        onTestFinished(() => {
+            // The mocked observer hands back no unsubscribe
+            labyrinthClearRate.unregisterHandlers = [];
+            labyrinthClearRate.disable();
+            dataManagerMock.characterData = null;
+        });
+        labyrinthClearRate.initialize();
+        await labyrinthClearRate.recordOutcomes(run({ roomType: '', recommendedLevel: 0, isCleared: true }, 40));
+
+        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 1 });
+    });
+
     test('a reset is the one overwrite: it drops what is stored', async () => {
         db.map.set('settings:labyrinthFightOutcomes_me', {
             version: 2,
@@ -6115,6 +6169,35 @@ describe('formulas across the widened ±1000 threshold range', () => {
             'time'
         );
         expect(tip).toContain('Success = 0.8 × (1 + 10.0% + 20.0% gear) = 100.0% (limited to 5%–100%)');
+    });
+
+    test.each([
+        ['above the character', 21, 0.7, true],
+        ['far below, held to 100%', -80, 0.8, false],
+    ])('the skilling tooltip prints the terms its success chance was built with: %s', (_, threshold, base, onTest) => {
+        server.test = onTest;
+        onTestFinished(() => {
+            server.test = true;
+            metrics.mockRestore();
+        });
+        dataManagerMock.getSkills.mockImplementation(() => [{ skillHrid: '/skills/milking', level: 100 }]);
+        const metrics = vi.spyOn(labyrinthClearRate, 'getSkillingMetrics').mockImplementation(() => ({
+            ...zeroMetrics(),
+            skillLevelBonus: 3,
+            successBonus: 0.05,
+        }));
+        const room = Math.floor(labyrinthClearRate.getEffectiveLevel('/skills/milking') + threshold - 1);
+        const gap = 103 - room;
+        const level = gap * (gap >= 0 ? 0.005 : 0.01);
+        const raw = base * (1 + level + 0.05);
+
+        const tip = labyrinthClearRate._recommendationTooltip('/skills/milking', { threshold }, 0, 'note', 'time');
+
+        expect(tip).toContain('Effective level 103 = base 100 + 3 buffs');
+        expect(tip).toContain(
+            `Success = ${base} × (1 ${level >= 0 ? '+' : '−'} ${Math.abs(level * 100).toFixed(1)}% + 5.0% gear) = ` +
+                `${(Math.min(1, raw) * 100).toFixed(1)}%${raw > 1 ? ' (limited to 5%–100%)' : ''}\n`
+        );
     });
 
     test('computeEnhancingClear reports the terms its success chance is made of', () => {

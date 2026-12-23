@@ -162,6 +162,15 @@ const RULES = {
 };
 
 /**
+ * Weapons already resolved, per item table.
+ *
+ * The answer is a scan of every item in the game, asked for once per row on every redraw of the damage
+ * boards. The game's table is replaced whole and never edited, so an answer lasts as long as its table.
+ * @type {WeakMap<Object, Map<string, {hrid: string, name: string, itemLevel: number}|null>>}
+ */
+const resolved = new WeakMap();
+
+/**
  * The weapon that stands for one class bucket.
  *
  * @param {string} bucketKey - A key of `CLASS_BUCKETS` from `class-inference.js`
@@ -177,6 +186,23 @@ export function classWeapon(
     const rule = RULES[bucketKey];
     if (!rule || !itemDetailMap) return null;
 
+    let answers = resolved.get(itemDetailMap);
+    if (!answers) resolved.set(itemDetailMap, (answers = new Map()));
+    const key = [bucketKey, style || '', Boolean(curse), weaponHrid || ''].join('|');
+    if (!answers.has(key)) answers.set(key, findClassWeapon(rule, itemDetailMap, { style, curse, weaponHrid }));
+    const found = answers.get(key);
+    return found && { ...found };
+}
+
+/**
+ * The scan behind {@link classWeapon}.
+ *
+ * @param {Object} rule - The bucket's entry in {@link RULES}
+ * @param {Object} itemDetailMap - Game data
+ * @param {{style: string, curse: boolean, weaponHrid: string|null}} seen - What the verdict carries
+ * @returns {{hrid: string, name: string, itemLevel: number}|null}
+ */
+function findClassWeapon(rule, itemDetailMap, { style, curse, weaponHrid }) {
     // The wielded weapon, when known, names the kind to draw: its own style
     // for melee, bow or crossbow for ranged
     const weapon = weaponHrid ? candidate(weaponHrid, itemDetailMap[weaponHrid]) : null;

@@ -60,6 +60,22 @@ function decimateForChart(labels, durations) {
     return { labels: outLabels, durations: outDurations };
 }
 
+/**
+ * The average, fastest and slowest lines of the chart. A record of no length keeps its point, but is no time: it
+ * is left out of all three.
+ *
+ * `minMaxOf`, not a spread into Math.min/max: see its own doc for why a large enough run history (a JSON backup
+ * import folded into years of live history) makes the spread throw a RangeError instead.
+ * @param {Array<number>} durations - Every plotted run's minutes
+ * @returns {{avgDuration: number, fastestDuration: number, slowestDuration: number}} Zeros when no run has a length
+ */
+function timeLines(durations) {
+    const timed = durations.filter((minutes) => minutes > 0);
+    if (timed.length === 0) return { avgDuration: 0, fastestDuration: 0, slowestDuration: 0 };
+    const { min: fastestDuration, max: slowestDuration } = minMaxOf(timed);
+    return { avgDuration: timed.reduce((a, b) => a + b, 0) / timed.length, fastestDuration, slowestDuration };
+}
+
 class DungeonTrackerUIChart {
     constructor(state, formatTimeFunc) {
         this.state = state;
@@ -169,11 +185,7 @@ class DungeonTrackerUIChart {
         const durations = filteredRuns.map((r) => (r.duration || r.totalTime || 0) / 60000); // Convert to minutes
 
         // Calculate stats over the FULL list, before any decimation for plotting
-        const avgDuration = durations.reduce((a, b) => a + b, 0) / durations.length;
-        // minMaxOf, not a spread into Math.min/max — see its own doc for why a
-        // large enough run history (a JSON backup import folded into years of
-        // live history) makes the spread throw a RangeError instead
-        const { min: fastestDuration, max: slowestDuration } = minMaxOf(durations);
+        const { avgDuration, fastestDuration, slowestDuration } = timeLines(durations);
 
         // Bound what actually reaches Chart.js — see decimateForChart's doc
         const plotted = decimateForChart(labels, durations);
@@ -475,11 +487,7 @@ class DungeonTrackerUIChart {
         const labels = filteredRuns.map((_, i) => `Run ${i + 1}`);
         const durations = filteredRuns.map((r) => (r.duration || r.totalTime || 0) / 60000);
 
-        const avgDuration = durations.reduce((a, b) => a + b, 0) / durations.length;
-        // minMaxOf, not a spread into Math.min/max — see its own doc for why a
-        // large enough run history (a JSON backup import folded into years of
-        // live history) makes the spread throw a RangeError instead
-        const { min: fastestDuration, max: slowestDuration } = minMaxOf(durations);
+        const { avgDuration, fastestDuration, slowestDuration } = timeLines(durations);
 
         // Bound what actually reaches Chart.js — see decimateForChart's doc
         const plotted = decimateForChart(labels, durations);

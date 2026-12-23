@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
     extraBuffsSeen: null,
 }));
 
+// The live map the seal also sits on: read beside the DTO, it would count twice
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         get characterData() {
@@ -44,10 +45,6 @@ vi.mock('./combat-sim-adapter.js', () => ({
 
 vi.mock('./combat-sim-runner.js', () => ({
     buildExtraBuffs: () => [{ typeHrid: '/buff_types/wisdom', flatBoost: 0.05, ratioBoost: 0 }],
-}));
-
-vi.mock('./engine/extra-buffs.js', () => ({
-    buildPlayerExtraBuffs: (shared) => shared,
 }));
 
 vi.mock('./engine/game-data.js', () => ({ setGameData: vi.fn() }));
@@ -76,7 +73,14 @@ function fakePlayer({ abilityHaste = 0, castSpeed = 0, attackLevel = 1, drinks =
         generatePermanentBuffs() {
             mocks.extraBuffsSeen = this.extraBuffs;
         },
-        clearBuffs() {},
+        // The engine folds every permanent cast-speed buff into the combat stats here
+        clearBuffs() {
+            for (const buff of this.extraBuffs) {
+                if (buff.typeHrid === '/buff_types/cast_speed') {
+                    this.combatDetails.combatStats.castSpeed += buff.flatBoost;
+                }
+            }
+        },
     };
 }
 
@@ -134,10 +138,15 @@ describe('getCurrentAbilityTimingStats', () => {
         expect(getCurrentAbilityTimingStats()).toEqual({ abilityHaste: 12, castSpeed: 0.3, attackLevel: 90 });
     });
 
-    test('adds the equipped drinks and the live seal cast speed the reconstruction cannot model', () => {
-        // Channeling Coffee's cast speed comes from the reconstructed player's own
-        // equipped drinks (Consumable's static buff definition), not a live map —
-        // see the next test for why.
+    test('adds the equipped drinks, and counts an active cast speed seal once', () => {
+        // The DTO names the active seal, and the player's extra buffs carry its
+        // +15% from there. Channeling Coffee's 12% comes from the equipped drink.
+        mocks.dto = { hrid: 'player1', scrollBuffs: ['/buff_types/cast_speed'] };
+        mocks.characterData = {
+            personalActionTypeBuffsMap: {
+                '/action_types/combat': [{ typeHrid: '/buff_types/cast_speed', flatBoost: 0.15 }],
+            },
+        };
         mocks.playerFactory = () =>
             fakePlayer({
                 castSpeed: 0.1,
@@ -150,13 +159,8 @@ describe('getCurrentAbilityTimingStats', () => {
                     null,
                 ],
             });
-        mocks.characterData = {
-            personalActionTypeBuffsMap: {
-                '/action_types/combat': [{ typeHrid: '/buff_types/cast_speed', flatBoost: 0.03 }],
-            },
-        };
 
-        expect(getCurrentAbilityTimingStats().castSpeed).toBeCloseTo(0.25, 10);
+        expect(getCurrentAbilityTimingStats().castSpeed).toBeCloseTo(0.37, 10);
     });
 
     test('the drink boost comes from the equipped drink, not consumableActionTypeBuffsMap', () => {

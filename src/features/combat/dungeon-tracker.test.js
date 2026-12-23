@@ -2614,6 +2614,23 @@ describe('rebuilding history from the chat log', () => {
         });
     });
 
+    test('a browser that writes "pm" in lowercase backfills the same run', async () => {
+        chatLog([
+            { text: '[08/04 10:00:00 pm] Battle started: Chimerical Den' },
+            { text: '[08/04 10:00:05 pm] Key counts: [Alice - 12], [Bob - 8]' },
+            { text: '[08/04 10:04:37 p.m.] Key counts: [Alice - 11], [Bob - 7]' },
+        ]);
+
+        const result = await tracker.backfillFromChatHistory();
+
+        expect(result.runsAdded).toBe(1);
+        expect(game.savedRuns[0].run).toEqual({
+            timestamp: at(22, 0, 5).toISOString(),
+            duration: 272_000,
+            dungeonName: 'Chimerical Den',
+        });
+    });
+
     test('a backfilled run of the dungeon being run now gets its dungeon, and never a guessed tier', async () => {
         // Chat carries no tier, and the dungeon running when Backfill is pressed
         // (here Chimerical Den T2) says nothing about which tier an older run was.
@@ -4365,6 +4382,22 @@ describe('reading a DOM chat stamp on a day-first client', () => {
             await flush();
 
             expect(tracker.firstKeyCountTimestamp).toBe(new Date(2027, 11, 31, 23, 58, 0).getTime());
+        });
+
+        test('a lowercase "pm" stamp anchors the run like any other', async () => {
+            vi.setSystemTime(new Date(2028, 2, 4, 23, 58, 0));
+            beTracking();
+            tracker.recentChatMessages = [];
+            chatLog([
+                '[4/3 11:50:00 pm] Battle started: Chimerical Den',
+                '[4/3 11:52:47 pm] Key counts: [Alice - 12], [Bob - 8]',
+            ]);
+
+            tracker.scanExistingChatMessages();
+            await flush();
+
+            expect(tracker.battleStartedTimestamp).toBe(new Date(2028, 2, 4, 23, 50, 0).getTime());
+            expect(tracker.firstKeyCountTimestamp).toBe(new Date(2028, 2, 4, 23, 52, 47).getTime());
         });
 
         test('a month-first client reads the same stamp as it always did', async () => {

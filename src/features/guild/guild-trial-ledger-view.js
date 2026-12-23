@@ -242,7 +242,12 @@ export async function refreshLedgerView() {
                 .trim()
                 .toLowerCase();
             if (!key) continue;
-            kits[key] = { name: entry.name, abilities: entry.abilities || [], stats: entry.stats || null };
+            kits[key] = {
+                name: entry.name,
+                abilities: entry.abilities || [],
+                abilitiesAuthoritative: entry.abilitiesAuthoritative === true,
+                stats: entry.stats || null,
+            };
         }
         state.loadouts = kits;
     } catch (error) {

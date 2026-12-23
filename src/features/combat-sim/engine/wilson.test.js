@@ -117,6 +117,16 @@ describe('hasConverged threshold mode', () => {
         expect(hasConverged(45, 50, rule)).toBe(true);
     });
 
+    test('a 100% bar is settled by one loss, and an unbeaten run keeps going to its cap', () => {
+        const rule = { decideAgainst: 1, minTrials: 40, maxTrials: 4000 };
+        expect(hasConverged(39, 40, rule)).toBe(true);
+        expect(hasConverged(0, 40, rule)).toBe(true);
+        expect(hasConverged(10, 20, rule)).toBe(false);
+        expect(hasConverged(3999, 3999, rule)).toBe(false);
+        expect(hasConverged(4000, 4000, rule)).toBe(true);
+        expect(isStoppingRule({ decideAgainst: 1 })).toBe(true);
+    });
+
     test('a nonsensical bar falls back to the width', () => {
         expect(hasConverged(45, 50, { decideAgainst: 0, targetHalfWidth: 0.5, minTrials: 10 })).toBe(true);
         expect(hasConverged(45, 50, { decideAgainst: 1.5, targetHalfWidth: 0.001, minTrials: 10 })).toBe(false);

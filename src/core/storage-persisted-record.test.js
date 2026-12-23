@@ -508,6 +508,14 @@ describe('a threeWay record whose save has not landed yet', () => {
     describe('in the same tab, through the goal planner', () => {
         const stored = () => [goal('s', 1)];
 
+        // The planner sends its save at once. These are about one still waiting (that send failed or has not run), so
+        // it is held back and the save lands on its debounce
+        let heldFlush;
+        beforeEach(() => {
+            heldFlush = vi.spyOn(storage, 'flushAll').mockResolvedValue(undefined);
+        });
+        afterEach(() => heldFlush.mockRestore());
+
         test('add, add, then add again after the first landed: all three stand', async () => {
             seed({ [GOALS_A]: stored() });
             press(() => addGoal(goal('x', 10)));

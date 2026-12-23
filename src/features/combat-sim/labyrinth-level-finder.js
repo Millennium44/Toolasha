@@ -83,6 +83,10 @@ export function defaultThreshold() {
  * @param {number} [params.maxTrials] - Fights a single probe may run before it
  *   gives up deciding. Defaults to DECISION_MAX_TRIALS; a caller with its own
  *   fight budget (the Upgrade tab's Max fights) passes the tighter of the two
+ * @param {number|null} [params.seed] - RNG seed shared by searches being compared. Two unseeded
+ *   searches of one loadout differ by a few levels on their own (about ±2 at two hours a
+ *   probe), so a gain read off them is mostly that; seeded, an upgrade that changes nothing
+ *   reads exactly +0. Omit for a fresh sample
  * @param {Function} [params.abortSignal] - Polled between probes; a true stops
  *   the search where it stands and returns what it had
  * @param {Function} [onProgress] - Progress callback ({ level, winRate, step, totalSteps })
@@ -103,6 +107,7 @@ export async function findMaxLabyrinthLevel(params, onProgress) {
         referenceLevel = null,
         simHours = DEFAULT_SIM_HOURS,
         maxTrials = DECISION_MAX_TRIALS,
+        seed = null,
         abortSignal = null,
     } = params;
     const probeMaxTrials = Math.max(DECISION_MIN_TRIALS, Math.floor(Number(maxTrials) || DECISION_MAX_TRIALS));
@@ -146,6 +151,7 @@ export async function findMaxLabyrinthLevel(params, onProgress) {
             precision: { decideAgainst: threshold, minTrials: DECISION_MIN_TRIALS, maxTrials: probeMaxTrials },
             communityBuffs,
             labyrinthCombatBuffs,
+            seed,
             // Build the monster with its full tier-gated kit (stun, defence shred,
             // self-buffs), same as the tile badges and calibration replay — a
             // bare auto-attacker over-predicts the max clearable level.

@@ -82,6 +82,7 @@ beforeEach(() => {
     marketHistoryAPI.volumeFailures = 0;
     marketHistoryAPI.volumeCooldownStreak = 0;
     marketHistoryAPI.volumeCooldownUntil = 0;
+    marketHistoryAPI.lastVolumeFailureAt = 0;
     marketHistoryAPI.paceIntervalMs = 0;
     marketHistoryAPI.paceNextAt.clear();
     marketHistoryAPI.paceWaiters.clear();
@@ -284,6 +285,31 @@ describe('setting on, mooket II fails', () => {
         expect(rows).toHaveLength(3); // mooket I still answers
         expect(rows.every((row) => row.v === null)).toBe(true);
         expect(marketHistoryAPI.cooldownUntil).toBe(0); // the read source's own back-off is untouched
+    });
+
+    test('one burst of refused lookups is one cool-down, not one per pair', async () => {
+        route({ q7: new Error('network') });
+
+        await Promise.all(
+            ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((x) => marketHistoryAPI.fetchHistory(`/items/${x}`, 0, 7))
+        );
+
+        // Thirty seconds, the first length: eight failures used to count as four cool-downs (four minutes)
+        expect(marketHistoryAPI.volumeCooldownStreak).toBe(1);
+        expect(marketHistoryAPI.volumeCooldownUntil - Date.now()).toBeLessThanOrEqual(30_000);
+    });
+
+    test('two volume failures an hour apart are not a burst', async () => {
+        vi.useFakeTimers();
+        try {
+            route({ q7: new Error('network') });
+            await marketHistoryAPI.fetchHistory('/items/a', 0, 7);
+            vi.advanceTimersByTime(60 * 60 * 1000);
+            await marketHistoryAPI.fetchHistory('/items/b', 0, 7);
+            expect(marketHistoryAPI.volumeCooldownUntil).toBe(0);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     test('mooket I itself failing answers null, as it does without the setting', async () => {

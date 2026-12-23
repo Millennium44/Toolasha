@@ -166,6 +166,38 @@ describe('lintComposition — the coverage rule', () => {
         expect(lint.gaps).toBe(0);
     });
 
+    test('a member whose sheet was seen without their abilities is not a known kit', () => {
+        // What a unit popup stores: stats, an empty ability list, and no claim about it
+        const popup = { abilities: [], abilitiesAuthoritative: false, stats: { threat: 300 } };
+        const members = resolve(['Alice', 'Bob'], { alice: kit(['/abilities/fireball']), bob: popup });
+        const lint = lintComposition({ members, tier: 3, abilityDetailMap });
+
+        expect(lint.coverage.line).toBe('1 of 2 kits known');
+        expect(lint.checks.find((check) => check.key === 'revive').status).toBe('unknown');
+        expect(lint.gaps).toBe(0);
+        // The sheet still says what class they are
+        expect(members[1].classTag).not.toBeNull();
+    });
+
+    test('a kit that was read and is empty is known', () => {
+        const members = resolve(['Alice'], { alice: { abilities: [], abilitiesAuthoritative: true, stats: null } });
+        expect(lintComposition({ members, abilityDetailMap }).coverage.complete).toBe(true);
+    });
+
+    test('a partial roster is not cleared of a shared aura', () => {
+        const auras = (names) => {
+            const members = resolve(names, {
+                alice: kit(['/abilities/fierce_aura']),
+                bob: kit(['/abilities/fierce_aura']),
+            });
+            const lint = lintComposition({ members, tier: 3, abilityDetailMap });
+            return lint.checks.find((check) => check.key === 'duplicateAuras').status;
+        };
+        expect(auras(['Ghost', 'Alice'])).toBe('unknown');
+        // Two carriers already seen are a finding whoever else is unknown
+        expect(auras(['Ghost', 'Alice', 'Bob'])).toBe('gap');
+    });
+
     test('a fully known roster with nothing carrying revive is a gap', () => {
         const members = resolve(['Alice'], { alice: kit(['/abilities/fireball']) });
         const lint = lintComposition({ members, tier: 3, abilityDetailMap });
@@ -288,7 +320,7 @@ describe('compositionStatusLine', () => {
             tier: 8,
             abilityDetailMap,
         });
-        expect(compositionStatusLine(lint)).toContain('3 unknown');
+        expect(compositionStatusLine(lint)).toContain('4 unknown');
         expect(compositionStatusLine(lint)).toContain('1 of 2 kits known');
     });
 

@@ -243,3 +243,17 @@ describe('a run history large enough to make Chart.js lag gets its plotted point
         expect(datasets.find((d) => d.label === 'Run Times').data.length).toBe(500);
     });
 });
+
+test('a stored run of no length keeps its point, and moves none of the average, fastest and slowest lines', async () => {
+    dungeonTrackerStorage.getAllRuns.mockResolvedValue([run(1, 10), run(1, 0), run(1, 20)]);
+    const chart = new DungeonTrackerUIChart(freshState(), (ms) => `${ms}ms`);
+    await chart.render(document.body);
+    await chart.renderModalChart(document.body.appendChild(document.createElement('canvas')));
+
+    expect(built).toHaveLength(2);
+    for (const { cfg } of built) {
+        const [times, ...lines] = cfg.data.datasets.map((dataset) => dataset.data);
+        expect([...times].sort((a, b) => a - b)).toEqual([0, 10, 20]);
+        expect(lines.map((line) => line[0])).toEqual([15, 10, 20]);
+    }
+});

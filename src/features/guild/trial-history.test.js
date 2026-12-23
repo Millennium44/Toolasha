@@ -7,7 +7,7 @@
  * too, under the character that watched it.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const opts = vi.hoisted(() => ({
     settings: {},
@@ -52,7 +52,7 @@ vi.mock('./guild-trial-recorder.js', () => ({
 
 const { buildTrialEntry, flushTrialHistory, sampleTrialHistory, thinTrialBreakdown, _resetTrialHistory } =
     await import('./trial-history.js');
-const { getHistoryEntry, loadHistoryIndex, renameEntry, setFavourite, _resetMeterHistory } =
+const { deleteEntry, getHistoryEntry, loadHistoryIndex, renameEntry, setFavourite, _resetMeterHistory } =
     await import('../combat/meter-history.js');
 
 const T0 = 1_700_000_000_000;
@@ -185,6 +185,31 @@ describe('archived once', () => {
         expect(bodyWrites()).toBe(writesBefore + 1);
     });
 
+    test('a trial the player deleted does not come back when the page is reloaded', async () => {
+        await Promise.all(sampleTrialHistory(T0 + 630_000, { breakdown: ended({ reported }) }));
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        expect(await deleteEntry('trial', summary.id, 'A')).toBe(true);
+
+        // The damage module keeps an ended trial on the board for the rest of the week, across reloads
+        _resetTrialHistory();
+        _resetMeterHistory();
+        await Promise.all(sampleTrialHistory(T0 + 900_000, { breakdown: ended({ reported }) }));
+        expect(await loadHistoryIndex('trial', 'A')).toEqual([]);
+        expect([...opts.stored.keys()].filter((key) => key.startsWith('meterHistory_A_trial_'))).toEqual([]);
+    });
+
+    test('one deleted while it was still being fought is saved when it ends', async () => {
+        const at = Date.now();
+        const running = (seconds) => trial({ seconds, tierStarts: { 1: at - 600_000 } });
+        sampleTrialHistory(at, { breakdown: running(600) });
+        await flushTrialHistory();
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        await deleteEntry('trial', summary.id, 'A');
+        const over = { ...running(900), endedAt: Date.now() + 300_000, endedByGame: true, reported };
+        await Promise.all(sampleTrialHistory(at + 330_000, { breakdown: over }));
+        expect(await loadHistoryIndex('trial', 'A')).toHaveLength(1);
+    });
+
     test('a trial too slight to keep is not saved', async () => {
         await Promise.all(sampleTrialHistory(T0 + 900_000, { breakdown: ended({ seconds: 10 }) }));
         expect(await loadHistoryIndex('trial', 'A')).toEqual([]);
@@ -221,6 +246,28 @@ describe('a trial that never ended', () => {
         const index = await loadHistoryIndex('trial', 'A');
         expect(index).toHaveLength(1);
         expect(index[0].seconds).toBe(600);
+    });
+});
+
+describe('a trial let go of while it waits for the game’s totals', () => {
+    afterEach(() => vi.useRealTimers());
+
+    test('a character switch in the two minutes after the end saves it as finished, not cut short', async () => {
+        vi.setSystemTime(T0 + 630_000);
+        opts.breakdown = ended();
+        sampleTrialHistory(T0 + 615_000);
+        opts.characterId = 'B';
+        await flushTrialHistory();
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        expect(summary).toMatchObject({ finished: true, basis: 'stream', seconds: 600 });
+    });
+
+    test('so does the next trial taking its place', async () => {
+        sampleTrialHistory(T0 + 615_000, { breakdown: ended() });
+        const next = trial({ seconds: 4, tierStarts: { 1: T0 + 640_000 } });
+        await Promise.all(sampleTrialHistory(T0 + 645_000, { breakdown: next }));
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        expect(summary).toMatchObject({ finished: true, seconds: 600 });
     });
 });
 

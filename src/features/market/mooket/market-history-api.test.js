@@ -25,6 +25,7 @@ const {
     REQUEST_PACE_MS,
     PACE_LOCK_PREFIX,
     PACE_LOCK_MAX_WAIT_MS,
+    SOURCES,
 } = await import('./market-history-api.js');
 
 /** Every socket this test opened, so "none" can be asserted */
@@ -439,6 +440,26 @@ describe('the shared cool-down', () => {
         expect(rows).toEqual([{ a: 5, b: 4, p: 4.5, v: 0, time: 1 }]);
         expect(fetchMock).toHaveBeenCalledTimes(3);
         expect(marketHistoryAPI.cooldownUntil).toBe(0);
+    });
+
+    test('requests the old pool refuses after the switch do not cool the new pool down', async () => {
+        const refuse = [];
+        const rows = { ask: [{ time: 1, price: 5 }], bid: [{ time: 1, price: 4 }] };
+        globalThis.fetch = vi.fn((url) =>
+            String(url).startsWith(SOURCES.mooket1.host)
+                ? Promise.resolve({ ok: true, json: async () => rows })
+                : new Promise((_resolve, reject) => refuse.push(reject))
+        );
+        const old = ['a', 'b', 'c'].map((letter) => marketHistoryAPI.fetchHistory(`/items/${letter}`, 0, 7));
+        await vi.waitFor(() => expect(refuse).toHaveLength(3));
+
+        settings.market_historySource = 'mooket1';
+        expect(await marketHistoryAPI.fetchHistory('/items/a', 0, 7)).toHaveLength(1);
+        refuse.forEach((reject) => reject(new TypeError('NetworkError')));
+        await Promise.all(old);
+
+        expect(marketHistoryAPI.cooldownRemainingMs('mooket1')).toBe(0);
+        expect(await marketHistoryAPI.fetchHistory('/items/d', 0, 7)).toHaveLength(1);
     });
 
     test('one line is logged for the cool-down, not one per refused item', async () => {

@@ -1073,7 +1073,8 @@ export const WORK_LADDER_TIER_TOLERANCE = 0.05;
  * @param {Object} input - Inputs
  * @param {number} input.target - The bar's target (`targetWorkValue`, or the boss health maximum)
  * @param {number} input.baseWork - The first tier's total, before participants
- * @param {number} [input.participants] - Members signed up
+ * @param {number|null} [input.participants] - Members signed up. Null when `baseWork` is one person's and the
+ *   count is not known; 0 when `baseWork` or `target` needs no count
  * @param {number} [input.tolerance] - How far from a whole tier is still that tier
  * @param {'skilling'|'combat'} [input.kind] - Which ladder the target sits on
  * @returns {number|null} The tier, or null when the target fits no tier
@@ -1097,7 +1098,10 @@ export function tierFromWorkTarget({
             : 1 + (ratio - 1) / SKILLING_TIER_STEP;
     const tier = Math.round(exactTier);
 
-    if (Math.abs(exactTier - tier) <= tolerance && tier >= 1 && tier <= TRIAL_MAX_TIER) return tier;
+    // With the count unknown a whole tier is a coincidence of the party's own scale: T1 with ten signed
+    // up is 1.1 of the base, exactly T2's step. Only the bare base itself can be read without a count
+    const readable = participants !== null || tier === 1;
+    if (readable && Math.abs(exactTier - tier) <= tolerance && tier >= 1 && tier <= TRIAL_MAX_TIER) return tier;
 
     // The participant count may be the thing that is wrong — unknown on the In
     // Progress tab, or stale off an old sign-up reading — and for a skilling
@@ -1107,14 +1111,14 @@ export function tierFromWorkTarget({
 }
 
 /**
- * The most participants a trial is searched against.
+ * The most participants a skilling trial is searched against.
  *
- * Sign-up slots are capped by the Encampment buildings well below this; the
- * bound exists so the joint search cannot wander into absurd party sizes, and
- * a generous bound only ever makes the answer *more* conservative — an extra
- * candidate fit turns a unique answer into an honest unknown.
+ * The game's own largest party: `partyCapForKind` is 20 slots plus the Skilling
+ * Encampment's 2 a level over 20 levels. It may be generous and must never be
+ * low: an extra candidate fit turns a unique answer into an honest unknown,
+ * while a party past the bound loses its true fit and leaves a wrong one alone.
  */
-export const MAX_TRIAL_PARTICIPANTS = 50;
+export const MAX_TRIAL_PARTICIPANTS = 60;
 
 /**
  * The tier **and** the party size, from nothing but a skilling bar's target.
@@ -1130,8 +1134,8 @@ export const MAX_TRIAL_PARTICIPANTS = 50;
  * is an honest null — 52,800 is 1.1 × 1.2 and 1.2 × 1.1 alike, and nothing
  * may pick between them.
  *
- * The true `(t, p)` always reproduces its own target exactly, so it is always
- * among the fits: a unique fit is therefore the right one, never a guess that
+ * The true `(t, p)` always reproduces its own target exactly, so for any party
+ * up to `maxParticipants` it is among the fits: a unique fit is therefore the right one, never a guess that
  * happened to land.
  *
  * @param {Object} input - Inputs

@@ -9471,6 +9471,16 @@ describe('runLabyrinthUpgradeAnalysis ranked by room levels', () => {
         expect(measured).toHaveLength(2);
     });
 
+    test('every search of one run shares its seed, so equal loadouts read equal levels', async () => {
+        findMaxLabyrinthLevel.mockImplementation(async () => ({ maxLevel: 130, cleared: true, aborted: false }));
+        await runWithCandidates({ rankByRoomLevels: true, roomLevelShortlistSize: 5 });
+
+        const seeds = findMaxLabyrinthLevel.mock.calls.map(([params]) => params.seed);
+        expect(seeds.length).toBeGreaterThan(1);
+        expect(Number.isFinite(seeds[0])).toBe(true);
+        expect(new Set(seeds).size).toBe(1);
+    });
+
     test('a candidate that moves the cleared level reports the gain, one that does not reports +0', async () => {
         findMaxLabyrinthLevel.mockImplementation(async ({ playerDTOs }) => ({
             maxLevel: playerDTOs[0]?.eLevel === 60 ? 145 : 130,

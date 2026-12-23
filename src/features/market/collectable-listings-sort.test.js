@@ -87,6 +87,22 @@ describe('collectableListingsSort._reorder()', () => {
         expect(statuses).toEqual(['Filled', 'Filled', 'Active', 'Active', 'Active']);
     });
 
+    test('finds the rows to collect in a game set to another language, by the claims cell', () => {
+        const table = buildTable([]);
+        const tbody = table.querySelector('tbody');
+        // The game's own row: the claims cell is always there, its button only when something waits
+        const cell = (button) =>
+            `<td><div class="MarketplacePanel_claimsContainer__29bqh"><div class="MarketplacePanel_claims__WmSFp"></div>${button}</div></td>`;
+        tbody.innerHTML = `
+            <tr><td>A</td>${cell('')}<td><button>链接</button></td><td><button>取消</button></td></tr>
+            <tr><td>B</td>${cell('<button>收集</button>')}<td></td><td></td></tr>
+            <tr><td>C</td>${cell('')}<td><button>链接</button></td><td><button>取消</button></td></tr>`;
+
+        collectableListingsSort._reorder(table);
+
+        expect([...tbody.querySelectorAll('tr')].map((row) => row.children[0].textContent)).toEqual(['B', 'A', 'C']);
+    });
+
     test('does nothing when no row is collectable', () => {
         const table = buildTable([
             { status: 'Active', hasCollect: false },

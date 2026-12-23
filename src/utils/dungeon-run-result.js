@@ -34,6 +34,17 @@ export function isClearRun(run) {
 }
 
 /**
+ * How long a stored run took. A record of no length is not a run anybody timed: an older version saved one when a
+ * chat line was in the log twice. It stays in the history, but sets no fastest or average figure.
+ * @param {Object} run - Stored run, with `duration` or the older `totalTime`
+ * @returns {number|null} Milliseconds above zero, or null when the record has no length
+ */
+export function runLengthMs(run) {
+    const ms = Number(run?.duration || run?.totalTime);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+/**
  * Whether a stored run is a failed attempt.
  * @param {Object} run - Stored run
  * @returns {boolean} True for a fail
@@ -72,25 +83,27 @@ export function isKnownRunResult(result) {
  * The fail rate is fails over clears plus fails: a cancel is a choice, not a
  * failure, and counts on neither side. The time per clear is every attempt's
  * time, cancels included because walking away still cost the time spent,
- * divided by the clears it bought. The clear-only figures (average, fastest,
+ * divided by the clears it bought (one with no length is no time and no clear here). The clear-only figures (average, fastest,
  * slowest) are computed elsewhere from clears alone and are never touched by
  * this.
  *
  * @param {Array<Object>} runs - Stored runs, clears and attempts mixed
  * @returns {{clears: number, fails: number, cancels: number, failRate: number|null,
  *   timePerClearMs: number}} `failRate` is null with no clears or fails;
- *   `timePerClearMs` is 0 with no clears
+ *   `timePerClearMs` is 0 with no timed clears
  */
 export function summarizeAttempts(runs) {
     let clears = 0;
     let fails = 0;
     let cancels = 0;
     let totalMs = 0;
+    let timedClears = 0;
     for (const run of runs || []) {
-        const duration = Number(run?.duration || run?.totalTime || 0);
-        const ms = Number.isFinite(duration) && duration > 0 ? duration : 0;
-        if (isClearRun(run)) clears++;
-        else if (isFailedRun(run)) fails++;
+        const ms = runLengthMs(run) ?? 0;
+        if (isClearRun(run)) {
+            clears++;
+            if (ms > 0) timedClears++;
+        } else if (isFailedRun(run)) fails++;
         else if (isCanceledRun(run)) cancels++;
         else continue;
         totalMs += ms;
@@ -101,7 +114,7 @@ export function summarizeAttempts(runs) {
         fails,
         cancels,
         failRate: outcomes > 0 ? fails / outcomes : null,
-        timePerClearMs: clears > 0 ? Math.floor(totalMs / clears) : 0,
+        timePerClearMs: timedClears > 0 ? Math.floor(totalMs / timedClears) : 0,
     };
 }
 

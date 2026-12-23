@@ -441,6 +441,17 @@ export const outcomeMethods = {
     },
 
     /**
+     * Take the supply counts the login carries as the first sighting. The rooms seen before a reload are stored
+     * but the counts were not, so a room lost before it and shrouded in the first update after it read as won.
+     * Has to run before that update: the character data holds the update itself from then on.
+     */
+    seedOutcomeSupplies() {
+        const characterData = dataManager.characterData;
+        const labyrinth = characterData?.characterLabyrinth || characterData?.labyrinth;
+        if (!this._outcomeSupplies && labyrinth?.isActive === true) this._outcomeSupplies = supplySighting(labyrinth);
+    },
+
+    /**
      * Fold the current floor into the running record of how fights went.
      * @param {Object} labyrinth - The labyrinth payload, for its grid and floor
      */
@@ -592,12 +603,14 @@ export const outcomeMethods = {
             return cache.get(signature);
         };
 
+        const trialsFor = (hrid, level, kind) => this.roomForecast(hrid, level, kind)?.trials ?? null;
+
         const rows = [];
         let sliceStart = performance.now();
         this._skillingMetricsMemo = new Map();
         try {
             for (const [key, bucket] of Object.entries(totals || {})) {
-                rows.push(...accuracyRows({ [key]: bucket }, { predictedFor, interval: wilsonInterval }));
+                rows.push(...accuracyRows({ [key]: bucket }, { predictedFor, trialsFor, interval: wilsonInterval }));
                 if (performance.now() - sliceStart > 12) {
                     this._skillingMetricsMemo = null;
                     await yieldToBrowser();

@@ -9,6 +9,7 @@ import config from '../../core/config.js';
 import { compareAdvisorAcquisition } from './upgrade-route-comparison.js';
 import { acquisitionBookPrice } from '../../utils/acquisition-route.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
+import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
 import {
     actionStartEligibility,
@@ -52,6 +53,7 @@ import {
 export { abilitySlotUnlocks };
 import { profitScale } from './trigger-tuning.js';
 import { earlyStopShortHours, canStopEarly, isClearLoser, hasUncertainProfit } from './early-stop.js';
+import { createFightShare, fightKey } from './same-fight.js';
 import { bestGearForSkill, describeSkillingUpgrade } from './skilling-gear-candidates.js';
 import { deriveSeed, randomSeed } from './engine/rng.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
@@ -6102,6 +6104,9 @@ export function testRulesCostDetailNames(costDetail, gameData) {
     return [...found].map((hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' '));
 }
 
+/** How long a search works out which options are the same fight before it lets the page run */
+const KEY_SLICE_MS = 30;
+
 /**
  * Run the full upgrade analysis: baseline sim + one sim per candidate.
  * @param {Object} params - { playerDTOs, playerIndex, selfHrid, zoneHrid, difficultyTier, hours, communityBuffs,
@@ -6329,12 +6334,31 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // Stop rejects the simulation in flight ("Cancelled"). That is this run being stopped, not a failure,
     // only while this run's own abort flag is set: a cancel from anywhere else still fails the analysis
     const stoppedHere = () => Boolean(abortSignal?.());
+    // Options that come out as exactly the same fight are simulated once (see same-fight.js): every sim below except
+    // the food search's, which splits its runs over several workers
+    let searchFailed = false;
+    const fights = createFightShare({
+        simulate: runSimulation,
+        over: () => searchFailed || stoppedHere(),
+        keyOf: fightKey,
+    });
+    /** A lane's work, which fails the whole search when it throws */
+    const orFailSearch =
+        (run) =>
+        async (...args) => {
+            try {
+                return await run(...args);
+            } catch (error) {
+                searchFailed = true;
+                throw error;
+            }
+        };
     let baselineResult;
     // The first pass (baseline included) is what the close-call re-sims are budgeted against
     const firstPassStartedAt = now();
     const baselineJob = work.start('baseline', 1);
     try {
-        baselineResult = await runSimulation(
+        baselineResult = await fights.run(
             {
                 gameData,
                 playerDTOs,
@@ -6349,8 +6373,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 // size. Null falls back to the plain time budget (`hours`).
                 ...(precision ? { precision } : {}),
             },
-            null,
-            { workers: 1 }
+            { preempt: true }
         );
     } catch (error) {
         if (stoppedHere()) return { baseline: null, results: [] };
@@ -6397,20 +6420,16 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         reportProgress({ current, total, description: `Running the ${shortHours}h quick baseline...` });
         const job = work.start('short:baseline', shortUnits);
         try {
-            const result = await runSimulation(
-                {
-                    gameData,
-                    playerDTOs,
-                    zoneHrid,
-                    difficultyTier,
-                    hours: shortHours,
-                    communityBuffs,
-                    seed: simSeed,
-                    taskDamageMode: TASK_DAMAGE_OFF,
-                },
-                null,
-                { preempt: false, workers: 1 }
-            );
+            const result = await fights.run({
+                gameData,
+                playerDTOs,
+                zoneHrid,
+                difficultyTier,
+                hours: shortHours,
+                communityBuffs,
+                seed: simSeed,
+                taskDamageMode: TASK_DAMAGE_OFF,
+            });
             const metrics = computeMetrics(result, gameData, playerHrid, shortHours, { priceCache, saleTaxRate });
             shortBase = { metrics, result, hours: shortHours };
             shortSims++;
@@ -6422,7 +6441,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         }
     }
 
-    // Run sim for each candidate: one worker each, several candidates at a time.
+    // Run sim for each candidate: one worker each, several candidates at a time (`mapConcurrent` below).
     //
     // The other way round — one candidate at a time with its hours split across
     // the workers — sounds equivalent, since either way the same total hours get
@@ -6435,6 +6454,10 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // Fanning out is still right for a *single* run, where there is no queue to
     // fill — a lone 600-hour sim is about twice as quick split four ways.
     const progress = { current };
+    // Candidates whose fight another run gives, by place in the list, and the first-pass sims saved that way so far
+    // (in full-length sims; one of a combat level's three counts a third)
+    const followers = new Set();
+    let reusedSims = 0;
 
     /**
      * The party with one candidate applied: a fresh clone each call.
@@ -6512,6 +6535,27 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     };
 
     /**
+     * What one candidate's sim is given, hours aside.
+     * @param {Object} candidate - The candidate
+     * @returns {Object} `runSimulation` params without `hours`
+     */
+    const candidateFight = (candidate) => ({
+        gameData,
+        playerDTOs: candidateDTOs(candidate),
+        zoneHrid,
+        difficultyTier,
+        communityBuffs: applyCommunityBuffCandidate(communityBuffs, candidate),
+        seed: simSeed,
+        taskDamageMode: TASK_DAMAGE_OFF,
+    });
+    // The fights more than one candidate comes out as; only their results are worth holding on to, and only their
+    // keys (tens of kilobytes each) are kept
+    const sharedKeys = new Set();
+    const sharedKeyOf = new Map();
+    /** A candidate's fight, as `fightKey` writes it (null: never shared), for grouping and the time plan */
+    const candidateKey = (candidate) => sharedKeyOf.get(candidate) ?? fightKey(candidateFight(candidate));
+
+    /**
      * One candidate's sim at `simHours`, paired with a baseline of the same length and seed. Stop rejects the
      * sim in flight; that comes back as null here, anything else throws.
      * @param {Object} candidate - The candidate
@@ -6520,21 +6564,12 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
      */
     const simulateCandidate = async (candidate, simHours) => {
         try {
-            return await runSimulation(
-                {
-                    gameData,
-                    playerDTOs: candidateDTOs(candidate),
-                    zoneHrid,
-                    difficultyTier,
-                    hours: simHours,
-                    communityBuffs: applyCommunityBuffCandidate(communityBuffs, candidate),
-                    seed: simSeed,
-                    taskDamageMode: TASK_DAMAGE_OFF,
-                },
-                null,
-                // One worker each: the queue is what keeps the cores busy here.
-                // Preempting would have each candidate cancel the one before it.
-                { preempt: false, workers: 1 }
+            // One worker each: the queue is what keeps the cores busy here.
+            // Preempting would have each candidate cancel the one before it.
+            // The key is taken from these very params, not from the ones kept for planning
+            return await fights.run(
+                { ...candidateFight(candidate), hours: simHours },
+                { keep: (key) => sharedKeys.has(key) }
             );
         } catch (error) {
             if (stoppedHere()) return null;
@@ -6627,7 +6662,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             reportProgress({ current: progress.current, total, description: candidate.description });
             return savedRows.get(index);
         }
-        const row = await evaluateCandidateRow(candidate);
+        const row = await evaluateCandidateRow(candidate, !followers.has(index));
         if (row && !abortSignal?.()) {
             checkpoint?.onRow?.(index, row, priorFirstPassMs + Math.max(0, now() - firstPassStartedAt));
         }
@@ -6653,10 +6688,36 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         return row;
     };
 
-    const evaluateCandidateRow = async (candidate) => {
+    /**
+     * A first-pass sim starts, for the time estimate. A result already held takes no time and teaches nothing.
+     * @param {Object} candidate
+     * @param {string} kind - Kind of work
+     * @param {number} units
+     * @param {number} simHours
+     * @param {boolean} planned - Whether the time plan still holds this piece (not for a follower's)
+     * @returns {Object|null} Token for `work.finish`, null when nothing is simulated
+     */
+    const startSim = (candidate, kind, units, simHours, planned) => {
+        if (fights.holds(candidateKey(candidate), simHours)) {
+            if (planned) work.cancel(kind, units);
+            reusedSims += units;
+            return null;
+        }
+        if (!planned) work.add(kind, units);
+        return work.start(kind, units);
+    };
+
+    const evaluateCandidateRow = async (candidate, planned) => {
         const kind = candidateWorkKind(candidate);
-        if (shortBase && canStopEarly(candidate)) {
-            const shortJob = work.start(`short:${kind}`, shortUnits);
+        const quick = Boolean(shortBase) && canStopEarly(candidate);
+        if (quick && fights.holds(candidateKey(candidate), hours)) {
+            // Its full figures are there already: a quick run could only rule out what they show. Counted as a quick
+            // run that took no time
+            if (planned) work.cancel(`short:${kind}`, shortUnits);
+            shortSims++;
+            reusedSims += shortUnits;
+        } else if (quick) {
+            const shortJob = startSim(candidate, `short:${kind}`, shortUnits, shortHours, planned);
             let shortResult;
             try {
                 shortResult = await simulateCandidate(candidate, shortHours);
@@ -6668,13 +6729,13 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             shortSims++;
             const row = measureRow(candidate, shortResult, shortBase);
             if (isClearLoser({ row, base: shortBase, fullBaseline: baselineResult, playerHrid })) {
-                work.cancel(kind, 1);
+                if (planned) work.cancel(kind, 1);
                 progress.current++;
                 reportProgress({ current: progress.current, total, description: candidate.description });
                 return stoppedRow(row);
             }
         }
-        const job = work.start(kind, 1);
+        const job = startSim(candidate, kind, 1, hours, planned);
         try {
             return await evaluateFullRow(candidate);
         } finally {
@@ -6702,14 +6763,22 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 charmEnhancement
             );
             xpDTOs[playerIndex].equipment[CHARM_SLOT] = matchingCharm;
+            // The same for every step of one skill, and the baseline's when that charm is the worn one
+            const xpFight = {
+                gameData,
+                playerDTOs: xpDTOs,
+                zoneHrid,
+                difficultyTier,
+                hours,
+                communityBuffs,
+                seed: simSeed,
+            };
+            const xpKey = fightKey(xpFight);
+            if (fights.holds(xpKey, hours)) reusedSims += 1 / 3;
             // A combat-level row without its leveling time is half a row; Stop here drops the whole row
             let xpSimResult;
             try {
-                xpSimResult = await runSimulation(
-                    { gameData, playerDTOs: xpDTOs, zoneHrid, difficultyTier, hours, communityBuffs, seed: simSeed },
-                    null,
-                    { preempt: false, workers: 1 }
-                );
+                xpSimResult = await fights.run(xpFight);
             } catch (error) {
                 if (stoppedHere()) return null;
                 throw error;
@@ -6758,20 +6827,16 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                         recomputeLevelGapDebuffs(bothDTOs);
                         let bothResult;
                         try {
-                            bothResult = await runSimulation(
-                                {
-                                    gameData,
-                                    playerDTOs: bothDTOs,
-                                    zoneHrid,
-                                    difficultyTier,
-                                    hours,
-                                    communityBuffs,
-                                    seed: simSeed,
-                                    taskDamageMode: TASK_DAMAGE_OFF,
-                                },
-                                null,
-                                { preempt: false, workers: 1 }
-                            );
+                            bothResult = await fights.run({
+                                gameData,
+                                playerDTOs: bothDTOs,
+                                zoneHrid,
+                                difficultyTier,
+                                hours,
+                                communityBuffs,
+                                seed: simSeed,
+                                taskDamageMode: TASK_DAMAGE_OFF,
+                            });
                         } catch (error) {
                             if (stoppedHere()) return null;
                             throw error;
@@ -6824,12 +6889,81 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         return row;
     };
 
+    // Candidates that are the same fight, by place in the list: each group is one lane's work, so nobody waits on a
+    // fight another lane is running, and the rest of a group is done as soon as its first is. A combat level's row
+    // takes sims of its own, so it stays alone
+    const fightGroups = [];
+    const baselineGroups = new Set();
+    {
+        // One key text per distinct fight, let go with this block
+        const groupByKey = new Map();
+        // A key takes a millisecond or more for a full party: hundreds in one go would freeze the page
+        let sliceStart = now();
+        for (const [index, candidate] of candidatesWithCost.entries()) {
+            if (now() - sliceStart > KEY_SLICE_MS) {
+                await yieldToBrowser();
+                // The candidates left out were never going to be simulated: every row is null once stopped
+                if (stoppedHere()) break;
+                sliceStart = now();
+            }
+            const key = candidate.type === 'combat_level' ? null : candidateKey(candidate);
+            const known = key === null ? undefined : groupByKey.get(key);
+            if (known) {
+                known.group.push(index);
+                sharedKeys.add(known.key);
+                // The first one's text for all of them, so equal keys are held once
+                sharedKeyOf.set(candidatesWithCost[known.group[0]], known.key).set(candidate, known.key);
+                continue;
+            }
+            const group = [index];
+            fightGroups.push(group);
+            if (key === null) continue;
+            groupByKey.set(key, { key, group });
+            // Only the baselines have run by now
+            if (fights.holds(key, hours)) baselineGroups.add(group);
+        }
+    }
+    // Of the rows an earlier session measured, the sims it took from another of its rows, counted as `reusedSims` is
+    let savedReusedSims = 0;
+    for (const group of fightGroups) {
+        // A group that is the baseline's fight takes its result, all of it; any other, all but the first, in this
+        // session and in an earlier one alike
+        const asBaseline = baselineGroups.has(group);
+        const reusers = (indexes) => (asBaseline ? indexes : indexes.slice(1));
+        // Followers leave the time plan now, so the estimate does not count sims that will not run
+        for (const index of reusers(group.filter((i) => !savedRows.has(i)))) {
+            const candidate = candidatesWithCost[index];
+            const kind = candidateWorkKind(candidate);
+            followers.add(index);
+            work.cancel(kind, 1);
+            if (quickRuns && canStopEarly(candidate)) work.cancel(`short:${kind}`, shortUnits);
+        }
+        for (const index of reusers(group.filter((i) => savedRows.has(i)))) {
+            if (!savedRows.get(index).stoppedEarly) savedReusedSims++;
+            if (shortHours && baselineAllowsQuick && canStopEarly(candidatesWithCost[index])) {
+                savedReusedSims += shortUnits;
+            }
+        }
+    }
+
     reportProgress({
         current: progress.current,
         total,
         description: `Simulating ${candidatesWithCost.length} upgrades`,
     });
-    const results = (await mapConcurrent(candidatesWithCost, evaluateCandidate, lanes)).filter(Boolean);
+    const rowByIndex = new Array(candidatesWithCost.length);
+    await mapConcurrent(
+        fightGroups,
+        orFailSearch(async (group) => {
+            for (const index of group) {
+                // Another lane failed the search: start nothing more of this group either
+                if (searchFailed) return;
+                rowByIndex[index] = await evaluateCandidate(candidatesWithCost[index], index);
+            }
+        }),
+        lanes
+    );
+    const results = rowByIndex.filter(Boolean);
     current = progress.current;
 
     // Close calls: rows the first pass could not tell from the leader are simulated again for longer
@@ -6844,12 +6978,19 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 ? [...savedRows.keys()].filter((index) => canStopEarly(candidatesWithCost[index])).length
                 : 0;
         const savedShortSims = savedShort ? savedShort + (shortBase ? 0 : 1) : 0;
-        const firstPassSims = candidatesWithCost.length + 1 + (shortSims + savedShortSims) * shortUnits - stoppedCount;
+        // With every fight simulated for itself...
+        const separateSims = candidatesWithCost.length + 1 + (shortSims + savedShortSims) * shortUnits - stoppedCount;
+        // ...less the ones that took another option's result: they took no time, and shorten no re-sim either
+        const firstPassSims = separateSims - reusedSims - savedReusedSims;
         resim = await resimCloseCallRows(results, {
             firstPassMs: priorFirstPassMs + Math.max(0, now() - firstPassStartedAt),
             firstPassSims,
             // Stopped rows shortened the first pass; the others are owed the time it would have taken without that
-            ...(stoppedCount ? { fullPassSims: candidatesWithCost.length + 1 } : {}),
+            ...(stoppedCount
+                ? { fullPassSims: Math.max(candidatesWithCost.length + 1, separateSims) }
+                : firstPassSims < separateSims
+                  ? { fullPassSims: separateSims }
+                  : {}),
             hours,
             now,
             abortSignal,
@@ -6871,20 +7012,16 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 let longBaseline;
                 const longBaselineJob = work.start('baseline', multiplier);
                 try {
-                    longBaseline = await runSimulation(
-                        {
-                            gameData,
-                            playerDTOs,
-                            zoneHrid,
-                            difficultyTier,
-                            hours: simHours,
-                            communityBuffs,
-                            seed: simSeed,
-                            taskDamageMode: TASK_DAMAGE_OFF,
-                        },
-                        null,
-                        { preempt: false, workers: 1 }
-                    );
+                    longBaseline = await fights.run({
+                        gameData,
+                        playerDTOs,
+                        zoneHrid,
+                        difficultyTier,
+                        hours: simHours,
+                        communityBuffs,
+                        seed: simSeed,
+                        taskDamageMode: TASK_DAMAGE_OFF,
+                    });
                 } catch (error) {
                     if (stoppedHere()) return null;
                     throw error;
@@ -6906,9 +7043,12 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 };
                 const measured = await mapConcurrent(
                     rows,
-                    async (row) => {
+                    orFailSearch(async (row) => {
                         if (abortSignal?.()) return null;
-                        const job = work.start(candidateWorkKind(row.candidate), multiplier);
+                        const kind = candidateWorkKind(row.candidate);
+                        const held = fights.holds(candidateKey(row.candidate), simHours);
+                        if (held) work.cancel(kind, multiplier);
+                        const job = held ? null : work.start(kind, multiplier);
                         let simResult;
                         try {
                             simResult = await simulateCandidate(row.candidate, simHours);
@@ -6938,7 +7078,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                             },
                         });
                         return measuredRow;
-                    },
+                    }),
                     lanes
                 );
                 // A round Stop cut short changes nothing: every row keeps its previous figures
@@ -9214,6 +9354,8 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
                 referenceLevel,
                 maxTrials: maxTrials ?? undefined,
                 abortSignal,
+                // The gain is one search minus another: on their own seeds the same loadout read up to 5 levels apart
+                seed: simSeed,
             });
 
         const levelTotal = Math.min(roomLevelShortlistSize, results.length) + 1;

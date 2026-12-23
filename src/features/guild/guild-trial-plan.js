@@ -15,14 +15,17 @@
  * Bob - Aqua Aura, /abilities/fierce_aura
  * ```
  *
- * A player, a separator (`:`, `-`, `–`, `—`), then the abilities. Blank lines
- * and `#` comments are ignored. `Name 200` or `Name@200` after an ability is a
+ * A player, a separator (`:`, `-`, `–`, `—`), then the abilities, separated by
+ * commas. The full-width `：`, `，` and `、` a Chinese keyboard types work the same.
+ * Blank lines and `#` comments are ignored. `Name 200` or `Name@200` after an ability is a
  * minimum level.
  *
  * A heading line — `== Trial Badger ==`, or `== /guild_combat/badger ==` — starts a
  * section for that trial (matched case-insensitively by boss name); the player
  * lines under it apply to that trial only. Lines before any heading, and every
  * line of a plan with no headings, apply to whichever trial is being checked.
+ * A heading that names no trial (`== Tanks ==`, or a misspelled boss) hides its
+ * lines from every trial, so the status line says so.
  *
  * ## Forgiving on purpose, silent never
  *
@@ -41,6 +44,7 @@
 
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { COMBAT_ENCOUNTERS } from './guild-trials-math.js';
 
 /** Object store the plan lives in — the session's store, so both travel together */
 export const PLAN_STORE = 'guildHistory';
@@ -113,6 +117,21 @@ export function normalizeToken(text) {
     return String(text || '')
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * What tells two typed tokens apart when they are reported rather than matched.
+ *
+ * {@link normalizeToken} keeps only ASCII, because that is what the game's ability
+ * names are made of; it reduces every ability typed in Chinese to nothing, so
+ * comparing reports by it would fold them all into the first one.
+ * @param {string} text - As typed
+ * @returns {string} Lowercased letters and digits of any script
+ */
+function tokenKey(text) {
+    return String(text || '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 /**
@@ -210,7 +229,7 @@ export function linesForTrial(plan, trialKey = null) {
  * @param {Object} [abilityDetailMap] - Game data
  * @param {number} [parsedAt] - Clock
  * @returns {{text: string, parsedAt: number, lines: Array<Object>, unknownTokens: string[],
- *   trials: string[], ambiguousTokens: Array<{token: string, matches: string[]}>}} The parsed plan
+ *   trials: string[], unknownHeadings: Array<{key: string, text: string}>, ambiguousTokens: Array<{token: string, matches: string[]}>}} The parsed plan
  */
 export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
     const index = buildAbilityIndex(abilityDetailMap);
@@ -218,6 +237,7 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
     const unknownTokens = [];
     const ambiguousTokens = [];
     const trials = [];
+    const unknownHeadings = [];
     let section = null;
 
     for (const raw of String(text || '').split('\n')) {
@@ -226,20 +246,25 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
 
         const heading = trimmed.match(/^=+\s*(.*?)\s*=*$/);
         if (heading) {
-            section = trialKeyFromName(heading[1]);
-            if (section && !trials.includes(section)) trials.push(section);
+            // A heading in another script has no Latin key; its own text keeps
+            // its lines from being applied to every trial
+            section = trialKeyFromName(heading[1]) || tokenKey(heading[1]) || null;
+            if (section && !trials.includes(section)) {
+                trials.push(section);
+                if (!COMBAT_ENCOUNTERS.includes(section)) unknownHeadings.push({ key: section, text: heading[1] });
+            }
             continue;
         }
 
         // Colon needs no surrounding space ("Alice:"), but a bare hyphen or dash
         // does — otherwise a name that itself contains one ("Az-0r") is cut at
         // the first hyphen instead of at the intended separator.
-        const split = trimmed.match(/^([^:]+):(.*)$/) || trimmed.match(/^(.+?)\s[-–—]\s(.*)$/);
+        const split = trimmed.match(/^([^:：]+)[:：](.*)$/) || trimmed.match(/^(.+?)\s[-–—]\s(.*)$/);
         const player = (split ? split[1] : trimmed).trim();
         if (!player) continue;
 
         const line = { player, raw: trimmed, trial: section, abilities: [], unknown: [], ambiguous: [] };
-        for (const piece of String(split ? split[2] : '').split(',')) {
+        for (const piece of String(split ? split[2] : '').split(/[,，、]/)) {
             const token = piece.trim();
             if (!token) continue;
             const { text: abilityText, minLevel } = splitMinLevel(token, index);
@@ -250,14 +275,14 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
                 // both wrote "s" and "S" named the same ambiguous prefix, and a
                 // status line counting it twice would overstate how much of the
                 // plan is broken
-                if (!ambiguousTokens.some((entry) => normalizeToken(entry.token) === normalizeToken(token))) {
+                if (!ambiguousTokens.some((entry) => tokenKey(entry.token) === tokenKey(token))) {
                     ambiguousTokens.push({ token, matches: resolved.matches });
                 }
                 continue;
             }
             if (resolved.error) {
                 line.unknown.push(token);
-                if (!unknownTokens.some((seen) => normalizeToken(seen) === normalizeToken(token))) {
+                if (!unknownTokens.some((seen) => tokenKey(seen) === tokenKey(token))) {
                     unknownTokens.push(token);
                 }
                 continue;
@@ -267,7 +292,7 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
         lines.push(line);
     }
 
-    return { text: String(text || ''), parsedAt, lines, trials, unknownTokens, ambiguousTokens };
+    return { text: String(text || ''), parsedAt, lines, trials, unknownHeadings, unknownTokens, ambiguousTokens };
 }
 
 /**
@@ -389,11 +414,10 @@ function tokenDiagnostics(plan, lines, trialKey, rows = []) {
     const ambiguousTokens = [];
     for (const line of effective.values()) {
         for (const token of line.unknown || []) {
-            if (!unknownTokens.some((seen) => normalizeToken(seen) === normalizeToken(token)))
-                unknownTokens.push(token);
+            if (!unknownTokens.some((seen) => tokenKey(seen) === tokenKey(token))) unknownTokens.push(token);
         }
         for (const entry of line.ambiguous || []) {
-            if (!ambiguousTokens.some((seen) => normalizeToken(seen.token) === normalizeToken(entry.token))) {
+            if (!ambiguousTokens.some((seen) => tokenKey(seen.token) === tokenKey(entry.token))) {
                 ambiguousTokens.push({ token: entry.token, matches: entry.matches });
             }
         }
@@ -463,6 +487,12 @@ export function comparePlan(plan, participants = [], abilityDetailMap = {}, tria
         noPlan,
         summary: {
             planLines: lines.length,
+            // Lines another section keeps out of this comparison, and the headings
+            // among them that no trial answers to. A new boss's own is not one
+            otherLines: (plan?.lines?.length || 0) - lines.length,
+            unknownHeadings: trialKey
+                ? (plan?.unknownHeadings || []).filter((entry) => entry.key !== trialKey).map((entry) => entry.text)
+                : [],
             plannedPlayers: verdicts.length,
             comparedPlayers: compared,
             onPlan,
@@ -480,9 +510,16 @@ export function comparePlan(plan, participants = [], abilityDetailMap = {}, tria
  */
 export function planStatusLine(compare) {
     const summary = compare?.summary;
-    if (!summary || !summary.planLines) return 'No plan saved.';
+    if (!summary || (!summary.planLines && !summary.otherLines)) return 'No plan saved.';
 
-    const parts = [`${summary.onPlan}/${summary.plannedPlayers} on plan`];
+    const parts = [];
+    if (summary.planLines) parts.push(`${summary.onPlan}/${summary.plannedPlayers} on plan`);
+    else parts.push('No plan lines for this trial');
+    if (summary.unknownHeadings?.length) {
+        const count = summary.unknownHeadings.length;
+        parts.push(`${count} heading${count === 1 ? '' : 's'} not a trial: ${summary.unknownHeadings.join(', ')}`);
+    }
+    if (!summary.planLines) return parts.join(' · ');
     if (summary.noPlanCount) parts.push(`${summary.noPlanCount} with no plan`);
     if (summary.notInTrialCount) parts.push(`${summary.notInTrialCount} not in trial`);
     if (summary.unknownTokens.length) {
@@ -536,7 +573,7 @@ function assignmentOf(line) {
         abilities.set(ability.hrid, { label: ability.name, minLevel: ability.minLevel ?? null });
     }
     for (const token of line?.unknown || []) {
-        const key = `?${normalizeToken(token)}`;
+        const key = `?${tokenKey(token)}`;
         if (!abilities.has(key)) abilities.set(key, { label: token, minLevel: null });
     }
     return abilities;

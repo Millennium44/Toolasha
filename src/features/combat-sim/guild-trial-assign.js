@@ -27,7 +27,7 @@
  * ## Search
  *
  * Greedy insertion by marginal points, then single moves and pairwise swaps until nothing
- * improves, from a few seeded restarts. Pinned members are fixed. In `'bench'` mode a member
+ * improves, from the current sign-ups and a few seeded restarts. Pinned members are fixed. In `'bench'` mode a member
  * may be left out of skilling; in `'fill'` mode every placeable member gets a slot while the
  * slots last.
  */
@@ -458,6 +458,27 @@ function* placeEveryone(state, sheet) {
     return sheet;
 }
 
+/**
+ * The members' current sign-ups as a starting sheet, so the search can only improve on what the
+ * guild already has and a tie moves nobody. Pins win over a sign-up, and one past the slots or for
+ * a trial the member has no rate for is benched.
+ * @param {Object} state - Prepared problem
+ * @returns {Sheet|null} Null when no free member is signed up for a drawn trial
+ */
+function signupStart(state) {
+    const start = pinnedStart(state);
+    const used = state.caps.map((_, t) => start.filter((at) => at === t).length);
+    let any = false;
+    for (const m of freeMembers(state)) {
+        const at = state.members[m].current;
+        if (at < 0 || !canPlace(state, m, at) || used[at] >= state.caps[at]) continue;
+        start[m] = at;
+        used[at]++;
+        any = true;
+    }
+    return any ? new Sheet(state, start) : null;
+}
+
 /** One improving pass of single moves then swaps; true when anything changed */
 function* improve(state, sheet) {
     const free = freeMembers(state);
@@ -662,9 +683,11 @@ function runSearch(problem, pause) {
     // browser a frame, so both paths do exactly the same work in the same order
     function* search() {
         let best = null;
-        for (let r = 0; r <= restarts; r++) {
+        // -1 is the current sign-ups, tried first so an equal sheet that shuffles people never replaces them
+        for (let r = -1; r <= restarts; r++) {
             yield;
-            const sheet = yield* greedy(state, r === 0 ? null : shuffled(free, random));
+            const sheet = r < 0 ? signupStart(state) : yield* greedy(state, r === 0 ? null : shuffled(free, random));
+            if (!sheet) continue;
             yield* placeEveryone(state, sheet);
             for (let pass = 0; pass < MAX_PASSES; pass++) {
                 yield;

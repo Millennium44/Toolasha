@@ -432,6 +432,16 @@ describe('disable unregisters the setting-change listeners it registered', () =>
         expect(settingListeners.actions_artisanMaterialMode).toHaveLength(1);
     });
 
+    test('switching Craft on or off redraws the tiles, whose profit it changes', async () => {
+        await maxProduceable.initialize();
+        const redraw = vi.spyOn(maxProduceable, 'updateAllCounts').mockImplementation(async () => {});
+        for (const callback of settingListeners.profitCalc_craftUpgradeItems || []) callback(false);
+        expect(redraw).toHaveBeenCalledTimes(1);
+        redraw.mockRestore();
+        maxProduceable.disable();
+        expect(settingListeners.profitCalc_craftUpgradeItems).toHaveLength(0);
+    });
+
     test('changing the Artisan requirement mode redraws the counts', async () => {
         await maxProduceable.initialize();
         const redraw = vi.spyOn(maxProduceable, 'updateAllCounts').mockImplementation(async () => {});

@@ -23,6 +23,8 @@ import {
     chatStampToDate,
     leadingChatStampFields,
     _resetDateFieldOrder,
+    detectDashDates,
+    foldStampPeriod,
 } from './locale-date-order.js';
 
 afterEach(() => {
@@ -155,6 +157,49 @@ describe('the stamp a chat line opens with', () => {
         chatSettings.dateFormat = 'DD-MM';
         const stamp = chatStampToDate(leadingChatStampFields('[08-25 10:15:30] Gil: hi'), now);
         expect([stamp.getMonth() + 1, stamp.getDate()]).toEqual([8, 25]);
+    });
+
+    // What toLocaleDateString + toLocaleTimeString give for February 3, 15:04:05 in each locale
+    test.each([
+        ['en-AU', '[3/2 3:04:05 pm] ', true, false],
+        ['en-CA', '[02-03 3:04:05 p.m.] ', false, true],
+        ['es-MX', '[3/2 3:04:05\u00a0p.\u00a0m.] ', true, false],
+        ['zh-TW', '[2/3 下午3:04:05] ', false, false],
+        ['en-US', '[2/3 3:04:05\u202fPM] ', false, false],
+        ['nl', '[3-2 15:04:05] ', true, true],
+        ['fr-CA order, 24-hour', '[02-03 15:04:05] ', false, true],
+    ])('%s: the stamp as that browser writes it', (_locale, stampText, dayFirst, dashDates) => {
+        _resetDateFieldOrder(dayFirst, dashDates);
+        const date = chatStampToDate(leadingChatStampFields(`${stampText}Gil: hi`), new Date(2026, 1, 4));
+        expect(date).toEqual(new Date(2026, 1, 3, 15, 4, 5, 0));
+    });
+
+    test('a morning mark in any spelling is not an afternoon', () => {
+        for (const mark of ['am', 'a.m.', 'AM']) {
+            expect(leadingChatStampFields(`[3/2 12:04:05 ${mark}] Gil: hi`).period).toBe('AM');
+        }
+        expect(leadingChatStampFields('[2/3 上午9:04:05] Gil: hi').period).toBe('AM');
+    });
+
+    test("a dash locale's own stamps ignore the timestamp setting, which never rewrites them", () => {
+        chatSettings.enabled = true;
+        chatSettings.dateFormat = 'MM-DD';
+        _resetDateFieldOrder(true, true);
+        const date = chatStampToDate(leadingChatStampFields('[3-2 15:04:05] Gil: hi'), new Date(2026, 1, 4));
+        expect([date.getMonth() + 1, date.getDate()]).toEqual([2, 3]);
+        chatSettings.enabled = false;
+    });
+
+    test('which locales write a date with a dash', () => {
+        expect(['nl', 'en-CA', 'fr-CA'].map(detectDashDates)).toEqual([true, true, true]);
+        expect(['en-US', 'en-AU', 'de', 'zh-TW'].map(detectDashDates)).toEqual([false, false, false, false]);
+    });
+
+    test('only the first stamp is folded, and a line with no mark is untouched', () => {
+        expect(foldStampPeriod('[3/2 3:04:05 pm] Gil: from [3/2 1:00:00 pm]')).toBe(
+            '[3/2 3:04:05 PM] Gil: from [3/2 1:00:00 pm]'
+        );
+        expect(foldStampPeriod('[3/2 15:04:05] Gil: 5 pm')).toBe('[3/2 15:04:05] Gil: 5 pm');
     });
 
     test('ignores a stamp that is not at the start, and a line with none', () => {

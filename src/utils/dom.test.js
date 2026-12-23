@@ -3,7 +3,7 @@
  * Tests for DOM Utilities Module — the branching helpers, not the pure DOM
  * construction wrappers (createStyledDiv/Span are simple pass-throughs).
  */
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../core/config.js', () => ({
     default: {
@@ -22,6 +22,7 @@ const {
     addStyles,
     removeStyles,
     dismissTooltips,
+    fixTooltipOverflow,
 } = await import('./dom.js');
 
 beforeEach(() => {
@@ -180,5 +181,74 @@ describe('dismissTooltips', () => {
 
     test('does nothing when there are no tooltip poppers', () => {
         expect(() => dismissTooltips()).not.toThrow();
+    });
+});
+
+describe('fixTooltipOverflow', () => {
+    /**
+     * A tooltip placed the way the game's Popper does it: anchored to the top of the page when it sits below its
+     * item and to the bottom when it sits above, then moved by an inline transform.
+     */
+    function tooltip({ height, transform, anchor = 'top' }) {
+        const popper = document.createElement('div');
+        popper.className = 'MuiTooltip-popper';
+        const content = document.createElement('div');
+        content.className = 'MuiTooltip-tooltip';
+        popper.appendChild(content);
+        popper.style.transform = transform;
+        document.body.appendChild(popper);
+        popper.getBoundingClientRect = () => {
+            const cap = parseFloat(content.style.maxHeight) || Infinity;
+            const tall = Math.min(height, cap);
+            const y = parseFloat(popper.style.transform.split(',')[1]);
+            const top = anchor === 'top' ? y : window.innerHeight + y - tall;
+            return { top, bottom: top + tall, height: tall, width: 300, left: 40, right: 340 };
+        };
+        return popper;
+    }
+
+    beforeEach(() => {
+        vi.stubGlobal('requestAnimationFrame', (callback) => callback());
+        vi.stubGlobal('innerHeight', 800);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    // The two forms Popper writes: by pixel ratio, 1 or less and above 1
+    const FORMS = [
+        ['translate', (y) => `translate(40px, ${y}px)`],
+        ['translate3d', (y) => `translate3d(40px, ${y}px, 0px)`],
+    ];
+
+    test.each(FORMS)('%s: one running off the bottom is moved up into view', (_name, at) => {
+        const popper = tooltip({ height: 300, transform: at(700) });
+        fixTooltipOverflow(popper);
+        expect(popper.getBoundingClientRect().bottom).toBe(790);
+        expect(popper.style.transform).toContain('40px');
+    });
+
+    test.each(FORMS)('%s: one taller than the window starts at its top and scrolls', (_name, at) => {
+        const popper = tooltip({ height: 1200, transform: at(100) });
+        fixTooltipOverflow(popper);
+        expect(popper.getBoundingClientRect()).toMatchObject({ top: 0, bottom: 780 });
+        expect(popper.firstChild.style.overflowY).toBe('auto');
+    });
+
+    test.each(FORMS)('%s: one above its item that grew off the top comes down just far enough', (_name, at) => {
+        // Its lower edge is at 500, its upper one at -100
+        const popper = tooltip({ height: 600, transform: at(-300), anchor: 'bottom' });
+        fixTooltipOverflow(popper);
+        expect(popper.getBoundingClientRect()).toMatchObject({ top: 0, bottom: 600 });
+    });
+
+    test.each(FORMS)('%s: one above its item and taller than the window also starts at its top', (_name, at) => {
+        const popper = tooltip({ height: 1200, transform: at(-300), anchor: 'bottom' });
+        fixTooltipOverflow(popper);
+        expect(popper.getBoundingClientRect()).toMatchObject({ top: 0, bottom: 780 });
+    });
+
+    test.each(FORMS)('%s: one that fits is left where the game put it', (_name, at) => {
+        const popper = tooltip({ height: 300, transform: at(100) });
+        fixTooltipOverflow(popper);
+        expect(popper.style.transform).toBe(at(100));
     });
 });

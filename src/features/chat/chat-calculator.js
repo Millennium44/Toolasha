@@ -185,7 +185,12 @@ export function evaluateExpression(text) {
  * @returns {string}
  */
 export function formatResult(value) {
-    const clean = Number(value.toPrecision(12));
+    // Twelve digits trims float noise off a small number, but would round a large one: keep every whole digit and
+    // the three decimals shown, up to the fifteen a double holds. A whole number is exact as it stands
+    const wholeDigits = Math.trunc(Math.abs(value)).toLocaleString('en-US', { useGrouping: false }).length;
+    const digits = Math.min(15, Math.max(12, wholeDigits + 3));
+    // Adding 0 turns the -0 of "0*-5" into 0, which would otherwise print as "-0"
+    const clean = (Number.isSafeInteger(value) ? value : Number(value.toPrecision(digits))) + 0;
     // The game's locale, the same one parseOperand reads separators by, so a result typed into the next sum
     // reads back as the same number even when the browser's own locale groups differently.
     let text;

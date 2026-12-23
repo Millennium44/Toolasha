@@ -26,6 +26,34 @@ const FUTURE_SLACK_MS = 24 * 60 * 60 * 1000;
 /** Resolved once per page: the locale cannot change without a reload. */
 let dayFirstCache = null;
 
+/** Whether the runtime's locale joins day and month with a dash; resolved once, like the order. */
+let dashDatesCache = null;
+
+/**
+ * A stamp's clock and its AM/PM mark, wherever the locale puts the mark and however it writes it: "PM" (en-US),
+ * "pm" (en-AU, en-NZ, en-IN), "p.m." (en-CA, es-MX), and "下午3:04:05" before the time (zh-TW).
+ */
+const PERIOD_SOURCE = String.raw`[ap]\.?\s?m\.?|上午|下午|午前|午後|오전|오후`;
+const STAMP_PERIOD_RE = new RegExp(
+    String.raw`(\[(?:[\d./-]+\s+)?)(?:(${PERIOD_SOURCE})\s*)?(\d{1,2}:\d{2}:\d{2})(?:\s*(${PERIOD_SOURCE}))?\]`,
+    'i'
+);
+const PM_RE = /^(?:p|下午|午後|오후)/i;
+
+/**
+ * A chat line with its first stamp's AM/PM mark written the en-US way ("[3/2 3:04:05 pm]" reads
+ * "[3/2 3:04:05 PM]"), so one stamp pattern reads every locale. For reading a stamp only: the text changes.
+ *
+ * @param {string} text - A chat line's text
+ * @returns {string} The text, unchanged when its stamp carries no mark
+ */
+export function foldStampPeriod(text) {
+    return text.replace(STAMP_PERIOD_RE, (whole, before, lead, clock, trail) => {
+        const period = lead || trail;
+        return period ? `${before}${clock} ${PM_RE.test(period) ? 'PM' : 'AM'}]` : whole;
+    });
+}
+
 /**
  * Whether a locale prints the day before the month in a numeric date.
  *
@@ -58,6 +86,21 @@ export function isDayFirstLocale() {
 }
 
 /**
+ * Whether a locale writes a numeric day and month with a dash between them: nl "3-2", en-CA "02-03".
+ *
+ * @param {string|undefined} [locale] - A locale tag, or undefined for the runtime default
+ * @returns {boolean}
+ */
+export function detectDashDates(locale) {
+    try {
+        const parts = new Intl.DateTimeFormat(locale, { month: 'numeric', day: 'numeric' }).formatToParts(PROBE_DATE);
+        return parts.some((p) => p.type === 'literal' && p.value.trim() === '-');
+    } catch {
+        return false;
+    }
+}
+
+/**
  * The date a chat stamp's fields mean, in local time.
  *
  * The field order comes from the locale, but the digits overrule it whenever
@@ -75,8 +118,9 @@ export function isDayFirstLocale() {
  * @param {number} fields.first - The first date field
  * @param {number} fields.second - The second date field
  * @param {boolean} fields.ambiguousOrder - True for the slash format, whose field order
- *   only the locale can settle; false for the dash and dot formats, which are day-first
- *   in every locale that renders them
+ *   only the locale can settle; false for the dash and dot formats
+ * @param {boolean} [fields.dayFirst] - The order of a dash or dot stamp ({@link dashStampDayFirst});
+ *   day-first when absent
  * @param {number} fields.hour - Hour, 12-hour when `period` is given
  * @param {number} fields.minute - Minute
  * @param {number} fields.sec - Second
@@ -137,19 +181,24 @@ export function chatStampToDate(
  * test that needs the other order seeds it here rather than mocking `Intl`.
  *
  * @param {boolean} [dayFirst] - Force this order; omit to re-detect
+ * @param {boolean} [dashDates] - Force whether the locale writes dates with a dash; omit to re-detect
  */
-export function _resetDateFieldOrder(dayFirst) {
+export function _resetDateFieldOrder(dayFirst, dashDates) {
     dayFirstCache = dayFirst === undefined ? null : dayFirst;
+    dashDatesCache = dashDates === undefined ? null : dashDates;
 }
 
 /**
- * Whether a dash stamp (`[a-b HH:MM:SS]`) is day-first. The game renders dash stamps
- * day-first; Toolasha's own chat timestamps rewrite every stamp as a dash stamp in the
- * order the player picked (`market_listingDateFormat`, MM-DD by default), so while that
- * feature is on its setting decides.
+ * Whether a dash stamp (`[a-b HH:MM:SS]`) is day-first. In a browser whose locale writes dates
+ * with a dash the stamp is the game's own, in that locale's order: day-first in Dutch, month-first
+ * in Canadian English and French. Toolasha's own chat timestamps leave those alone and rewrite slash
+ * stamps as dash stamps in the order the player picked (`market_listingDateFormat`, MM-DD by
+ * default), so in any other locale that setting decides while the feature is on.
  * @returns {boolean} True for day-first, false for month-first
  */
 export function dashStampDayFirst() {
+    if (dashDatesCache === null) dashDatesCache = detectDashDates(undefined);
+    if (dashDatesCache) return isDayFirstLocale();
     try {
         if (config.getSetting('chat_24hrTimestamps')) {
             return config.getSettingValue('market_listingDateFormat', 'MM-DD') === 'DD-MM';
@@ -183,8 +232,9 @@ const LEADING_STAMP_RES = [
  */
 export function leadingChatStampFields(text) {
     if (typeof text !== 'string') return null;
+    const line = foldStampPeriod(text);
     for (const { re, ambiguousOrder, dash } of LEADING_STAMP_RES) {
-        const match = text.match(re);
+        const match = line.match(re);
         if (!match) continue;
         const [, first, second, hour, minute, sec, period] = match;
         return {

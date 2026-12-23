@@ -672,3 +672,28 @@ describe('a removed goal and a sync fold with an earlier copy of the list', () =
         }
     });
 });
+
+describe('saving a goal', () => {
+    test('sends the queued write at once, so Add and Remove do not wait out the save debounce', async () => {
+        // Storage as it is: a debounced write answers only when its timer fires or a flush sends it
+        const queued = [];
+        const set = mockStorage.set.getMockImplementation();
+        mockStorage.set.mockImplementation(
+            (...args) => new Promise((resolve) => queued.push(async () => resolve(await set(...args))))
+        );
+        mockStorage.flushAll = vi.fn(async () => {
+            for (const write of queued.splice(0)) await write();
+        });
+        const soon = (promise) =>
+            Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 500))]);
+        try {
+            const added = await soon(tryAddGoal({ type: 'gold', amount: 123456 }));
+            expect(added.outcome).toBe('added');
+            const left = await soon(removeGoal(added.goals[added.goals.length - 1].id));
+            expect(left).not.toBe('still waiting');
+        } finally {
+            mockStorage.set.mockImplementation(set);
+            delete mockStorage.flushAll;
+        }
+    });
+});

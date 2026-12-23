@@ -91,6 +91,25 @@ describe('isCardInConfirmState', () => {
         expect(isCardInConfirmState(card(['Confirm Discard']))).toBe(true);
     });
 
+    test('the discard confirmation is mid-flow in a translated game, and the resting card is not', () => {
+        // The structure the game client renders (main chunk, 2026-12-22): only the words are translated
+        const build = (actionRow) => {
+            const element = document.createElement('div');
+            element.className = 'RandomTask_randomTask__3B9fA';
+            element.innerHTML = `<div class="RandomTask_content__VVXva">
+                <div class="RandomTask_buttonsContainer__1">${actionRow}</div></div>`;
+            return element;
+        };
+        const confirming = build(`<div class="RandomTask_buttonContainer__3K_Ma"><button>返回</button></div>
+            <div class="RandomTask_buttonContainer__3K_Ma"><button>确认放弃</button></div>`);
+        const resting = build(`<div class="RandomTask_buttonGroup__2gFGO">
+                <div class="RandomTask_discardButtonContainer__2fNmL"><button><svg></svg></button></div>
+                <button>重置</button>
+            </div><button>前往</button>`);
+        expect(isCardInConfirmState(confirming)).toBe(true);
+        expect(isCardInConfirmState(resting)).toBe(false);
+    });
+
     test('the chooser is recognised by its container even if the words change', () => {
         const renamed = card(['◀', '\u{1F4B0}'], { optionsClass: 'RandomTask_rerollOptionsContainer__9zz' });
         expect(isCardInConfirmState(renamed)).toBe(true);

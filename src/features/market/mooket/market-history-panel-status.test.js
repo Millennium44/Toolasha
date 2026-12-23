@@ -87,6 +87,7 @@ beforeEach(() => {
     panel.watchlistOwner = null;
     panel.current = null;
     panel.shown = null;
+    panel.chartItem = null;
     panel.chart = null;
     panel.buildPanel();
 });
@@ -162,6 +163,55 @@ describe('a null answer that is not the cool-down (e.g. a lone network blip)', (
         await panel.showItem('/items/cheese', 0);
 
         expect(statusText()).toBe('');
+        expect(panel.canvas.style.display).toBe('block');
+    });
+});
+
+describe('a slow request for another item', () => {
+    const rows = [{ a: 5, b: 4, p: 4.5, v: 1, time: 1_700_000_000 }];
+
+    test('hides the last item’s chart under the new name until the new rows arrive', async () => {
+        historyApi.rows = rows;
+        await panel.showItem('/items/cheese', 0);
+        expect(panel.canvas.style.display).toBe('block');
+
+        let answer;
+        historyApi.fetchHistory.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        const pending = panel.showItem('/items/cheese', 5);
+        expect(panel.title.textContent).toContain('+5');
+        expect(panel.canvas.style.display).toBe('none');
+        expect(statusText()).toBe('loading price history…');
+
+        answer(rows);
+        await pending;
+        expect(panel.canvas.style.display).toBe('block');
+        expect(statusText()).toBe('');
+    });
+
+    test('a refresh of the item already drawn keeps its chart up', async () => {
+        historyApi.rows = rows;
+        await panel.showItem('/items/cheese', 0);
+        let answer;
+        historyApi.fetchHistory.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        panel.shown = null;
+        const pending = panel.showItem('/items/cheese', 0);
+        expect(panel.canvas.style.display).toBe('block');
+        answer(rows);
+        await pending;
+    });
+
+    test('a source switched while the request was out is asked again, not left on “loading”', async () => {
+        historyApi.rows = rows;
+        let answer;
+        historyApi.fetchHistory.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        const pending = panel.showItem('/items/cheese', 0);
+        historyApi.currentSource.mockReturnValueOnce({ key: 'mooket1', hasVolume: false, avgLabel: 'Mid' });
+        answer(rows);
+        await pending;
+        expect(statusText()).toBe('loading price history…');
+
+        expect(panel.autoRefresh()).toBe(true);
+        await vi.waitFor(() => expect(statusText()).toBe(''));
         expect(panel.canvas.style.display).toBe('block');
     });
 });

@@ -27,6 +27,7 @@
  * it a recorder session and a retained sim result lives in the combat library.
  */
 
+import { stableStringify } from '../../utils/stable-stringify.js';
 import { compareIncoming, summarizeSimAttacks, MIN_REAL_CASTS } from './labyrinth-uptime-harness.js';
 
 /** The pseudo-ability both sides file damage-over-time under. */
@@ -524,7 +525,8 @@ export function compareZoneIncoming(real, simResult, playerHrid = 'player1', tol
 function snapshotSignature(snapshot) {
     if (!snapshot) return 'none';
     const { capturedAt: _ignored, ...fields } = snapshot;
-    return JSON.stringify(fields);
+    // Sorted keys: re-equipping an item moves it to the end of the equipment map
+    return stableStringify(fields);
 }
 
 /**

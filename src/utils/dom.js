@@ -5,8 +5,9 @@
 
 import config from '../core/config.js';
 
-// Compiled regex pattern (created once, reused for performance)
-const REGEX_TRANSFORM3D = /translate3d\(([^,]+),\s*([^,]+),\s*([^)]+)\)/;
+// The transform the game's tooltips are placed with. Popper writes `translate(x, y)` on a screen with a
+// pixel ratio of 1 or less and `translate3d(x, y, 0)` on a denser one
+const REGEX_TRANSLATE = /translate(?:3d)?\(([^,)]+),\s*([^,)]+)(?:,\s*[^)]+)?\)/;
 
 /**
  * Wait for an element to appear in the DOM
@@ -401,39 +402,39 @@ export function fixTooltipOverflow(tooltipElement, { forceTop = false } = {}) {
                     const transformString = tooltipElement.style.transform;
 
                     if (transformString) {
-                        // Parse transform3d(x, y, z)
-                        const match = transformString.match(REGEX_TRANSFORM3D);
+                        const match = transformString.match(REGEX_TRANSLATE);
 
                         if (match) {
                             const x = match[1];
                             const currentY = parseFloat(match[2]);
-                            const z = match[3];
 
-                            // Calculate how much to adjust Y
-                            let newY;
+                            // Where the top edge should end up on screen
+                            let targetTop;
+                            let currentTop = bBox.top;
 
                             if (bBox.height >= viewportHeight - 20) {
                                 // Tooltip is taller than viewport - position at top
-                                newY = 0;
+                                targetTop = 0;
 
                                 // Force max-height on the tooltip content to enable scrolling
                                 if (tooltipContent) {
                                     tooltipContent.style.maxHeight = `${viewportHeight - 20}px`;
                                     tooltipContent.style.overflowY = 'auto';
+                                    // One placed above its item hangs from its bottom edge, so the cap moved its top
+                                    currentTop = tooltipElement.getBoundingClientRect().top;
                                 }
                             } else if (bBox.top < 0) {
                                 // Tooltip extends above viewport - move it down
-                                newY = currentY - bBox.top;
-                            } else if (bBox.bottom > viewportHeight) {
+                                targetTop = 0;
+                            } else {
                                 // Tooltip extends below viewport - move it up
-                                newY = currentY - (bBox.bottom - viewportHeight) - 10;
+                                targetTop = Math.max(0, viewportHeight - 10 - bBox.height);
                             }
 
-                            if (newY !== undefined) {
-                                // Ensure tooltip never goes above viewport (minimum y=0)
-                                newY = Math.max(0, newY);
-                                tooltipElement.style.transform = `translate3d(${x}, ${newY}px, ${z})`;
-                            }
+                            // Shifted by the measured distance: y counts from the bottom of the page for a
+                            // tooltip placed above its item, so it is not the tooltip's own top
+                            const newY = currentY + targetTop - currentTop;
+                            tooltipElement.style.transform = `translate3d(${x}, ${newY}px, 0)`;
                         }
                     }
                 }

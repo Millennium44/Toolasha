@@ -20,7 +20,7 @@ import { runningAction, runningCombatAction } from '../../utils/combat-actions.j
 import { assessRecoveredStart, RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
 import { dungeonChestItems } from '../../utils/dungeon-chest-luck.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
-import { chatStampToDate, dashStampDayFirst } from '../../utils/locale-date-order.js';
+import { chatStampToDate, dashStampDayFirst, foldStampPeriod } from '../../utils/locale-date-order.js';
 import { recordingAttempts } from './dungeon-run-attempt-setting.js';
 import { MIN_RECORDED_ATTEMPT_MS, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
 
@@ -30,8 +30,8 @@ import { MIN_RECORDED_ATTEMPT_MS, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../
  * All three read `[<first><sep><second> HH:MM:SS <AM/PM>]` into the same seven
  * groups, so they share one reading of it: the slash separator leaves the field
  * order to the game's locale (overruled by any field over 12), the dot separator
- * is day-first, the dash separator is day-first as the game renders it but follows
- * the player's date format when Toolasha's chat timestamps rewrote it
+ * is day-first, the dash separator is in the locale's order as the game renders it but
+ * follows the player's date format when Toolasha's chat timestamps rewrote it
  * (`dashStampDayFirst`), and the year is
  * whichever puts the stamp in the recent past.
  *
@@ -979,7 +979,7 @@ class DungeonTracker {
                     if (text.includes(DUNGEON_BATTLE_STARTED)) {
                         // Try to extract timestamp
                         // Try to extract timestamp from message display format: [MM/DD HH:MM:SS AM/PM] or [DD-M HH:MM:SS]
-                        const timestampMatch = text.match(
+                        const timestampMatch = foldStampPeriod(text).match(
                             /\[(\d{1,2})([-/])(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?\]/
                         );
 
@@ -1001,7 +1001,7 @@ class DungeonTracker {
                         if (Object.keys(keyCountsMap).length > 0) {
                             // Try to extract timestamp from message display format:
                             // [MM/DD HH:MM:SS AM/PM], [DD-M HH:MM:SS], or [D.M. HH:MM:SS]
-                            const timestampMatch = text.match(
+                            const timestampMatch = foldStampPeriod(text).match(
                                 /\[(\d{1,2})([-/.])(\d{1,2})\.?\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?\]/
                             );
 
@@ -3310,6 +3310,16 @@ class DungeonTracker {
         try {
             const messages = document.querySelectorAll('[class*="ChatMessage_chatMessage"]');
             const events = [];
+            // A line can be in the log twice: chat history keeps a restored line beside the live one when its stamp
+            // was saved in another date format. Paired with itself, a key count made a run of no length, and the
+            // real run it opened was then refused as that run's duplicate
+            const seen = new Set();
+            const addEvent = (event) => {
+                const line = JSON.stringify([event.type, event.timestamp.getTime(), event.dungeonName, event.team]);
+                if (seen.has(line)) return;
+                seen.add(line);
+                events.push(event);
+            };
 
             // Extract all relevant events: key counts, party failed, battle ended, battle started
             for (const msg of messages) {
@@ -3334,7 +3344,7 @@ class DungeonTracker {
                 }
 
                 // Parse timestamp from message display format: [MM/DD HH:MM:SS AM/PM] or [DD-M HH:MM:SS]
-                const timestampMatch = text.match(
+                const timestampMatch = foldStampPeriod(text).match(
                     /\[(\d{1,2})([-/])(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?\]/
                 );
                 if (!timestampMatch) continue;
@@ -3346,7 +3356,7 @@ class DungeonTracker {
                 if (text.includes(DUNGEON_BATTLE_STARTED)) {
                     const dungeonName = text.split(DUNGEON_BATTLE_STARTED)[1]?.split(']')[0]?.trim();
                     if (dungeonName) {
-                        events.push({
+                        addEvent({
                             type: 'battle_start',
                             timestamp,
                             dungeonName,
@@ -3360,7 +3370,7 @@ class DungeonTracker {
                     const playerNames = Object.keys(keyCountsMap).sort();
 
                     if (playerNames.length > 0) {
-                        events.push({
+                        addEvent({
                             type: 'key',
                             timestamp,
                             team: playerNames,
@@ -3370,7 +3380,7 @@ class DungeonTracker {
                 }
                 // Extract "Party failed" messages
                 else if (text.match(DUNGEON_PARTY_FAILED_RE)) {
-                    events.push({
+                    addEvent({
                         type: 'fail',
                         timestamp,
                     });
@@ -3378,7 +3388,7 @@ class DungeonTracker {
                 // Extract "Battle ended:" messages (fled/canceled)
                 else if (text.includes(DUNGEON_BATTLE_ENDED)) {
                     const dungeonName = text.split(DUNGEON_BATTLE_ENDED)[1]?.split(']')[0]?.trim();
-                    events.push({
+                    addEvent({
                         type: 'cancel',
                         timestamp,
                         dungeonName,

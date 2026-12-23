@@ -576,13 +576,18 @@ export function scoreboardText(breakdown, tab = 'damage', estimate = null, modal
         (perSecond === null ? '' : `, ${formatWithSeparator(Math.round(perSecond))}/s`) +
         ` over ${Math.round(breakdown?.seconds || 0)}s (estimated from the battle feed)`;
 
-    const lines = rows.map(
-        (row) =>
+    const lines = rows.map((row) => {
+        // Either half can be missing: no rate before a second has been watched
+        const figures = [
+            ...(row.perSecond === null ? [] : [`${formatWithSeparator(Math.round(row.perSecond))}/s`]),
+            ...(row.share === null ? [] : [`${row.share.toFixed(1)}%`]),
+        ];
+        return (
             `${row.rank}. ${row.name} — ${formatWithSeparator(Math.round(row.value))}` +
-            (row.perSecond === null ? '' : ` (${formatWithSeparator(Math.round(row.perSecond))}/s`) +
-            (row.share === null ? ')' : `, ${row.share.toFixed(1)}%)`) +
+            (figures.length ? ` (${figures.join(', ')})` : '') +
             killsSuffix(kills.get(row.name) || 0)
-    );
+        );
+    });
 
     // Damage summing to 100% across a subset of the party reads as the whole
     // party unless it says otherwise — a spectated split only names the players

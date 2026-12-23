@@ -152,7 +152,161 @@ describe('combat boss eta', () => {
         game.wsHandlers.new_battle({ battleId: 322 });
 
         // battlesRemaining = 8, one 10s sample so far => (8+1)*10s = 90s
-        expect(etaText()).toBe('· 8 to boss · ~1m 30s left');
+        expect(etaText()).toBe('· 8 to boss · ~1m 30s+ left');
+    });
+
+    /** Play battles in order; battle `b` takes `ms(b)`. Ends with battle `to` running. */
+    function play(from, to, ms) {
+        game.wsHandlers.new_battle({ battleId: from });
+        for (let b = from; b < to; b++) {
+            vi.advanceTimersByTime(ms(b));
+            game.wsHandlers.new_battle({ battleId: b + 1 });
+        }
+    }
+    const bossTakes = (bossMs) => (b) => (b % 10 === 0 ? bossMs : 10_000);
+    const inBossZone = () => {
+        game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 0 }];
+        game.actionDetails[BOSS_ZONE] = bossZoneDetail;
+    };
+
+    test('a timed boss fight is counted at its own length, and leaves the normal average alone', () => {
+        inBossZone();
+        play(8, 19, bossTakes(30_000));
+
+        // 1 to boss: the current 10 s battle, then the 30 s boss
+        expect(combatBossEta.getEtaText()).toBe('1 to boss · ~40s left');
+        const title = document.getElementById('mwi-boss-eta').title;
+        expect(title).toContain('boss fight average');
+
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 20 });
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~30s left');
+    });
+
+    test('two boss fights are averaged', () => {
+        inBossZone();
+        play(9, 30, (b) => (b === 10 ? 20_000 : b === 20 ? 60_000 : 10_000));
+
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~40s left');
+    });
+
+    test('with no boss fight timed the time is marked as a floor', () => {
+        inBossZone();
+        play(8, 10, bossTakes(30_000));
+
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~10s+ left');
+        expect(document.getElementById('mwi-boss-eta').title).toContain('No boss fight timed yet');
+    });
+
+    test('a boss fight over two minutes is still timed', () => {
+        inBossZone();
+        play(10, 20, bossTakes(180_000));
+
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~3m left');
+    });
+
+    test('a gap across a jump in battle numbers times nothing', () => {
+        inBossZone();
+        game.wsHandlers.new_battle({ battleId: 20 });
+        vi.advanceTimersByTime(90_000);
+        game.wsHandlers.new_battle({ battleId: 27 });
+
+        expect(combatBossEta.getEtaText()).toBe('3 to boss');
+    });
+
+    test('a boss battle sent again part way through is timed from its first message', () => {
+        inBossZone();
+        const start = '2026-10-29T03:10:22.089880544Z';
+        const send = (battleId, combatStartTime = start) => game.wsHandlers.new_battle({ battleId, combatStartTime });
+        send(10);
+        vi.advanceTimersByTime(25_000);
+        send(10);
+        vi.advanceTimersByTime(5_000);
+        send(11);
+        send(20);
+
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~30s left');
+    });
+
+    test('a dungeon wave sent again adds no wave of its own to the average', () => {
+        game.actions = [{ actionHrid: '/actions/combat/a_dungeon', isDone: false, ordinal: 0, difficultyTier: 0 }];
+        game.actionDetails['/actions/combat/a_dungeon'] = {
+            combatZoneInfo: { isDungeon: true, dungeonInfo: { maxWaves: 50 }, fightInfo: {} },
+        };
+        game.wsHandlers.new_battle({ battleId: 1, wave: 48 });
+        vi.advanceTimersByTime(8_000);
+        game.wsHandlers.new_battle({ battleId: 1, wave: 48 });
+        vi.advanceTimersByTime(2_000);
+        game.wsHandlers.new_battle({ battleId: 2, wave: 49 });
+
+        // Two waves at 10 s
+        expect(combatBossEta.getEtaText()).toBe('1 to boss · ~20s+ left');
+    });
+
+    test('a fight restarted at the same battle number is timed from its own start', () => {
+        inBossZone();
+        game.wsHandlers.new_battle({ battleId: 1, combatStartTime: 'first' });
+        vi.advanceTimersByTime(60_000);
+        game.wsHandlers.new_battle({ battleId: 1, combatStartTime: 'second' });
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 2, combatStartTime: 'second' });
+
+        // 9 battles at 10 s, not at 70 s
+        expect(combatBossEta.getEtaText()).toBe('8 to boss · ~1m 30s+ left');
+    });
+
+    test('a stalled boss fight leaves the average after three more', () => {
+        inBossZone();
+        play(9, 50, (b) => (b === 10 ? 300_000 : b % 10 === 0 ? 30_000 : 10_000));
+
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~30s left');
+    });
+
+    test('a tier change forgets the boss fights of the old tier', () => {
+        inBossZone();
+        play(9, 12, bossTakes(30_000));
+        game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 1 }];
+        play(18, 19, bossTakes(30_000));
+
+        expect(combatBossEta.getEtaText()).toBe('1 to boss · ~20s+ left');
+    });
+
+    test('a party change forgets the pace of the old party', () => {
+        inBossZone();
+        const me = { character: { id: 1 } };
+        const mate = { character: { id: 2 } };
+        game.wsHandlers.new_battle({ battleId: 321, players: [me] });
+        vi.advanceTimersByTime(20_000);
+        game.wsHandlers.new_battle({ battleId: 322, players: [me] });
+        expect(combatBossEta.getEtaText()).toContain('~');
+
+        vi.advanceTimersByTime(20_000);
+        game.wsHandlers.new_battle({ battleId: 323, players: [me, mate] });
+        expect(combatBossEta.getEtaText()).toBe('7 to boss');
+
+        // The same two in another order are the same party
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 324, players: [mate, me] });
+        expect(combatBossEta.getEtaText()).toContain('~');
+    });
+
+    test('a dungeon times its final wave apart from the others', () => {
+        game.actions = [{ actionHrid: '/actions/combat/a_dungeon', isDone: false, ordinal: 0, difficultyTier: 0 }];
+        game.actionDetails['/actions/combat/a_dungeon'] = {
+            combatZoneInfo: { isDungeon: true, dungeonInfo: { maxWaves: 50 }, fightInfo: {} },
+        };
+        game.wsHandlers.new_battle({ battleId: 1, wave: 49 });
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 2, wave: 50 });
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~10s+ left');
+
+        vi.advanceTimersByTime(180_000);
+        game.wsHandlers.new_battle({ battleId: 3, wave: 1 });
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 4, wave: 49 });
+
+        // 10 s for the wave being fought, then the 3 minute boss
+        expect(combatBossEta.getEtaText()).toBe('1 to boss · ~3m 15s left');
     });
 
     test('the phone stylesheet is installed with the chip and removed with it', () => {
@@ -352,7 +506,7 @@ describe('combat boss eta', () => {
         game.wsHandlers.new_battle({ battleId: 321 });
         vi.setSystemTime(10_000);
         game.wsHandlers.new_battle({ battleId: 322 });
-        expect(etaText()).toBe('· 8 to boss · ~1m 30s left');
+        expect(etaText()).toBe('· 8 to boss · ~1m 30s+ left');
 
         const cooking = {
             id: 2,
@@ -364,7 +518,7 @@ describe('combat boss eta', () => {
         game.actions = [fight, cooking];
         game.dmHandlers.actions_updated({ endCharacterActions: [cooking] });
 
-        expect(etaText()).toBe('· 8 to boss · ~1m 30s left');
+        expect(etaText()).toBe('· 8 to boss · ~1m 30s+ left');
     });
 
     test('removing a queued zone from behind the running fight keeps the rolling average', () => {
@@ -378,7 +532,7 @@ describe('combat boss eta', () => {
             endCharacterActions: [{ id: 3, actionHrid: '/actions/combat/other_zone', isDone: true, ordinal: 1 }],
         });
 
-        expect(etaText()).toBe('· 8 to boss · ~1m 30s left');
+        expect(etaText()).toBe('· 8 to boss · ~1m 30s+ left');
     });
 
     test('falls back to parsing the battle counter span when new_battle carries no battleId', () => {

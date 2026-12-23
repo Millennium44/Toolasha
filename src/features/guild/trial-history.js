@@ -23,7 +23,8 @@
  *
  * Cut short by a character switch, tracking switched off, a restart, or a
  * breakdown that simply started over, the last reading is saved marked as cut
- * short. It is filed under the character the reading was taken for, which the
+ * short. A trial the game had ended, let go of while its totals were awaited, is
+ * saved as finished. Either is filed under the character the reading was taken for, which the
  * reading records — by the time a switch is handled the id has already moved on.
  */
 
@@ -288,6 +289,19 @@ function startedOver(previous, breakdown, characterId) {
     return Boolean(before.encounter && encounter && before.encounter !== encounter);
 }
 
+/**
+ * Whether the game ended the trial a reading was taken from.
+ *
+ * Such a trial is only waiting for the game's totals: let go of early, it is
+ * still a finished trial, not one cut short. A stream that merely went quiet
+ * proves no ending.
+ * @param {Object} sample - A reading
+ * @returns {boolean}
+ */
+function endedByTheGame(sample) {
+    return sample.breakdown.endedByGame === true;
+}
+
 /** @returns {Object|null} The live breakdown, or null when it cannot be read */
 function readBreakdown() {
     try {
@@ -316,7 +330,7 @@ export function sampleTrialHistory(now = Date.now(), inputs = {}) {
     const saves = [];
 
     if (last && startedOver(last, breakdown, characterId)) {
-        saves.push(archive(last, false));
+        saves.push(archive(last, endedByTheGame(last)));
         last = null;
     }
 
@@ -367,9 +381,9 @@ export async function flushTrialHistory() {
     const saves = sampleTrialHistory(Date.now(), { characterId: held.characterId });
     // A breakdown that started over had the held reading saved by the sample;
     // whatever it read afterwards is not provably this character's
-    const finished = last && last.firstSeenAt === held.firstSeenAt ? last : null;
+    const current = last && last.firstSeenAt === held.firstSeenAt ? last : null;
     last = null;
-    if (finished) saves.push(archive(finished, false));
+    if (current) saves.push(archive(current, endedByTheGame(current)));
     return Promise.all(saves);
 }
 

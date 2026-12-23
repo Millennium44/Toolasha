@@ -4,7 +4,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 const settings = vi.hoisted(() => ({ map: new Map() }));
 
 /** Win rate the mocked runner reports, as a function of room level */
-const sim = vi.hoisted(() => ({ winRateAt: () => 1, probed: [], precisions: [] }));
+const sim = vi.hoisted(() => ({ winRateAt: () => 1, probed: [], precisions: [], seeds: [] }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -14,7 +14,8 @@ vi.mock('../../core/config.js', () => ({
 }));
 
 vi.mock('./combat-sim-runner.js', () => ({
-    runLabyrinthSimulation: async ({ roomLevel, precision }) => {
+    runLabyrinthSimulation: async ({ roomLevel, precision, seed }) => {
+        sim.seeds.push(seed);
         sim.probed.push(roomLevel);
         sim.precisions.push(precision || {});
         const attempts = 1000;
@@ -42,6 +43,7 @@ beforeEach(() => {
     settings.map.clear();
     sim.probed = [];
     sim.precisions = [];
+    sim.seeds = [];
     sim.winRateAt = () => 1;
 });
 
@@ -112,6 +114,15 @@ describe('findMaxLabyrinthLevel', () => {
         await findMaxLabyrinthLevel(params({ referenceLevel: 120 }));
         expect(Math.min(...sim.probed)).toBeGreaterThanOrEqual(1);
         expect(Math.max(...sim.probed)).toBeLessThanOrEqual(1119);
+    });
+
+    test('a seed reaches every probe, so two searches being compared draw the same fights', async () => {
+        await findMaxLabyrinthLevel(params({ minLevel: 1, maxLevel: 8, seed: 42 }));
+        expect(sim.seeds.length).toBeGreaterThan(1);
+        expect(new Set(sim.seeds)).toEqual(new Set([42]));
+        sim.seeds = [];
+        await findMaxLabyrinthLevel(params({ minLevel: 1, maxLevel: 8 }));
+        expect(new Set(sim.seeds)).toEqual(new Set([null]));
     });
 
     test('an explicit window overrides the derived one', async () => {
