@@ -34,8 +34,8 @@
  * Hence the settle watch below: a pass that skips a card arms it, and when no
  * card on the board is mid-flow any more every subscriber gets to run again.
  *
- * Detection is by what the confirm views contain rather than by class name,
- * since the game renames its CSS-module classes on every build.
+ * Detection is by the readable part of the confirm views' class names, which holds
+ * in any language, then by the English words on their buttons.
  */
 
 import { GAME } from '../../utils/selectors.js';
@@ -63,6 +63,10 @@ export function isCardInConfirmState(card) {
 
     // The chooser's own container, when the build still names it recognisably
     if (card.querySelector('[class*="rerollOption" i]')) return true;
+
+    // Back and Confirm Discard each sit in one of these, and nothing on a resting card does (its trash can is in
+    // `discardButtonContainer`). The discard step has no other mark in a translated game, where the words differ
+    if (card.querySelector('[class*="RandomTask_buttonContainer"]')) return true;
 
     for (const button of card.querySelectorAll('button')) {
         const text = (button.textContent || '').trim().toLowerCase();
