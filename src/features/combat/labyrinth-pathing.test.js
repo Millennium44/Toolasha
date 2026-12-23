@@ -1823,3 +1823,21 @@ describe('computeBeaconPlan never plans a beacon that reveals nothing', () => {
         expect(staged?.continued ?? false).toBe(false);
     });
 });
+
+describe('computeBeaconPlan skips a set it has already scored', () => {
+    // Taken from the planner when it scored every trial again
+    test.each([
+        [3, '1100000011000010011000100000001000000000100000000000000100000000', [34, 53, 11], 32],
+        [4, '1000000000000000000011000000001000000000000001000000000000001010', [17, 46, 50, 13], 43],
+        [6, '1000000010000000000000000000000000000001000000000010000100000100', [46, 32, 36, 14, 58, 10], 55],
+    ])('plans the same %i beacons as before', (count, grid, beacons, revealedNew) => {
+        const plan = computeBeaconPlan(
+            [...grid].map((c) => c === '1'),
+            8,
+            count
+        );
+        expect(plan.beacons).toEqual(beacons);
+        expect(plan.revealedNew).toBe(revealedNew);
+        expect(plan.routes).toBe(2);
+    });
+});

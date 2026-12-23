@@ -1452,6 +1452,35 @@ function createPlacementScorer(grid, revealed, cols, detour, gradient, options =
 }
 
 /**
+ * A test for "this set of centers has been scored already in this search". A
+ * search's incumbent only ever gets better, and placements rank the same in any
+ * order of their centers, so a set once scored can never improve it later and
+ * need not be scored again.
+ *
+ * @param {number} n - Cell count
+ * @returns {function(number[]): boolean} True the second and later times a set is asked about
+ */
+function scoredBefore(n) {
+    const seen = new Set();
+    const sorted = [];
+    return (centers) => {
+        // Insertion sort into a reused array: a handful of small numbers, tens of thousands of times
+        for (let i = 0; i < centers.length; i++) {
+            let j = i;
+            for (; j > 0 && sorted[j - 1] > centers[i]; j--) sorted[j] = sorted[j - 1];
+            sorted[j] = centers[i];
+        }
+        let key = 0;
+        for (let i = 0; i < centers.length; i++) key = key * n + sorted[i];
+        // Too many centers to number exactly: score it again rather than guess
+        if (key > Number.MAX_SAFE_INTEGER) return false;
+        if (seen.has(key)) return true;
+        seen.add(key);
+        return false;
+    };
+}
+
+/**
  * Re-place one beacon at a time until no single move improves the placement,
  * judged by the full objective rather than by rooms alone: greedy coverage
  * takes the densest spot first even when moving one beacon onto the way out
@@ -1466,6 +1495,7 @@ function createPlacementScorer(grid, revealed, cols, detour, gradient, options =
 function refinePlacement(scorer, n, seed, passes) {
     const centers = [...seed];
     let best = scorer.score(centers);
+    const skip = scoredBefore(n);
     for (let pass = 0; pass < passes; pass++) {
         let moved = false;
         for (let slot = 0; slot < centers.length; slot++) {
@@ -1475,6 +1505,7 @@ function refinePlacement(scorer, n, seed, passes) {
                 if (c === incumbent || centers.includes(c)) continue;
                 const trial = [...centers];
                 trial[slot] = c;
+                if (skip(trial)) continue;
                 const scored = scorer.score(trial);
                 if (scorer.improves(scored, best)) {
                     best = scored;
@@ -1516,6 +1547,7 @@ function refinePairs(grid, scorer, n, settled) {
     const centers = [...settled.centers];
     if (centers.length < 2) return settled;
     let best = settled;
+    const skip = scoredBefore(n);
     for (let pass = 0; pass < BEACON_PAIR_PASSES; pass++) {
         let moved = false;
         for (let a = 0; a < centers.length; a++) {
@@ -1530,6 +1562,7 @@ function refinePairs(grid, scorer, n, settled) {
                         const trial = [...centers];
                         trial[a] = ca;
                         trial[b] = cb;
+                        if (skip(trial)) continue;
                         const scored = scorer.score(trial);
                         if (scorer.improves(scored, best)) {
                             best = scored;
