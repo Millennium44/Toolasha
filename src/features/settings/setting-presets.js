@@ -239,6 +239,7 @@ const COMBAT_EXTRAS = [
     'actionQueue_zoneSimButton',
     'combatSim_sharedSeed',
     'combatSim_resumeUpgradeAnalysis',
+    'combatSim_stopClearLosers',
     'labSim_keepReplacedGear',
     // Fight and party tools
     'combatSessionRestore',

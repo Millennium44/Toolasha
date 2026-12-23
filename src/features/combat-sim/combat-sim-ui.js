@@ -74,6 +74,7 @@ import {
     ZONE_OBJECTIVES,
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
+import { earlyStopShortHours, stoppedEarlySummaryText, formatShortHours } from './early-stop.js';
 import { abilityBookKeys, guildZoneInputs } from './zone-run-key.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
@@ -1913,6 +1914,20 @@ export function cheaperSwapChipHtml(result) {
 }
 
 /**
+ * The "ruled out early" chip of a row that ran only its quick run; empty for every other row.
+ * @param {Object} result - A result row
+ * @returns {string} HTML
+ */
+export function stoppedEarlyChipHtml(result) {
+    if (!result?.stoppedEarly) return '';
+    const title =
+        `Not simulated for the full hours. A ${formatShortHours(result.stoppedEarly.hours)}h quick run showed it ` +
+        'clearly losing DPS, EXP and profit, with no more encounters, so it was ruled out early. These are ' +
+        'that run\'s figures. Turn off "Stop clear losers early" in Sim settings to run every option in full.';
+    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">ruled out early</span>`;
+}
+
+/**
  * The qualifiers a row cannot be read correctly without.
  *
  * Both of them were previously invisible or buried in a tab tooltip:
@@ -1996,6 +2011,7 @@ export function upgradeRowNotesHtml(result) {
     }
 
     notes.push(cheaperSwapChipHtml(result));
+    notes.push(stoppedEarlyChipHtml(result));
 
     // A close call simulated again for longer: its figures come from that run, against a baseline of the same length
     if (result?.resim) {
@@ -5233,7 +5249,7 @@ class CombatSimUI {
             ${UPGRADE_MODES.map(modeChipHtml).join('')}
             <label style="color:#888; font-size:12px;" title="Simulated hours per comparison. More hours means less noise but a slower run. Shared with the Hours box on the Configure tab.">Hours</label>
             <input id="mwi-csim-upgrade-hours" type="number" min="1" max="10000" value="${config.getSettingValue('combatSim_defaultHours', 100)}" title="Simulated hours per comparison. More hours means less noise but a slower run. Shared with the Hours box on the Configure tab." style="width:60px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:4px; padding:3px 6px; font-size:12px; text-align:center;">
-            <label id="mwi-csim-upgrade-resim-label" title="After the first pass, rows within noise of the leader are simulated again at 2×, then 4× the hours (each against a baseline of the same length) until they separate. Capped at as long as the first pass took (at least 30 s, at most the re-sim time cap in Sim settings, 10 min by default; 0 there removes the cap); Stop ends it and keeps every finished figure. Rows that were not close are left as measured." style="display:flex; align-items:center; gap:4px; color:#888; font-size:12px; cursor:pointer;">
+            <label id="mwi-csim-upgrade-resim-label" title="After the first pass, rows within noise of the leader are simulated again at 2×, then 4× the hours (each against a baseline of the same length) until they separate. Capped at as long as a full first pass takes (at least 30 s, at most the re-sim time cap in Sim settings, 10 min by default; 0 there removes the cap); Stop ends it and keeps every finished figure. Rows that were not close are left as measured." style="display:flex; align-items:center; gap:4px; color:#888; font-size:12px; cursor:pointer;">
                 <input type="checkbox" id="mwi-csim-upgrade-resim" checked style="margin:0; cursor:pointer;">
                 Re-sim close calls
             </label>
@@ -14682,7 +14698,7 @@ class CombatSimUI {
                     ? ', before any close-call re-sims'
                     : '';
                 lines.push(
-                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${per}).`
+                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim}${this._shortRunsNote(params)} (${per}).`
                 );
             } catch (error) {
                 console.error('[CombatSimUI] Counting the All players simulations failed:', error);
@@ -14700,6 +14716,25 @@ class CombatSimUI {
         }
         lines.push(...this._talismanNoteLines());
         el.innerHTML = lines.map((line) => `<div>${escapeAttribute(line)}</div>`).join('');
+    }
+
+    /**
+     * What the pre-run count leaves out when clear losers stop early: the count is full-length simulations, one per
+     * option, and a short run goes before most of them.
+     * @param {Object} params - The run's params
+     * @returns {string} A clause for the note, empty when the run is not split
+     * @private
+     */
+    _shortRunsNote(params) {
+        const shortHours = earlyStopShortHours({
+            enabled: config.getSettingValue('combatSim_stopClearLosers', true) !== false,
+            hours: params?.hours,
+            precision: params?.precision,
+            paired: config.getSettingValue('combatSim_sharedSeed', true) !== false,
+        });
+        return shortHours
+            ? ', not counting the quick first runs that rule out clear losers (only for a build that does not die)'
+            : '';
     }
 
     /**
@@ -14906,6 +14941,8 @@ class CombatSimUI {
             // The builds this analysis measures from, taken before any baseline: an Apply or any edit afterwards
             // makes every later Confirm and Verify measure a different build against this baseline
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
+            // Read once for the whole run, so a change between players or zones changes nothing
+            const stopClearLosers = config.getSettingValue('combatSim_stopClearLosers', true) !== false;
             for (const entry of entries) {
                 if (this._upgradeAborted) break;
                 const position = `${entry.index + 1}/${entries.length}`;
@@ -14935,7 +14972,7 @@ class CombatSimUI {
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
                         },
-                        { abortSignal: () => this._upgradeAborted, gameData }
+                        { abortSignal: () => this._upgradeAborted, gameData, stopClearLosers }
                     );
                 } catch (error) {
                     // After an await: a character switch or a newer run owns the panel now
@@ -15724,7 +15761,9 @@ class CombatSimUI {
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
                         },
-                        { abortSignal: () => this._upgradeAborted, gameData }
+                        // Never stopped early: the zones are ranked on one weighted figure, which a quick run's error
+                        // in one zone could turn into noise
+                        { abortSignal: () => this._upgradeAborted, gameData, stopClearLosers: false }
                     );
                 } catch (error) {
                     if (!current()) {
@@ -16474,6 +16513,9 @@ class CombatSimUI {
         const pricingLabel = config.getPricingModeDisplayLabel?.() || null;
         // Kept resumable after a reload (upgrade-checkpoint.js): one player of the owner's own roster
         const checkpointOn = selfHrid != null && checkpointsEnabled();
+        // Read in the same tick as the checkpoint fingerprint below, so the analysis runs what the checkpoint says
+        // it does, whatever changes while the saved run is read and claimed
+        const stopClearLosers = config.getSettingValue('combatSim_stopClearLosers', true) !== false;
         let resumeRecord = null;
         let checkpointWriter = null;
         if (checkpointOn) {
@@ -16632,6 +16674,7 @@ class CombatSimUI {
                 {
                     abortSignal: () => this._upgradeAborted,
                     gameData,
+                    stopClearLosers,
                     checkpoint: checkpointWriter
                         ? {
                               resume: resumeRecord
@@ -19385,6 +19428,8 @@ class CombatSimUI {
                     .map(
                         (pick) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:1px 0;">
                             <span style="color:#e0e0e0;">${simCandidateLabelHtml(pick.candidate)}${cheaperSwapChipHtml(
+                                rows.find((row) => row.candidate === pick.candidate)
+                            )}${stoppedEarlyChipHtml(
                                 rows.find((row) => row.candidate === pick.candidate)
                             )}${budgetPickChipHtml(
                                 pick,
@@ -22293,6 +22338,7 @@ class CombatSimUI {
                     ? `<span style="${ROW_NOTE_STYLE} background:rgba(150,150,150,0.2); color:#999;" title="The gain on the ranked metric is inside the sampling error">within noise</span>`
                     : '') +
                 (verdictOf(r) ? verifyChipHtml(verdictOf(r)) : '') +
+                stoppedEarlyChipHtml(r) +
                 `</td>` +
                 cell(e, profitAbs, money, 'profit') +
                 cell(e, r.deltas?.xp, pct, 'xp') +
@@ -22490,12 +22536,19 @@ class CombatSimUI {
                 `${escapeAttribute(results.talismanNote)}</div>` +
                 html;
         }
+        const stoppedEarlyText = stoppedEarlySummaryText(results.results);
+        if (stoppedEarlyText) {
+            html =
+                `<div data-upgrade-stopped-early style="margin:0 0 8px; font-size:11px; color:${GAME_COLORS.textDim};">` +
+                `${escapeAttribute(stoppedEarlyText)}</div>` +
+                html;
+        }
         const resimText = resimSummaryText(results.resim);
         if (resimText) {
             html =
                 `<div data-upgrade-resim style="margin:0 0 8px; font-size:11px; color:${GAME_COLORS.textDim};" ` +
                 `title="Rows within noise of the leader are simulated again at 2×, then 4× the hours, each round against ` +
-                `a baseline of the same length, until they separate, the time limit (as long as the first pass took, ` +
+                `a baseline of the same length, until they separate, the time limit (as long as a full first pass takes, ` +
                 `at least 30 s, at most the re-sim time cap in Sim settings; none if that is 0) is reached, or Stop.">${escapeAttribute(resimText)}</div>` +
                 html;
         }
@@ -22672,6 +22725,7 @@ class CombatSimUI {
                     { key: 'costEstimated', label: 'Running cost priced from the game market value (estimate)' },
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
+                    { key: 'stoppedEarlyHours', label: 'Ruled out early after a quick run of (hours)' },
                     { key: 'rules', label: 'Rules' },
                 ],
                 // Infinity is not a number a spreadsheet can hold; blank says the
@@ -22725,6 +22779,7 @@ class CombatSimUI {
                         tradeNote: isCheaperSwap(r) ? cheaperSwapText(r) : '',
                         // Every row is exported; this says which the screen folded behind "+N more"
                         folded: this._foldedRows?.has(r) || this._orderFolded?.has(r) ? 'yes' : '',
+                        stoppedEarlyHours: finite(r.stoppedEarly?.hours),
                     };
                 }),
             }),

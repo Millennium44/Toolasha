@@ -43,6 +43,7 @@ const STORE = 'combatExport';
 export const CHECKPOINT_RUN_SETTINGS = [
     'combatSim_sharedSeed',
     'combatSim_upgradeSkipSkillingRooms',
+    'combatSim_stopClearLosers',
     'combatSim_taskDamage',
     'upgradeAdvisor_compareRoutes',
     'equipmentWatch_routePreference',

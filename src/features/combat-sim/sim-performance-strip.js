@@ -24,6 +24,7 @@ import {
 const THREADS_KEY = 'combatSim_maxThreads';
 const UNCAP_KEY = 'combatSim_uncapThreads';
 const SHARED_SEED_KEY = 'combatSim_sharedSeed';
+const STOP_LOSERS_KEY = 'combatSim_stopClearLosers';
 const MAX_THREADS = 32;
 
 const INPUT_CSS =
@@ -94,6 +95,14 @@ export function createPerformanceStrip({ includeShorten = false, includeResim = 
             </label>`
         : '';
 
+    // The Upgrade tab's, like the re-sim cap
+    const stopLosers = includeResim
+        ? `<label id="${idPrefix}-perf-losers-label" style="${LABEL_CSS} cursor:pointer;">
+                <input type="checkbox" id="${idPrefix}-perf-losers" style="margin:0; cursor:pointer;">
+                Stop clear losers early
+            </label>`
+        : '';
+
     strip.innerHTML = `
         <button type="button" id="${idPrefix}-perf-toggle" aria-expanded="false" style="background:none; border:none; color:#888; cursor:pointer; padding:3px 14px; font-size:11px; text-align:left;">⚙ Sim settings ▸</button>
         <div id="${idPrefix}-perf-body" style="display:none; flex-wrap:wrap; align-items:center; gap:6px 14px; padding:4px 14px 8px;">
@@ -116,6 +125,7 @@ export function createPerformanceStrip({ includeShorten = false, includeResim = 
                 <input type="checkbox" id="${idPrefix}-perf-seed" style="margin:0; cursor:pointer;">
                 Shared seed
             </label>
+            ${stopLosers}
         </div>
     `;
 
@@ -156,6 +166,20 @@ export function createPerformanceStrip({ includeShorten = false, includeResim = 
         }
         const seedBox = $('seed');
         if (seedBox) seedBox.checked = Boolean(config.getSettingValue?.(SHARED_SEED_KEY, true) ?? true);
+        const losers = $('losers');
+        if (losers) {
+            losers.checked = Boolean(config.getSettingValue?.(STOP_LOSERS_KEY, true) ?? true);
+            // Short runs are only comparable when they share the baseline's random draws
+            const unpaired = Boolean(seedBox) && !seedBox.checked;
+            losers.disabled = unpaired;
+            const label = $('losers-label');
+            if (label) {
+                label.style.opacity = unpaired ? '0.45' : '1';
+                label.title = unpaired
+                    ? 'Not used while Shared seed is off.'
+                    : 'Single-zone upgrade runs of 48 h or more: an option that clearly loses DPS, EXP and profit in a short first run stops there and is marked. Off: every option runs the full hours.';
+            }
+        }
         const effective = $('effective');
         if (effective) effective.textContent = effectiveThreadsText();
     };
@@ -182,6 +206,11 @@ export function createPerformanceStrip({ includeShorten = false, includeResim = 
 
     $('seed')?.addEventListener('change', (event) => {
         config.setSetting?.(SHARED_SEED_KEY, Boolean(event.target.checked));
+        refresh();
+    });
+
+    $('losers')?.addEventListener('change', (event) => {
+        config.setSetting?.(STOP_LOSERS_KEY, Boolean(event.target.checked));
         refresh();
     });
 

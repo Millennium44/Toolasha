@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Upgrade searches stop clear losers early
+
+A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").
+
 ### Mayhem, Pierce and Parry follow the new patch (test server)
 
 - The Combat Simulator gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even when it is the only one.

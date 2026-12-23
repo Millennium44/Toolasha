@@ -49,6 +49,7 @@ import * as guildTokenValue from '../features/guild/guild-token-value.js';
 import * as labyrinthFormulas from '../features/combat/labyrinth-formulas.js';
 import * as allZonesRunner from '../features/combat-sim/all-zones-runner.js';
 import * as upgradeFold from '../features/combat-sim/upgrade-fold.js';
+import * as earlyStop from '../features/combat-sim/early-stop.js';
 import * as triggerTuning from '../features/combat-sim/trigger-tuning.js';
 import * as upgradeCheckpoint from '../features/combat-sim/upgrade-checkpoint.js';
 import * as simTalismanEdit from '../features/combat-sim/sim-talisman-edit.js';
@@ -104,6 +105,7 @@ toolashaRoot.Sim = {
     labyrinthFormulas,
     allZonesRunner,
     upgradeFold,
+    earlyStop,
     triggerTuning,
     upgradeCheckpoint,
     simTalismanEdit,

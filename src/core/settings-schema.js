@@ -4263,8 +4263,16 @@ export const settingsGroups = {
                 min: 0,
                 help:
                     'Longest the "Re-sim close calls" phase of an Upgrade analysis may run, in minutes. It is otherwise ' +
-                    'allowed as long as the first pass took (at least 30 s). 0 = no time cap: it runs until the rows ' +
+                    'allowed as long as a full first pass takes (at least 30 s). 0 = no time cap: it runs until the rows ' +
                     'separate, its round limit is reached, or you press Stop.',
+            },
+            combatSim_stopClearLosers: {
+                id: 'combatSim_stopClearLosers',
+                label: 'Combat Simulator: Stop clear losers early',
+                type: 'checkbox',
+                default: true,
+                requires: 'combatSim_sharedSeed',
+                help: 'Single-zone upgrade runs of 48 h or more, only for builds that do not die: options a quick first run shows clearly losing DPS, EXP and profit, with no more encounters, are ruled out early and marked. Off runs every option for the full hours.',
             },
             labSim_allFightsSimBudget: {
                 id: 'labSim_allFightsSimBudget',

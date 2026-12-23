@@ -155,6 +155,16 @@ describe('time left weighted by what each piece of work costs', () => {
         return { work, clock, run };
     }
 
+    test('cancelled work leaves the plan and teaches nothing', () => {
+        const { work, run } = estimator();
+        work.add('full', 1, 3);
+        run('full', 1, 0, 1000);
+        const before = work.rateMs('full');
+        work.cancel('full', 1);
+        expect(work.remainingMs()).toBe(1000);
+        expect(work.rateMs('full')).toBe(before);
+    });
+
     test('says nothing until a piece has finished', () => {
         const { work } = estimator();
         work.add('house', 1, 3);
