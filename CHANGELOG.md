@@ -6,508 +6,203 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
-### Goal planner prices in seconds
-
-- Pricing asks for market volume only where a goal's plan depends on it. One goal takes seconds where it took over two minutes, and the plans come out the same.
-- The page stays responsive while it works, and goal cards show item names before prices load.
-- If prices or your gear change while it is pricing, it prices again, so a plan does not mix old and new figures.
-
-### Icons, trial plans and New Year chat
-
-- Icons come back by themselves after the game's icon list fails to load once.
-- A guild trial plan you edit after syncing from a device with a fast clock no longer goes back to the old plan.
-- Saving a trial plan no longer writes over one saved in another tab that you have not seen. That plan is shown first, and your text stays in the box.
-- A chat line from January 1 is no longer dated a year early when your clock is a little slow.
-
-### Parry counters have their own DPS row
-
-- The DPS panel lists damage from parry counters apart from Auto attack, and reflects show how many times they struck instead of zero attacks. Totals do not change.
-- Once somebody has died, it also splits each player's session into fighting, waiting to respawn and dead.
-- The panel redraws several times faster with rows open.
-- "Time fighting" and "Exchange" follow Reset, and Exchange says which side is dealing more.
-
-### Combat text matches the DPS tracker
-
-- Floating combat text shows the first hit on every monster, and marks reflects and bleeds as what they are.
-- The combat replay check no longer counts reflected damage as landed hits. A reflect build's hit breakdown starts over with new fights.
-- The guild trial meter counts the first hit on more monsters.
-
-### Listings to collect stay on top of a dragged order
-
-With "Drag to arrange My Listings" on, moving a listing once stopped collected items from going to the top. They now stay on top, and the rest keep your order.
-
-### Finished tasks stay in the task totals
-
-Tasks waiting for Claim Reward now count in the task statistics and the tokens tile.
-
-### Rush floor advice survives a level-up
-
-The labyrinth's rush floor advice judges only fights from your current build, and says how many more it needs instead of going quiet.
-
-### House costs show when they lean on vendor prices
-
-A "≥" marks a house cost that uses a vendor price because a material has no market price. Hover it to see which materials.
-
-### Risk of Ruin finishes long runs
-
-Runs of thousands of actions finish in seconds instead of timing out, with the same results.
-
 ### DPS tracker matches real fights
 
-- Damage from Spike Shell and Retribution is credited to the ability, also after a recast in mid-fight. It went to auto attack or bleed.
-- Health a monster pays for its own ability, such as a werewolf's Insanity, no longer counts as your damage. It was up to 11% of a fight's total.
-- An Echo hit counts for the ability that echoed, not as a bleed.
-- In a party, bleeds, parry counters and reflected hits go to the player who dealt them. A teammate who happened to be healed in the same moment could get the credit.
+- Spike Shell and Retribution damage is credited to the ability, and Echo hits to the ability that echoed.
+- Health a monster pays for its own ability no longer counts as your damage (up to 11% of a fight).
+- In a party, bleeds, parry counters and reflects go to whoever dealt them.
+- The DPS graph no longer opens with a spike after the game was in the background.
+- Floating combat text shows each monster's first hit and marks reflects and bleeds.
 
-### DPS divides by the time you fought
+### DPS uses time fought, with a parry row
 
-DPS runs from the start of each battle to the last kill, so waiting for the next battle no longer lowers it and the first swing's windup is counted. In eight recorded solo fights that moved DPS between 2% down and 6% up. Damage taken per second uses the same clock.
+- DPS runs from each battle's start to its last kill. In eight recorded solo fights this moved it between 2% down and 6% up.
+- Parry counters are listed apart from Auto attack.
+- After a death, each player's time splits into fighting, waiting to respawn and dead.
 
-### Faster startup
+### Faster startup and less stutter
 
-- The Combat Sim and Lab Sim are built when you first open them, so the game has less to do while it loads.
-- The game's Settings open faster: Toollennium's rows are drawn when you first press its tab.
-- On a new character, alchemy protection and the features after it no longer start a few seconds late.
-
-### Faster guild trial simulations
-
-Guild trials simulate two to four times faster with a large roster, and party zones and dungeons a little faster. Results are the same, except that a boss no longer attacks faster than the game's half-second limit.
-
-### Guild trial rosters
-
-- A pasted or captured build without some combat levels is named in the roster. It ran at level 1 without a word.
-- A guild member named like a monster or an item, such as Badger, keeps their recorded loadout.
-
-### Alchemy profit
-
-- A tea with no price is marked instead of silently left out of the profit, and a missing market price names the item at fault.
-- The panel updates when a buff starts or ends and when you level up.
-- Retransmute on Alchemy Essence is always offered where it applies, and the lookup does less work.
-- The rare drop line shows the right base rate, and the collapsed time line follows Repeat.
-- Missing Mats no longer asks for catalysts that Conservation would keep.
-
-### Boss countdown counts the boss fight properly
-
-The boss countdown timed boss fights like normal ones, so it ran short near the boss. Boss fights and a dungeon's final wave are now timed apart, a "+" shows until one has been timed, and a party change starts the pace over.
-
-### Labyrinth records and skilling advice
-
-- Clearing a room after a mid-room reload records your best level, and a room lost and then shrouded no longer counts as a win.
-- Skilling Rec badges and the skip autofill follow tool, buff and level changes, and the Rec hover includes your buffs and gear.
-- A room simmed at exactly 100% or 0% is no longer called "sim too high" or "sim too low" over a single odd result.
-
-### Lab searches are steadier and faster
-
-- The Upgrade tab's Levels column compares every option on one shared seed, so an upgrade that does nothing reads +0.
-- With a 100% target, Find Max drops a level soon after its first loss, and no search runs past its fight limit.
-- Forced armor rows offer the best set you can equip, and weapon-and-robes rows use the ★ robes you hold.
-
-### Guild trial tools
-
-- A finished trial is no longer saved as "cut short" when you switch character, and a deleted one stays deleted after a reload.
-- A tier is no longer guessed too high when the sign-up count is unknown (it reads as unknown when several fit), and parties of 51 to 60 are covered.
-- The recommended assignment never scores below your current sign-ups.
-- Plans with Chinese punctuation or ability names are read correctly, a heading that names no trial is pointed out, and members with unknown abilities are counted as unknown.
-- A 70-player scoreboard redraws many times faster.
-
-### Skill tiles
-
-- A hidden tile can no longer remove the 🏆 from every tile, and tiles hidden for a loss are not marked best.
-- Switching Craft On/Off reprices the tiles at once.
-- Production tiles in hidden tabs are drawn when you open the tab.
-- A tile keeps its lines while it is redrawn, and "Eff. XP/hr" no longer shows the plain XP rate for a moment.
-
-### Market charts and listings
-
-- Opening an item shows "loading price history…" instead of the last item's chart.
-- A few failed volume lookups no longer hide volume for minutes, and errors from the old source no longer pause a new one.
-- "Updated N of M" counts only prices the table took, and collectable listings move to the top in every language.
-
-### Crafting and achievement costs
-
-- A refined item whose base has no price uses its cheapest +1 to +5 listing in alchemy costs, or is marked unpriced, instead of looking cheap.
-- The Medium Pouch achievement points at the right recipe, and the Philosopher's Stone one no longer tells you to transmute a stone.
-
-### Smaller fixes
-
-- Tooltips that ran off the window on ordinary monitors are moved back in.
-- Dungeon run times are read from chat in more regional formats, such as Australia, Canada and India.
-- The ability tooltip no longer counts an active cast speed scroll twice.
-- The chat calculator keeps every digit of long results and never answers "-0".
-- Goals appear at once when added or removed, and Confirm Discard on a task works in Chinese.
-
-### Dungeon runs are no longer doubled
-
-- Importing a friend's or your other device's run file skips the runs you already have, even when the two were timed a few seconds apart, and says how many were already there.
-- Backfill from chat no longer records a run a second time after its opening key count was missed, or saves a run of zero length.
-- A zero-length run saved earlier no longer blocks the real one or counts as your fastest clear.
-
-### Upgrade searches skip repeated fights
-
-With Shared seed on, options that come out as the same fight (two items with the same stats, or the leveling run behind several steps of one combat skill) are simulated once and share the result. Whole searches ran 12 to 28% fewer simulated hours in tests, with identical results.
-
-### Lighter combat and skill pages
-
-- Portrait DPS meters redraw only when the numbers change, and the DPS graph draws long sessions about four times faster.
-- The action countdown, hidden gathering tabs, the Risk of Ruin panel, monster icons and the guild trial sampler do less work in the background.
-
-### DPS graph no longer opens with a spike
-
-A run that started while the game tab was in the background put up to a minute of damage into the graph's first two seconds, in the live graph and the saved one.
-
-### Escape and Ctrl+K
-
-- One press of Escape closes the popup in front and no longer also the panel behind it.
-- Both keys work again after you tick a checkbox in a panel.
-
-### Drop luck with a very valuable rare
-
-When one rare drop is worth far more than the rest of a run, the drop luck percentile no longer bunches around the middle.
-
-### Food use with a Gluttonous Pouch
-
-Food use counts the pouch's faster eating, so food eaten on every cooldown no longer looks like it lasts too long, and the shopping amount covers it.
-
-### Welcome-back summary and warnings
-
-- Hours you played after switching back to a character are no longer listed as time away, and a new trial week is no longer reported as "No longer signed up".
-- The market data warning survives a redraw of the header and goes away when you turn it off.
-- The Iron Bell tile no longer shows the last character's bells per week after a switch.
-- The copied task CSV has separate Done and Goal columns, so a spreadsheet no longer turns progress into a date.
-- Two errors taking turns no longer push everything else out of the error log.
-
-### Max HP and MP match the game in the simulators
-
-The simulators rounded max HP and MP down where the game rounds to the nearest point.
-
-### Upgrade searches stop clear losers early
-
-A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").
-
-### Mayhem, Pierce and Parry follow the new patch (test server)
-
-- The Combat Simulator gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even when it is the only one.
-- Each parry heals the ally with the lowest health percentage for 100, listed as Parry in the healing breakdown.
-- Test-server rules use the newest game data, including Taurus Slasher at 200% slash damage. Live results change when the patch reaches the live server.
-
-### Explorer gear (test server)
-
-- Test-server sim rules include the Explorer gear, its recipes and the Ethereal materials.
-- The "not equipped" warning treats each old piece, its Explorer upgrade and the refined one as one family, and names the best one you can wear.
-- With auto-detect off, the enhancing calculator lets you pick Enchanted, Explorer's or Explorer's ★ gloves. Your saved gloves stay Enchanted.
-
-### Labyrinth exits and skilling rooms (test server)
-
-- From floor 6, a floor exit's hover adds the bonus tokens and the new average number of refinement chests.
-- From floor 8 it adds the expected Purity Runes: 2% on floor 8 and 2% more per floor.
-- Room clear chances and the Labyrinth sim's gear suggestions count the Challenge Double Progress bonus on Explorer gear.
-
-### Talisman badges and removed lines (test server)
-
-- Talisman group badges show again after the test server renamed them.
-- A talisman line the test server took out shows as "Removed line (no effect)" and counts toward no bonus or reroll target.
-
-### Alchemy history counts every attempt
-
-- Attempts made while the game was closed or disconnected for more than ten minutes are counted, if that run is still going when you return.
-- A batch that finished as the queue moved to another item, just after you cleared the history, or while the page was loading now counts in full.
-- Export writes the history as it stands when you press it, with two new columns: Session End and Duration (min).
+- The game has less to load: the Combat and Lab Sims are built when first opened, and Settings opens faster.
+- Loot drops with custom inventory tabs, chat history, combat meters and skill pages do less work.
 
 ### Compact rows in the action queue
 
-- Each row of the queue window fits on two lines, with the time, profit and XP side by side, so about twice as many rows show at once. "Queued actions: Compact rows" turns it off.
-- On a phone the window no longer runs past the right edge, which hid the delete buttons.
+Each queue row fits on two lines with time, profit and XP side by side, so about twice as many rows show at once. "Queued actions: Compact rows" turns it off. On phones the delete buttons are no longer off screen.
 
-### Orange dot where crafting or enhancing beats selling
+### Faster simulations
 
-- A new setting, off by default, marks +0 inventory items that pay more per hour crafted into something, or enhanced to +5 or +7, than sold, after your gold rate. When alchemy also wins, the one dot takes the better one's color and the hover lists both.
-- Dots sit below the stack price and no longer cover its K, M or B.
+- The Combat Sim, Lab Sim, combat guild trials and upgrade searches run about 1.5 to 2 times faster with the same results.
+- Large-roster guild trials run two to four times faster. In those, a boss no longer attacks faster than the game's half-second limit.
+
+### Upgrade searches skip wasted runs
+
+- With Shared seed on, options that make the same fight are simulated once.
+- "Stop clear losers early" (on by default, runs of 48 hours or more with Shared seed) marks clear losers "ruled out early" and shows their quick run's figures.
+
+### Goal planner prices in seconds
+
+One goal takes seconds where it took over two minutes, with the same plans, and the page stays responsive. If prices or your gear change meanwhile, it prices again.
+
+### Alchemy history counts every attempt
+
+- Attempts made while you were away are counted if that run is still going when you return.
+- Large drops, such as 800 star fragments, are no longer saved as one.
+- Restored or imported sessions stay. Export adds Session End and Duration (min) columns.
+
+### Orange dot where crafting beats selling
+
+A new setting, off by default, marks +0 items that pay more per hour crafted, or enhanced to +5 or +7, than sold, after your gold rate. If alchemy also wins, one dot takes the better color and the hover lists both.
 
 ### Instead of selling suggests crafts
 
-- An item tooltip also says when crafting the held item into a product, at +0, +5 or +7, beats selling it. Every input and the finished item must have a real market price.
-- Craft routes price protection and spare copies at what they really cost on the market.
-- They cover enhancing charms, with trainee charms at their shop price.
+Item tooltips now say when crafting the held item into a product at +0, +5 or +7 beats selling it. It needs real market prices for every input and the result.
 
-### Best Items: profit per action and self-use
+### Best Items shows profit per action
 
-- A sortable Profit/action column shows the average per try, not only an hourly rate.
-- On the Decompose and Transmute tabs, a new box values what comes out at what it would cost you to buy, for materials you will use yourself.
+A new sortable Profit/action column shows the average per try. On Decompose and Transmute, a new box values the outputs at what they would cost you to buy, for materials you use yourself.
 
-### New listings can follow your pricing dropdowns
+### Listings can follow your pricing dropdowns
 
-The auto-fill buy and sell price settings have a new Follow choice. A new listing then outbids or undercuts by 1 while that side's Marketplace dropdown is on Patient +1 or Patient −1, and matches the best price otherwise.
+The auto-fill buy and sell price settings have a new Follow choice: outbid or undercut by 1 while that side's Marketplace dropdown is on Patient +1 or Patient −1, and match the best price otherwise.
 
-### A shorter overbid table
+### Shorter overbid table and Cost Summary
 
-The explanations above the list are now behind a small ⓘ, so the items fit in a small panel. Press or hover it to read them.
+- The overbid table's explanations sit behind a small ⓘ.
+- Cost Summary shows what the finished item would cost to buy.
+- Bulk Sell rule amounts accept 1m, 500k and 1.5b.
 
-### Cost Summary and Bulk Sell
+### Risk of Ruin finishes long runs
 
-- The Cost Summary's finished item line shows what it would cost to buy, so you can see whether making it is cheaper.
-- The coin amounts in the Bulk Sell rules accept 1m, 500k and 1.5b.
+Runs of thousands of actions finish in seconds instead of timing out, with the same results. A trial count typed as 100k now works, up to 100,000 trials.
 
-### Faster loading and less stutter
+### New game patch: Mayhem, Pierce and Parry
 
-- Toolasha looks up the browser's built-in functions once instead of on every use, which shortens the freeze while the game loads.
-- With custom inventory tabs open, a loot drop that adds to a stack redraws only the items and totals that changed.
-- Chat history is much quicker to read at load and to save while you play.
+Once the patch reaches your server, the Combat Sim gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even if it is the only one. Each parry heals the lowest-health ally for 100. Taurus Slasher has 200% slash damage.
 
-### Faster combat and Labyrinth simulations
+### New game patch: Explorer gear
 
-Simulations finish about 1.5 to 2 times faster with exactly the same results. This covers the Combat Sim, the Lab Sim and combat guild trials, and everything built on them, such as upgrade searches.
+Once the patch reaches your server, sim rules include Explorer gear, its recipes and Ethereal materials. "Not equipped" warnings treat old, Explorer and ★ pieces as one family. With auto-detect off, you can pick Explorer gloves for enhancing.
 
-### Labyrinth XP counts all your wisdom
+### New game patch: labyrinth bonuses
 
-EXP per room and per hour on combat rooms left out house, guild, achievement, gear and Moo Pass wisdom and your charm, so they read about 11 to 19% low on one character. Room tiles, Find Max and the Upgrade tab now match what the game pays. Saved clear chances also rerun after a game patch instead of showing old results for up to a week.
+- Once the patch reaches your server, floor exit hovers add bonus tokens and chests from floor 6, and Purity Runes from floor 8.
+- Room clear chances and Lab Sim gear picks count Explorer gear's Double Progress bonus.
+
+### New game patch: talisman badges
+
+Talisman group badges show again after the patch renames them. A talisman line the patch removes shows as "Removed line (no effect)" and counts toward no bonus or reroll target.
 
 ### Settings files no longer carry your GitHub token
 
-- Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.
-- Importing now restores device-wide settings such as colors, and refuses a damaged file instead of replacing your settings.
+Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing keeps your sync setup, restores colors and other device-wide settings, and refuses a damaged file.
 
-### The consumables walk no longer skips items
+### Listings to collect stay on top
 
-On a busy page the game could ignore the walk's Buy press, and the walk moved on as if the item was bought. It now waits for the game to confirm each purchase, and offers again one that did not go through. Bulk Sell does the same for sales.
+With "Drag to arrange My Listings" on, moving a listing once stopped collected items going to the top. They now stay on top in every language, and the rest keep your order.
 
-### Shop Max fills the full amount
+### Consumables walk and Shop Max
 
-With a quantity already typed, the shop's Max button filled too little, and pressing it twice could fill almost nothing. It now fills everything you can afford.
-
-### Chest counts stay reset and merged
-
-- Resetting chest history sticks even if another device's clock ran ahead.
-- Importing with Add counts on top of what another tab has saved, and stops with a message if the saved history can't be read.
+- The walk and Bulk Sell wait for the game to confirm each purchase or sale, and the walk offers a missed one again.
+- The shop's Max button fills everything you can afford, even with a quantity already typed.
 
 ### Every chest you open is counted
 
-Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.
+Opening chests one at a time lost openings that paid exactly what an earlier one did. All are counted now, though past misses cannot be recovered. A chest history reset also sticks if another device's clock ran ahead.
 
-### Market fills and finished listings are no longer missed
+### Dungeon runs are no longer doubled
 
-- The trade ledger keeps both fills when two equal ones arrive together, which is common while the tab is in the background.
-- Combat Statistics counts every food and drink used when the page catches up after a stall.
-- You get a notice for each market listing that finishes. A second one within ten minutes used to stay silent.
+- Importing run files and chat backfill no longer record a run twice.
+- Restarting a dungeon no longer picks up the old timer, and idle time no longer counts as one very long run.
+
+### Market fills are no longer missed
+
+- The trade ledger keeps both of two equal fills that arrive together.
+- You get a notice for each finished listing, including a second one within ten minutes.
+- Combat Statistics counts all food and drink after a stall.
 
 ### Auto-fill no longer undercuts your own listing
 
-When your own listing is already the best one, a new listing matches its price instead of stepping past it, on both the sell and the buy side.
+When your listing is already the best one, a new listing matches its price instead of stepping past it, when buying or selling.
 
-### Alerts and figures stay right through reconnects
+### Reconnects no longer lose updates
 
-- Alerts and trackers no longer miss or misread what happens while the game is reconnecting, such as your action queue running empty.
-- Gear you took off, or a scroll that ran out, while you were disconnected no longer counts.
-- Updates sent while you log in, reconnect or switch characters are no longer lost.
+- Alerts, trackers and gear stay right through reconnects, logins and character switches.
+- The Enhancement Tracker keeps a newly queued run apart, opens on your latest session, and skips luck for runs with missed attempts or Philosopher's Mirrors.
 
-### Timers and XP with a wrong device clock
+### A wrong device clock no longer skews timers
 
-- When your device clock is off by more than a minute, combat rates, buff countdowns, task and labyrinth timers, listing ages, and level-up and trial alerts are right once an action has completed.
-- Manual enhancing figures no longer count a Wisdom Tea you have run out of.
+If your clock is off by over a minute, combat rates, buff, task and labyrinth timers, listing ages and level-up and trial alerts are right once an action completes. A slow clock no longer misdates January 1 chat.
 
-### Two panels open fully on phones
+### Panels open fully on phones
 
-Enhancing XP/hr and the Dungeon Tracker open inside the screen on a phone, instead of partly or almost entirely off its edge.
+Enhancing XP/hr and the Dungeon Tracker open inside the screen on a phone instead of partly or almost entirely off its edge.
 
-### Enhancement Tracker keeps runs apart
+### Finished tasks count in task totals
 
-- Attempts from a newly queued run are no longer added to the previous session if the queue changed while you were disconnected.
-- After a character switch it opens on your latest session, not the oldest.
-- Runs with missed attempts or Philosopher's Mirrors no longer get a luck percentile.
+- Tasks waiting for Claim Reward count in task statistics and the tokens tile.
+- Dungeon task icons turn on and off at once, and sorting a sorted board no longer moves cards.
 
-### Enhancing costs, bonuses and counts
+### Labyrinth XP and advice are fixed
 
-- The normal route a Philosopher's Mirror is compared against includes its protection cost.
-- With auto-detect off, achievement experience and speed count even without the enhancing success achievement, and Rare Find includes house rooms and achievements.
-- The total count in the enhancement tooltip no longer includes coins.
+- Combat room EXP now includes all your wisdom and charm. It read about 11 to 19% low on one character.
+- Rush floor advice judges only your current build.
+- Clearing a room after a mid-room reload records your best level.
 
-### Combat levels, estimates and readiness
+### House costs are clearer
 
-- Floating combat numbers and the combat log show the killing blow's damage instead of "NaN".
-- The Combat Level panel includes your combat charm and bulwark experience.
-- Time estimates and Go fills are accurate for monsters you kill only a few times an hour.
-- The readiness card updates when food is restocked or you change gear, and Consumables no longer says "All stocked" when it has nothing to measure.
-- Party search no longer takes the tier of the fight you are in when you picked none.
+- A "≥" marks a cost using a vendor price because a material has no market price.
+- Materials filled by your buy orders but unclaimed are no longer asked for again.
+- Listed or worn items are not counted as spendable.
 
-### Dungeon tracker and chat timers
+### Missing prices are marked, not zero
 
-- Restarting the same dungeon no longer picks up the old run's timer.
-- Deleting a run updates Last, Avg, Runs and the open chart right away.
-- An idle stretch or a clock change no longer counts as one very long run, and a wipe is labeled FAILED, not canceled.
+- Loot totals, tooltips, Combat Statistics, alchemy profit and tea advice mark totals that had something unpriced.
+- A refined item whose base has no price no longer looks cheap in alchemy costs.
+- Welcome Back takes chest key costs off dungeon chests.
 
-### Sim, Switch weapon and reroll advice
+### Combat figures, luck and sim advice
 
-- Switch weapon marks a Score that is only a floor or a ceiling, ranks weapons that never win last, and says when dungeons or single monsters were left out.
-- If one Switch weapon sim fails, the others stop.
-- Talisman reroll rows include the orb cost of your locked line, and redraw when you change the pricing mode.
-- Lab plan market tabs ask for the right number of ability books and price enhanced items at their own level.
+- Boss countdowns time boss fights separately.
+- Sim max HP and MP now round like the game.
+- A very valuable rare no longer bunches drop luck in the middle, the party total shows the party's own percentile, and food use counts the Gluttonous Pouch.
+- Upgrade Levels and Find Max are steadier, Switch weapon marks a Score that is only a floor or ceiling, and reroll rows include your locked line's orb cost.
 
-### Missing prices are marked, not counted as zero
+### Enhancing and combat panel fixes
 
-- Combat Statistics, the battle summary and tea recommendations say when something had no price.
-- Sharing combat stats to chat says so when market prices could not be loaded.
-- An item tooltip no longer shows an unpriced upgrade item as free, and marks incomplete totals with ≥.
-- With no market price on one side, the tooltip's craft cost is per item, not per craft.
+- The Philosopher's Mirror comparison includes protection cost, and the enhancement tooltip total no longer counts coins.
+- The killing blow no longer shows "NaN".
+- The Combat Level panel counts charm and bulwark XP.
+- Go fills are accurate for rarely killed monsters.
 
-### Loot totals and chest values
+### Guild trial and guild fixes
 
-- Loot totals show ≥ when a drop had no market price, on only the side that is missing it.
-- Loot & XP Analytics keeps counting runs after they leave the game's loot log.
-- The loot log's percent of expected no longer counts essence and rare-find drops as luck.
-- Welcome Back takes the chest key's cost off dungeon chests.
-- Chest tiles get their value as soon as it is worked out, and the task token shop marks partly priced chests.
+- Finished trials are not saved as "cut short" on a character switch, deleted ones stay deleted, and edited plans are no longer overwritten.
+- The recommended assignment never scores below current sign-ups.
+- Builds without combat levels are named instead of silently running at level 1.
+- Guild XP rates wait for enough readings, and the trial DPS graph's party line no longer dips.
 
-### Net worth history and calendar
+### Action panels and alchemy tools
 
-- Coins moved into or out of buy orders stay in the history.
-- A date range that ends in the past shows the change for those dates only.
-- The calendar no longer counts a setting change as money earned or lost.
-- Guild shrines no longer show as lost for a reading taken before they loaded.
-- The 24h breakdown calls its leftover row Not itemized instead of Rounding.
+- Profit, plans and filled-in counts follow the open recipe, your level, speed and buffs.
+- Time left shows for alchemy on enhanced items.
+- Retransmute is always offered on Alchemy Essence, and Missing Mats skips catalysts Conservation keeps.
+- Alchemy Lookup no longer sticks on "Working it out…", and the queue walk counts a row only once you queue it.
 
-### House upgrades count filled buy orders
+### Market, net worth and saved layouts
 
-- House costs and Missing Mats no longer ask you to buy materials your buy orders have filled but you have not claimed yet, and say how much is still to claim.
-- The Houses panel no longer counts a listed or worn item as one you can spend.
+- Price history, filters, Reset Order and old-order handling are fixed, and the Slot filter offers Charm.
+- Net worth history keeps buy-order coins and no longer counts setting changes as earnings.
+- Pins survive failed saves, and overlay changes from two tabs are kept.
+- The leveling route search is about twice as fast, and net worth volatility now weighs recent changes most.
 
-### Marketplace filters, sorting and sell depth
+### Small fixes across panels and boards
 
-- Reset Order puts back every item, including ones a filter was hiding.
-- Changing a filter in Market History no longer forgets the items, levels and types you had selected.
-- The marketplace Slot filter offers Charm.
-- The sell depth line sits under the listing buttons, with no market tax on Iron Cow.
-- In the Philosopher's Stone calculator, clicking a cost without changing it no longer saves it as your own price.
-
-### Old and expired orders
-
-- Collecting or canceling an old order after a reload no longer replaces your newer remembered price.
-- An expired order marks the right listing in your history, and no longer removes the price columns from My Listings.
-
-### Action panels follow the open recipe
-
-- Profit, crafting plan, bag count, budget and the "Cannot wear this yet" warning redraw when you go from one recipe to another.
-- Tile profit, required materials and output totals follow market prices, stock, tea and buffs.
-- Filtering no longer brings back tiles hidden for negative profit, and text typed just before you switch skills no longer hides the next skill's actions.
-
-### Filled-in counts, alchemy times and plan times
-
-- Time buttons and the target level calculator use your current level and speed.
-- Max no longer fills 10,000 when it cannot work out a count.
-- Time left shows for alchemy on enhanced items, and queue totals include it.
-- Crafting plan times count the Production Efficiency community buff and the gear your loadout for that skill would equip.
-
-### Alchemy Lookup and Best Items agree
-
-- The Lookup no longer sticks on "Working it out…" when prices update.
-- Decompose and Coinify routes are costed in whole runs, matching what Set up and Buy ask for.
-- In the chain sorts, XP/hr matches the setup the row shows, and changing the volume cap updates the table.
-
-### Alchemy queue walk
-
-- It counts a queue row only after you press Queue it, and leaves rows queued from another tab alone.
-- The buy step no longer offers catalysts for items the queue has no room for.
-
-### Alchemy history counts big drops in full
-
-- A transmute that gives many of an item, such as 800 star fragments from a Mirror of Protection, was saved as one. In a batch, failures could also count as successes. Inputs/Jackpot counts such a drop once.
-- Decomposing charms that list their output twice, and enhanced Enhancer's gear or a Celestial Enhancer, saves the right successes and essence.
-- A device on an older version can no longer mark a correct session unreliable through sync or an imported backup. Sessions already saved with wrong counts are not changed.
-
-### Restored alchemy sessions stay
-
-- Alchemy sessions you restore or import after deleting them no longer vanish, even with another tab open.
-- Importing a file no longer brings back a large batch of sessions you had deleted.
-
-### Pins, tabs and overlay changes are kept
-
-- A pin, exclusion or saved list keeps your last change after a failed save or a lost storage connection.
-- Overlay changes made in two tabs on one character are all kept. The other tab's changes show after a reload.
-- An item dropped on a custom tab that sync just deleted stays where it was.
-
-### Alerts respect their switches
-
-An alert waiting for the digest is dropped if you turn it off, or turn off the feature it depends on, before the summary goes out. Guild trial alerts also stay quiet while Guild Trials is off.
-
-### Character select remembers that you turned activity status off
-
-"Character select: Show activity status" is now one setting for all your characters. If any character has it off, it stays off.
-
-### Pop-out chat and mention list
-
-- The pop-out chat window shows earlier messages when it opens.
-- A custom filter ending in /g no longer hides every other matching message.
-- The mention list is titled with the channel's name, not an internal code.
-
-### Guild XP rates from too few readings
-
-Guild XP rates show a dash until there are two readings, and time to next level waits for 15 minutes of them. A rate measured over only a few minutes says so.
-
-### Guild trial graph and forecast
-
-- The party line in the trial DPS graph no longer dips when a player is first seen.
-- "If it started now" always starts from tier 1, and a stopped trial never reads "100% into" a tier.
-
-### Task icons and sorting
-
-- Turning dungeon task icons on or off applies at once, and your saved task filters load without Task Sorter.
-- Sorting an already sorted task board no longer moves the cards.
-
-### Leaderboard ranks and sorting
-
-- You are no longer counted twice in the rate medals, which pushed slower players down a place.
-- Sorting moves the first row too when you are not on the board, and a column sorts highest first again after the board updates, on the guild board too.
-- Reopening a board fills the rate columns for players new to it.
-
-### Build score, hidden gear and exports
-
-- Refining a Sinister Cape, Enchanted Cloak or Chimerical Quiver no longer lowers your build score.
-- A profile with hidden equipment says so on the Skiller Score, in the copied Build Score and when you export it to a simulator.
-- Opening another item from the Item Dictionary updates the transmute rates and the View Action button.
-- The Shykai import button says Import Failed when it cannot reach the import box.
-
-### Planner, forecast and account panel
-
-- The leveling route search is about twice as fast, and says when it had to leave some routes out.
-- Net worth volatility weighs recent changes most. It weighed the oldest most.
-- Task payouts say when the token value is unavailable, and combat stats shared to chat mark income with unpriced items with a *.
-- Times six or more days away show a date in the Account panel and the away summary. The panel also drops another character's trial signup once that week is over.
-
-### Small fixes in settings
-
-- Search shows matches inside folded groups.
-- The custom price editor no longer saves negative prices, or clears one you mistyped.
-- Copying settings between characters never switches Iron Cow mode on or off.
-- Enhancing gear levels stay within 0-20.
-
-### Small fixes to labels and tasks
-
-- Level badges, the talisman warning and consumable runway captions follow the slot when its item changes.
-- The owned count in the buy dialog follows the enhancement level you pick.
-- A reused task card no longer shows the previous task's reroll spending, and sorting with a reroll chooser open keeps that card in order.
-- Zone numbers on the map and tasks turn on and off right away.
-
-### Small fixes across the original panels
-
-- An open action or enhancing panel updates when your house, community or other buffs change, and house costs follow a room change.
-- The Enhancing XP/hr table no longer goes back to an earlier run's results.
-- The Guild Shrines list in Net Worth stays open when the figures refresh.
-- The sidebar skill percentage no longer shows 100.0% before you level.
-- The ability book calculator goes away as soon as you turn it off.
-- Output totals include essences in non-English games.
-
-### More small fixes in the original panels
-
-- Risk of Ruin reads a trial count typed as 100,000 or 100k, and runs at most 100,000 trials.
-- The dungeon tracker remembers that you closed the Run Chart.
-- Costly charms show their Exp/M instead of 0.00, and a trade that filled within a minute shows "< 1m".
-- Class guesses from shared profiles survive the next session.
-- Open panels keep their order after many clicks, and the Build Score link closes its panel on the first press.
-- Kill estimates for very large targets keep their safety margin.
-- A calculation no longer waits two minutes after a background worker fails.
-
-### Party luck total and drink timer
-
-- The Drop Luck tile's party TOTAL and the Party Luck panel show the party's own percentile instead of repeating yours.
-- The "Queue outlasts" drink warning times queued enhancing correctly. A row near your level used to count for about half its real time.
+- One Escape press closes only the front popup, and Escape and Ctrl+K work after ticking a panel checkbox.
+- Welcome-back no longer lists hours you played as time away.
+- Game icons return after a failed load.
+- Leaderboard medals and sorting, skill tile 🏆 marks, build score and pop-out chat are fixed.
+- Turning off an alert also drops it from a pending digest.
+- "Character select: Show activity status" off applies to all characters.
 
 <!-- shipped in 3.102.0 -->
 
