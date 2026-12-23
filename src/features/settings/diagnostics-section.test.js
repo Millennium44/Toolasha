@@ -472,3 +472,27 @@ describe('letting go once the settings tab is gone', () => {
         section.destroy();
     });
 });
+
+describe('secrets in captured errors', () => {
+    test('the copied report scrubs URL credentials, queries and tokens from messages and stacks', () => {
+        const token = `ghp_${'a1B2'.repeat(9)}`;
+        const report = buildReport({
+            status: status(),
+            results: null,
+            now: NOW,
+            errors: [
+                {
+                    ts: NOW,
+                    kind: 'console',
+                    module: 'Sync',
+                    message: `[Sync] GET https://me:pw@example.test/g?access_token=abc failed with ${token}`,
+                    stack: 'at f (https://example.test/x.js?key=hunter2:1:1)',
+                    count: 1,
+                },
+            ],
+        });
+
+        expect(report).toContain('https://example.test/g failed');
+        for (const secret of [token, 'me:pw', 'access_token', 'hunter2']) expect(report).not.toContain(secret);
+    });
+});

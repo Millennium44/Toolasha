@@ -24,6 +24,7 @@ import * as defaultErrorLog from '../../core/error-log.js';
 import * as defaultReloadLog from '../../core/reload-log.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { toolashaRoot } from '../../utils/bundle-bridge.js';
+import { scrubErrorText } from '../../utils/performance-report.js';
 import { buildDiagnosticReport, refreshStorageFacts } from '../dev/health-status.js';
 import storage from '../../core/storage.js';
 import { clearDamagedRecord, describeDamagedRecord, repairDamagedRecord } from './damaged-records.js';
@@ -323,8 +324,10 @@ function errorLine(entry, now) {
     const count = entry.count > 1 ? ` ×${entry.count}` : '';
     const prefixed = entry.module && entry.message.startsWith(`[${entry.module}]`);
     const module = entry.module && !prefixed ? `[${entry.module}] ` : '';
-    const stack = entry.stack ? `\n    ${entry.stack.split('\n').join('\n    ')}` : '';
-    return `- ${when} (${timeAgo(entry.ts, now)}) ${entry.kind}${count}: ${module}${entry.message}${stack}`;
+    // The report is pasted elsewhere: URL credentials, queries and tokens come out, as in the performance export
+    const stack = entry.stack ? `\n    ${scrubErrorText(entry.stack).split('\n').join('\n    ')}` : '';
+    const message = scrubErrorText(entry.message);
+    return `- ${when} (${timeAgo(entry.ts, now)}) ${entry.kind}${count}: ${module}${message}${stack}`;
 }
 
 /**
