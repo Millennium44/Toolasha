@@ -1665,6 +1665,9 @@ class DungeonTrackerStorage {
         // absorbed by a tolerance.
         const startSecond = Math.floor(newTimestamp / 1000) * 1000;
 
+        // What this call would store, for the comparison: `validated` defaults to true (see below)
+        const sighting = { ...run, teamKey, validated: run.validated !== false };
+
         // Check for duplicates. Only this team's runs can match, so only they
         // are looked at.
         const existing = (this._byTeam.get(teamKey) || []).find((r) => {
@@ -1684,7 +1687,11 @@ class DungeonTrackerStorage {
             // - Within 10 seconds of each other (handles timestamp precision differences)
             // - Same team
             // - Duration within 2 seconds (handles minor timing differences)
-            return timeDiff < 10000 && durationDiff < 2000;
+            if (timeDiff < 10000 && durationDiff < 2000) return true;
+
+            // A live run whose opening key count was missed is timed from wave 1, a few seconds late, so it is
+            // shorter by those same seconds and the duration test above never passes it: both ends decide
+            return isSameRunRecordedTwice(r, sighting);
         });
         const isDuplicate = Boolean(existing);
 

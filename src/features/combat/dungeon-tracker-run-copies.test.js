@@ -205,6 +205,19 @@ describe('importing a file that holds the same runs, timed another way', () => {
     });
 });
 
+describe('the Backfill button after a live run whose opening message was missed', () => {
+    test('the run is not recorded a second time', async () => {
+        const live = await timedLive({ firstKeyCountSeen: false });
+        // Timed from wave 1, four seconds after the key count that opened the run
+        const first = live.at(-1);
+        expect(Date.parse(first.timestamp) - Date.parse(STARTS[0])).toBeGreaterThan(2000);
+
+        chatLog(sessionLog());
+        expect((await tracker.backfillFromChatHistory()).runsAdded).toBe(0);
+        expect(await store.getAllRuns()).toHaveLength(2);
+    });
+});
+
 describe('what is never taken for the same run', () => {
     const run = (overrides = {}) => ({
         teamKey: 'Alice,Bob',
