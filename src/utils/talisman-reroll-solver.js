@@ -143,6 +143,9 @@ const WORK_PER_SLICE = 8000;
  */
 const MUTATION_TIE = 1 + 1e-12;
 
+/** Two values this close, relatively, are the same value reached by different sums */
+const VALUE_TIE = 1e-9;
+
 /** Per-state loops yield every 128 states: each state can cost a fixed-point solve, so 2048 ran to 100 ms or more */
 const STATE_YIELD_MASK = 127;
 
@@ -446,7 +449,10 @@ export function buildProblem({
     // the suggestion): no layer is solved above that
     const lastPriced = plan.reduce((last, a, i) => (a.weight > 0 ? i : last), -1);
     const adds = plan.slice(0, Math.max(lastPriced + 1, 1, need - n));
-    if (need > n + adds.length) return { status: 'impossible', reason: 'needsMoreLines', need };
+    if (need > n + adds.length) {
+        const required = rollable.filter((t) => t.required === true).length;
+        return { status: 'impossible', reason: 'needsMoreLines', need, required };
+    }
     const seen = new Set(rollable.map((t) => t.hrid));
 
     const pool = Object.values(modifierDetailMap).filter(
@@ -1386,6 +1392,14 @@ function* solveLayer(problem, options, upper) {
     const keepChance = new Float32Array(S);
     const keepMask = new Int16Array(S);
     const NM = new Int16Array(nodes.length).fill(-1);
+    // The same two over the outcomes cheaper than the last value counted: a roll worth exactly what the talisman is
+    // worth now is not one to keep it for, and which equal-valued states were counted first is chance
+    const lastValue = new Float64Array(nodes.length).fill(-1);
+    const chanceBelow = new Float64Array(nodes.length);
+    const maskBelow = new Int16Array(nodes.length).fill(-1);
+    const isTie = (nodeId, value) => value <= lastValue[nodeId] * (1 + VALUE_TIE);
+    const betterChance = (nodeId, value) => (isTie(nodeId, value) ? chanceBelow[nodeId] : DE[nodeId]);
+    const betterMask = (nodeId, value) => (isTie(nodeId, value) ? maskBelow[nodeId] : NM[nodeId]);
     let i = 0;
     let sinceYield = 0;
     while (i < order.length) {
@@ -1404,22 +1418,24 @@ function* solveLayer(problem, options, upper) {
             if (type === 1) {
                 const node = nodes[arg];
                 for (let k = 0; k < K; k++) E[base + k] = (NE[arg * K + k] + (k === node.orb ? 1 : 0)) / DE[arg];
-                keepChance[s] = DE[arg];
-                keepMask[s] = NM[arg];
+                keepChance[s] = betterChance(arg, V[s]);
+                keepMask[s] = betterMask(arg, V[s]);
             } else if (type === 2) {
                 let den = 0;
                 let mask = -1;
+                let better = 0;
                 const num = new Float64Array(K);
                 num[choiceOrb[arg]] = 1;
                 for (let d = choiceStart[arg]; d < choiceStart[arg + 1]; d++) {
                     const nodeId = choicePairs.a[d];
                     const weight = choicePairs.b[d];
                     den += weight * DE[nodeId];
-                    mask &= NM[nodeId];
+                    better += weight * betterChance(nodeId, V[s]);
+                    mask &= betterMask(nodeId, V[s]);
                     for (let k = 0; k < K; k++) num[k] += weight * NE[nodeId * K + k];
                 }
                 for (let k = 0; k < K; k++) E[base + k] = num[k] / den;
-                keepChance[s] = den;
+                keepChance[s] = better;
                 keepMask[s] = mask;
             } else if (type === 3 || type === 4) {
                 const codes = stCodes[s];
@@ -1454,6 +1470,11 @@ function* solveLayer(problem, options, upper) {
             for (let r = revStart[s]; r < revStart[s + 1]; r++) {
                 const nodeId = revNode[r];
                 const p = revChance[r];
+                if (!isTie(nodeId, V[s])) {
+                    chanceBelow[nodeId] = DE[nodeId];
+                    maskBelow[nodeId] = NM[nodeId];
+                    lastValue[nodeId] = V[s];
+                }
                 DE[nodeId] += p;
                 NM[nodeId] &= outcomeMask;
                 for (let k = 0; k < K; k++) NE[nodeId * K + k] += p * E[s * K + k];

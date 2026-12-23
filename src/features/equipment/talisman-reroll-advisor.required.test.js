@@ -249,6 +249,25 @@ describe('ten line rows, shown as they are needed', () => {
     });
 });
 
+describe('more lines asked for than a talisman holds', () => {
+    const FIVE = ['armor', 'melee_evasion', 'melee_accuracy', 'cast_speed', 'critical_rate'].map((name) => ({
+        hrid: M(name),
+        minGrade: 2,
+    }));
+
+    test('says what to change: the count, or the required ticks that hold the count up', () => {
+        openWindow(talismanRow(1, BLANK));
+        setRerollTarget(1, FIVE, 5);
+        vi.runAllTimers();
+        expect(moveText()).toContain('holds at most 4. Lower "Need any" to 4 or less.');
+        for (let row = 0; row < 5; row++) tick(row);
+        expect(moveText()).toContain('holds at most 4. Untick "required" on 1 or more.');
+        tick(4, false);
+        chooseNeed(4);
+        expect(moveText()).toMatch(/^Next: /);
+    });
+});
+
 describe('aimAt with required lines', () => {
     test('the flag and K are kept and shown, and a talisman not owned keeps nothing', () => {
         openWindow(talismanRow(5, BLANK));

@@ -21,7 +21,7 @@ const APART = Object.fromEntries(
     Object.entries(REROLL_MODIFIERS).map(([hrid, d], i) => [hrid, { ...d, weight: d.weight * (1 + i * 1e-10) }])
 );
 
-function solved(modifierDetailMap, targets, need, lineCount, addLine) {
+function solved(modifierDetailMap, targets, need, lineCount, addLine, weights = WEIGHTS) {
     const built = buildProblem({
         talismanTypeHrid: COMBAT,
         lineCount,
@@ -29,7 +29,7 @@ function solved(modifierDetailMap, targets, need, lineCount, addLine) {
         need,
         info: { ...TALISMAN_INFO, maxModifierCount: 3 },
         modifierDetailMap,
-        weights: WEIGHTS,
+        weights,
         addLine,
     });
     expect(built.status).toBe('ok');
@@ -100,28 +100,42 @@ describe('lines of one kind solved as one', () => {
         }
     });
 
-    test('the advice names the lines themselves: the pick to lock, the picks to focus, the line a keeper brings', () => {
-        const targets = ten.map((hrid) => ({ hrid, minGrade: 3 }));
-        const solution = solved(REROLL_MODIFIERS, targets, 2, 2, null);
-        // The tenth line (past the bits an 8-bit mask holds) is held and the other is junk
+    test('the chance of a roll worth keeping does not depend on which equal state was counted first', () => {
+        for (const [, targets, need] of CASES) {
+            const together = solved(REROLL_MODIFIERS, targets, need, 2, null);
+            const apart = solved(APART, targets, need, 2, null);
+            let checked = 0;
+            for (const { modifiers, locked } of talismans([...targets.map((t) => t.hrid), NAMES[11]])) {
+                const a = encodeLines(together, modifiers, locked).index;
+                const b = encodeLines(apart, modifiers, locked).index;
+                // Two orbs of equal value have chances of their own
+                if (together.actOrb[a] < 0 || together.actOrb[a] !== apart.actOrb[b]) continue;
+                expect(together.keepChance[a]).toBeGreaterThan(0);
+                expect(Math.abs(together.keepChance[a] - apart.keepChance[b])).toBeLessThan(1e-6);
+                checked++;
+            }
+            expect(checked).toBeGreaterThan(100);
+        }
+    });
+
+    test('the advice names the lines themselves: the one to lock, the picks to focus, the line a keeper brings', () => {
+        const targets = ten.map((hrid) => ({ hrid, minGrade: 1 }));
+        const cheapFocus = { ...WEIGHTS, '/items/focus_orb': 0.5, '/items/binding_orb': 0.1 };
         const held = talismanRow(1, [
-            { hrid: ten[9], grade: 6 },
+            { hrid: ten[9], grade: 2 },
             { hrid: NAMES[12], grade: 1 },
         ]);
-        const lock = advise(solution, held, targets, 2);
-        expect(lock.move).toMatchObject({ kind: 'lock', modifierHrid: ten[9] });
-        const next = advise(solution, { ...held, lockedModifierHrid: ten[9] }, targets, 2);
-        expect(next.status).toBe('move');
-        // One line is left to find and nine can fill it: none is named as the one to wait for
-        expect(next.move.keepLineHrid).toBeUndefined();
-        if (next.move.focusHrids) expect(next.move.focusHrids).toEqual(ten.slice(0, 9));
+        const solution = solved(REROLL_MODIFIERS, targets, 2, 2, null, cheapFocus);
+        expect(advise(solution, held, targets, 2).move).toMatchObject({ kind: 'lock', modifierHrid: ten[9] });
+        const next = advise(solution, { ...held, lockedModifierHrid: ten[9] }, targets, 2).move;
+        // The other nine can each fill the free line, so none is named as the one to wait for
+        expect(next).toMatchObject({ kind: 'orb', itemHrid: '/items/focus_orb', focusHrids: ten.slice(0, 9) });
+        expect(next.keepLineHrid).toBeFalsy();
 
-        // Two of a kind wanted, one held and locked: every roll worth keeping brings the other
+        // Two of a kind wanted, the second held and locked: every roll worth keeping brings the first
         const pair = targets.slice(0, 2);
-        const two = solved(REROLL_MODIFIERS, pair, 2, 2, null);
-        const row = { ...held, modifiers: [{ hrid: ten[1], grade: 6 }, held.modifiers[1]], lockedModifierHrid: ten[1] };
-        const advice = advise(two, row, pair, 2);
-        expect(advice.move.kind).toBe('orb');
-        if (advice.move.keepLineHrid) expect(advice.move.keepLineHrid).toBe(ten[0]);
+        const row = talismanRow(1, [{ hrid: ten[1], grade: 2 }, held.modifiers[1]], { lockedModifierHrid: ten[1] });
+        const move = advise(solved(REROLL_MODIFIERS, pair, 2, 2, null, cheapFocus), row, pair, 2).move;
+        expect(move).toMatchObject({ kind: 'orb', focusHrids: [ten[0]], keepLineHrid: ten[0] });
     });
 });
