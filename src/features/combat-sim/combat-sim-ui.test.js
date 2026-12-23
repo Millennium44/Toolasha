@@ -1416,6 +1416,23 @@ describe('the panel', () => {
         expect(mocks.openCalls).toEqual([{ panelKey: 'combatSimPanel', open: false }]);
     });
 
+    test('the footer drops the configure prompt once results are back on screen, through close and reopen', () => {
+        const press = (selector) =>
+            ui.panel.querySelector(selector).dispatchEvent(new window.Event('click', { bubbles: true }));
+        const status = () => ui.panel.querySelector('#mwi-csim-status').textContent;
+        ui.toggle();
+        showFight();
+        press('#mwi-csim-tab-configure');
+        expect(status()).toBe('Select a zone and click Simulate.');
+
+        press('#mwi-csim-tab-results');
+        press('#mwi-csim-close');
+        ui.toggle();
+
+        expect(ui.panel.querySelector('#mwi-csim-results').style.display).not.toBe('none');
+        expect(status()).not.toContain('Select a zone');
+    });
+
     test('keeps the progress bar and Stop outside the tab bodies', () => {
         const progress = ui.panel.querySelector('#mwi-csim-progress-container');
         const resultsContent = ui.panel.querySelector('#mwi-csim-results-content');

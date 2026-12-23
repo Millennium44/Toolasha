@@ -854,6 +854,9 @@ const LOOT_SCROLL_OPEN =
     '<div class="mwi-csim-loot-scroll" style="overflow-x:auto;"><div style="min-width:max-content;">';
 const LOOT_SCROLL_CLOSE = '</div></div>';
 
+/** The footer on the Results tab before any run */
+const NO_RESULTS_STATUS = 'No results yet. Run a simulation first.';
+
 /** The status-line prompts that describe what a tab is for while nothing runs. */
 const IDLE_STATUS_PROMPTS = new Set([
     'Select a zone and click Simulate.',
@@ -9056,7 +9059,9 @@ class CombatSimUI {
             resultsContent.style.display = 'flex';
             tabResults.style.cssText = activeStyle;
             if (idle && !this._lastSimResult && !this._allZonesResults) {
-                this._setStatus('No results yet. Run a simulation first.');
+                this._setStatus(NO_RESULTS_STATUS);
+            } else if (idle) {
+                this._replaceIdlePromptOverResults();
             }
         }
     }
@@ -9074,6 +9079,18 @@ class CombatSimUI {
      */
     simulateZoneRate(request, options = {}) {
         return simulateZoneRate(request, { onProgress: options.onProgress });
+    }
+
+    /**
+     * Results are on screen, so a prompt another tab left in the footer ("Select a zone and click Simulate.") is
+     * replaced by the line a minimized panel shows for them. A run's own message is left alone.
+     * @private
+     */
+    _replaceIdlePromptOverResults() {
+        const said = this.panel?.querySelector('#mwi-csim-status')?.textContent;
+        if (!IDLE_STATUS_PROMPTS.has(said) && said !== NO_RESULTS_STATUS) return;
+        const summary = this._minimizedSummary();
+        this._setStatus(summary === 'No run yet' ? '' : summary);
     }
 
     /**
