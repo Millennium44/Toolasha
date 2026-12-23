@@ -127,6 +127,13 @@ describe('absoluteTime', () => {
         // Within the day either way it stays a bare clock time
         expect(absoluteTime(NOW - 5 * HOUR, NOW)).not.toMatch(new RegExp(`^${weekday(NOW - 5 * HOUR)} `));
     });
+
+    test('an instant a week or more away takes the date, since a weekday would read as the nearest one', () => {
+        const date = (at) => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        for (const offset of [-30 * 24 * HOUR, -7 * 24 * HOUR, 9 * 24 * HOUR]) {
+            expect(absoluteTime(NOW + offset, NOW).startsWith(date(NOW + offset))).toBe(true);
+        }
+    });
 });
 
 describe('snapshotSubjects', () => {

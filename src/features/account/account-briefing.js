@@ -46,15 +46,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * An instant, worded absolutely.
+/** From this far away a weekday names two different days, so the date is said instead */
+const WEEKDAY_SPAN_MS = 6 * DAY_MS;
+
  *
  * The point of it is to be the one thing a stale line can still say truthfully,
  * so it must not be a duration in any form. A day out or more — ahead of now or
  * behind it — it takes the weekday too, because a bare clock time then means the
- * wrong day.
+ * wrong day, and six days or more out it takes the date, because a weekday then
+ * reads as the nearest one.
  *
  * @param {number} at - Epoch ms
  * @param {number} now - Epoch ms
- * @returns {string} e.g. `14:20`, or `Thu 14:20`
+ * @returns {string} e.g. `14:20`, `Thu 14:20`, or `Nov 23, 14:20`
  */
 export function absoluteTime(at, now) {
     const date = new Date(at);
@@ -63,6 +67,9 @@ export function absoluteTime(at, now) {
     if (Math.abs(at - now) < DAY_MS) return clock;
     return `${date.toLocaleDateString(undefined, { weekday: 'short' })} ${clock}`;
 }
+    if (Math.abs(at - now) >= WEEKDAY_SPAN_MS) {
+        return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${clock}`;
+    }
 
 /**
  * Lines from a snapshot, as they may honestly be shown now.
