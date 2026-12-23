@@ -807,12 +807,12 @@ function reflectShares(state, index, reflect, amount, splats, attacks) {
             lone.total += amount;
             lone.count += splats;
         }
-        return [{ action, amount }];
+        return [{ action, amount, splats }];
     }
     const thorns = Math.min(lone.count ? (attacks * lone.total) / lone.count : Infinity, amount / 2);
     return [
-        { action: THORNS_REFLECT, amount: thorns },
-        { action: RETALIATION_REFLECT, amount: amount - thorns },
+        { action: THORNS_REFLECT, amount: thorns, splats: attacks },
+        { action: RETALIATION_REFLECT, amount: amount - thorns, splats: splats - attacks },
     ];
 }
 
@@ -1237,11 +1237,19 @@ export function attributeTick(tick, state, options) {
         weight: owner.weight,
         action: swingLabel(state.actions[owner.index], abilityDetailMap),
     });
-    // A parry answers with an auto-attack whatever its player was casting
-    const counterEvent = (owner, monsterIndex, change, isCrit) => {
+    // A parry answers with an auto-attack whatever its player was casting. `counter` marks the blows that
+    // are known to have answered an attack, so a meter can show them apart: `parry`, or `thorns` for one
+    // who cannot parry and strikes back when struck
+    const counterEvent = (owner, monsterIndex, change, isCrit, answered) => {
         const event = swingEvent(owner, monsterIndex, change, isCrit);
-        const parried = countersKnown && !swung.has(owner.index) && state.counterStats?.[owner.index]?.parry;
-        return parried && isCast(event.action) ? { ...event, action: 'auto' } : event;
+        const stats = state.counterStats?.[owner.index];
+        const own = countersKnown && !swung.has(owner.index);
+        const parried = own && stats?.parry;
+        const labelled = parried && isCast(event.action) ? { ...event, action: 'auto' } : event;
+        if (!own || !answered) return labelled;
+        if (stats?.parry) return { ...labelled, counter: 'parry' };
+        const landed = struck.has(owner.index) || hurt.has(owner.index);
+        return stats?.strikesBack && landed ? { ...labelled, counter: 'thorns' } : labelled;
     };
     // A landed hit of an ability that bleeds starts one; a second hit is a second bleed
     const noteBleed = (owner, monsterIndex, amount) => {
@@ -1444,13 +1452,15 @@ export function attributeTick(tick, state, options) {
                         isHeal: false,
                         isDot: false,
                         isReflect: true,
+                        splats: share.splats * owner.weight,
                         weight: owner.weight,
                         action: share.action,
                     });
                 }
                 continue;
             }
-            events.push(counterEvent(owner, index, countedChange, crit));
+            const answered = attackKnown && attacks - (spent ? 1 : 0) > beforeAttacks;
+            events.push(counterEvent(owner, index, countedChange, crit, answered));
         }
     }
     for (const index of nowReflecting) (state.monsterStrikesBack ||= {})[index] = true;
@@ -1469,6 +1479,26 @@ const NON_DAMAGING = new Set(['idle']);
  */
 export function isDamagingAction(action, nonDamaging = NON_DAMAGING) {
     return !nonDamaging.has(action);
+}
+
+/**
+ * The part of one ability row that was a counter-attack, kept beside the rows rather than taken out of them:
+ * `owner.counters[action][kind]`, so a meter that shows counters apart knows which row to take them from.
+ *
+ * @param {Object} owner - A player's row, or one of their enemy rows
+ * @param {Object} event - One with a `counter`
+ * @param {number} weight - Its share of a swing
+ */
+function noteCounter(owner, event, weight) {
+    const byKind = ((owner.counters ||= {})[event.action] ||= {});
+    const row = (byKind[event.counter] ||= { damage: 0, hits: 0, crits: 0, misses: 0 });
+    if (event.isMiss) {
+        row.misses += weight;
+    } else if (!event.isHeal) {
+        row.damage += event.amount;
+        row.hits += weight;
+        if (event.isCrit) row.crits += weight;
+    }
 }
 
 /**
@@ -1548,6 +1578,8 @@ export function foldEvents(tally, events, { filterNonDamaging = true, nonDamagin
             crits: 0,
             misses: 0,
         });
+        if (event.isReflect) ability.reflects = (ability.reflects || 0) + (event.splats || 0);
+        if (event.counter) noteCounter(player, event, weight);
         if (event.isMiss) ability.misses += weight;
         // A bleed has no swing behind it on this tick, so it moves the damage
         // under its own label and leaves the counts alone
@@ -1579,6 +1611,8 @@ export function foldEvents(tally, events, { filterNonDamaging = true, nonDamagin
             misses: 0,
         });
 
+        if (event.isReflect) against.reflects = (against.reflects || 0) + (event.splats || 0);
+        if (event.counter) noteCounter(enemy, event, weight);
         if (event.isMiss) {
             enemy.misses += weight;
             against.misses += weight;

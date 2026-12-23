@@ -400,6 +400,25 @@ describe('what the panels add over their tiles', () => {
         expect(dpsPanel.panel.textContent).toContain('Taken per second—');
     });
 
+    test('counter-attacks leave the row they are filed in, and a reflect shows its splats', () => {
+        const [you] = state.breakdown.players;
+        you.abilities = [
+            { action: 'auto', damage: 800000, hits: 80, crits: 16, misses: 10 },
+            { action: '/abilities/retribution', damage: 100000, hits: 0, crits: 0, misses: 0, reflects: 12 },
+        ];
+        you.counters = { auto: { parry: { damage: 200000, hits: 20, crits: 4, misses: 2 } } };
+        dpsPanel.show();
+        collapseDpsRows();
+        dpsPanel.bodyEl.querySelector('[title*="per-ability"]').click();
+        const rows = [...dpsPanel.bodyEl.children].map((row) => [...row.children].map((cell) => cell.textContent));
+        const named = (name) => rows.find((cells) => cells[0] === `• ${name}`);
+
+        expect(named('Auto attack').slice(2, 4)).toEqual(['600.0K (66.7%)', '68']);
+        expect(named('Parry counters').slice(2, 4)).toEqual(['200.0K (22.2%)', '22']);
+        expect(named('/abilities/retribution').slice(2, 7)).toEqual(['100.0K (11.1%)', '↩ 12', '—', '—', '—']);
+        collapseDpsRows();
+    });
+
     test('DPs lays it out as a table, with the columns it uses', () => {
         dpsPanel.show();
         const text = dpsPanel.panel.textContent;

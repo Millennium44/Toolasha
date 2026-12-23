@@ -848,6 +848,67 @@ function patchChildren(parent, blocks) {
 /** Below this a rate of damage taken is one fight's luck; the tracker holds its own rates to the same */
 const MIN_RATE_SECONDS = 5;
 
+/** What a counter-attack row is called; its action key is `counter:<kind>` */
+const COUNTER_LABELS = { 'counter:parry': 'Parry counters', 'counter:thorns': 'Retaliation and thorns' };
+
+/**
+ * The ability rows with the counter-attacks taken out of the rows they are filed in and given rows of their
+ * own, so each point of damage is on exactly one. A row left with nothing is dropped.
+ *
+ * @param {Array<Object>} abilities - From `damageBreakdown`
+ * @param {Object|null} counters - `{action: {kind: {damage, hits, crits, misses}}}`
+ * @returns {Array<Object>}
+ */
+function splitCounters(abilities, counters) {
+    if (!counters) return abilities;
+    const fields = ['damage', 'hits', 'crits', 'misses'];
+    const apart = {};
+    const rows = [];
+    for (const ability of abilities) {
+        const row = { ...ability };
+        for (const [kind, part] of Object.entries(counters[ability.action] || {})) {
+            const total = (apart[kind] ||= { action: `counter:${kind}`, damage: 0, hits: 0, crits: 0, misses: 0 });
+            for (const field of fields) {
+                total[field] += part[field] || 0;
+                row[field] = Math.max(0, (row[field] || 0) - (part[field] || 0));
+            }
+        }
+        // Less than a point or a swing is the floating point left over
+        const left = row.damage >= 0.5 || row.hits + row.misses >= 0.5 || row.reflects > 0;
+        if (left) rows.push(row);
+    }
+    return [...rows, ...Object.values(apart)];
+}
+
+/**
+ * One ability row's cells. A reflect has no swing to hit, miss or crit with, so it shows how many splats it
+ * returned and leaves the rest unknown.
+ *
+ * @param {Object} ability - From `abilityBreakdownRows`
+ * @returns {Array<Object>}
+ */
+function abilityCells(ability) {
+    const attempts = ability.hits + ability.misses;
+    const reflected = attempts === 0 && ability.damage > 0 && (ability.reflects > 0 || isReflectRow(ability));
+    let count = wholeCount(attempts);
+    if (reflected) count = ability.reflects > 0 ? `↩ ${wholeCount(ability.reflects)}` : '—';
+    return [
+        { text: `• ${COUNTER_LABELS[ability.action] || actionLabel(ability.action)}` },
+        { text: abilityRateText(ability), color: ROW_COLORS.good },
+        { text: abilityDamageText(ability), color: ROW_COLORS.good },
+        { text: count },
+        { text: reflected ? '—' : countAndShare(ability.hits, attempts), color: ROW_COLORS.good },
+        { text: reflected ? '—' : countAndShare(ability.crits, ability.hits), color: ROW_COLORS.gold },
+        { text: reflected ? '—' : countAndShare(ability.misses, attempts), color: ROW_COLORS.bad },
+        { text: '' },
+    ];
+}
+
+/** @param {Object} ability @returns {boolean} Whether the row is one only a reflect files damage under */
+function isReflectRow(ability) {
+    return ['reflect', '/abilities/retribution', '/abilities/spike_shell'].includes(ability.action);
+}
+
 /**
  * Who out-damages whom, worded for either direction.
  *
@@ -1352,27 +1413,15 @@ export const dpsPanel = new CombatPanel({
 
             // Ranked and shared out by the same builder the trial scoreboard's
             // expandable rows use, so the two breakdowns cannot drift apart
-            for (const ability of abilityBreakdownRows(player.abilities, {
+            for (const ability of abilityBreakdownRows(splitCounters(player.abilities, player.counters), {
                 total: player.damage,
                 seconds: breakdown.seconds,
             })) {
-                const attempts = ability.hits + ability.misses;
                 body.appendChild(
-                    keptRow(
-                        used,
-                        `ability:${player.index}:${ability.action}`,
-                        [
-                            { text: `• ${actionLabel(ability.action)}` },
-                            { text: abilityRateText(ability), color: ROW_COLORS.good },
-                            { text: abilityDamageText(ability), color: ROW_COLORS.good },
-                            { text: wholeCount(attempts) },
-                            { text: countAndShare(ability.hits, attempts), color: ROW_COLORS.good },
-                            { text: countAndShare(ability.crits, ability.hits), color: ROW_COLORS.gold },
-                            { text: countAndShare(ability.misses, attempts), color: ROW_COLORS.bad },
-                            { text: '' },
-                        ],
-                        { dim: true, indent: 14 }
-                    )
+                    keptRow(used, `ability:${player.index}:${ability.action}`, abilityCells(ability), {
+                        dim: true,
+                        indent: 14,
+                    })
                 );
             }
 
@@ -1415,28 +1464,12 @@ export const dpsPanel = new CombatPanel({
 
                 // The question an enemy row raises: is it tanky, or is the
                 // wrong thing being pointed at it
-                for (const ability of abilityBreakdownRows(enemy.abilities, {
+                for (const ability of abilityBreakdownRows(splitCounters(enemy.abilities, enemy.counters), {
                     total: enemy.damage,
                     seconds: breakdown.seconds,
                 })) {
-                    const attempts = ability.hits + ability.misses;
-                    body.appendChild(
-                        keptRow(
-                            used,
-                            `against:${player.index}:${enemy.name}:${ability.action}`,
-                            [
-                                { text: `• ${actionLabel(ability.action)}` },
-                                { text: abilityRateText(ability), color: ROW_COLORS.good },
-                                { text: abilityDamageText(ability), color: ROW_COLORS.good },
-                                { text: wholeCount(attempts) },
-                                { text: countAndShare(ability.hits, attempts), color: ROW_COLORS.good },
-                                { text: countAndShare(ability.crits, ability.hits), color: ROW_COLORS.gold },
-                                { text: countAndShare(ability.misses, attempts), color: ROW_COLORS.bad },
-                                { text: '' },
-                            ],
-                            { dim: true, indent: 24 }
-                        )
-                    );
+                    const key = `against:${player.index}:${enemy.name}:${ability.action}`;
+                    body.appendChild(keptRow(used, key, abilityCells(ability), { dim: true, indent: 24 }));
                 }
             }
         }

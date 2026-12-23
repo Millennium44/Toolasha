@@ -1654,6 +1654,18 @@ describe('health spent on an ability by its own caster', () => {
         expect(events[0].isDot).toBeFalsy();
     });
 
+    test('a counter is marked and kept beside the row it is filed in', () => {
+        const state = opened();
+        noteActions(state, { 0: { isPreparingAutoAttack: true, combatDetails: { combatStats: { parry: 0.1 } } } });
+        state.counterStats = { 0: { parry: true, echo: false, strikesBack: false } };
+        const events = run(state, { cHP: 900, atkCounter: 3, dmgCounter: 1 }, { cHP: 500, atkCounter: 1 });
+        const tally = foldEvents({}, events);
+
+        expect(events[0]).toMatchObject({ counter: 'parry', amount: 100 });
+        expect(tally[0].byAbility.auto.damage).toBe(100);
+        expect(tally[0].counters.auto.parry).toEqual({ damage: 100, hits: 1, crits: 0, misses: 0 });
+    });
+
     // Inferred from the monsters' casts: no recording has a player casting one
     test('a player paying for their own cast was not struck, so no reflect answers', () => {
         const state = opened(null);

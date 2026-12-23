@@ -622,6 +622,8 @@ export function damageBreakdown() {
             dps: measurable ? entry.damage / seconds : null,
             // Killing blows this player's tick owned outright
             kills: kills[index]?.total || 0,
+            // The counter-attacks inside the ability rows, by ability and kind
+            counters: entry.counters || null,
             abilities: Object.entries(entry.byAbility)
                 .map(([action, stats]) => ({ action, ...stats }))
                 .sort((a, b) => b.damage - a.damage),
