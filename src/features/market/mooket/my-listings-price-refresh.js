@@ -264,7 +264,11 @@ class MyListingsPriceRefresh {
                         if (!canContinue()) return;
                         const sighting = freshestSighting(rows);
                         if (!sighting || (sighting.ask === null && sighting.bid === null)) return;
-                        if (!shouldApplySighting(sighting.time, snapshotTime)) return;
+                        // An order book opened since the snapshot is newer than the snapshot, so this item's
+                        // own price time is the one to beat (unless it is in the future: a clock that ran ahead)
+                        const heldAt = marketAPI.getPriceTimestamp(item.itemHrid, item.enhancementLevel);
+                        const heldTime = heldAt > Date.now() ? snapshotTime : heldAt;
+                        if (!shouldApplySighting(sighting.time, heldTime)) return;
 
                         // Keep the side Mooket did not see rather than blanking it — a
                         // one-sided sighting should not erase a known price on the other

@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
     sourceKey: 'mooket2',
     liveSourced: false,
     fetchHistory: vi.fn(),
+    heldAt: null,
 }));
 
 vi.mock('../../../core/config.js', () => ({ default: { getSetting: () => api.enabled, onSettingChange: () => {} } }));
@@ -30,6 +31,7 @@ vi.mock('../../../api/marketplace.js', () => ({
         updatePrice: (...args) => api.updatePrice(...args),
         getPrice: () => ({ ask: 999, bid: 888 }),
         getDataAge: () => api.dataAge,
+        getPriceTimestamp: () => api.heldAt ?? (typeof api.dataAge === 'number' ? Date.now() - api.dataAge : null),
         get liveSourced() {
             return api.liveSourced;
         },
@@ -50,6 +52,7 @@ beforeEach(() => {
     api.characterId = 'char-a';
     api.sourceKey = 'mooket2';
     api.liveSourced = false;
+    api.heldAt = null;
     api.dataAge = 60 * 60 * 1000;
     api.rows = [];
     api.cooldownMs = 0;
@@ -134,6 +137,27 @@ describe('a Mooket sighting is patched in at the time it was seen', () => {
         expect(ask).toBe(120);
         expect(bid).toBe(100);
         expect(observedAt).toBe(Math.floor(seenAt / 1000) * 1000);
+    });
+});
+
+describe('a sighting that is not a newer price for this table', () => {
+    beforeEach(() => {
+        myListingsPriceRefresh.status = { textContent: '' };
+        myListingsPriceRefresh.gatherListedItems = () => [{ itemHrid: '/items/cheese', enhancementLevel: 0 }];
+        api.rows = [{ time: Math.floor(Date.now() / 1000) - 30 * 60, a: 120, b: 100 }];
+    });
+
+    it('older than an order book opened since the snapshot: not applied, and not counted as updated', async () => {
+        api.heldAt = Date.now() - 5 * 60 * 1000;
+        await myListingsPriceRefresh.runRefresh();
+        expect(api.updatePrice).not.toHaveBeenCalled();
+        expect(myListingsPriceRefresh.status.textContent).toBe('Updated 0 of 1 from Mooket.');
+    });
+
+    it('a held price dated in the future does not block a newer-than-snapshot sighting', async () => {
+        api.heldAt = Date.now() + 60 * 60 * 1000;
+        await myListingsPriceRefresh.runRefresh();
+        expect(api.updatePrice).toHaveBeenCalledTimes(1);
     });
 });
 
