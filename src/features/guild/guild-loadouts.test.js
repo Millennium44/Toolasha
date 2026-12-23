@@ -219,6 +219,20 @@ describe('the boss is not a guild member', () => {
         expect(isMonsterUnit({ name: 'Tib', hrid: '/characters/tib' })).toBe(false);
     });
 
+    test('a member called after a monster or an item is kept, because their character id says who they are', () => {
+        const unit = (name, id) => ({
+            unit: { isPlayer: true, character: { id, name }, combatDetails: { maxHitpoints: 2000, combatStats: {} } },
+        });
+        const badger = extractLoadout(unit('Badger', 4711), { at: 5 });
+        expect(badger).toMatchObject({ name: 'Badger', characterId: 4711 });
+        const record = foldLoadout(null, badger);
+        expect(purgeMonsterLoadouts(record).purged).toEqual([]);
+        expect(loadoutList(record).map((entry) => entry.name)).toEqual(['Badger']);
+
+        // A monster's payload carries a blank character with id 0
+        expect(extractLoadout(unit('Trial Badger', 0))).toBeNull();
+    });
+
     test('the five encounters are refused by name', () => {
         for (const name of ['Chameleon', 'Badger', 'Jellyfish', 'Hedgehog', 'Swarm']) {
             expect(isMonsterUnit({ name })).toBe(true);
@@ -814,11 +828,13 @@ describe('isItemName', () => {
         const record = {
             players: {
                 'chance cape ★': { name: 'Chance Cape ★', rows: [] },
+                'chance cape': { name: 'Chance Cape', characterId: 4712, rows: [] },
                 real: { name: 'Real', rows: [] },
             },
         };
         const { record: cleaned, purged } = purgeMonsterLoadouts(record);
         expect(purged).toEqual(['Chance Cape ★']);
-        expect(Object.keys(cleaned.players)).toEqual(['real']);
+        // A player of that name, with the character id only a real one has, stays
+        expect(Object.keys(cleaned.players)).toEqual(['chance cape', 'real']);
     });
 });

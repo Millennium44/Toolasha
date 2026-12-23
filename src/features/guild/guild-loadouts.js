@@ -287,6 +287,10 @@ export function extractLoadout(payload, { at = Date.now(), source = 'battle_unit
  * the game's own `combatMonsterDetailMap` costs one cached pass over the map and
  * catches every one of them.
  *
+ * A character id settles it before any name is read: a monster's is 0 or absent
+ * (`src/__fixtures__/wire/guild-trial.js`), and a member may well be called
+ * "Badger" or "Salamander".
+ *
  * @param {Object} unit - A unit from `battle_unit_fetched` or `new_battle`
  * @returns {boolean} True when it must not be stored as a member
  */
@@ -297,11 +301,22 @@ export function isMonsterUnit(unit) {
     const hrids = [unit.combatMonsterHrid, unit.monsterHrid, unit.hrid, unit.character?.hrid];
     if (hrids.some((hrid) => typeof hrid === 'string' && hrid.startsWith('/monsters/'))) return true;
 
+    if (hasCharacterId(unit)) return false;
+
     const raw = String(unit.character?.name || unit.name || '')
         .trim()
         .toLowerCase();
     if (!raw) return false;
     return monsterByName(raw);
+}
+
+/**
+ * Whether a unit, or a snapshot stored from one, names a real character.
+ * @param {Object} unit - A unit payload or a stored snapshot
+ * @returns {boolean} False for a monster and for a sheet read off a popup, which has no id
+ */
+function hasCharacterId(unit) {
+    return Number(unit?.character?.id ?? unit?.characterId) > 0;
 }
 
 /** How many name verdicts are held before the memo is dropped and rebuilt */
@@ -673,7 +688,7 @@ export function purgeMonsterLoadouts(record) {
 
     // Items ride the same purge: a "Chance Cape ★" scraped off an item modal
     // is no more a member than a Trial Chameleon is
-    const isImpostor = (entry) => isMonsterUnit(entry) || isItemName(entry?.name);
+    const isImpostor = (entry) => isMonsterUnit(entry) || (!hasCharacterId(entry) && isItemName(entry?.name));
     const purged = [];
     for (const [key, entry] of Object.entries(players)) {
         if (isImpostor(entry)) purged.push(entry?.name || key);
