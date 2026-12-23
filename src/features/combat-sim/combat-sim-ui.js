@@ -846,6 +846,14 @@ const UPGRADE_RESULTS_KEY = 'combatSimUpgradeResults';
 /** The status line the Upgrade tab shows when nothing is running */
 const UPGRADE_IDLE_STATUS = 'Select a player and click Analyze.';
 
+/**
+ * Around the rows of the Drops, Consumable Costs and Key Costs tables: seven columns are wider than a phone, so
+ * each table scrolls sideways by itself instead of pushing the whole Results view off to the side.
+ */
+const LOOT_SCROLL_OPEN =
+    '<div class="mwi-csim-loot-scroll" style="overflow-x:auto;"><div style="min-width:max-content;">';
+const LOOT_SCROLL_CLOSE = '</div></div>';
+
 /** The status-line prompts that describe what a tab is for while nothing runs. */
 const IDLE_STATUS_PROMPTS = new Set([
     'Select a zone and click Simulate.',
@@ -10751,6 +10759,7 @@ class CombatSimUI {
 
                 html += `<div style="${sectionStyle}">`;
                 html += collapseHeaderHtml({ key: 'results-drops', title: 'Drops', style: headingStyle });
+                html += LOOT_SCROLL_OPEN;
                 // Column headers
                 html += `<div class="mwi-csim-loot-row" style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
                 html += `<span style="flex:1;">Item</span>`;
@@ -10809,6 +10818,7 @@ class CombatSimUI {
                 html += `<span style="${colNum}"></span>`;
                 html += `<span style="color:#e8a87c; font-weight:700; ${colGold}"${exactTitleAttr(dropGoldTotal)}>${floorMark}${formatKMB(Math.round(dropGoldTotal))}</span>`;
                 html += '</div>';
+                html += LOOT_SCROLL_CLOSE;
                 html += '</div>';
             }
 
@@ -10842,6 +10852,7 @@ class CombatSimUI {
 
             html += `<div style="${sectionStyle}">`;
             html += collapseHeaderHtml({ key: 'results-consumables', title: 'Consumable Costs', style: headingStyle });
+            html += LOOT_SCROLL_OPEN;
             // Column headers
             html += `<div class="mwi-csim-loot-row" style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
             html += `<span style="flex:1;">Item</span>`;
@@ -10909,6 +10920,7 @@ class CombatSimUI {
             html += `<span style="${colNum}"></span>`;
             html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(consumableGoldTotal)}>${totalEstMark}${formatKMB(Math.round(consumableGoldTotal))}</span>`;
             html += '</div>';
+            html += LOOT_SCROLL_CLOSE;
             html += '</div>';
         }
 
@@ -10921,6 +10933,7 @@ class CombatSimUI {
 
             html += `<div style="${sectionStyle}">`;
             html += collapseHeaderHtml({ key: 'results-keys', title: 'Key Costs', style: headingStyle });
+            html += LOOT_SCROLL_OPEN;
             html += `<div class="mwi-csim-loot-row" style="display:flex; align-items:center; padding:0 0 4px; font-size:10px; gap:6px; color:${GAME_COLORS.textDim};">`;
             html += `<span style="flex:1;">Item</span>`;
             html += `<span style="${colNum}">/hr</span>`;
@@ -10965,6 +10978,7 @@ class CombatSimUI {
             html += `<span style="${colNum}"></span>`;
             html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostTotal)}>${formatKMB(Math.round(keyCostTotal))}</span>`;
             html += '</div>';
+            html += LOOT_SCROLL_CLOSE;
             html += '</div>';
         }
 

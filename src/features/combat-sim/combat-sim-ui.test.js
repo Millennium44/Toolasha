@@ -22445,6 +22445,12 @@ describe('Combat Sim item icons (#862)', () => {
             const rows = [...results.querySelectorAll('.mwi-csim-loot-row')];
             expect(rows).toHaveLength(10); // Headers, item rows, and totals all share the responsive columns.
             expect(rows.every((row) => row.children.length === 7)).toBe(true);
+            // Seven columns are wider than a phone: each table scrolls by itself, under its heading
+            const scrollers = [...results.querySelectorAll('.mwi-csim-loot-scroll')];
+            expect(scrollers).toHaveLength(3);
+            expect(scrollers.every((el) => el.style.overflowX === 'auto')).toBe(true);
+            expect(rows.every((row) => row.closest('.mwi-csim-loot-scroll'))).toBe(true);
+            expect(scrollers.every((el) => el.previousElementSibling.hasAttribute('data-collapse-key'))).toBe(true);
             for (const hrid of [...Object.keys(names), '/items/chimerical_key']) {
                 const icon = results.querySelector(`[data-sim-item-icon="${hrid}"]`);
                 const row = icon.closest('.mwi-csim-loot-row');
