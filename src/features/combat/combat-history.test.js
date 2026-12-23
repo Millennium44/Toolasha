@@ -167,6 +167,20 @@ describe('the end of a run', () => {
         expect(peak).toBeLessThan(5000);
     });
 
+    test('a run that began while the tab was hidden is saved without a spike at its start', async () => {
+        run(40);
+        // The browser runs a hidden tab's timers about once a minute, so the new run is first read 58 s in
+        const start = T0 + 42_000;
+        await sampleCombatHistory(start + 58_000, { dealt: reading(58, start), audit: null, characterId: 'A' });
+        for (let s = 60; s <= 80; s += 2) {
+            sampleCombatHistory(start + s * 1000, { dealt: reading(s, start), audit: null, characterId: 'A' });
+        }
+        await stopCombatHistory();
+        const body = await getHistoryEntry('combat', `combat_${start}`, 'A');
+        // 100 damage a second all the way through
+        expect(Math.max(...body.graph.points.map((point) => point.party))).toBeLessThan(110);
+    });
+
     test('a character switch saves the run under the character that fought it', async () => {
         run(40);
         await sampleCombatHistory(T0 + 42_000, { dealt: reading(40), audit: null, characterId: 'B' });

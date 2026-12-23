@@ -3,7 +3,7 @@
  */
 
 import { describe, test, expect } from 'vitest';
-import { newDpsSeries, noteTotals, seriesView, BUCKET_MS, MAX_BUCKETS } from './dps-series.js';
+import { newDpsSeries, noteTotals, seriesForNewRun, seriesView, BUCKET_MS, MAX_BUCKETS } from './dps-series.js';
 
 const T0 = 1_000_000;
 const at = (bucket) => T0 + bucket * BUCKET_MS;
@@ -60,6 +60,48 @@ describe('noteTotals', () => {
         noteTotals(series, at(15), [{ key: '0', damage: 1500 }]);
         expect(series.buckets[10 - 1].party).toBe(100);
         expect(MAX_BUCKETS).toBeGreaterThan(1800);
+    });
+});
+
+describe('a run the tracker began since the last reading', () => {
+    const before = () => {
+        const series = newDpsSeries();
+        for (let i = 0; i <= 3; i++) noteTotals(series, at(i), [{ key: '0', damage: i * 100 }]);
+        return series;
+    };
+
+    test('a first reading a minute into the run is spread over the minute', () => {
+        const series = seriesForNewRun(before(), at(5));
+        noteTotals(series, at(34) + 500, [{ key: '0', damage: 3000 }]);
+        expect(series.startAt).toBe(at(5));
+        expect(series.buckets.map((bucket) => bucket.party)).toEqual(Array(30).fill(100));
+    });
+
+    test('read promptly, it is one bucket as it always was', () => {
+        const series = seriesForNewRun(before(), at(4) - 700);
+        noteTotals(series, at(4), [{ key: '0', damage: 300 }]);
+        expect(series.buckets.map((bucket) => bucket.party)).toEqual([300]);
+    });
+
+    test('it never reaches back past the last reading, and a start ahead of the clock is ignored', () => {
+        expect(seriesForNewRun(before(), 1).startAt).toBe(at(3));
+
+        const ahead = seriesForNewRun(before(), at(50));
+        noteTotals(ahead, at(4), [{ key: '0', damage: 300 }]);
+        expect(ahead.startAt).toBe(at(4));
+        expect(ahead.buckets.map((bucket) => bucket.party)).toEqual([300]);
+    });
+
+    test('with no start stated or nothing before it, it begins at the first reading', () => {
+        for (const series of [
+            seriesForNewRun(before()),
+            seriesForNewRun(newDpsSeries(), at(2)),
+            seriesForNewRun(null),
+        ]) {
+            noteTotals(series, at(9), [{ key: '0', damage: 300 }]);
+            expect(series.startAt).toBe(at(9));
+            expect(series.buckets.map((bucket) => bucket.party)).toEqual([300]);
+        }
     });
 });
 

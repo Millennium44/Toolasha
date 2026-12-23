@@ -24,7 +24,9 @@
  * Totals already standing when sampling began have no time attached, so they
  * are not drawn as if done in the first two seconds. A series reset because the
  * tracker itself reset starts from zero instead — there the totals really did
- * begin with the series.
+ * begin with the series. It begins at the run's own start, not at the first
+ * reading of it: a background tab can take that reading a minute into the run,
+ * and the minute's damage belongs to the minute ({@link seriesForNewRun}).
  */
 
 /** Bucket width */
@@ -61,6 +63,22 @@ export function newDpsSeries({ bucketMs = BUCKET_MS, maxBuckets = MAX_BUCKETS, f
 }
 
 /**
+ * The series for a run the tracker began since the last reading.
+ *
+ * @param {Object|null} previous - The series of the run before it
+ * @param {number|null} [startedAt] - When the tracker says the run began
+ * @returns {Object} A series counting from zero, from that moment; never from before the last
+ *   reading, which was still the run before
+ */
+export function seriesForNewRun(previous, startedAt = null) {
+    const series = newDpsSeries({ fromZero: true });
+    if (previous && previous.startAt !== null && Number.isFinite(startedAt)) {
+        series.startAt = Math.max(startedAt, previous.startAt + previous.lastIndex * previous.bucketMs);
+    }
+    return series;
+}
+
+/**
  * A bucket, created on demand.
  * @param {Object} series - The series
  * @param {number} index - Bucket index
@@ -82,13 +100,14 @@ function bucketAt(series, index) {
  */
 export function noteTotals(series, at, rows, { boss = false } = {}) {
     if (!series || !Number.isFinite(at)) return;
-    if (series.startAt === null) series.startAt = at;
+    const first = series.lastIndex < 0;
+    // A start stamped ahead of the reading is a clock that moved
+    if (series.startAt === null || (first && at < series.startAt)) series.startAt = at;
 
     const index = Math.floor((at - series.startAt) / series.bucketMs);
     if (index < series.lastIndex) return;
 
-    const first = series.lastIndex < 0;
-    const from = first ? index : Math.min(index, series.lastIndex + 1);
+    const from = first ? 0 : Math.min(index, series.lastIndex + 1);
     const span = index - from + 1;
 
     for (let i = from; i <= index; i++) {
