@@ -35,7 +35,7 @@ vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({ runSimulation: async () => ({}) }));
 
 import replayCheck, { observeRecording } from './combat-replay-check.js';
-import { resetServerClock } from '../../core/server-clock.js';
+import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 
 const folder = resolve(import.meta.dirname, '../../utils/__fixtures__');
 const recordings = readdirSync(folder)
@@ -113,7 +113,16 @@ describe('resuming the replay of a growing recording', () => {
         expect(afterFirst).toBeGreaterThan(0);
         expect(reads()).toBe(afterFirst);
         expect(second.fights).toEqual(first.fights);
-        expect(second.fights[0].monsters).not.toBe(first.fights[0].monsters);
+        // Nothing inside one observation is the other's: the held fights are copied out
+        const objectsIn = (value, into = new Set()) => {
+            if (value && typeof value === 'object') {
+                into.add(value);
+                Object.values(value).forEach((child) => objectsIn(child, into));
+            }
+            return into;
+        };
+        const mine = objectsIn(first);
+        expect([...objectsIn(second)].filter((object) => mine.has(object) && object !== sample.loadout)).toEqual([]);
     });
 
     test('a different recording, new ability data or a moved server clock starts over', () => {
@@ -128,5 +137,11 @@ describe('resuming the replay of a growing recording', () => {
         game.abilityDetailMap = {};
         replayCheck.observationFrom(fileOf(counted.slice(1)));
         expect(reads()).toBeGreaterThan(shifted);
+        const before = reads();
+        const moved = fileOf(counted.slice(1));
+        learnServerClock(Date.now() + 3_600_000);
+        const resumed = replayCheck.observationFrom(moved);
+        expect(reads()).toBeGreaterThan(before);
+        expect({ ...resumed, recordedAt: 0 }).toEqual({ ...observeRecording(moved, context), recordedAt: 0 });
     });
 });
