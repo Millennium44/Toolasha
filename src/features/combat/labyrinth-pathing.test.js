@@ -1790,3 +1790,36 @@ describe('beacon planner options', () => {
         expect(ms).toBeLessThan(1500);
     });
 });
+
+describe('computeBeaconPlan never plans a beacon that reveals nothing', () => {
+    const revealed = [...'1000000101001000110111111'].map((c) => c === '1');
+    const lights = (c, i) => Math.abs((i % 5) - (c % 5)) + Math.abs(Math.floor(i / 5) - Math.floor(c / 5)) <= 2;
+
+    test('each planned beacon reveals a room no other one does, and nothing is left dark for it', () => {
+        const plan = computeBeaconPlan(revealed, 5, 3);
+        expect(plan.covered.size).toBe(13);
+        expect(plan.beacons).toHaveLength(2);
+        for (const c of plan.beacons) {
+            const own = [...plan.covered].filter(
+                (i) => lights(c, i) && !plan.beacons.some((o) => o !== c && lights(o, i))
+            );
+            expect(own.length).toBeGreaterThan(0);
+        }
+    });
+
+    test('a staged plan whose beacon has become idle is planned again, not continued', () => {
+        // 6x6, B1 spent; B2 and B3 sit side by side and only one of them still has a room to itself
+        const seen = Array.from({ length: 36 }, (_, i) => i !== 14 && i !== 15);
+        const prior = {
+            planFor: 3,
+            placedBefore: 1,
+            all: [
+                { idx: 14, label: 'B2', watch: [14] },
+                { idx: 15, label: 'B3', watch: [15] },
+            ],
+        };
+        const basePlan = computeBeaconPlan(seen, 6, 0);
+        const staged = stageBeaconPlan({ revealed: seen, cols: 6, count: 0, planFor: 3, basePlan, prior });
+        expect(staged?.continued ?? false).toBe(false);
+    });
+});

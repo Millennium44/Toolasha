@@ -1187,6 +1187,32 @@ function growForCoverage(grid, revealed, count, detour, preset = []) {
 }
 
 /**
+ * The placement without the beacons that reveal nothing the others do not. The
+ * search judges a placement by what it reveals as a whole, so it can leave one
+ * whose every room is already revealed or lit by another — a beacon spent for
+ * nothing. Taking it out leaves the revealed set, and so every score, as it was.
+ *
+ * @param {Object} grid - beaconGrid helpers
+ * @param {boolean[]} revealed - Flat grid of already-revealed rooms
+ * @param {number[]} centers - Beacon centers
+ * @returns {number[]} The centers worth placing, in their order
+ */
+function withoutIdleBeacons(grid, revealed, centers) {
+    const lit = new Array(revealed.length).fill(0);
+    for (const c of centers) {
+        for (const d of grid.diamond(c)) lit[d]++;
+    }
+    const kept = [...centers];
+    for (let i = kept.length - 1; i >= 0; i--) {
+        const cells = grid.diamond(kept[i]);
+        if (cells.some((d) => !revealed[d] && lit[d] === 1)) continue;
+        for (const d of cells) lit[d]--;
+        kept.splice(i, 1);
+    }
+    return kept;
+}
+
+/**
  * Rank beacon placements the way the floor is actually played, in this order:
  *
  * 1. **A covered path to the exit**, scored as the beacons a placement still
@@ -1685,7 +1711,7 @@ export function computeBeaconPlan(revealedRooms, cols, beaconCount = 0, options 
 
     return {
         feasible: true,
-        beacons: [...best.centers],
+        beacons: withoutIdleBeacons(grid, revealed, best.centers),
         covered: new Set(best.union),
         revealedNew: best.rooms,
         minNeeded,
@@ -1854,8 +1880,8 @@ export const BEACON_PLAN_FOR_MAX = 20;
  * A plan staged earlier on the same floor is continued rather than replaced
  * once any of its beacons has been used (every room it was planned to reveal
  * is revealed), as long as the plan-for is unchanged and each beacon it still
- * has left reveals something: the remaining beacons keep their labels and
- * order. Otherwise a fresh plan is made for what is left of the floor's
+ * has left reveals something the others do not: the remaining beacons keep
+ * their labels and order. Otherwise a fresh plan is made for what is left of the floor's
  * plan-for total, labelled on from the beacons already used.
  *
  * @param {Object} args
@@ -1884,8 +1910,6 @@ export function stageBeaconPlan({
     const n = revealed.length;
     const target = Math.min(BEACON_PLAN_FOR_MAX, Math.max(0, Math.floor(Number(planFor) || 0)));
     if (!n || !cols || !target || !basePlan?.feasible) return null;
-    const dark = (i) => !revealed[i] && i !== labyrinthExit(n);
-
     // Beacons the floor has had used out of the last staged plan on it. They
     // count against the floor's total whatever the plan-for is now: a plan-for
     // changed mid-floor plans what is left of the new total, labelled on from
@@ -1900,8 +1924,11 @@ export function stageBeaconPlan({
         // unchanged recalculation sees no newly used beacon and must still keep the plan
         if ((used.length || placedBefore > 0) && prior.planFor === target && sameSettings) {
             const left = prior.all.filter((c) => !used.includes(c));
-            const grid = beaconGrid(n, cols);
-            if (left.length && left.every((c) => grid.diamond(c.idx).some(dark))) continued = left;
+            const lit = revealed.slice();
+            lit[labyrinthExit(n)] = true;
+            const centers = left.map((c) => c.idx);
+            const worthIt = withoutIdleBeacons(beaconGrid(n, cols), lit, centers).length === centers.length;
+            if (left.length && worthIt) continued = left;
         }
     }
 
