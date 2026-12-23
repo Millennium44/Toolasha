@@ -6,6 +6,56 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Boss countdown counts the boss fight properly
+
+The boss countdown timed boss fights like normal ones, so it ran short near the boss. Boss fights and a dungeon's final wave are now timed apart, a "+" shows until one has been timed, and a party change starts the pace over.
+
+### Labyrinth records and skilling advice
+
+- Clearing a room after a mid-room reload records your best level, and a room lost and then shrouded no longer counts as a win.
+- Skilling Rec badges and the skip autofill follow tool, buff and level changes, and the Rec hover includes your buffs and gear.
+- A room simmed at exactly 100% or 0% is no longer called "sim too high" or "sim too low" over a single odd result.
+
+### Lab searches are steadier and faster
+
+- The Upgrade tab's Levels column compares every option on one shared seed, so an upgrade that does nothing reads +0.
+- With a 100% target, Find Max drops a level soon after its first loss, and no search runs past its fight limit.
+- Forced armor rows offer the best set you can equip, and weapon-and-robes rows use the ★ robes you hold.
+
+### Guild trial tools
+
+- A finished trial is no longer saved as "cut short" when you switch character, and a deleted one stays deleted after a reload.
+- A tier is no longer guessed too high when the sign-up count is unknown (it reads as unknown when several fit), and parties of 51 to 60 are covered.
+- The recommended assignment never scores below your current sign-ups.
+- Plans with Chinese punctuation or ability names are read correctly, a heading that names no trial is pointed out, and members with unknown abilities are counted as unknown.
+- A 70-player scoreboard redraws many times faster.
+
+### Skill tiles
+
+- A hidden tile can no longer remove the 🏆 from every tile, and tiles hidden for a loss are not marked best.
+- Switching Craft On/Off reprices the tiles at once.
+- Production tiles in hidden tabs are drawn when you open the tab.
+- A tile keeps its lines while it is redrawn, and "Eff. XP/hr" no longer shows the plain XP rate for a moment.
+
+### Market charts and listings
+
+- Opening an item shows "loading price history…" instead of the last item's chart.
+- A few failed volume lookups no longer hide volume for minutes, and errors from the old source no longer pause a new one.
+- "Updated N of M" counts only prices the table took, and collectable listings move to the top in every language.
+
+### Crafting and achievement costs
+
+- A refined item whose base has no price uses its cheapest +1 to +5 listing in alchemy costs, or is marked unpriced, instead of looking cheap.
+- The Medium Pouch achievement points at the right recipe, and the Philosopher's Stone one no longer tells you to transmute a stone.
+
+### Smaller fixes
+
+- Tooltips that ran off the window on ordinary monitors are moved back in.
+- Dungeon run times are read from chat in more regional formats, such as Australia, Canada and India.
+- The ability tooltip no longer counts an active cast speed scroll twice.
+- The chat calculator keeps every digit of long results and never answers "-0".
+- Goals appear at once when added or removed, and Confirm Discard on a task works in Chinese.
+
 ### Dungeon runs are no longer doubled
 
 - Importing a friend's or your other device's run file skips the runs you already have, even when the two were timed a few seconds apart, and says how many were already there.

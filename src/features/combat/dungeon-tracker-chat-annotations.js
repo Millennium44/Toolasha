@@ -20,7 +20,7 @@ import { MAX_PLAUSIBLE_RUN_MS } from './dungeon-tracker-run-import.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { gameDigitsSource } from '../../utils/number-parser.js';
-import { chatStampToDate, dashStampDayFirst } from '../../utils/locale-date-order.js';
+import { chatStampToDate, dashStampDayFirst, foldStampPeriod } from '../../utils/locale-date-order.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { runInBackground } from '../../utils/background-work.js';
 
@@ -1220,7 +1220,7 @@ class DungeonTrackerChatAnnotations {
      * @returns {Date|null} Parsed timestamp or null
      */
     getTimestampFromMessage(msg, warnOnFailure = false) {
-        const text = msg.textContent.trim();
+        const text = foldStampPeriod(msg.textContent.trim());
 
         // Try American format: [M/D HH:MM:SS AM/PM] or [M/D HH:MM:SS] (24-hour)
         // Use \s* to handle potential spacing variations

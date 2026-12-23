@@ -235,6 +235,13 @@ describe('reading a timestamp off a message', () => {
         expect(annotations.getTimestampFromMessage(node)).toEqual(aug4(0, 30, 0));
     });
 
+    test('twelve-hour with the period in lowercase or before the time, as other browsers write it', () => {
+        for (const stamp of ['[08/04 01:05:09 pm]', '[08/04 1:05:09 p.m.]', '[8/4 下午1:05:09]']) {
+            const node = message(stamp, 'Key counts: [Alice - 1]');
+            expect(annotations.getTimestampFromMessage(node)).toEqual(aug4(13, 5, 9));
+        }
+    });
+
     test('American, noon stays at twelve', () => {
         const node = message('[08/04 12:30:00 PM]', 'Key counts: [Alice - 1]');
         expect(annotations.getTimestampFromMessage(node)).toEqual(aug4(12, 30, 0));

@@ -398,14 +398,21 @@ class GatheringStats {
         await Promise.all(updatePromises);
 
         // Re-render the stat text on each panel (skipRender only updated data, not DOM)
+        let replacedLines = false;
         for (const [actionPanel, data] of this.actionElements.entries()) {
             if (document.body.contains(actionPanel) && data.displayElement) {
-                this.renderIndicators(actionPanel, data);
+                if (this.renderIndicators(actionPanel, data)) replacedLines = true;
             }
         }
 
-        // Find best actions and add indicators
-        this.scheduleIndicatorUpdate();
+        // Lines that were showing get their marks and blended Eff. XP back in the same task, never a paint
+        // without them; first draws are batched as before
+        if (replacedLines) {
+            clearTimeout(this.indicatorUpdateDebounceTimer);
+            this.addBestActionIndicators();
+        } else {
+            this.scheduleIndicatorUpdate();
+        }
 
         // Trigger sort via shared manager
         actionPanelSort.triggerSort();
@@ -441,6 +448,8 @@ class GatheringStats {
             if (!document.body.contains(actionPanel) || !data.displayElement) {
                 continue;
             }
+            // No figures yet: undefined would take the best place and no tile would be marked
+            if (!('profitPerHour' in data)) continue;
 
             const { profitPerHour, expPerHour, hasMissingPrices } = data;
 
@@ -472,6 +481,8 @@ class GatheringStats {
             if (!document.body.contains(actionPanel) || !data.displayElement) {
                 continue;
             }
+            // No figures yet: undefined would take the best place and no tile would be marked
+            if (!('profitPerHour' in data)) continue;
 
             const { profitPerHour, expPerHour, hasMissingPrices } = data;
             if (hasMissingPrices || profitPerHour === null || expPerHour === null || expPerHour <= 0) {
@@ -579,6 +590,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
      * Render stat lines into the display element and size them to fit.
      * @param {HTMLElement} actionPanel - Action panel container
      * @param {Object} data - Stored action data
+     * @returns {boolean|undefined} True when lines already showing were replaced
      */
     renderIndicators(actionPanel, data) {
         const { profitPerHour, expPerHour, hasMissingPrices, excludeSellTax } = data;
@@ -615,6 +627,11 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
         }
 
         paintTileScrollMark(data.displayElement, data.simulatedScrolls);
+        // Unchanged lines keep their elements, with the marks, the blended Eff. XP and the font fit on them
+        if (data.lastHtml === html && data.displayElement.firstElementChild) return;
+        data.lastHtml = html;
+        const showing =
+            Boolean(data.displayElement.firstElementChild) && data.displayElement.style.visibility !== 'hidden';
         data.displayElement.innerHTML = html;
         if (!html) {
             data.displayElement.style.display = 'none';
@@ -622,8 +639,10 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             return;
         }
         data.displayElement.style.display = 'block';
-        data.displayElement.style.visibility = 'hidden';
+        // Only a first draw hides until sized: lines already showing are never blanked by a redraw
+        if (!showing) data.displayElement.style.visibility = 'hidden';
         this.fitLineFontSizes(actionPanel, data.displayElement);
+        return showing;
     }
 
     /**
@@ -667,11 +686,10 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
         const rawWidth = panelWidth || fallbackWidth;
         const availableWidth = Math.max(0, rawWidth - 16);
         if (!availableWidth) {
+            // Shown unsized while waiting: four retries are a quarter of a second of blank tile otherwise
+            displayElement.style.visibility = '';
             if (retries > 0) {
                 setTimeout(() => this.fitLineFontSizes(actionPanel, displayElement, retries - 1), 60);
-            } else {
-                // Out of retries — reveal anyway so it's never permanently hidden.
-                displayElement.style.visibility = '';
             }
             return;
         }

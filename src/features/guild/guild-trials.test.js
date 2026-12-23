@@ -6734,6 +6734,16 @@ describe('the tier from the bar alone', () => {
         expect(analysis.tiersClearedSoFar).toBe(2);
     });
 
+    test('ten signed up at T1 is not read as T2 when the sign-up sheet has not been seen', () => {
+        // 44,000 = 40,000 × 1.1: T1 with ten people, and what T2 would need with none
+        const analysis = analyseTrial({ ...midJoin(44_000), tier: 1 }, { phase: 'live', workBase: 40_000 });
+        expect(analysis.tier).toBe(1);
+        expect(analysis.tiersClearedSoFar).toBe(0);
+        // …nor filed as T2 in the card's record
+        const tile = { name: 'Crafting', kind: 'skilling', readings: [{ current: 1_000, max: 44_000 }] };
+        expect(guildTrials._workLadderTier(tile, null, {})).toBe(1);
+    });
+
     test('a target that factors two ways stays unknown even with the base in hand', () => {
         // 65,280 with no count is T7 with 2 signed *and* T3 with 36 — the
         // joint search refuses to pick, and the panel stays honest

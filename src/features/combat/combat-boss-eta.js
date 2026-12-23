@@ -11,9 +11,9 @@
  * `new_battle` websocket message, falling back to parsing the battle counter
  * span's own text (`combat-battle-counter.js`) when a message ever omits it.
  *
- * A rolling average of the last several inter-battle gaps (time between
- * consecutive `new_battle` messages) estimates how long a battle takes in the
- * current zone; see `utils/boss-eta.js` for the arithmetic and the outlier
+ * Rolling averages of the last several inter-battle gaps (time between
+ * consecutive `new_battle` messages), boss fights kept apart from the rest,
+ * estimate how long a battle takes in the current zone; see `utils/boss-eta.js` for the arithmetic and the outlier
  * cutoff. The average — and the battle-number tracking — resets on a zone (or
  * tier) change, on combat ending, and on a character switch, so one
  * character's pace never leaks into another's estimate.
@@ -34,11 +34,13 @@ import {
     averageBattleMs,
     formatBossEta,
     bossEtaTooltip,
+    DEFAULT_MAX_BOSS_GAP_MS,
 } from '../../utils/boss-eta.js';
 import { compareActionQueueOrder, runningCombatAction } from '../../utils/combat-actions.js';
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
 
 const ETA_ID = 'mwi-boss-eta';
+const BOSS_MAX_SAMPLES = 3;
 
 // Same in-place-re-render recovery as the battle counter, and for the same
 // reason a poll rather than a mutation watcher: the watcher variant fed back
@@ -102,7 +104,9 @@ class CombatBossEta {
         // realistic, but tests drive a fake clock that starts at 0, so 0 would
         // be indistinguishable from "no battle seen yet" there.
         this.lastBattleAt = null;
+        this.combatStartTime = null;
         this.samples = [];
+        this.bossSamples = [];
         // Id of the queue action the last new_battle belonged to; see _checkCombatEnded
         this.combatActionId = null;
     }
@@ -185,12 +189,23 @@ class CombatBossEta {
         // Tier is a separate field on the action, not part of the hrid — two
         // tiers of the same zone share battlesPerBoss but not battle pacing,
         // so both are part of the identity the rolling average is keyed on.
-        const zoneKey = combatAction ? `${combatAction.actionHrid}:${combatAction.difficultyTier ?? ''}` : null;
+        // A member joining or leaving changes the pace as much as a new tier does
+        const party = Object.values(data?.players || {})
+            .map((player) => player?.character?.id ?? player?.name)
+            .sort()
+            .join(',');
+        const zoneKey = combatAction
+            ? `${combatAction.actionHrid}:${combatAction.difficultyTier ?? ''}:${party}`
+            : null;
         if (zoneKey !== this.zoneKey) {
             this.zoneKey = zoneKey;
             this.samples = [];
+            this.bossSamples = [];
             this.lastBattleAt = null;
         }
+        // The gap this message closes is the previous battle's duration
+        const previousBattle = this.battleNumber;
+        const previousWave = this.currentWave;
 
         const battlesPerBoss = Number(fightInfo?.battlesPerBoss) || 0;
         const hasBossSpawns = Array.isArray(fightInfo?.bossSpawns) && fightInfo.bossSpawns.length > 0;
@@ -212,13 +227,58 @@ class CombatBossEta {
         }
         this.battleNumber = battleNumber;
 
+        // The same battle sent again (a reconnect) is still being fought: its clock runs on from the first message.
+        // A restarted fight can carry the same number (battle 1 twice), but not the same start.
+        const combatStartTime = data?.combatStartTime ?? null;
+        const sameBattle =
+            Number(data?.battleId) > 0 &&
+            battleNumber === previousBattle &&
+            this.currentWave === previousWave &&
+            combatStartTime === this.combatStartTime;
+        this.combatStartTime = combatStartTime;
+
         const now = Date.now();
-        if (this.lastBattleAt !== null) {
-            this.samples = addBattleGap(this.samples, now - this.lastBattleAt);
+        if (this.lastBattleAt === null) {
+            this.lastBattleAt = now;
+        } else if (!sameBattle) {
+            this._addGap(now - this.lastBattleAt, previousBattle, previousWave);
+            this.lastBattleAt = now;
         }
-        this.lastBattleAt = now;
 
         this._injectOrUpdate();
+    }
+
+    /**
+     * File a finished battle's duration under boss or normal fights.
+     * @param {number} gapMs
+     * @param {number} previousBattle - Number of the battle the gap timed
+     * @param {number} previousWave - Dungeon wave the gap timed, 0 outside a dungeon
+     */
+    _addGap(gapMs, previousBattle, previousWave) {
+        if (this.isDungeon && this.maxWaves > 0 && previousWave === this.maxWaves) {
+            this._addBossGap(gapMs);
+            return;
+        }
+        if (this.hasBossCycle) {
+            // A jump or a restart means the gap is not one battle of a known kind
+            if (this.battleNumber !== previousBattle + 1) return;
+            if (battlesToBoss(previousBattle, this.battlesPerBoss)?.isBossNow) {
+                this._addBossGap(gapMs);
+                return;
+            }
+        }
+        this.samples = addBattleGap(this.samples, gapMs);
+    }
+
+    /**
+     * A short window: bosses come one in many battles, so a long one would hold a stalled fight for hours.
+     * @param {number} gapMs
+     */
+    _addBossGap(gapMs) {
+        this.bossSamples = addBattleGap(this.bossSamples, gapMs, {
+            maxSamples: BOSS_MAX_SAMPLES,
+            maxGapMs: DEFAULT_MAX_BOSS_GAP_MS,
+        });
     }
 
     /**
@@ -239,7 +299,9 @@ class CombatBossEta {
         } else if (this.hasBossCycle && this.battleNumber > 0) {
             info = battlesToBoss(this.battleNumber, this.battlesPerBoss);
         }
-        return info ? formatBossEta(info, averageBattleMs(this.samples)) || null : null;
+        return info
+            ? formatBossEta(info, averageBattleMs(this.samples), averageBattleMs(this.bossSamples)) || null
+            : null;
     }
 
     /**
@@ -276,8 +338,9 @@ class CombatBossEta {
             }
             if (info) {
                 const avgMs = averageBattleMs(this.samples);
-                text = formatBossEta(info, avgMs);
-                title = bossEtaTooltip(info, avgMs, noun);
+                const bossMs = averageBattleMs(this.bossSamples);
+                text = formatBossEta(info, avgMs, bossMs);
+                title = bossEtaTooltip(info, avgMs, noun, bossMs);
             }
         }
 

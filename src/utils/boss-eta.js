@@ -17,10 +17,15 @@
  * not when it starts fighting. So the estimate spans the unfinished remainder
  * of the current battle plus every battle up to and including the boss fight
  * itself. There is no elapsed-time field on a battle in progress, so its
- * remainder is approximated as one more full average battle — the same
- * approximation used for every other battle in the estimate. That means the
- * "boss now" edge (the running battle already IS the boss) is not a zero: it
- * is one average battle, because the boss is still alive.
+ * remainder is approximated as one more full average battle of its own kind.
+ * That means the "boss now" edge (the running battle already IS the boss) is
+ * not a zero: it is one boss fight, because the boss is still alive.
+ *
+ * ## Two averages
+ *
+ * A boss wave carries 1.5 to 2.25 times the health of an average normal wave,
+ * so boss fights are timed apart from the rest. Until one has been timed the
+ * boss is counted as a normal battle and the figure is marked with a "+".
  */
 
 import { formatEta } from './progress-eta.js';
@@ -35,6 +40,9 @@ export const DEFAULT_MAX_SAMPLES = 15;
  * client generous room without also swallowing a real outage.
  */
 export const DEFAULT_MAX_GAP_MS = 2 * 60 * 1000;
+
+/** The same cutoff for a boss fight, which can honestly run past two minutes */
+export const DEFAULT_MAX_BOSS_GAP_MS = 10 * 60 * 1000;
 
 /**
  * Where the current battle sits in the boss cycle.
@@ -123,15 +131,20 @@ export function averageBattleMs(samples) {
  * Milliseconds until the boss battle is defeated — not merely reached.
  *
  * @param {number} battlesRemaining - From `battlesToBoss`
- * @param {number|null} avgBattleMs - Rolling average battle duration, or null
- * @returns {number|null} Null without an average yet
+ * @param {number|null} avgBattleMs - Rolling average of the normal battles, or null
+ * @param {number|null} [avgBossMs] - Rolling average of the boss battles, or null
+ *   before one has been timed (the normal average stands in)
+ * @returns {number|null} Null without the averages the count needs
  */
-export function bossEtaMs(battlesRemaining, avgBattleMs) {
-    if (!Number.isFinite(avgBattleMs) || avgBattleMs <= 0) return null;
+export function bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs = null) {
     if (!Number.isFinite(battlesRemaining) || battlesRemaining < 0) return null;
-    // +1: the unfinished remainder of the current battle, approximated as one
-    // more full average battle (see module doc).
-    return (battlesRemaining + 1) * avgBattleMs;
+    const boss = Number.isFinite(avgBossMs) && avgBossMs > 0 ? avgBossMs : avgBattleMs;
+    if (!Number.isFinite(boss) || boss <= 0) return null;
+    if (battlesRemaining === 0) return boss;
+    if (!Number.isFinite(avgBattleMs) || avgBattleMs <= 0) return null;
+    // The current battle (approximated as a whole one) and the normal battles
+    // between it and the boss, then the boss fight.
+    return battlesRemaining * avgBattleMs + boss;
 }
 
 /**
@@ -140,17 +153,19 @@ export function bossEtaMs(battlesRemaining, avgBattleMs) {
  * @param {{battlesRemaining: number, isBossNow: boolean}|null} info - From `battlesToBoss`
  * @param {number|null} avgBattleMs - Rolling average battle duration, or null
  *   before enough samples exist — the count alone is shown until then
+ * @param {number|null} [avgBossMs] - Rolling average boss fight, or null before one is timed
  * @returns {string} Empty when `info` is null
  */
-export function formatBossEta(info, avgBattleMs) {
+export function formatBossEta(info, avgBattleMs, avgBossMs = null) {
     if (!info) return '';
     const { battlesRemaining, isBossNow } = info;
     const countText = isBossNow ? 'boss now' : `${battlesRemaining} to boss`;
 
-    const eta = bossEtaMs(battlesRemaining, avgBattleMs);
+    const eta = bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs);
     if (eta === null) return countText;
 
-    return `${countText} · ~${formatEta(eta)} left`;
+    const untimed = Number.isFinite(avgBossMs) && avgBossMs > 0 ? '' : '+';
+    return `${countText} · ~${formatEta(eta)}${untimed} left`;
 }
 
 /**
@@ -161,11 +176,13 @@ export function formatBossEta(info, avgBattleMs) {
  * @param {string} [noun='battle'] - What one unit is called — 'battle' for a
  *   boss-cycle zone, 'wave' for a dungeon — so the tooltip reads naturally
  *   for both.
+ * @param {number|null} [avgBossMs]
  * @returns {string} Empty when `info` is null
  */
-export function bossEtaTooltip(info, avgBattleMs, noun = 'battle') {
+export function bossEtaTooltip(info, avgBattleMs, noun = 'battle', avgBossMs = null) {
     if (!info) return '';
     const { battlesRemaining, bossBattleNumber, isBossNow } = info;
+    const plural = (count) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
     const lines = [
         isBossNow
@@ -175,15 +192,19 @@ export function bossEtaTooltip(info, avgBattleMs, noun = 'battle') {
               } first).`,
     ];
 
-    if (Number.isFinite(avgBattleMs) && avgBattleMs > 0) {
-        const battles = battlesRemaining + 1;
-        lines.push(
-            `~${formatEta(avgBattleMs)}/${noun} average × ${battles} ${noun}${
-                battles === 1 ? '' : 's'
-            } (including the current one) ≈ time until the boss is defeated.`
-        );
-    } else {
+    const bossTimed = Number.isFinite(avgBossMs) && avgBossMs > 0;
+    if (bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs) === null) {
         lines.push(`Not enough ${noun}s tracked yet for a time estimate.`);
+    } else if (bossTimed) {
+        const normal = isBossNow
+            ? ''
+            : `~${formatEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining)} (including the current one) + `;
+        lines.push(`${normal}~${formatEta(avgBossMs)} boss fight average ≈ time until the boss is defeated.`);
+    } else {
+        lines.push(
+            `~${formatEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining + 1)} (including the current one). ` +
+                'No boss fight timed yet, so it is counted as a normal one and the real time is likely longer.'
+        );
     }
 
     return lines.join(' ');

@@ -125,6 +125,20 @@ describe('calculate', () => {
         expect(formatResult(1 / 3)).toBe('0.333');
         expect(formatResult(-1500.5)).toBe('-1,500.5');
         expect(formatResult(0.00001)).toBe('0.00001');
+    });
+
+    test('a zero never carries a minus sign', () => {
+        expect(calculate('0*-5')).toBe('0');
+        expect(calculate('-5*0=')).toBe('-5*0=0');
+        expect(calculate('0/-3')).toBe('0');
+        expect(formatResult(-0.00001)).toBe('-0.00001');
+    });
+
+    test('a result past twelve digits keeps every digit', () => {
+        expect(calculate('1234567890123-1')).toBe('1,234,567,890,122');
+        expect(calculate('9007199254740990+1')).toBe('9,007,199,254,740,991');
+        expect(calculate('1234567890.125+1')).toBe('1,234,567,891.125');
+        expect(calculate('4.35*100')).toBe('435');
         expect(calculate('1/3*3')).toBe('1');
     });
 });

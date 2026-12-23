@@ -101,8 +101,31 @@ class LabyrinthTracker {
             if (isFromActiveSocket(context)) this.onLabyrinthUpdated(data);
         };
         webSocketHook.on('labyrinth_updated', this.handlers.labyrinthUpdated);
+        this.seedFromCharacterData();
 
         this.isInitialized = true;
+    }
+
+    /**
+     * Take the grid the login (or the latest update) left in the character data as the first snapshot. After a
+     * reload the next message is often the clear of the room being fought, and with nothing to compare it
+     * against that room's best level was never recorded. The grid may arrive as a JSON string.
+     */
+    seedFromCharacterData() {
+        const characterData = dataManager.characterData;
+        const labyrinth = characterData?.characterLabyrinth || characterData?.labyrinth;
+        if (this.prevRoomData || labyrinth?.isActive !== true) return;
+
+        let roomData = labyrinth.roomData;
+        if (typeof roomData === 'string') {
+            try {
+                roomData = JSON.parse(roomData);
+            } catch {
+                return;
+            }
+        }
+        if (!Array.isArray(roomData) || !roomData.length) return;
+        this.onLabyrinthUpdated({ labyrinth: { ...labyrinth, roomData } });
     }
 
     /**

@@ -248,3 +248,44 @@ describe('drawing the icon', () => {
         expect(html).not.toContain('<b>');
     });
 });
+
+describe('asked for on every row of every redraw', () => {
+    /** DATA behind a proxy that counts how often the whole table is walked */
+    const counted = () => {
+        const seen = { scans: 0 };
+        const map = new Proxy(DATA, {
+            ownKeys(target) {
+                seen.scans += 1;
+                return Reflect.ownKeys(target);
+            },
+        });
+        return { map, seen };
+    };
+
+    test('the item table is walked once per kind of row, and every answer is the one a fresh table gives', () => {
+        const { map, seen } = counted();
+        const asks = [];
+        for (const key of ['melee', 'ranged', 'mage', 'fireMage', 'waterMage', 'healer', 'tank', 'nonsense']) {
+            for (const style of ['', 'stab', '/combat_styles/smash']) {
+                for (const curse of [false, true]) {
+                    for (const weaponHrid of [null, ...Object.keys(DATA)])
+                        asks.push([key, { style, curse, weaponHrid }]);
+                }
+            }
+        }
+        const read = () => asks.map(([key, hints]) => classWeapon(key, map, hints));
+        const first = read();
+        const scans = seen.scans;
+        expect(read()).toEqual(first);
+        expect(seen.scans).toBe(scans);
+        // A copied table is one nothing has been remembered for
+        expect(asks.map(([key, hints]) => classWeapon(key, { ...DATA }, hints))).toEqual(first);
+    });
+
+    test('a new item table is read afresh, and a caller cannot edit what is remembered', () => {
+        const held = classWeapon('tank', DATA);
+        held.name = 'edited';
+        expect(classWeapon('tank', DATA).name).not.toBe('edited');
+        expect(classWeapon('tank', {})).toBeNull();
+    });
+});

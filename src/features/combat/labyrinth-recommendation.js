@@ -425,6 +425,57 @@ export const recommendationMethods = {
     },
 
     /**
+     * What a skilling room's recommendation is searched under, as one string: the skill level (with and without
+     * the tea crate) and every bonus the clear chance reads.
+     * @private
+     * @param {string} skillHrid
+     * @returns {string}
+     */
+    _skillingRecommendInputs(skillHrid) {
+        const skillId = skillHrid.replace('/skills/', '');
+        const level = dataManager.getSkills()?.find((skill) => skill.skillHrid === skillHrid)?.level || 1;
+        const metrics = this.getSkillingMetrics(skillId, `/action_types/${skillId}`);
+        return `${level}|${this.getEffectiveLevel(skillHrid)}|${JSON.stringify(metrics)}`;
+    },
+
+    /**
+     * Search again every skilling room whose inputs moved since its recommendation was made. The fingerprints
+     * `_invalidateIfInputsChanged` compares cover the combat build and the saved loadouts, so a skilling
+     * level, a worn tool or a buff left the old threshold on the badge and in the skip-edit autofill. These
+     * rooms are closed-form, so they are searched again rather than dropped. A run in flight owns the map and
+     * calls this itself when it ends.
+     * @returns {Promise<void>}
+     */
+    async _refreshSkillingRecommendations() {
+        if (this.recommendRunning || this.recommendations.size === 0) return;
+        // The latest call covers whatever an earlier one had left to do
+        const serial = (this._skillRecommendSerial = (this._skillRecommendSerial || 0) + 1);
+        let changed = false;
+        for (const [roomHrid, rec] of [...this.recommendations]) {
+            if (!roomHrid.startsWith('/skills/')) continue;
+            const inputs = this._skillingRecommendInputs(roomHrid);
+            if (rec.inputs === inputs) continue;
+            let next;
+            if (rec.basis === 'seconds') {
+                const found = await this.findRecommendedThresholdSeconds(roomHrid, rec.target);
+                if (serial !== this._skillRecommendSerial) return;
+                next = {
+                    threshold: found ? found.threshold : null,
+                    qualifies: found ? found.qualifies : false,
+                    seconds: found ? found.seconds : null,
+                };
+            } else {
+                next = { threshold: this.findRecommendedThreshold(roomHrid, rec.target / 100) };
+            }
+            // Cleared or replaced while the search was out: a switch, a gear change or a new run
+            if (this.recommendations.get(roomHrid) !== rec) continue;
+            this.recommendations.set(roomHrid, { ...rec, ...next, inputs });
+            changed = true;
+        }
+        if (changed && !this.recommendRunning) this.injectRecommendationBadges();
+    },
+
+    /**
      * The recommend panel's Target Win %, read from the input, clamped, and
      * written back to the setting.
      *
@@ -567,10 +618,11 @@ export const recommendationMethods = {
         // Skilling rooms are closed-form: no sims, nothing to cancel
         const searchSkillRoom = async (roomHrid) => {
             const startedAt = this._recommendChangeSerial;
+            const inputs = this._skillingRecommendInputs(roomHrid);
             if (bySeconds) {
                 const found = await this.findRecommendedThresholdSeconds(roomHrid, targetSeconds);
                 if (this.simEpoch() !== epoch) return;
-                this.recommendations.set(roomHrid, secondsRecord(found));
+                this.recommendations.set(roomHrid, { ...secondsRecord(found), inputs });
                 this._recommendRecordSerial.set(roomHrid, startedAt);
                 return;
             }
@@ -580,6 +632,7 @@ export const recommendationMethods = {
                 basis: 'winRate',
                 basisKey,
                 target: this._recommendTargetPct,
+                inputs,
             });
         };
 
@@ -708,6 +761,8 @@ export const recommendationMethods = {
         if (this.simEpoch() !== epoch) return;
         this.injectRecommendationBadges();
         this._resumePreemptedSims(batch);
+        // A level or a tool that moved during the run is no change of combat build, so the run did not see it
+        await this._refreshSkillingRecommendations();
     },
 
     /**
@@ -897,9 +952,11 @@ export const recommendationMethods = {
                 const lb = Number(result.levelBonus) || 0;
                 const sb = Number(result.successBonus) || 0;
                 const base = Number(result.successBase) || 0.8;
+                const limited = Math.abs(base * (1 + lb + sb) - (result.successChance || 0)) > 1e-9;
                 lines.push(
                     `Success = ${base} × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
-                        `${sb ? ` + ${(sb * 100).toFixed(1)}% gear` : ''}) = ${((result.successChance || 0) * 100).toFixed(1)}%`
+                        `${sb ? ` + ${(sb * 100).toFixed(1)}% gear` : ''}) = ${((result.successChance || 0) * 100).toFixed(1)}%` +
+                        `${limited ? ' (limited to 5%–100%)' : ''}`
                 );
                 lines.push(`Clear ${((result.clearChance || 0) * 100).toFixed(1)}% at that room`);
             }

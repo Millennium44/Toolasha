@@ -157,6 +157,8 @@ function scalarDetail(detail) {
     if (!detail || typeof detail !== 'object') return null;
     const out = {};
     for (const [key, value] of Object.entries(detail)) {
+        // The character switch marks carry the target character's id as `to`
+        if (key === 'to') continue;
         if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) out[key] = value;
     }
     return Object.keys(out).length ? out : null;

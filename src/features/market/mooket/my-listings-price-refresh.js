@@ -29,6 +29,7 @@ import dataManager from '../../../core/data-manager.js';
 import marketAPI from '../../../api/marketplace.js';
 import domObserver from '../../../core/dom-observer.js';
 import { createCleanupRegistry } from '../../../utils/cleanup-registry.js';
+import { isTestServer } from '../../../utils/game-server.js';
 import marketHistoryAPI from './market-history-api.js';
 import { freshestSighting, describeCooldown } from './market-history-data.js';
 
@@ -231,6 +232,13 @@ class MyListingsPriceRefresh {
             return;
         }
 
+        // The pool holds the live server's prices. The test server has its own economy, so its own price
+        // table takes none of them (with test server figures set to live prices, the table is live too)
+        if (isTestServer() && !marketAPI.liveSourced) {
+            this.setStatus('Mooket has live server prices only, so test server prices were left alone.');
+            return;
+        }
+
         const run = {
             characterId: dataManager.currentCharacterId,
             sourceKey: marketHistoryAPI.currentSource().key,
@@ -264,7 +272,11 @@ class MyListingsPriceRefresh {
                         if (!canContinue()) return;
                         const sighting = freshestSighting(rows);
                         if (!sighting || (sighting.ask === null && sighting.bid === null)) return;
-                        if (!shouldApplySighting(sighting.time, snapshotTime)) return;
+                        // An order book opened since the snapshot is newer than the snapshot, so this item's
+                        // own price time is the one to beat (unless it is in the future: a clock that ran ahead)
+                        const heldAt = marketAPI.getPriceTimestamp(item.itemHrid, item.enhancementLevel);
+                        const heldTime = heldAt > Date.now() ? snapshotTime : heldAt;
+                        if (!shouldApplySighting(sighting.time, heldTime)) return;
 
                         // Keep the side Mooket did not see rather than blanking it — a
                         // one-sided sighting should not erase a known price on the other

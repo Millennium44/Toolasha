@@ -712,6 +712,9 @@ export async function saveHistoryEntry(entry, characterId) {
             const index = await readIndex(owner, type);
             const existing = index.find((summary) => summary.id === fitted.id);
             if (existing?.basis === 'game' && fitted.basis !== 'game') return null;
+            // Deleted and not fought since: the fold's own rule. An ended trial is read again after every reload
+            const deletedAt = freshDeletions(deletionCache.get(`${owner}:${type}`))[fitted.id];
+            if (deletedAt !== undefined && !((Number(fitted.endedAt) || 0) > deletedAt)) return null;
 
             // One stamp for the summary and the body, so a fold keeps the pair from the same save
             fitted.savedAt = Date.now();

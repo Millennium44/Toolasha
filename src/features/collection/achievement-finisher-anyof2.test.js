@@ -77,6 +77,57 @@ describe('azure tools, jewelry, dungeon equipment and refining', () => {
     });
 });
 
+describe('Bag Maker: one named pouch', () => {
+    // The game's own rows (2026-12-22 init data), beside the two pouches the any-of group accepts
+    const MEDIUM = {
+        hrid: '/achievements/tailor_medium_pouch',
+        name: 'Bag Maker',
+        description: 'Tailor a Medium Pouch',
+        steamAchievementId: 'ach_tailor_medium_pouch',
+        target: 1,
+    };
+    const data = {
+        ...DATA,
+        itemDetailMap: { ...DATA.itemDetailMap, '/items/medium_pouch': { name: 'Medium Pouch' } },
+        actionDetailMap: {
+            ...DATA.actionDetailMap,
+            '/actions/tailoring/medium_pouch': {
+                hrid: '/actions/tailoring/medium_pouch',
+                function: '/action_functions/production',
+                type: '/action_types/tailoring',
+                name: 'Medium Pouch',
+                levelRequirement: { skillHrid: '/skills/tailoring', level: 25 },
+                upgradeItemHrid: '/items/small_pouch',
+                inputItems: [
+                    { itemHrid: '/items/reptile_leather', count: 100 },
+                    { itemHrid: '/items/linen_fabric', count: 100 },
+                    { itemHrid: '/items/coin', count: 50000 },
+                ],
+                outputItems: [{ itemHrid: '/items/medium_pouch', count: 1 }],
+            },
+        },
+    };
+
+    test('is the level 25 recipe, never the level 90 Gluttonous or Guzzling one', () => {
+        for (const description of [MEDIUM.description, 'x']) {
+            const res = resolveAchievement({ ...MEDIUM, description }, data);
+            expect(res.candidates).toBeUndefined();
+            expect(res).toMatchObject({ actionHrid: '/actions/tailoring/medium_pouch', level: 25 });
+        }
+    });
+
+    test('Snack Pack Pro still takes either of its two pouches', () => {
+        const res = resolveAchievement(
+            {
+                description: 'Tailor a Gluttonous or Guzzling Pouch',
+                steamAchievementId: 'ach_tailor_gluttonous_or_guzzling_pouch',
+            },
+            data
+        );
+        expect(hrids(res)).toEqual(['/actions/tailoring/gluttonous_pouch', '/actions/tailoring/guzzling_pouch']);
+    });
+});
+
 describe('Defeat Shoebill', () => {
     test('resolves to the boss zone of the longer-named monster', () => {
         expect(resolveAchievement(SHOEBILL.achievement, SHOEBILL.data)).toMatchObject({

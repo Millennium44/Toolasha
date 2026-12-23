@@ -210,6 +210,8 @@ function craftPreferredQuoteAt(itemHrid, level) {
  * and the cheaper path wins; capes are often listed only at low enhancement
  * levels, so those are scanned as a last resort — and a cost resolved that way is
  * flagged, because a +3 listing is not a cost basis a +0 action can be run at.
+ * A craft whose tradable base has no price (`baseNote: 'unpriced'`) is a floor: it
+ * is returned only when there is no quote at +0 to +5, and the caller has to say so.
  *
  * @param {string} itemHrid - Refined item HRID
  * @param {Object} [options] - Price injection
@@ -234,7 +236,8 @@ export function resolveRefinedItemCost(itemHrid, options = {}) {
     if (craftResult !== null) {
         baseNote = craftResult.baseNote;
         breakdown = craftResult.lines;
-        if (itemCost === null || craftResult.cost < itemCost) {
+        // A craft missing its base's price is only part of a cost: it never stands before a real quote
+        if (baseNote !== 'unpriced' && (itemCost === null || craftResult.cost < itemCost)) {
             itemCost = craftResult.cost;
             source = 'craft';
         }
@@ -247,6 +250,11 @@ export function resolveRefinedItemCost(itemHrid, options = {}) {
             source = 'enhanced';
             fallbackLevel = level;
         }
+    }
+
+    if (itemCost === null && craftResult !== null) {
+        itemCost = craftResult.cost;
+        source = 'craft';
     }
 
     if (itemCost === null || itemCost === undefined) return null;
@@ -324,6 +332,10 @@ export function priceInputWithRefinementFallback(itemHrid, marketPrice, options 
             const resolved = resolveRefinedItemCost(itemHrid, {
                 quoteAt: (level) => craftPreferredQuoteAt(itemHrid, level),
             });
+            // The materials alone, with a tradable base nothing prices, are not what the item cost
+            if (resolved?.source === 'craft' && resolved.baseNote === 'unpriced') {
+                return { price: 0, basis: null, unpriced: true };
+            }
             if (resolved && resolved.itemCost > 0) {
                 let basis = marketBasis;
                 if (untradableCape) basis = 'refinement materials, base cape counted as nothing (cape setting)';

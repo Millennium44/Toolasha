@@ -417,3 +417,95 @@ describe('Recommend run over skilling and combat rooms', () => {
         });
     });
 });
+
+describe('a skilling recommendation follows the inputs it was searched under', () => {
+    const MILKING = '/skills/milking';
+    let level;
+    let speed;
+
+    beforeEach(async () => {
+        settings.map.clear();
+        document.body.innerHTML = '';
+        const cell = document.createElement('div');
+        cell.className = 'LabyrinthPanel_skipThreshold_abc';
+        document.body.appendChild(cell);
+        level = 100;
+        speed = 0.5;
+        vi.spyOn(panel, 'extractRoomHrid').mockReturnValue(MILKING);
+        vi.spyOn(panel, 'getSkipThreshold').mockReturnValue(5);
+        vi.spyOn(panel, '_hasSkipSetting').mockReturnValue(true);
+        vi.spyOn(panel, '_snapshotContentFingerprint').mockReturnValue('gear-a');
+        vi.spyOn(panel, '_recommendSettingsFingerprint').mockReturnValue('settings');
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        dataManager.getSkills.mockImplementation(() => [{ skillHrid: MILKING, level }]);
+        vi.spyOn(panel, 'getSkillingMetrics').mockImplementation(() => ({
+            skillLevelBonus: 0,
+            efficiencyBonus: 0.3,
+            actionSpeedBonus: speed,
+            successBonus: 0,
+            doubleProgressBonus: 0.1,
+            gatheringBonus: 0,
+            experienceBonus: 0,
+        }));
+    });
+
+    afterEach(async () => {
+        panel.recommendations.clear();
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        dataManager.getSkills.mockImplementation(() => []);
+        document.body.innerHTML = '';
+        vi.restoreAllMocks();
+    });
+
+    const shown = () => document.querySelector('.mwi-labyrinth-recommend')?.textContent;
+    const label = (threshold) => `Rec: ${threshold >= 0 ? '+' : ''}${threshold}`;
+
+    test.each(['winRate', 'seconds'])('a worn tool change searches the room again (%s)', async (basis) => {
+        await panel.runRecommendations(basis);
+        const before = panel.getCurrentRecommendation(MILKING).threshold;
+        expect(shown()).toBe(label(before));
+
+        speed = 1.5;
+        await panel._onBuffInputsChanged();
+
+        const fresh = await (basis === 'seconds'
+            ? panel.findRecommendedThresholdSeconds(MILKING, panel.getRecommendTargetSeconds())
+            : { threshold: panel.findRecommendedThreshold(MILKING, panel.getRecommendTargetPct() / 100) });
+        expect(fresh.threshold).toBeGreaterThan(before);
+        expect(panel.getCurrentRecommendation(MILKING)).toMatchObject({ threshold: fresh.threshold, basis });
+        expect(shown()).toBe(label(fresh.threshold));
+    });
+
+    test('an event that changes nothing searches nothing, and the last of two quick changes wins', async () => {
+        await panel.runRecommendations('seconds');
+        const search = vi.spyOn(panel, 'findRecommendedThresholdSeconds');
+        await panel._onBuffInputsChanged();
+        expect(search).not.toHaveBeenCalled();
+
+        speed = 1.5;
+        const first = panel._onBuffInputsChanged();
+        level = 140;
+        const second = panel._onBuffInputsChanged();
+        await Promise.all([first, second]);
+        const fresh = await panel.findRecommendedThresholdSeconds(MILKING, panel.getRecommendTargetSeconds());
+        expect(panel.getCurrentRecommendation(MILKING).threshold).toBe(fresh.threshold);
+    });
+
+    test('a build change that drops the recommendations takes their badges down too', async () => {
+        await panel.runRecommendations();
+        expect(shown()).toMatch(/^Rec: /);
+        panel._snapshotContentFingerprint.mockReturnValue('gear-b');
+        await panel._onBuffInputsChanged();
+        expect(panel.recommendations.size).toBe(0);
+        expect(shown()).toBeUndefined();
+    });
+
+    test('a refresh that lands after the map was cleared puts nothing back', async () => {
+        await panel.runRecommendations('seconds');
+        speed = 1.5;
+        const refresh = panel._onBuffInputsChanged();
+        panel.recommendations.clear();
+        await refresh;
+        expect(panel.recommendations.size).toBe(0);
+    });
+});

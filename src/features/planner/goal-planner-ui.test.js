@@ -12,7 +12,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const store = vi.hoisted(() => ({ data: {}, onGet: null, failWrites: false }));
+const store = vi.hoisted(() => ({ data: {}, onGet: null, failWrites: false, held: null }));
 // Mutable so a test can simulate a character switch mid-await; every other
 // test leaves it at the default and never notices it exists.
 const character = vi.hoisted(() => ({ id: 'char1' }));
@@ -55,6 +55,8 @@ vi.mock('../../core/storage.js', () => ({
         tryGet: async (key) =>
             store.data[key] != null ? { found: true, value: store.data[key] } : { found: false, value: null },
         set: async (key, value, _name, _immediate, options = {}) => {
+            // A debounced write that has not been sent: it answers when the test sends it
+            if (store.held) await new Promise((send) => store.held.push(send));
             if (store.failWrites) return false;
             const folded = options?.fold ? options.fold(store.data[key] ?? undefined, value) : undefined;
             store.data[key] = folded === undefined ? value : folded;
@@ -1766,5 +1768,175 @@ describe('a full goal list', () => {
         await goalPlannerPanel.addGoal({ type: 'gold', amount: 1_000_000 });
 
         expect(text()).not.toContain('goal list is full');
+    });
+});
+
+describe('the list follows the press, not the write', () => {
+    const titles = () => goalPlannerPanel.goals.map((goal) => goal.id);
+    const card = (title) =>
+        [...goalPlannerPanel.bodyEl.children].find((element) => element.textContent.includes(title));
+    const press = (element, label) =>
+        [...element.querySelectorAll('button')].find((button) => button.textContent === label).click();
+    const remove = (title) => press(card(title), '✕');
+    const addGold = (amount) => {
+        const chips = goalPlannerPanel.bodyEl.querySelector('[data-goal-add]');
+        if (!goalPlannerPanel.formType) press(chips, 'Gold target');
+        const form = goalPlannerPanel.bodyEl.querySelector('[data-goal-add]');
+        form.querySelector('input').value = amount;
+        press(form, 'Add');
+    };
+    /** Send every held write, and let what it wakes run */
+    const send = async () => {
+        for (let round = 0; round < 8; round += 1) {
+            for (const release of store.held?.splice(0) ?? []) release();
+            await vi.advanceTimersByTimeAsync(10);
+        }
+    };
+
+    beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        _resetGoalsRecord();
+        store.failWrites = false;
+        goalPlannerPanel.show();
+        await goalPlannerPanel.load();
+        await goalPlannerPanel.refresh();
+        store.held = [];
+    });
+
+    afterEach(async () => {
+        store.failWrites = false;
+        await send();
+        store.held = null;
+        vi.useRealTimers();
+    });
+
+    test('a removed goal is gone before anything is saved', async () => {
+        remove('Observatory 8');
+
+        expect(text()).not.toContain('Observatory 8');
+        await send();
+        expect(text()).not.toContain('Observatory 8');
+        expect(store.data.goalPlannerGoals_char1.filter((goal) => goal.type === 'house')).toEqual([]);
+    });
+
+    test('an added goal is listed before anything is saved, and priced after', async () => {
+        addGold('900000000');
+
+        expect(text()).toContain('Have 900.0M coins');
+        expect(text()).not.toContain('press Refresh');
+        await send();
+        expect(card('Have 900.0M coins').textContent).toContain('steps');
+    });
+
+    test('both show at once while a pricing runs, and its finish brings nothing back', async () => {
+        store.held = null;
+        const gate = Promise.withResolvers();
+        plannerContext.onBuild = async () => {
+            await gate.promise;
+            return plannerContext.value;
+        };
+        const refreshing = goalPlannerPanel.refresh();
+        store.held = [];
+
+        remove('Observatory 8');
+        addGold('900000000');
+
+        expect(text()).not.toContain('Observatory 8');
+        expect(text()).toContain('Have 900.0M coins');
+        await send();
+        expect(text()).not.toContain('Observatory 8');
+        gate.resolve();
+        await send();
+        await refreshing;
+        expect(text()).not.toContain('Observatory 8');
+        expect(text()).toContain('Have 900.0M coins');
+        expect(goalPlannerPanel.plans.map((plan) => plan.goalId)).toEqual(titles());
+    });
+
+    test('two quick removals both stick', async () => {
+        remove('Observatory 8');
+        remove('Enhancing 110');
+
+        expect(text()).not.toContain('Observatory 8');
+        expect(text()).not.toContain('Enhancing 110');
+        await send();
+        expect(titles().sort()).toEqual(['g-cape', 'g-gold']);
+        const stored = store.data.goalPlannerGoals_char1.filter((goal) => goal.type);
+        expect(stored.map((goal) => goal.id).sort()).toEqual(['g-cape', 'g-gold']);
+    });
+
+    test('two quick additions are both kept', async () => {
+        addGold('900000000');
+        addGold('800000000');
+
+        expect(text()).toContain('Have 900.0M coins');
+        expect(text()).toContain('Have 800.0M coins');
+        await send();
+        const amounts = store.data.goalPlannerGoals_char1.filter((goal) => goal.type === 'gold').map((g) => g.amount);
+        expect(amounts.sort()).toEqual([500_000_000, 800_000_000, 900_000_000]);
+        expect(goalPlannerPanel.goals).toHaveLength(6);
+    });
+
+    test('a removal waiting behind an add still happens when the planner is turned off', async () => {
+        addGold('900000000');
+        remove('900.0M');
+        goalPlannerPanel.disable();
+        await send();
+
+        const amounts = store.data.goalPlannerGoals_char1.filter((goal) => goal.type === 'gold').map((g) => g.amount);
+        expect(amounts).toEqual([500_000_000]);
+        // Turned off: nothing it finishes may fill the panel again
+        expect(goalPlannerPanel.goals).toEqual([]);
+    });
+
+    test('a planner turned back on mid-save lists what the save leaves', async () => {
+        addGold('900000000');
+        remove('900.0M');
+        goalPlannerPanel.disable();
+        const loading = goalPlannerPanel.load();
+        await send();
+        await loading;
+
+        expect(titles().sort()).toEqual(['g-cape', 'g-enh', 'g-gold', 'g-obs']);
+    });
+
+    test('an edit waiting when the character changes is not made on the arriving list', async () => {
+        addGold('900000000');
+        addGold('800000000');
+        goalPlannerPanel.disable();
+        character.id = 'char2';
+        await send();
+
+        expect(store.data.goalPlannerGoals_char2).toBeUndefined();
+        character.id = 'char1';
+    });
+
+    test('a removal that cannot be saved says so and stays off the list', async () => {
+        store.failWrites = true;
+        remove('Observatory 8');
+        await send();
+
+        expect(text()).toContain('removed but that could not be saved');
+        expect(text()).not.toContain('Observatory 8');
+
+        // The notice goes only once a later save has carried the failed removal with it
+        store.failWrites = false;
+        // Sent as made from here: this double does not fold a later write of a key over the one waiting
+        store.held = null;
+        remove('Enhancing 110');
+        await send();
+        expect(text()).not.toContain('could not be saved');
+        const stored = store.data.goalPlannerGoals_char1.filter((goal) => goal.type);
+        expect(stored.map((goal) => goal.id).sort()).toEqual(['g-cape', 'g-gold']);
+    });
+
+    test('an addition that cannot be saved says so under the reopened form', async () => {
+        store.failWrites = true;
+        addGold('900000000');
+        await send();
+
+        expect(text()).toContain('could not be saved');
+        expect(text()).toContain('Have 900.0M coins');
+        expect(goalPlannerPanel.formType).toBe('gold');
     });
 });

@@ -224,6 +224,15 @@ describe('startup log', () => {
         expect(redactMessage("can't authenticate key='SECRETkey'")).toContain("can't");
     });
 
+    test('a character switch mark does not carry the character id', () => {
+        const switched = {
+            ...monitor,
+            getMarks: () => [{ name: 'switch:requested', at: 2, detail: { to: 30404, rapid: true } }],
+        };
+        const log = buildStartupLog({ mode: 'debug', performanceMonitor: switched, errorLog });
+        expect(log.phases[0].detail).toEqual({ rapid: true });
+    });
+
     test('carries no payload fields', () => {
         const text = JSON.stringify(buildStartupLog({ mode: 'debug', performanceMonitor: monitor, errorLog }));
         expect(text).not.toContain('SecretChar');

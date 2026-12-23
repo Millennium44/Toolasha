@@ -15,50 +15,19 @@
  * `Toolasha.Sim.abilityTimingCalculator` (simExternalGlobals in
  * rollup.config.js), the same way it already reaches the adapter.
  *
- * Every read is live: the DTO is rebuilt from `dataManager` on each call, the
- * Labyrinth-seal boost is read off `characterData.personalActionTypeBuffsMap`
- * (which the socket mirrors on every change), and the combat-drink boost comes
- * from the equipped drinks' own item data. Nothing here is cached, so a tea
+ * Every read is live: the DTO is rebuilt from `dataManager` on each call, active
+ * seals included (`dto.scrollBuffs`, which `buildPlayerExtraBuffs` turns into
+ * buffs), and the combat-drink boost comes from the equipped drinks' own item data. Nothing here is cached, so a tea
  * swap, a seal pickup or a re-equip shows up on the next hover.
  */
 
-import dataManager from '../../core/data-manager.js';
 import { buildGameDataPayload, buildPlayerDTO, getCommunityBuffs } from './combat-sim-adapter.js';
 import { buildExtraBuffs } from './combat-sim-runner.js';
 import { buildPlayerExtraBuffs } from './engine/extra-buffs.js';
 import { setGameData } from './engine/game-data.js';
 import Player from './engine/player.js';
 
-const COMBAT_ACTION_TYPE = '/action_types/combat';
 const CAST_SPEED_BUFF_TYPE = '/buff_types/cast_speed';
-
-/**
- * Sum the flat `/buff_types/cast_speed` boost held by the Labyrinth seals
- * currently active for combat — the one live-map source the reconstructed
- * Player does not already cover.
- *
- * Equipment and house rooms arrive as combat stats and permanent buffs; the
- * community, MooPass, guild, achievement and scroll buffs arrive through
- * `buildExtraBuffs`/`buildPlayerExtraBuffs`, exactly as a simulated run gets
- * them. Summing any of those from the live map as well would count them twice.
- * A seal is a persistent per-run bonus — structurally a static "held = active"
- * bonus, the same as a skilling tea — so the server folds it into
- * `personalActionTypeBuffsMap` the same way it does for every non-combat
- * action type.
- *
- * @param {Object} characterData - dataManager.characterData
- * @returns {number} Flat boost from currently-held Labyrinth seals
- */
-function liveSealCastSpeedBoost(characterData) {
-    const buffs = characterData?.personalActionTypeBuffsMap?.[COMBAT_ACTION_TYPE];
-    if (!Array.isArray(buffs)) return 0;
-
-    let total = 0;
-    for (const buff of buffs) {
-        if (buff?.typeHrid === CAST_SPEED_BUFF_TYPE) total += buff.flatBoost || 0;
-    }
-    return total;
-}
 
 /**
  * Sum the flat `/buff_types/cast_speed` boost from the combat drinks currently
@@ -109,9 +78,10 @@ function liveDrinkCastSpeedBoost(drinks, drinkConcentration) {
  * The current character's live combat stats that bear on ability timing.
  *
  * Reconstructs a `Player` from the live DTO — equipment, house rooms, skill
- * levels — and hands it the same extra buffs a simulated run would get, then
- * adds the seal cast-speed boost the live personal-buffs map states and the
- * drink cast-speed boost the equipped combat drinks' own item data states.
+ * levels — and hands it the same extra buffs a simulated run would get, active
+ * seals among them, then adds the drink cast-speed boost the equipped combat
+ * drinks' own item data states. Reading a seal off the live personal-buffs map
+ * here as well would count it twice.
  * Attack level needs no special handling: `CombatUnit.updateCombatDetails`
  * already folds `attackLevel / 2000` into castSpeed.
  *
@@ -150,7 +120,6 @@ export function getCurrentAbilityTimingStats() {
             abilityHaste: player.combatDetails.combatStats.abilityHaste,
             castSpeed:
                 player.combatDetails.combatStats.castSpeed +
-                liveSealCastSpeedBoost(dataManager.characterData) +
                 liveDrinkCastSpeedBoost(player.drinks, player.combatDetails.combatStats.drinkConcentration),
             attackLevel: player.attackLevel,
         };

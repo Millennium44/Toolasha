@@ -495,6 +495,7 @@ class LabyrinthClearRate {
             if (isFromActiveSocket(context)) this.onLabyrinthUpdated(data);
         };
         webSocketHook.on('labyrinth_updated', this.wsHandler);
+        this.seedOutcomeSupplies();
 
         // Settings fire for every character-setting change — including editing a
         // skip threshold in the automation panel itself — so recommendations are
@@ -1706,6 +1707,11 @@ class LabyrinthClearRate {
         result.effectiveLevel = effectiveLevel;
         result.baseLevel = baseLevel;
         result.successChance = successChance;
+        // The terms successChance is built from, for the hover text that spells them out
+        result.skillLevelBonus = metrics.skillLevelBonus;
+        result.levelBonus = levelBonus;
+        result.successBonus = metrics.successBonus;
+        result.successBase = skillingChallengeBaseRate();
         result.doubleChance = doubleChance;
         result.attempts = attempts;
         result.actionSeconds = actionSeconds;
@@ -3301,14 +3307,21 @@ class LabyrinthClearRate {
      * Schedules the auto pass (a no-op with Auto-calc off or no floor shown).
      * Coalesces rather than debounces: several of these stream during play, and
      * resetting the timer on each would starve the pass.
+     * @returns {Promise<void>} Settles once the skilling recommendations are current
      */
-    _onBuffInputsChanged() {
+    async _onBuffInputsChanged() {
         // A build change also drops the combat sims cached under the old build: house rooms
         // reach the sim but not the cache key, so a pass would otherwise re-badge the old sim
-        this._invalidateIfInputsChanged();
-        if (!config.getSetting('labyrinthAutoCalcTiles')) return;
-        if (!this.roomData || this.autoTileTimer) return;
-        this.scheduleAutoTileCalc();
+        // The badges of the recommendations it dropped go with them; nothing else redraws them here
+        if (this._invalidateIfInputsChanged()) this.injectRecommendationBadges();
+        if (config.getSetting('labyrinthAutoCalcTiles') && this.roomData && !this.autoTileTimer) {
+            this.scheduleAutoTileCalc();
+        }
+        try {
+            await this._refreshSkillingRecommendations();
+        } catch (error) {
+            console.error('[LabyrinthClearRate] Refreshing the skilling recommendations failed:', error);
+        }
     }
 
     /**
@@ -8482,7 +8495,9 @@ class LabyrinthClearRate {
         // catch the sim being confidently wrong
         const observed = this.observedOutcome(result.monsterHrid, result.roomLevel);
         if (observed?.attempts > 0) {
-            const check = compareToPrediction(observed.clears, observed.attempts, result.clearChance, wilsonInterval);
+            const check = compareToPrediction(observed.clears, observed.attempts, result.clearChance, wilsonInterval, {
+                trials: result.trials,
+            });
             const note = check.verdict === 'consistent' ? '' : ` — ${check.verdict}`;
             addRow(
                 'Actually Cleared',

@@ -67,6 +67,14 @@ const toSlug = (name) =>
         .replace(/^_+|_+$/g, '');
 
 /**
+ * "Gain a Philosopher's Stone from transmuting": the item is what comes out, not what goes in. Its id reads
+ * like the input form (`transmute_<item>`), which would tell the player to buy a stone and transmute it away.
+ */
+const namesTransmuteOutput = (detail) =>
+    detail?.steamAchievementId === 'ach_transmute_philosophers_stone' ||
+    /^Gain an? .+ from transmuting$/i.test(String(detail?.description || ''));
+
+/**
  * What an achievement asks for, from its steam id (or, failing that, its description).
  *
  * @param {Object} detail - An `achievementDetailMap` entry
@@ -74,6 +82,7 @@ const toSlug = (name) =>
  *   null when neither names a verb this knows
  */
 export function parseAchievement(detail) {
+    if (namesTransmuteOutput(detail)) return null;
     const steam = String(detail?.steamAchievementId || '');
     const match = /^ach_([a-z]+)_([a-z0-9_]+)$/.exec(steam);
     if (match) {
@@ -279,8 +288,8 @@ const ANY_OF_GROUPS = [
         },
     },
     {
-        // Gluttonous or Guzzling Pouch
-        matches: ({ steam, text }) => /pouch/.test(steam) || /\bpouch\b/i.test(text),
+        // Gluttonous or Guzzling Pouch: two pouches named. "Tailor a Medium Pouch" is one recipe, not a set
+        matches: ({ steam, text }) => /_or_\w+_pouch$/.test(steam) || /\b\w+ or \w+ pouch\b/i.test(text),
         accepts: (hrid, item, { text }) => {
             const m = /\ban? (\w+) or (\w+) pouch\b/i.exec(text);
             const slugs = m ? [`${m[1]}_pouch`, `${m[2]}_pouch`].map((s) => s.toLowerCase()) : null;

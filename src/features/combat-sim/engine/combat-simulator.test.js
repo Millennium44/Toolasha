@@ -507,9 +507,10 @@ describe('labyrinth attempt accounting', () => {
      * @param {Object} levels - Monster level block (see monster())
      * @param {number} capSeconds - Simulation time cap
      * @param {number} [exactCap] - Optional exact nanosecond boundary
+     * @param {Object} [stopRule] - Optional stopping rule (see hasConverged)
      * @returns {{result: Object, labyrinth: Labyrinth, wins: number[]}}
      */
-    function labyrinthRun(seed, levels, capSeconds, exactCap) {
+    function labyrinthRun(seed, levels, capSeconds, exactCap, stopRule) {
         // The golden zone (for SimResult's constructor) plus the lab monster
         setGameData({
             actionDetailMap: {
@@ -548,7 +549,7 @@ describe('labyrinth attempt accounting', () => {
             if (simulator.simResult.encounters > before) wins.push(simulator.simulationTime);
             return ended;
         };
-        return { result: simulator.simulate(exactCap ?? capSeconds * ONE_SECOND), labyrinth, wins };
+        return { result: simulator.simulate(exactCap ?? capSeconds * ONE_SECOND, stopRule), labyrinth, wins };
     }
 
     /** The invariants every labyrinth run must satisfy, whatever the seed */
@@ -589,6 +590,14 @@ describe('labyrinth attempt accounting', () => {
             expect(onKill.result.labyAttemptCount).toBe(1);
             expect(onKill.result.labyUnfinishedAttempts).toBe(0);
         }
+    });
+
+    test('an undecided run stops at the fight cap, not at the next check past it', () => {
+        // Every fight is won, which never settles a 99.9% bar: only the cap can end the run
+        const rule = { decideAgainst: 0.999, minTrials: 40, maxTrials: 100 };
+        const { result } = labyrinthRun(3, FEEBLE, 36_000, undefined, rule);
+        expect(result.labyStoppedOnPrecision).toBe(true);
+        expect(result.labyAttemptCount).toBe(100);
     });
 
     test('an all-loss run counts the deaths and claims no wins', () => {
