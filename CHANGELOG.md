@@ -299,6 +299,8 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 - Class guesses from shared profiles survive the next session.
 - Open panels keep their order after many clicks, and the Build Score link closes its panel on the first press.
 - A calculation no longer waits two minutes after a background worker fails.
+- The Drop Luck tile's party TOTAL shows the party's own percentile instead of repeating yours.
+- The "Queue outlasts" drink warning times queued enhancing correctly. It used to count a row at about half its real length.
 
 ### Talismans in the Combat Sim's Upgrade tab
 
