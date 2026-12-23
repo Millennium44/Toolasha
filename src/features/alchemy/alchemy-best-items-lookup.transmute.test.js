@@ -194,7 +194,11 @@ const open = async (rows, want = 25) => {
     panel.want = want;
     panel.root.querySelector('[data-mwi-lookup-want]').value = String(want);
     panel.showItem(GOLEM);
-    await vi.waitFor(() => expect(panel.root.querySelector('[data-mwi-lookup-verdict]')).not.toBeNull());
+    // The calculator draws in a task of its own, after the page that carries the verdict
+    await vi.waitFor(() => {
+        expect(panel.root.querySelector('[data-mwi-lookup-verdict]')).not.toBeNull();
+        expect(panel.root.querySelector('.bt-best').textContent).not.toBe('');
+    });
     return panel;
 };
 const verdict = (panel) => panel.root.querySelector('[data-mwi-lookup-verdict]').textContent;
@@ -378,14 +382,14 @@ describe('the Lookup tab and the transmute calculator', () => {
         panel.want = 40;
         await panel.run();
         // The calculator draws in a task of its own, after the page
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(count()).not.toBe(at25);
+        await vi.waitFor(() => expect(count()).not.toBe(at25));
         // The Lookup's own gold rate: the calculator's lines now count the time too
         expect(panel.root.querySelector('.bt-box-verdict').textContent).not.toContain('Counting time');
         panel.goldOverride = 1_000_000;
         await panel.run();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(panel.root.querySelector('.bt-box-verdict').textContent).toContain('Counting time');
+        await vi.waitFor(() =>
+            expect(panel.root.querySelector('.bt-box-verdict').textContent).toContain('Counting time')
+        );
         panel.dispose();
         expect(panel.transmute).toBeNull();
         expect(panel.root.querySelector('.bt-best')).toBeNull();
@@ -397,7 +401,8 @@ describe('the Lookup tab and the transmute calculator', () => {
         panel.arm();
         // The how-many link for the item already looked up
         panel.showItem(GOLEM);
-        await vi.waitFor(() => expect(panel.root.querySelector('.bt-best')).not.toBeNull());
+        // Drawn, not only built: the page and its rows are drawn before the calculator's lines
+        await vi.waitFor(() => expect(panel.root.querySelector('.bt-best')?.textContent).toBeTruthy());
         const { figures } = dictionaryFigures(25);
         const fig = figures.get(ABYSSAL);
         if (!(fig.saving > 0)) panel.root.querySelector('[data-mwi-lookup-worse-toggle]')?.click();
