@@ -7,7 +7,7 @@
  * too, under the character that watched it.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const opts = vi.hoisted(() => ({
     settings: {},
@@ -221,6 +221,28 @@ describe('a trial that never ended', () => {
         const index = await loadHistoryIndex('trial', 'A');
         expect(index).toHaveLength(1);
         expect(index[0].seconds).toBe(600);
+    });
+});
+
+describe('a trial let go of while it waits for the game’s totals', () => {
+    afterEach(() => vi.useRealTimers());
+
+    test('a character switch in the two minutes after the end saves it as finished, not cut short', async () => {
+        vi.setSystemTime(T0 + 630_000);
+        opts.breakdown = ended();
+        sampleTrialHistory(T0 + 615_000);
+        opts.characterId = 'B';
+        await flushTrialHistory();
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        expect(summary).toMatchObject({ finished: true, basis: 'stream', seconds: 600 });
+    });
+
+    test('so does the next trial taking its place', async () => {
+        sampleTrialHistory(T0 + 615_000, { breakdown: ended() });
+        const next = trial({ seconds: 4, tierStarts: { 1: T0 + 640_000 } });
+        await Promise.all(sampleTrialHistory(T0 + 645_000, { breakdown: next }));
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        expect(summary).toMatchObject({ finished: true, seconds: 600 });
     });
 });
 
