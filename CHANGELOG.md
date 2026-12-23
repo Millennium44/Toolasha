@@ -10,6 +10,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").
 
+### DPS tracker matches real fights
+
+- Damage from Spike Shell and Retribution is credited to the ability, also after a recast in mid-fight. It went to auto attack or bleed.
+- Health a monster pays for its own ability, such as a werewolf's Insanity, no longer counts as your damage. It was up to 11% of a fight's total.
+- An Echo hit counts for the ability that echoed, not as a bleed, and a parry made for a teammate goes to the player who parried.
+
+### DPS divides by the time you fought
+
+DPS runs from the start of each battle to the last kill, so waiting for the next battle no longer lowers it and the first swing's windup is counted. Totals per fight match recorded fights to the point.
+
 ### Mayhem, Pierce and Parry follow the new patch (test server)
 
 - The Combat Simulator gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even when it is the only one.
