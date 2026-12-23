@@ -145,6 +145,9 @@ export function powCF(cf, n) {
  * @returns {CharacteristicFunction}
  */
 export function dropCF(drop) {
+    // A drop known to have paid nothing: only the chance of that is left
+    if (drop.unpaid !== undefined) return constantCF(drop.unpaid);
+
     const { minCount, maxCount, dropRate, price } = drop;
     const epsilon = 1e-8;
     const low = Math.ceil(minCount);
@@ -532,6 +535,93 @@ function maxPossibleIncome({ spawnInfo, monsterDrops = {}, bossDrops = {}, norma
 }
 
 /**
+ * The chance one roll of a drop pays no item: the miss, plus the share of a
+ * fractional count that rounds down to nothing, split as `dropCF` splits it.
+ * @param {Object} drop - `{ minCount, maxCount, dropRate }`
+ * @returns {number} In [0, 1]
+ */
+function unpaidChance({ minCount, maxCount, dropRate }) {
+    if (minCount >= 1) return 1 - dropRate;
+    if (maxCount - minCount < 1e-8) return 1 - dropRate * minCount;
+    const short = 1 - minCount;
+    const over = Math.max(0, 1 - maxCount);
+    return 1 - dropRate + (dropRate * (short * short - over * over)) / (2 * (maxCount - minCount));
+}
+
+/**
+ * The percentile of `income`, reasoned from what it rules out.
+ *
+ * One piece of an item worth more than the whole takings cannot have dropped in
+ * this session or in any session that did worse. Left in the transform, one such
+ * rare stretches the window over its own price, and every ordinary session
+ * lands in the same few samples: a worst-ever run then reads as an average one.
+ * So those drops are held to "paid nothing", the distribution of the sessions
+ * where that is true is inverted over a window its own size, and the chance of
+ * being one of them scales the answer.
+ *
+ * @param {Object} session - As `sessionCF` takes
+ * @param {number} income - What the session actually paid
+ * @param {Object} options - Overrides for `LUCK_DEFAULTS`
+ * @returns {number|null} The percentile, or null when no drop is worth more than `income`
+ */
+function percentileWithoutDearer(session, income, options) {
+    let held = 0;
+    let left = 0;
+    const holdDearer = (byMonster) =>
+        Object.fromEntries(
+            Object.entries(byMonster || {}).map(([hrid, drops]) => [
+                hrid,
+                drops.map((drop) => {
+                    if (!(drop.price > income)) {
+                        left += 1;
+                        return drop;
+                    }
+                    held += 1;
+                    return { ...drop, price: 0, unpaid: unpaidChance(drop) };
+                }),
+            ])
+        );
+    const cheap = {
+        ...session,
+        monsterDrops: holdDearer(session.monsterDrops),
+        bossDrops: holdDearer(session.bossDrops),
+    };
+    if (!held) return null;
+
+    const cf = sessionCF(cheap);
+    const chance = cf(LUCK_DEFAULTS.searchSamples, 0)[0][0];
+    if (!(chance > 1e-9)) return 0;
+    // Nothing left that could pay: every such session paid zero, a tie
+    if (!left) return income > 0 ? chance : chance / 2;
+
+    const conditional = (samples, scale) => vecScaleEq(cf(samples, scale), 1 / chance);
+    return chance * invertToCDF(conditional, startingLimitFor(cheap, income), options).cdf(income);
+}
+
+/**
+ * A window for the search to start from: generous enough that it shrinks onto
+ * the answer rather than having to widen, which it cannot do.
+ *
+ * Three floors: a flat minimum, a per-wave heuristic, and the session's own
+ * theoretical max.
+ *
+ * The fourth, `abs(income)`, is a seed-only safety net and nothing more:
+ * `invertToCDF` shrinks the window back onto the distribution's own support,
+ * so an income above what the drop table can produce ends up outside the
+ * returned window anyway. It costs a search iteration or two and covers the
+ * case where a wide seed happens to matter; it is not a guarantee that the
+ * window contains `income`, and no test can make it one.
+ *
+ * @param {Object} session - As `sessionCF` takes
+ * @param {number} income - What the session actually paid
+ * @returns {number} Coins
+ */
+function startingLimitFor(session, income) {
+    const waves = (session.normalCount || 0) + (session.bossCount || 0);
+    return Math.max(1e8, 2e5 * Math.max(waves, 1), maxPossibleIncome(session) * 1.5, Math.abs(income) * 1.5);
+}
+
+/**
  * How lucky a session's takings were.
  *
  * @param {Object} session - As `sessionCF` takes
@@ -541,28 +631,21 @@ function maxPossibleIncome({ spawnInfo, monsterDrops = {}, bossDrops = {}, norma
  *   `percentile` is the fraction of sessions that would have done worse — so 0.5
  *   is exactly typical, 0.99 is a session in a hundred, and 0.01 is a session in
  *   a hundred the other way. `cdf` answers the same question for any other
- *   income, and `limit` is the window that was settled on.
+ *   income over one window holding every drop, so it is coarser than `percentile`
+ *   where a rare is worth far more than the rest, and `limit` is that window.
  */
 export function sessionLuck(session, income, options = {}) {
-    const waves = (session.normalCount || 0) + (session.bossCount || 0);
+    let whole = null;
+    const inverted = () => (whole ||= invertToCDF(sessionCF(session), startingLimitFor(session, income), options));
 
-    // Opening guess: generous enough that the search shrinks onto the answer
-    // rather than having to widen, which it cannot do. Three floors: a flat
-    // minimum, a per-wave heuristic, and the session's own theoretical max.
-    //
-    // The fourth, `abs(income)`, is a seed-only safety net and nothing more:
-    // `invertToCDF` shrinks the window back onto the distribution's own support,
-    // so an income above what the drop table can produce ends up outside the
-    // returned window anyway. It costs a search iteration or two and covers the
-    // case where a wide seed happens to matter; it is not a guarantee that the
-    // window contains `income`, and no test can make it one.
-    const startingLimit = Math.max(
-        1e8,
-        2e5 * Math.max(waves, 1),
-        maxPossibleIncome(session) * 1.5,
-        Math.abs(income) * 1.5
-    );
-
-    const { limit, cdf } = invertToCDF(sessionCF(session), startingLimit, options);
-    return { percentile: cdf(income), limit, cdf };
+    return {
+        percentile: percentileWithoutDearer(session, income, options) ?? inverted().cdf(income),
+        // Only built when asked for: no caller on screen reads either
+        get limit() {
+            return inverted().limit;
+        },
+        get cdf() {
+            return inverted().cdf;
+        },
+    };
 }
