@@ -581,6 +581,26 @@ describe('cost basis', () => {
             });
         });
 
+        test('with no price for the base, an enhanced listing is the cost, not the materials alone', () => {
+            const BASE_HRID = '/items/test_base';
+            mocks.itemDetails[BASE_HRID] = { name: 'Test Base', isTradable: true };
+            mocks.refineActions['/actions/refine_test'].upgradeItemHrid = BASE_HRID;
+            mocks.prices[`${REFINED_HRID}+0`] = { ask: 0, bid: 900 };
+            mocks.prices[`${REFINED_HRID}+1`] = { ask: 50_000, bid: 40_000 };
+            calc.pricingMode = 'conservative';
+            expect(calc.resolveItemCost(REFINED_HRID)).toEqual({
+                itemCost: 50_000,
+                selfReturnUnitValue: 900,
+                source: 'enhanced',
+                fallbackLevel: 1,
+            });
+
+            // Nothing listed at all: the materials, with the note that the base is missing
+            delete mocks.prices[`${REFINED_HRID}+1`];
+            expect(calc.resolveItemCost(REFINED_HRID)).toMatchObject({ itemCost: 2000, source: 'craft' });
+            expect(calc._craftBaseNotes[REFINED_HRID]).toBe('unpriced');
+        });
+
         // The craft arithmetic lives in utils/refined-item-cost.js now, shared
         // with the alchemy history viewers. These pin what this table shows.
         test('the cheaper of the +0 listing and the craft is the cost basis', () => {
