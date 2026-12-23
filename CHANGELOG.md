@@ -14,18 +14,18 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 
 - Clearing a room after a mid-room reload records your best level, and a room lost and then shrouded no longer counts as a win.
 - Skilling Rec badges and the skip autofill follow tool, buff and level changes, and the Rec hover includes your buffs and gear.
-- Rooms simmed at exactly 100% or 0% no longer get a contradictory "sim too high" note.
+- For a room simmed at exactly 100% or 0%, the chance shown beside "sim too high" or "sim too low" no longer contradicts it.
 
 ### Lab searches are steadier and faster
 
 - The Upgrade tab's Levels column compares every option on one shared seed, so an upgrade that does nothing reads +0.
-- With a 100% target, Find Max drops a level at its first loss, and no search runs past its fight limit.
+- With a 100% target, Find Max drops a level soon after its first loss, and no search runs past its fight limit.
 - Forced armor rows only offer gear you can equip, and weapon-and-robes rows use the ★ robes you hold.
 
 ### Guild trial tools
 
 - A finished trial is no longer saved as "cut short" when you switch character, and a deleted one stays deleted after a reload.
-- Tiers read right when the sign-up count is unknown, and for parties of 51 to 60.
+- A tier is no longer guessed too high when the sign-up count is unknown (it reads as unknown when several fit), and parties of 51 to 60 are covered.
 - The recommended assignment never scores below your current sign-ups.
 - Plans with Chinese punctuation or ability names are read correctly, a heading that names no trial is pointed out, and members with unknown abilities are counted as unknown.
 - A 70-player scoreboard redraws many times faster.
