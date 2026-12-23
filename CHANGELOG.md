@@ -60,6 +60,14 @@ With a set number of beacons, the plan could include one whose rooms the others 
 - Tokens and seals still need "Include labyrinth tokens" on. The change is marked on your net worth chart and left out of growth.
 - Net worth readings wait for chest prices to load, so a login no longer records chests as worth nothing.
 
+### DPS stays right after the page freezes
+
+When the browser froze during a fight, the damage dealt meanwhile was counted but most of the time was not, so DPS and damage taken per second read too high for the rest of the session. The missed time is now counted too.
+
+### Iron Cow costs follow Alchemy levels
+
+On the best valuation, enhancement and net worth costs now update when you level Alchemy instead of keeping the old figure. The consumables buy advice also says "1 hour" instead of "1 hours".
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights

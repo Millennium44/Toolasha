@@ -128,6 +128,8 @@ if [ "$cmd" = restore ]; then
     if [ -f "$keep/toolasha.kept" ]; then
         if [ ! -f "$dev" ] || is_split "$dev"; then
             mv -f "$keep/toolasha.kept" "$dev"
+            # The dev loader compares file times: with the old one it keeps running the release build
+            touch "$dev"
             note "put the kept dev build back"
         else
             rm -f "$keep/toolasha.kept"
@@ -139,6 +141,7 @@ if [ "$cmd" = restore ]; then
         current="$dist/$companion_name"
         if [ ! -f "$current" ] || [ "$record" = pending ] || [ "$record" = "$(sum_of "$current")" ]; then
             mv -f "$keep/companion.kept" "$current"
+            touch "$current"
             note "put the companion's dev copy back"
         else
             rm -f "$keep/companion.kept"
