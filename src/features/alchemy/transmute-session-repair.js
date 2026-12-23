@@ -70,6 +70,8 @@
  * again.
  */
 
+import { sessionTrackerVersion } from './alchemy-tracker-version.js';
+
 /** Identifies this repair wherever it is recorded. */
 export const REPAIR_ID = 'transmute-self-return-batching';
 
@@ -130,6 +132,9 @@ function splitResults(session) {
  */
 export function planSessionRepair(session) {
     if (!session || alreadyStamped(session)) return { action: 'none' };
+    // The tracker began stamping its version after the batching bug was fixed, so a stamped session cannot
+    // hold it, and its outputs may honestly outnumber its successes (a drop of 800 star fragments)
+    if (sessionTrackerVersion(session) !== null) return { action: 'none' };
 
     const bulkMultiplier = Number(session.bulkMultiplier) || 1;
     const attempts = Number(session.totalAttempts) || 0;

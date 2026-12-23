@@ -58,6 +58,17 @@ function isFromActiveSocket(context) {
 }
 
 /**
+ * How many items one drop of a transmute table entry hands over, before the bulk multiplier.
+ * Every entry the game ships gives a fixed count (`minCount` equal to `maxCount`).
+ * @param {{minCount?: number, maxCount?: number}} entry - A `transmuteDropTable` row
+ * @returns {number} The count, at least 1
+ */
+function dropItemCount(entry) {
+    const average = ((Number(entry?.minCount) || 0) + (Number(entry?.maxCount) || 0)) / 2;
+    return average > 0 ? average : 1;
+}
+
+/**
  * The sessions, one record per day rather than one array rewritten per action.
  * See `alchemy-session-store.js` for what that is worth.
  */
@@ -453,6 +464,10 @@ class TransmuteHistoryTracker {
         // while correctly preserving essence outputs when transmuting essence → essence.
         const dropTable = itemDetailsForBulk?.alchemyDetail?.transmuteDropTable || [];
         const validOutputHrids = new Set(dropTable.map((entry) => entry.itemHrid));
+        // Items one success on each drop hands over: a mirror's star fragment drop is 800 of them, not one
+        const itemsPerAction = new Map(
+            dropTable.map((entry) => [entry.itemHrid, bulkMultiplier * dropItemCount(entry)])
+        );
 
         // Every row is recorded so the next message has a baseline; only the
         // drop-table rows say anything about what this action produced, since
@@ -488,7 +503,7 @@ class TransmuteHistoryTracker {
             let produced = 0;
             for (const [outputItemHrid, delta] of deltaByHrid) {
                 if (outputItemHrid === inputItemHrid) continue;
-                produced += delta === null ? 1 : Math.max(0, Math.round(delta / bulkMultiplier));
+                produced += delta === null ? 1 : Math.max(0, Math.round(delta / itemsPerAction.get(outputItemHrid)));
             }
             attemptCount = Math.max(produced, 1);
         }
@@ -502,7 +517,7 @@ class TransmuteHistoryTracker {
         // `endCharacterItems` carries one row per changed STACK, holding that
         // stack's new absolute total, so a batch of five successes on the same
         // output still arrives as a single row. The count delta is what scales
-        // with the batch, and `bulkMultiplier` items arrive per successful
+        // with the batch, and `itemsPerAction` items arrive per successful
         // action, so the delta divided by it is the number of actions.
         //
         // Deltas are summed per item, not per stack: a stack emptied by the
@@ -519,14 +534,15 @@ class TransmuteHistoryTracker {
         }
 
         // The input's own row is both consumed and — on a self-return — handed
-        // back, so its delta is `(returned - attempts) * bulk`; adding the
-        // attempts back recovers the returns. An item with no baseline (the
+        // back, so its delta is what was returned less `attempts * bulk`; adding
+        // the consumption back recovers the returns. An item with no baseline (the
         // first message of a session that did not start from the queue) can
         // only be read the old way, as one action, and is capped below so it
         // cannot exceed the attempts made.
         const producedActions = new Map();
         for (const [outputItemHrid, delta] of deltaByHrid) {
             const isSelfReturn = outputItemHrid === inputItemHrid;
+            const perAction = itemsPerAction.get(outputItemHrid);
             let actions;
             if (delta === null) {
                 // No baseline: the row says "at least one", and nothing more.
@@ -534,9 +550,9 @@ class TransmuteHistoryTracker {
                 // the plain consumption of the input, so it is not counted.
                 actions = isSelfReturn ? 0 : 1;
             } else if (isSelfReturn) {
-                actions = Math.round(delta / bulkMultiplier) + attemptCount;
+                actions = Math.round((delta + attemptCount * bulkMultiplier) / perAction);
             } else {
-                actions = Math.round(delta / bulkMultiplier);
+                actions = Math.round(delta / perAction);
             }
             actions = Math.min(Math.max(actions, 0), attemptCount);
             if (actions > 0) producedActions.set(outputItemHrid, actions);
@@ -588,8 +604,7 @@ class TransmuteHistoryTracker {
                     };
                 }
 
-                // Each producing action hands over bulkMultiplier items
-                const received = actions * bulkMultiplier;
+                const received = actions * itemsPerAction.get(outputItemHrid);
                 session.results[outputItemHrid].count += received;
 
                 // Record market price at time of result. `null` means the market
@@ -618,14 +633,11 @@ class TransmuteHistoryTracker {
         // whatever the market said on the day somebody looked. Net of the self-returns, the same arithmetic
         // `computeSessionProfit` applies to the whole session, so the parts sum to the whole. No await between
         // here and the save, so the character cannot change underneath it.
-        const selfReturnedActions = producedActions.get(inputItemHrid) || 0;
+        const selfReturned = (producedActions.get(inputItemHrid) || 0) * (itemsPerAction.get(inputItemHrid) || 0);
         recordInputCost(session, {
             inputItemHrid,
             // The viewer counts attempts at the session's bulk size and takes off what the results recorded
-            units: Math.max(
-                0,
-                attemptCount * resolveBulk(session, itemDetailsForBulk) - selfReturnedActions * bulkMultiplier
-            ),
+            units: Math.max(0, attemptCount * resolveBulk(session, itemDetailsForBulk) - selfReturned),
         });
 
         this.recordCatalystUse(session, action, noted, successCount, attemptCount);

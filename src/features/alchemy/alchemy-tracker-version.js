@@ -40,6 +40,11 @@
  * - 5 — offline resume. The same, across any length of time the login message
  *   shows the character spent offline; version 4 stopped at ten minutes and
  *   left out every attempt made while the game was closed for longer.
+ * - 6 — outputs of several items. A transmute drop that hands over many items
+ *   at once (a mirror's 800 star fragments) is recorded in full; before, it was
+ *   read as one success per item and capped at one item per attempt. A
+ *   decompose table that lists one item twice (charms) is read as the sum, and
+ *   Enhancing Essence as what arrived when the table and the level both give it.
  *
  * The stamp is carried through a JSON backup and import untouched. A read-time
  * reload merge keeps it only when every part carries it, at the lowest
@@ -47,7 +52,7 @@
  */
 
 /** The version the trackers stamp on every session they start now. */
-export const ALCHEMY_TRACKER_VERSION = 5;
+export const ALCHEMY_TRACKER_VERSION = 6;
 
 /** The first version whose sessions count a run's first message correctly. */
 export const FIRST_MESSAGE_FIX_VERSION = 2;
