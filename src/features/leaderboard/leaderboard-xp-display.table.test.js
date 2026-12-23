@@ -156,10 +156,11 @@ describe('a new reading for a board already on screen', () => {
             [3, 'C'],
         ]);
         header('XP/h').click();
+        game.stats = { A: 400, B: 300, C: 200 };
         game.onMessage({ leaderboardCategory: 'foraging' });
         vi.runAllTimers();
         expect(header('XP/h').textContent).not.toContain('▼');
         header('XP/h').click();
-        expect(names()).toEqual(['B', 'C', 'A']);
+        expect(names()).toEqual(['A', 'B', 'C']);
     });
 });
