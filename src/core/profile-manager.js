@@ -82,8 +82,29 @@ function evidenceKey(name) {
 }
 
 /**
- * Read the persisted cache once. In memory at once for whatever `noteSharedClassEvidence`
- * already wrote; a stored entry never overwrites one written while the read was in flight.
+ * Two copies of the cache as one: the newer reading of each name, newest {@link MAX_CLASS_EVIDENCE} names.
+ * @param {Object|null|undefined} stored - The cache as read back
+ * @param {Object} memory - The cache as held
+ * @returns {Object} A new map
+ */
+function foldClassEvidence(stored, memory) {
+    const folded = stored && typeof stored === 'object' ? { ...stored } : {};
+    for (const [key, entry] of Object.entries(memory)) {
+        if (!folded[key] || (entry.at || 0) >= (folded[key].at || 0)) folded[key] = entry;
+    }
+
+    const names = Object.keys(folded);
+    if (names.length > MAX_CLASS_EVIDENCE) {
+        names
+            .sort((a, b) => (folded[a].at || 0) - (folded[b].at || 0))
+            .slice(0, names.length - MAX_CLASS_EVIDENCE)
+            .forEach((stale) => delete folded[stale]);
+    }
+    return folded;
+}
+
+/**
+ * Read the persisted cache once, folded under whatever `noteSharedClassEvidence` wrote meanwhile.
  * @returns {Promise<void>}
  */
 function loadSharedClassEvidence() {
@@ -91,9 +112,7 @@ function loadSharedClassEvidence() {
     classEvidenceLoading = (async () => {
         try {
             const stored = await storage.get(CLASS_EVIDENCE_KEY, CLASS_EVIDENCE_STORE, null);
-            if (stored && typeof stored === 'object') {
-                classEvidence = { ...stored, ...classEvidence };
-            }
+            classEvidence = foldClassEvidence(stored, classEvidence);
         } catch (error) {
             console.error('[ProfileManager] Reading the shared-profile class cache failed:', error);
         }
@@ -157,17 +176,16 @@ export function noteSharedClassEvidence(name, evidence) {
 
     classEvidence[key] = { weaponHrid: evidence.weaponHrid || null, kit: evidence.kit || null, at: Date.now() };
 
-    const names = Object.keys(classEvidence);
-    if (names.length > MAX_CLASS_EVIDENCE) {
-        names
-            .sort((a, b) => classEvidence[a].at - classEvidence[b].at)
-            .slice(0, names.length - MAX_CLASS_EVIDENCE)
-            .forEach((stale) => delete classEvidence[stale]);
-    }
+    classEvidence = foldClassEvidence(null, classEvidence);
 
-    storage.set(CLASS_EVIDENCE_KEY, classEvidence, CLASS_EVIDENCE_STORE).catch((error) => {
-        console.error('[ProfileManager] Saving the shared-profile class cache failed:', error);
-    });
+    // Folded over the stored copy, not written over it: the first share of a session arrives before the read
+    // above has landed, and another tab may have added names this one never read
+    const held = classEvidence;
+    storage
+        .update(CLASS_EVIDENCE_KEY, (stored) => foldClassEvidence(stored, held), CLASS_EVIDENCE_STORE)
+        .catch((error) => {
+            console.error('[ProfileManager] Saving the shared-profile class cache failed:', error);
+        });
 }
 
 /**
