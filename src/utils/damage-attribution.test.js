@@ -1755,3 +1755,103 @@ describe('a reflect wearer in a tick with others', () => {
         ]);
     });
 });
+
+describe('whose splat it is when a bystander is in the tick', () => {
+    const MAIM = '/abilities/maim';
+    const SMACK = '/abilities/smack';
+    const damages = { effectType: '/ability_effect_types/damage', targetType: 'enemy' };
+    const abilityDetailMap = {
+        [MAIM]: { abilityEffects: [{ ...damages, damageOverTimeRatio: 1, damageOverTimeDuration: 9e9 }] },
+        [SMACK]: { abilityEffects: [damages] },
+    };
+    const START = 1_000_000;
+
+    /**
+     * A party facing one monster.
+     * @param {Array<Object>} members - `{casting, stats, kit}`; no stats or kit is a build never stated
+     * @param {Object} [monsterStats] - The monster's combat stats
+     * @returns {Function} `(now, {swings, present, struck, attacks, splats, lost}) => {slot: damage}`
+     */
+    const fight = (members, monsterStats = {}) => {
+        const state = newAttributionState();
+        const players = members.map(({ casting, stats, kit }) => ({
+            preparingAbilityHrid: casting,
+            isPreparingAutoAttack: !casting,
+            attackAttemptCounter: 1,
+            damageSplatCounter: 0,
+            combatAbilities: kit?.map((abilityHrid) => ({ abilityHrid })),
+            combatDetails: { combatStats: stats },
+        }));
+        noteActions(state, { ...players });
+        const swung = members.map(() => 1);
+        const rung = members.map(() => 0);
+        swung.forEach((count, index) => (state.playersAtk[index] = count));
+        const monster = { cHP: 100_000, atkCounter: 1, dmgCounter: 0, critCounter: 0 };
+        state.monstersHP = { 0: monster.cHP };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1, combatDetails: { combatStats: monsterStats } });
+        return (now, { swings = [], present, struck = [], attacks = 0, splats, lost }) => {
+            swings.forEach((index) => (swung[index] += 1));
+            struck.forEach((index) => (rung[index] += 1));
+            monster.cHP -= lost;
+            monster.atkCounter += attacks;
+            monster.dmgCounter += splats;
+            const pMap = {};
+            for (const index of present) pMap[index] = { cHP: 100, atkCounter: swung[index], dmgCounter: rung[index] };
+            const dealt = {};
+            for (const event of attributeTick({ mMap: { 0: { ...monster } }, pMap }, state, {
+                abilityDetailMap,
+                now,
+            })) {
+                const key = `${event.playerIndex}:${event.action.split('/').pop()}`;
+                dealt[key] = (dealt[key] || 0) + event.amount;
+            }
+            return dealt;
+        };
+    };
+    const echoer = { casting: SMACK, stats: { echo: 0.1 }, kit: [SMACK] };
+    const maimer = { casting: MAIM, stats: {}, kit: [MAIM] };
+
+    test.each([[maimer], [{ casting: MAIM }]])(
+        'a bleed that is due beside an Echo caster stays the bleeder’s',
+        (other) => {
+            const tick = fight([echoer, other]);
+            tick(START, { swings: [1], present: [1], splats: 1, lost: 300 });
+            const both = { swings: [0], present: [0, 1], splats: 2, lost: 200 };
+            expect(tick(START + 3000, both)).toEqual({ '0:smack': 100, '1:dot': 100 });
+            // Not due for another two seconds, and over after the third tick
+            expect(tick(START + 4000, both)).toEqual({ '0:smack': 200 });
+            expect(tick(START + 12_000, both)).toEqual({ '0:smack': 200 });
+        }
+    );
+
+    test('a cast that missed starts no bleed', () => {
+        const tick = fight([echoer, maimer]);
+        tick(START, { swings: [1], present: [1], splats: 1, lost: 0 });
+        expect(tick(START + 3000, { swings: [0], present: [0, 1], splats: 2, lost: 200 })).toEqual({ '0:smack': 200 });
+    });
+
+    test('two bleeds due at once are shared by those who cast them', () => {
+        const tick = fight([maimer, maimer, echoer]);
+        tick(START, { swings: [0], present: [0], splats: 1, lost: 300 });
+        tick(START + 100, { swings: [1], present: [1], splats: 1, lost: 300 });
+        const dealt = tick(START + 3050, { present: [0, 1, 2], splats: 2, lost: 200 });
+        expect(dealt).toEqual({ '0:dot': 100, '1:dot': 100 });
+    });
+
+    test('several who can parry share a counter nothing separates, an unknown build among them', () => {
+        const swordsman = { stats: { parry: 0.08 }, kit: [] };
+        const answered = { present: [0, 1, 2], attacks: 1, splats: 1, lost: 90 };
+        expect(fight([swordsman, swordsman, maimer])(START, answered)).toEqual({ '0:auto': 45, '1:auto': 45 });
+        expect(fight([swordsman, {}, maimer])(START, answered)).toEqual({ '0:auto': 45, '1:auto': 45 });
+        expect(fight([{}, maimer, echoer])(START, answered)).toEqual({ '0:auto': 90 });
+    });
+
+    test('thorns that ring the parrier name them; without thorns the attack landed, and nobody is', () => {
+        const swordsman = { casting: SMACK, stats: { parry: 0.08 }, kit: [SMACK] };
+        const answered = { present: [0, 1], struck: [0], attacks: 1, splats: 1, lost: 90 };
+        expect(fight([swordsman, swordsman], { physicalThorns: 0.1 })(START, answered)).toEqual({ '0:auto': 90 });
+        expect(fight([swordsman, maimer])(START, answered)).toEqual({});
+    });
+});

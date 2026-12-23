@@ -19,8 +19,13 @@
  *   2 by none. It then lasts what the ability data says.
  *
  * A map says what was on the unit when it was stated, so it overrules every cast
- * seen before it, and a cast that landed after it is the newer word. Both end when the
- * wearer dies.
+ * seen before it, and a cast that landed after it is the newer word. The two reflects are
+ * kept apart, since a tank can have both up.
+ *
+ * A reflect outlives its wearer's death. A player respawning into the same battle still
+ * has it: across five deaths in combat-party-reflect.json's recording, all 35 attacks taken
+ * after the respawn and within 30 s of the old cast were answered, and none of the 6 after
+ * it ran out. Only what they were casting is lost.
  *
  * Where a slot's attack counter is not streamed, being seen preparing a reflect
  * stands in for the landing. {@link REFLECT_WINDOW_MS} is how long one is taken to
@@ -49,7 +54,7 @@ export function newReflectState() {
     return {
         /** Player index → the last `combatBuffMap` stated for the slot */
         buffMaps: {},
-        /** Player index → `{hrid, at, landed}`, the last reflect cast since the slot's map was stated */
+        /** Player index → ability → `{at, landed}`, each reflect's last cast since the slot's map was stated */
         casts: {},
         /** Player index → the ability being prepared, null for anything else */
         preparing: {},
@@ -100,24 +105,20 @@ export function noteReflectCasts(state, units, now) {
         const prepared = state.preparing[index];
         if (Number.isFinite(attacks)) {
             if (REFLECT_ABILITIES.has(prepared) && attacks > state.attacks[index]) {
-                state.casts[index] = { hrid: prepared, at: now, landed: true };
+                (state.casts[index] ||= {})[prepared] = { at: now, landed: true };
             }
             state.attacks[index] = attacks;
         }
 
         const hrid = unit?.abilityHrid || unit?.preparingAbilityHrid;
-        if (REFLECT_ABILITIES.has(hrid) && !Number.isFinite(attacks)) state.casts[index] = { hrid, at: now };
+        if (REFLECT_ABILITIES.has(hrid) && !Number.isFinite(attacks)) (state.casts[index] ||= {})[hrid] = { at: now };
         // An entry naming neither an ability nor an auto-attack says nothing about what is prepared
         if (hrid) state.preparing[index] = hrid;
         else if (unit?.isAutoAtk || unit?.isPreparingAutoAttack) state.preparing[index] = null;
 
-        // Death takes every buff with it, and whatever was being cast
+        // Death drops what was being cast (the attack counter rises at the respawn all the same), not the buffs
         const health = unit?.cHP ?? unit?.currentHitpoints;
-        if (health !== undefined && health !== null && Number(health) <= 0) {
-            delete state.casts[index];
-            delete state.buffMaps[index];
-            state.preparing[index] = null;
-        }
+        if (health !== undefined && health !== null && Number(health) <= 0) state.preparing[index] = null;
     }
 }
 
@@ -134,7 +135,7 @@ function buffMapReadable(abilityDetailMap) {
 }
 
 /**
- * The reflect ability a buff map says is up.
+ * The reflect abilities a buff map says are up.
  *
  * Expiry as `combat-unit-buff-bars.js` reads it: the live duration in
  * nanoseconds from `startTime`, else the duration the ability data states, and an
@@ -143,9 +144,10 @@ function buffMapReadable(abilityDetailMap) {
  * @param {Object} buffMap - One unit's `combatBuffMap`
  * @param {number} now - ms since epoch
  * @param {Object} [abilityDetailMap] - Game data
- * @returns {string|null} The ability hrid, or null when no reflect is up
+ * @returns {Set<string>} Ability hrids, empty when no reflect is up
  */
-export function reflectFromBuffMap(buffMap, now, abilityDetailMap) {
+export function reflectsFromBuffMap(buffMap, now, abilityDetailMap) {
+    const up = new Set();
     for (const [uniqueHrid, buff] of Object.entries(buffMap || {})) {
         const record = effectForBuff(buff?.uniqueHrid || uniqueHrid, abilityDetailMap);
         if (!record || !REFLECT_ABILITIES.has(record.abilityHrid)) continue;
@@ -154,21 +156,22 @@ export function reflectFromBuffMap(buffMap, now, abilityDetailMap) {
         const seconds = Number.isFinite(live) && live > 0 ? live : record.durationSeconds;
         const started = Date.parse(String(buff?.startTime ?? ''));
         if (seconds && Number.isFinite(started) && localTimeOf(started) + seconds * 1000 <= now) continue;
-        return record.abilityHrid;
+        up.add(record.abilityHrid);
     }
-    return null;
+    return up;
 }
 
 /**
  * Whether a remembered cast's buff is still up.
- * @param {{hrid: string, at: number, landed: boolean}} [cast] - From `state.casts`
+ * @param {string} hrid - The reflect cast
+ * @param {{at: number, landed: boolean}} [cast] - From `state.casts`
  * @param {number} now - ms since epoch
  * @param {Object} [abilityDetailMap] - Game data
  * @returns {boolean}
  */
-function castStillUp(cast, now, abilityDetailMap) {
+function castStillUp(hrid, cast, now, abilityDetailMap) {
     if (!cast) return false;
-    const buffs = cast.landed ? abilityEffects(cast.hrid, abilityDetailMap)?.selfBuffs || [] : [];
+    const buffs = cast.landed ? abilityEffects(hrid, abilityDetailMap)?.selfBuffs || [] : [];
     const stated = Math.max(0, ...buffs.map((buff) => Number(buff.durationSeconds) || 0));
     const window = stated ? stated * 1000 : REFLECT_WINDOW_MS;
     return now >= cast.at && now - cast.at <= window;
@@ -180,21 +183,20 @@ function castStillUp(cast, now, abilityDetailMap) {
  * @param {Object} state - From {@link newReflectState}; `sources` is mutated
  * @param {number} now - ms since epoch
  * @param {Object} [abilityDetailMap] - Game data
- * @returns {Function} `(index) => hrid|null`
+ * @returns {Function} `(index) => hrid|null`, or an array of both when both are up
  */
 export function reflectingFor(state, now, abilityDetailMap) {
     const readable = buffMapReadable(abilityDetailMap);
     return (index) => {
         const map = state.buffMaps[index];
         const mapped = Boolean(map && readable);
-        const cast = state.casts[index];
         // Only casts newer than the map are left, so one that landed is the newer word
-        if (castStillUp(cast, now, abilityDetailMap)) {
-            state.sources[index] = 'castWindow';
-            return cast.hrid;
-        }
-        state.sources[index] = mapped ? 'buffMap' : 'castWindow';
-        return mapped ? reflectFromBuffMap(map, now, abilityDetailMap) : null;
+        const cast = Object.entries(state.casts[index] || {})
+            .filter(([hrid, entry]) => castStillUp(hrid, entry, now, abilityDetailMap))
+            .map(([hrid]) => hrid);
+        state.sources[index] = cast.length || !mapped ? 'castWindow' : 'buffMap';
+        const up = [...new Set([...cast, ...(mapped ? reflectsFromBuffMap(map, now, abilityDetailMap) : [])])];
+        return up.length > 1 ? up : up[0] || null;
     };
 }
 
@@ -219,8 +221,11 @@ export function noteReflectEvents(state, events) {
  */
 export function reflectSummary(state, now = Date.now()) {
     const casts = {};
-    for (const [index, cast] of Object.entries(state?.casts || {})) {
-        casts[index] = { hrid: cast.hrid, secondsAgo: Math.round((now - cast.at) / 100) / 10 };
+    for (const [index, slot] of Object.entries(state?.casts || {})) {
+        casts[index] = Object.entries(slot).map(([hrid, cast]) => ({
+            hrid,
+            secondsAgo: Math.round((now - cast.at) / 100) / 10,
+        }));
     }
     return {
         sources: { ...(state?.sources || {}) },

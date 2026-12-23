@@ -265,6 +265,7 @@ export function startRotationTracker() {
             const events = attributeTick(data, state, {
                 abilityDetailMap: map,
                 reflecting: reflectingFor(reflect, now, map),
+                now,
             }).filter((event) => event.playerIndex === ownIndex);
             noteActions(state, data?.pMap);
             noteReflectCasts(reflect, data?.pMap, now);

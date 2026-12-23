@@ -14,7 +14,7 @@ import {
     noteReflectBuffs,
     noteReflectCasts,
     noteReflectEvents,
-    reflectFromBuffMap,
+    reflectsFromBuffMap,
     reflectingFor,
     reflectSummary,
 } from './reflect-state.js';
@@ -49,15 +49,15 @@ beforeEach(() => _resetAbilityEffectIndex());
 
 describe('the buff map', () => {
     test('an unexpired reflect entry names its ability', () => {
-        expect(reflectFromBuffMap(spikeBuff(5000), NOW, DETAILS)).toBe(SPIKE);
+        expect([...reflectsFromBuffMap(spikeBuff(5000), NOW, DETAILS)]).toEqual([SPIKE]);
     });
 
     test('an expired one names nothing', () => {
-        expect(reflectFromBuffMap(spikeBuff(31_000), NOW, DETAILS)).toBeNull();
+        expect(reflectsFromBuffMap(spikeBuff(31_000), NOW, DETAILS).size).toBe(0);
     });
 
     test('a map with no reflect in it names nothing', () => {
-        expect(reflectFromBuffMap({ '/buff_uniques/other': { duration: 30e9 } }, NOW, DETAILS)).toBeNull();
+        expect(reflectsFromBuffMap({ '/buff_uniques/other': { duration: 30e9 } }, NOW, DETAILS).size).toBe(0);
     });
 
     test('a readable map outranks a remembered cast, both ways', () => {
@@ -157,14 +157,36 @@ describe('a cast that lands while the battle runs', () => {
         expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
     });
 
-    test('ends when its wearer dies, whichever source said it was up', () => {
+    test('outlives its wearer’s death until it runs out, whichever source said it was up', () => {
         const state = newReflectState();
         land(state, NOW - 2000);
         noteReflectBuffs(state, { 1: { combatBuffMap: spikeBuff(1000) } }, DETAILS);
         const dead = { cHP: 0, atkCounter: 5 };
         noteReflectCasts(state, { 0: dead, 1: dead }, NOW - 1000);
-        const reflecting = reflectingFor(state, NOW, DETAILS);
-        expect([reflecting('0'), reflecting('1')]).toEqual([null, null]);
+        const up = (at) => ['0', '1'].map(reflectingFor(state, at, DETAILS));
+        expect(up(NOW)).toEqual([SPIKE, SPIKE]);
+        expect(up(NOW + 60_000)).toEqual([null, null]);
+    });
+
+    test('is not started by the respawn of a player who died casting it', () => {
+        const state = newReflectState();
+        noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: SPIKE, cHP: 100 } }, NOW - 900);
+        noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: SPIKE, cHP: 0 } }, NOW - 600);
+        noteReflectCasts(state, { 0: { atkCounter: 5, abilityHrid: SPIKE, cHP: 2000 } }, NOW - 300);
+        expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
+    });
+
+    test('does not hide the other reflect, cast or stated', () => {
+        const other = '/abilities/retribution';
+        const cast = newReflectState();
+        noteReflectCasts(cast, { 0: { abilityHrid: SPIKE } }, NOW - 1000);
+        noteReflectCasts(cast, { 0: { abilityHrid: other } }, NOW - 500);
+        expect(reflectingFor(cast, NOW, DETAILS)('0')).toEqual([SPIKE, other]);
+
+        const stated = newReflectState();
+        noteReflectBuffs(stated, { 0: { combatBuffMap: spikeBuff(1000) } }, DETAILS);
+        noteReflectCasts(stated, { 0: { abilityHrid: other } }, NOW - 500);
+        expect(reflectingFor(stated, NOW, DETAILS)('0')).toEqual([other, SPIKE]);
     });
 
     test('another ability landing starts nothing', () => {
@@ -194,6 +216,6 @@ describe('what a console check reads', () => {
         expect(summary.damage).toEqual({ buffMap: 60, castWindow: 40 });
         expect(summary.sources).toEqual({ 0: 'castWindow', 1: 'buffMap' });
         expect(summary.buffMapSlots).toEqual(['1']);
-        expect(summary.casts['0']).toEqual({ hrid: SPIKE, secondsAgo: 1 });
+        expect(summary.casts['0']).toEqual([{ hrid: SPIKE, secondsAgo: 1 }]);
     });
 });

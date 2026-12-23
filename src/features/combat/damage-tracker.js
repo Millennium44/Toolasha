@@ -1214,6 +1214,7 @@ export default {
                     // lost; it goes to the enemy rows here and nowhere per player
                     unattributed: true,
                     reflecting: reflectingFor(reflect, now, abilityDetailMap),
+                    now,
                 });
                 noteReflectEvents(reflect, events);
                 const nameOf = (index) => monsters[index]?.name || null;

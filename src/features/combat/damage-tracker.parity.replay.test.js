@@ -166,16 +166,19 @@ describe('the seconds the rates divide by', () => {
     });
 });
 
-describe('a tank’s Retribution', () => {
+describe('a tank’s Retribution and Spike Shell', () => {
     // It answers an attack that missed the tank as well, and on those ticks the
-    // tank's health does not move: 38 of the run’s 89 reflects, 3,992 damage
+    // tank's health does not move: 38 of the run’s 89 reflects, 3,992 damage. The tank
+    // casts Spike Shell 0.3 s before every Retribution, so both are up together
     test.each([
         ['no stats stated', five],
         ['stats stated', fiveWithStats],
     ])('is never filed as an auto attack or a bleed, %s', (_name, recording) => {
         const rows = abilitiesOf(replay(recording), '0');
 
-        expect(Math.round(rows['/abilities/retribution'].damage)).toBeGreaterThan(9000);
+        const [retribution, thorns] = ['retribution', 'spike_shell'].map((name) => rows[`/abilities/${name}`].damage);
+        expect(Math.round(retribution + thorns)).toBeGreaterThan(9000);
+        expect(retribution).toBeGreaterThan(thorns);
         expect(rows.auto.hits).toBeLessThan(31);
         expect(rows.dot).toBeUndefined();
     });
