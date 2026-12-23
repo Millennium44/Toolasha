@@ -21,6 +21,7 @@ import { runningAction } from './combat-actions.js';
 import { alchemyLevelRequirement } from './alchemy-level.js';
 import { calculateActionStats } from './action-calculator.js';
 import { calculateEfficiencyMultiplier } from './efficiency.js';
+import { actionTimeDisplay } from './bundle-bridge.js';
 
 const FALLBACK_BUFF_DURATION_NS = 300_000_000_000; // 5 min in nanoseconds
 
@@ -180,6 +181,8 @@ function countInventoryByHrid(inventory, hrids) {
 /**
  * Calculate total remaining queue time in seconds for a given action type.
  * Only counts finite queued actions (infinite queues are skipped).
+ * Enhancing rows are timed by the action-time engine (expected attempts at the enhancing speed);
+ * without the engine they are left out rather than timed with the skilling efficiency rule.
  *
  * @param {string} actionTypeHrid - e.g. "/action_types/woodcutting"
  * @returns {number} Total queue time in seconds, or 0 if no finite queue
@@ -205,6 +208,13 @@ export function calculateQueueTimeSeconds(actionTypeHrid) {
 
         const remaining = queuedAction.maxCount - queuedAction.currentCount;
         if (remaining <= 0) continue;
+
+        // Enhancing gets speed from the level advantage, not efficiency, and a row may finish early
+        if (actionDetails.type === '/action_types/enhancing') {
+            const timing = actionTimeDisplay()?.calculateSingleQueueActionTime?.(queuedAction, actionDetails, null);
+            if (Number.isFinite(timing?.totalTime)) totalSeconds += timing.totalTime;
+            continue;
+        }
 
         // Timed on the gear and drinks of the loadout the entry was queued under, as the queue's own time
         // walk times it; an entry with no loadout id keeps the per-skill pick

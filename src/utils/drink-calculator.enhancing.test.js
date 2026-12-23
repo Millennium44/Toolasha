@@ -1,0 +1,141 @@
+/**
+ * The drink timer's queue time for enhancing rows: the real action-time engine, reached through the
+ * bundle bridge. Enhancing turns a level advantage into speed, never into efficiency.
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({ currentActions: [], actions: {}, items: {}, characterData: null }));
+
+vi.mock('../core/data-manager.js', () => ({
+    default: {
+        get characterData() {
+            return game.characterData;
+        },
+        getInitClientData: () => ({ itemDetailMap: game.items }),
+        getActionDetails: (hrid) => game.actions[hrid] ?? null,
+        getItemDetails: (hrid) => game.items[hrid] ?? null,
+        getCurrentActions: () => game.currentActions,
+        getSkills: () => [{ skillHrid: '/skills/woodcutting', level: 100 }],
+        getElapsedSecondsInCurrentUnit: () => 0,
+        getInventory: () => [],
+        getActionDrinkSlots: () => [],
+        getAchievementBuffFlatBoost: () => 0,
+        getAchievementBuffRatioBoost: () => 0,
+        getPersonalBuffFlatBoost: () => 0,
+        on: () => () => {},
+    },
+}));
+vi.mock('./action-context.js', () => ({
+    resolveActionContext: () => ({ equipment: new Map(), drinks: [] }),
+    resolveLoadoutContext: () => ({ equipment: new Map(), drinks: [] }),
+}));
+vi.mock('./action-calculator.js', () => ({ calculateActionStats: () => ({ actionTime: 10, totalEfficiency: 0 }) }));
+vi.mock('./enhancement-config.js', () => ({
+    getEnhancingParams: () => ({
+        enhancingLevel: 100,
+        houseLevel: 0,
+        toolBonus: 0,
+        speedBonus: 0,
+        guzzlingBonus: 1,
+        blessedTeaBonus: 0,
+        teas: {},
+        conservation: 0,
+        paramsSource: 'auto',
+        manualOverrides: [],
+    }),
+    describeParamsSource: () => null,
+}));
+
+const { default: actionTimeDisplay } = await import('../features/actions/action-time-display.js');
+const { calculateQueueTimeSeconds } = await import('./drink-calculator.js');
+
+const ENHANCING = '/action_types/enhancing';
+const ENHANCE = '/actions/enhancing/enhance';
+const CUT = '/actions/woodcutting/tree';
+
+/** A counted enhancing row from +0; mirrored rows take exactly `target` attempts */
+function row(itemLevel, { maxCount = 1000, target = 5, mirror = true, id = 1 } = {}) {
+    game.items[`/items/sword_${itemLevel}`] = { itemLevel, name: 'Sword' };
+    return {
+        id,
+        ordinal: id,
+        actionHrid: ENHANCE,
+        primaryItemHash: `1::/item_locations/inventory::/items/sword_${itemLevel}::0`,
+        secondaryItemHash: mirror ? '1::/item_locations/inventory::/items/philosophers_mirror::0' : '',
+        enhancingMaxLevel: target,
+        hasMaxCount: true,
+        maxCount,
+        currentCount: 0,
+    };
+}
+
+const cut = { id: 9, ordinal: 9, actionHrid: CUT, hasMaxCount: true, maxCount: 7, currentCount: 0 };
+
+beforeEach(() => {
+    game.items = {};
+    game.actions = {
+        [ENHANCE]: { type: ENHANCING, baseTimeCost: 12e9 },
+        [CUT]: { type: '/action_types/woodcutting', baseTimeCost: 10e9 },
+    };
+    game.characterData = { characterSkills: [{ skillHrid: '/skills/enhancing', level: 100 }] };
+    globalThis.window = { Toolasha: { Actions: { actionTimeDisplay } } };
+});
+
+afterEach(() => {
+    delete globalThis.window;
+});
+
+describe('calculateQueueTimeSeconds, enhancing', () => {
+    test.each([
+        ['far below the player', 1, 12 / 1.99],
+        ['equal to the player', 100, 12],
+        ['above the player', 150, 12],
+    ])('item level %s is timed with the level speed bonus', (_name, itemLevel, perAction) => {
+        game.currentActions = [row(itemLevel)];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(5 * perAction, 6);
+    });
+
+    test('enhancing tea and community speed count', () => {
+        game.characterData.consumableActionTypeBuffsMap = {
+            [ENHANCING]: [{ typeHrid: '/buff_types/enhancing_level', flatBoost: 8 }],
+        };
+        game.characterData.communityActionTypeBuffsMap = {
+            [ENHANCING]: [{ typeHrid: '/buff_types/action_speed', flatBoost: 0.2 }],
+        };
+        game.currentActions = [row(100)];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo((5 * 12) / 1.28, 6);
+    });
+
+    test('only the expected attempts are timed, not the whole count', () => {
+        game.currentActions = [row(100, { mirror: false, target: 1, maxCount: 1000 })];
+        const seconds = calculateQueueTimeSeconds(ENHANCING);
+        expect(seconds).toBeGreaterThan(0);
+        expect(seconds).toBeLessThan(10 * 12);
+    });
+
+    test('a count below the expected attempts bounds the row', () => {
+        game.currentActions = [row(100, { maxCount: 2 })];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(24, 6);
+    });
+
+    test('an endless row is skipped, and each skill only counts its own rows', () => {
+        game.currentActions = [
+            row(100),
+            cut,
+            { ...row(100, { id: 2 }), hasMaxCount: false, maxCount: 0 },
+            row(100, { id: 3 }),
+        ];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(120, 6);
+        expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
+    });
+
+    test('without the engine an enhancing row claims nothing, and other skills are unchanged', () => {
+        game.currentActions = [row(100), cut];
+        for (const root of [null, {}, { Actions: {} }, { Actions: { actionTimeDisplay: {} } }]) {
+            globalThis.window = { Toolasha: root };
+            expect(calculateQueueTimeSeconds(ENHANCING)).toBe(0);
+            expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
+        }
+    });
+});
