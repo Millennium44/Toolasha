@@ -562,6 +562,27 @@ class MaxProduceable {
             simulated: isSimulated,
         });
 
+        // Calculate exp/hr using shared utility
+        const expPerHour = started.exp?.expPerHour || null;
+
+        // Stored before the hiding below: the best-action pass also compares tiles the text filter hides,
+        // and one without these figures would leave no tile marked best
+        if (data.displayElement) {
+            const realExpPerHour = isSimulated
+                ? runWithoutScrolls(actionDetails.type, () => calculateExpPerHour(data.actionHrid))?.expPerHour || null
+                : expPerHour;
+            data.maxCrafts = maxCrafts;
+            data.expPerHour = expPerHour;
+            data.hasMissingPrices = hasMissingPrices;
+            data.outputPriceEstimated = outputPriceEstimated;
+            actionPanelSort.updateExpPerHour(
+                actionPanel,
+                expPerHour,
+                isSimulated ? { cachedExpPerHour: realExpPerHour } : {}
+            );
+            paintTileScrollMark(data.displayElement, simulated);
+        }
+
         // Check if we should hide actions with negative profit (unless pinned)
         const hideNegativeProfit = config.getSetting('actionPanel_hideNegativeProfit');
         const isPinned = actionPanelSort.isPinned(data.actionHrid);
@@ -589,12 +610,6 @@ class MaxProduceable {
             return;
         }
 
-        // Calculate exp/hr using shared utility
-        const expPerHour = started.exp?.expPerHour || null;
-        const realExpPerHour = isSimulated
-            ? runWithoutScrolls(actionDetails.type, () => calculateExpPerHour(data.actionHrid))?.expPerHour || null
-            : expPerHour;
-
         // Color coding for "Can produce"
         let canProduceColor;
         if (maxCrafts === 0) {
@@ -604,19 +619,6 @@ class MaxProduceable {
         } else {
             canProduceColor = config.COLOR_PROFIT; // Green - plenty of materials
         }
-
-        // Store metrics for best action comparison
-        data.maxCrafts = maxCrafts;
-        data.profitPerHour = resolvedProfitPerHour;
-        data.expPerHour = expPerHour;
-        data.hasMissingPrices = hasMissingPrices;
-        data.outputPriceEstimated = outputPriceEstimated;
-        actionPanelSort.updateExpPerHour(
-            actionPanel,
-            expPerHour,
-            isSimulated ? { cachedExpPerHour: realExpPerHour } : {}
-        );
-        paintTileScrollMark(data.displayElement, simulated);
 
         // Build display HTML using .mwi-action-stat-line divs so fitLineFontSizes
         // can size each line immediately — avoids the multi-second flash of tiny
@@ -758,6 +760,8 @@ class MaxProduceable {
             if (!document.body.contains(actionPanel) || !data.displayElement) {
                 continue;
             }
+            // Hidden for its loss: a mark on it would be seen by nobody and missing from the tiles shown
+            if (actionPanel.dataset.mwiProfitHidden) continue;
 
             const { profitPerHour, expPerHour, hasMissingPrices, outputPriceEstimated } = data;
             const unreliablePrice = hasMissingPrices || outputPriceEstimated;
@@ -790,6 +794,8 @@ class MaxProduceable {
             if (!document.body.contains(actionPanel) || !data.displayElement) {
                 continue;
             }
+            // Hidden for its loss: a mark on it would be seen by nobody and missing from the tiles shown
+            if (actionPanel.dataset.mwiProfitHidden) continue;
 
             const { profitPerHour, expPerHour, hasMissingPrices, outputPriceEstimated } = data;
             const unreliablePrice = hasMissingPrices || outputPriceEstimated;
