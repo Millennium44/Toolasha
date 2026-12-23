@@ -148,9 +148,9 @@ afterEach(() => {
 
 describe('a kept DPS panel reads as a fresh one', () => {
     test('the reference is a panel of its own', () => expect(fresh).not.toBe(kept));
-    test('rows closed', () => replay(party, [], 3), 60_000);
-    test('players open', () => replay(five, [PLAYER_ROW], 3), 60_000);
-    test('players and enemies open', () => replay(party, [PLAYER_ROW, ENEMY_ROW], 5), 60_000);
+    test('rows closed', () => replay(party, [], 9), 60_000);
+    test('players open', () => replay(five, [PLAYER_ROW], 9), 60_000);
+    test('players and enemies open', () => replay(party, [PLAYER_ROW, ENEMY_ROW], 25), 60_000);
 
     test('through rows opened, closed and opened again', () => {
         replay({ ticks: five.ticks.slice(0, 80) }, [], 40);
