@@ -178,6 +178,11 @@ function buildTabStrip() {
 }
 
 const panel = () => document.getElementById(PANEL_ID);
+/** Start the feature with its panel already built (the first opening does that), still closed */
+const initializeBuilt = () => {
+    riskOfRuinUI.initialize();
+    if (riskOfRuinUI.isInitialized && !riskOfRuinUI.panel) riskOfRuinUI._buildPanel();
+};
 const isOpen = () => panel()?.style.display === 'flex';
 
 describe('RiskOfRuinUI feature toggle', () => {
@@ -210,7 +215,7 @@ describe('RiskOfRuinUI feature toggle', () => {
     });
 
     test('toggling the riskOfRuin setting off removes the panel and launcher with no refresh', () => {
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         expect(document.getElementById(PANEL_ID)).not.toBeNull();
         expect(document.getElementById(LAUNCHER_ID)).not.toBeNull();
 
@@ -231,8 +236,9 @@ describe('RiskOfRuinUI feature toggle', () => {
         mocks.settings.riskOfRuin = true;
         mocks.settingChangeHandlers.riskOfRuin(true);
 
-        expect(document.getElementById(PANEL_ID)).not.toBeNull();
         expect(document.getElementById(LAUNCHER_ID)).not.toBeNull();
+        document.getElementById(`${LAUNCHER_ID}-open`).click();
+        expect(document.getElementById(PANEL_ID)).not.toBeNull();
     });
 });
 
@@ -246,6 +252,30 @@ describe('RiskOfRuinUI close and reopen', () => {
 
     afterEach(() => {
         riskOfRuinUI.disable();
+    });
+
+    test('nothing of the calculator panel is built until it is first opened', () => {
+        buildTabStrip();
+        riskOfRuinUI.initialize();
+        expect(panel()).toBeNull();
+        expect(document.querySelectorAll('[id^="mwi-ror-"]')).toHaveLength(0);
+
+        document.getElementById(`${LAUNCHER_ID}-open`).click();
+        expect(isOpen()).toBe(true);
+        expect(panel().querySelector('#mwi-ror-bankroll')).not.toBeNull();
+
+        const built = panel();
+        document.getElementById(`${LAUNCHER_ID}-open`).click();
+        document.getElementById(`${LAUNCHER_ID}-open`).click();
+        expect(panel()).toBe(built);
+        expect(document.querySelectorAll(`#${PANEL_ID}`)).toHaveLength(1);
+    });
+
+    test('a calculator switched off builds no panel when a late restore calls back', () => {
+        riskOfRuinUI.initialize();
+        riskOfRuinUI.disable();
+        riskOfRuinUI._setPanelOpen(true, { remember: false });
+        expect(panel()).toBeNull();
     });
 
     test('the panel opens closed and its ✕ remembers that it was closed', () => {
@@ -399,7 +429,7 @@ describe('RiskOfRuinUI tab against a twin from another module copy', () => {
         twin.textContent = '⧉ Risk of Ruin';
         list.appendChild(twin);
 
-        riskOfRuinUI.initialize();
+        initializeBuilt();
 
         expect(document.querySelectorAll(`#${TAB_ID}`)).toHaveLength(1);
         expect(document.getElementById(TAB_ID)).toBe(twin);
@@ -421,7 +451,7 @@ describe('RiskOfRuinUI chest whose key cannot be priced', () => {
 
     test('refuses to report a ruin probability that counts the unpriced key as free', async () => {
         chestKeys.unpriced = ['Chimerical Entry Key'];
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'chest';
         riskOfRuinUI._renderModeInputs();
@@ -452,7 +482,7 @@ describe('RiskOfRuinUI chest picker on a server without the Constellation Temple
     function chestOptions(itemDetailMap) {
         dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap }));
         dataManager.getItemDetails.mockImplementation((hrid) => itemDetailMap[hrid] ?? null);
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'chest';
         riskOfRuinUI._renderModeInputs();
@@ -502,7 +532,7 @@ describe('RiskOfRuinUI transmute that cannot be priced', () => {
 
     test('a raw hrid for an item that cannot be transmuted asks for a transmutable item', async () => {
         serveItems({ '/items/milk': { name: 'Milk' } });
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'alchemy';
         riskOfRuinUI._renderModeInputs();
@@ -524,7 +554,7 @@ describe('RiskOfRuinUI transmute that cannot be priced', () => {
                 },
             },
         });
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'alchemy';
         riskOfRuinUI._renderModeInputs();
@@ -539,7 +569,7 @@ describe('RiskOfRuinUI transmute that cannot be priced', () => {
     });
 
     test('an unknown item still asks for a valid name', async () => {
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'alchemy';
         riskOfRuinUI._renderModeInputs();
@@ -575,7 +605,7 @@ describe('RiskOfRuinUI enhancement with incomplete input prices', () => {
             (hrid) => dataManager.getInitClientData().itemDetailMap[hrid] ?? null
         );
         buildEnhancementModel.mockReturnValueOnce({ error: 'incomplete-prices' });
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'enhancement';
         riskOfRuinUI._renderModeInputs();
@@ -609,7 +639,7 @@ describe('RiskOfRuinUI enhancement with incomplete input prices', () => {
         });
         buildEnhancementModel.mockClear();
         buildEnhancementModel.mockReturnValueOnce({ error: 'incomplete-prices' });
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'enhancement';
         riskOfRuinUI._renderModeInputs();
@@ -636,7 +666,7 @@ describe('RiskOfRuinUI enhancement with incomplete input prices', () => {
         dataManager.getItemDetails.mockImplementation(
             (hrid) => dataManager.getInitClientData().itemDetailMap[hrid] ?? null
         );
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'enhancement';
         riskOfRuinUI._renderModeInputs();
@@ -668,7 +698,7 @@ describe('RiskOfRuinUI enhancement with incomplete input prices', () => {
         dataManager.getItemDetails.mockImplementation(
             (hrid) => dataManager.getInitClientData().itemDetailMap[hrid] ?? null
         );
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'enhancement';
         riskOfRuinUI._renderModeInputs();
@@ -847,7 +877,7 @@ describe('sell-depth context from a real enhancing run', () => {
             costPerAttempt: 10,
             protectionCostOnFailure: 0,
         });
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'enhancement';
         riskOfRuinUI._renderModeInputs();
@@ -918,7 +948,7 @@ describe('sell-depth context ownership', () => {
             costPerAttempt: 10,
             protectionCostOnFailure: 0,
         });
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'enhancement';
         riskOfRuinUI._renderModeInputs();
@@ -1001,7 +1031,7 @@ describe('sell-depth context ownership', () => {
         expect(riskOfRuinUI.getDepthCapContext()).toBeNull();
 
         riskOfRuinUI.disable();
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         expect(riskOfRuinUI.getDepthCapContext()).toBeNull();
     });
 
@@ -1014,7 +1044,7 @@ describe('sell-depth context ownership', () => {
         expect(riskOfRuinUI.getDepthCapContext()).not.toBeNull();
 
         riskOfRuinUI.disable();
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         release();
         await pending;
 
@@ -1148,7 +1178,7 @@ describe('transmute sell-depth cost includes the catalyst', () => {
         dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap }));
         dataManager.getItemDetails.mockImplementation((hrid) => itemDetailMap[hrid] ?? null);
         buildAlchemyTransmuteModel.mockReturnValueOnce(model);
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'alchemy';
         riskOfRuinUI._renderModeInputs();
@@ -1236,7 +1266,7 @@ describe('transmute optimal commit counts the catalyst', () => {
                 bonusDrops: [],
             },
         });
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         const root = panel();
         root.querySelector('#mwi-ror-mode').value = 'alchemy';
         riskOfRuinUI._renderModeInputs();
@@ -1264,7 +1294,7 @@ describe('RiskOfRuinUI resize grip', () => {
         document.body.innerHTML = '';
         riskOfRuinUI.disable();
         vi.mocked(saveGeometry).mockClear();
-        riskOfRuinUI.initialize();
+        initializeBuilt();
     });
 
     afterEach(() => {
@@ -1322,7 +1352,7 @@ describe('RiskOfRuinUI resize grip', () => {
             p.style.height = '700px';
         });
         riskOfRuinUI.disable();
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         await Promise.resolve();
         await Promise.resolve();
         expect(panel().style.maxHeight).toBe('none');
@@ -1343,7 +1373,7 @@ describe('RiskOfRuinUI resize grip', () => {
         const old = panel();
         riskOfRuinUI.disable();
         expect(old.querySelector('.toolasha-resize-grip')).toBeNull();
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         expect(grips()).toHaveLength(1);
     });
 });
@@ -1445,7 +1475,7 @@ describe('RiskOfRuinUI folded header status line', () => {
 
     test('says No result yet, then the last run ruin probability and trials; hidden while expanded', () => {
         buildTabStrip();
-        riskOfRuinUI.initialize();
+        initializeBuilt();
         document.getElementById(`${LAUNCHER_ID}-open`).click();
         const line = panel().querySelector('.toolasha-minimize-summary');
         expect(line.style.display).toBe('none');

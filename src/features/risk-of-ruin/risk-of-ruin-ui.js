@@ -189,7 +189,6 @@ class RiskOfRuinUI {
         if (!config.getSetting('riskOfRuin')) return;
 
         this.isInitialized = true;
-        this._buildPanel();
         this._syncLauncher();
         this._watchTabStrip();
 
@@ -399,7 +398,13 @@ class RiskOfRuinUI {
      * @param {Object} [options] - `remember: false` when this *is* the restore
      */
     _setPanelOpen(open, { remember = true } = {}) {
-        if (!this.panel) return;
+        if (!this.isInitialized) return;
+        // Built on the first opening: its item lists are over a thousand nodes, which a calculator
+        // nobody opens should not add to the page
+        if (!this.panel) {
+            if (!open) return;
+            this._buildPanel();
+        }
         this.panelOpen = Boolean(open);
         this.panel.style.display = this.panelOpen ? 'flex' : 'none';
         if (this.panelOpen) {
