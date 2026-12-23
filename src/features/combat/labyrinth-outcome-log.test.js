@@ -1227,6 +1227,31 @@ describe('reading the record since a mark', () => {
         ...over,
     });
 
+    test('a cohort retired after the mark is not subtracted from the one that replaced it', () => {
+        const cohort = (version, judged, clears) => ({
+            cohortFingerprintVersion: version,
+            fullKitJudged: judged,
+            fullKitJudgedClears: clears,
+            fullKitExpected: judged * 0.5,
+            fullKitVariance: judged * 0.25,
+        });
+        // 30 fights judged under the old definition when the mark was set, 12 under the current one since
+        const before = { a: bucket({ attempts: 30, clears: 15, ...cohort(FINGERPRINT_VERSION - 1, 30, 15) }) };
+        const now = { a: bucket({ attempts: 42, clears: 23, ...cohort(FINGERPRINT_VERSION, 12, 8) }) };
+
+        expect(totalsSince(now, before).a).toMatchObject({
+            attempts: 12,
+            clears: 8,
+            fullKitJudged: 12,
+            fullKitJudgedClears: 8,
+            fullKitExpected: 6,
+            fullKitVariance: 3,
+        });
+        // Both on one definition: a plain difference, as before
+        const same = { a: bucket({ attempts: 30, clears: 15, ...cohort(FINGERPRINT_VERSION, 5, 3) }) };
+        expect(totalsSince(now, same).a).toMatchObject({ fullKitJudged: 7, fullKitJudgedClears: 5 });
+    });
+
     test('the difference between then and now, field by field', () => {
         const before = { a: bucket() };
         const now = { a: bucket({ attempts: 14, clears: 8, rooms: 14, seconds: 900, actions: 150, successes: 62 }) };

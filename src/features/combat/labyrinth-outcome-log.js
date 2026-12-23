@@ -1089,8 +1089,10 @@ export function totalsSince(totals, baseline) {
     if (!baseline) return totals || {};
 
     const out = {};
-    for (const [key, bucket] of Object.entries(totals || {})) {
-        const before = baseline[key];
+    for (const [key, held] of Object.entries(totals || {})) {
+        // Both on the current definition: a cohort retired since the mark is no part of the one that replaced it
+        const bucket = rotateCohortForFingerprint(held);
+        const before = baseline[key] && rotateCohortForFingerprint(baseline[key]);
         if (!before) {
             // A room first entered after the mark belongs to the period whole
             out[key] = bucket;
