@@ -690,7 +690,7 @@ function rankOptions(options, top) {
  * The most lines an "any K" target holds. The reroll solver's `MAX_WANTED_LINES` (kept equal by a test: this module
  * does not import the solver).
  */
-export const ANY_K_MAX_POOL = 6;
+export const ANY_K_MAX_POOL = 10;
 
 /**
  * The "any K" version of a ranking target: instead of fixing the K best lines (the picks "Improve mine" aims for),
@@ -710,8 +710,8 @@ export const ANY_K_MAX_POOL = 6;
  * @param {Array<string>} [params.own] - The lines of the option being aimed for. When given, the pool is anchored on
  *   them (see {@link planAnchoredTarget}) and `k` is their count
  * @param {number} [params.maxPool] - The most lines in the pool (default {@link ANY_K_MAX_POOL})
- * @param {function(number): boolean} [params.fits] - Whether a pool of that many lines can be solved at this grade
- *   (the solver's state ceiling); the weakest optional lines go until it does
+ * @param {function(Array<{hrid: string, minGrade: number, required?: boolean}>): boolean} [params.fits] - Whether a
+ *   target can be solved (the solver's state ceiling); the weakest optional lines go until it does
  * @returns {{targets: Array<{hrid: string, minGrade: number, required?: boolean}>, need: number, leftOut: number,
  *   poolSize: number}|null} Null when no line has a gain. `leftOut`: pool lines cut to fit `maxPool` and `fits`, and a second Special within noise of the K-th line (never a required
  *   one). `need` is K, or fewer when fewer lines have a gain.
@@ -750,13 +750,19 @@ export function planAnyKTarget(rows, { grade, k, own, maxPool = ANY_K_MAX_POOL, 
     const outside = pool.slice(need);
     const required = new Set(top.filter((s) => beatsEveryStandIn(s, outside)).map((s) => s.hrid));
 
+    const asTargets = (lines) =>
+        lines.map((s) => ({
+            hrid: s.hrid,
+            minGrade: grade,
+            ...(required.has(s.hrid) ? { required: true } : {}),
+        }));
+
     // Over the solver's limit: the weakest lines that are not required go first
     let kept = pool;
     const droppable = [...kept].reverse().filter((s) => !required.has(s.hrid));
     const drop = new Set();
     while (kept.length - drop.size > need && droppable.length > drop.size) {
-        const size = kept.length - drop.size;
-        if (size <= maxPool && fits(size)) break;
+        if (kept.length - drop.size <= maxPool && fits(asTargets(kept.filter((s) => !drop.has(s.hrid))))) break;
         drop.add(droppable[drop.size].hrid);
     }
     kept = kept.filter((s) => !drop.has(s.hrid));
@@ -765,11 +771,7 @@ export function planAnyKTarget(rows, { grade, k, own, maxPool = ANY_K_MAX_POOL, 
     const keptSet = new Set(pool.map((s) => s.hrid));
     const specialsOut = ignored.filter((s) => s.gain + s.noise >= floor && !keptSet.has(s.hrid)).length;
     return {
-        targets: kept.map((s) => ({
-            hrid: s.hrid,
-            minGrade: grade,
-            ...(required.has(s.hrid) ? { required: true } : {}),
-        })),
+        targets: asTargets(kept),
         need,
         leftOut: pool.length - kept.length + specialsOut,
         poolSize: kept.length,
@@ -818,7 +820,7 @@ function scoreRow(row, grade) {
  * @param {number} params.grade
  * @param {Array<string>} params.own - hrids of the option's lines
  * @param {number} params.maxPool
- * @param {function(number): boolean} params.fits
+ * @param {function(Array<{hrid: string, minGrade: number, required?: boolean}>): boolean} params.fits
  * @returns {{targets: Array<Object>, need: number, leftOut: number, poolSize: number}}
  */
 function planAnchoredTarget(rows, { grade, own, maxPool, fits }) {
@@ -862,25 +864,33 @@ function planAnchoredTarget(rows, { grade, own, maxPool, fits }) {
         (a, b) => b.gain - a.gain || String(a.hrid).localeCompare(String(b.hrid))
     );
     const candidates = added.length + ignored.length;
+    // The target with these added lines: which own lines are required depends on what could stand in for them
+    const targetsWith = (extra) => {
+        const requiredOwn = new Set([
+            ...ownUnknown,
+            ...ownScored.filter((e) => beatsEveryStandIn(e, extra)).map((e) => e.hrid),
+        ]);
+        return [
+            ...[...ownSet].map((hrid) => ({
+                hrid,
+                minGrade: grade,
+                ...(requiredOwn.has(hrid) ? { required: true } : {}),
+            })),
+            ...extra.map((e) => ({ hrid: e.hrid, minGrade: grade })),
+        ];
+    };
     // Over the limits: the weakest added lines go first, never an own line
     let cut = 0;
     while (added.length > 0 && need + added.length > Math.max(maxPool, need)) {
         added = added.slice(0, -1);
         cut++;
     }
-    while (added.length > 0 && !fits(need + added.length)) {
+    while (added.length > 0 && !fits(targetsWith(added))) {
         added = added.slice(0, -1);
         cut++;
     }
-    if (!fits(need)) return { ...ownAll(), leftOut: candidates };
-    const requiredOwn = new Set([
-        ...ownUnknown,
-        ...ownScored.filter((e) => beatsEveryStandIn(e, added)).map((e) => e.hrid),
-    ]);
-    const targets = [
-        ...[...ownSet].map((hrid) => ({ hrid, minGrade: grade, ...(requiredOwn.has(hrid) ? { required: true } : {}) })),
-        ...added.map((e) => ({ hrid: e.hrid, minGrade: grade })),
-    ];
+    if (!fits(ownAll().targets)) return { ...ownAll(), leftOut: candidates };
+    const targets = targetsWith(added);
     return { targets, need, leftOut: cut + ignored.length, poolSize: targets.length };
 }
 

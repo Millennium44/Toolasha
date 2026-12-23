@@ -37,7 +37,7 @@ import { fiberFor } from '../../utils/react-click.js';
 import { orbWeights } from '../../utils/talisman-orb-weights.js';
 import { OrbCostSolver, freshCores, referenceOrb } from '../../utils/talisman-orb-costs.js';
 import { createOrbCostWorker } from '../../utils/talisman-orb-worker.js';
-import { MAX_STATES, effectiveStates } from '../../utils/talisman-reroll-solver.js';
+import { MAX_STATES, targetStates } from '../../utils/talisman-reroll-solver.js';
 import { parseShorthandAmount } from '../../utils/number-parser.js';
 import { buildRankingRecord, saveRankingRecord } from '../../utils/talisman-ranking-record.js';
 import {
@@ -1036,14 +1036,16 @@ export class TalismanRankingSectionBase {
         if (any) {
             const grade = option.targets[0]?.minGrade || 1;
             const lines = option.talisman.modifiers?.length || option.targets.length;
-            const { maxGrade } = talismanLimits(dataManager.getInitClientData?.()?.talismanInfo);
+            const gameData = dataManager.getInitClientData?.();
+            const { maxGrade } = talismanLimits(gameData?.talismanInfo);
             const plan = planAnyKTarget(this._improve.rows, {
                 grade,
                 k: option.targets.length,
                 // The option's own lines stay in the pool, whatever else the ranking holds
                 own: option.targets.map((t) => t.hrid),
                 // The solver's state ceiling: a pool it would refuse is cut down here instead
-                fits: (size) => effectiveStates(lines, size, grade, maxGrade).states <= MAX_STATES,
+                fits: (pool) =>
+                    targetStates(lines, pool, gameData?.talismanModifierDetailMap, maxGrade).states <= MAX_STATES,
             });
             if (!plan) {
                 note.textContent = 'No line has a gain to aim for here.';

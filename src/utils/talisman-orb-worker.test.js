@@ -68,9 +68,13 @@ function inProcessRemote() {
 }
 
 const JUNK = talismanRow(1, [line('armor', 1), line('tenacity', 1), line('max_hitpoints', 1), line('hp_regen', 1)]);
-const FOUR_AT_G3 = ['armor', 'critical_damage', 'critical_rate', 'tenacity'].map((k) => ({ hrid: H(k), minGrade: 3 }));
+// Four kinds of line, one a Special: the largest solve a whole-target cost asks for
+const FOUR_KINDS = ['armor', 'critical_damage', 'critical_rate', 'smite'].map((k, i) => ({
+    hrid: H(k),
+    minGrade: [3, 2, 1, 3][i],
+}));
 
-/** Requests of every kind: renamed shapes, duplicates, a Special line, a clamped four-line target, owned and met */
+/** Requests of every kind: renamed shapes, duplicates, a Special line, the largest four-line target, owned and met */
 const REQUESTS = [
     ['fresh', [{ hrid: H('armor'), minGrade: 3 }]],
     ['fresh', [{ hrid: H('critical_damage'), minGrade: 3 }]],
@@ -101,8 +105,8 @@ const REQUESTS = [
             pendingModifiers: [line('critical_damage', 1), line('armor', 2), line('tenacity', 1), line('hp_regen', 1)],
         }),
     ],
-    ['fresh', FOUR_AT_G3],
-    ['owned', FOUR_AT_G3, JUNK],
+    ['fresh', FOUR_KINDS],
+    ['owned', FOUR_KINDS, JUNK],
 ];
 
 async function runAll(s) {
@@ -129,7 +133,7 @@ describe('orb costs solved in the worker', () => {
         expect(viaWorker.solves).toBe(page.solves);
         // The page sent the solved shapes once each, and asked again only for the ones it already had solved
         expect(remote.requests.length).toBe(REQUESTS.length);
-        expect(expected.some((cost) => cost?.upperBound)).toBe(true);
+        expect(expected.every((cost) => cost.limits && cost.upperBound === false)).toBe(true);
         expect(expected.some((cost) => cost?.status === 'met')).toBe(true);
         // The locked-line and pending-roll talismans were really priced (not two nulls agreeing)
         expect(expected[8]).not.toBeNull();

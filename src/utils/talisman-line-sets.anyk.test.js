@@ -116,12 +116,12 @@ describe('planAnyKTarget', () => {
 
     test('a pool over the limit drops the weakest optional lines, never a required one, and counts them', () => {
         const rows = [row('top', 100, 1)];
-        for (let i = 0; i < 9; i++) rows.push(row(`m${i}`, 20 - i * 0.1, 1));
+        for (let i = 0; i < 12; i++) rows.push(row(`m${i}`, 20 - i * 0.1, 1));
         const plan = planAnyKTarget(rows, { grade: G, k: 4 });
         expect(plan.poolSize).toBe(ANY_K_MAX_POOL);
-        expect(plan.leftOut).toBe(10 - ANY_K_MAX_POOL);
+        expect(plan.leftOut).toBe(13 - ANY_K_MAX_POOL);
         expect(requiredNames(plan)).toEqual(['top']);
-        expect(names(plan)).toEqual(['top', 'm0', 'm1', 'm2', 'm3', 'm4']);
+        expect(names(plan)).toEqual(['top', 'm0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8']);
         expect(plan.targets.length - plan.leftOut).toBeLessThanOrEqual(ANY_K_MAX_POOL);
         // A smaller limit than the pool, still keeping every required line
         const small = planAnyKTarget(rows, { grade: G, k: 4, maxPool: 4 });
@@ -144,13 +144,13 @@ describe('planAnyKTarget limits', () => {
     test('a pool the solver would refuse loses its weakest optional lines until it fits, and they are counted', () => {
         const rows = [row('top', 100, 1)];
         for (let i = 0; i < 5; i++) rows.push(row(`m${i}`, 20 - i * 0.1, 1));
-        const plan = planAnyKTarget(rows, { grade: G, k: 4, fits: (size) => size <= 5 });
+        const plan = planAnyKTarget(rows, { grade: G, k: 4, fits: (targets) => targets.length <= 5 });
         expect(plan.poolSize).toBe(5);
         expect(plan.leftOut).toBe(1);
         expect(requiredNames(plan)).toEqual(['top']);
         expect(names(plan)).not.toContain('m4');
         // A ceiling below the required lines stops at them rather than dropping one
-        const tight = planAnyKTarget(rows, { grade: G, k: 4, fits: (size) => size <= 1 });
+        const tight = planAnyKTarget(rows, { grade: G, k: 4, fits: (targets) => targets.length <= 1 });
         expect(tight.targets.length).toBeGreaterThanOrEqual(tight.need);
         expect(requiredNames(tight)).toEqual(['top']);
     });
@@ -236,7 +236,7 @@ describe('planAnyKTarget anchored on an option', () => {
 
     test('the cut never drops an own line: added lines go weakest first, and if the own lines alone do not fit they are sent alone', () => {
         const rows = [row('a', 20, 1), row('b', 19.9, 1), row('c', 19.8, 1), row('d', 19.7, 1)];
-        const cut = planAnyKTarget(rows, { grade: G, k: 1, own: own('d'), fits: (size) => size <= 2 });
+        const cut = planAnyKTarget(rows, { grade: G, k: 1, own: own('d'), fits: (targets) => targets.length <= 2 });
         expect(names(cut)).toEqual(['d', 'a']);
         expect(cut.leftOut).toBe(2);
         const alone = planAnyKTarget(rows, { grade: G, k: 1, own: own('d'), fits: () => false });

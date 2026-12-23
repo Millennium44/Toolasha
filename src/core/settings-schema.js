@@ -4803,7 +4803,7 @@ export const settingsGroups = {
                     return !talismansActive();
                 },
                 help:
-                    'Needs talismans. Pick up to six lines, how many you need and which are required. Shows the next ' +
+                    'Needs talismans. Pick up to ten lines, how many you need and which are required. Shows the next ' +
                     'move (which orb, when to lock a line, or a new roll), the average orbs spent and a coin cost ' +
                     'only when every orb has a price. Do next step presses the advised button, one action per click.',
             },

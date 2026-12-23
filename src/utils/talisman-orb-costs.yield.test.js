@@ -133,7 +133,7 @@ describe('Budget sets with the real solver', () => {
                   },
                 ],
                 12.5,
-                2.218994734833871,
+                2.2189947348338706,
               ],
               [
                 [
@@ -147,7 +147,7 @@ describe('Budget sets with the real solver', () => {
                   },
                 ],
                 12.5,
-                2.218994734833871,
+                2.2189947348338706,
               ],
             ],
           }

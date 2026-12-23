@@ -2,7 +2,7 @@
  * Talisman reroll advisor
  *
  * Runs wherever the game data has talismans (`talismansActive()`: the test server, or live data that carries the
- * talisman table). In the game's talisman window the player picks a target — up to six wanted lines, each a
+ * talisman table). In the game's talisman window the player picks a target — up to ten wanted lines, each a
  * modifier type and a minimum grade, and how many of them are needed (all, or any K) — and the advisor shows the
  * next move (which orb, whether to lock a line with a Binding Orb, or whether to keep or use a pending roll) and how many of each orb the best strategy spends on
  * average from here. The strategy itself comes from utils/talisman-reroll-solver.js, which states its method and
@@ -49,13 +49,13 @@ import { coinCost, corePrices, orbWeights, roundWeights } from '../../utils/tali
 import {
     advise,
     buildProblem,
-    effectiveStates,
     MAX_STATES,
     MAX_WANTED_LINES,
     meetsTarget,
     normalizeTarget,
     solveSteps,
     REROLL_MODES,
+    targetStates,
 } from '../../utils/talisman-reroll-solver.js';
 import { luckSummary, seedFrom, simulateLuck } from '../../utils/talisman-reroll-luck.js';
 
@@ -65,6 +65,8 @@ const PANEL_CLASS = 'toolasha-reroll-advisor';
 const RENDER_DEBOUNCE_MS = 80;
 const SLICE_MS = 12;
 const MAX_WANTED = MAX_WANTED_LINES;
+/** Line rows on show before any are filled; from there on one empty row follows the last filled one */
+const MIN_ROWS = 6;
 const CACHE_LIMIT = 3;
 /** Played-out strategies kept (one per talisman state: each press moves to a new one) */
 const LUCK_CACHE_LIMIT = 8;
@@ -75,11 +77,12 @@ export const ADVISOR_HELP = [
         'same curve); type odds follow the game data weights (2,088 lines); Attunement 65/20/15 (81 rolls: G3 lines ' +
         'down 69 / same 19 / up 12); Focus ×5 (100 rolls focused on Armor gave Armor in 33%, 36.9% predicted, grades ' +
         'kept).',
-    'Need any K: pick up to six wanted lines and how many of them the talisman must hold at their minimum grades. ' +
+    'Need any K: pick up to ten wanted lines and how many of them the talisman must hold at their minimum grades. ' +
         'The default is all of them; a smaller K is cheaper because any K of the pool ends the search. A type picked ' +
         'twice counts once. Tick "required" on a line the talisman must hold whatever else it holds: K counts the ' +
-        'required lines too and cannot be lower than how many are ticked. A pool of five or six lines is solved ' +
-        'exactly but takes several seconds the first time (Mutation is left out of the biggest ones).',
+        'required lines too and cannot be lower than how many are ticked. Lines wanted at the ' +
+        'same grade are planned together, so ten at one grade take about a second. Many different grades (or a mix ' +
+        'of required lines and Specials) take longer, leave Mutation out, and past a point are refused.',
     'Suggest fills the lines from your last finished talisman line ranking of this talisman type (Combat Sim Upgrade ' +
         'tab, or the Skilling Optimizer Talismans section; kept on this device, your own build only): the lines it ' +
         'found best at its recommended grade, as an "any K" pool with the sure ones marked required. The note says ' +
@@ -174,7 +177,7 @@ export function describeAdvice(result, names) {
     const { build, advice } = result;
     const item = names.item;
     const mod = names.modifier;
-    if (build.status === 'noTarget') return { move: 'Pick up to six lines you want.', detail: [] };
+    if (build.status === 'noTarget') return { move: 'Pick up to ten lines you want.', detail: [] };
     if (build.status === 'empty') return { move: 'This talisman has no lines yet.', detail: [] };
     if (build.status === 'noData') return { move: 'The game data for talismans has not loaded.', detail: [] };
     if (build.status === 'noOrbs') return { move: 'The game data lists no reroll orbs.', detail: [] };
@@ -186,7 +189,7 @@ export function describeAdvice(result, names) {
                     ? `${mod(build.hrid)} is marked required, but grades only go up to G6.`
                     : `${mod(build.hrid)} is marked required, but it cannot roll on this talisman type.`,
             addsTooMany: 'Too many states to plan the lines this target needs added.',
-            tooManyStates: `Too many lines at this grade (${build.rollable} lines): drop a line or lower a grade.`,
+            tooManyStates: `Too many different kinds of line to plan (${build.rollable} lines): give more of them the same grade, or drop a line.`,
             poolTooLarge: `The pool has ${build.rollable} lines that can roll here; at most ${build.max} can be solved at once.`,
             tooFewRollable: `Only ${build.rollable} of the picked lines can roll on this talisman type at a grade the game offers, and you need ${build.need}.`,
             notInPool: `${mod(build.hrid)} cannot roll on this talisman type.`,
@@ -404,6 +407,7 @@ const WHERE_TO_RANK = {
  * @param {Array<string>} params.optionHrids - The lines the dropdowns offer for this talisman type
  * @param {number} params.lineCount - Lines on the talisman now (the target holds at most this many)
  * @param {number} params.maxGrade
+ * @param {Object} params.modifierDetailMap - talismanModifierDetailMap
  * @param {number} [params.now]
  * @param {Array<{actionHrid?: string, difficultyTier?: number, isDone?: boolean, ordinal?: number}>} [params.queue] -
  *   The character's action queue, to tell a ranking for what the player is not doing
@@ -412,7 +416,7 @@ const WHERE_TO_RANK = {
  */
 export function suggestTargets(
     load,
-    { typeHrid, optionHrids, lineCount, maxGrade, now = Date.now(), queue = [], actionName }
+    { typeHrid, optionHrids, lineCount, maxGrade, modifierDetailMap, now = Date.now(), queue = [], actionName }
 ) {
     const where = WHERE_TO_RANK[typeHrid] || 'the Combat Sim or the Skilling Optimizer';
     if (load?.status === 'none') {
@@ -436,7 +440,7 @@ export function suggestTargets(
         k: lineCount,
         maxPool: MAX_WANTED,
         // The solver's state ceiling: a pool it would refuse is cut down here instead
-        fits: (size) => effectiveStates(lineCount, size, grade, maxGrade).states <= MAX_STATES,
+        fits: (targets) => targetStates(lineCount, targets, modifierDetailMap, maxGrade).states <= MAX_STATES,
     });
     if (!plan || plan.targets.length === 0) {
         return { status: 'nothing', note: `The last ranking (${what}) found no line worth aiming for.` };
@@ -774,6 +778,14 @@ class TalismanRerollAdvisor {
                 gradeSelect.value = String(targets[i]?.minGrade || 1);
                 requiredBox.checked = targets[i]?.required === true;
             });
+            showRows();
+        };
+        // Ten rows fill a phone screen, so the last ones appear as they are needed (never hidden while filled)
+        const showRows = () => {
+            const filled = rows.reduce((last, [typeSelect], i) => (typeSelect.value ? i + 1 : last), 0);
+            rows.forEach(([typeSelect], i) => {
+                typeSelect.parentElement.style.display = i < Math.max(MIN_ROWS, filled + 1) ? 'flex' : 'none';
+            });
         };
         for (let i = 0; i < MAX_WANTED; i++) {
             const row = document.createElement('div');
@@ -797,6 +809,7 @@ class TalismanRerollAdvisor {
                 // A picked line is the player's own again: the note about the suggestion no longer describes it
                 const note = panel.querySelector(`.${PANEL_CLASS}-suggest-note`);
                 if (note) note.textContent = '';
+                showRows();
                 this.setTargets(talisman, readRows());
             };
             typeSelect.addEventListener('change', onChange);
@@ -1240,6 +1253,7 @@ class TalismanRerollAdvisor {
             const suggestion = suggestTargets(load, {
                 typeHrid: now.talismanTypeHrid,
                 optionHrids,
+                modifierDetailMap: initData.talismanModifierDetailMap,
                 lineCount: (now.modifiers || []).length,
                 maxGrade: Number(initData.talismanInfo?.maxGrade) || 6,
                 queue: dataManager.getCurrentActions?.() || [],

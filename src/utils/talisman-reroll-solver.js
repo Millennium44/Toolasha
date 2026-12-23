@@ -1,7 +1,7 @@
 /**
  * Talisman reroll solver
  *
- * Given a talisman and a target (a pool of up to six wanted lines, each a modifier type and a minimum grade, and
+ * Given a talisman and a target (a pool of up to ten wanted lines, each a modifier type and a minimum grade, and
  * how many of them are needed: all by default, or any K), finds the strategy that reaches the target for the least
  * expected orb spend, and how many of each orb it uses on average.
  *
@@ -16,7 +16,9 @@
  * whenever the state space fits under CLAMP_STATE_LIMIT, so the model is exact; only a large target clamps lower
  * (never below its highest minimum + 0..2). The locked line, if any, is kept apart. Junk lines are
  * interchangeable, but their grades are kept, because Focus, Exchange and Attunement can turn a junk line's grade
- * into a wanted one.
+ * into a wanted one. Wanted slots the solver cannot tell apart (the same draw weight, focusability, minimum grade and
+ * required flag) share one label, a class that a talisman may hold up to its size of lines from: which of them it holds
+ * changes no odds and no cost, so the merge is exact, and ten lines at one grade need fewer states than two apart.
  *
  * Moves: every orb in `talismanInfo.rerollInputMap` by its mode (full / types_only / random_lines / permute /
  * grade_shift), a Binding Orb lock on any unlocked line (replacing the old lock), and a free unlock. After every
@@ -109,29 +111,37 @@ export const MEASURED_ODDS = Object.freeze({
     bindingChecked: true,
 });
 
-/** Above this many states the solver leaves Mutation out (its outcome fan-out is the expensive part) */
-export const MUTATION_STATE_LIMIT = 25000;
+/**
+ * Above this many states the solver leaves Mutation out (its outcome fan-out is the expensive part). Measured (n = 4):
+ * 140,442 states take 3.7 s with it and 2.1 s without, 289,290 take 11.6 s and 4.9 s.
+ */
+export const MUTATION_STATE_LIMIT = 150000;
 
 /**
- * The most wanted lines a target may hold. States grow fast with the pool (n = 4, G = 6: 4 lines 59,958 states,
- * 5 lines 140,442, 6 lines 289,290; measured solves of about 3 s, 7 s and 14 s, run in slices so the page stays
- * live). The keep-mask is an Int8 bit set with one bit per wanted slot, which holds six (bits 1..6; a seventh would
- * set the sign bit).
+ * The most wanted lines a target may hold: as many as one Focus Orb takes (`talismanInfo.focusPickLimit`, 10). What a
+ * solve costs depends on how many kinds of line there are, not on how many lines (see {@link wantedClasses}): n = 4,
+ * G = 6 is 5,733 states for ten lines alike and 2,313,522 for ten that all differ, which {@link MAX_STATES} refuses.
  */
-export const MAX_WANTED_LINES = 6;
+export const MAX_WANTED_LINES = 10;
 
 /**
- * The most states a solve may have. Measured (n = 4): 289,290 states (6 lines, G6) peaked at 1.13 GB of heap while it
- * ran (19 MB kept afterwards), which a browser tab on Firefox should not be asked for. 140,442 (5 lines, G6) is
- * allowed. Past it grades cannot be clamped honestly (a line wanted at G6 needs G6), so the target is refused.
+ * The most states a solve may have. Measured (n = 4): 289,290 states (6 kinds of line, G6) peak at 0.59 GB and take
+ * 4.4 s, about what 140,442 took before the outcomes moved into typed arrays; seven kinds at G6 (538,902) are refused.
+ * Past it grades cannot be clamped honestly (a line wanted at G6 needs G6), so the target is refused.
  */
-export const MAX_STATES = 150000;
+export const MAX_STATES = 300000;
 
 /** The largest state space solved at the game's top grade; above it grades are clamped lower */
-export const CLAMP_STATE_LIMIT = 40000;
+export const CLAMP_STATE_LIMIT = 60000;
 
 /** Heap-loop work (edges relaxed) between yields: about a millisecond or two, so a slice stays short */
 const WORK_PER_SLICE = 8000;
+
+/**
+ * Mutation counts as this much dearer than it is: on a two-line talisman at equal prices it is the very same roll as
+ * Reforging, and rounding alone would name one or the other as prices move
+ */
+const MUTATION_TIE = 1 + 1e-12;
 
 /** Per-state loops yield every 128 states: each state can cost a fixed-point solve, so 2048 ran to 100 ms or more */
 const STATE_YIELD_MASK = 127;
@@ -139,21 +149,11 @@ const STATE_YIELD_MASK = 127;
 /** Enumeration and allocation yield every 1024 states: a state costs microseconds there */
 const ENUMERATE_YIELD_MASK = 1023;
 
-/** `count` empty arrays, yielding now and then (one allocation of a few hundred thousand held the thread for ~100 ms) */
-function* emptyLists(count) {
-    const lists = new Array(count);
-    for (let i = 0; i < count; i++) {
-        lists[i] = [];
-        if ((i & ENUMERATE_YIELD_MASK) === ENUMERATE_YIELD_MASK) yield;
-    }
-    return lists;
-}
-
 /**
  * The states a solve would have: the grade levels clamp lower while the space is over {@link CLAMP_STATE_LIMIT}, never
  * below the highest minimum grade.
  * @param {number} n - Lines on the talisman
- * @param {number} m - Wanted slots
+ * @param {number|number[]} m - Wanted slots: a count when all differ, else the size of each class
  * @param {number} highestMin - Highest minimum grade among them
  * @param {number} maxGrade
  * @returns {{G: number, states: number}}
@@ -162,6 +162,56 @@ export function effectiveStates(n, m, highestMin, maxGrade) {
     let G = maxGrade;
     while (G > highestMin && countStates(n, m, G) > CLAMP_STATE_LIMIT) G--;
     return { G, states: countStates(n, m, G) };
+}
+
+/**
+ * The states a target would need, counted as {@link buildProblem} counts them. A line that cannot roll is counted too,
+ * and so are optional lines a solve would drop, so this is never lower than what the solve needs.
+ * @param {number} n - Lines on the talisman
+ * @param {Array<{hrid: string, minGrade: number, required?: boolean}>} targets
+ * @param {Object} modifierDetailMap
+ * @param {number} maxGrade
+ * @returns {{G: number, states: number}}
+ */
+export function targetStates(n, targets, modifierDetailMap, maxGrade) {
+    const wanted = targets.map((t) => wantedLine(t, modifierDetailMap?.[t.hrid]));
+    const { sizes } = wantedClasses(wanted);
+    return effectiveStates(n, sizes, Math.max(1, ...wanted.map((w) => w.minGrade)), maxGrade);
+}
+
+/** One wanted slot as the solver reads it */
+function wantedLine(target, detail) {
+    return {
+        hrid: target.hrid,
+        minGrade: Math.floor(target.minGrade),
+        weight: Number(detail?.weight) || 0,
+        focusable: isFocusable(detail),
+        ...(target.required === true ? { required: true } : {}),
+    };
+}
+
+/**
+ * The wanted slots grouped into classes the solver cannot tell apart.
+ * @param {Array<{weight: number, focusable: boolean, minGrade: number, required?: boolean}>} wanted
+ * @returns {{sizes: number[], classOf: number[], first: number[]}} `sizes[c - 1]` lines in class c, `classOf[i]` the
+ *   class (from 1) of slot i, `first[c - 1]` the index of a slot in class c
+ */
+export function wantedClasses(wanted) {
+    const at = new Map();
+    const sizes = [];
+    const first = [];
+    const classOf = wanted.map((w, i) => {
+        const key = `${w.weight}|${w.focusable ? 1 : 0}|${w.minGrade}|${w.required ? 1 : 0}`;
+        if (!at.has(key)) {
+            at.set(key, sizes.length + 1);
+            sizes.push(0);
+            first.push(i);
+        }
+        const label = at.get(key);
+        sizes[label - 1]++;
+        return label;
+    });
+    return { sizes, classOf, first };
 }
 
 /**
@@ -213,19 +263,33 @@ function multichoose(kinds, u) {
 }
 
 /**
- * How many states a problem has: line multisets with distinct wanted labels, times the lock choices.
+ * How many states a problem has: line multisets with at most a class's size of its lines, times the lock choices.
  * @param {number} n - Lines
- * @param {number} m - Wanted slots
+ * @param {number|number[]} m - Wanted slots: a count when all differ, else the size of each class
  * @param {number} G - Grade levels
  * @returns {number}
  */
 export function countStates(n, m, G) {
-    const lines = (u, wanted) => {
-        let total = 0;
-        for (let k = 0; k <= Math.min(u, wanted); k++) total += choose(wanted, k) * G ** k * multichoose(G, u - k);
-        return total;
+    const sizes = Array.isArray(m) ? m : new Array(m).fill(1);
+    const lines = (u, classes) => {
+        // ways[k]: multisets of k lines from the classes so far (a class adds up to its size, junk any number)
+        let ways = [1];
+        for (const size of [...classes, u]) {
+            const next = new Array(u + 1).fill(0);
+            ways.forEach((w, held) => {
+                for (let k = 0; k <= Math.min(size, u - held); k++) next[held + k] += w * multichoose(G, k);
+            });
+            ways = next;
+        }
+        return ways[u];
     };
-    return lines(n, m) + G * lines(n - 1, m) + m * G * lines(n - 1, m - 1);
+    let total = lines(n, sizes) + G * lines(n - 1, sizes);
+    sizes.forEach((size, c) => {
+        const rest = sizes.slice();
+        rest[c] = size - 1;
+        total += G * lines(n - 1, rest);
+    });
+    return total;
 }
 
 const MODES = {
@@ -388,16 +452,8 @@ export function buildProblem({
     const pool = Object.values(modifierDetailMap).filter(
         (d) => d && d.talismanTypeHrid === talismanTypeHrid && Number(d.weight) > 0
     );
-    const wanted = rollable.map((t) => {
-        const detail = modifierDetailMap[t.hrid];
-        return {
-            hrid: t.hrid,
-            minGrade: Math.floor(t.minGrade),
-            weight: Number(detail.weight) || 0,
-            focusable: isFocusable(detail),
-            ...(t.required === true ? { required: true } : {}),
-        };
-    });
+    const wanted = rollable.map((t) => wantedLine(t, modifierDetailMap[t.hrid]));
+    const { sizes } = wantedClasses(wanted);
     const junkTypes = pool.filter((d) => !seen.has(d.hrid));
     const junkWeight = junkTypes.reduce((sum, d) => sum + Number(d.weight), 0);
 
@@ -425,7 +481,7 @@ export function buildProblem({
 
     // The top grade when it fits; otherwise the smallest clamp at or above the highest minimum that does
     const highestMin = Math.max(...wanted.map((w) => w.minGrade));
-    const { G: gradeLevels, states } = effectiveStates(n, wanted.length, highestMin, maxGrade);
+    const { G: gradeLevels, states } = effectiveStates(n, sizes, highestMin, maxGrade);
     if (states > MAX_STATES) {
         return { status: 'impossible', reason: 'tooManyStates', rollable: wanted.length, states, max: MAX_STATES };
     }
@@ -450,7 +506,7 @@ export function buildProblem({
     // A layer over MAX_STATES and every layer above it are left out: the lines below are planned without that add.
     const layers = [];
     for (let k = 1; k <= adds.length; k++) {
-        const layer = effectiveStates(n + k, wanted.length, highestMin, maxGrade);
+        const layer = effectiveStates(n + k, sizes, highestMin, maxGrade);
         if (layer.states > MAX_STATES) break;
         layers.push({ n: n + k, G: layer.G, gradeClamped: layer.G < maxGrade, states: layer.states });
     }
@@ -610,6 +666,90 @@ function permutations(items) {
     return out;
 }
 
+const exchangeOrderCache = new Map();
+/** The orders an Exchange can give `length` lines, as indexes: the starting order comes first and is never rolled */
+function exchangeOrders(length) {
+    if (!exchangeOrderCache.has(length)) {
+        exchangeOrderCache.set(length, permutations(Array.from({ length }, (_, i) => i)).slice(1));
+    }
+    return exchangeOrderCache.get(length);
+}
+
+/**
+ * The number a state is looked up by. A state holds n unlocked lines, or n - 1 and a locked one; any other shape is -1,
+ * which is no state's key. Every key stays under 2^30 for four lines, where a Map is fastest.
+ * @param {number} n - Lines on the talisman
+ * @param {number} C - Line codes
+ * @returns {{keyOf: function(number, number[]): number, codesKey: function(number[]): number,
+ *   lockBase: function(number): number}} `keyOf(lock, codes)` is `lockBase(lock) + codesKey(codes)`; codes are sorted
+ */
+function stateKeys(n, C) {
+    const base = C + 1;
+    const codesKey = (codes) => {
+        let key = 0;
+        for (let i = 0; i < codes.length; i++) key = key * base + codes[i] + 1;
+        return key;
+    };
+    const lockBase = (lock) => (lock < 0 ? 0 : base ** n + lock * base ** (n - 1));
+    const keyOf = (lock, codes) => (codes.length === (lock < 0 ? n : n - 1) ? lockBase(lock) + codesKey(codes) : -1);
+    return { keyOf, codesKey, lockBase };
+}
+
+/** Rows of (state, chance) or (state, code) pairs in two typed arrays that grow, 12 bytes a pair */
+class PairList {
+    constructor() {
+        this.length = 0;
+        this.a = new Int32Array(1 << 16);
+        this.b = new Float64Array(1 << 16);
+    }
+
+    push(a, b) {
+        if (this.length === this.a.length) {
+            const more = Math.ceil(this.length * 1.6);
+            const nextA = new Int32Array(more);
+            nextA.set(this.a);
+            this.a = nextA;
+            const nextB = new Float64Array(more);
+            nextB.set(this.b);
+            this.b = nextB;
+        }
+        this.a[this.length] = a;
+        this.b[this.length++] = b;
+    }
+}
+
+/**
+ * The same pairs the other way round: for each target, the rows that point at it, in row order.
+ * @param {PairList} pairs - Pairs of (target, value)
+ * @param {Int32Array} rowStart - Where each row begins, and the end of the last
+ * @param {number} targets - How many targets there are
+ * @returns {Generator<undefined, {start: Int32Array, row: Int32Array, value: Float64Array}>}
+ */
+function* reversed(pairs, rowStart, targets) {
+    const { a, b, length } = pairs;
+    const start = new Int32Array(targets + 1);
+    for (let e = 0; e < length; e++) {
+        if ((e & 0x3ffff) === 0x3ffff) yield;
+        start[a[e] + 1]++;
+    }
+    for (let t = 0; t < targets; t++) start[t + 1] += start[t];
+    yield;
+    const at = start.slice(0, targets);
+    const row = new Int32Array(length);
+    yield;
+    const value = new Float64Array(length);
+    yield;
+    for (let i = 0, e = 0; i < rowStart.length - 1; i++) {
+        for (; e < rowStart[i + 1]; e++) {
+            if ((e & 0x1ffff) === 0x1ffff) yield;
+            const slot = at[a[e]]++;
+            row[slot] = i;
+            value[slot] = b[e];
+        }
+    }
+    return { start, row, value };
+}
+
 /**
  * Solve a problem: the value (expected weighted orb spend to the target) and best move of every state, and the
  * expected count of each orb under that policy.
@@ -657,17 +797,16 @@ export function* solveSteps(problem, options = {}) {
 function* solveLayer(problem, options, upper) {
     const { n, m, G, wanted, junkWeight, junkCount, orbs, binding, focusMult } = problem;
     const need = problem.need ?? m;
-    const C = (m + 1) * G;
+    // Labels in here are classes of wanted slots, 1 to M (see wantedClasses); 0 is junk
+    const { sizes, classOf, first } = wantedClasses(wanted);
+    const M = sizes.length;
+    const kinds = first.map((i) => wanted[i]);
+    const C = (M + 1) * G;
     const codeOf = (label, grade) => label * G + (Math.min(Math.max(grade, 1), G) - 1);
     const labelOf = (code) => Math.floor(code / G);
     const gradeOf = (code) => (code % G) + 1;
     const avgJunk = junkCount > 0 ? junkWeight / junkCount : 0;
-    const keyOf = (lock, codes) => {
-        // The length leads, so a lock-free state never shares a key with a locked one a line shorter
-        let key = codes.length * (C + 1) + lock + 1;
-        for (const code of codes) key = key * (C + 1) + code + 1;
-        return key;
-    };
+    const { keyOf, codesKey, lockBase } = stateKeys(n, C);
 
     // ---- Enumerate states ----
     const stateIndex = new Map();
@@ -678,16 +817,25 @@ function* solveLayer(problem, options, upper) {
         stLock.push(lock);
         stCodes.push(codes);
     };
-    const wantedMaskOf = (codes, lock) => {
+    // Lines held per class, packed four bits each into a number (a talisman holds four lines): the 40 bits of ten
+    // classes are past the bitwise operators, so counts are read and raised by arithmetic
+    const unit = [0];
+    for (let label = 1; label <= M; label++) unit.push(16 ** (label - 1));
+    const heldIn = (held, label) => Math.floor(held / unit[label]) % 16;
+    const heldOf = (codes, lock) => {
+        let held = 0;
+        for (const code of codes) held += unit[labelOf(code)];
+        return lock >= 0 ? held + unit[labelOf(lock)] : held;
+    };
+    /** The classes a state holds every line of, as bits by label */
+    const wholeMaskOf = (codes, lock) => {
+        const held = heldOf(codes, lock);
         let mask = 0;
-        for (const code of lock >= 0 ? [...codes, lock] : codes) {
-            const label = labelOf(code);
-            if (label > 0) mask |= 1 << label;
-        }
+        for (let label = 1; label <= M; label++) if (heldIn(held, label) === sizes[label - 1]) mask |= 1 << label;
         return mask;
     };
     // A generator, yielding every few thousand states, so a big state space never holds the thread for long
-    const enumerate = function* (lock, length, start, codes, mask) {
+    const enumerate = function* (lock, length, start, codes, held) {
         if (codes.length === length) {
             addState(lock, codes);
             if ((stLock.length & ENUMERATE_YIELD_MASK) === 0) yield;
@@ -695,14 +843,13 @@ function* solveLayer(problem, options, upper) {
         }
         for (let code = start; code < C; code++) {
             const label = labelOf(code);
-            if (label > 0 && mask & (1 << label)) continue;
-            yield* enumerate(lock, length, code, [...codes, code], label > 0 ? mask | (1 << label) : mask);
+            if (label > 0 && heldIn(held, label) >= sizes[label - 1]) continue;
+            yield* enumerate(lock, length, code, [...codes, code], held + unit[label]);
         }
     };
     yield* enumerate(-1, n, 0, [], 0);
     for (let lock = 0; lock < C; lock++) {
-        const label = labelOf(lock);
-        yield* enumerate(lock, n - 1, 0, [], label > 0 ? 1 << label : 0);
+        yield* enumerate(lock, n - 1, 0, [], unit[labelOf(lock)]);
     }
     const S = stLock.length;
     const useMutation = options.mutation !== false && S <= (options.mutationStateLimit ?? MUTATION_STATE_LIMIT);
@@ -712,22 +859,25 @@ function* solveLayer(problem, options, upper) {
         const lock = stLock[s];
         const all = lock >= 0 ? [...stCodes[s], lock] : stCodes[s];
         let met = 0;
-        for (let j = 1; j <= m; j++) {
-            if (all.some((code) => labelOf(code) === j && gradeOf(code) >= wanted[j - 1].minGrade)) met++;
+        for (let j = 1; j <= M; j++) {
+            const { minGrade, required } = kinds[j - 1];
+            const holds = all.filter((code) => labelOf(code) === j && gradeOf(code) >= minGrade).length;
             // A required line that is missing fails the goal whatever else is present
-            else if (wanted[j - 1].required) return false;
+            if (required && holds < sizes[j - 1]) return false;
+            met += holds;
         }
         return met >= need;
     };
 
     // ---- Type draws ----
-    const labelOptions = (mask, junkUsed, focus) => {
+    const labelOptions = (held, junkUsed, focus) => {
         const options = [];
         let total = 0;
-        for (let j = 1; j <= m; j++) {
-            if (mask & (1 << j)) continue;
-            const w = wanted[j - 1];
-            const weight = w.weight * (focus && w.focusable && focus.has(j) ? focusMult : 1);
+        for (let j = 1; j <= M; j++) {
+            const left = sizes[j - 1] - heldIn(held, j);
+            if (left <= 0) continue;
+            const w = kinds[j - 1];
+            const weight = left * w.weight * (focus && w.focusable && focus.has(j) ? focusMult : 1);
             options.push([j, weight]);
             total += weight;
         }
@@ -758,8 +908,8 @@ function* solveLayer(problem, options, upper) {
      * New lines: `count` lines drawn without replacement. `grades` fixes each line's grade (Focus); otherwise
      * grades come from `cap`'s distribution. Returns sorted code lists with their probability.
      */
-    const drawLines = function* (count, keptMask, keptJunk, { cap = 0, grades = null, focus = false }) {
-        let current = new Map([['', { codes: [], mask: keptMask, junk: keptJunk, p: 1 }]]);
+    const drawLines = function* (count, keptHeld, keptJunk, { cap = 0, grades = null, focus = false }) {
+        let current = new Map([[0, { codes: [], held: keptHeld, junk: keptJunk, p: 1 }]]);
         for (let i = 0; i < count; i++) {
             const next = new Map();
             let seen = 0;
@@ -767,16 +917,16 @@ function* solveLayer(problem, options, upper) {
                 // The biggest draws (a full reroll of every line) are tens of thousands of outcomes: yield inside
                 if (++seen % 128 === 0) yield;
                 const lineGrades = grades ? [[grades[i], 1]] : gradeDist(cap);
-                for (const [label, pl] of labelOptions(entry.mask, entry.junk, focus)) {
+                for (const [label, pl] of labelOptions(entry.held, entry.junk, focus)) {
                     for (const [grade, pg] of lineGrades) {
                         const codes = insertSorted(entry.codes, codeOf(label, grade));
-                        const key = codes.join(',');
+                        const key = codesKey(codes);
                         const found = next.get(key);
                         if (found) found.p += entry.p * pl * pg;
                         else
                             next.set(key, {
                                 codes,
-                                mask: label > 0 ? entry.mask | (1 << label) : entry.mask,
+                                held: entry.held + unit[label],
                                 junk: label > 0 ? entry.junk : entry.junk + 1,
                                 p: entry.p * pl * pg,
                             });
@@ -792,20 +942,21 @@ function* solveLayer(problem, options, upper) {
     // nodes: reroll actions with an outcome list. kind 0 = group (members share the value), 1 = one state,
     // 2 = a mutation part (kept lines K), combined per state.
     const nodes = [];
-    const rev = yield* emptyLists(S);
-    const addNode = function* (kind, orb, outcomes, extra) {
+    // Every node's outcomes (state, chance), row by row: one pair of typed arrays, since they are most of the memory
+    const outcomePairs = new PairList();
+    const nodeEnds = [0];
+    const addNode = function* (kind, orb, lock, outcomes, extra) {
         const id = nodes.length;
-        const out = [];
-        const node = { kind, orb, cost: orb >= 0 ? orbs[orb].weight : 0, N: 0, D: 0, done: false, out, ...extra };
-        nodes.push(node);
+        nodes.push({ kind, orb, cost: orbs[orb].weight, ...extra });
+        const from = lockBase(lock);
         let seen = 0;
-        for (const { codes, lock, p } of outcomes) {
+        for (const { key, p } of outcomes) {
             if (++seen % 2048 === 0) yield;
-            const s = stateIndex.get(keyOf(lock, codes));
+            const s = stateIndex.get(from + key);
             if (s === undefined || !(p > 0)) continue;
-            rev[s].push(id, p);
-            out.push(s, p);
+            outcomePairs.push(s, p);
         }
+        nodeEnds.push(outcomePairs.length);
         return id;
     };
     // The states of each lock choice, in one pass (a scan per lock would be C passes over every state)
@@ -816,12 +967,31 @@ function* solveLayer(problem, options, upper) {
         if (!membersByLock.has(lock)) membersByLock.set(lock, []);
         membersByLock.get(lock).push(s);
     }
-    const lockMask = (lock) => (lock >= 0 && labelOf(lock) > 0 ? 1 << labelOf(lock) : 0);
+    const lockHeld = (lock) => (lock >= 0 ? unit[labelOf(lock)] : 0);
+    /** The classes a Focus reroll boosts from under a lock (a locked line's own class stays while it has others) */
+    const focusClasses = (lock) => {
+        const slot = lock < 0 ? -1 : labelOf(lock) === 0 ? 0 : first[labelOf(lock) - 1] + 1;
+        return new Set([...focusLabels(problem, slot, lock >= 0 ? gradeOf(lock) : 0)].map((s) => classOf[s - 1]));
+    };
     const lockJunk = (lock) => (lock >= 0 && labelOf(lock) === 0 ? 1 : 0);
 
-    const groupOfState = yield* emptyLists(S);
-    const singleNodes = yield* emptyLists(S);
-    const mutationParts = yield* emptyLists(S);
+    // Exchange and Attunement do not look at the lock, so a set of unlocked lines is worked out once for every lock
+    const sharedOutcomes = (work) => {
+        const known = new Map();
+        return (s) => {
+            const codes = stCodes[s];
+            if (stLock[s] < 0) return work(codes);
+            const key = codesKey(codes);
+            let outcomes = known.get(key);
+            if (!outcomes) known.set(key, (outcomes = work(codes)));
+            return outcomes;
+        };
+    };
+    // One Mutation choice per state and orb: its kept-line parts are a row of (node, weight) pairs
+    const choiceState = [];
+    const choiceOrb = [];
+    const choicePairs = new PairList();
+    const choiceEnds = [0];
     const mutationNodes = new Map();
 
     for (let o = 0; o < orbs.length; o++) {
@@ -834,14 +1004,14 @@ function* solveLayer(problem, options, upper) {
                 const members = membersByLock.get(lock);
                 if (!members || members.length === 0) continue;
                 if (lock >= 0) yield;
-                const draws = yield* drawLines(u, lockMask(lock), lockJunk(lock), { cap: orb.cap });
-                const id = yield* addNode(
+                const draws = yield* drawLines(u, lockHeld(lock), lockJunk(lock), { cap: orb.cap });
+                yield* addNode(
                     0,
                     o,
-                    draws.map((d) => ({ codes: d.codes, lock, p: d.p })),
+                    lock,
+                    draws.map((d) => ({ key: codesKey(d.codes), p: d.p })),
                     { members }
                 );
-                for (const s of members) groupOfState[s].push(id);
             }
         } else if (orb.mode === MODES.typesOnly) {
             const groups = new Map();
@@ -850,7 +1020,7 @@ function* solveLayer(problem, options, upper) {
                 const u = stCodes[s].length;
                 if (u < orb.minUnlocked) continue;
                 const lock = stLock[s];
-                const boosted = focusLabels(problem, lock >= 0 ? labelOf(lock) : -1, lock >= 0 ? gradeOf(lock) : 0);
+                const boosted = focusClasses(lock);
                 if (boosted.size === 0) continue;
                 const grades = stCodes[s].map(gradeOf).sort((a, b) => a - b);
                 const key = `${lock}|${grades.join(',')}`;
@@ -860,17 +1030,17 @@ function* solveLayer(problem, options, upper) {
             let groupCount = 0;
             for (const { lock, grades, members } of groups.values()) {
                 if (++groupCount % 64 === 0) yield;
-                const draws = yield* drawLines(grades.length, lockMask(lock), lockJunk(lock), {
+                const draws = yield* drawLines(grades.length, lockHeld(lock), lockJunk(lock), {
                     grades,
-                    focus: focusLabels(problem, lock >= 0 ? labelOf(lock) : -1, lock >= 0 ? gradeOf(lock) : 0),
+                    focus: focusClasses(lock),
                 });
-                const id = yield* addNode(
+                yield* addNode(
                     0,
                     o,
-                    draws.map((d) => ({ codes: d.codes, lock, p: d.p })),
+                    lock,
+                    draws.map((d) => ({ key: codesKey(d.codes), p: d.p })),
                     { members }
                 );
-                for (const s of members) groupOfState[s].push(id);
             }
         } else if (orb.mode === MODES.randomLines) {
             if (!useMutation) continue;
@@ -885,104 +1055,111 @@ function* solveLayer(problem, options, upper) {
                 const parts = new Map();
                 for (const pick of picks) {
                     const kept = codes.filter((_, i) => !pick.includes(i));
-                    const key = `${o}|${lock}|${kept.join(',')}`;
+                    const key = `${o}|${lock}|${codesKey(kept)}`;
                     let nodeId = mutationNodes.get(key);
                     if (nodeId === undefined) {
-                        const keptMask = wantedMaskOf(kept, lock);
+                        const keptHeld = heldOf(kept, lock);
                         const keptJunk = kept.filter((c) => labelOf(c) === 0).length + lockJunk(lock);
-                        const draws = yield* drawLines(take, keptMask, keptJunk, { cap: orb.cap });
+                        const draws = yield* drawLines(take, keptHeld, keptJunk, { cap: orb.cap });
                         nodeId = yield* addNode(
                             2,
                             o,
+                            lock,
                             draws.map((d) => ({
-                                codes: d.codes.reduce((acc, c) => insertSorted(acc, c), kept),
-                                lock,
+                                key: codesKey(d.codes.reduce((acc, c) => insertSorted(acc, c), kept)),
                                 p: d.p,
-                            })),
-                            { deps: [] }
+                            }))
                         );
                         mutationNodes.set(key, nodeId);
                     }
                     parts.set(nodeId, (parts.get(nodeId) || 0) + 1 / picks.length);
                 }
-                const list = [...parts.entries()];
-                mutationParts[s].push({ orb: o, parts: list });
-                for (const [nodeId, weight] of list) nodes[nodeId].deps.push(s, weight);
+                for (const [nodeId, weight] of parts) choicePairs.push(nodeId, weight);
+                choiceState.push(s);
+                choiceOrb.push(o);
+                choiceEnds.push(choicePairs.length);
             }
         } else if (orb.mode === MODES.permute) {
-            for (let s = 0; s < S; s++) {
-                if ((s & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
-                const codes = stCodes[s];
-                if (codes.length < Math.max(2, orb.minUnlocked)) continue;
+            const outcomesOf = sharedOutcomes((codes) => {
                 const labels = codes.map(labelOf);
                 const grades = codes.map(gradeOf);
-                // The first permutation is the starting order, which the game never rolls
-                const perms = permutations(grades).slice(1);
+                const orders = exchangeOrders(codes.length);
                 const outcomes = new Map();
-                for (const perm of perms) {
-                    const next = labels.map((label, i) => codeOf(label, perm[i])).sort((a, b) => a - b);
-                    const key = next.join(',');
-                    if (!outcomes.has(key)) outcomes.set(key, { codes: next, lock: stLock[s], p: 0 });
-                    outcomes.get(key).p += 1 / perms.length;
+                for (const order of orders) {
+                    const next = labels.map((label, i) => codeOf(label, grades[order[i]])).sort((a, b) => a - b);
+                    const key = codesKey(next);
+                    if (!outcomes.has(key)) outcomes.set(key, { key, p: 0 });
+                    outcomes.get(key).p += 1 / orders.length;
                 }
-                singleNodes[s].push(yield* addNode(1, o, [...outcomes.values()], { member: s }));
+                return [...outcomes.values()];
+            });
+            for (let s = 0; s < S; s++) {
+                if ((s & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
+                if (stCodes[s].length < Math.max(2, orb.minUnlocked)) continue;
+                yield* addNode(1, o, stLock[s], outcomesOf(s), { member: s });
             }
         } else if (orb.mode === MODES.gradeShift) {
             const same = Math.max(0, 1 - orb.down - orb.up);
-            for (let s = 0; s < S; s++) {
-                if ((s & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
-                const codes = stCodes[s];
-                if (codes.length < orb.minUnlocked) continue;
-                let current = new Map([['', { codes: [], p: 1 }]]);
+            const top = Math.min(G, problem.maxGrade);
+            const outcomesOf = sharedOutcomes((codes) => {
+                let current = new Map([[0, { codes: [], key: 0, p: 1 }]]);
                 for (const code of codes) {
                     const label = labelOf(code);
                     const grade = gradeOf(code);
                     const shifts = [
-                        [Math.max(1, grade - 1), orb.down],
-                        [grade, same],
-                        [Math.min(G, problem.maxGrade, grade + 1), orb.up],
+                        [codeOf(label, Math.max(1, grade - 1)), orb.down],
+                        [code, same],
+                        [codeOf(label, Math.min(top, grade + 1)), orb.up],
                     ];
                     const next = new Map();
                     for (const entry of current.values()) {
-                        for (const [g, p] of shifts) {
+                        for (const [shifted, p] of shifts) {
                             if (!(p > 0)) continue;
-                            const nextCodes = insertSorted(entry.codes, codeOf(label, g));
-                            const key = nextCodes.join(',');
-                            if (!next.has(key)) next.set(key, { codes: nextCodes, p: 0 });
-                            next.get(key).p += entry.p * p;
+                            const nextCodes = insertSorted(entry.codes, shifted);
+                            const key = codesKey(nextCodes);
+                            const found = next.get(key);
+                            if (found) found.p += entry.p * p;
+                            else next.set(key, { codes: nextCodes, key, p: 0 + entry.p * p });
                         }
                     }
                     current = next;
                 }
-                const outcomes = [...current.values()].map((e) => ({ ...e, lock: stLock[s] }));
-                singleNodes[s].push(yield* addNode(1, o, outcomes, { member: s }));
+                return [...current.values()];
+            });
+            for (let s = 0; s < S; s++) {
+                if ((s & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
+                if (stCodes[s].length < orb.minUnlocked) continue;
+                yield* addNode(1, o, stLock[s], outcomesOf(s), { member: s });
             }
         }
         yield;
     }
 
     // Deterministic moves: lock a line (Binding Orb, replaces the old lock) and unlock (free)
-    const predecessors = yield* emptyLists(S);
+    // One row per state; the value is the code locked, or -1 for the unlock
+    const lockPairs = new PairList();
+    const lockEnds = new Int32Array(S + 1);
     for (let s = 0; s < S; s++) {
         if ((s & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
         const codes = stCodes[s];
         const lock = stLock[s];
         if (binding) {
-            const tried = new Set();
-            codes.forEach((code, i) => {
-                if (tried.has(code)) return;
-                tried.add(code);
+            for (let i = 0; i < codes.length; i++) {
+                // Sorted: a line alike to the one before leads to the same state
+                if (i > 0 && codes[i] === codes[i - 1]) continue;
                 let rest = removeAt(codes, i);
                 if (lock >= 0) rest = insertSorted(rest, lock);
-                const target = stateIndex.get(keyOf(code, rest));
-                if (target !== undefined) predecessors[target].push(s, binding.weight, code);
-            });
+                const target = stateIndex.get(keyOf(codes[i], rest));
+                if (target !== undefined) lockPairs.push(target, codes[i]);
+            }
         }
         if (lock >= 0) {
             const target = stateIndex.get(keyOf(-1, insertSorted(codes, lock)));
-            if (target !== undefined) predecessors[target].push(s, 0, -1);
+            if (target !== undefined) lockPairs.push(target, -1);
         }
+        lockEnds[s + 1] = lockPairs.length;
     }
+    const lockedFrom = yield* reversed(lockPairs, lockEnds, S);
     yield;
 
     // Adding the next line, from any state: the game adds while a line is locked and keeps the lock (checked live)
@@ -1000,8 +1177,8 @@ function* solveLayer(problem, options, upper) {
             const lock = stLock[s];
             // The new line never repeats a type the talisman holds, the locked line's included
             const junkHeld = codes.filter((c) => labelOf(c) === 0).length + lockJunk(lock);
-            const draws = yield* drawLines(1, wantedMaskOf(codes, lock), junkHeld, { cap: freshCap });
-            const lift = (c) => upper.codeOf(labelOf(c), gradeOf(c));
+            const draws = yield* drawLines(1, heldOf(codes, lock), junkHeld, { cap: freshCap });
+            const lift = (c) => upper.classCode(labelOf(c), gradeOf(c));
             const lifted = codes.map(lift);
             const upperLock = lock >= 0 ? lift(lock) : -1;
             const out = [];
@@ -1010,7 +1187,7 @@ function* solveLayer(problem, options, upper) {
             let mass = 0;
             for (const d of draws) {
                 const code = d.codes[0];
-                const t = upper.indexOf(upperLock, [...lifted, lift(code)]);
+                const t = upper.indexOfClasses(upperLock, [...lifted, lift(code)]);
                 if (t === undefined || !(d.p > 0)) continue;
                 out.push(t, d.p);
                 value += d.p * upper.U[t];
@@ -1034,6 +1211,13 @@ function* solveLayer(problem, options, upper) {
     const stepOf = new Int32Array(S).fill(-1);
     const finalized = new Uint8Array(S);
     const heap = new IndexedHeap(S + nodes.length);
+    const nodeStart = Int32Array.from(nodeEnds);
+    const { start: revStart, row: revNode, value: revChance } = yield* reversed(outcomePairs, nodeStart, S);
+    yield;
+    // Each node's running sums over its outcomes settled so far: chance × value, and chance
+    const nodeN = new Float64Array(nodes.length);
+    const nodeD = new Float64Array(nodes.length);
+    const nodeDone = new Uint8Array(nodes.length);
 
     const offer = (s, value, type, arg) => {
         if (finalized[s] || !(value < best[s])) return;
@@ -1042,15 +1226,11 @@ function* solveLayer(problem, options, upper) {
         bestArg[s] = arg;
         heap.push(s, value);
     };
-    const mutationValue = (s, entry) => {
-        let num = orbs[entry.orb].weight;
-        let den = 0;
-        for (const [nodeId, weight] of entry.parts) {
-            num += weight * nodes[nodeId].N;
-            den += weight * nodes[nodeId].D;
-        }
-        return den > 0 ? num / den : Infinity;
-    };
+    // The choices each Mutation part belongs to, and each choice's own running sums (its orb's cost is in N already)
+    const choiceStart = Int32Array.from(choiceEnds);
+    const partOf = yield* reversed(choicePairs, choiceStart, nodes.length);
+    const choiceN = Float64Array.from(choiceOrb, (o) => orbs[o].weight);
+    const choiceD = new Float64Array(choiceOrb.length);
 
     for (let s = 0; s < S; s++) {
         if ((s & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
@@ -1072,35 +1252,39 @@ function* solveLayer(problem, options, upper) {
         actType[s] = type;
         actArg[s] = arg;
         stepOf[s] = step;
-        const refs = rev[s];
-        for (let r = 0; r < refs.length; r += 2) {
-            const node = nodes[refs[r]];
-            const p = refs[r + 1];
-            node.N += p * value;
-            node.D += p;
-            if (node.done) continue;
-            if (node.kind === 0) {
-                heap.push(S + refs[r], (node.cost + node.N) / node.D);
-            } else if (node.kind === 1) {
-                offer(node.member, (node.cost + node.N) / node.D, 1, refs[r]);
-            } else {
-                const deps = node.deps;
-                for (let d = 0; d < deps.length; d += 2) {
-                    const t = deps[d];
+        for (let r = revStart[s]; r < revStart[s + 1]; r++) {
+            const id = revNode[r];
+            const p = revChance[r];
+            const node = nodes[id];
+            if (node.kind === 2) {
+                const gain = p * value;
+                const end = partOf.start[id + 1];
+                for (let d = partOf.start[id]; d < end; d++) {
+                    const choice = partOf.row[d];
+                    const t = choiceState[choice];
                     if (finalized[t]) continue;
-                    for (const entry of mutationParts[t]) {
-                        if (entry.orb === node.orb) offer(t, mutationValue(t, entry), 2, entry.orb);
-                    }
+                    const weight = partOf.value[d];
+                    choiceN[choice] += weight * gain;
+                    choiceD[choice] += weight * p;
+                    offer(t, (choiceN[choice] / choiceD[choice]) * MUTATION_TIE, 2, choice);
                 }
-                work += deps.length;
+                work += 2 * (end - partOf.start[id]);
+                continue;
+            }
+            if (nodeDone[id]) continue;
+            nodeN[id] += p * value;
+            nodeD[id] += p;
+            if (node.kind === 0) {
+                heap.push(S + id, (node.cost + nodeN[id]) / nodeD[id]);
+            } else if (!finalized[node.member]) {
+                offer(node.member, (node.cost + nodeN[id]) / nodeD[id], 1, id);
             }
         }
-        const preds = predecessors[s];
-        for (let r = 0; r < preds.length; r += 3) {
-            const cost = preds[r + 1];
-            offer(preds[r], cost + value, preds[r + 2] >= 0 ? 3 : 4, preds[r + 2]);
+        for (let r = lockedFrom.start[s]; r < lockedFrom.start[s + 1]; r++) {
+            const code = lockedFrom.value[r];
+            offer(lockedFrom.row[r], (code >= 0 ? binding.weight : 0) + value, code >= 0 ? 3 : 4, code);
         }
-        work += refs.length;
+        work += 2 * (revStart[s + 1] - revStart[s]);
     };
 
     while (heap.size > 0) {
@@ -1111,10 +1295,9 @@ function* solveLayer(problem, options, upper) {
             if (finalized[id]) continue;
             finalize(id, value, bestType[id], bestArg[id]);
         } else {
-            const node = nodes[id - S];
-            if (node.done) continue;
-            node.done = true;
-            for (const s of node.members) {
+            if (nodeDone[id - S]) continue;
+            nodeDone[id - S] = 1;
+            for (const s of nodes[id - S].members) {
                 if (!finalized[s]) finalize(s, value, 1, id - S);
                 // A group can hold most of the state space: yield inside it too
                 if (work > WORK_PER_SLICE) {
@@ -1130,25 +1313,33 @@ function* solveLayer(problem, options, upper) {
         }
     }
 
-    // ---- What a locked state could do by rerolling as it stands, for "keeping the lock costs more" ----
+    // ---- What a state told to unlock could do by rerolling as it stands, for "keeping the lock costs more" ----
+    // Worked out for those states alone (nothing else shows it); Infinity elsewhere
     const rerollValue = new Float64Array(S).fill(Infinity);
-    const groupValue = new Map();
-    for (let s = 0; s < S; s++) {
-        if ((s & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
-        if (stLock[s] < 0 || !Number.isFinite(V[s])) continue;
-        let bestValue = Infinity;
-        for (const id of groupOfState[s]) {
-            if (!groupValue.has(id)) groupValue.set(id, fixedPoint(V, nodes[id].cost, [[nodes[id].out, 1]]));
-            bestValue = Math.min(bestValue, groupValue.get(id));
+    const outcomesOfNode = (id, weight = 1) => [outcomePairs, nodeStart[id], nodeStart[id + 1], weight];
+    const stayLocked = (s, value) => {
+        if (value < rerollValue[s]) rerollValue[s] = value;
+    };
+    for (let id = 0; id < nodes.length; id++) {
+        if ((id & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
+        const node = nodes[id];
+        if (node.kind === 0) {
+            const unlocking = node.members.filter((s) => actType[s] === 4);
+            if (unlocking.length === 0) continue;
+            const value = fixedPoint(V, node.cost, [outcomesOfNode(id)]);
+            for (const s of unlocking) stayLocked(s, value);
+        } else if (node.kind === 1 && actType[node.member] === 4) {
+            stayLocked(node.member, fixedPoint(V, node.cost, [outcomesOfNode(id)]));
         }
-        for (const id of singleNodes[s]) {
-            bestValue = Math.min(bestValue, fixedPoint(V, nodes[id].cost, [[nodes[id].out, 1]]));
+    }
+    for (let choice = 0; choice < choiceState.length; choice++) {
+        if ((choice & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
+        if (actType[choiceState[choice]] !== 4) continue;
+        const lists = [];
+        for (let d = choiceStart[choice]; d < choiceStart[choice + 1]; d++) {
+            lists.push(outcomesOfNode(choicePairs.a[d], choicePairs.b[d]));
         }
-        for (const entry of mutationParts[s]) {
-            const lists = entry.parts.map(([id, weight]) => [nodes[id].out, weight]);
-            bestValue = Math.min(bestValue, fixedPoint(V, orbs[entry.orb].weight, lists));
-        }
-        rerollValue[s] = bestValue;
+        stayLocked(choiceState[choice], fixedPoint(V, orbs[choiceOrb[choice]].weight, lists));
     }
 
     yield;
@@ -1156,7 +1347,7 @@ function* solveLayer(problem, options, upper) {
     const actOrb = new Int8Array(S).fill(-1);
     for (let s = 0; s < S; s++) {
         if (actType[s] === 1) actOrb[s] = nodes[actArg[s]].orb;
-        else if (actType[s] === 2) actOrb[s] = actArg[s];
+        else if (actType[s] === 2) actOrb[s] = choiceOrb[actArg[s]];
     }
 
     // ---- Expected orb counts under the chosen policy, in the same order ----
@@ -1186,14 +1377,15 @@ function* solveLayer(problem, options, upper) {
         if (finalized[s]) order[stepStart[stepOf[s]]++] = s;
     }
     yield;
-    const NE = nodes.map(() => new Float64Array(K));
+    const NE = new Float64Array(nodes.length * K);
     yield;
     const DE = new Float64Array(nodes.length);
-    // Per state, for the chosen reroll: the chance one roll is worth keeping (P(better)), and the wanted slots
-    // (bit label) that every such roll carries. Both are read at the state's own step, before later states count.
+    // Per state, for the chosen reroll: the chance one roll is worth keeping (P(better)), and the classes (bit
+    // label) that every such roll carries whole: as its lines are alike, a line of a class that every one of them
+    // carries beyond the lines kept means every line of the class. Both are read at the state's own step, before later states count.
     const keepChance = new Float32Array(S);
-    const keepMask = new Int8Array(S);
-    const NM = new Int8Array(nodes.length).fill(-1);
+    const keepMask = new Int16Array(S);
+    const NM = new Int16Array(nodes.length).fill(-1);
     let i = 0;
     let sinceYield = 0;
     while (i < order.length) {
@@ -1211,19 +1403,20 @@ function* solveLayer(problem, options, upper) {
             const arg = actArg[s];
             if (type === 1) {
                 const node = nodes[arg];
-                for (let k = 0; k < K; k++) E[base + k] = (NE[arg][k] + (k === node.orb ? 1 : 0)) / DE[arg];
+                for (let k = 0; k < K; k++) E[base + k] = (NE[arg * K + k] + (k === node.orb ? 1 : 0)) / DE[arg];
                 keepChance[s] = DE[arg];
                 keepMask[s] = NM[arg];
             } else if (type === 2) {
-                const entry = mutationParts[s].find((e) => e.orb === arg);
                 let den = 0;
                 let mask = -1;
                 const num = new Float64Array(K);
-                num[arg] = 1;
-                for (const [nodeId, weight] of entry.parts) {
+                num[choiceOrb[arg]] = 1;
+                for (let d = choiceStart[arg]; d < choiceStart[arg + 1]; d++) {
+                    const nodeId = choicePairs.a[d];
+                    const weight = choicePairs.b[d];
                     den += weight * DE[nodeId];
                     mask &= NM[nodeId];
-                    for (let k = 0; k < K; k++) num[k] += weight * NE[nodeId][k];
+                    for (let k = 0; k < K; k++) num[k] += weight * NE[nodeId * K + k];
                 }
                 for (let k = 0; k < K; k++) E[base + k] = num[k] / den;
                 keepChance[s] = den;
@@ -1257,15 +1450,13 @@ function* solveLayer(problem, options, upper) {
         for (let x = i; x < j; x++) {
             if ((x & STATE_YIELD_MASK) === STATE_YIELD_MASK) yield;
             const s = order[x];
-            const refs = rev[s];
-            const outcomeMask = wantedMaskOf(stCodes[s], stLock[s]);
-            for (let r = 0; r < refs.length; r += 2) {
-                const nodeId = refs[r];
-                const p = refs[r + 1];
+            const outcomeMask = wholeMaskOf(stCodes[s], stLock[s]);
+            for (let r = revStart[s]; r < revStart[s + 1]; r++) {
+                const nodeId = revNode[r];
+                const p = revChance[r];
                 DE[nodeId] += p;
                 NM[nodeId] &= outcomeMask;
-                const acc = NE[nodeId];
-                for (let k = 0; k < K; k++) acc[k] += p * E[s * K + k];
+                for (let k = 0; k < K; k++) NE[nodeId * K + k] += p * E[s * K + k];
             }
         }
         i = j;
@@ -1330,12 +1521,22 @@ function* solveLayer(problem, options, upper) {
 function makeSolution(parts) {
     const { problem, stateIndex } = parts;
     const G = problem.G;
-    const C = (problem.m + 1) * G;
-    const keyOf = (lock, codes) => {
-        let key = codes.length * (C + 1) + lock + 1;
-        for (const code of codes) key = key * (C + 1) + code + 1;
-        return key;
+    // Outside the solve a label is a wanted slot; states are kept by class, so the lookups map one to the other
+    const { sizes, classOf } = wantedClasses(problem.wanted);
+    const classCode = (label, grade) => label * G + (Math.min(Math.max(grade, 1), G) - 1);
+    const toClass = (code) => {
+        const slot = Math.floor(code / G);
+        return slot > 0 ? classOf[slot - 1] * G + (code % G) : code;
     };
+    const indexOfClasses = (lock, codes) =>
+        stateIndex.get(
+            keyOf(
+                lock,
+                [...codes].sort((a, b) => a - b)
+            )
+        );
+    const C = (sizes.length + 1) * G;
+    const { keyOf } = stateKeys(problem.n, C);
     const K = parts.orbHrids.length;
     return {
         ...parts,
@@ -1343,14 +1544,13 @@ function makeSolution(parts) {
         /** @returns {ArrayLike<number>} expected counts per slot from a state (with unpriced adds where needed) */
         countsOf: (index) => parts.EU.get(index) || parts.E.subarray(index * K, index * K + K),
         /** @returns {number|undefined} state index of a compressed state */
-        indexOf: (lock, codes) =>
-            stateIndex.get(
-                keyOf(
-                    lock,
-                    [...codes].sort((a, b) => a - b)
-                )
-            ),
-        codeOf: (label, grade) => label * G + (Math.min(Math.max(grade, 1), G) - 1),
+        indexOf: (lock, codes) => indexOfClasses(lock >= 0 ? toClass(lock) : lock, codes.map(toClass)),
+        codeOf: classCode,
+        /** The class code of a slot code: what a state's lock move names */
+        toClass,
+        /** For the layer below, which speaks in classes already */
+        classCode,
+        indexOfClasses,
         labelOf: (code) => Math.floor(code / G),
         gradeOf: (code) => (code % G) + 1,
     };
@@ -1397,27 +1597,31 @@ export function meetsTarget(modifiers, targets, need) {
 
 /**
  * The value of rerolling from a state with one orb and keeping the better roll each time:
- * the least x with x = cost + Σ p·min(x, V(s')), over outcome lists (state, p) with a weight each.
+ * the least x with x = cost + Σ p·min(x, V(s')), over ranges of outcome pairs (state, p) with a weight each.
  */
 function fixedPoint(V, cost, lists) {
-    const outcomes = [];
-    for (const [out, weight] of lists) {
-        for (let r = 0; r < out.length; r += 2) {
-            const value = V[out[r]];
-            if (Number.isFinite(value)) outcomes.push([value, out[r + 1] * weight]);
-        }
-    }
-    outcomes.sort((a, b) => a[0] - b[0]);
-    let num = cost;
-    let den = 0;
+    // Keep every outcome, then only those cheaper than the answer so far, until none drops out: a few plain passes,
+    // each no higher than the one before, where sorting every outcome was a fifth of a large solve
     let best = Infinity;
-    for (const [value, p] of outcomes) {
-        if (den > 0 && value >= num / den) break;
-        num += p * value;
-        den += p;
+    let kept = -1;
+    for (;;) {
+        let num = cost;
+        let den = 0;
+        let count = 0;
+        for (const [pairs, from, to, weight] of lists) {
+            for (let r = from; r < to; r++) {
+                const value = V[pairs.a[r]];
+                if (!(value < best)) continue;
+                const p = pairs.b[r] * weight;
+                num += p * value;
+                den += p;
+                count++;
+            }
+        }
+        if (count === kept || !(den > 0)) return best;
+        kept = count;
         best = Math.min(best, num / den);
     }
-    return best;
 }
 
 /**
@@ -1575,14 +1779,10 @@ export function advise(solution, talisman, targets, need) {
         }
         // A line that meets its slot is rerolled unlocked only when locking it is shown to cost more
         // How often a roll is worth keeping; the line is named only when every keeper carries one the talisman lacks
-        const have = lineCodes.reduce(
-            (mask, code) => (solution.labelOf(code) > 0 ? mask | (1 << solution.labelOf(code)) : mask),
-            0
-        );
-        const shared = solution.keepMask[index] & ~have;
-        const common = [];
-        for (let label = 1; label <= wanted.length; label++)
-            if (shared & (1 << label)) common.push(wanted[label - 1].hrid);
+        const have = new Set(lineCodes.map(solution.labelOf));
+        const whole = solution.keepMask[index];
+        const { classOf } = wantedClasses(wanted);
+        const common = wanted.filter((_, i) => whole & (1 << classOf[i]) && !have.has(i + 1)).map((w) => w.hrid);
         move.keepChance = solution.keepChance[index];
         if (common.length === 1) move.keepLineHrid = common[0];
         const lockFirst = lockFirstValue(solution, modifiers, lineCodes, lockIndex);
@@ -1602,7 +1802,7 @@ export function advise(solution, talisman, targets, need) {
         return { status: 'move', move, value, counts, ...(lockFirst ? { lockFirst } : {}), ...extra };
     }
     if (type === 3) {
-        const line = lineCodes.findIndex((code, i) => code === arg && i !== lockIndex);
+        const line = lineCodes.findIndex((code, i) => solution.toClass(code) === arg && i !== lockIndex);
         return {
             status: 'move',
             move: { kind: 'lock', itemHrid: solution.problem.binding?.hrid, modifierHrid: modifiers[line]?.hrid },

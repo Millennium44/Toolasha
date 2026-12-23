@@ -68,6 +68,15 @@ const SCENARIOS = [
         talisman: talismanRow(1, [line('armor', 1), line('physical_amplify', 3), line('smite', 1)]),
     },
     {
+        name: 'any 3 of 10',
+        targets: Object.values(REROLL_MODIFIERS)
+            .filter((d) => d.talismanTypeHrid === COMBAT && d.weight === 1)
+            .slice(0, 10)
+            .map((d, i) => ({ hrid: d.hrid, minGrade: i < 7 ? 3 : 2 })),
+        need: 3,
+        talisman: talismanRow(1, [line('smite', 1), line('echo', 2), line('fortify', 1)]),
+    },
+    {
         name: 'one required, any 2 of 3',
         targets: [want('armor', 3, { required: true }), want('ability_damage', 2), want('critical_rate', 2)],
         need: 2,

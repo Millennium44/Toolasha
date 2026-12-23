@@ -9,6 +9,7 @@ import {
     MAX_WANTED_LINES,
     meetsTarget,
     normalizeTarget,
+    targetStates,
     solveSteps,
     solve,
 } from './talisman-reroll-solver.js';
@@ -154,7 +155,7 @@ describe('buildProblem with required lines', () => {
             .filter((h) => REROLL_MODIFIERS[h].talismanTypeHrid === COMBAT && REROLL_MODIFIERS[h].weight > 0)
             .slice(0, MAX_WANTED_LINES + 1);
         const pool = names.map((hrid) => ({ hrid, minGrade: 1 }));
-        expect(problemFor(pool, 2, 4)).toMatchObject({ status: 'impossible', reason: 'poolTooLarge', max: 6 });
+        expect(problemFor(pool, 2, 4)).toMatchObject({ status: 'impossible', reason: 'poolTooLarge', max: 10 });
     });
 });
 
@@ -206,14 +207,14 @@ describe('solving with required lines', () => {
 });
 
 describe('the largest pool', () => {
-    test('six wanted lines (the keep-mask bit limit) solve, with a required pair and K 4', () => {
+    test('ten wanted lines solve, with a required pair and K 4', () => {
         const names = Object.keys(REROLL_MODIFIERS)
             .filter((h) => REROLL_MODIFIERS[h].talismanTypeHrid === COMBAT && REROLL_MODIFIERS[h].weight > 0)
             .slice(0, MAX_WANTED_LINES);
         const pool = names.map((hrid, i) => ({ hrid, minGrade: 2, ...(i < 2 ? { required: true } : {}) }));
         const built = problemFor(pool, 4, 4);
         expect(built.status).toBe('ok');
-        expect(built.problem).toMatchObject({ m: 6, need: 4 });
+        expect(built.problem).toMatchObject({ m: 10, need: 4, G: 6 });
         const solution = solve(built.problem);
         const holds = (list) =>
             talismanRow(
@@ -240,30 +241,49 @@ describe('the state ceiling', () => {
         .filter((h) => REROLL_MODIFIERS[h].talismanTypeHrid === COMBAT && REROLL_MODIFIERS[h].weight > 0)
         .slice(0, MAX_WANTED_LINES);
     const poolOf = (count, minGrade) => names.slice(0, count).map((hrid) => ({ hrid, minGrade }));
+    // Every line its own kind: a grade each, from G6 down, and the seventh a required one
+    const mixed = (count) =>
+        names
+            .slice(0, count)
+            .map((hrid, i) => (i < 6 ? { hrid, minGrade: 6 - i } : { hrid, minGrade: 1, required: true }));
 
-    test('six lines at G6 on four lines is refused with the numbers; five lines at G6 is allowed', () => {
-        expect(MAX_STATES).toBe(150000);
-        expect(problemFor(poolOf(6, 6), 4, 4)).toMatchObject({
+    test('seven kinds of line up to G6 on four lines are refused with the numbers; six are allowed', () => {
+        expect(MAX_STATES).toBe(300000);
+        expect(problemFor(mixed(7), 4, 4)).toMatchObject({
             status: 'impossible',
             reason: 'tooManyStates',
-            rollable: 6,
-            states: 289290,
+            rollable: 7,
+            states: 538902,
             max: MAX_STATES,
         });
-        const five = problemFor(poolOf(5, 6), 4, 4);
-        expect(five.status).toBe('ok');
-        expect(countStates(4, 5, five.problem.G)).toBe(140442);
+        const six = problemFor(mixed(6), 4, 4);
+        expect(six.status).toBe('ok');
+        expect(countStates(4, 6, six.problem.G)).toBe(289290);
     });
 
     test('a lower grade clamps the space under the ceiling instead of refusing', () => {
         expect(problemFor(poolOf(6, 4), 4, 4).status).toBe('ok');
-        expect(effectiveStates(4, 6, 2, 6)).toEqual({ G: 3, states: countStates(4, 6, 3) });
+        expect(effectiveStates(4, 6, 2, 6)).toEqual({ G: 4, states: countStates(4, 6, 4) });
         // Never clamped below the highest minimum grade
         expect(effectiveStates(4, 6, 6, 6).G).toBe(6);
     });
 
+    test('lines the solver cannot tell apart are counted, and enumerated, as one kind', () => {
+        const ten = problemFor(poolOf(10, 6), 4, 4);
+        expect(ten.status).toBe('ok');
+        expect(ten.problem).toMatchObject({ G: 6, gradeClamped: false });
+        expect(countStates(4, [10], 6)).toBe(5733);
+        expect(targetStates(4, poolOf(10, 6), REROLL_MODIFIERS, 6)).toEqual({ G: 6, states: 5733 });
+        // A required line and a lower grade are kinds of their own; the count is what a solve enumerates
+        const pool = [{ ...poolOf(1, 3)[0], required: true }, ...poolOf(5, 3).slice(1), want('smite', 3)];
+        pool[4] = { ...pool[4], minGrade: 2 };
+        const { G, states } = targetStates(2, pool, REROLL_MODIFIERS, 6);
+        expect(states).toBe(countStates(2, [1, 3, 1, 1], G));
+        expect(solutionFor(pool, 2, 2).stateCount).toBe(states);
+    });
+
     test('the solver yields while it enumerates: the first slice is a small part of a 59,958-state problem', () => {
-        const built = problemFor(poolOf(4, 6), 4, 4);
+        const built = problemFor(mixed(4), 4, 4);
         const run = solveSteps(built.problem);
         let yields = 0;
         let step = run.next();

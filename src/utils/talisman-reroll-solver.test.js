@@ -20,11 +20,12 @@ const SKILLING = '/talisman_types/skilling';
 const VALUE_WEIGHTS = Object.fromEntries(Object.entries(ORB_ITEMS).map(([hrid, item]) => [hrid, item.sellPrice]));
 const BINDING = TALISMAN_INFO.lockInputItemHrid;
 
-function problemFor(targets, lineCount, { type = COMBAT, weights = VALUE_WEIGHTS } = {}) {
+function problemFor(targets, lineCount, { type = COMBAT, weights = VALUE_WEIGHTS, need } = {}) {
     return buildProblem({
         talismanTypeHrid: type,
         lineCount,
         targets,
+        need,
         info: TALISMAN_INFO,
         modifierDetailMap: REROLL_MODIFIERS,
         weights,
@@ -44,6 +45,18 @@ function solutionFor(targets, lineCount, options = {}) {
 
 const line = (name, grade) => ({ hrid: M(name), grade });
 
+describe('orbs that do the same thing at the same price', () => {
+    test('the advice names the same one whatever the price', () => {
+        const targets = [{ hrid: M('ability_damage'), minGrade: 3 }];
+        const row = talismanRow(1, [line('melee_evasion', 1), line('melee_accuracy', 1)]);
+        const named = [1, 3, 7, 1000, 1234.5, 5000, 99999].map((price) => {
+            const weights = Object.fromEntries(Object.keys(VALUE_WEIGHTS).map((hrid) => [hrid, price]));
+            return advise(solutionFor(targets, 2, { weights }), row, targets).move.itemHrid;
+        });
+        expect(new Set(named).size).toBe(1);
+    });
+});
+
 describe('game data reading', () => {
     test('a cap cuts the measured curve and renormalizes', () => {
         const capped = gradeOdds(4);
@@ -58,8 +71,12 @@ describe('game data reading', () => {
         expect(small.problem).toMatchObject({ G: 6, gradeClamped: false });
         expect(countStates(3, 1, 6)).toBeLessThanOrEqual(CLAMP_STATE_LIMIT);
         const large = problemFor(
-            ['armor', 'ability_damage', 'smite', 'ability_haste'].map((name) => ({ hrid: M(name), minGrade: 5 })),
-            4
+            ['armor', 'ability_damage', 'smite', 'ability_haste', 'critical_rate'].map((name, i) => ({
+                hrid: M(name),
+                minGrade: 5 - i,
+            })),
+            4,
+            { need: 4 }
         );
         expect(large.problem).toMatchObject({ G: 5, gradeClamped: true });
         // The count matches the states the solver enumerates

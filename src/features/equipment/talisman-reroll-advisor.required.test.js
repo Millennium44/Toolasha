@@ -136,7 +136,7 @@ const POOL4 = [
 describe('the required checkbox', () => {
     test('every row has one, unticked; ticking one stores the flag on that line only', () => {
         openWindow(talismanRow(1, BLANK));
-        expect(requiredBoxes()).toHaveLength(6);
+        expect(requiredBoxes()).toHaveLength(10);
         expect(requiredBoxes().every((b) => !b.checked)).toBe(true);
         pick(0, M('armor'), 3);
         pick(1, M('melee_evasion'), 3);
@@ -211,6 +211,44 @@ describe('the required checkbox', () => {
     });
 });
 
+describe('ten line rows, shown as they are needed', () => {
+    const shown = () =>
+        [...panel().querySelectorAll('.toolasha-reroll-advisor-type')].filter(
+            (select) => select.parentElement.style.display !== 'none'
+        ).length;
+    const TEN = Object.values(REROLL_MODIFIERS)
+        .filter((d) => d.talismanTypeHrid === '/talisman_types/combat' && d.weight === 1)
+        .slice(0, 10)
+        .map((d) => ({ hrid: d.hrid, minGrade: 6 }));
+
+    test('six to start, one empty row past the last filled one, and back to six on Clear', () => {
+        openWindow(talismanRow(1, BLANK));
+        expect(shown()).toBe(6);
+        pick(5, TEN[5].hrid, 3);
+        expect(shown()).toBe(7);
+        pick(6, TEN[6].hrid, 3);
+        expect(shown()).toBe(8);
+        // Emptying a row in the middle hides nothing below it that is filled
+        pick(5, '', 1);
+        expect(shown()).toBe(8);
+        panel().querySelector('.toolasha-reroll-advisor-clear').click();
+        expect(shown()).toBe(6);
+    });
+
+    test('ten lines at G6 are taken, shown, kept over a redraw and planned', () => {
+        openWindow(talismanRow(5, BLANK));
+        expect(setRerollTarget(5, TEN, 2)).toBe(true);
+        vi.runAllTimers();
+        expect(shown()).toBe(10);
+        expect(feature.getTargets({ id: 5 })).toEqual(TEN);
+        expect(needSelect().options).toHaveLength(10);
+        expect(panel().querySelector('.toolasha-reroll-advisor-move').textContent).toMatch(/^Next: /);
+        expect(TEN.map((t) => t.hrid)).toEqual(
+            [...panel().querySelectorAll('.toolasha-reroll-advisor-type')].map((select) => select.value)
+        );
+    });
+});
+
 describe('aimAt with required lines', () => {
     test('the flag and K are kept and shown, and a talisman not owned keeps nothing', () => {
         openWindow(talismanRow(5, BLANK));
@@ -219,19 +257,19 @@ describe('aimAt with required lines', () => {
         vi.runAllTimers();
         expect(feature.getTargets({ id: 5 })).toEqual(pool);
         expect(feature.getNeed({ id: 5 })).toBe(3);
-        expect(requiredBoxes().map((b) => b.checked)).toEqual([true, true, false, false, false, false]);
+        expect(requiredBoxes().map((b) => b.checked)).toEqual([true, true, ...new Array(8).fill(false)]);
         expect(needSelect().value).toBe('3');
         expect(setRerollTarget(999, pool, 3)).toBe(false);
         expect(feature.getTargets({ id: 999 })).toEqual([]);
     });
 
-    test('a flag other than true is dropped; six lines are taken, a seventh is not', () => {
+    test('a flag other than true is dropped; ten lines are taken, an eleventh is not', () => {
         openWindow(talismanRow(5, BLANK));
         const names = Object.keys(REROLL_MODIFIERS).filter((h) => REROLL_MODIFIERS[h].weight > 0);
-        const seven = names.slice(0, 7).map((hrid, i) => ({ hrid, minGrade: 1, required: i === 0 ? 'yes' : false }));
-        setRerollTarget(5, seven, 2);
+        const eleven = names.slice(0, 11).map((hrid, i) => ({ hrid, minGrade: 1, required: i === 0 ? 'yes' : false }));
+        setRerollTarget(5, eleven, 2);
         const kept = feature.getTargets({ id: 5 });
-        expect(kept).toHaveLength(6);
+        expect(kept).toHaveLength(10);
         expect(kept.some((t) => 'required' in t)).toBe(false);
     });
 });
@@ -249,19 +287,21 @@ describe('describeAdvice for required lines', () => {
 
     test('a pool over the limit', () => {
         const text = describeAdvice(
-            { build: { status: 'impossible', reason: 'poolTooLarge', rollable: 7, max: 6 } },
+            { build: { status: 'impossible', reason: 'poolTooLarge', rollable: 11, max: 10 } },
             names
         );
-        expect(text.move).toContain('at most 6');
+        expect(text.move).toContain('at most 10');
     });
 });
 
 describe('describeAdvice for a pool over the state ceiling', () => {
-    test('says to drop a line or lower a grade', () => {
+    test('says to use fewer different grades or drop a line', () => {
         const text = describeAdvice(
             { build: { status: 'impossible', reason: 'tooManyStates', rollable: 6, states: 289290, max: 150000 } },
             { item: (h) => h, modifier: (h) => h, lineCount: 4 }
         );
-        expect(text.move).toBe('Not reachable. Too many lines at this grade (6 lines): drop a line or lower a grade.');
+        expect(text.move).toBe(
+            'Not reachable. Too many different kinds of line to plan (6 lines): give more of them the same grade, or drop a line.'
+        );
     });
 });

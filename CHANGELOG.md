@@ -310,6 +310,12 @@ After an item is queued, the Queue alchemy panel shows what comes next and opens
 
 An order book or View All Enhancement Levels table already on screen kept its old Profit/h figures after you changed a Buy or Sell setting, until prices next moved. It now redraws right away.
 
+### Reroll advisor: up to ten wanted lines
+
+- Pick up to ten lines instead of six, as many as a Focus Orb takes. More rows appear as you fill them, and Suggest can offer up to ten too.
+- Lines at the same grade are planned together, so six or more at G6 now get an answer instead of "Not reachable".
+- Planning is two to three times faster, and four different lines are now worked out exactly, Mutation Orbs included. Some costs shown for large targets change slightly because of it.
+
 ### Reroll advisor: suggested lines and a luck range
 
 - Suggest fills in the lines from your last talisman line ranking and says what it was measured for and how old it is.

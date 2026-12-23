@@ -1,6 +1,13 @@
 import { describe, test, expect } from 'vitest';
 import { TALISMAN_INFO, REROLL_MODIFIERS, ORB_ITEMS, talismanRow } from '../__fixtures__/talisman-reroll.js';
-import { OrbCostSolver, freshCores, freshTalismanCost, referenceOrb, solveShape } from './talisman-orb-costs.js';
+import {
+    OrbCostSolver,
+    freshCores,
+    freshTalismanCost,
+    referenceOrb,
+    solutionLimitFields,
+    solveShape,
+} from './talisman-orb-costs.js';
 import { encodeLines } from './talisman-reroll-solver.js';
 
 const COMBAT = '/talisman_types/combat';
@@ -171,23 +178,34 @@ describe('freshTalismanCost against a hand enumeration', () => {
 });
 
 describe('every cost carries the solver limits', () => {
-    test('a four-line G3 target clamps grades and leaves Mutation out: both said, as an upper bound', async () => {
+    // Four kinds of line, one a Special: the most states a whole-target cost can have
+    const FOUR_KINDS = ['armor', 'critical_damage', 'critical_rate', 'smite'].map((k, i) => ({
+        hrid: H(k),
+        minGrade: [3, 2, 1, 3][i],
+    }));
+    const JUNK = talismanRow(1, [line('armor', 1), line('tenacity', 1), line('max_hitpoints', 1), line('hp_regen', 1)]);
+
+    test('four kinds of line are solved exactly: every grade, Mutation weighed, no upper bound', async () => {
         const s = solver();
-        const targets = ['armor', 'critical_damage', 'critical_rate', 'tenacity'].map((k) => ({
-            hrid: H(k),
-            minGrade: 3,
-        }));
-        const fresh = await s.freshCost(COMBAT, targets);
-        expect(fresh.limits.gradeClamped).toBe(true);
-        expect(fresh.limits.clampGrade).toBeLessThan(6);
-        expect(fresh.limits.mutationLeftOut).toBe(true);
+        const exact = { gradeClamped: false, clampGrade: 6, mutationLeftOut: false };
+        for (const cost of [await s.freshCost(COMBAT, FOUR_KINDS), await s.ownedCost(JUNK, FOUR_KINDS)]) {
+            expect(cost.limits).toEqual(exact);
+            expect(cost.upperBound).toBe(false);
+        }
+    });
+
+    test('a target past the limits says which and is an upper bound', async () => {
+        // A game with a seventh grade makes the same target too big to track every grade
+        const s = solver({ info: { ...TALISMAN_INFO, maxGrade: 7 } });
+        const fresh = await s.freshCost(COMBAT, FOUR_KINDS);
+        expect(fresh.limits).toMatchObject({ gradeClamped: true, mutationLeftOut: false });
+        expect(fresh.limits.clampGrade).toBeLessThan(7);
         expect(fresh.upperBound).toBe(true);
-        const owned = await s.ownedCost(
-            talismanRow(1, [line('armor', 1), line('tenacity', 1), line('max_hitpoints', 1), line('hp_regen', 1)]),
-            targets
-        );
-        expect(owned.limits.gradeClamped).toBe(true);
-        expect(owned.upperBound).toBe(true);
+        expect(solutionLimitFields({ problem: { G: 6 }, mutationUsed: false })).toEqual({
+            gradeClamped: false,
+            clampGrade: 6,
+            mutationLeftOut: true,
+        });
     });
 
     test('a one-line target is solved exactly: no limits', async () => {

@@ -539,7 +539,7 @@ describe('Suggest', () => {
         );
         // The advice follows the new target
         vi.runAllTimers();
-        expect(q('move').textContent).not.toBe('Pick up to six lines you want.');
+        expect(q('move').textContent).not.toBe('Pick up to ten lines you want.');
     });
 
     test('at most one Special in the pool and never more lines than the talisman holds', async () => {
