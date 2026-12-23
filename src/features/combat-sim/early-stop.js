@@ -55,12 +55,13 @@ export function canStopEarly(candidate) {
 }
 
 /**
- * Whether a run used any running cost that nothing priced, or one priced on an estimate.
+ * Whether a run's profit leaves something out or rests on an estimate: a drop, consumable or key nothing priced, or a
+ * running cost priced on an estimate. A drop with no price counts as zero, so finding more of it never shows as a gain.
  * @param {Object|null|undefined} metrics - `computeMetrics` of the run
  * @returns {boolean}
  */
-export function hasUncertainCost(metrics) {
-    return Boolean(metrics?.unpricedCost?.length || metrics?.estimatedCost?.length);
+export function hasUncertainProfit(metrics) {
+    return Boolean(metrics?.unpriced?.length || metrics?.unpricedCost?.length || metrics?.estimatedCost?.length);
 }
 
 /**
@@ -80,9 +81,9 @@ export function hasUncertainCost(metrics) {
  */
 export function isClearLoser({ row, base, fullBaseline, playerHrid }) {
     if (!row || !canStopEarly(row.candidate) || !Number.isFinite(row.cost)) return false;
-    // A running cost that is unpriced or estimated can hide a gain
+    // A cost that is unpriced or estimated, or a drop with no price, can hide a gain
     if (row.costUnpriced?.length || row.costEstimated?.length) return false;
-    if (hasUncertainCost(base?.metrics) || hasUncertainCost(row.metrics)) return false;
+    if (hasUncertainProfit(base?.metrics) || hasUncertainProfit(row.metrics)) return false;
     for (const key of READ_METRICS) {
         if (!Number.isFinite(row.metrics?.[key]) || !Number.isFinite(base?.metrics?.[key])) return false;
     }

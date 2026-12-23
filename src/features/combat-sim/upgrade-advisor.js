@@ -51,7 +51,7 @@ import {
 
 export { abilitySlotUnlocks };
 import { profitScale } from './trigger-tuning.js';
-import { earlyStopShortHours, canStopEarly, isClearLoser, hasUncertainCost } from './early-stop.js';
+import { earlyStopShortHours, canStopEarly, isClearLoser, hasUncertainProfit } from './early-stop.js';
 import { bestGearForSkill, describeSkillingUpgrade } from './skilling-gear-candidates.js';
 import { deriveSeed, randomSeed } from './engine/rng.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
@@ -6364,11 +6364,11 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // Calculate baseline metrics
     const baselineMetrics = computeMetrics(baselineResult, gameData, playerHrid, hours, { priceCache, saleTaxRate });
     // Quick runs only for a build that does not die (see early-stop.js), and none when nothing could be ruled out
-    // against them: a running cost the baseline could not price for certain leaves every row unjudged. This run's own
-    // full baseline is always finished here, resumed runs and All players included. Dropped from the
-    // plan before time left is next reported
+    // against them: a drop or running cost the baseline could not price for certain leaves every row unjudged. This
+    // run's own full baseline is always finished here, resumed runs and All players included. Dropped from the plan
+    // before time left is next reported
     const baselineAllowsQuick =
-        !(Number(baselineResult.deaths?.[playerHrid]) > 0) && !hasUncertainCost(baselineMetrics);
+        !(Number(baselineResult.deaths?.[playerHrid]) > 0) && !hasUncertainProfit(baselineMetrics);
     const quickRuns = anyMayStop && baselineAllowsQuick;
     if (anyMayStop && !quickRuns) {
         work.cancel('short:baseline', shortUnits);

@@ -105,6 +105,8 @@ describe('isClearLoser', () => {
         ['an unpriced cost in the candidate', ({ row }) => (row.metrics.unpricedCost = ['/items/cake'])],
         ['an estimated cost in the baseline', ({ base }) => (base.metrics.estimatedCost = ['/items/cake'])],
         ['an estimated cost in the candidate', ({ row }) => (row.metrics.estimatedCost = ['/items/cake'])],
+        ['an unpriced drop in the baseline', ({ base }) => (base.metrics.unpriced = ['/items/rare_drop'])],
+        ['an unpriced drop in the candidate', ({ row }) => (row.metrics.unpriced = ['/items/rare_drop'])],
         ['fewer deaths than the short baseline', ({ row }) => (row.deltas.deaths = -100)],
         ['no purchase price', ({ row }) => (row.cost = null)],
         ['an unread metric', ({ row }) => (row.metrics.dps = NaN)],

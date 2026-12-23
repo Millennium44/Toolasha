@@ -454,6 +454,13 @@ describe('stopping clear losers early', () => {
         expect(result.results.some((r) => r.stoppedEarly)).toBe(false);
     });
 
+    test('an unpriced drop in the baseline runs everything in full, with no short sim', async () => {
+        revenueExtra = { unpricedDrops: ['/items/mystery_drop'] };
+        const result = await run();
+        expect(new Set(runs().map(([h]) => h))).toEqual(new Set([96]));
+        expect(result.results.some((r) => r.stoppedEarly)).toBe(false);
+    });
+
     test('a short run that came back after Stop is dropped, not judged', async () => {
         let stopped = false;
         runSimulation.mockImplementation(async ({ playerDTOs, hours }) => {
