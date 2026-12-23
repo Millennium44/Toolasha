@@ -685,7 +685,8 @@ describe('reading the plan', () => {
         await goalPlannerPanel.refresh();
 
         const clipped = [...document.querySelectorAll('#toolasha-goal-planner-panel *')].filter(
-            (element) => element.style.textOverflow === 'ellipsis'
+            // The header's one-line status is not part of the plan, and carries its text in its title
+            (element) => element.style.textOverflow === 'ellipsis' && element !== goalPlannerPanel.statusEl
         );
         expect(clipped).toEqual([]);
     });
