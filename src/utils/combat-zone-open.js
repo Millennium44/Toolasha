@@ -153,6 +153,7 @@ import {
     TILE_SELECTOR,
 } from './action-panel-helper.js';
 import { setReactInputValue } from './react-input.js';
+import { getIconHref } from './game-lookups.js';
 import { waitForElement } from './dom.js';
 import { GAME } from './selectors.js';
 
@@ -584,14 +585,21 @@ async function ensureZoneListShowing(characterId) {
  * other skill-screen tile is (`resolveActionTile`), which reads the tile's
  * own rendered name and looks that up to an action hrid, rather than
  * comparing display-name text against `zoneHrid`'s name a second time here.
+ *
+ * A zone with one monster draws that monster's icon rather than an action icon,
+ * so with a translated tile name neither lookup names it; its monster does.
  * @param {HTMLElement} zoneList
  * @param {string} zoneHrid
  * @returns {HTMLElement[]}
  */
 function findZoneTiles(zoneList, zoneHrid) {
-    return Array.from(zoneList.querySelectorAll(TILE_SELECTOR)).filter(
-        (tile) => resolveActionTile(tile).actionHrid === zoneHrid
-    );
+    const spawns = dataManager.getActionDetails(zoneHrid)?.combatZoneInfo?.fightInfo?.randomSpawnInfo?.spawns;
+    const monster = spawns?.length === 1 ? spawns[0].combatMonsterHrid?.split('/').pop() : null;
+    return Array.from(zoneList.querySelectorAll(TILE_SELECTOR)).filter((tile) => {
+        const { actionHrid } = resolveActionTile(tile);
+        if (actionHrid) return actionHrid === zoneHrid;
+        return Boolean(monster) && getIconHref(tile, 'combat_monsters_sprite')?.split('#')[1] === monster;
+    });
 }
 
 /**

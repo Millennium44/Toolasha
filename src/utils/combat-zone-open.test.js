@@ -823,6 +823,52 @@ describe('openCombatZoneAtTier — in-combat (Battle view, no Combat Zones list)
         }
     });
 
+    test('game in another language: a one-monster zone opens off its monster icon and the panel fiber', async () => {
+        vi.useFakeTimers();
+        const data = buildGameData([{ hrid: '/actions/combat/fly', name: 'Fly' }]);
+        data.actionDetailMap['/actions/combat/fly'].combatZoneInfo = {
+            fightInfo: { randomSpawnInfo: { spawns: [{ combatMonsterHrid: '/monsters/fly' }] } },
+        };
+        dataManager.initClientData = data;
+        globalThis.localStorage.setItem('i18nextLng', 'zh');
+        const root = document.createElement('div');
+        root.id = 'root';
+        document.body.appendChild(root);
+
+        try {
+            const tabs = buildCombatPageTabs(['战斗区域', '战斗 #8'], '战斗 #8');
+            vi.spyOn(itemNavigation, 'navigateToAction').mockImplementation(() => {
+                tabs['战斗区域'].addEventListener('click', () => {
+                    const { tiles } = buildZoneList([{ hrid: '/actions/combat/fly', name: '苍蝇' }]);
+                    const tile = tiles['/actions/combat/fly'];
+                    tile.insertAdjacentHTML(
+                        'beforeend',
+                        '<svg><use href="/combat_monsters_sprite.cf.svg#fly"></use></svg>'
+                    );
+                    tile.addEventListener('click', () => {
+                        const { panel } = buildPanel('苍蝇', 0);
+                        root._reactRootContainer = {
+                            current: {
+                                memoizedProps: { actionDetail: { hrid: '/actions/combat/fly' } },
+                                child: { stateNode: panel },
+                            },
+                        };
+                        const held = root._reactRootContainer.current;
+                        held.child.return = held;
+                    });
+                });
+                return true;
+            });
+
+            const resultPromise = openCombatZoneAtTier('/actions/combat/fly', 0);
+            await vi.advanceTimersByTimeAsync(ZONE_LIST_WAIT_MS * 2);
+
+            expect(await resultPromise).toEqual({ opened: true, tierConfirmed: true, filled: false });
+        } finally {
+            globalThis.localStorage.removeItem('i18nextLng');
+        }
+    });
+
     test('matches the tab by label case-insensitively', async () => {
         vi.useFakeTimers();
         dataManager.initClientData = buildGameData([{ hrid: '/actions/combat/aqua', name: 'Aqua Planet' }]);
