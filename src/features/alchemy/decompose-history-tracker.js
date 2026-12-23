@@ -504,7 +504,10 @@ class DecomposeHistoryTracker {
         // item with no baseline (the first message of a session that did not
         // start from the queue) reads as "at least one".
         let successCount = 0;
-        for (const [outputItemHrid, delta] of deltasByItem(outputRows, this.seededHrids)) {
+        const deltaByHrid = deltasByItem(outputRows, this.seededHrids);
+        // An enhanced item's level adds essence of its own, which the table's count knows nothing about
+        if (enhancementLevel > 0 && deltaByHrid.size > 1) deltaByHrid.delete(ENHANCING_ESSENCE_HRID);
+        for (const [outputItemHrid, delta] of deltaByHrid) {
             const expectedCount = expectedCountMap[outputItemHrid] || 1;
             const perActionYield = bulkMultiplier * expectedCount;
             let actions;
@@ -542,12 +545,13 @@ class DecomposeHistoryTracker {
         if (successCount > 0) {
             session.totalSuccesses += successCount;
 
+            const essenceRecorded = this.recordEnhancingEssence(session, enhancementLevel, noted);
             for (const entry of decomposeItems) {
+                // Already in: the stack's own gain holds the table's essence and the level's
+                if (essenceRecorded && entry.itemHrid === ENHANCING_ESSENCE_HRID) continue;
                 // Each success hands over bulkMultiplier × expectedCount items
                 this.addResult(session, entry.itemHrid, successCount * bulkMultiplier * (entry.count || 1));
             }
-
-            this.recordEnhancingEssence(session, enhancementLevel, validOutputHrids, noted);
         }
 
         // What the slot actually spent — whatever catalyst is in it, measured
@@ -623,24 +627,25 @@ class DecomposeHistoryTracker {
     /**
      * Record the Enhancing Essence an enhanced item's decompose yields.
      *
-     * It is not in `decomposeItems` — the amount scales with the enhancement
-     * level — so the output filter above never sees it, and a +10 decompose
-     * whose essence is most of its value was recorded as if it yielded only
-     * the base outputs. Read from the essence stack's own delta, and only where
+     * `decomposeItems` does not say — the amount scales with the enhancement
+     * level — so a +10 decompose whose essence is most of its value was
+     * recorded as if it yielded only the base outputs. An enhancer's own gear
+     * has essence in its table as well, and its stack gains both at once. Read from the essence stack's own delta, and only where
      * the ledger has a baseline for it: with none, the gain cannot be told apart
      * from the stack's whole total.
      *
      * @param {Object} session - The session, mutated
      * @param {number} enhancementLevel - The input's enhancement level
-     * @param {Set<string>} validOutputHrids - The item's `decomposeItems`
      * @param {Array<{row: Object, delta: number|null}>} noted - The folded ledger entries
+     * @returns {boolean} Whether the essence was recorded, the table's share included
      */
-    recordEnhancingEssence(session, enhancementLevel, validOutputHrids, noted) {
-        if (!(enhancementLevel > 0) || validOutputHrids.has(ENHANCING_ESSENCE_HRID)) return;
+    recordEnhancingEssence(session, enhancementLevel, noted) {
+        if (!(enhancementLevel > 0)) return false;
         const entries = noted.filter(({ row }) => row.itemHrid === ENHANCING_ESSENCE_HRID);
         const gained = deltasByItem(entries, this.seededHrids).get(ENHANCING_ESSENCE_HRID) ?? null;
-        if (gained === null || gained <= 0) return;
+        if (gained === null || gained <= 0) return false;
         this.addResult(session, ENHANCING_ESSENCE_HRID, gained);
+        return true;
     }
 
     /**

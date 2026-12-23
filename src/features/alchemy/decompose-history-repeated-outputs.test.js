@@ -117,3 +117,34 @@ describe('an output the table lists twice', () => {
         expect(session.results[BASIC]).toMatchObject({ count: 9, totalValue: 9000 });
     });
 });
+
+describe('Enhancing Essence from the table and from the level', () => {
+    test('an enhanced item records all of it, and a failure stays a failure', async () => {
+        await start(TOP, 14, [stack('p', TOP, 2), stack('t', THREAD, 0), stack('e', ESSENCE, 1000)]);
+        // Two attempts, one success: 140,000 from the table and 180,000 more from the level
+        await complete(TOP, 14, 2, [stack('p', TOP, 0), stack('t', THREAD, 8), stack('e', ESSENCE, 321000)]);
+
+        const session = tracker.activeSession;
+        expect(session.totalSuccesses).toBe(1);
+        expect(session.results[THREAD].count).toBe(8);
+        expect(session.results[ESSENCE].count).toBe(320000);
+    });
+
+    test('at +0 the table alone is counted', async () => {
+        await start(TOP, 0, [stack('p', TOP, 2), stack('t', THREAD, 0), stack('e', ESSENCE, 1000)]);
+        await complete(TOP, 0, 2, [stack('p', TOP, 0), stack('t', THREAD, 8), stack('e', ESSENCE, 141000)]);
+
+        const session = tracker.activeSession;
+        expect(session.totalSuccesses).toBe(1);
+        expect(session.results[ESSENCE].count).toBe(140000);
+    });
+
+    test('with no baseline for the essence stack the table count is recorded once', async () => {
+        game.inventory = null;
+        game.actions = [action(TOP, 5, 0)];
+        await tracker.handleActionsUpdated();
+        await complete(TOP, 5, 1, [stack('t', THREAD, 8), stack('e', ESSENCE, 141000)]);
+
+        expect(tracker.activeSession.results[ESSENCE].count).toBe(140000);
+    });
+});
