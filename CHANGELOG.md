@@ -10,6 +10,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 - Importing a friend's or your other device's run file skips the runs you already have, even when the two were timed a few seconds apart, and says how many were already there.
 - Backfill from chat no longer records a run a second time after its opening key count was missed, or saves a run of zero length.
+- A zero-length run saved earlier no longer blocks the real one or counts as your fastest clear.
 
 ### Upgrade searches stop clear losers early
 
