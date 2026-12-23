@@ -641,6 +641,7 @@ class NetworthHistory {
         try {
             for (let pass = 0; pass < 3; pass += 1) {
                 await initExclusions();
+                if (this._generation !== generation || this.characterId !== characterId) return;
                 try {
                     await this.networthFeature?.waitForContainers?.();
                 } catch (error) {

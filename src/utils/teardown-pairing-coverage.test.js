@@ -342,6 +342,9 @@ const KNOWN_SAFE = {
         'registry owns; the catalyst mark only makes sure it is up, because essence and crate drops read as ' +
         'unpriced without it, and redraws on its `expected_value_initialized` event. It shares one in-flight start ' +
         'between callers and holds price-derived caches it invalidates itself, not character data.',
+    'src/features/networth/index.js#expectedValueCalculator':
+        'Same as task-profit-display: a registered feature (`entrypoint.js` key `expectedValueCalculator`) the ' +
+        'registry owns. The history only joins the pass in flight, and re-checks its generation before asking.',
     'src/features/alchemy/alchemy-profit-display.js#expectedValueCalculator':
         'Same as task-profit-display: a registered feature (`entrypoint.js` key `expectedValueCalculator`) the ' +
         'registry owns; the Profitability panel only makes sure it is up before pricing essence and crate ' +

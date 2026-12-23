@@ -250,6 +250,14 @@ class NetworthFeature {
     }
 
     /**
+     * The chest calculator's current pass, for a history reading that must not be taken without it.
+     * @returns {Promise<boolean>} Settles when the pass does
+     */
+    waitForContainers() {
+        return expectedValueCalculator.initialize();
+    }
+
+    /**
      * Recalculate networth and update displays.
      *
      * One run at a time, plus at most one rerun queued behind it. The cooldown path, the price-update debounce,
@@ -263,18 +271,6 @@ class NetworthFeature {
      * is published". A chain that ends without publishing (offline, torn down) settles everyone left.
      *
      * @returns {Promise<void>}
-     */
-    /**
-     * The chest calculator's current pass, for a history reading that must not be taken without it.
-     * @returns {Promise<boolean>} Settles when the pass does
-     */
-    waitForContainers() {
-        return expectedValueCalculator.initialize();
-    }
-
-    /**
-     * Recalculate net worth and redraw.
-     * @returns {Promise<void>} Settles once a run covering this call is published
      */
     recalculate() {
         if (!connectionState.isConnected()) {

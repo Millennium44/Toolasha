@@ -13,6 +13,7 @@ import { describe, expect, test } from 'vitest';
 import { analyze } from './check-bundle-sharing.mjs';
 
 describe('bundle sharing pre-check', () => {
+    // Walks every bundle's imports: a second or two alone, past the 5 s default beside a full suite
     test('no module is duplicated across production bundles without sharing or an allowlist entry', async () => {
         const { violations, foreignCopies, unownedCopies, routedMisuse } = await analyze();
         const lines = [
@@ -40,5 +41,5 @@ describe('bundle sharing pre-check', () => {
             ),
         ];
         expect(lines, `\n${lines.join('\n')}\nSee scripts/check-bundle-sharing.mjs for the full rules.\n`).toEqual([]);
-    });
+    }, 30000);
 });
