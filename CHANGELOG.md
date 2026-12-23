@@ -88,6 +88,10 @@ Simulations finish about 1.5 to 2 times faster with exactly the same results. Th
 
 On a busy page the game could ignore the walk's Buy press, and the walk moved on as if the item was bought. It now waits for the game to confirm each purchase, and offers again one that did not go through. Bulk Sell does the same for sales.
 
+### Shop Max fills the full amount
+
+With a quantity already typed, the shop's Max button filled too little, and pressing it twice could fill almost nothing. It now fills everything you can afford.
+
 ### Every chest you open is counted
 
 Opening chests one at a time lost any opening that paid exactly what an earlier one did. Chest history, chest luck and chest income now count them all. Openings missed before this cannot be recovered.
@@ -249,6 +253,12 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 - Turning dungeon task icons on or off applies at once, and your saved task filters load without Task Sorter.
 - Sorting an already sorted task board no longer moves the cards.
 
+### Leaderboard ranks and sorting
+
+- You are no longer counted twice in the rate medals, which pushed slower players down a place.
+- Sorting moves the first row too when you are not on the board, and a column sorts highest first again after the board updates.
+- Reopening a board fills the rate columns for players new to it.
+
 ### Build score, hidden gear and exports
 
 - Refining a Sinister Cape, Enchanted Cloak or Chimerical Quiver no longer lowers your build score.
@@ -280,6 +290,15 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 - Output totals include essences in non-English games.
 
 <!-- shipped in 3.102.0 -->
+
+### More small fixes in the original panels
+
+- Risk of Ruin reads a trial count typed as 100,000 or 100k.
+- The dungeon tracker remembers that you closed the Run Chart.
+- Costly charms show their Exp/M instead of 0.00, and a trade that filled within a minute shows "< 1m".
+- Class guesses from shared profiles survive the next session.
+- Open panels keep their order after many clicks, and the Build Score link closes its panel on the first press.
+- A calculation no longer waits two minutes after a background worker fails.
 
 ### Talismans in the Combat Sim's Upgrade tab
 
