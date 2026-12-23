@@ -28,6 +28,35 @@ const idleReaper = createIdlePoolReaper(
 );
 
 /**
+ * Index an outcome list for drawing without walking it from the start. A chest's list holds 5,000
+ * samples, and a linear walk per draw ran long targets into the pool's task limit. The draw picks the
+ * same entry as drawFromDistribution() for every roll: the first whose running probability sum
+ * exceeds the roll, else the last. `guide[k]` is where that entry's search starts for rolls in
+ * [k / size, (k + 1) / size), with `size` a power of two so the slot is exact.
+ */
+function buildOutcomeIndex(distribution) {
+    const count = distribution.length;
+    const cumulative = new Float64Array(count);
+    const nets = new Float64Array(count);
+    let sum = 0;
+    let highest = 0;
+    for (let i = 0; i < count; i++) {
+        sum += distribution[i].prob;
+        if (sum > highest) highest = sum;
+        cumulative[i] = highest;
+        nets[i] = distribution[i].net;
+    }
+    let size = 1;
+    while (size < count * 2) size *= 2;
+    const guide = new Int32Array(size);
+    for (let slot = 0, i = 0; slot < size; slot++) {
+        while (i < count - 1 && slot / size >= cumulative[i]) i++;
+        guide[slot] = i;
+    }
+    return { cumulative, nets, guide, size, last: count - 1 };
+}
+
+/**
  * Run a batch of 'fixedOutcome' trials (chests, alchemy): a flat per-action outcome list,
  * walked for a fixed number of actions. Exported so the exact same logic that runs inside the
  * worker (see WORKER_SCRIPT below, kept manually in sync) is directly unit-testable.
@@ -38,6 +67,7 @@ export function runFixedOutcomeTrials(model, rng) {
     let totalRuinSteps = 0;
     let undecidedCount = 0;
     const ruinStepCounts = [];
+    const { cumulative, nets, guide, size, last } = buildOutcomeIndex(outcomeDistribution);
 
     for (let trial = 0; trial < trials; trial++) {
         let balance = startingBalance;
@@ -45,7 +75,10 @@ export function runFixedOutcomeTrials(model, rng) {
         let ruined = false;
 
         while (step < maxSteps && step < targetActionCount) {
-            balance += drawFromDistribution(outcomeDistribution, rng).net;
+            const roll = rng();
+            let index = guide[(roll * size) | 0];
+            while (index < last && roll >= cumulative[index]) index++;
+            balance += nets[index];
             step += 1;
             if (balance <= 0) {
                 ruined = true;
@@ -125,12 +158,12 @@ export function runBatch(model) {
     return model.type === 'levelWalk' ? runLevelWalkTrials(model, rng) : runFixedOutcomeTrials(model, rng);
 }
 
-// Inline copy of createSeededRng/drawFromDistribution/runFixedOutcomeTrials/runLevelWalkTrials/
+// Inline copy of createSeededRng/drawFromDistribution/buildOutcomeIndex/runFixedOutcomeTrials/runLevelWalkTrials/
 // runBatch above, since a Blob-URL worker can't import this project's ES modules — the same
 // duplication tradeoff ev-worker-manager.js and enhancement-worker-manager.js already accept.
 // Keep this manually in sync with the exported functions above; risk-of-ruin-worker-manager.test.js
-// exercises the real exported versions, not this string.
-const WORKER_SCRIPT = `
+// exercises the exported versions and checks this string gives the same results.
+export const WORKER_SCRIPT = `
 function createSeededRng(seed) {
     let a = seed >>> 0;
     return function () {
@@ -152,12 +185,35 @@ function drawFromDistribution(distribution, rng) {
     return distribution[distribution.length - 1];
 }
 
+function buildOutcomeIndex(distribution) {
+    const count = distribution.length;
+    const cumulative = new Float64Array(count);
+    const nets = new Float64Array(count);
+    let sum = 0;
+    let highest = 0;
+    for (let i = 0; i < count; i++) {
+        sum += distribution[i].prob;
+        if (sum > highest) highest = sum;
+        cumulative[i] = highest;
+        nets[i] = distribution[i].net;
+    }
+    let size = 1;
+    while (size < count * 2) size *= 2;
+    const guide = new Int32Array(size);
+    for (let slot = 0, i = 0; slot < size; slot++) {
+        while (i < count - 1 && slot / size >= cumulative[i]) i++;
+        guide[slot] = i;
+    }
+    return { cumulative, nets, guide, size, last: count - 1 };
+}
+
 function runFixedOutcomeTrials(model, rng) {
     const { startingBalance, trials, maxSteps, outcomeDistribution, targetActionCount } = model;
     let ruinCount = 0;
     let totalRuinSteps = 0;
     let undecidedCount = 0;
     const ruinStepCounts = [];
+    const { cumulative, nets, guide, size, last } = buildOutcomeIndex(outcomeDistribution);
 
     for (let trial = 0; trial < trials; trial++) {
         let balance = startingBalance;
@@ -165,7 +221,10 @@ function runFixedOutcomeTrials(model, rng) {
         let ruined = false;
 
         while (step < maxSteps && step < targetActionCount) {
-            balance += drawFromDistribution(outcomeDistribution, rng).net;
+            const roll = rng();
+            let index = guide[(roll * size) | 0];
+            while (index < last && roll >= cumulative[index]) index++;
+            balance += nets[index];
             step += 1;
             if (balance <= 0) {
                 ruined = true;
