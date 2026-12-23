@@ -375,8 +375,10 @@ class CombatPanel {
      * @param {Function} [definition.controls] - `(bar) => void`, header buttons,
      *   redrawn with the body so a toggle shows the state it is actually in
      * @param {Function} [definition.summary] - `() => string|null`, the folded header's status line
+     * @param {Map<string, HTMLElement>} [definition.rows] - Rows `draw` keeps between redraws (see `keptRow`).
+     *   Given one, a redraw writes only what differs into the body, and a folded panel is not drawn at all
      */
-    constructor({ id, title, size, minSize, draw, controls, summary = null }) {
+    constructor({ id, title, size, minSize, draw, controls, summary = null, rows = null }) {
         this.id = id;
         this.title = title;
         this.size = size;
@@ -387,6 +389,7 @@ class CombatPanel {
         this.draw = draw;
         this.controls = controls;
         this.summary = summary;
+        this.rows = rows;
         this.panel = null;
         this.refreshId = null;
     }
@@ -427,6 +430,7 @@ class CombatPanel {
         this.panel.remove();
         this.panel = null;
         this.bodyEl = null;
+        this.rows?.clear();
     }
 
     toggle() {
@@ -504,6 +508,8 @@ class CombatPanel {
             gap: '7px',
             fontVariantNumeric: 'tabular-nums',
         });
+        // Rows are changed where they stand; the browser must not move the scroll position to follow them
+        if (this.rows) this.bodyEl.style.overflowAnchor = 'none';
         this.panel.appendChild(this.bodyEl);
 
         this.minimizeCtl = attachMinimize({
@@ -515,6 +521,12 @@ class CombatPanel {
             defaultHeight: this.size.height,
             accent: COLORS.text,
             summary: this.summary,
+            // A panel that skips drawing while folded draws as it unfolds
+            onToggle: this.rows
+                ? (collapsed) => {
+                      if (!collapsed) this._render();
+                  }
+                : null,
         });
 
         this.detachDrag = makeDraggable(this.panel, header, (position) => {
@@ -570,12 +582,21 @@ class CombatPanel {
         //
         // One panel that cannot be drawn says so rather than showing an empty
         // box, which reads as a feature that has nothing to report
-        const scratch = document.createElement('div');
+        if (this.rows && this.minimizeCtl?.collapsed) return;
+
+        // A panel keeping rows collects the blocks instead: appending a kept row to a scratch box would take it
+        // out of the panel, and its selection and tooltip with it
+        const blocks = [];
+        const scratch = this.rows ? { appendChild: (node) => blocks.push(node) } : document.createElement('div');
         try {
             this.draw(scratch);
         } catch (error) {
             console.error(`[CombatPanels] ${this.title} could not be drawn:`, error);
             scratch.appendChild(note(`This could not be drawn: ${error.message}`, ROW_COLORS.bad));
+        }
+        if (this.rows) {
+            patchChildren(this.bodyEl, blocks);
+            return;
         }
         if (scratch.innerHTML === this.bodyEl.innerHTML) return;
         this.bodyEl.replaceChildren(...scratch.childNodes);
@@ -731,6 +752,76 @@ function dpsRow(cells, { dim = false, indent = 0 } = {}) {
  */
 function wholeCount(count) {
     return formatWithSeparator(Math.max(0, Math.ceil((count || 0) - 0.5)));
+}
+
+/**
+ * The DPS table's rows from the last redraw, by what each one is about. Elements only: every figure is worked
+ * out afresh on each redraw and compared with what the row holds, so nothing here can go stale.
+ */
+const dpsRows = new Map();
+
+/**
+ * The row for `key`, changed where it differs from `cells`, or built if there is none yet.
+ *
+ * @param {Set<string>} used - Keys drawn this redraw, so rows for what is gone can be dropped
+ * @param {string} key - What the row is about; one key always gets the same `options`
+ * @param {Array<Object>} cells - As `dpsRow`
+ * @param {Object} [options] - As `dpsRow`
+ * @returns {HTMLElement}
+ */
+function keptRow(used, key, cells, options) {
+    used.add(key);
+    let row = dpsRows.get(key);
+    if (!row) {
+        row = dpsRow(cells, options);
+        row.keptCells = cells;
+        dpsRows.set(key, row);
+        return row;
+    }
+    cells.forEach((cell, index) => {
+        const before = row.keptCells[index];
+        if (cell.text === before.text && cell.color === before.color && cell.bold === before.bold) return;
+        const span = row.children[index];
+        if (cell.text !== before.text) {
+            span.textContent = cell.text;
+            span.title = cell.text;
+        }
+        if (cell.color !== before.color) span.style.color = cell.color || (options?.dim ? COLORS.textDim : COLORS.text);
+        if (cell.bold !== before.bold) span.style.fontWeight = cell.bold ? 'bold' : 'normal';
+    });
+    row.keptCells = cells;
+    return row;
+}
+
+/**
+ * Make `parent`'s children read as `blocks`, leaving alone whatever already does. A kept row is moved or
+ * inserted as itself; any other block gives way to the one already standing there when the two are equal.
+ *
+ * @param {HTMLElement} parent - The panel body
+ * @param {HTMLElement[]} blocks - What it should hold, in order
+ */
+function patchChildren(parent, blocks) {
+    const wanted = new Set(blocks);
+    let cursor = parent.firstChild;
+    for (const block of blocks) {
+        let standing = false;
+        while (cursor && !wanted.has(cursor)) {
+            if (!block.keptCells && block.isEqualNode(cursor)) {
+                standing = true;
+                break;
+            }
+            const after = cursor.nextSibling;
+            cursor.remove();
+            cursor = after;
+        }
+        if (standing || block === cursor) cursor = cursor.nextSibling;
+        else parent.insertBefore(block, cursor);
+    }
+    while (cursor) {
+        const after = cursor.nextSibling;
+        cursor.remove();
+        cursor = after;
+    }
 }
 
 /**
@@ -1028,6 +1119,7 @@ export const dpsPanel = new CombatPanel({
     title: 'DPs',
     size: { width: 620, height: 460 },
     minSize: { width: 460, height: 220 },
+    rows: dpsRows,
     controls: (bar) => {
         // The two buttons DPs carries in its header, where it carries them
         bar.appendChild(
@@ -1125,6 +1217,7 @@ export const dpsPanel = new CombatPanel({
         drawPartyLint(body);
 
         if (!breakdown.players.length) {
+            dpsRows.clear();
             body.appendChild(
                 note(
                     'No attributed hits yet. Damage is credited by attack counters, then presence, then mana, ' +
@@ -1134,7 +1227,10 @@ export const dpsPanel = new CombatPanel({
             return;
         }
 
-        const header = dpsRow(
+        const used = new Set();
+        const header = keptRow(
+            used,
+            'header',
             [
                 { text: 'Character / Ability' },
                 { text: 'DPS' },
@@ -1147,15 +1243,18 @@ export const dpsPanel = new CombatPanel({
             ],
             { dim: true }
         );
-        header.style.borderBottom = `1px solid ${COLORS.hairline}`;
-        header.style.color = COLORS.textDim;
+        // Once, on the row as built: a kept row already carries its own look
+        if (!header.style.color) {
+            header.style.borderBottom = `1px solid ${COLORS.hairline}`;
+            header.style.color = COLORS.textDim;
+        }
         body.appendChild(header);
 
         for (const player of breakdown.players) {
             const open = expandedRows.has(player.index);
             const swings = player.hits + player.misses;
 
-            const row = dpsRow([
+            const row = keptRow(used, `player:${player.index}`, [
                 { text: `${open ? '▼' : '▶'}  ${player.name}`, color: ROW_COLORS.accent, bold: true },
                 {
                     text: player.dps === null ? '—' : String(Math.round(player.dps)),
@@ -1175,13 +1274,15 @@ export const dpsPanel = new CombatPanel({
                 // enemy kills
                 { text: formatWithSeparator(player.kills || 0) },
             ]);
-            row.style.cursor = 'pointer';
-            row.title = dotNote(player) + 'Click for the per-ability breakdown.';
-            row.addEventListener('click', () => {
+            if (!row.style.cursor) row.style.cursor = 'pointer';
+            const rowTitle = dotNote(player) + 'Click for the per-ability breakdown.';
+            if (row.title !== rowTitle) row.title = rowTitle;
+            // A property, not a listener: a kept row is handed a fresh one each redraw
+            row.onclick = () => {
                 if (open) expandedRows.delete(player.index);
                 else expandedRows.add(player.index);
                 dpsPanel.refresh();
-            });
+            };
             body.appendChild(row);
 
             if (!open) continue;
@@ -1194,7 +1295,9 @@ export const dpsPanel = new CombatPanel({
             })) {
                 const attempts = ability.hits + ability.misses;
                 body.appendChild(
-                    dpsRow(
+                    keptRow(
+                        used,
+                        `ability:${player.index}:${ability.action}`,
                         [
                             { text: `• ${actionLabel(ability.action)}` },
                             { text: abilityRateText(ability), color: ROW_COLORS.good },
@@ -1219,7 +1322,9 @@ export const dpsPanel = new CombatPanel({
                 const enemySwings = enemy.hits + enemy.misses;
                 const enemyShare = player.damage > 0 ? (enemy.damage / player.damage) * 100 : 0;
 
-                const enemyRow = dpsRow(
+                const enemyRow = keptRow(
+                    used,
+                    enemyKey,
                     [
                         { text: `${enemyOpen ? '▼' : '▶'}  ${enemy.name}`, color: ROW_COLORS.bad, bold: true },
                         { text: Number.isFinite(enemy.dps) ? enemy.dps.toFixed(1) : '—', color: ROW_COLORS.good },
@@ -1232,13 +1337,15 @@ export const dpsPanel = new CombatPanel({
                     ],
                     { indent: 10 }
                 );
-                enemyRow.style.cursor = 'pointer';
-                enemyRow.title = 'Click for what was used against it.';
-                enemyRow.addEventListener('click', () => {
+                if (!enemyRow.style.cursor) {
+                    enemyRow.style.cursor = 'pointer';
+                    enemyRow.title = 'Click for what was used against it.';
+                }
+                enemyRow.onclick = () => {
                     if (enemyOpen) expandedRows.delete(enemyKey);
                     else expandedRows.add(enemyKey);
                     dpsPanel.refresh();
-                });
+                };
                 body.appendChild(enemyRow);
 
                 if (!enemyOpen) continue;
@@ -1251,7 +1358,9 @@ export const dpsPanel = new CombatPanel({
                 })) {
                     const attempts = ability.hits + ability.misses;
                     body.appendChild(
-                        dpsRow(
+                        keptRow(
+                            used,
+                            `against:${player.index}:${enemy.name}:${ability.action}`,
                             [
                                 { text: `• ${actionLabel(ability.action)}` },
                                 { text: abilityRateText(ability), color: ROW_COLORS.good },
@@ -1268,6 +1377,9 @@ export const dpsPanel = new CombatPanel({
                 }
             }
         }
+
+        // Rows for what is no longer on the table
+        for (const key of dpsRows.keys()) if (!used.has(key)) dpsRows.delete(key);
 
         body.appendChild(enemyHealthCard(breakdown));
 
