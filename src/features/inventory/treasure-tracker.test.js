@@ -1188,6 +1188,32 @@ describe('the ledger survives a read that cannot be made', async () => {
         expect(stored()[CHEST].since).toBeGreaterThan(0);
     });
 
+    test('an import that adds keeps chests stored behind memory', async () => {
+        const OTHER = '/items/other_chest';
+        treasureTracker.tally = { [CHEST]: { opened: 4, loot: { '/items/coin': 40 } } };
+        treasureTracker.ledger.set(treasureTracker.tally);
+        // Another tab counted a chest this one has not read
+        storageMock.storeFor('settings').set(KEY, {
+            [CHEST]: { opened: 4, loot: { '/items/coin': 40 } },
+            [OTHER]: { opened: 9, loot: {} },
+        });
+        const file = { format: 'toolasha-treasure', chests: { [CHEST]: { opened: 10, loot: { '/items/coin': 100 } } } };
+        const picker = document.createElement('input');
+        Object.defineProperty(picker, 'files', { value: [{ text: async () => JSON.stringify(file) }] });
+        picker.click = () => {};
+        const create = vi.spyOn(document, 'createElement').mockReturnValueOnce(picker);
+        treasureTracker._importHistory();
+        create.mockRestore();
+        choice.answer = null;
+        picker.dispatchEvent(new Event('change'));
+        await vi.waitFor(() => expect(choice.answer).toBeTypeOf('function'));
+        choice.answer('append');
+        await vi.waitFor(() => expect(stored()[CHEST].opened).toBe(14));
+
+        expect(stored()[CHEST].loot['/items/coin']).toBe(140);
+        expect(stored()[OTHER].opened).toBe(9);
+    });
+
     test('a reset is the write that means to lose counts, and does', async () => {
         storageMock.storeFor('settings').set(KEY, { [CHEST]: { opened: 4, loot: { '/items/coin': 40 } } });
         treasureTracker.tally = {};

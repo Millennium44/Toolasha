@@ -2401,7 +2401,7 @@ class TreasureTracker {
                     this._saveSettings();
                     this._refreshToggles();
                 }
-                this._save({ replace: true });
+                this._save({ replace: mode !== 'append' });
                 this._render();
             } catch (error) {
                 console.error('[TreasureTracker] Import failed:', error);
@@ -2485,7 +2485,7 @@ class TreasureTracker {
             if (!this._answerStillApplies(owner)) return;
 
             this.tally = mergeTally(this.tally, tally, mode, Date.now());
-            this._save({ replace: true });
+            this._save({ replace: mode !== 'append' });
             this._render();
         } catch (error) {
             console.error('[TreasureTracker] Edible Tools import failed:', error);
