@@ -381,6 +381,13 @@ describe('damageTypeOf', () => {
 });
 
 describe('scoreboardText', () => {
+    test('a line with no rate yet still closes the bracket it opens', () => {
+        const text = scoreboardText({ ...breakdown(), seconds: 0 }, 'damage');
+        const lines = text.split('\n').filter((line) => /^\d+\. /.test(line));
+        expect(lines.length).toBeGreaterThan(0);
+        for (const line of lines) expect(line).toMatch(/ — [\d,]+ \([\d.]+%\)/);
+    });
+
     test('one line per player, with the totals and the estimate warning', () => {
         const text = scoreboardText(breakdown(), 'damage');
 
