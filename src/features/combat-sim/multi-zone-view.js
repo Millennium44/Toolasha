@@ -10,6 +10,7 @@ import { formatKMB } from '../../utils/formatters.js';
 import { ZONE_OBJECTIVES } from './multi-zone-upgrades.js';
 import { partialCostMarkHtml } from './cost-basis-text.js';
 import { simName } from './test-rules.js';
+import { formatShortHours } from './early-stop.js';
 
 /**
  * @param {*} value
@@ -178,7 +179,11 @@ export function zonesCombinedHtml(run, combined, objective) {
                 .map((z) => {
                     if (!z.present) return `<td style="${cell} color:${dim};">—</td>`;
                     const color = z.regression ? '#f44336' : z.significant && z.gain > 0 ? '#7fbf7f' : dim;
-                    const title = z.significant ? 'Clears the noise in this zone' : 'Within the noise in this zone';
+                    const short = z.stoppedEarly
+                        ? `. Stopped early in this zone: a ${formatShortHours(z.stoppedEarly.hours)}h short run, not the full hours`
+                        : '';
+                    const title =
+                        (z.significant ? 'Clears the noise in this zone' : 'Within the noise in this zone') + short;
                     // A gain against a baseline whose replaced drink has no price is not a figure
                     if (z.unknown) {
                         return (
@@ -188,7 +193,8 @@ export function zonesCombinedHtml(run, combined, objective) {
                     }
                     return (
                         `<td data-zone-cell style="${cell} color:${color};" title="${title}">` +
-                        `${estimatedMark(z.estimated)}${signed(z.gain)}/h${z.unpriced ? '*' : ''}${z.regression ? ' ▼' : ''}</td>`
+                        `${estimatedMark(z.estimated)}${signed(z.gain)}/h${z.unpriced ? '*' : ''}${z.regression ? ' ▼' : ''}` +
+                        `${z.stoppedEarly ? '<span data-zone-stopped-early> †</span>' : ''}</td>`
                     );
                 })
                 .join('');
@@ -241,7 +247,7 @@ export function zonesCombinedHtml(run, combined, objective) {
         `<div style="font-size:10px; color:${dim}; margin-top:4px;">Each zone is measured against its own baseline. ` +
         `The zones' noise is added up rather than treated as independent, so a weighted gain is only called real ` +
         `when it clears the larger error. ▼ marks a loss that clears the noise in that zone; * an unpriced running ` +
-        `cost; ~ a running cost priced from the game's market value. A Verify that does not confirm a row in a zone below takes it out of the ranking; Verify, baskets ` +
+        `cost; ~ a running cost priced from the game's market value; † stopped early (a short run). A Verify that does not confirm a row in a zone below takes it out of the ranking; Verify, baskets ` +
         `and Apply act on one zone at a time.</div>`;
     return html;
 }

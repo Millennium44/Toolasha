@@ -48,6 +48,7 @@ const {
     tInflation,
 } = await import('./upgrade-advisor.js');
 const { profitScale } = await import('./trigger-tuning.js');
+const { isClearLoser } = await import('./early-stop.js');
 const { default: CombatSimulator } = await import('./engine/combat-simulator.js');
 const { setGameData } = await import('./engine/game-data.js');
 const { default: Player } = await import('./engine/player.js');
@@ -515,7 +516,7 @@ describe('an experience-only change on the real engine', () => {
         setGameData(null);
     });
 
-    function simulate(extraBuffs) {
+    function simulate(extraBuffs, hours = 5) {
         const levels = (attack, defense, stamina) => ({
             staminaLevel: stamina,
             intelligenceLevel: 5,
@@ -585,8 +586,35 @@ describe('an experience-only change on the real engine', () => {
         player.zoneBuffs = zone.buffs;
         player.extraBuffs = extraBuffs;
         // Through the worker's clone, as a result reaches the advisor
-        return structuredClone(new CombatSimulator([player], zone).simulate(5 * HOUR));
+        return structuredClone(new CombatSimulator([player], zone).simulate(hours * HOUR));
     }
+
+    test('a 6 h pair is measured well enough to stop a weaker build, and only that one', () => {
+        const damage = (ratioBoost) => ({
+            uniqueHrid: '/buff_uniques/test_damage',
+            typeHrid: '/buff_types/damage',
+            ratioBoost,
+            flatBoost: 0,
+            duration: 0,
+        });
+        const base = simulate([], 6);
+        const full = simulate([], 96);
+        const judge = (upgraded, fullBaseline = { deaths: {} }) => {
+            const { deltas, noise } = measure(base, upgraded);
+            const row = { candidate: { type: 'tier', cost: 1 }, cost: 1, metrics: metricsOf(upgraded), deltas, noise };
+            const short = { metrics: metricsOf(base), result: base };
+            return { noise, stops: isClearLoser({ row, base: short, fullBaseline, playerHrid: P }) };
+        };
+
+        const weaker = judge(simulate([damage(-0.4)], 6));
+        expect(weaker.noise.pairedBy).toMatchObject({ dps: true, xp: true, profit: true, encounters: true });
+        expect(weaker.stops).toBe(true);
+        expect(judge(simulate([damage(0.4)], 6)).stops).toBe(false);
+        expect(judge(simulate([], 6)).stops).toBe(false);
+        // This character does die over the full hours, so a weaker build that dies no more often runs them all
+        expect(full.deaths[P]).toBeGreaterThan(0);
+        expect(judge(simulate([damage(-0.4)], 6), full).stops).toBe(false);
+    });
 
     test('EXP is significant with no error; DPS, encounters, profit and deaths read 0 ± 0', () => {
         const wisdom = {

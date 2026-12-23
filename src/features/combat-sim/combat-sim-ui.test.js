@@ -2244,6 +2244,22 @@ describe('the panel', () => {
         expect(text()).toContain('Analysis cancelled.');
     });
 
+    test('the header says how many options stopped early and the row is marked', () => {
+        const rows = [
+            row('Cheap ring', { slot: '/equipment_types/ring', cost: 100, profitGain: 50 }),
+            { ...row('Loser neck', { slot: '/equipment_types/neck', cost: 1000 }), stoppedEarly: { hours: 6 } },
+        ];
+        ui._renderUpgradeResults({ baseline: BASELINE, results: rows, food: null });
+
+        const container = ui.panel.querySelector('#mwi-csim-upgrade-results');
+        expect(container.querySelector('[data-upgrade-stopped-early]').textContent).toContain(
+            '1 option stopped after a 6 h short run'
+        );
+        expect(container.querySelector('[data-stopped-early]')).toBeTruthy();
+        ui._renderUpgradeResults({ baseline: BASELINE, results: rows.slice(0, 1), food: null });
+        expect(container.querySelector('[data-upgrade-stopped-early]')).toBeNull();
+    });
+
     test('upgrade results carry a budget planner, a CSV export and legible column names', () => {
         const rows = [
             row('Cheap ring', { slot: '/equipment_types/ring', cost: 100, profitGain: 50 }),
@@ -11789,6 +11805,13 @@ describe('Re-sim close calls', () => {
 
     test('every way it can end has its own sentence; off says nothing', () => {
         expect(resimSummaryText(null)).toBe('');
+        const chip = upgradeRowNotesHtml({
+            candidate: { description: 'Thing', type: 'tier' },
+            stoppedEarly: { hours: 6 },
+        });
+        expect(chip).toContain('data-stopped-early');
+        expect(chip).toContain('stopped early');
+        expect(chip).toContain('6h short run');
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'separated' })).toMatch(/No close calls/);
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'time-cap' })).toMatch(/time limit/);
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'stopped' })).toMatch(/Stop came first/);
@@ -23032,7 +23055,7 @@ describe('the Upgrade tab: All players', () => {
             await settle();
             try {
                 expect(note().textContent).toMatch(
-                    /All players: 3 players, 6 simulations in all, before any close-call re-sims \(Ann 2, Bob 3, Cy 1\)\./
+                    /All players: 3 players, 6 simulations in all, before any close-call re-sims, not counting the short first runs that can stop clear losers \(Ann 2, Bob 3, Cy 1\)\./
                 );
             } finally {
                 mocks.gameData = { itemDetailMap: {} };
@@ -23084,6 +23107,27 @@ describe('the Upgrade tab: All players', () => {
             expect(Object.keys(mocks.editedDTOs.player1)).not.toContain('scribble');
             expect(new Set(seen.map((s) => s.params.selfHrid))).toEqual(new Set(['player1']));
             expect(status()).toContain('Analysis complete for 3 players: Ann, Bob, Cy.');
+        });
+
+        test('reads Stop clear losers once: turning it off after the first player changes no later one', async () => {
+            const config = (await import('../../core/config.js')).default;
+            const real = config.getSettingValue;
+            let on = true;
+            const spy = vi
+                .spyOn(config, 'getSettingValue')
+                .mockImplementation((key, fallback) =>
+                    key === 'combatSim_stopClearLosers' ? on : real(key, fallback)
+                );
+            const passed = [];
+            mocks.onRun = (_params, _progress, options) => {
+                passed.push(options.stopClearLosers);
+                on = false;
+            };
+            chooseAll();
+            await ui._onUpgradeAnalyze();
+            spy.mockRestore();
+
+            expect(passed).toEqual([true, true, true]);
         });
 
         test('leaves the per-skill, per-ability, per-room and per-shrine target boxes out of every run', async () => {

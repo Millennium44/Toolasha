@@ -4266,6 +4266,14 @@ export const settingsGroups = {
                     'allowed as long as the first pass took (at least 30 s). 0 = no time cap: it runs until the rows ' +
                     'separate, its round limit is reached, or you press Stop.',
             },
+            combatSim_stopClearLosers: {
+                id: 'combatSim_stopClearLosers',
+                label: 'Combat Simulator: Stop clear losers early',
+                type: 'checkbox',
+                default: true,
+                requires: 'combatSim_sharedSeed',
+                help: 'Upgrade runs of 48 h or more: options that a short first run shows clearly losing DPS, EXP and profit, with no more encounters and no fewer deaths, stop there and are marked. Off runs every option for the full hours.',
+            },
             labSim_allFightsSimBudget: {
                 id: 'labSim_allFightsSimBudget',
                 label: 'Lab Simulator: Shorten whole-run analyses above this many sims',

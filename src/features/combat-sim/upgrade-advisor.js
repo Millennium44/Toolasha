@@ -51,6 +51,7 @@ import {
 
 export { abilitySlotUnlocks };
 import { profitScale } from './trigger-tuning.js';
+import { earlyStopShortHours, canStopEarly, isClearLoser, hasUncertainCost } from './early-stop.js';
 import { bestGearForSkill, describeSkillingUpgrade } from './skilling-gear-candidates.js';
 import { deriveSeed, randomSeed } from './engine/rng.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
@@ -6253,6 +6254,18 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     );
     const priorFirstPassMs = resume ? resume.firstPassMs || 0 : 0;
 
+    // Clear losers stop after a short run (see early-stop.js). Read once, so a change mid-run changes nothing
+    const shortHours = earlyStopShortHours({
+        // A caller running several analyses as one (All players, Compare zones) reads it once for all of them
+        enabled: options.stopClearLosers ?? config.getSettingValue('combatSim_stopClearLosers', true) !== false,
+        hours,
+        precision,
+        paired: simSeed != null,
+    });
+    // A short run's share of a full one, in the units the time estimate and the re-sim budget count in
+    const shortUnits = shortHours ? shortHours / hours : 0;
+    const mayStop = (candidate, index) => Boolean(shortHours) && !savedRows.has(index) && canStopEarly(candidate);
+
     const combatLevelCount = candidatesWithCost.filter((c) => c.type === 'combat_level').length;
     const foodSimCount = optimizeFood ? estimateFoodSimCount(gameData, playerDTO.food) : 0;
     // +1 baseline, + XP-rate sims for combat levels (and one more each for the
@@ -6270,7 +6283,10 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     work.add('baseline', 1);
     candidatesWithCost.forEach((candidate, index) => {
         if (!savedRows.has(index)) work.add(candidateWorkKind(candidate), 1);
+        if (mayStop(candidate, index)) work.add(`short:${candidateWorkKind(candidate)}`, shortUnits);
     });
+    const anyMayStop = candidatesWithCost.some(mayStop);
+    if (anyMayStop) work.add('short:baseline', shortUnits);
     if (foodSimCount) work.add('food', 1, foodSimCount);
     /** Progress with the weighted time left on it (null until a piece has finished) */
     const reportProgress = (payload) => onProgress?.({ ...payload, remainingMs: work.remainingMs() });
@@ -6356,6 +6372,45 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             return { baseline: null, results: [], resumeRejected: 'baseline' };
         }
         checkpoint.onBaseline?.(measured);
+    }
+
+    // The short baseline the short runs are paired with. None when nothing could be stopped against it: a running
+    // cost the baseline could not price for certain leaves every row unjudged
+    let shortBase = null;
+    // Short sims run this session, the baseline's included
+    let shortSims = 0;
+    if (anyMayStop && !hasUncertainCost(baselineMetrics) && !abortSignal?.()) {
+        reportProgress({ current, total, description: `Running the ${shortHours}h short baseline...` });
+        const job = work.start('short:baseline', shortUnits);
+        try {
+            const result = await runSimulation(
+                {
+                    gameData,
+                    playerDTOs,
+                    zoneHrid,
+                    difficultyTier,
+                    hours: shortHours,
+                    communityBuffs,
+                    seed: simSeed,
+                    taskDamageMode: TASK_DAMAGE_OFF,
+                },
+                null,
+                { preempt: false, workers: 1 }
+            );
+            const metrics = computeMetrics(result, gameData, playerHrid, shortHours, { priceCache, saleTaxRate });
+            shortBase = { metrics, result, hours: shortHours };
+            shortSims++;
+        } catch (error) {
+            // Stop: the candidates below see it and measure nothing
+            if (!stoppedHere()) throw error;
+        } finally {
+            work.finish(job, !abortSignal?.());
+        }
+    } else if (anyMayStop) {
+        work.cancel('short:baseline', shortUnits);
+        candidatesWithCost.forEach((candidate, index) => {
+            if (mayStop(candidate, index)) work.cancel(`short:${candidateWorkKind(candidate)}`, shortUnits);
+        });
     }
 
     // Run sim for each candidate: one worker each, several candidates at a time.
@@ -6563,20 +6618,62 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             reportProgress({ current: progress.current, total, description: candidate.description });
             return savedRows.get(index);
         }
-        const job = work.start(candidateWorkKind(candidate), 1);
-        try {
-            const row = await evaluateCandidateRow(candidate);
-            if (row && !abortSignal?.()) {
-                checkpoint?.onRow?.(index, row, priorFirstPassMs + Math.max(0, now() - firstPassStartedAt));
+        const row = await evaluateCandidateRow(candidate);
+        if (row && !abortSignal?.()) {
+            checkpoint?.onRow?.(index, row, priorFirstPassMs + Math.max(0, now() - firstPassStartedAt));
+        }
+        return row;
+    };
+
+    /**
+     * A stopped candidate's row: its short-run figures placed on the table's baseline, as a re-simmed row's are.
+     * @param {Object} row - Measured against the short baseline
+     * @returns {Object} The row
+     */
+    const stoppedRow = (row) => {
+        row.metrics = alignResimMetrics(row.metrics, shortBase.metrics, baselineMetrics);
+        // Time to afford divides by the table's profit rate, as every full row's does
+        row.economics = freeSwapEconomics({
+            ...row,
+            economics: {
+                ...row.economics,
+                paybackHours: computeEconomics(row.candidate.cost, baselineMetrics, baselineMetrics).paybackHours,
+            },
+        });
+        row.stoppedEarly = { hours: shortHours };
+        return row;
+    };
+
+    const evaluateCandidateRow = async (candidate) => {
+        const kind = candidateWorkKind(candidate);
+        if (shortBase && canStopEarly(candidate)) {
+            const shortJob = work.start(`short:${kind}`, shortUnits);
+            let shortResult;
+            try {
+                shortResult = await simulateCandidate(candidate, shortHours);
+            } finally {
+                // A piece Stop cut short teaches nothing about how long that kind takes
+                work.finish(shortJob, !abortSignal?.());
             }
-            return row;
+            if (!shortResult || abortSignal?.()) return null;
+            shortSims++;
+            const row = measureRow(candidate, shortResult, shortBase);
+            if (isClearLoser({ row, base: shortBase, fullBaseline: baselineResult, playerHrid })) {
+                work.cancel(kind, 1);
+                progress.current++;
+                reportProgress({ current: progress.current, total, description: candidate.description });
+                return stoppedRow(row);
+            }
+        }
+        const job = work.start(kind, 1);
+        try {
+            return await evaluateFullRow(candidate);
         } finally {
-            // A piece Stop cut short teaches nothing about how long that kind takes
             work.finish(job, !abortSignal?.());
         }
     };
 
-    const evaluateCandidateRow = async (candidate) => {
+    const evaluateFullRow = async (candidate) => {
         // A candidate Stop interrupts is dropped, and the ones that finished are kept: they are measurements
         const simResult = await simulateCandidate(candidate, hours);
         if (!simResult || abortSignal?.()) return null;
@@ -6729,9 +6826,14 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // Close calls: rows the first pass could not tell from the leader are simulated again for longer
     let resim = null;
     if (resimCloseCalls && !abortSignal?.() && results.length > 1) {
+        // In full-length sims: a short run is a share of one, and a stopped candidate never ran its full one. A
+        // saved stopped row's short run is inside the earlier session's time
+        const stoppedCount = results.filter((row) => row.stoppedEarly).length;
+        const savedStopped = [...savedRows.values()].filter((row) => row.stoppedEarly).length;
+        const firstPassSims = candidatesWithCost.length + 1 + (shortSims + savedStopped) * shortUnits - stoppedCount;
         resim = await resimCloseCallRows(results, {
             firstPassMs: priorFirstPassMs + Math.max(0, now() - firstPassStartedAt),
-            firstPassSims: candidatesWithCost.length + 1,
+            firstPassSims,
             hours,
             now,
             abortSignal,

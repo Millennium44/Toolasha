@@ -74,6 +74,7 @@ import {
     ZONE_OBJECTIVES,
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
+import { earlyStopShortHours, stoppedEarlySummaryText, formatShortHours } from './early-stop.js';
 import { abilityBookKeys, guildZoneInputs } from './zone-run-key.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
@@ -1120,6 +1121,7 @@ const ZONE_RUN_SETTING_KEYS = [
     'profitCalc_pricingMode',
     'upgradeAdvisor_compareRoutes',
     'combatSim_resimMaxMinutes',
+    'combatSim_stopClearLosers',
 ];
 
 /** Hover help on the Upgrade tab's Compare zones box (#547) */
@@ -1913,6 +1915,20 @@ export function cheaperSwapChipHtml(result) {
 }
 
 /**
+ * The "stopped early" chip of a row that ran only its short run; empty for every other row.
+ * @param {Object} result - A result row
+ * @returns {string} HTML
+ */
+export function stoppedEarlyChipHtml(result) {
+    if (!result?.stoppedEarly) return '';
+    const title =
+        `Not simulated for the full hours. A ${formatShortHours(result.stoppedEarly.hours)}h short run showed it ` +
+        'clearly losing DPS, EXP and profit, with no more encounters and no fewer deaths, so it stopped there. These are ' +
+        'the short run\'s figures. Turn off "Stop clear losers early" in Sim settings to run every option in full.';
+    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">stopped early</span>`;
+}
+
+/**
  * The qualifiers a row cannot be read correctly without.
  *
  * Both of them were previously invisible or buried in a tab tooltip:
@@ -1996,6 +2012,7 @@ export function upgradeRowNotesHtml(result) {
     }
 
     notes.push(cheaperSwapChipHtml(result));
+    notes.push(stoppedEarlyChipHtml(result));
 
     // A close call simulated again for longer: its figures come from that run, against a baseline of the same length
     if (result?.resim) {
@@ -14682,7 +14699,7 @@ class CombatSimUI {
                     ? ', before any close-call re-sims'
                     : '';
                 lines.push(
-                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${per}).`
+                    `All players: ${roster.dtos.length} players, ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim}${this._shortRunsNote(params)} (${per}).`
                 );
             } catch (error) {
                 console.error('[CombatSimUI] Counting the All players simulations failed:', error);
@@ -14700,6 +14717,23 @@ class CombatSimUI {
         }
         lines.push(...this._talismanNoteLines());
         el.innerHTML = lines.map((line) => `<div>${escapeAttribute(line)}</div>`).join('');
+    }
+
+    /**
+     * What the pre-run count leaves out when clear losers stop early: the count is full-length simulations, one per
+     * option, and a short run goes before most of them.
+     * @param {Object} params - The run's params
+     * @returns {string} A clause for the note, empty when the run is not split
+     * @private
+     */
+    _shortRunsNote(params) {
+        const shortHours = earlyStopShortHours({
+            enabled: config.getSettingValue('combatSim_stopClearLosers', true) !== false,
+            hours: params?.hours,
+            precision: params?.precision,
+            paired: config.getSettingValue('combatSim_sharedSeed', true) !== false,
+        });
+        return shortHours ? ', not counting the short first runs that can stop clear losers' : '';
     }
 
     /**
@@ -14906,6 +14940,8 @@ class CombatSimUI {
             // The builds this analysis measures from, taken before any baseline: an Apply or any edit afterwards
             // makes every later Confirm and Verify measure a different build against this baseline
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
+            // Read once for the whole run, so a change between players or zones changes nothing
+            const stopClearLosers = config.getSettingValue('combatSim_stopClearLosers', true) !== false;
             for (const entry of entries) {
                 if (this._upgradeAborted) break;
                 const position = `${entry.index + 1}/${entries.length}`;
@@ -14935,7 +14971,7 @@ class CombatSimUI {
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
                         },
-                        { abortSignal: () => this._upgradeAborted, gameData }
+                        { abortSignal: () => this._upgradeAborted, gameData, stopClearLosers }
                     );
                 } catch (error) {
                     // After an await: a character switch or a newer run owns the panel now
@@ -15397,7 +15433,7 @@ class CombatSimUI {
                 const resim = this.panel.querySelector('#mwi-csim-upgrade-resim')?.checked
                     ? ', before any close-call re-sims'
                     : '';
-                line = `Compare zones: ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim} (${parts.join(', ')}).`;
+                line = `Compare zones: ${formatWithSeparator(total)} simulation${total === 1 ? '' : 's'} in all${resim}${this._shortRunsNote(base)} (${parts.join(', ')}).`;
             } catch (error) {
                 console.error('[CombatSimUI] Counting the Compare zones simulations failed:', error);
                 line = 'Compare zones: the simulation count is not available.';
@@ -15679,6 +15715,9 @@ class CombatSimUI {
             }
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
             this._zoneRunCache = this._zoneRunCache || new Map();
+            // Read once for the whole run, so a change between players or zones changes nothing
+            const stopSetting = config.getSettingValue('combatSim_stopClearLosers', null);
+            const stopClearLosers = stopSetting !== false;
             for (const entry of entries) {
                 if (this._upgradeAborted) break;
                 const position = `${entry.index + 1}/${entries.length}`;
@@ -15691,6 +15730,8 @@ class CombatSimUI {
                     selfHrid,
                 };
                 const parts = this._zoneRunParts(zoneParams, gameData);
+                // Keyed on the value this run uses, not on one changed since it began
+                parts.settings.combatSim_stopClearLosers = stopSetting;
                 const sig = stableStringify(parts);
                 const cached = fresh ? null : this._reusableZoneRun(sig);
                 if (!cached && !fresh) entry.remeasured = this._zoneRemeasureReason(entry.key, parts);
@@ -15724,7 +15765,7 @@ class CombatSimUI {
                             }
                             this._setStatus(`${entry.label} (${position}): ${description}`);
                         },
-                        { abortSignal: () => this._upgradeAborted, gameData }
+                        { abortSignal: () => this._upgradeAborted, gameData, stopClearLosers }
                     );
                 } catch (error) {
                     if (!current()) {
@@ -22293,6 +22334,7 @@ class CombatSimUI {
                     ? `<span style="${ROW_NOTE_STYLE} background:rgba(150,150,150,0.2); color:#999;" title="The gain on the ranked metric is inside the sampling error">within noise</span>`
                     : '') +
                 (verdictOf(r) ? verifyChipHtml(verdictOf(r)) : '') +
+                stoppedEarlyChipHtml(r) +
                 `</td>` +
                 cell(e, profitAbs, money, 'profit') +
                 cell(e, r.deltas?.xp, pct, 'xp') +
@@ -22490,6 +22532,13 @@ class CombatSimUI {
                 `${escapeAttribute(results.talismanNote)}</div>` +
                 html;
         }
+        const stoppedEarlyText = stoppedEarlySummaryText(results.results);
+        if (stoppedEarlyText) {
+            html =
+                `<div data-upgrade-stopped-early style="margin:0 0 8px; font-size:11px; color:${GAME_COLORS.textDim};">` +
+                `${escapeAttribute(stoppedEarlyText)}</div>` +
+                html;
+        }
         const resimText = resimSummaryText(results.resim);
         if (resimText) {
             html =
@@ -22672,6 +22721,7 @@ class CombatSimUI {
                     { key: 'costEstimated', label: 'Running cost priced from the game market value (estimate)' },
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
+                    { key: 'stoppedEarlyHours', label: 'Stopped early after (hours)' },
                     { key: 'rules', label: 'Rules' },
                 ],
                 // Infinity is not a number a spreadsheet can hold; blank says the
@@ -22725,6 +22775,7 @@ class CombatSimUI {
                         tradeNote: isCheaperSwap(r) ? cheaperSwapText(r) : '',
                         // Every row is exported; this says which the screen folded behind "+N more"
                         folded: this._foldedRows?.has(r) || this._orderFolded?.has(r) ? 'yes' : '',
+                        stoppedEarlyHours: finite(r.stoppedEarly?.hours),
                     };
                 }),
             }),
