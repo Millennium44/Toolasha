@@ -627,7 +627,9 @@ describe('the realized-payout-by-type card', () => {
         const stats = await taskStatistics.calculateAllStatistics();
         expect(stats.payouts.rows).toHaveLength(0);
         expect(stats.payouts.valuedClaims).toBe(0);
-        expect(cardText(stats)).toContain('Not enough claims yet');
+        // Six claims of one type are enough; it is the price that is missing
+        expect(cardText(stats)).not.toContain('Not enough claims yet');
+        expect(cardText(stats)).toContain('6 claimed, but the task token value is unavailable');
     });
 });
 

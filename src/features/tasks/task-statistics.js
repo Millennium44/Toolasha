@@ -922,6 +922,17 @@ class TaskStatistics {
 
         if (payouts.rows.length === 0) {
             const claimed = payouts.totalClaims;
+            // Claims that could not be valued at all are not too few claims
+            if (claimed > 0 && payouts.valuedClaims === 0) {
+                section.appendChild(
+                    this.createRow(
+                        'Payouts not available',
+                        `${claimed} claimed, but the task token value is unavailable`,
+                        config.COLOR_TEXT_SECONDARY
+                    )
+                );
+                return section;
+            }
             section.appendChild(
                 this.createRow(
                     'Not enough claims yet',
