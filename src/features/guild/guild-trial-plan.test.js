@@ -332,6 +332,15 @@ describe('merging two devices trial plans', () => {
 });
 
 describe('what a save changed', () => {
+    test('unknown abilities written in another script stay apart', () => {
+        const was = parsePlan('Ana: 火球\nBob: 治疗', ABILITIES);
+        const now = parsePlan('Ana: 冰箭\nBob: 治疗', ABILITIES);
+
+        expect(was.unknownTokens).toEqual(['火球', '治疗']);
+        expect(comparePlan(was, [], ABILITIES, 'badger').summary.unknownTokens).toEqual(['火球', '治疗']);
+        expect(planDiff(was, now).changed).toEqual([{ player: 'Ana', added: ['冰箭'], removed: ['火球'], levels: [] }]);
+    });
+
     test('the first save ever reports nothing', () => {
         const diff = planDiff(null, parse('Alice: Fierce Aura'));
         expect(diff.hasPrevious).toBe(false);
