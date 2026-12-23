@@ -15,6 +15,7 @@
  */
 
 import { MARKETPLACE_LOCATION } from './self-enhance-ladder.js';
+import { meetsLevelRequirements } from './upgrade-advisor.js';
 
 /** Anchorbound plate pieces, always offered */
 export const ANCHORBOUND_HRIDS = ['/items/anchorbound_plate_body', '/items/anchorbound_plate_legs'];
@@ -512,7 +513,8 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
     const styleFamily = getWeaponStyleFamily(playerDTO, gameData);
 
     /**
-     * Resolve one piece into a slot assignment entry.
+     * Resolve one piece into a slot assignment entry. A piece this character's levels cannot equip is no piece:
+     * the plates need Defense and a ★ needs far more than its plain version. One the loadout already wears stays.
      * @param {string} hrid - Item HRID
      * @returns {Object|null} { slot, hrid, name, enhancementLevel }
      */
@@ -520,6 +522,7 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
         const item = gameData.itemDetailMap[hrid];
         const slot = item?.equipmentDetail?.type;
         if (!slot || !SLOT_ORDER.includes(slot)) return null;
+        if (playerDTO.equipment?.[slot]?.hrid !== hrid && !meetsLevelRequirements(item, playerDTO)) return null;
         return {
             slot,
             hrid,
@@ -565,15 +568,17 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
         if (Object.keys(pieces).length > 0) setPieces.push(pieces);
     }
 
-    // Each slot may be filled from any set; build every combination across them. A held ★ copy of a set's
-    // piece is offered beside it, at the level it is held at
+    // A set's piece, or the ★ copy held in its place, at the level it is held at
+    const heldOptions = (piece) => withoutWorsePlain(piece, heldRefinedPiece(piece, playerDTO, inventory, toPiece));
+
+    // Each slot may be filled from any set; build every combination across them
     const optionsFor = (slot) => {
         const options = [];
         const seenHrids = new Set();
         for (const pieces of [anchorPieces, ...setPieces]) {
             const piece = pieces[slot];
             if (!piece) continue;
-            for (const option of withoutWorsePlain(piece, heldRefinedPiece(piece, playerDTO, inventory, toPiece))) {
+            for (const option of heldOptions(piece)) {
                 if (!option || seenHrids.has(option.hrid)) continue;
                 seenHrids.add(option.hrid);
                 options.push(option);
@@ -599,17 +604,19 @@ export function generateLabArmorCandidates(playerDTO, gameData, inventory) {
         if (!plainWeapon) continue;
 
         // A held ★ copy of that weapon is tried the same ways
-        const heldWeapon = heldRefinedPiece(plainWeapon, playerDTO, inventory, toPiece);
-        for (const weaponPiece of withoutWorsePlain(plainWeapon, heldWeapon)) {
+        for (const weaponPiece of heldOptions(plainWeapon)) {
             assignments.push({ [weaponPiece.slot]: weaponPiece });
 
             const robes = elementSets.get(element);
             if (robes?.[BODY_SLOT] && robes?.[LEGS_SLOT]) {
-                assignments.push({
-                    [weaponPiece.slot]: weaponPiece,
-                    [BODY_SLOT]: robes[BODY_SLOT],
-                    [LEGS_SLOT]: robes[LEGS_SLOT],
-                });
+                for (const body of heldOptions(robes[BODY_SLOT])) {
+                    for (const legs of heldOptions(robes[LEGS_SLOT])) {
+                        const pair = { [BODY_SLOT]: body, [LEGS_SLOT]: legs };
+                        // Robes already worn make this the weapon alone again
+                        if (isAlreadyEquipped(pair, playerDTO)) continue;
+                        assignments.push({ [weaponPiece.slot]: weaponPiece, ...pair });
+                    }
+                }
             }
         }
     }

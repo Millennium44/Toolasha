@@ -664,6 +664,93 @@ describe('elemental weapon swaps', () => {
         expect(weapons).toEqual(['/items/blazing_trident_refined@10', '/items/blazing_trident_refined@10']);
     });
 
+    test('the weapon with its robes uses the ★ robes held, never plain ones at an assumed level', () => {
+        const data = magicGameData();
+        data.itemDetailMap['/items/royal_fire_robe_top_refined'] = armor('Royal Fire Robe Top ★', BODY, 95, {
+            fireAmplify: 0.15,
+        });
+        data.itemDetailMap['/items/royal_fire_robe_bottoms_refined'] = armor('Royal Fire Robe Bottoms ★', LEGS, 95, {
+            fireAmplify: 0.13,
+        });
+        const held = (itemHrid, enhancementLevel) => ({
+            itemHrid,
+            enhancementLevel,
+            count: 1,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        const inventory = [
+            held('/items/royal_fire_robe_top_refined', 10),
+            held('/items/royal_fire_robe_bottoms_refined', 5),
+        ];
+        const full = generateLabArmorCandidates(natureTridentFireSpells(), data, inventory)
+            .filter((c) => Object.keys(c.addedSlots).length === 3)
+            .map((c) =>
+                [BODY, LEGS].map((slot) => `${c.addedSlots[slot].hrid}@${c.addedSlots[slot].enhancementLevel}`)
+            );
+        // The ★ top +10 beats a plain +7; the ★ bottoms +5 do not, so both bottoms are tried
+        expect(full).toEqual([
+            ['/items/royal_fire_robe_top_refined@10', '/items/royal_fire_robe_bottoms@7'],
+            ['/items/royal_fire_robe_top_refined@10', '/items/royal_fire_robe_bottoms_refined@5'],
+        ]);
+    });
+
+    test('robes already worn add no second row for the weapon', () => {
+        const dto = natureTridentFireSpells();
+        dto.equipment[BODY] = { hrid: '/items/royal_fire_robe_top', enhancementLevel: 9 };
+        dto.equipment[LEGS] = { hrid: '/items/royal_fire_robe_bottoms', enhancementLevel: 9 };
+        const withWeapon = generateLabArmorCandidates(dto, magicGameData(), []).filter(
+            (c) => c.addedSlots['/equipment_types/main_hand']
+        );
+        expect(withWeapon.map((c) => Object.keys(c.addedSlots).length)).toEqual([1]);
+    });
+
+    describe('level requirements', () => {
+        const needs = (item, skill, level) => {
+            item.equipmentDetail.levelRequirements = [{ skillHrid: `/skills/${skill}`, level }];
+        };
+        /** The game's own requirements: 95 for the plain tier (Defense for plate), 110 for a ★ robe */
+        const leveledData = () => {
+            const data = magicGameData();
+            const map = data.itemDetailMap;
+            map['/items/royal_fire_robe_top_refined'] = armor('Royal Fire Robe Top ★', BODY, 95, { fireAmplify: 0.15 });
+            for (const [hrid, item] of Object.entries(map)) {
+                if (hrid.includes('anchorbound')) needs(item, 'defense', 95);
+                else needs(item, 'magic', hrid.endsWith('_refined') ? 110 : 95);
+            }
+            return data;
+        };
+        const heldStar = [
+            {
+                itemHrid: '/items/royal_fire_robe_top_refined',
+                enhancementLevel: 10,
+                count: 1,
+                itemLocationHrid: '/item_locations/inventory',
+            },
+        ];
+        const offered = (dto) =>
+            new Set(
+                generateLabArmorCandidates(dto, leveledData(), heldStar).flatMap((c) =>
+                    Object.values(c.addedSlots).map((piece) => piece.hrid)
+                )
+            );
+
+        test('pieces the character cannot equip are not offered, and a ★ it cannot equip keeps the plain one', () => {
+            const hrids = offered({ ...natureTridentFireSpells(), magicLevel: 100, defenseLevel: 80 });
+            expect([...hrids].filter((hrid) => hrid.includes('anchorbound'))).toEqual([]);
+            expect(hrids.has('/items/royal_fire_robe_top_refined')).toBe(false);
+            expect(hrids.has('/items/royal_fire_robe_top')).toBe(true);
+            expect(hrids.has('/items/blazing_trident')).toBe(true);
+        });
+
+        test('with the levels, or with levels not known, every piece is offered', () => {
+            for (const levels of [{ magicLevel: 110, defenseLevel: 95 }, {}]) {
+                const hrids = offered({ ...natureTridentFireSpells(), ...levels });
+                expect(hrids.has('/items/anchorbound_plate_body')).toBe(true);
+                expect(hrids.has('/items/royal_fire_robe_top_refined')).toBe(true);
+            }
+        });
+    });
+
     test('credits the weapon it replaces', () => {
         const candidates = generateLabArmorCandidates(natureTridentFireSpells(), magicGameData(), []);
         const weaponOnly = candidates.find(
