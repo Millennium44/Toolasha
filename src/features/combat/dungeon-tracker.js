@@ -20,7 +20,7 @@ import { runningAction, runningCombatAction } from '../../utils/combat-actions.j
 import { assessRecoveredStart, RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
 import { dungeonChestItems } from '../../utils/dungeon-chest-luck.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
-import { chatStampToDate, dashStampDayFirst } from '../../utils/locale-date-order.js';
+import { chatStampToDate, dashStampDayFirst, foldStampPeriod } from '../../utils/locale-date-order.js';
 import { recordingAttempts } from './dungeon-run-attempt-setting.js';
 import { MIN_RECORDED_ATTEMPT_MS, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
 
@@ -30,8 +30,8 @@ import { MIN_RECORDED_ATTEMPT_MS, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../
  * All three read `[<first><sep><second> HH:MM:SS <AM/PM>]` into the same seven
  * groups, so they share one reading of it: the slash separator leaves the field
  * order to the game's locale (overruled by any field over 12), the dot separator
- * is day-first, the dash separator is day-first as the game renders it but follows
- * the player's date format when Toolasha's chat timestamps rewrote it
+ * is day-first, the dash separator is in the locale's order as the game renders it but
+ * follows the player's date format when Toolasha's chat timestamps rewrote it
  * (`dashStampDayFirst`), and the year is
  * whichever puts the stamp in the recent past.
  *
@@ -979,7 +979,7 @@ class DungeonTracker {
                     if (text.includes(DUNGEON_BATTLE_STARTED)) {
                         // Try to extract timestamp
                         // Try to extract timestamp from message display format: [MM/DD HH:MM:SS AM/PM] or [DD-M HH:MM:SS]
-                        const timestampMatch = text.match(
+                        const timestampMatch = foldStampPeriod(text).match(
                             /\[(\d{1,2})([-/])(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?\]/
                         );
 
@@ -1001,7 +1001,7 @@ class DungeonTracker {
                         if (Object.keys(keyCountsMap).length > 0) {
                             // Try to extract timestamp from message display format:
                             // [MM/DD HH:MM:SS AM/PM], [DD-M HH:MM:SS], or [D.M. HH:MM:SS]
-                            const timestampMatch = text.match(
+                            const timestampMatch = foldStampPeriod(text).match(
                                 /\[(\d{1,2})([-/.])(\d{1,2})\.?\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?\]/
                             );
 
@@ -3334,7 +3334,7 @@ class DungeonTracker {
                 }
 
                 // Parse timestamp from message display format: [MM/DD HH:MM:SS AM/PM] or [DD-M HH:MM:SS]
-                const timestampMatch = text.match(
+                const timestampMatch = foldStampPeriod(text).match(
                     /\[(\d{1,2})([-/])(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*([AP]M)?\]/
                 );
                 if (!timestampMatch) continue;
