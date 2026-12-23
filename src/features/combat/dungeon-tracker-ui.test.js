@@ -466,7 +466,7 @@ describe('between two runs of a repeating dungeon', () => {
         const place = vi.spyOn(ui.interactions, 'keepOnScreen');
         ui.hide();
         ui.show();
-        expect(place).toHaveBeenCalledExactlyOnceWith({ opening: true });
+        expect(place).toHaveBeenCalledExactlyOnceWith({ fit: true });
         ui.show();
         expect(place).toHaveBeenCalledTimes(1);
         place.mockRestore();
